@@ -31,12 +31,10 @@ impl Jojobot {
             let active = match &held.card {
                 Some(card) => self
                     .session_log
-                    .read(|view| {
-                        jojobot_domain::log::sessions::summary_named(view.sessions, card.as_str())
-                    })
-                    .and_then(Result::ok)
+                    .named(card.as_str())
+                    .ok()
                     .flatten()
-                    .map(|summary| summary.state == SessionState::Active)
+                    .map(|(summary, _)| summary.state == SessionState::Active)
                     // A card the store cannot read is not proof that the run ended.
                     .unwrap_or(true),
                 None => true,
@@ -154,18 +152,8 @@ impl Jojobot {
         // not write a second.
         use jojobot_domain::request::{Part, part};
         let run_id = self.run_for_card(&card);
-        let marked = self.write_to_run(&run_id, move |view, run, _at| {
-            let decided = jojobot_domain::log::sessions::prepare_append(
-                view.sessions,
-                run,
-                fresh_entry_id(),
-                mark,
-            )?;
-            Ok(jojobot_domain::log::command::Prepared {
-                events: decided.events,
-                answer: (),
-            })
-        });
+        let at = self.clock().now();
+        let marked = self.session_log.append(&run_id, fresh_entry_id(), mark, at);
         if let Part::Ran(Err(e)) = part("mark", None, marked).await {
             tracing::warn!(error = %e, %run, "a compaction report could not write its mark");
             return Err(handle_declined(
@@ -183,14 +171,7 @@ impl Jojobot {
         // this answer included.
         // An answer counted before the report lands before the reset, never after it.
         self.counting.settle().await;
-        let total = self.write_to_run(&run_id, |view, run, at| {
-            let decided =
-                jojobot_domain::log::sessions::prepare_reset_served(view.sessions, run, &[], at)?;
-            Ok(jojobot_domain::log::command::Prepared {
-                events: decided.events,
-                answer: (),
-            })
-        });
+        let total = self.session_log.reset_served(&run_id, self.clock().now());
         if let Part::Ran(Err(e)) = part("total", None, total).await {
             tracing::warn!(error = %e, %run, "a compaction report could not restart the running total");
             return Err(handle_declined(

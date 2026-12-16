@@ -28,6 +28,7 @@ async fn a_world_with_a_bot(handle: &str) -> LogHarness {
 async fn append(world: &LogHarness, events: Vec<SessionEvent>) {
     world
         .sessions
+        .log()
         .execute(None, at(0), Member::Sessions, move |_| {
             Ok::<_, SessionError>(Prepared {
                 events,

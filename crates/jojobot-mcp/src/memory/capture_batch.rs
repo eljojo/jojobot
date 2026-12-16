@@ -1217,9 +1217,9 @@ mod tests {
             crate::MemoryPorts {
                 reads: world.reads.clone(),
                 writes: world.writes.clone(),
-                sessions: world.mail.door("sessions"),
+                sessions: world.mail.sessions(),
                 counting: Arc::new(jojobot_adapters::counting::Counting::new(
-                    world.mail.door("sessions"),
+                    world.mail.sessions(),
                     jojobot_domain::clock::Clock::Real,
                 )),
             },

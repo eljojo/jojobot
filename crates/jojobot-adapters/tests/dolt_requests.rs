@@ -1800,28 +1800,17 @@ async fn an_unknown_kind_of_the_ledgers_own_family_stops_the_first_write() {
 
 /// One entry appended to a run on the sessions log, as a write that spends a request's part.
 async fn append(
-    sessions: &jojobot_domain::log::command::Log,
+    sessions: &jojobot_domain::log::sessions::Sessions,
     run: &jojobot_domain::log::RunId,
     text: &'static str,
     at: Timestamp,
 ) -> Result<(), jojobot_domain::session::SessionError> {
-    use jojobot_domain::log::projection::Member;
-    use jojobot_domain::log::sessions as runs;
-    let run = run.clone();
+    use jojobot_domain::session::{EntryId, NewEntry};
+    let entry = EntryId(format!("entry-{text}"));
     sessions
-        .execute(None, at, Member::Sessions, move |view| {
-            let decided = runs::prepare_append(
-                view.sessions,
-                &run,
-                jojobot_domain::session::EntryId(format!("entry-{text}")),
-                jojobot_domain::session::NewEntry::manual(text, at, None),
-            )?;
-            Ok::<_, jojobot_domain::session::SessionError>(jojobot_domain::log::command::Prepared {
-                events: decided.events,
-                answer: ((), "appended".to_string()),
-            })
-        })
+        .append(run, entry, NewEntry::manual(text, at, None), at)
         .await
+        .map(|_| ())
 }
 
 /// **A restart recognises the ids a memory write, a mail write and a session
@@ -1833,9 +1822,9 @@ async fn append(
 /// entry.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
+    use jojobot_domain::log::RunId;
     use jojobot_domain::log::projection::Member;
     use jojobot_domain::log::sessions as runs;
-    use jojobot_domain::log::{RunId, SessionCardId};
     use jojobot_domain::session::SessionError;
 
     let pool = shared_database("requests_restart_rails")
@@ -1851,7 +1840,7 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
         );
         let mail = mail_over(&memory);
         let sessions =
-            jojobot_domain::log::command::Log::new(memory.writer().family_port(), "sessions")
+            jojobot_domain::log::sessions::Sessions::over_log(memory.writer().family_port())
                 .serialised_by(memory.writer().serial());
         let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
         (memory, mail, sessions, ledger)
@@ -1885,6 +1874,7 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
         run = RunId("rst1".into());
         // A store without legacy runs has nothing to import, so its import is complete.
         sessions
+            .log()
             .execute(None, now, Member::Sessions, |_| {
                 Ok::<_, SessionError>(jojobot_domain::log::command::Prepared {
                     events: vec![runs::SessionEvent::SessionsImportCompleted],
@@ -1894,32 +1884,18 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
             .await
             .expect("the import is complete");
         sessions
-            .execute(None, now, Member::Sessions, {
-                let run = run.clone();
-                move |view| {
-                    let owner = view
-                        .claims
-                        .resolve("bot:sigma")
-                        .cloned()
-                        .ok_or_else(|| SessionError::Refused("no bot".into()))?;
-                    let decided = runs::prepare_start(
-                        view.sessions,
-                        runs::Started {
-                            card: SessionCardId(run.0.clone()),
-                            run,
-                            bot: owner,
-                            focus: "working".into(),
-                            started_at: now,
-                            timezone: None,
-                            started_on: None,
-                        },
-                    )?;
-                    Ok::<_, SessionError>(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: ((), "begun".to_string()),
-                    })
-                }
-            })
+            .begin(
+                runs::Begin {
+                    run: run.clone(),
+                    bot: EntityId("bot:sigma".into()),
+                    focus: "working".into(),
+                    started_at: now,
+                    timezone: None,
+                    started_on: None,
+                    charter_told: None,
+                },
+                now,
+            )
             .await
             .expect("begin");
 

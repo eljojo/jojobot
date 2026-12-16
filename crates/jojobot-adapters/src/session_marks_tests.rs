@@ -6,9 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use jiff::{SignedDuration, Timestamp};
 use jojobot_domain::log::RunId;
-use jojobot_domain::log::command::{Log, Prepared};
-use jojobot_domain::log::projection::Member;
-use jojobot_domain::log::sessions::{prepare_close, sweep_and_find};
+use jojobot_domain::log::sessions::Sessions;
 use jojobot_domain::memory::{Entity, EntityId, NewEntity};
 use jojobot_domain::session::{SessionError, SessionState};
 use tokio::sync::oneshot;
@@ -88,8 +86,8 @@ async fn wrap_without_an_answer(
     (told, marks)
 }
 
-fn sessions(writer: &Writer) -> Log {
-    Log::new(writer.family_port(), "sessions").serialised_by(writer.serial())
+fn sessions(writer: &Writer) -> Sessions {
+    Sessions::over_log(writer.family_port()).serialised_by(writer.serial())
 }
 
 /// Wrap `run`, as the job a served verb is.
@@ -102,19 +100,9 @@ async fn close(writer: Writer, run: &'static str) -> Result<(), SessionError> {
     let sessions = sessions(&writer);
     writer
         .run_as_a_job(async move {
-            let id = RunId(run.into());
             sessions
-                .execute(None, Timestamp::now(), Member::Sessions, move |view| {
-                    let at = Timestamp::now();
-                    let decided =
-                        prepare_close(view.sessions, &id, SessionState::Wrapped, None, at)?;
-                    Ok::<_, SessionError>(Prepared {
-                        events: decided.events,
-                        answer: ((), String::new()),
-                    })
-                })
+                .close(&RunId(run.into()), SessionState::Wrapped, Timestamp::now())
                 .await
-                .map(|_| ())
         })
         .await
 }
@@ -212,18 +200,7 @@ async fn one_sweep_of_two_runs_names_both_in_one_mark() {
 
     let later = Timestamp::now() + SignedDuration::from_hours(48);
     sessions(&writer)
-        .execute(None, later, Member::Sessions, move |view| {
-            let bot = view
-                .claims
-                .resolve("bot:marge")
-                .cloned()
-                .expect("the bot resolves");
-            let swept = sweep_and_find(view.sessions, &bot, later, None)?;
-            Ok::<_, SessionError>(Prepared {
-                events: swept.events,
-                answer: ((), String::new()),
-            })
-        })
+        .sweep(&EntityId("bot:marge".into()), later, None)
         .await
         .expect("the sweep lands");
     writer.drain().await;

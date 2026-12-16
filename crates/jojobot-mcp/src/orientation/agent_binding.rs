@@ -26,12 +26,7 @@ impl Jojobot {
                 && let Some(id) = handle.card
                 // As in standing, an unreadable live card supplies no new
                 // state. A probe must not turn a recoverable boot into an error.
-                && let Some(Ok(run)) = self.session_log.read(|view| {
-                    jojobot_domain::log::sessions::session_by_card(
-                        view.sessions,
-                        &jojobot_domain::log::SessionCardId(id.as_str().to_string()),
-                    )
-                })
+                && let Ok(run) = self.session_log.by_card(&id)
                 && run.state == jojobot_domain::session::SessionState::Wrapped
                 && (!run.takes_writes() || run.window_lapsed_at(self.clock().now()))
             {
@@ -116,34 +111,15 @@ impl Jojobot {
             Err(refused) => return Ok(Some(refused)),
         };
         let card = self.session_for(&held, &caller, None, None).await?;
-        let agent = agent.to_string();
-        self.write_to_run(
-            &jojobot_domain::log::RunId(caller.sid.as_str().to_string()),
-            move |view, run, at| {
-                let decided =
-                    jojobot_domain::log::sessions::prepare_agent(view.sessions, run, &agent, at)?;
-                Ok(jojobot_domain::log::command::Prepared {
-                    events: decided.events,
-                    answer: (),
-                })
-            },
-        )
-        .await
-        .map_err(session_error)?;
-        let recorded = self
-            .session_log
-            .read(|view| {
-                jojobot_domain::log::sessions::session_by_card(
-                    view.sessions,
-                    &jojobot_domain::log::SessionCardId(card.as_str().to_string()),
-                )
-            })
-            .ok_or_else(|| {
-                session_error(SessionError::Unreadable {
-                    what: "the sessions State is not available".into(),
-                })
-            })?
+        self.session_log
+            .agent(
+                &jojobot_domain::log::RunId(caller.sid.as_str().to_string()),
+                agent.to_string(),
+                self.clock().now(),
+            )
+            .await
             .map_err(session_error)?;
+        let recorded = self.session_log.by_card(&card).map_err(session_error)?;
         if session
             .get("session")
             .is_some_and(serde_json::Value::is_null)

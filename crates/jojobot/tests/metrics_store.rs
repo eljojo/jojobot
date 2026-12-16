@@ -21,7 +21,7 @@ async fn mail_fixture() -> Arc<jojobot_domain::log::mail::Mail> {
 async fn ports() -> Ports {
     let mailboxes = mail_fixture().await;
     Ports {
-        sessions: mailboxes.door("sessions"),
+        sessions: mailboxes.sessions(),
         mailboxes,
     }
 }
@@ -95,7 +95,7 @@ async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name(
     let text = scrape(
         Arc::new(Metrics::new()),
         Ports {
-            sessions: mailboxes.door("sessions"),
+            sessions: mailboxes.sessions(),
             mailboxes,
         },
     )
@@ -137,28 +137,29 @@ const STORE_CALLS: &[(&str, &str)] = &[
 
 /// A session write that decides nothing or is refused, through `door`.
 async fn session_write(
-    door: &jojobot_domain::log::command::Log,
+    door: &jojobot_domain::log::sessions::Sessions,
     refused: bool,
 ) -> Result<(), jojobot_domain::session::SessionError> {
     use jojobot_domain::log::command::Prepared;
     use jojobot_domain::log::projection::Member;
     use jojobot_domain::session::SessionError;
 
-    door.execute(
-        None,
-        jiff::Timestamp::UNIX_EPOCH,
-        Member::Sessions,
-        move |_| {
-            if refused {
-                Err(SessionError::UnknownSession {
-                    attempted: "hmr1".into(),
-                })
-            } else {
-                Ok(Prepared::nothing(((), String::new())))
-            }
-        },
-    )
-    .await
+    door.log()
+        .execute(
+            None,
+            jiff::Timestamp::UNIX_EPOCH,
+            Member::Sessions,
+            move |_| {
+                if refused {
+                    Err(SessionError::UnknownSession {
+                        attempted: "hmr1".into(),
+                    })
+                } else {
+                    Ok(Prepared::nothing(((), String::new())))
+                }
+            },
+        )
+        .await
 }
 
 /// Both successful and failed calls pass through the assembly's observation
@@ -224,7 +225,7 @@ async fn observed_calls() -> String {
                 .is_ok(),
             answers
         );
-        let sessions = mail.door("sessions");
+        let sessions = mail.sessions();
         assert_eq!(sessions.read(|_| ()).is_some(), answers);
         assert_eq!(session_write(&sessions, false).await.is_ok(), answers);
     }
@@ -253,7 +254,7 @@ async fn observed_calls() -> String {
     scrape(
         metrics,
         Ports {
-            sessions: mailboxes.door("sessions"),
+            sessions: mailboxes.sessions(),
             mailboxes,
         },
     )
@@ -377,7 +378,7 @@ async fn metrics_store_observer_tells_a_refused_write_from_a_store_error() {
     let mail = (*mail_fixture().await)
         .clone()
         .watched_by(observation.watched());
-    session_write(&mail.door("sessions"), true)
+    session_write(&mail.sessions(), true)
         .await
         .expect_err("the write is refused");
     let text = scrape(metrics, ports().await).await;
@@ -441,7 +442,7 @@ async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_stor
         let made = mail
             .create_mailbox(&MailboxName("quartzite".into()), &marge, None)
             .await;
-        let written = session_write(&mail.door("sessions"), false).await;
+        let written = session_write(&mail.sessions(), false).await;
         let conflict = error == LogError::Conflict;
         assert!(
             match conflict {
@@ -650,10 +651,8 @@ fn live(text: &str) -> Option<f64> {
 /// previous live count. Recovery serves the count again through the same route.
 #[tokio::test]
 async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
-    use jojobot_domain::log::command::Prepared;
-    use jojobot_domain::log::projection::Member;
-    use jojobot_domain::log::sessions::{Started, prepare_start};
-    use jojobot_domain::log::{RunId, SessionCardId};
+    use jojobot_domain::log::RunId;
+    use jojobot_domain::log::sessions::Begin;
 
     let world =
         jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
@@ -669,29 +668,18 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
     let at: jiff::Timestamp = "2026-10-24T12:00:00Z".parse().unwrap();
     world
         .sessions
-        .execute(None, at, Member::Sessions, move |view| {
-            let owner = view
-                .claims
-                .resolve("bot:marge")
-                .cloned()
-                .expect("the bot is held");
-            let decided = prepare_start(
-                view.sessions,
-                Started {
-                    run: RunId("hmr1".into()),
-                    card: SessionCardId("hmr1".into()),
-                    bot: owner,
-                    focus: "working".into(),
-                    started_at: at,
-                    timezone: None,
-                    started_on: None,
-                },
-            )?;
-            Ok::<_, jojobot_domain::session::SessionError>(Prepared {
-                events: decided.events,
-                answer: ((), "one live run".to_string()),
-            })
-        })
+        .begin(
+            Begin {
+                run: RunId("hmr1".into()),
+                bot: EntityId("bot:marge".into()),
+                focus: "working".into(),
+                started_at: at,
+                timezone: None,
+                started_on: None,
+                charter_told: None,
+            },
+            at,
+        )
         .await
         .expect("one live run");
     let ports = Ports {
@@ -699,7 +687,7 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
         mailboxes: world.mail.clone(),
     };
     let failed = Ports {
-        sessions: jojobot_domain::log::testing::unlent_door("sessions"),
+        sessions: jojobot_domain::log::testing::unlent_sessions(),
         ..ports.clone()
     };
     let metrics = Arc::new(Metrics::new().refreshing_every(Duration::ZERO));

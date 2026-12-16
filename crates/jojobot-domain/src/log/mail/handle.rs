@@ -8,6 +8,7 @@ use crate::log::LogError;
 use crate::log::claims::{Serial, State as Claims};
 use crate::log::command::Log;
 use crate::log::projection::{FamilyPort, FamilyView, Member};
+use crate::log::sessions::Sessions;
 use crate::mailbox::{
     Acting, Delivered, Delivery, Guarded, Mailbox, MailboxError, MailboxName, Message,
     MessageEvent, MessageId, NewMessage, OwnerLookup, Quarantined, TakenBy,
@@ -48,9 +49,9 @@ impl Mail {
         }
     }
 
-    /// The door this handle writes through, for a family that shares its port and queue.
-    pub fn door(&self, family: &'static str) -> Log {
-        self.log.for_family(family)
+    /// The sessions handle over the port, the queue and the watcher of this one.
+    pub fn sessions(&self) -> Sessions {
+        Sessions::through(self.log.for_family("sessions"))
     }
 
     pub fn serialised_by(mut self, serial: Serial) -> Self {

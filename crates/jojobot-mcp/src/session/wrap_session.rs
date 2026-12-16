@@ -152,21 +152,13 @@ impl Jojobot {
                 );
                 let id = closing.clone();
                 if let Err(e) = self
-                    .write_to_run(&self.run_for_card(&session), move |view, run, _at| {
-                        let mut new = new;
-                        new.text =
-                            jojobot_domain::session::mention::stored_in(view.claims, &new.text)?;
-                        let decided = jojobot_domain::log::sessions::prepare_append(
-                            view.sessions,
-                            run,
-                            closing,
-                            new,
-                        )?;
-                        Ok(jojobot_domain::log::command::Prepared {
-                            events: decided.events,
-                            answer: (),
-                        })
-                    })
+                    .session_log
+                    .journal(
+                        &self.run_for_card(&session),
+                        closing,
+                        new,
+                        self.clock().now(),
+                    )
                     .await
                 {
                     return session_declined(e, caller.sid.as_str());
@@ -223,19 +215,12 @@ impl Jojobot {
         // **A wrap takes the run's key away in the same batch that closes it**, so a
         // restart cannot bring a closed run's key back.
         if let Err(e) = self
-            .write_to_run(&self.run_for_card(&session), |view, run, at| {
-                let decided = jojobot_domain::log::sessions::prepare_close(
-                    view.sessions,
-                    run,
-                    SessionState::Wrapped,
-                    None,
-                    at,
-                )?;
-                Ok(jojobot_domain::log::command::Prepared {
-                    events: decided.events,
-                    answer: (),
-                })
-            })
+            .session_log
+            .close(
+                &self.run_for_card(&session),
+                SessionState::Wrapped,
+                self.clock().now(),
+            )
             .await
         {
             return session_declined(e, caller.sid.as_str());
@@ -307,23 +292,9 @@ impl Jojobot {
         // cannot keep the window costs the caller the code, not the wrap.
         if !second_wrap {
             let code = jojobot_domain::session::mint_wrap_code();
-            let offered = jojobot_domain::log::sessions::Verifier::try_from(
-                jojobot_domain::session::hash_key(&code),
-            );
             match self
-                .write_to_run(&self.run_for_card(&session), move |view, run, at| {
-                    let offered = offered.map_err(SessionError::Refused)?;
-                    let decided = jojobot_domain::log::sessions::prepare_wrap_window(
-                        view.sessions,
-                        run,
-                        jojobot_domain::log::sessions::Window::Offered(offered),
-                        at,
-                    )?;
-                    Ok(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: (),
-                    })
-                })
+                .session_log
+                .offer_window(&self.run_for_card(&session), &code, self.clock().now())
                 .await
             {
                 Ok(()) => {
@@ -818,62 +789,29 @@ mod tests {
     /// closing entry.
     async fn tell_the_story(jojobot: &Jojobot, card: &SessionId, text: &str) {
         let run = jojobot_domain::log::RunId(card.as_str().to_string());
-        let text = text.to_string();
+        let at = jiff::Timestamp::now();
+        let told = NewEntry::manual(text, at, None).closing(None);
         jojobot
-            .write_to_run(&run, move |view, run, at| {
-                let decided = jojobot_domain::log::sessions::prepare_append(
-                    view.sessions,
-                    run,
-                    fresh_entry_id(),
-                    NewEntry::manual(text, at, None).closing(None),
-                )?;
-                Ok(jojobot_domain::log::command::Prepared {
-                    events: decided.events,
-                    answer: (),
-                })
-            })
+            .session_log
+            .append(&run, fresh_entry_id(), told, at)
             .await
             .expect("the first attempt told the story");
     }
 
     /// A wrapped run's window offered under `code`, as a wrap leaves it.
     async fn offer_window(jojobot: &Jojobot, run: &jojobot_domain::log::RunId, code: &str) {
-        let verifier = jojobot_domain::log::sessions::Verifier::try_from(
-            jojobot_domain::session::hash_key(code),
-        )
-        .expect("a hash");
         jojobot
-            .write_to_run(run, move |view, run, at| {
-                let decided = jojobot_domain::log::sessions::prepare_wrap_window(
-                    view.sessions,
-                    run,
-                    jojobot_domain::log::sessions::Window::Offered(verifier),
-                    at,
-                )?;
-                Ok(jojobot_domain::log::command::Prepared {
-                    events: decided.events,
-                    answer: (),
-                })
-            })
+            .session_log
+            .offer_window(run, code, jiff::Timestamp::now())
             .await
             .expect("the window is offered");
     }
 
     async fn seeded_append(jojobot: &Jojobot, run: &jojobot_domain::log::RunId, text: &str) {
-        let text = text.to_string();
+        let at = jiff::Timestamp::now();
         jojobot
-            .write_to_run(run, move |view, run, at| {
-                let decided = jojobot_domain::log::sessions::prepare_append(
-                    view.sessions,
-                    run,
-                    fresh_entry_id(),
-                    NewEntry::manual(text, at, None),
-                )?;
-                Ok(jojobot_domain::log::command::Prepared {
-                    events: decided.events,
-                    answer: (),
-                })
-            })
+            .session_log
+            .append(run, fresh_entry_id(), NewEntry::manual(text, at, None), at)
             .await
             .expect("the beat is appended");
     }

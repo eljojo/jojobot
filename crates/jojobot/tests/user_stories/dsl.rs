@@ -48,7 +48,7 @@ pub struct Story {
     mail: Arc<Mail>,
     /// **The counting lane and the sessions log** the server counts its calls through.
     counting: Arc<jojobot_adapters::counting::Counting>,
-    session_log: jojobot_domain::log::command::Log,
+    session_log: jojobot_domain::log::sessions::Sessions,
     /// **The commit faults a story arms** on the writes the server serves over the log.
     faults: Arc<commit_faults::CommitFaults>,
     log_ledger: Option<Arc<jojobot_domain::request::Ledger>>,
@@ -591,8 +591,8 @@ impl Story {
     }
 
     /// The same sessions log the served handlers read and write.
-    pub fn session_log(&self) -> jojobot_domain::log::command::Log {
-        self.mail.door("sessions")
+    pub fn session_log(&self) -> jojobot_domain::log::sessions::Sessions {
+        self.mail.sessions()
     }
 
     /// A historical run in the served State, with the bot resolved from claims.
@@ -603,48 +603,19 @@ impl Story {
 
     /// Issue or replace a fixture key through the same decision as a resume.
     pub async fn seed_run_key(&self, name: &str, key: &str, at: jiff::Timestamp) {
-        use jojobot_domain::log::command::Prepared;
-        use jojobot_domain::log::projection::Member;
-        use jojobot_domain::log::sessions::{Verifier, prepare_rekey};
-        use jojobot_domain::log::{LogError, RunId};
         use jojobot_domain::session::{RetiredBy, hash_key};
-        let run = RunId(name.to_string());
-        let verifier = Verifier::try_from(hash_key(key)).expect("a key verifier");
+        let run = jojobot_domain::log::RunId(name.to_string());
         self.session_log()
-            .execute(None, at, Member::Sessions, move |view| {
-                let prepared = prepare_rekey(view.sessions, &run, RetiredBy::Resumed, verifier, at)
-                    .map_err(|e| LogError::Refused(e.to_string()))?;
-                Ok::<_, LogError>(Prepared {
-                    events: prepared.events,
-                    answer: ((), "seeded key".to_string()),
-                })
-            })
+            .rekey(&run, RetiredBy::Resumed, hash_key(key), at)
             .await
             .expect("the key is issued");
     }
 
     /// The sweep's close of a seeded run, kept in its log for a restart.
     pub async fn abandon_seeded_run(&self, name: &str, at: jiff::Timestamp) {
-        use jojobot_domain::log::command::Prepared;
-        use jojobot_domain::log::projection::Member;
-        use jojobot_domain::log::sessions::prepare_close;
-        use jojobot_domain::log::{LogError, RunId};
-        let run = RunId(name.to_string());
+        let run = jojobot_domain::log::RunId(name.to_string());
         self.session_log()
-            .execute(None, at, Member::Sessions, move |view| {
-                let prepared = prepare_close(
-                    view.sessions,
-                    &run,
-                    jojobot_domain::session::SessionState::Abandoned,
-                    None,
-                    at,
-                )
-                .map_err(|e| LogError::Refused(e.to_string()))?;
-                Ok::<_, LogError>(Prepared {
-                    events: prepared.events,
-                    answer: ((), "seeded abandonment".to_string()),
-                })
-            })
+            .close(&run, jojobot_domain::session::SessionState::Abandoned, at)
             .await
             .expect("the sweep closes the run");
     }
@@ -876,7 +847,7 @@ impl Story {
         let search = wired.search;
         let boxes: Arc<Mail> = wired.mailboxes;
         let boxes_for_seed = boxes.clone();
-        let session_log = boxes.door("sessions");
+        let session_log = boxes.sessions();
         let counting = wired.counting.clone();
         // **The startup passes the binary runs, by the same function** —
         // the handle registry filled from the board, and the default identity,

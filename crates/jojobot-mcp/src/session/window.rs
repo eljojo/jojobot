@@ -69,33 +69,13 @@ pub(crate) fn window_unjudged(card: &SessionId, what: &str) -> Answer {
 impl Jojobot {
     /// **The run a card holds, read whole from the sessions State.**
     pub(crate) fn run_of_card(&self, card: &SessionId) -> Result<Run, SessionError> {
-        let named = jojobot_domain::log::SessionCardId(card.as_str().to_string());
-        self.session_log
-            .read(|view| {
-                let mut run =
-                    jojobot_domain::log::sessions::session_by_card(view.sessions, &named)?;
-                // Stored as badges, served as the handles the things wear today.
-                jojobot_domain::session::mention::rendered_run(view.claims, &mut run);
-                Ok(run)
-            })
-            .unwrap_or_else(|| {
-                Err(SessionError::Unreadable {
-                    what: "the sessions State is not available".into(),
-                })
-            })
+        self.session_log.served(card).map(|(run, _)| run)
     }
 
     /// **The run a card belongs to**, by the card's id.
     pub(crate) fn run_id_of_card(&self, card: &SessionId) -> Option<jojobot_domain::log::RunId> {
-        let named = card.as_str().to_string();
-        self.session_log
-            .read(|view| {
-                jojobot_domain::log::sessions::summary_named(view.sessions, &named)
-                    .ok()
-                    .flatten()
-                    .map(|summary| summary.run)
-            })
-            .flatten()
+        let named = self.session_log.named(card.as_str()).ok().flatten()?;
+        Some(named.0.run)
     }
 
     /// **The run a card belongs to, for a write.** A card an older build wrote has an id of its
@@ -104,24 +84,6 @@ impl Jojobot {
     pub(crate) fn run_for_card(&self, card: &SessionId) -> jojobot_domain::log::RunId {
         self.run_id_of_card(card)
             .unwrap_or_else(|| jojobot_domain::log::RunId(card.as_str().to_string()))
-    }
-
-    /// **When each of a bot's runs began and what state it reached**, the read the aging of a
-    /// bot's thoughts counts runs by. A bot no object answers to has none.
-    pub(crate) fn run_starts_of(
-        &self,
-        bot: &EntityId,
-    ) -> Result<Vec<jojobot_domain::session::RunStart>, SessionError> {
-        self.session_log
-            .read(|view| match view.claims.resolve(bot.as_str()) {
-                Some(owner) => {
-                    jojobot_domain::log::sessions::run_starts(view.sessions, Some(owner))
-                }
-                None => Vec::new(),
-            })
-            .ok_or_else(|| SessionError::Unreadable {
-                what: "the sessions State is not available".into(),
-            })
     }
 
     /// **End the window of a wrapped run the clock has run out**, so the store's
@@ -194,18 +156,8 @@ impl Jojobot {
             return Ok(false);
         }
         let ended = self
-            .write_to_run(&session.run, |view, run, at| {
-                let decided = jojobot_domain::log::sessions::prepare_wrap_window(
-                    view.sessions,
-                    run,
-                    jojobot_domain::log::sessions::Window::Closed,
-                    at,
-                )?;
-                Ok(jojobot_domain::log::command::Prepared {
-                    events: decided.events,
-                    answer: (),
-                })
-            })
+            .session_log
+            .end_window(&session.run, self.clock().now())
             .await;
         match ended {
             Ok(()) => Ok(true),

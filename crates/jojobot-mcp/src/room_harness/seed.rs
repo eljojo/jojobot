@@ -2,9 +2,7 @@
 
 use super::*;
 use jojobot_domain::actor::Attribution;
-use jojobot_domain::log::command::Prepared;
-use jojobot_domain::log::projection::Member;
-use jojobot_domain::log::sessions as runs;
+use jojobot_domain::log::sessions::Begin;
 use jojobot_domain::session::{NewEntry, SessionState};
 
 #[derive(serde::Deserialize)]
@@ -36,65 +34,22 @@ impl Harness {
         focus: &str,
         entry: String,
     ) -> Result<(), String> {
-        type Failed = jojobot_domain::session::SessionError;
-        let (started, bot, focus) = (run.clone(), bot.clone(), focus.to_string());
         let log = &self.handler.session_log;
-        log.execute(None, at, Member::Sessions, {
-            let (run, focus) = (started.clone(), focus.clone());
-            move |view| {
-                let owner = view
-                    .claims
-                    .resolve(bot.as_str())
-                    .cloned()
-                    .ok_or_else(|| Failed::Refused(format!("no bot answers to {bot}")))?;
-                let decided = runs::prepare_start(
-                    view.sessions,
-                    runs::Started {
-                        card: jojobot_domain::log::SessionCardId(run.0.clone()),
-                        run,
-                        bot: owner,
-                        focus,
-                        started_at: at,
-                        timezone: None,
-                        started_on: Some(day),
-                    },
-                )?;
-                Ok::<_, Failed>(Prepared {
-                    events: decided.events,
-                    answer: ((), "house sitting began".to_string()),
-                })
-            }
-        })
-        .await
-        .map_err(err)?;
-        log.execute(None, at, Member::Sessions, {
-            let run = started.clone();
-            move |view| {
-                let decided = runs::prepare_append(
-                    view.sessions,
-                    &run,
-                    super::session::fresh_entry_id(),
-                    NewEntry::manual(entry, at, Some(day)).closing(Some(focus)),
-                )?;
-                Ok::<_, Failed>(Prepared {
-                    events: decided.events,
-                    answer: ((), "house sitting told".to_string()),
-                })
-            }
-        })
-        .await
-        .map_err(err)?;
-        log.execute(None, at, Member::Sessions, move |view| {
-            let decided =
-                runs::prepare_close(view.sessions, &started, SessionState::Wrapped, None, at)?;
-            Ok::<_, Failed>(Prepared {
-                events: decided.events,
-                answer: ((), "house sitting wrapped".to_string()),
-            })
-        })
-        .await
-        .map_err(err)?;
-        Ok(())
+        let begin = Begin {
+            run: run.clone(),
+            bot: bot.clone(),
+            focus: focus.to_string(),
+            started_at: at,
+            timezone: None,
+            started_on: Some(day),
+            charter_told: None,
+        };
+        log.begin(begin, at).await.map_err(err)?;
+        let told = NewEntry::manual(entry, at, Some(day)).closing(Some(focus.to_string()));
+        log.append(run, super::session::fresh_entry_id(), told, at)
+            .await
+            .map_err(err)?;
+        log.close(run, SessionState::Wrapped, at).await.map_err(err)
     }
 
     pub async fn seed(&self, author: &str, writes: Vec<SeedWrite>) -> Result<Value, String> {

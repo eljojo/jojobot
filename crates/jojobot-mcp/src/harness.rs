@@ -138,7 +138,7 @@ pub(crate) struct Served {
     pub(crate) reads: jojobot_domain::log::claims::Reads,
     pub(crate) writes: jojobot_domain::log::claims::Writes,
     pub(crate) mail: Arc<Mail>,
-    pub(crate) sessions: jojobot_domain::log::command::Log,
+    pub(crate) sessions: jojobot_domain::log::sessions::Sessions,
     pub(crate) counting: Arc<dyn jojobot_domain::usage::Counter>,
     harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
     /// The indexes built over this world, filled again after a staged write: a staged write

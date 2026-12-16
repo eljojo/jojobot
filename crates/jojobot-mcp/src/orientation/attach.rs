@@ -7,8 +7,6 @@
 //! survives, or the choice and no handle when something does.
 
 use super::*;
-use crate::session::{owner_of, run_name_of};
-use jojobot_domain::log::sessions::sweep_and_find;
 
 impl Jojobot {
     /// Start or resume this bot's session, and hand back the handle for it.
@@ -94,8 +92,6 @@ impl Jojobot {
         // acting out a day decides against that day, so this comparison and
         // the moments the runs it is judging were stamped with are on one
         // clock. The day itself arrives from the door.
-        let swept_at = self.clock().now();
-        let swept_bot = bot.clone();
         let (
             Board {
                 live,
@@ -105,39 +101,7 @@ impl Jojobot {
                 ..
             },
             swept,
-        ) = match self
-            .session_log
-            .execute(
-                None,
-                swept_at,
-                jojobot_domain::log::projection::Member::Sessions,
-                move |view| {
-                    let owner = owner_of(&view, &swept_bot)?;
-                    let mut decided = sweep_and_find(view.sessions, &owner, swept_at, today)?;
-                    // Stored as badges, served as the handles the things wear today.
-                    let board = &mut decided.answer;
-                    for run in board
-                        .live
-                        .iter_mut()
-                        .chain(board.offerable.iter_mut())
-                        .chain(board.handover.iter_mut())
-                    {
-                        jojobot_domain::session::mention::rendered_run(view.claims, run);
-                    }
-                    let names: Vec<String> = decided
-                        .answer
-                        .swept
-                        .iter()
-                        .map(|run| run_name_of(view.sessions, run))
-                        .collect();
-                    Ok::<_, SessionError>(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: ((decided.answer, names), "board swept".to_string()),
-                    })
-                },
-            )
-            .await
-        {
+        ) = match self.session_log.sweep(bot, self.clock().now(), today).await {
             Ok(found) => found,
             // **No handle is minted.** One handed out here would address
             // either a fresh session or one already running, and jojobot
@@ -245,14 +209,8 @@ impl Jojobot {
                     self.registry.set_zone(&handle, Some(zone.clone()));
                     if let Some(session) = &session
                         && let Err(e) = self
-                            .write_to_run(&session.run, move |view, run, at| {
-                                jojobot_domain::log::sessions::prepare_timezone(
-                                    view.sessions,
-                                    run,
-                                    Some(&zone),
-                                    at,
-                                )
-                            })
+                            .session_log
+                            .timezone(&session.run, zone, self.clock().now())
                             .await
                     {
                         tracing::warn!(
@@ -267,14 +225,8 @@ impl Jojobot {
                     self.registry.set_day(&handle, Some(day));
                     if let Some(session) = &session
                         && let Err(e) = self
-                            .write_to_run(&session.run, move |view, run, at| {
-                                jojobot_domain::log::sessions::prepare_stated_day(
-                                    view.sessions,
-                                    run,
-                                    Some(day),
-                                    at,
-                                )
-                            })
+                            .session_log
+                            .stated_day(&session.run, day, self.clock().now())
                             .await
                     {
                         tracing::warn!(
@@ -379,89 +331,14 @@ impl Jojobot {
 
     /// Clear the wrap window of each run named, with no read of the store.
     pub(crate) async fn end_windows(&self, open: &[jojobot_domain::log::RunId]) {
-        let open = open.to_vec();
-        let at = self.clock().now();
-        let cleared = self
-            .session_log
-            .execute(
-                None,
-                at,
-                jojobot_domain::log::projection::Member::Sessions,
-                move |view| {
-                    let mut events = Vec::new();
-                    for run in &open {
-                        match jojobot_domain::log::sessions::prepare_wrap_window(
-                            view.sessions,
-                            run,
-                            jojobot_domain::log::sessions::Window::Closed,
-                            at,
-                        ) {
-                            Ok(decided) => events.extend(decided.events),
-                            Err(e) => {
-                                tracing::warn!(error = %e, run = %run.0, "a wrap window could not be ended");
-                            }
-                        }
-                    }
-                    Ok::<_, SessionError>(jojobot_domain::log::command::Prepared {
-                        events,
-                        answer: ((), "wrap windows ended".to_string()),
-                    })
-                },
-            )
-            .await;
-        if let Err(e) = cleared {
-            tracing::warn!(error = %e, "wrap windows could not be ended");
+        match self.session_log.end_windows(open, self.clock().now()).await {
+            Ok(kept) => {
+                for (run, e) in kept {
+                    tracing::warn!(error = %e, run = %run.0, "a wrap window could not be ended");
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "wrap windows could not be ended"),
         }
-    }
-
-    /// **One write to one run on the sessions log**: `decide` builds the events over the State
-    /// the writer holds, at the server's now.
-    pub(crate) async fn write_to_run<T: Send + 'static>(
-        &self,
-        run: &jojobot_domain::log::RunId,
-        decide: impl FnOnce(
-            jojobot_domain::log::projection::FamilyView<'_>,
-            &jojobot_domain::log::RunId,
-            jiff::Timestamp,
-        ) -> Result<jojobot_domain::log::sessions::Prepared<T>, SessionError>
-        + Send
-        + 'static,
-    ) -> Result<T, SessionError> {
-        self.write_to_run_landing(run, |_| "run written".to_string(), decide)
-            .await
-    }
-
-    /// **The same write, with the receipt a repeat of the call reads back.** `landed` names what
-    /// the write made; a call sent again under the same request id is handed that text instead
-    /// of writing twice.
-    pub(crate) async fn write_to_run_landing<T: Send + 'static>(
-        &self,
-        run: &jojobot_domain::log::RunId,
-        landed: impl FnOnce(&T) -> String + Send + 'static,
-        decide: impl FnOnce(
-            jojobot_domain::log::projection::FamilyView<'_>,
-            &jojobot_domain::log::RunId,
-            jiff::Timestamp,
-        ) -> Result<jojobot_domain::log::sessions::Prepared<T>, SessionError>
-        + Send
-        + 'static,
-    ) -> Result<T, SessionError> {
-        let (run, at) = (run.clone(), self.clock().now());
-        self.session_log
-            .execute(
-                Some(run.0.clone()),
-                at,
-                jojobot_domain::log::projection::Member::Sessions,
-                move |view| {
-                    let decided = decide(view, &run, at)?;
-                    let receipt = landed(&decided.answer);
-                    Ok(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: (decided.answer, receipt),
-                    })
-                },
-            )
-            .await
     }
 
     /// **Answer a `resume` that is a wrap code.**
@@ -478,33 +355,11 @@ impl Jojobot {
     ) -> Result<Vec<crate::answer::compose::Layer>, Answer> {
         use jojobot_domain::log::sessions::{Verifier, Window};
         let now = self.clock().now();
-        let looked = self.session_log.read(|view| {
-            let owner = owner_of(&view, bot)?;
-            jojobot_domain::log::sessions::summaries_of(view.sessions, &owner)?
-                .into_iter()
-                .map(|summary| jojobot_domain::log::sessions::session(view.sessions, &summary.run))
-                .collect::<Result<Vec<Run>, SessionError>>()
-        });
-        let runs = match looked {
-            Some(Ok(runs)) => runs,
-            Some(Err(e)) => {
+        let runs = match self.session_log.runs_of(bot) {
+            Ok(runs) => runs,
+            Err(e) => {
                 let note = boot_block::WRAP_BOARD_UNREACHABLE;
                 return crate::session::window::board_unread(&e, bot, note).map(|body| {
-                    vec![crate::answer::compose::Layer::new(
-                        "session",
-                        crate::answer::compose::Kind::Core,
-                        crate::answer::compose::Tier::High,
-                        "start_here",
-                        body,
-                    )]
-                });
-            }
-            None => {
-                let note = boot_block::WRAP_BOARD_UNREACHABLE;
-                let gone = SessionError::Unreadable {
-                    what: "the sessions State is not available".into(),
-                };
-                return crate::session::window::board_unread(&gone, bot, note).map(|body| {
                     vec![crate::answer::compose::Layer::new(
                         "session",
                         crate::answer::compose::Kind::Core,
@@ -558,33 +413,14 @@ impl Jojobot {
             let hash = jojobot_domain::session::hash_key(&key);
             (key, hash)
         };
-        let (run_id, opened_hash) = (wrapped.run.clone(), verifier);
-        let new_verifier = Verifier::try_from(hash.clone()).ok();
         let opened = self
-            .write_to_run(&wrapped.run, move |view, run, at| {
-                let (Some(code), Some(key)) = (opened_hash, new_verifier) else {
-                    return Err(SessionError::Refused(
-                        "the code or the key is no hash".into(),
-                    ));
-                };
-                let decided = jojobot_domain::log::sessions::prepare_reopen_by_wrap_code(
-                    view.sessions,
-                    run,
-                    code,
-                    key,
-                    at,
-                )?;
-                let opened = jojobot_domain::log::sessions::session(view.sessions, run)?;
-                Ok(jojobot_domain::log::command::Prepared {
-                    events: decided.events,
-                    answer: opened,
-                })
-            })
+            .session_log
+            .open_window(&wrapped.run, code, hash.clone(), self.clock().now())
             .await;
         let opened = match opened {
             Ok(opened) => opened,
             Err(e) => {
-                tracing::warn!(error = %e, run = %run_id.0, "a wrap window could not be opened");
+                tracing::warn!(error = %e, run = %wrapped.run.0, "a wrap window could not be opened");
                 return Err(boot_block::window_not_opened(bot, code));
             }
         };
@@ -597,7 +433,6 @@ impl Jojobot {
         };
         // The run is wrapped still, and the answer shows what the wrap left, with the window
         // as it now stands.
-        let _ = &run_id;
         Ok(vec![boot_block::reopened_layer(
             &opened, bot, &new_key, &name, &window,
         )])
@@ -615,32 +450,15 @@ impl Jojobot {
         let sid::KeyState::Held(key_hash) = held.key else {
             return;
         };
-        let at = self.clock().now();
+        let frame = (held.zone, held.day);
         let noted = self
             .session_log
-            .execute(
-                None,
-                at,
-                jojobot_domain::log::projection::Member::Sessions,
-                move |view| {
-                    let verifier = jojobot_domain::log::sessions::Verifier::try_from(key_hash)
-                        .map_err(SessionError::Refused)?;
-                    let decided = jojobot_domain::log::sessions::prepare_issue_key(
-                        view.sessions,
-                        jojobot_domain::log::sessions::IssueKey {
-                            run: jojobot_domain::log::RunId(held.name.0.clone()),
-                            bot: owner_of(&view, &held.bot)?,
-                            verifier,
-                            minted_at: at,
-                            timezone: held.zone.clone(),
-                            day: held.day,
-                        },
-                    )?;
-                    Ok::<_, SessionError>(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: ((), "minted run noted".to_string()),
-                    })
-                },
+            .issue_key(
+                jojobot_domain::log::RunId(held.name.0),
+                held.bot,
+                key_hash,
+                frame,
+                self.clock().now(),
             )
             .await;
         if let Err(e) = noted {
@@ -745,14 +563,8 @@ impl Jojobot {
     /// resume goes through once the store answers.
     async fn reopen_for_resume(&self, name: &sid::Sid, stopped: &Run) -> Result<Run, Answer> {
         let reopened = self
-            .write_to_run(&stopped.run, |view, run, at| {
-                let decided =
-                    jojobot_domain::log::sessions::prepare_reopen(view.sessions, run, None, at)?;
-                Ok(jojobot_domain::log::command::Prepared {
-                    events: decided.events,
-                    answer: (),
-                })
-            })
+            .session_log
+            .reopen(&stopped.run, self.clock().now())
             .await;
         match reopened {
             Ok(()) => match self
@@ -799,24 +611,12 @@ impl Jojobot {
         // **A run with a card has its key rotated on the log in one event**; one that has not
         // written holds its key in the note a boot left, and a new key is noted the same way.
         if let Some(card) = &held.card {
-            let Some(run) = self
-                .session_log
-                .read(|view| {
-                    jojobot_domain::log::sessions::summary_named(view.sessions, card.as_str())
-                        .ok()
-                        .flatten()
-                        .map(|summary| summary.run)
-                })
-                .flatten()
-            else {
+            let Some(run) = self.run_id_of_card(card) else {
                 return Err(boot_block::key_write_refused());
             };
-            let new = jojobot_domain::log::sessions::Verifier::try_from(hash.clone());
             let wrote = self
-                .write_to_run(&run, move |view, run, at| {
-                    let new = new.map_err(SessionError::Refused)?;
-                    jojobot_domain::log::sessions::prepare_rekey(view.sessions, run, by, new, at)
-                })
+                .session_log
+                .rekey(&run, by, hash.clone(), self.clock().now())
                 .await;
             if let Err(e) = wrote {
                 tracing::warn!(error = %e, run = %held.name, "a run's new key could not be written");

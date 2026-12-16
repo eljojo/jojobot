@@ -913,15 +913,8 @@ impl Jojobot {
             }
         }
         for run in runs {
-            let writer_is_the_bots = self
-                .session_log
-                .read(|view| {
-                    let writer =
-                        jojobot_domain::log::sessions::summary_named(view.sessions, run).ok()??;
-                    Some(view.claims.handle(&writer.bot)? == *bot)
-                })
-                .flatten()?;
-            if !writer_is_the_bots {
+            let (_, writer) = self.session_log.named(run).ok()??;
+            if writer != *bot {
                 return None;
             }
         }

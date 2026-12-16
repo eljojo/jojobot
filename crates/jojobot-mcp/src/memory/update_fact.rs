@@ -893,7 +893,7 @@ impl Jojobot {
                 .is_some_and(|v| v.trim().parse::<usize>().is_ok())
                 && self.could_join_a_room(&address, &patch).await
             {
-                match self.run_starts_of(&address.home) {
+                match self.session_log.run_starts(&address.home) {
                     Ok(runs) => {
                         patch.aged_before = jojobot_domain::memory::aging_cutoff(
                             &jojobot_domain::session::history::start_moments(&runs),

@@ -39,12 +39,12 @@ pub use jojobot_query_api::{
 /// handler, its teaching ledger, or the composition root's application state.
 pub fn handle(
     reads: Reads,
-    sessions: jojobot_domain::log::command::Log,
+    sessions: jojobot_domain::log::sessions::Sessions,
     search: std::sync::Arc<dyn jojobot_domain::memory::search::Search>,
 ) -> jojobot_query_api::QueryHandle {
     struct Reader {
         reads: Reads,
-        sessions: jojobot_domain::log::command::Log,
+        sessions: jojobot_domain::log::sessions::Sessions,
         search: std::sync::Arc<dyn jojobot_domain::memory::search::Search>,
         carriers: Vec<Box<dyn attention::Carrier>>,
     }
@@ -401,7 +401,7 @@ pub async fn answer(
 /// the chronologies of the newest few. They come in the one order of runs,
 /// newest first, as the port returns them.
 pub async fn read_runs(
-    sessions: &jojobot_domain::log::command::Log,
+    sessions: &jojobot_domain::log::sessions::Sessions,
     asker: &jojobot_domain::actor::Actor,
     ask: &jojobot_query_api::RunsAsk,
 ) -> Result<jojobot_query_api::Runs, jojobot_query_api::RunsFailed> {
@@ -478,36 +478,6 @@ fn runs_in(
         read.chronologies.push(run);
     }
     Ok(read)
-}
-
-/// **The summary of the one run a call names, whoever's it is**, for the walk to
-/// refuse when it is another bot's. It is not part of [`read_runs`]: that answer
-/// holds only the runs its asker may read, and this one is handed to the walk
-/// alone, never to a renderer.
-pub fn named_run(
-    sessions: &jojobot_domain::log::command::Log,
-    named: &jojobot_domain::session::SessionId,
-) -> Result<
-    Option<(jojobot_domain::log::sessions::Summary, EntityId)>,
-    jojobot_domain::session::SessionError,
-> {
-    sessions
-        .read(|view| {
-            let found =
-                jojobot_domain::log::sessions::summary_named(view.sessions, named.as_str())?;
-            Ok(found.map(|summary| {
-                let owner = view
-                    .claims
-                    .handle(&summary.bot)
-                    .unwrap_or_else(|| EntityId(summary.bot.0.clone()));
-                (summary, owner)
-            }))
-        })
-        .unwrap_or_else(|| {
-            Err(jojobot_domain::session::SessionError::Unreadable {
-                what: "the sessions State is not available".into(),
-            })
-        })
 }
 
 /// **What an object owes, asked of its kind too**: a finished work item or

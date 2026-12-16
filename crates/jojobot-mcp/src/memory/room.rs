@@ -85,7 +85,7 @@ impl Jojobot {
                 ),
             }
         }
-        let runs = self.run_starts_of(bot).ok();
+        let runs = self.session_log.run_starts(bot).ok();
         let setting = jojobot_domain::memory::ages_after_runs_setting(fields);
         let ages_after = setting.unwrap_or(jojobot_domain::memory::AGES_AFTER_RUNS);
         let cutoff = runs.as_ref().and_then(|runs| {

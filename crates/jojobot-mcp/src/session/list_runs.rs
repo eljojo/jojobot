@@ -124,7 +124,7 @@ impl Jojobot {
         // runs on it.
         let calls = self
             .session_log
-            .read(|view| {
+            .ask(|view| {
                 page.iter()
                     .filter_map(|listed| match listed {
                         Listed::Run(run) => Some(run),
@@ -133,11 +133,6 @@ impl Jojobot {
                     .map(|run| jojobot_domain::log::sessions::run_calls(view.sessions, &run.run))
                     .collect::<Result<Vec<_>, _>>()
             })
-            .ok_or_else(|| {
-                session_error(jojobot_domain::session::SessionError::Unreadable {
-                    what: "the sessions State is not available".into(),
-                })
-            })?
             .map_err(session_error)?
             .concat();
 

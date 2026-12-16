@@ -387,40 +387,18 @@ async fn seed_run_on(
     day: jiff::civil::Date,
     began: jiff::Timestamp,
 ) -> jojobot_domain::log::RunId {
-    use jojobot_domain::log::sessions::{Started, prepare_start};
-    use jojobot_domain::log::{LogError, RunId, SessionCardId, command::Prepared};
-    let name = name.to_string();
+    let begin = jojobot_domain::log::sessions::Begin {
+        run: jojobot_domain::log::RunId(name.to_string()),
+        bot: EntityId("bot:assistant".into()),
+        focus: name.to_string(),
+        started_at: began,
+        timezone: None,
+        started_on: Some(day),
+        charter_told: None,
+    };
     handler
         .session_log
-        .execute(
-            None,
-            began,
-            jojobot_domain::log::projection::Member::Sessions,
-            move |view| {
-                let owner = view
-                    .claims
-                    .resolve("bot:assistant")
-                    .cloned()
-                    .ok_or_else(|| LogError::Refused("the world holds no bot:assistant".into()))?;
-                let prepared = prepare_start(
-                    view.sessions,
-                    Started {
-                        run: RunId(name.clone()),
-                        card: SessionCardId(name.clone()),
-                        bot: owner,
-                        focus: name,
-                        started_at: began,
-                        timezone: None,
-                        started_on: Some(day),
-                    },
-                )
-                .map_err(|e| LogError::Refused(e.to_string()))?;
-                Ok::<_, LogError>(Prepared {
-                    events: prepared.events,
-                    answer: (prepared.answer, "seeded run".to_string()),
-                })
-            },
-        )
+        .begin(begin, began)
         .await
         .expect("the run is seeded")
 }

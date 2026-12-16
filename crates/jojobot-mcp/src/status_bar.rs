@@ -182,13 +182,7 @@ impl Jojobot {
             // code), so any rewrite by another identity is news to it.
             None => match asking.card.as_ref() {
                 Some(card) => {
-                    let card = self.session_log.read(|view| {
-                        jojobot_domain::log::sessions::session_by_card(
-                            view.sessions,
-                            &jojobot_domain::log::SessionCardId(card.as_str().to_string()),
-                        )
-                        .ok()
-                    })??;
+                    let card = self.session_log.by_card(card).ok()?;
                     card.charter_told_at.unwrap_or(card.started_at)
                 }
                 None => jojobot_domain::session::NEVER_TOLD,

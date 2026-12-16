@@ -163,27 +163,8 @@ impl Jojobot {
         let appending = async {
             let entry_id = fresh_entry_id();
             let written = self
-                .write_to_run_landing(
-                    &run_id,
-                    |entry: &EntryId| serde_json::json!({ "entry": entry.as_str() }).to_string(),
-                    move |view, run, _at| {
-                        let mut new_entry = new_entry;
-                        new_entry.text = jojobot_domain::session::mention::stored_in(
-                            view.claims,
-                            &new_entry.text,
-                        )?;
-                        let decided = jojobot_domain::log::sessions::prepare_append(
-                            view.sessions,
-                            run,
-                            entry_id,
-                            new_entry,
-                        )?;
-                        Ok(jojobot_domain::log::command::Prepared {
-                            events: decided.events,
-                            answer: decided.answer,
-                        })
-                    },
-                )
+                .session_log
+                .journal(&run_id, entry_id, new_entry, self.clock().now())
                 .await?;
             self.run_of_card(&session)?
                 .entries
@@ -282,22 +263,9 @@ impl Jojobot {
             None => None,
             Some(focus) => {
                 let moving = async {
-                    let theirs = focus.to_string();
-                    self.write_to_run(&run_id, move |view, run, at| {
-                        let theirs =
-                            jojobot_domain::session::mention::stored_in(view.claims, &theirs)?;
-                        let decided = jojobot_domain::log::sessions::prepare_focus(
-                            view.sessions,
-                            run,
-                            &theirs,
-                            at,
-                        )?;
-                        Ok(jojobot_domain::log::command::Prepared {
-                            events: decided.events,
-                            answer: (),
-                        })
-                    })
-                    .await?;
+                    self.session_log
+                        .focus(&run_id, focus.to_string(), self.clock().now())
+                        .await?;
                     self.run_of_card(&session)
                 };
                 match part("focus", None, moving).await {
@@ -630,22 +598,9 @@ impl Jojobot {
         displaced_by: &str,
         role: &str,
     ) -> Result<Option<HolderTakenOver>, SessionError> {
-        let named = run.to_string();
-        let found = match self.session_log.read(|view| {
-            let owner = crate::session::owner_of(&view, bot)?;
-            jojobot_domain::log::sessions::summaries_of(view.sessions, &owner).map(|runs| {
-                runs.into_iter()
-                    .find(|r| r.sid.as_deref() == Some(named.as_str()))
-            })
-        }) {
-            Some(Ok(Some(found))) => found,
-            Some(Ok(None)) => return Ok(None),
-            Some(Err(e)) => return Err(e),
-            None => {
-                return Err(SessionError::Unreadable {
-                    what: "the sessions State is not available".into(),
-                });
-            }
+        let mut runs = self.session_log.summaries_of(bot)?.into_iter();
+        let Some(found) = runs.find(|held| held.sid.as_deref() == Some(run)) else {
+            return Ok(None);
         };
         // **The holder is closed as displaced once it has lost the CLAIMED role.**
         // A holder whose claimed role stayed held keeps it, the claimant is
@@ -681,18 +636,8 @@ impl Jojobot {
             // goes on and tells the claimant which holder is still active.
             let displacing = jojobot_domain::log::RunId(displaced_by.to_string());
             if let Err(e) = self
-                .write_to_run(&found.run, move |view, held, at| {
-                    let decided = jojobot_domain::log::sessions::prepare_close_displaced(
-                        view.sessions,
-                        held,
-                        displacing,
-                        at,
-                    )?;
-                    Ok(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: (),
-                    })
-                })
+                .session_log
+                .close_displaced(&found.run, displacing, self.clock().now())
                 .await
             {
                 tracing::warn!(error = %e, %bot, run, "the run that lost its role could not be closed");

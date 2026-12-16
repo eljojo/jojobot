@@ -3,6 +3,7 @@
 
 mod board;
 mod events;
+mod handle;
 mod imported;
 mod prepare;
 mod reads;
@@ -10,6 +11,7 @@ mod state;
 
 pub use board::*;
 pub use events::*;
+pub use handle::*;
 pub use imported::*;
 pub use prepare::*;
 pub use reads::*;

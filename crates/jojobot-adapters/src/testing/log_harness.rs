@@ -139,8 +139,8 @@ pub struct LogHarness {
     /// The read verbs, answered from the State the seam holds.
     pub reads: Reads,
     pub mail: Arc<jojobot_domain::log::mail::Mail>,
-    /// The door sessions read and write the log through.
-    pub sessions: jojobot_domain::log::command::Log,
+    /// The handle that sessions read and write the log through.
+    pub sessions: jojobot_domain::log::sessions::Sessions,
     /// The lane a call's count is queued on, written to the sessions log.
     pub counting: Arc<crate::counting::Counting>,
 }
@@ -311,7 +311,7 @@ impl LogHarness {
                 .await
                 .expect("the empty sessions import commits");
         }
-        let sessions = jojobot_domain::log::command::Log::new(writer.family_port(), "sessions")
+        let sessions = jojobot_domain::log::sessions::Sessions::over_log(writer.family_port())
             .serialised_by(writer.serial());
         let counting = Arc::new(crate::counting::Counting::new(sessions.clone(), clock));
         let mail = Arc::new(

@@ -1224,16 +1224,12 @@ impl Jojobot {
     /// Whether the run named `holder` of `bot` is an active run. A run that cannot
     /// be read counts as active, so a doubt keeps the holder's role.
     async fn holder_is_active(&self, bot: &EntityId, holder: &str) -> bool {
-        let read = self.session_log.read(|view| {
-            let owner = crate::session::owner_of(&view, bot)?;
-            jojobot_domain::log::sessions::summaries_of(view.sessions, &owner)
-        });
-        match read {
-            Some(Ok(runs)) => runs.iter().any(|run| {
+        match self.session_log.summaries_of(bot) {
+            Ok(runs) => runs.iter().any(|run| {
                 run.sid.as_deref() == Some(holder)
                     && run.state == jojobot_domain::session::SessionState::Active
             }),
-            _ => true,
+            Err(_) => true,
         }
     }
 

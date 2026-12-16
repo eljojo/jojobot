@@ -104,6 +104,7 @@ impl Jojobot {
                 return;
             }
         };
+        let (run, at) = (self.run_for_card(&session), self.clock().now());
         let outcome = match held {
             Some(mut beat) => {
                 beat.count += 1;
@@ -113,21 +114,9 @@ impl Jojobot {
                     beat.examples.push(example.to_string());
                 }
                 let text = beat_text(phrase, &beat);
-                let entry = beat.entry.clone();
-                self.write_to_run(&self.run_for_card(&session), move |view, run, at| {
-                    let decided = jojobot_domain::log::sessions::prepare_amend_beat(
-                        view.sessions,
-                        run,
-                        &entry,
-                        &text,
-                        at,
-                    )?;
-                    Ok(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: (),
-                    })
-                })
-                .await
+                self.session_log
+                    .amend_beat(&run, beat.entry, text, at)
+                    .await
             }
             None => {
                 let beat = Beat {
@@ -136,20 +125,10 @@ impl Jojobot {
                     examples: vec![example.to_string()],
                 };
                 let text = beat_text(phrase, &beat);
-                let new = NewEntry::beat(class, text, self.clock().now(), caller.day);
-                self.write_to_run(&self.run_for_card(&session), move |view, run, _at| {
-                    let decided = jojobot_domain::log::sessions::prepare_append(
-                        view.sessions,
-                        run,
-                        fresh_entry_id(),
-                        new,
-                    )?;
-                    Ok(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: (),
-                    })
-                })
-                .await
+                let new = NewEntry::beat(class, text, at, caller.day);
+                self.session_log
+                    .append(&run, fresh_entry_id(), new, at)
+                    .await
             }
         };
         if let Err(e) = outcome {
@@ -428,21 +407,10 @@ mod tests {
 
         // Somebody edits that comment on the board, in their own words.
         let theirs = "I checked these myself — they are right";
-        let entry = beat.id.clone();
+        let now = jiff::Timestamp::now();
         first
-            .write_to_run(&live[0].run, move |view, run, at| {
-                let decided = jojobot_domain::log::sessions::prepare_amend_beat(
-                    view.sessions,
-                    run,
-                    &entry,
-                    theirs,
-                    at,
-                )?;
-                Ok(jojobot_domain::log::command::Prepared {
-                    events: decided.events,
-                    answer: (),
-                })
-            })
+            .session_log
+            .amend_beat(&live[0].run, beat.id.clone(), theirs.into(), now)
             .await
             .expect("amend ok");
 

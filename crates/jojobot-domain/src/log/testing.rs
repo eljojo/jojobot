@@ -116,7 +116,7 @@ pub fn unlent_mail() -> mail::Mail {
     )
 }
 
-/// The door to a family over a State that cannot be lent.
-pub fn unlent_door(family: &'static str) -> command::Log {
-    command::Log::new(std::sync::Arc::new(Unlent::default()), family)
+/// The sessions handle over a State that cannot be lent.
+pub fn unlent_sessions() -> sessions::Sessions {
+    sessions::Sessions::over_log(std::sync::Arc::new(Unlent::default()))
 }

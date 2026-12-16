@@ -150,7 +150,7 @@ impl Log {
     }
 
     /// The same port, queue and watcher, answering for another family.
-    pub fn for_family(&self, family: &'static str) -> Self {
+    pub(super) fn for_family(&self, family: &'static str) -> Self {
         Log {
             family,
             ..self.clone()

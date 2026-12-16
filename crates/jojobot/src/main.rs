@@ -213,7 +213,7 @@ async fn main() -> anyhow::Result<()> {
         metrics.watch_reads(booted.reads.clone());
     }
     let scraped = jojobot::metrics::Ports {
-        sessions: booted.mailboxes.door("sessions"),
+        sessions: booted.mailboxes.sessions(),
         mailboxes: booted.mailboxes.clone(),
     };
     // **The grants are resolved here, not when the configuration is read**: they
@@ -232,7 +232,7 @@ async fn main() -> anyhow::Result<()> {
         writes: booted.writes,
         reads: booted.reads,
         search: booted.search,
-        session_log: booted.mailboxes.door("sessions"),
+        session_log: booted.mailboxes.sessions(),
         counting: booted.counting.clone(),
         mailboxes: booted.mailboxes,
         teachings: booted.teachings,

@@ -21,9 +21,9 @@ fn stops_after_the_first_edit(world: &jojobot_adapters::testing::TestStore) -> J
                 jojobot_domain::clock::Clock::Real,
             )
             .serialised_by(rail.serial()),
-            sessions: world.mail.door("sessions"),
+            sessions: world.mail.sessions(),
             counting: Arc::new(jojobot_adapters::counting::Counting::new(
-                world.mail.door("sessions"),
+                world.mail.sessions(),
                 jojobot_domain::clock::Clock::Real,
             )),
         },
@@ -197,9 +197,9 @@ async fn over_dolt_a_forward_move_resent_without_an_id_writes_the_leads_the_firs
         crate::MemoryPorts {
             reads: world.reads.clone(),
             writes: world.writes.clone(),
-            sessions: world.mail.door("sessions"),
+            sessions: world.mail.sessions(),
             counting: Arc::new(jojobot_adapters::counting::Counting::new(
-                world.mail.door("sessions"),
+                world.mail.sessions(),
                 jojobot_domain::clock::Clock::Real,
             )),
         },

@@ -194,7 +194,7 @@ pub struct Jojobot {
     /// State as claims.
     mailboxes: Arc<Mail>,
     /// The sessions the log holds, read and written through the writer's door.
-    pub(crate) session_log: jojobot_domain::log::command::Log,
+    pub(crate) session_log: jojobot_domain::log::sessions::Sessions,
     /// Where a call's count is queued.
     pub(crate) counting: Arc<dyn jojobot_domain::usage::Counter>,
     /// The Teachings port — a fourth context: whether a session's handle has
@@ -268,9 +268,9 @@ pub struct MemoryPorts {
     pub reads: jojobot_domain::log::claims::Reads,
     /// **The writes of memory, through one handle.**
     pub writes: jojobot_domain::log::claims::Writes,
-    /// **The door to the sessions the log holds**, which a handler reads and writes
+    /// **The handle on the sessions the log holds**, which a handler reads and writes
     /// through without a port in between.
-    pub sessions: jojobot_domain::log::command::Log,
+    pub sessions: jojobot_domain::log::sessions::Sessions,
     /// **The lane a call's count and served characters are queued on**, written to the
     /// sessions log as one batch. One for the process, so a read that shows a count waits
     /// for every handler's counts.

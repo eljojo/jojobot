@@ -872,9 +872,9 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
         reads: stack.harness.reads.clone(),
         writes: stack.harness.writes.clone(),
         search: stack.search.clone(),
-        session_log: mailboxes.door("sessions"),
+        session_log: mailboxes.sessions(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
-            mailboxes.door("sessions"),
+            mailboxes.sessions(),
             jojobot_domain::clock::Clock::Real,
         )),
         mailboxes: mailboxes.clone(),

@@ -18,11 +18,9 @@ fn read_run(
 
 /// Host a run by an agent, as a boot that named one would.
 async fn host_run(jojobot: &Jojobot, run: &jojobot_domain::log::sessions::Run, agent: &str) {
-    let agent = agent.to_string();
     jojobot
-        .write_to_run(&run.run, move |view, run, at| {
-            jojobot_domain::log::sessions::prepare_agent(view.sessions, run, &agent, at)
-        })
+        .session_log
+        .agent(&run.run, agent.to_string(), jiff::Timestamp::now())
         .await
         .expect("the run is hosted by the agent");
 }

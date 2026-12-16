@@ -78,19 +78,8 @@ impl Jojobot {
         let text = args.entry.clone();
         let amended = async {
             let amended = self
-                .write_to_run(&self.run_for_card(&session), move |view, run, at| {
-                    let text = jojobot_domain::session::mention::stored_in(view.claims, &text)?;
-                    let decided = jojobot_domain::log::sessions::prepare_amend_last(
-                        view.sessions,
-                        run,
-                        &text,
-                        at,
-                    )?;
-                    Ok(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: decided.answer,
-                    })
-                })
+                .session_log
+                .amend_last(&self.run_for_card(&session), text, self.clock().now())
                 .await?;
             self.run_of_card(&session)?
                 .entries

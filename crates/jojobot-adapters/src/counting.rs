@@ -15,11 +15,7 @@ use std::sync::OnceLock;
 use futures_util::FutureExt;
 use jiff::civil::Date;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::command::{Log, Prepared};
-use jojobot_domain::log::projection::Member;
-use jojobot_domain::log::sessions::{UsageKey, prepare_served, prepare_usage};
-use jojobot_domain::log::{ObjectId, RunId};
-use jojobot_domain::session::SessionError;
+use jojobot_domain::log::sessions::{Counted, Sessions};
 use jojobot_domain::usage::{CallKey, Counter};
 use tokio::sync::{mpsc, oneshot};
 
@@ -27,20 +23,19 @@ use tokio::sync::{mpsc, oneshot};
 const BATCH: usize = 256;
 
 enum Work {
-    Count(CallKey),
-    Served(String, u64, Date),
+    Count(Counted),
     Settle(oneshot::Sender<()>),
 }
 
 pub struct Counting {
-    log: Log,
+    log: Sessions,
     clock: Clock,
     /// Opened by the first count, so assembly needs no executor.
     lane: OnceLock<mpsc::UnboundedSender<Work>>,
 }
 
 impl Counting {
-    pub fn new(log: Log, clock: Clock) -> Self {
+    pub fn new(log: Sessions, clock: Clock) -> Self {
         Self {
             log,
             clock,
@@ -79,11 +74,12 @@ impl Counting {
 #[async_trait::async_trait]
 impl Counter for Counting {
     fn count_call(&self, key: CallKey) {
-        self.queue(Work::Count(key));
+        self.queue(Work::Count(Counted::Call(key)));
     }
 
     fn add_served(&self, run: &str, chars: u64, day: Date) {
-        self.queue(Work::Served(run.to_string(), chars, day));
+        let run = run.to_string();
+        self.queue(Work::Count(Counted::Served { run, chars, day }));
     }
 
     /// Wait until every count queued so far has reached the log.
@@ -99,73 +95,27 @@ impl Counter for Counting {
 }
 
 /// Write the counts of one batch as one append, then release the waiters it holds.
-async fn flush(log: &Log, clock: Clock, batch: Vec<Work>) {
-    let (settled, counts): (Vec<_>, Vec<_>) = batch
-        .into_iter()
-        .partition(|work| matches!(work, Work::Settle(_)));
+async fn flush(log: &Sessions, clock: Clock, batch: Vec<Work>) {
+    let (mut counts, mut settled) = (Vec::new(), Vec::new());
+    for work in batch {
+        match work {
+            Work::Count(counted) => counts.push(counted),
+            Work::Settle(done) => settled.push(done),
+        }
+    }
     if !counts.is_empty() {
-        let written = log
-            .execute(None, clock.now(), Member::Sessions, move |view| {
-                let mut events = Vec::new();
-                for work in &counts {
-                    let decided = match work {
-                        Work::Count(key) => usage_key(view.claims, key)
-                            .and_then(|key| prepare_usage(view.sessions, key, 1)),
-                        Work::Served(run, chars, day) => {
-                            prepare_served(view.sessions, &RunId(run.clone()), *day, *chars)
-                        }
-                        Work::Settle(_) => continue,
-                    };
-                    match decided {
-                        Ok(decided) => events.extend(decided.events),
-                        Err(error) => {
-                            tracing::warn!(%error, "a count was refused by the sessions State")
-                        }
-                    }
+        match log.count(counts, clock.now()).await {
+            Ok(refused) => {
+                for error in refused {
+                    tracing::warn!(%error, "a count was refused by the sessions State");
                 }
-                Ok::<_, SessionError>(Prepared {
-                    events,
-                    answer: ((), String::new()),
-                })
-            })
-            .await;
-        if let Err(error) = written {
-            tracing::warn!(%error, "a batch of counts was not written");
+            }
+            Err(error) => tracing::warn!(%error, "a batch of counts was not written"),
         }
     }
-    for work in settled {
-        if let Work::Settle(done) = work {
-            let _ = done.send(());
-        }
+    for done in settled {
+        let _ = done.send(());
     }
-}
-
-/// The log's key of a call: the bot by its permanent id, the run by its public name.
-fn usage_key(
-    claims: &jojobot_domain::log::claims::State,
-    key: &CallKey,
-) -> Result<UsageKey, SessionError> {
-    let bot = match &key.bot {
-        Some(handle) => Some(
-            claims
-                .resolve(handle.as_str())
-                .cloned()
-                .map(|id: ObjectId| id)
-                .ok_or_else(|| SessionError::Refused(format!("no bot answers to {handle}")))?,
-        ),
-        None => None,
-    };
-    let (outcome, fix_by, code) = key.outcome.tokens();
-    let word = |text: &str| (!text.is_empty()).then(|| text.to_string());
-    Ok(UsageKey {
-        bot,
-        run: key.run.clone().map(RunId),
-        day: key.day,
-        verb: key.verb.clone(),
-        outcome: outcome.to_string(),
-        fix_by: word(fix_by),
-        code: word(code),
-    })
 }
 
 #[cfg(test)]

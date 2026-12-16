@@ -409,40 +409,18 @@ pub(crate) async fn seed_run(
     focus: &str,
     started_at: jiff::Timestamp,
 ) -> jojobot_domain::log::RunId {
-    use jojobot_domain::log::sessions::{Started, prepare_start};
-    use jojobot_domain::log::{LogError, RunId, SessionCardId, command::Prepared};
-    let (handle, name, focus) = (format!("bot:{bot}"), name.to_string(), focus.to_string());
+    let begin = jojobot_domain::log::sessions::Begin {
+        run: jojobot_domain::log::RunId(name.to_string()),
+        bot: EntityId(format!("bot:{bot}")),
+        focus: focus.to_string(),
+        started_at,
+        timezone: None,
+        started_on: None,
+        charter_told: None,
+    };
     jojobot
         .session_log
-        .execute(
-            None,
-            started_at,
-            jojobot_domain::log::projection::Member::Sessions,
-            move |view| {
-                let owner = view
-                    .claims
-                    .resolve(&handle)
-                    .cloned()
-                    .ok_or_else(|| LogError::Refused(format!("the world holds no {handle}")))?;
-                let prepared = prepare_start(
-                    view.sessions,
-                    Started {
-                        run: RunId(name.clone()),
-                        card: SessionCardId(name),
-                        bot: owner,
-                        focus,
-                        started_at,
-                        timezone: None,
-                        started_on: None,
-                    },
-                )
-                .map_err(|e| LogError::Refused(e.to_string()))?;
-                Ok::<_, LogError>(Prepared {
-                    events: prepared.events,
-                    answer: (prepared.answer, "seeded run".to_string()),
-                })
-            },
-        )
+        .begin(begin, started_at)
         .await
         .expect("the run is seeded")
 }
@@ -468,24 +446,9 @@ pub(crate) async fn close_seeded(
     to: SessionState,
     at: jiff::Timestamp,
 ) {
-    use jojobot_domain::log::{LogError, command::Prepared};
-    let run = run.clone();
     jojobot
         .session_log
-        .execute(
-            None,
-            at,
-            jojobot_domain::log::projection::Member::Sessions,
-            move |view| {
-                let prepared =
-                    jojobot_domain::log::sessions::prepare_close(view.sessions, &run, to, None, at)
-                        .map_err(|e| LogError::Refused(e.to_string()))?;
-                Ok::<_, LogError>(Prepared {
-                    events: prepared.events,
-                    answer: ((), "closed seeded run".to_string()),
-                })
-            },
-        )
+        .close(run, to, at)
         .await
         .expect("the run is closed");
 }
@@ -508,6 +471,7 @@ pub(crate) async fn seed_unreadable(
     };
     jojobot
         .session_log
+        .log()
         .execute(
             None,
             at,
@@ -576,6 +540,7 @@ pub(crate) async fn seeded_journal(
     let focus = focus.map(str::to_string);
     jojobot
         .session_log
+        .log()
         .execute(
             None,
             at,
@@ -619,35 +584,17 @@ pub(crate) async fn seeded_journal(
 
 /// **The newest entry of the run a handle opens, amended** on the log.
 pub(crate) async fn seeded_amend(jojobot: &Jojobot, sid: &str, entry: &str) {
-    use jojobot_domain::log::{LogError, RunId, command::Prepared};
-    let name = jojobot
+    let held = jojobot
         .registry
         .lookup_key(sid)
-        .expect("the registry holds the handle")
-        .name
-        .0;
-    let (run, text) = (RunId(name), entry.to_string());
-    let at = jiff::Timestamp::now();
+        .expect("the registry holds the handle");
+    let (run, at) = (
+        jojobot_domain::log::RunId(held.name.0),
+        jiff::Timestamp::now(),
+    );
     jojobot
         .session_log
-        .execute(
-            None,
-            at,
-            jojobot_domain::log::projection::Member::Sessions,
-            move |view| {
-                let prepared = jojobot_domain::log::sessions::prepare_amend_last(
-                    view.sessions,
-                    &run,
-                    &text,
-                    at,
-                )
-                .map_err(|e| LogError::Refused(e.to_string()))?;
-                Ok::<_, LogError>(Prepared {
-                    events: prepared.events,
-                    answer: ((), "amended seeded beat".to_string()),
-                })
-            },
-        )
+        .amend_last(&run, entry.to_string(), at)
         .await
         .expect("the beat is amended");
 }
@@ -665,6 +612,7 @@ pub(crate) async fn seeded_wrap(jojobot: &Jojobot, sid: &str) {
     let at = jiff::Timestamp::now();
     jojobot
         .session_log
+        .log()
         .execute(
             None,
             at,
@@ -712,43 +660,14 @@ pub(crate) async fn seeded_wrap(jojobot: &Jojobot, sid: &str) {
 /// **A key issued on the log for a run**, as a boot leaves it: the run is a card already when
 /// it has written, and has none yet when it has not. `hash` is the key's hash, never the key.
 pub(crate) async fn seed_key(jojobot: &Jojobot, bot: &str, run: &str, hash: &str) {
-    use jojobot_domain::log::sessions::{IssueKey, Verifier, prepare_issue_key};
-    use jojobot_domain::log::{LogError, RunId, command::Prepared};
-    let (handle, run, hash) = (
-        format!("bot:{bot}"),
-        RunId(run.to_string()),
-        hash.to_string(),
-    );
-    let at = jiff::Timestamp::now();
     jojobot
         .session_log
-        .execute(
-            None,
-            at,
-            jojobot_domain::log::projection::Member::Sessions,
-            move |view| {
-                let owner = view
-                    .claims
-                    .resolve(&handle)
-                    .cloned()
-                    .ok_or_else(|| LogError::Refused(format!("the world holds no {handle}")))?;
-                let prepared = prepare_issue_key(
-                    view.sessions,
-                    IssueKey {
-                        run,
-                        bot: owner,
-                        verifier: Verifier::try_from(hash).expect("a lowercase hash"),
-                        minted_at: at,
-                        timezone: Some("America/Toronto".to_string()),
-                        day: None,
-                    },
-                )
-                .map_err(|e| LogError::Refused(e.to_string()))?;
-                Ok::<_, LogError>(Prepared {
-                    events: prepared.events,
-                    answer: ((), "seeded key".to_string()),
-                })
-            },
+        .issue_key(
+            jojobot_domain::log::RunId(run.to_string()),
+            EntityId(format!("bot:{bot}")),
+            hash.to_string(),
+            (Some("America/Toronto".to_string()), None),
+            jiff::Timestamp::now(),
         )
         .await
         .expect("the key is issued");
@@ -771,6 +690,7 @@ async fn seed_with(
     use jojobot_domain::log::{LogError, command::Prepared};
     jojobot
         .session_log
+        .log()
         .execute(
             None,
             at,
@@ -1046,6 +966,7 @@ pub(crate) async fn import_legacy_run_on_card(
     let at = jiff::Timestamp::now();
     served
         .sessions
+        .log()
         .execute(
             None,
             at,

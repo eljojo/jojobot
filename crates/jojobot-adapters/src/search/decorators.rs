@@ -586,14 +586,14 @@ impl IndexedMailboxes {
 /// sessions State holds, renders its words through the claims, and brings the index to it.
 /// A State and a names epoch it has already indexed cost no read of the runs.
 pub struct IndexedRuns {
-    log: jojobot_domain::log::command::Log,
+    log: jojobot_domain::log::sessions::Sessions,
     index: Arc<FullTextIndex>,
     /// The log position and the names epoch the last landed reading was taken under.
     last: RwLock<Option<(u64, u64)>>,
 }
 
 impl IndexedRuns {
-    pub fn new(log: jojobot_domain::log::command::Log, index: Arc<FullTextIndex>) -> Self {
+    pub fn new(log: jojobot_domain::log::sessions::Sessions, index: Arc<FullTextIndex>) -> Self {
         IndexedRuns {
             log,
             index,

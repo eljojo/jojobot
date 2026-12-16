@@ -62,7 +62,7 @@ struct Served {
     memory: jojobot_domain::log::claims::Reads,
     writes: jojobot_domain::log::claims::Writes,
     mailboxes: Arc<jojobot_domain::log::mail::Mail>,
-    session_log: jojobot_domain::log::command::Log,
+    session_log: jojobot_domain::log::sessions::Sessions,
     _stop: CancellationToken,
 }
 
@@ -106,9 +106,9 @@ async fn serve_over(
         },
         writes: stack.harness.writes.clone(),
         search: stack.search.clone(),
-        session_log: mailboxes.door("sessions"),
+        session_log: mailboxes.sessions(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
-            mailboxes.door("sessions"),
+            mailboxes.sessions(),
             jojobot_domain::clock::Clock::Real,
         )),
         mailboxes: mailboxes.clone(),
@@ -171,7 +171,7 @@ async fn serve_over(
         addr,
         memory: reads,
         writes,
-        session_log: mailboxes.door("sessions"),
+        session_log: mailboxes.sessions(),
         mailboxes,
         _stop: ct,
     }

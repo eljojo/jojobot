@@ -129,17 +129,8 @@ impl Jojobot {
         if let Some(card) = &caller.card
             && let Some(run) = self.run_id_of_card(card)
             && let Err(error) = self
-                .write_to_run(&run, move |view, held, _at| {
-                    let decided = jojobot_domain::log::sessions::prepare_charter_told(
-                        view.sessions,
-                        held,
-                        at,
-                    )?;
-                    Ok(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: (),
-                    })
-                })
+                .session_log
+                .charter_told(&run, at, self.clock().now())
                 .await
         {
             tracing::warn!(%error, "the moment a charter was read could not be kept");

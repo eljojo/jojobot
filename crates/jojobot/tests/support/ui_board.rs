@@ -201,7 +201,7 @@ pub async fn seed_over_writes(store: &jojobot_domain::log::claims::Writes) {
 async fn seed_mail_and_runs(
     bot: &EntityId,
     mailboxes: &Mail,
-    sessions: &jojobot_domain::log::command::Log,
+    sessions: &jojobot_domain::log::sessions::Sessions,
 ) {
     let box_name = MailboxName("otto".to_string());
     mailboxes
@@ -279,97 +279,55 @@ async fn seed_mail_and_runs(
 /// **A run put onto the sessions log, with its beats**, as a boot and its journal leave it:
 /// the run starts under `name`, which is also its card, and each beat is one entry.
 pub async fn seed_log_run(
-    log: &jojobot_domain::log::command::Log,
+    log: &jojobot_domain::log::sessions::Sessions,
     bot: &str,
     name: &str,
     focus: &str,
     at: jiff::Timestamp,
     beats: &[(&str, jiff::Timestamp)],
 ) {
-    use jojobot_domain::log::command::Prepared;
-    use jojobot_domain::log::projection::Member;
-    use jojobot_domain::log::sessions::{Started, prepare_append, prepare_start, session};
-    use jojobot_domain::log::{LogError, RunId, SessionCardId};
+    use jojobot_domain::log::RunId;
+    use jojobot_domain::log::sessions::Begin;
     use jojobot_domain::session::{EntryId, NewEntry};
-    let (handle, name, focus) = (bot.to_string(), name.to_string(), focus.to_string());
-    let run = RunId(name.clone());
-    log.execute(None, at, Member::Sessions, move |view| {
-        let owner = view
-            .claims
-            .resolve(&handle)
-            .cloned()
-            .ok_or_else(|| LogError::Refused(format!("the world holds no {handle}")))?;
-        let prepared = prepare_start(
-            view.sessions,
-            Started {
-                run: RunId(name.clone()),
-                card: SessionCardId(name),
-                bot: owner,
-                focus,
-                started_at: at,
-                timezone: None,
-                started_on: None,
-            },
-        )
-        .map_err(|e| LogError::Refused(e.to_string()))?;
-        Ok::<_, LogError>(Prepared {
-            events: prepared.events,
-            answer: ((), "seeded run".to_string()),
-        })
-    })
-    .await
-    .expect("the run starts");
-    for (text, written_at) in beats {
-        let (run, text, written_at) = (run.clone(), text.to_string(), *written_at);
-        log.execute(None, written_at, Member::Sessions, move |view| {
-            let held = session(view.sessions, &run)
-                .map_err(|e| LogError::Refused(e.to_string()))?
-                .entries
-                .len();
-            let prepared = prepare_append(
-                view.sessions,
-                &run,
-                EntryId(format!("e{}", held + 1)),
-                NewEntry::manual(text, written_at, None),
-            )
-            .map_err(|e| LogError::Refused(e.to_string()))?;
-            Ok::<_, LogError>(Prepared {
-                events: prepared.events,
-                answer: ((), "seeded beat".to_string()),
-            })
-        })
-        .await
-        .expect("the beat is recorded");
+    let run = RunId(name.to_string());
+    let begin = Begin {
+        run: run.clone(),
+        bot: EntityId(bot.to_string()),
+        focus: focus.to_string(),
+        started_at: at,
+        timezone: None,
+        started_on: None,
+        charter_told: None,
+    };
+    log.begin(begin, at).await.expect("the run starts");
+    for (held, (text, written_at)) in beats.iter().enumerate() {
+        let (entry, new) = (
+            EntryId(format!("e{}", held + 1)),
+            NewEntry::manual(*text, *written_at, None),
+        );
+        log.append(&run, entry, new, *written_at)
+            .await
+            .expect("the beat is recorded");
     }
 }
 
 /// **Characters served to a seeded run on a day**, as a served answer leaves them.
 pub async fn seed_log_served(
-    log: &jojobot_domain::log::command::Log,
+    log: &jojobot_domain::log::sessions::Sessions,
     run: &str,
     day: Date,
     chars: u64,
 ) {
-    use jojobot_domain::log::command::Prepared;
-    use jojobot_domain::log::projection::Member;
-    use jojobot_domain::log::{LogError, RunId};
-    let run = RunId(run.to_string());
-    log.execute(
-        None,
-        jiff::Timestamp::now(),
-        Member::Sessions,
-        move |view| {
-            let prepared =
-                jojobot_domain::log::sessions::prepare_served(view.sessions, &run, day, chars)
-                    .map_err(|e| LogError::Refused(e.to_string()))?;
-            Ok::<_, LogError>(Prepared {
-                events: prepared.events,
-                answer: ((), "seeded served".to_string()),
-            })
-        },
-    )
-    .await
-    .expect("the served characters are counted");
+    let served = jojobot_domain::log::sessions::Counted::Served {
+        run: run.to_string(),
+        chars,
+        day,
+    };
+    let refused = log
+        .count(vec![served], jiff::Timestamp::now())
+        .await
+        .expect("the served characters are counted");
+    assert!(refused.is_empty(), "{refused:?}");
 }
 
 /// **The board over the log**: the writes, the reads and the search index of one log stack,

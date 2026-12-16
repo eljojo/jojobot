@@ -2581,7 +2581,7 @@ impl Jojobot {
                 {
                     let named = jojobot_domain::session::SessionId(subject.slug().to_string());
                     if !runs.iter().any(|(run, _)| run.id.0 == named.as_str())
-                        && let Some(run) = view_run::named_run(&self.session_log, &named)?
+                        && let Some(run) = self.session_log.named(named.as_str())?
                     {
                         runs.push(run);
                     }
@@ -4437,28 +4437,10 @@ impl Jojobot {
                     debug_assert!(prose.is_empty());
                     let id =
                         jojobot_domain::session::SessionId(object.entity.id.slug().to_string());
-                    let full = self.session_log.read(|view| {
-                        jojobot_domain::log::sessions::session_by_card(
-                            view.sessions,
-                            &jojobot_domain::log::SessionCardId(id.as_str().to_string()),
-                        )
-                        .map(|mut run| {
-                            let owner = view
-                                .claims
-                                .handle(&run.bot)
-                                .unwrap_or_else(|| EntityId(run.bot.0.clone()));
-                            // Stored as badges, served as the handles the things wear today.
-                            jojobot_domain::session::mention::rendered_run(view.claims, &mut run);
-                            jojobot_domain::session::projected(&run, &owner).prose
-                        })
-                    });
-                    match full.unwrap_or_else(|| {
-                        Err(jojobot_domain::session::SessionError::Unreadable {
-                            what: "the sessions State is not available".into(),
-                        })
-                    }) {
-                        Ok(prose) => {
-                            object.prose = Some(prose);
+                    match self.session_log.served(&id) {
+                        Ok((run, owner)) => {
+                            object.prose =
+                                Some(jojobot_domain::session::projected(&run, &owner).prose);
                         }
                         Err(e) => return Some(session_declined_for(e, &id, caller_sid)),
                     }
@@ -4507,7 +4489,7 @@ impl Jojobot {
                     }
                     let id =
                         jojobot_domain::session::SessionId(object.entity.id.slug().to_string());
-                    let read = self.session_log.read(|view| {
+                    let read = self.session_log.ask(|view| {
                         use jojobot_domain::log::sessions as reads;
                         let run = reads::session_by_card(
                             view.sessions,
@@ -4538,11 +4520,7 @@ impl Jojobot {
                             })
                         }
                     });
-                    let traced = match read.unwrap_or_else(|| {
-                        Err(jojobot_domain::session::SessionError::Unreadable {
-                            what: "the sessions State is not available".into(),
-                        })
-                    }) {
+                    let traced = match read {
                         Ok(traced) => traced,
                         Err(e) => return Some(session_declined_for(e, &id, caller_sid)),
                     };

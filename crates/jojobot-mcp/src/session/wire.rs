@@ -3,30 +3,9 @@
 
 use super::*;
 
-/// **The object a bot's handle names**, for a decision over the sessions State: a run is held
-/// under the permanent id of its bot, never under the handle the bot wears now.
-pub(crate) fn owner_of(
-    view: &jojobot_domain::log::projection::FamilyView<'_>,
-    bot: &EntityId,
-) -> Result<jojobot_domain::log::ObjectId, SessionError> {
-    view.claims
-        .resolve(bot.as_str())
-        .cloned()
-        .ok_or_else(|| SessionError::Refused(format!("no object answers to {bot}")))
-}
-
 /// **A fresh id for a journal entry**, drawn as every other record id is.
 pub(crate) fn fresh_entry_id() -> EntryId {
     EntryId(jojobot_domain::handle::draw(12))
-}
-
-/// **The name a run answers to**: its public name, or its card id when it has none.
-pub(crate) fn run_name_of(
-    state: &jojobot_domain::log::sessions::State,
-    run: &jojobot_domain::log::RunId,
-) -> String {
-    jojobot_domain::log::sessions::public_name(state, run)
-        .map_or_else(|| run.0.clone(), str::to_string)
 }
 
 /// Prose reduced to one line a display field can carry.

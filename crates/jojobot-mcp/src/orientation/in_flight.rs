@@ -147,25 +147,7 @@ impl Jojobot {
     /// was.
     async fn in_flight_of(&self, bot: &EntityId, wrapped: bool) -> Option<serde_json::Value> {
         let now = self.clock().now();
-        let board = match self
-            .session_log
-            .read(|view| {
-                let owner = view
-                    .claims
-                    .resolve(bot.as_str())
-                    .ok_or_else(|| SessionError::Refused(format!("no object answers to {bot}")))?;
-                jojobot_domain::log::sessions::find_without_sweeping(
-                    view.sessions,
-                    owner,
-                    now,
-                    None,
-                )
-            })
-            .unwrap_or_else(|| {
-                Err(SessionError::Unreadable {
-                    what: "the sessions State is not available".into(),
-                })
-            }) {
+        let board = match self.session_log.board(bot, now, None) {
             Ok(board) => board,
             Err(e) => {
                 tracing::warn!(error = %e, %bot, "the board could not be read for a refusal");

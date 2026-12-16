@@ -130,7 +130,7 @@ pub fn assemble_ports(indexed: Arc<IndexedMemory>, bare_mail: Arc<Mail>, clock: 
     ));
     mail_index.subscribe();
     // **A bot's own runs, indexed for search alone**, from the sessions State the writer holds.
-    let session_log = mail_mentioned.door("sessions");
+    let session_log = mail_mentioned.sessions();
     let session_runs = Arc::new(IndexedRuns::new(session_log.clone(), indexed.index()));
 
     // **The retrieval port over all three halves.** Each refreshes itself
@@ -735,7 +735,7 @@ pub async fn run_startup_passes(
     // **The runs a boot handed a key and that have not written yet** come back in the same
     // read: their key is an event of the log, and one past its keep window opens nothing.
     match mailboxes
-        .door("sessions")
+        .sessions()
         .read(|view| registry.rebuild_from_log(&view, clock.now()))
     {
         Some(Ok(rebuilt)) => {
@@ -1429,16 +1429,18 @@ mod tests {
         let indexed = Arc::new(world.indexed().await);
         let writer = indexed.writer();
         let wired = assemble_ports(indexed, world.mail.clone(), Clock::Real);
-        let log = wired.mailboxes.door("sessions");
+        let log = wired.mailboxes.sessions();
         let run = RunId("ab12".into());
         let at = jiff::Timestamp::UNIX_EPOCH;
         let write = |text: &'static str, amend: bool| {
             let (log, run) = (log.clone(), run.clone());
             let bot = bot.clone();
             async move {
-                log.execute(Some(run.0.clone()), at, Member::Sessions, move |view| {
-                    let events =
-                        if jojobot_domain::log::sessions::session(view.sessions, &run).is_ok() {
+                log.log()
+                    .execute(Some(run.0.clone()), at, Member::Sessions, move |view| {
+                        let events = if jojobot_domain::log::sessions::session(view.sessions, &run)
+                            .is_ok()
+                        {
                             let decided = if amend {
                                 prepare_amend_last(view.sessions, &run, text, at)?
                             } else {
@@ -1469,12 +1471,12 @@ mod tests {
                             )?
                             .events
                         };
-                    Ok::<_, jojobot_domain::session::SessionError>(Prepared {
-                        events,
-                        answer: ((), "session write".to_string()),
+                        Ok::<_, jojobot_domain::session::SessionError>(Prepared {
+                            events,
+                            answer: ((), "session write".to_string()),
+                        })
                     })
-                })
-                .await
+                    .await
             }
         };
         write("cobalt", false).await.unwrap();

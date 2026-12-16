@@ -1391,7 +1391,7 @@ impl Jojobot {
                 Ok(runs) => runs,
                 Err(e) => return memory_declined("capture", e).map(Err),
             };
-            match self.run_starts_of(&subject) {
+            match self.session_log.run_starts(&subject) {
                 Ok(runs) => jojobot_domain::memory::aging_cutoff(
                     &jojobot_domain::session::history::start_moments(&runs),
                     ages_after,

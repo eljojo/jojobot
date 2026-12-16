@@ -60,8 +60,8 @@ pub struct AppState {
     /// The Mail handle backing the mailbox tools. It borrows the mail family
     /// from the shared writer State and appends through that same writer.
     pub mailboxes: Arc<Mail>,
-    /// **The door to the sessions the log holds**, on the writer's port and queue.
-    pub session_log: jojobot_domain::log::command::Log,
+    /// **The handle on the sessions the log holds**, on the writer's port and queue.
+    pub session_log: jojobot_domain::log::sessions::Sessions,
     /// **The lane a call's count and served characters are queued on**, written to the
     /// sessions log as one batch.
     pub counting: Arc<dyn jojobot_domain::usage::Counter>,

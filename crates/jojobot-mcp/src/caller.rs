@@ -244,10 +244,7 @@ impl Jojobot {
         {
             // The codes a wrap handed out and nobody has used. A read that
             // fails here lets the call through rather than inventing a refusal.
-            if let Some(Ok(runs)) = self
-                .session_log
-                .read(|view| jojobot_domain::log::sessions::all_sessions(view.sessions))
-            {
+            if let Ok(runs) = self.session_log.all() {
                 'runs: for run in &runs {
                     if let jojobot_domain::log::sessions::Window::Offered(held) = &run.window
                         && tokens
@@ -707,45 +704,21 @@ impl Jojobot {
             .registry
             .charter_told_at(caller.sid.as_str())
             .unwrap_or(jojobot_domain::session::NEVER_TOLD);
-        let (bot, name, zone, day) = (
-            caller.bot.clone(),
-            caller.sid.as_str().to_string(),
-            caller.zone.clone(),
-            caller.day,
-        );
+        let begin = jojobot_domain::log::sessions::Begin {
+            run: jojobot_domain::log::RunId(caller.sid.as_str().to_string()),
+            bot: caller.bot.clone(),
+            focus,
+            // **The run begins when it was minted, not when its first write made the record.**
+            // The write that makes the record is stamped before the record exists, so a start
+            // taken here would fall after that write and a thought it kept would read as older
+            // than the run that kept it.
+            started_at: began,
+            timezone: caller.zone.clone(),
+            started_on: caller.day,
+            charter_told: Some(told),
+        };
         self.session_log
-            .execute(
-                Some(name.clone()),
-                now,
-                jojobot_domain::log::projection::Member::Sessions,
-                move |view| {
-                    let decided = jojobot_domain::log::sessions::prepare_begin(
-                        view.sessions,
-                        jojobot_domain::log::sessions::Started {
-                            run: jojobot_domain::log::RunId(name.clone()),
-                            card: jojobot_domain::log::SessionCardId(name),
-                            bot: crate::session::owner_of(&view, &bot)?,
-                            // A focus carrying the stored mark stays as sent: the verb that
-                            // brought it refuses it in its own words.
-                            focus: jojobot_domain::session::mention::stored_in(view.claims, &focus)
-                                .unwrap_or(focus),
-                            // **The run begins when it was minted, not when its first
-                            // write made the record.** The write that makes the record is
-                            // stamped before the record exists, so a start taken here
-                            // would fall after that write and a thought it kept would read
-                            // as older than the run that kept it.
-                            started_at: began,
-                            timezone: zone,
-                            started_on: day,
-                        },
-                        told,
-                    )?;
-                    Ok::<_, SessionError>(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: ((), "run started".to_string()),
-                    })
-                },
-            )
+            .begin(begin, now)
             .await
             .map_err(session_error)?;
         // The registry learns the card here — this is the moment one exists.

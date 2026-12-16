@@ -741,7 +741,7 @@ pub async fn track_app_write(
 /// The ports a scrape reads its gauges from.
 #[derive(Clone)]
 pub struct Ports {
-    pub sessions: jojobot_domain::log::command::Log,
+    pub sessions: jojobot_domain::log::sessions::Sessions,
     pub mailboxes: Arc<Mail>,
 }
 
@@ -816,7 +816,7 @@ mod tests {
             .written()
             .expect("not blocked");
         let ports = Ports {
-            sessions: memory.mail.door("sessions"),
+            sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
         let closed = Metrics::new();
@@ -865,7 +865,7 @@ mod tests {
         );
         metrics.call_answered("recall", CallEnd::Answered, "", Duration::ZERO);
         let ports = Ports {
-            sessions: memory.mail.door("sessions"),
+            sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
         let text = metrics.scrape(&ports).await;
@@ -906,7 +906,7 @@ mod tests {
         metrics.call_answered("capture", CallEnd::Answered, "", Duration::from_millis(50));
         metrics.call_answered("capture", CallEnd::Answered, "", Duration::from_millis(150));
         let ports = Ports {
-            sessions: memory.mail.door("sessions"),
+            sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
         let text = metrics.scrape(&ports).await;
@@ -945,7 +945,7 @@ mod tests {
         let memory = LogHarness::boot(&Default::default(), &[]).await;
         let metrics = Metrics::new().with_allocator(answers_once);
         let ports = Ports {
-            sessions: memory.mail.door("sessions"),
+            sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
         let line = |text: &str, name: &str| -> String {
@@ -1014,7 +1014,7 @@ mod tests {
         metrics.refresh_every = Duration::ZERO;
         metrics.watch_reads(reads_of(&memory));
         let ports = Ports {
-            sessions: memory.mail.door("sessions"),
+            sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
         let bytes = |text: &str| -> u64 {
@@ -1080,7 +1080,7 @@ mod tests {
         metrics.refresh_every = Duration::ZERO;
         metrics.watch_reads(reads_of(&memory));
         let ports = Ports {
-            sessions: memory.mail.door("sessions"),
+            sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
         let bytes = |text: &str| -> u64 {
@@ -1118,7 +1118,7 @@ mod tests {
     async fn a_scrape_says_the_payload_beside_the_resident_bytes() {
         let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         let ports = Ports {
-            sessions: memory.mail.door("sessions"),
+            sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
         let subject = EntityId("person:milhouse".into());
@@ -1205,7 +1205,7 @@ mod tests {
             .written()
             .expect("not blocked");
         let ports = Ports {
-            sessions: served.mail.door("sessions"),
+            sessions: served.mail.sessions(),
             mailboxes: served.mail.clone(),
         };
         let count = |lender: Arc<dyn jojobot_domain::log::projection::FamilyLender>| {
@@ -1263,7 +1263,7 @@ mod tests {
     async fn a_scrape_inside_the_interval_serves_the_last_read() {
         let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         let ports = Ports {
-            sessions: memory.mail.door("sessions"),
+            sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
         let people = |text: &str| {

@@ -50,7 +50,7 @@ pub enum WorkingOn {
 /// on its own.
 pub async fn working_on_of(
     reads: &Reads,
-    sessions: &jojobot_domain::log::command::Log,
+    sessions: &jojobot_domain::log::sessions::Sessions,
     bot: &EntityId,
 ) -> Result<WorkingOn, MemoryError> {
     let Some(value) = reads.fields(bot).await?.remove(WORKING_ON) else {
@@ -242,7 +242,7 @@ pub use jojobot_query_api::{BotWrites, Declaration, declarations_from};
 /// holds the two ports.
 pub async fn stale_working_on_bots(
     reads: &Reads,
-    sessions: &jojobot_domain::log::command::Log,
+    sessions: &jojobot_domain::log::sessions::Sessions,
 ) -> BTreeSet<EntityId> {
     if let Err(e) = reads.at(|_| ()) {
         tracing::warn!(error = %e, "could not read the State to decide working_on");

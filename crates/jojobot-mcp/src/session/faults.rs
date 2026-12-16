@@ -117,7 +117,7 @@ impl SessionFaults {
             parked: Mutex::new(None),
         });
         let mut jojobot = jojobot;
-        jojobot.session_log = jojobot_domain::log::command::Log::new(faults.clone(), "sessions")
+        jojobot.session_log = jojobot_domain::log::sessions::Sessions::over_log(faults.clone())
             .serialised_by(served.writer().serial());
         (jojobot, faults)
     }
