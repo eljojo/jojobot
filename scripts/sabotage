@@ -332,10 +332,11 @@ TESTS_RUN = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed;", re.MU
 class Stop:
     """A stop is a request, never an exception that can interrupt the restore."""
 
-    def __init__(self):
+    def __init__(self, runner_owner=False):
         self.code = 0
         self.child = None
         self.ender = None
+        self.runner_owner = runner_owner
         if sys.platform == "linux":
             import ctypes
 
@@ -347,9 +348,6 @@ class Stop:
             if libc.prctl(pr_set_child_subreaper, 1, 0, 0, 0) != 0:
                 number = ctypes.get_errno()
                 raise OSError(number, os.strerror(number))
-        # Children the tool already has are the caller's, such as the `tee` of a
-        # `>(tee log)`. Only what a runner leaves behind is stopped.
-        self.earlier = self.children() if sys.platform == "linux" else set()
 
     def request(self, number, _frame):
         if self.code:
@@ -362,6 +360,15 @@ class Stop:
             self.kill_tree(self.child)
 
     def kill_tree(self, child):
+        if sys.platform == "linux" and not self.runner_owner:
+            # Only the runner's subreaper owns its adopted children. The outer
+            # tool can also adopt descendants of children it had before the run.
+            if child.poll() is None:
+                try:
+                    os.kill(child.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            return
         # A reaped leader can leave descendants holding the runner's pipes.
         try:
             os.killpg(child.pid, signal.SIGKILL)
@@ -393,7 +400,7 @@ class Stop:
         # Each killed parent hands its children to this subreaper, including
         # children that left the runner's session and still own its pipes.
         while True:
-            children = {pid for pid in self.children() - self.earlier if not self.shared(pid)}
+            children = {pid for pid in self.children() if not self.shared(pid)}
             if not children:
                 return
             for pid in children:
@@ -427,6 +434,11 @@ class Stop:
             return False
 
     def start(self, command, **streams):
+        if sys.platform == "linux" and not self.runner_owner:
+            command = [sys.executable, "-c",
+                       "import runpy, sys; module = runpy.run_path(sys.argv[1], "
+                       "run_name='sabotage_runner'); sys.exit(module['owned_runner'](sys.argv[2:]))",
+                       os.path.abspath(__file__), *command]
         # The runner's descendants own its pipes too. Give them a group that
         # can be stopped without signalling this tool or its caller.
         self.child = subprocess.Popen(command, start_new_session=True, **streams)
@@ -435,6 +447,23 @@ class Stop:
         self.ender = threading.Thread(target=self.end_with_runner, args=(self.child,), daemon=True)
         self.ender.start()
         return self.child
+
+
+def owned_runner(command):
+    # This fresh subreaper has no caller-owned children. Finish its cleanup
+    # before exiting, so the outer tool restores only after owned writers stop.
+    stop = Stop(runner_owner=True)
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, stop.request)
+    code, _, _ = run_and_keep(command, stop)
+    if stop.code:
+        return stop.code
+    if code < 0:
+        number = -code
+        if number not in (signal.SIGKILL, signal.SIGSTOP):
+            signal.signal(number, signal.SIG_DFL)
+        os.kill(os.getpid(), number)
+    return code
 
 
 def run_and_keep(command, stop):

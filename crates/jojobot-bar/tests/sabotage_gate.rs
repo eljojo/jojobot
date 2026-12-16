@@ -339,6 +339,18 @@ if phase in ('exits', 'probe_exits'):
     while not (root/'daemon').exists():
         assert time.monotonic() < until, 'the build daemon did not start'
         time.sleep(0.005)
+    (root/'spawn-earlier-descendant').touch()
+    until = time.monotonic() + 5
+    while True:
+        assert time.monotonic() < until, 'the earlier descendant was not adopted by the tool'
+        try:
+            pid = (root/'earlier-descendant').read_text()
+            state, parent, *_ = pathlib.Path('/proc', pid, 'stat').read_text().rsplit(')', 1)[1].split()
+            if parent == (root/'tool-pid').read_text() and state not in ('Z', 'X'):
+                break
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+        time.sleep(0.005)
 (root/'ready.partial').write_text(str(os.getpgrp() if phase == 'pipe' else os.getpid()))
 (root/'ready.partial').replace(root/'ready')
 if phase == 'sessions_orphan':
@@ -389,13 +401,34 @@ sys.argv = sys.argv[2:]
 runpy.run_path(sys.argv[0], run_name='__main__')
 '''
 watching = '''
-import pathlib, runpy, shutil, subprocess, sys
+import os, pathlib, runpy, shutil, subprocess, sys
 root = pathlib.Path(sys.argv[1])
 # A child the tool already had when it started, as a shell's `>(tee log)` leaves one.
 earlier = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
     start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
     stderr=subprocess.DEVNULL)
 (root/'earlier').write_text(str(earlier.pid))
+# This earlier parent creates its leaf only after the runner starts, then exits.
+prior = """
+import os, pathlib, subprocess, sys, time
+root = pathlib.Path(sys.argv[1])
+until = time.monotonic() + 10
+while not (root/'spawn-earlier-descendant').exists():
+    if time.monotonic() >= until:
+        sys.exit(0)
+    time.sleep(0.005)
+leaf = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
+    start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL)
+(root/'earlier-descendant.partial').write_text(str(leaf.pid))
+(root/'earlier-descendant.partial').replace(root/'earlier-descendant')
+os._exit(0)
+"""
+earlier_parent = subprocess.Popen([sys.executable, '-c', prior, str(root)],
+    start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL)
+(root/'earlier-parent').write_text(str(earlier_parent.pid))
+(root/'tool-pid').write_text(str(os.getpid()))
 copy = shutil.copyfile
 def copying(source, target, *args, **kwargs):
     # The restore must find the leftover writer already stopped.
@@ -487,7 +520,7 @@ for attempt, (phase, number, group) in enumerate(rows):
                 assert len({os.getsid(pid) for pid in escaped_pids} | {int(ready.read_text())}) == 3
             if phase in ('exits', 'probe_exits'):
                 assert len(escaped_pids) == 1
-                spared = [int((root/name).read_text()) for name in ('daemon', 'earlier')]
+                spared = [int((root/name).read_text()) for name in ('daemon', 'earlier', 'earlier-descendant')]
                 groups.update(spared)
             if phase == 'pipe':
                 # Absence proves wait() reaped the leader before cancellation.
@@ -546,9 +579,13 @@ for attempt, (phase, number, group) in enumerate(rows):
                 assert not (root/'alive-at-restore').exists(), f'the writer outlived the restore\n{out}'
                 assert not gone(spared[0]), f'the build daemon was stopped\n{out}\n{err}'
                 assert not gone(spared[1]), f'an earlier child of the tool was stopped\n{out}\n{err}'
+                assert not gone(spared[2]), f'an earlier child adopted leaf was stopped\n{out}\n{err}'
             if case not in ('parent', 'pipe_parent', 'escaped_parent'):
                 assert child.returncode == expected, f'exit {child.returncode}, expected {expected}\n{out}\n{err}'
         finally:
+            if phase in ('exits', 'probe_exits'):
+                groups.update(int(p.read_text()) for name in ('earlier', 'earlier-parent', 'earlier-descendant')
+                              if (p := root/name).exists())
             for pgid in groups:
                 try:
                     os.killpg(pgid, signal.SIGKILL)
