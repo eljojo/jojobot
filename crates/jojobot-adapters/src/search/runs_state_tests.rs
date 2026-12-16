@@ -101,3 +101,57 @@ async fn a_beat_in_the_sessions_state_is_held_under_its_bots_handle_and_a_new_be
         2
     );
 }
+
+/// **A capture writes the one document its claim is**, however many claims its subject
+/// holds, and leaves the mail and the runs alone.
+#[tokio::test]
+async fn a_capture_on_a_thing_with_a_thousand_claims_writes_one_document() {
+    use jojobot_domain::memory::NewFact;
+    use std::sync::atomic::Ordering;
+
+    let world = a_world_with_a_bot("bot:milhouse").await;
+    let subject = EntityId("bot:milhouse".into());
+    let capture = async |content: String| {
+        world
+            .writes
+            .capture(NewFact::about(
+                subject.clone(),
+                content,
+                jiff::civil::date(2026, 7, 1),
+            ))
+            .await
+            .expect("the capture lands")
+            .written()
+            .expect("nothing blocks it");
+    };
+    for n in 0..1_000 {
+        capture(format!("alpha observation {n}")).await;
+    }
+    let bot = owner_of(&world, "bot:milhouse");
+    append(&world, vec![started(&bot), beat("e1", 1, "runword")]).await;
+    let memory = world.indexed().await;
+    let index = memory.index();
+    let runs = IndexedRuns::new(world.sessions.clone(), index.clone());
+    runs.rebuild().expect("the runs read");
+
+    let before = index.documents_written.load(Ordering::SeqCst);
+    let beats_before = index.session_entries_written();
+    capture("zeppelins".into()).await;
+    memory.writer().drain().await;
+    runs.rebuild().expect("the runs read again");
+
+    assert_eq!(
+        index
+            .search(&SearchQuery::text("zeppelins"))
+            .expect("the search answers")
+            .len(),
+        1,
+        "the new claim is found"
+    );
+    assert_eq!(index.session_entries_written(), beats_before);
+    assert_eq!(
+        index.documents_written.load(Ordering::SeqCst) - before,
+        1,
+        "one new claim is one new document"
+    );
+}

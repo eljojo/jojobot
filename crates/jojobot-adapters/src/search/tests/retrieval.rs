@@ -5,13 +5,13 @@ use super::*;
 /// Disjoint questions share one corpus. The paired claims keep the same text and
 /// dates as the individual ranking witnesses, so an order assertion still has a
 /// competing match. Document ids deliberately differ from entity handles.
-fn question_corpus() -> FullTextIndex {
+fn question_corpus() -> IndexOver {
     let alpha = "person:alpha";
     let day = date(2026, 8, 25);
     index_of(vec![
         scan(
             "doc-alpha",
-            Some(entity(alpha, "Alpha")),
+            entity(alpha, "Alpha"),
             "",
             vec![
                 fact(alpha, "f1", "winter kayak trip", date(2024, 1, 1)),
@@ -32,10 +32,10 @@ fn question_corpus() -> FullTextIndex {
         // terse facts rather than merely agreeing with the text scorer.
         scan(
             "doc-guild",
-            Some(entity(
+            entity(
                 "org:contract-guild",
                 "Guild of the Northern Riverside Makers and Menders",
-            )),
+            ),
             "",
             vec![
                 fact("org:contract-guild", "f1", "guild", date(2026, 1, 1)),
@@ -44,10 +44,10 @@ fn question_corpus() -> FullTextIndex {
         ),
         scan(
             "doc-homer",
-            Some(Entity {
+            Entity {
                 aliases: vec!["Max Power".into()],
                 ..entity("person:homer", "Homer Simpson")
-            }),
+            },
             "",
             vec![fact(
                 "person:homer",
@@ -58,7 +58,7 @@ fn question_corpus() -> FullTextIndex {
         ),
         scan(
             "doc-milhouse",
-            Some(entity("person:milhouse", "Milhouse")),
+            entity("person:milhouse", "Milhouse"),
             "",
             vec![
                 fact(
@@ -250,67 +250,6 @@ fn retrieval_questions_keep_their_order_and_controls() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// **The hand-built doc holds what the store would hold.**
-///
-/// [`scan`] stands in for a store, so the day it stops folding the way the
-/// store folds it is a fake telling the tests a story about a system that
-/// does not exist. The records here are the awkward pair: one taken back,
-/// and the account that took it back — which carries the marker key
-/// jojobot writes itself and no thing holds.
-#[tokio::test]
-async fn a_hand_built_doc_holds_what_the_store_would_hold() {
-    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
-    let who = EntityId::person("person:milhouse");
-    world
-        .writes
-        .add_entity(NewEntity::new(who.clone(), "Milhouse", "user-named"))
-        .await
-        .expect("the entity lands")
-        .written()
-        .expect("nothing to disambiguate");
-    let claim = world
-        .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: [("crates".to_string(), "4".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(who.clone(), "four crates arrived", date(2026, 4, 18))
-        }))
-        .await
-        .expect("the claim lands")
-        .written()
-        .expect("nothing to disambiguate");
-    world
-        .writes
-        .retract(
-            &claim.address(),
-            Some("it was three"),
-            date(2026, 4, 19),
-            &EntityId("bot:sigma".into()),
-            None,
-        )
-        .await
-        .expect("the retraction lands");
-
-    let held = world.reads.scan().await.expect("scan ok");
-    let stored = held
-        .iter()
-        .find(|d| d.entity.as_ref().is_some_and(|e| e.id == who))
-        .expect("the thing has a doc");
-    let built = scan(
-        &stored.doc_id,
-        stored.entity.clone(),
-        &stored.prose,
-        stored.facts.clone(),
-    );
-    assert_eq!(
-        built.fields, stored.fields,
-        "a doc built here holds what the store holds, or the fixture is teaching \
-             the index a rule the store does not have: {:?}",
-        stored.facts
-    );
-}
-
 /// **The read-side leak, closed.** A detail that lives only in a doc's prose —
 /// nobody filed it as a fact — comes back in the same ranked list as the fact
 /// and entity hits. Without this, "it's in the doc" means "it is gone".
@@ -319,7 +258,7 @@ async fn a_match_only_in_prose_comes_back_beside_the_other_hits() {
     let alpha = entity("person:alpha", "Alpha");
     let index = index_of(vec![scan(
         "doc-1",
-        Some(alpha.clone()),
+        alpha.clone(),
         "Alpha is allergic to penicillin, which came up once and never got filed.",
         vec![fact(
             "person:alpha",
@@ -371,25 +310,6 @@ async fn a_match_only_in_prose_comes_back_beside_the_other_hits() {
     );
 }
 
-/// Prose in a doc that is nobody's entity is still searchable — a page the
-/// user wrote by hand is exactly the page worth finding.
-#[tokio::test]
-async fn prose_in_a_doc_that_is_no_entity_is_still_found() {
-    let index = index_of(vec![scan(
-        "doc-loose",
-        None,
-        "Notes from the trip: the pass was closed on Tuesday.",
-        Vec::new(),
-    )]);
-    let hits = index
-        .search(&SearchQuery::text("pass closed"))
-        .expect("search ok");
-    assert!(
-        matches!(hits.first(), Some(Hit::Prose { entity: None, doc_id, .. }) if doc_id == "doc-loose"),
-        "{hits:?}"
-    );
-}
-
 /// **Out of ordinary search, mirroring `list_entities`'s own default read
 /// (rule 60): a browse never surfaces an archived entity.** An entity's
 /// facts are a different question — archiving says the SUBJECT is out of
@@ -406,8 +326,8 @@ async fn an_archived_entity_is_out_of_ordinary_search() {
     };
     let milhouse = entity("person:milhouse", "Milhouse Van Houten");
     let index = index_of(vec![
-        scan("doc-1", Some(bart.clone()), "", vec![]),
-        scan("doc-2", Some(milhouse.clone()), "", vec![]),
+        scan("doc-1", bart.clone(), "", vec![]),
+        scan("doc-2", milhouse.clone(), "", vec![]),
     ]);
 
     let hits = index
@@ -431,89 +351,8 @@ async fn an_archived_entity_is_out_of_ordinary_search() {
     );
 }
 
-/// **The two halves a fact hit has to keep apart.** A row about Beta written
-/// on Alpha's page names both, resolved — that difference is precisely what a
-/// reader has to be able to see, and it is invisible if either side comes
-/// back as a bare handle.
-///
-/// And a subject naming nothing comes back with **no name rather than an
-/// invented one**. Filling it with the handle would make the orphan look
-/// exactly like a resolved hit, which is how the split brain stayed
-/// undetected for a milestone.
-#[tokio::test]
-async fn a_fact_hit_resolves_a_home_and_a_subject_that_differ() {
-    let alpha = entity("person:alpha", "Alpha");
-    let beta = entity("person:beta", "Beta");
-    let guest = Fact {
-        subject: beta.id.clone(),
-        ..fact(
-            "person:alpha",
-            "f1",
-            "brought the sourdough",
-            date(2026, 1, 1),
-        )
-    };
-    let orphan = Fact {
-        subject: EntityId("person:contract-ghost".into()),
-        ..fact(
-            "person:alpha",
-            "f2",
-            "brought the sourdough too",
-            date(2026, 1, 2),
-        )
-    };
-    let index = index_of(vec![
-        scan("doc-1", Some(alpha.clone()), "", vec![guest, orphan]),
-        scan("doc-2", Some(beta.clone()), "", vec![]),
-    ]);
-
-    let hits = index
-        .search(&SearchQuery::text("sourdough"))
-        .expect("search ok");
-    let refs: Vec<(&EntityRef, &EntityRef)> = hits
-        .iter()
-        .filter_map(|h| match h {
-            Hit::Fact { subject, home, .. } => Some((subject, home)),
-            _ => None,
-        })
-        .collect();
-
-    let resolved = refs
-        .iter()
-        .find(|(s, _)| s.id == beta.id)
-        .expect("the row about beta must come back");
-    assert_eq!(resolved.0.name.as_deref(), Some("Beta"), "who it is about");
-    assert_eq!(resolved.1.id, alpha.id, "…and whose page it sits on");
-    assert_eq!(resolved.1.name.as_deref(), Some("Alpha"));
-
-    let ghost = refs
-        .iter()
-        .find(|(s, _)| s.id.as_str() == "person:contract-ghost")
-        .expect("the orphaned row is indexed, not dropped");
-    assert_eq!(
-        ghost.0.kind,
-        Some(EntityKind::PERSON),
-        "the handle still declares a kind"
-    );
-    assert_eq!(
-        ghost.0.name, None,
-        "a subject that names nothing must read as unresolved, not as itself"
-    );
-    assert!(
-        ghost.0.aliases.is_empty(),
-        "…and it answers to nothing either: an unresolvable handle reports no \
-             names rather than inventing one from its own slug"
-    );
-    assert_eq!(
-        ghost.1.name.as_deref(),
-        Some("Alpha"),
-        "its home still resolves"
-    );
-}
-
 /// An entity's edges are the ones its **facts** draw, wherever those rows are
-/// homed — and only its own. A row about someone else, sitting on this page,
-/// belongs to that someone else's neighborhood.
+/// homed — and only its own.
 #[tokio::test]
 async fn entity_hits_carry_the_edges_of_their_own_facts_only() {
     let alpha = entity("person:alpha", "Alpha");
@@ -523,22 +362,22 @@ async fn entity_hits_carry_the_edges_of_their_own_facts_only() {
     let index = index_of(vec![
         scan(
             "doc-1",
-            Some(alpha.clone()),
+            alpha.clone(),
             "",
-            vec![
-                Fact {
-                    edge: Some(shelbyville.clone()),
-                    ..fact("person:alpha", "f1", "wintering", date(2026, 1, 1))
-                },
-                // Beta's row, homed on Alpha's page: Beta's edge, not Alpha's.
-                Fact {
-                    subject: beta.id.clone(),
-                    edge: Some(guild.clone()),
-                    ..fact("person:alpha", "f2", "joined up", date(2026, 1, 2))
-                },
-            ],
+            vec![Fact {
+                edge: Some(shelbyville.clone()),
+                ..fact("person:alpha", "f1", "wintering", date(2026, 1, 1))
+            }],
         ),
-        scan("doc-2", Some(beta.clone()), "", vec![]),
+        scan(
+            "doc-2",
+            beta.clone(),
+            "",
+            vec![Fact {
+                edge: Some(guild.clone()),
+                ..fact("person:beta", "f1", "joined up", date(2026, 1, 2))
+            }],
+        ),
     ]);
 
     let edges_for = |handle: &EntityId| -> Vec<Edge> {
@@ -558,11 +397,7 @@ async fn entity_hits_carry_the_edges_of_their_own_facts_only() {
         vec![shelbyville],
         "its own claim's edge"
     );
-    assert_eq!(
-        edges_for(&beta.id),
-        vec![guild],
-        "an edge follows the claim's SUBJECT, not the page the row happens to sit on"
-    );
+    assert_eq!(edges_for(&beta.id), vec![guild], "and no other thing's");
 }
 
 /// A prose hit carries its doc's entity's neighborhood too. Prose is where
@@ -574,7 +409,7 @@ async fn prose_hits_carry_the_edges_of_their_docs_entity() {
     let shop = Edge::new(EdgeShape::Location, EntityId("place:leftorium".into()));
     let index = index_of(vec![scan(
         "doc-prose-edge",
-        Some(neighbor.clone()),
+        neighbor.clone(),
         "Keeps a spare key under the third flowerpot; it came up once and never got filed.",
         vec![Fact {
             edge: Some(shop.clone()),
@@ -606,79 +441,43 @@ async fn prose_hits_carry_the_edges_of_their_docs_entity() {
     );
 }
 
-/// **The same rule over a log world.** A rename changes every hit that names the entity, not
-/// only the hits whose own doc was re-indexed since: a fact homed on another page is not read
-/// again by the rename, so a name stored at ingest would go on answering with the old one.
-#[tokio::test]
-async fn a_rename_reaches_a_hit_whose_own_doc_was_never_reindexed_over_the_log() {
-    let renamed = entity("person:milhouse", "Milhouse Van Houten");
-    let guest = Fact {
-        subject: renamed.id.clone(),
-        ..fact(
-            "person:alpha",
-            "f1",
-            "brought the sourdough",
-            date(2026, 1, 1),
+/// **A hit is what the State holds when the search answers, not what the index was written
+/// from.** The State moves on and nothing tells the index: the thing answers with its new
+/// name, the claim with its new words, and a claim no longer served at its address is no hit.
+#[test]
+fn a_hit_is_filled_from_the_state_as_it_stands() {
+    let alpha = |name: &str, claims: &[(&str, &str)]| {
+        scan(
+            "doc-alpha",
+            entity("person:alpha", name),
+            "",
+            claims
+                .iter()
+                .map(|(id, words)| fact("person:alpha", id, words, date(2026, 1, 1)))
+                .collect(),
         )
     };
-    let (world, port, retrieval) = an_index_over_the_log().await;
-    port.add_entity(NewEntity::new(
-        renamed.id.clone(),
-        "Milhouse Van Houten",
-        "user-named",
-    ))
-    .await
-    .expect("adds")
-    .written()
-    .expect("lands");
-    // A page the State holds nothing for, whose row is about someone else: the shape a hand
-    // edit leaves, which no write makes.
-    world
-        .indexed
-        .index()
-        .ingest_doc(
-            &scan(
-                "doc-alpha",
-                Some(entity("person:alpha", "Alpha")),
-                "",
-                vec![guest],
-            ),
-            &Default::default(),
-        )
-        .expect("the page is indexed");
-
-    // Asked for by the fact's own content: a row about someone else, sitting on this page, is
-    // not indexed under their labels.
-    async fn named(retrieval: &Retrieval, who: &EntityId) -> Option<String> {
-        retrieval
+    let index = index_of(vec![alpha(
+        "Alpha",
+        &[("f1", "brought sourdough"), ("f2", "sourdough twice")],
+    )]);
+    let found = || -> Vec<(Option<String>, String)> {
+        index
             .search(&SearchQuery::text("sourdough"))
-            .await
             .expect("search ok")
             .iter()
-            .find_map(|h| match h {
-                Hit::Fact { subject, .. } if &subject.id == who => subject.name.clone(),
+            .filter_map(|hit| match hit {
+                Hit::Fact { home, fact, .. } => Some((home.name.clone(), fact.content.clone())),
                 _ => None,
             })
-    }
+            .collect()
+    };
+    assert_eq!(found().len(), 2, "both claims answer: {:?}", found());
+
+    index.moves_to(&[alpha("Thrillhouse", &[("f1", "brought rye")])]);
     assert_eq!(
-        named(&retrieval, &renamed.id).await.as_deref(),
-        Some("Milhouse Van Houten")
-    );
-    port.update_entity(
-        &renamed.id,
-        EntityPatch {
-            name: Some("Thrillhouse".into()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("rename ok")
-    .written()
-    .expect("not blocked");
-    assert_eq!(
-        named(&retrieval, &renamed.id).await.as_deref(),
-        Some("Thrillhouse"),
-        "the row on the OTHER doc still names them, and must name them correctly"
+        found(),
+        vec![(Some("Thrillhouse".to_string()), "brought rye".to_string())]
     );
 }
 
@@ -689,7 +488,7 @@ async fn a_rename_reaches_a_hit_whose_own_doc_was_never_reindexed_over_the_log()
 async fn a_handle_shaped_query_is_not_query_syntax() {
     let index = index_of(vec![scan(
         "doc-1",
-        Some(entity("person:alpha", "Alpha")),
+        entity("person:alpha", "Alpha"),
         "",
         vec![fact("person:alpha", "f1", "plays go", date(2026, 1, 1))],
     )]);
@@ -707,7 +506,7 @@ async fn a_handle_shaped_query_is_not_query_syntax() {
 async fn a_fact_only_filter_returns_facts_alone() {
     let index = index_of(vec![scan(
         "doc-1",
-        Some(entity("person:alpha", "Alpha")),
+        entity("person:alpha", "Alpha"),
         "Alpha writes about alpha things.",
         vec![fact("person:alpha", "f1", "alpha claim", date(2026, 1, 1))],
     )]);
@@ -753,7 +552,7 @@ async fn asking_for_the_open_claims_returns_them_and_leaves_the_settled_ones_out
     };
     let index = index_of(vec![scan(
         "doc-1",
-        Some(entity("person:alpha", "Alpha")),
+        entity("person:alpha", "Alpha"),
         "",
         vec![hedged, settled],
     )]);
@@ -806,7 +605,14 @@ async fn a_type_query_reaches_past_the_candidate_depth() {
         .map(|n| {
             scan(
                 &format!("doc-plain-{n}"),
-                None,
+                entity(
+                    &format!(
+                        "thing:{}-{}",
+                        "q".repeat(n / 20 + 1),
+                        "r".repeat(n % 20 + 1)
+                    ),
+                    "Plain",
+                ),
                 "an ordinary page with nothing typed on it",
                 Vec::new(),
             )
@@ -821,7 +627,7 @@ async fn a_type_query_reaches_past_the_candidate_depth() {
     ] {
         scans.push(scan(
             &format!("doc-{handle}"),
-            Some(entity(handle, "Somebody Else")),
+            entity(handle, "Somebody Else"),
             "",
             vec![Fact {
                 fields: keys
@@ -905,7 +711,7 @@ async fn a_strict_type_query_reaches_a_whole_thing_ranked_below_the_partial_ones
     let carrying = |handle: &str, keys: Vec<(String, String)>| {
         scan(
             &format!("doc-{handle}"),
-            Some(entity(handle, "Somebody Else")),
+            entity(handle, "Somebody Else"),
             "",
             vec![Fact {
                 fields: keys.into_iter().collect(),
@@ -1026,7 +832,7 @@ async fn a_strict_type_query_reaches_a_well_typed_thing_behind_a_crowd_of_mistyp
     let carrying = |handle: &str, keys: Vec<(String, String)>| {
         scan(
             &format!("doc-{handle}"),
-            Some(entity(handle, "Somebody Else")),
+            entity(handle, "Somebody Else"),
             "",
             vec![Fact {
                 fields: keys.into_iter().collect(),
@@ -1142,7 +948,7 @@ async fn a_type_filter_governs_the_pinned_hits_too() {
     let index = index_of(vec![
         scan(
             "doc-milhouse",
-            Some(answers_to_beta("person:milhouse", "Milhouse")),
+            answers_to_beta("person:milhouse", "Milhouse"),
             "",
             vec![carrying(
                 "person:milhouse",
@@ -1151,13 +957,13 @@ async fn a_type_filter_governs_the_pinned_hits_too() {
         ),
         scan(
             "doc-beta",
-            Some(entity("person:beta", "Beta")),
+            entity("person:beta", "Beta"),
             "",
             vec![carrying("person:beta", &[("arrives", "2026-08-11")])],
         ),
         scan(
             "doc-maude",
-            Some(answers_to_beta("person:maude", "Maude")),
+            answers_to_beta("person:maude", "Maude"),
             "",
             vec![fact(
                 "person:maude",
@@ -1225,7 +1031,6 @@ async fn a_type_filter_governs_the_pinned_hits_too() {
 /// is the only difference.
 #[test]
 fn a_retraction_with_no_retracts_partner_reads_as_archived_not_retracted() {
-    let index = FullTextIndex::open().expect("index opens");
     let day = "2026-08-10".parse().expect("a civil date");
     let standing = fact("person:milhouse", "f1", "the committee meets", day);
     let old_shape = Fact {
@@ -1240,23 +1045,12 @@ fn a_retraction_with_no_retracts_partner_reads_as_archived_not_retracted() {
         fields: [("retracts".to_string(), "person:milhouse#f3".to_string())].into(),
         ..fact("person:milhouse", "f4", "taken back: never true", day)
     };
-    index
-        .ingest_all(
-            &[DocScan {
-                doc_id: "outline-uuid-1".into(),
-                title: "Milhouse".into(),
-                prose: String::new(),
-                entity: Some(entity("person:milhouse", "Milhouse")),
-                facts: vec![standing, old_shape, partnered, partner],
-                fields: Default::default(),
-                owner: None,
-                field_links: Default::default(),
-                unmapped: Vec::new(),
-            }],
-            index.reading_begins(),
-            &Default::default(),
-        )
-        .expect("memory ingested");
+    let index = index_of(vec![scan(
+        "doc-1",
+        entity("person:milhouse", "Milhouse"),
+        "",
+        vec![standing, old_shape, partnered, partner],
+    )]);
 
     let ids = |query: SearchQuery| -> Vec<String> {
         index
@@ -1310,7 +1104,6 @@ fn a_retraction_with_no_retracts_partner_reads_as_archived_not_retracted() {
 /// case had to design around.
 #[test]
 fn a_derivation_ranks_below_the_testimony_about_the_same_subject() {
-    let index = FullTextIndex::open().expect("index opens");
     let day = "2026-08-10".parse().expect("a civil date");
     let spoken = Fact {
         provenance: Provenance::Testimony,
@@ -1334,23 +1127,12 @@ fn a_derivation_ranks_below_the_testimony_about_the_same_subject() {
             day,
         )
     };
-    index
-        .ingest_all(
-            &[DocScan {
-                doc_id: "outline-uuid-1".into(),
-                title: "Milhouse".into(),
-                prose: String::new(),
-                entity: Some(entity("person:milhouse", "Milhouse")),
-                facts: vec![spoken, gloss],
-                fields: Default::default(),
-                owner: None,
-                field_links: Default::default(),
-                unmapped: Vec::new(),
-            }],
-            index.reading_begins(),
-            &Default::default(),
-        )
-        .expect("memory ingested");
+    let index = index_of(vec![scan(
+        "doc-1",
+        entity("person:milhouse", "Milhouse"),
+        "",
+        vec![spoken, gloss],
+    )]);
 
     let found = index
         .search(&SearchQuery {
@@ -1430,7 +1212,6 @@ fn a_derivation_ranks_below_the_testimony_about_the_same_subject() {
 /// never a verdict.
 #[test]
 fn a_derivation_says_whether_the_claim_under_it_still_stands() {
-    let index = FullTextIndex::open().expect("index opens");
     let day = "2026-08-10".parse().expect("a civil date");
     let at = |home: &str, id: &str| {
         jojobot_domain::memory::FactAddress::new(
@@ -1451,12 +1232,6 @@ fn a_derivation_says_whether_the_claim_under_it_still_stands() {
         derived_from: Some(at("person:milhouse", "f2")),
         ..fact("person:milhouse", "f4", "the committee is over", day)
     };
-    // **A source the index does not hold.** Not the same answer as a source
-    // that stands: nobody read it, so nobody can vouch for it.
-    let pointing_nowhere = Fact {
-        derived_from: Some(at("person:ralph", "f9")),
-        ..fact("person:milhouse", "f5", "the committee moved rooms", day)
-    };
     // **Archived by replacement, not by being taken back.** A later
     // claim named this one as its source, so the source did not stand —
     // reaching `Archived` the other road from `withdrawn` above.
@@ -1469,32 +1244,20 @@ fn a_derivation_says_whether_the_claim_under_it_still_stands() {
         ..fact("person:milhouse", "f8", "the committee is infrequent", day)
     };
     let plain = fact("person:milhouse", "f6", "the committee has a chair", day);
-    index
-        .ingest_all(
-            &[DocScan {
-                doc_id: "outline-uuid-1".into(),
-                title: "Milhouse".into(),
-                prose: String::new(),
-                entity: Some(entity("person:milhouse", "Milhouse")),
-                facts: vec![
-                    stands,
-                    withdrawn,
-                    on_solid_ground,
-                    left_hanging,
-                    pointing_nowhere,
-                    replaced,
-                    read_off_it,
-                    plain,
-                ],
-                fields: Default::default(),
-                owner: None,
-                field_links: Default::default(),
-                unmapped: Vec::new(),
-            }],
-            index.reading_begins(),
-            &Default::default(),
-        )
-        .expect("memory ingested");
+    let index = index_of(vec![scan(
+        "doc-1",
+        entity("person:milhouse", "Milhouse"),
+        "",
+        vec![
+            stands,
+            withdrawn,
+            on_solid_ground,
+            left_hanging,
+            replaced,
+            read_off_it,
+            plain,
+        ],
+    )]);
     let found = index
         .search(&SearchQuery {
             text: Some("committee".into()),
@@ -1521,11 +1284,6 @@ fn a_derivation_says_whether_the_claim_under_it_still_stands() {
         standing_of("f4"),
         Some(SourceStanding::Archived),
         "a derivation outlived the claim it was worked out from and said nothing",
-    );
-    assert_eq!(
-        standing_of("f5"),
-        Some(SourceStanding::Unreadable),
-        "a source nobody has read was vouched for by silence",
     );
     assert_eq!(
         standing_of("f8"),
@@ -1571,7 +1329,7 @@ async fn every_payload_value_that_is_a_handle_is_walkable_and_nothing_else_is() 
     };
     let index = index_of(vec![scan(
         "doc-1",
-        Some(entity("person:alpha", "Alpha")),
+        entity("person:alpha", "Alpha"),
         "Alpha's page.",
         vec![event.clone()],
     )]);
@@ -1647,7 +1405,7 @@ async fn a_shape_filter_does_not_match_a_different_edges_object() {
     };
     let index = index_of(vec![scan(
         "doc-1",
-        Some(entity("person:alpha", "Alpha")),
+        entity("person:alpha", "Alpha"),
         "Alpha's page.",
         vec![mixed],
     )]);
@@ -1710,7 +1468,7 @@ async fn an_untyped_edge_is_walkable_like_any_other() {
     };
     let index = index_of(vec![scan(
         "doc-1",
-        Some(entity("person:alpha", "Alpha")),
+        entity("person:alpha", "Alpha"),
         "Alpha's page.",
         vec![linked.clone()],
     )]);
@@ -1772,7 +1530,7 @@ async fn an_edge_filter_beats_a_prose_mention() {
     };
     let index = index_of(vec![scan(
         "doc-1",
-        Some(entity("person:alpha", "Alpha")),
+        entity("person:alpha", "Alpha"),
         "Alpha talks about shelbyville constantly and has never been.",
         vec![
             edged.clone(),

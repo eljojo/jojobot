@@ -41,7 +41,7 @@ fn stored_page(seam: &Seam, entity: &EntityId) -> String {
     seam.read_claims(|state| {
         let declared = state.declared_types();
         state
-            .document_scan_named(entity, &declared)
+            .document_scan_named(entity, &declared, true)
             .expect("the thing has a document")
             .prose
     })
@@ -108,7 +108,7 @@ fn stored_claims(seam: &Seam, entity: &EntityId) -> Vec<String> {
     seam.read_claims(|state| {
         let declared = state.declared_types();
         state
-            .document_scan_named(entity, &declared)
+            .document_scan_named(entity, &declared, true)
             .expect("the thing has a document")
             .facts
             .into_iter()

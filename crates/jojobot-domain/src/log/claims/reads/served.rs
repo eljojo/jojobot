@@ -8,7 +8,7 @@ use super::super::State;
 use crate::log::ObjectId;
 use crate::memory::search::DocScan;
 use crate::memory::unmapped::UnmappedClaim;
-use crate::memory::{EntityId, FactAddress, FactId, types::DeclaredType};
+use crate::memory::{Edge, EntityId, FactAddress, FactId, types::DeclaredType};
 
 impl State {
     /// **The handle an object is served under**: the one it wore itself, else the
@@ -107,6 +107,29 @@ impl State {
         holders.into_iter().collect()
     }
 
+    /// **The edges the claims homed on a thing draw**, each once, in the order the thing
+    /// serves its claims.
+    pub fn edges_drawn_by(&self, handle: &EntityId) -> Vec<Edge> {
+        let Some(home) = self.resolve(&handle.0) else {
+            return Vec::new();
+        };
+        let mut claims: Vec<_> = self
+            .records_homed_on(home)
+            .into_iter()
+            .filter_map(|record| self.records.get(record))
+            .map(|held| &held.claim)
+            .filter(|claim| claim.home == *home && claim.edge.is_some())
+            .collect();
+        claims.sort_by(|a, b| crate::memory::claim_label_order(&a.label, &b.label));
+        let mut edges = Vec::new();
+        for edge in claims.into_iter().filter_map(|claim| self.edge_of(claim)) {
+            if !edges.contains(&edge) {
+                edges.push(edge);
+            }
+        }
+        edges
+    }
+
     /// **The claims of a thing that cannot be served**, listed in no event of the
     /// merge that left them under it: only these are built, and no claim of the
     /// thing is.
@@ -143,17 +166,21 @@ impl State {
 
     /// The document at its own current handle, including a folded row's empty
     /// forwarding stub. Aliases and retired handles have no document of their own.
+    /// `claims` says whether the thing's claims are built into it.
     pub fn document_scan_named(
         &self,
         handle: &EntityId,
         declared: &[DeclaredType],
+        claims: bool,
     ) -> Option<DocScan> {
         let object = self.addresses.get(&handle.0)?;
         if self.own_handle_of(object).as_ref() != Some(handle) {
             return None;
         }
         let Some(survivor) = self.redirects.get(object) else {
-            return self.document_scan(object, declared);
+            return self
+                .graph_scan(object, declared, claims)
+                .map(|(doc, _)| doc);
         };
         let body = self.objects.get(object)?;
         let mut entity = self.entity_row(body, handle.clone())?;

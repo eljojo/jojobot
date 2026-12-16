@@ -20,112 +20,6 @@ fn answers_once(
     assert_eq!(found.len(), 1, "{why}: {found:?}");
 }
 
-/// **Deduped by identity, not by the whole hit.** The same claim can be
-/// sitting in two docs at once — a correction has landed and one doc's
-/// re-index has not caught up with it yet — and both answer the same
-/// query until it does. `identity` keys a fact on its address, never its
-/// content, so two copies of one claim differing only in what they say
-/// are one fact and must be one hit. A dedupe comparing whole hits would
-/// see two different bodies and keep both — the stale one included.
-#[tokio::test]
-async fn one_fact_scanned_into_two_docs_answers_once() {
-    let stale = fact(
-        "person:milhouse",
-        "f1",
-        "the couch needs a leg fixed, quimby-forty",
-        date(2026, 1, 1),
-    );
-    let fresh = fact(
-        "person:milhouse",
-        "f1",
-        "the couch is fixed now, quimby-forty",
-        date(2026, 1, 2),
-    );
-    let index = index_of(vec![
-        scan("doc-a-stale", None, "", vec![stale]),
-        scan("doc-b-fresh", None, "", vec![fresh]),
-    ]);
-
-    answers_once(
-        &index,
-        &SearchQuery::text("quimby-forty"),
-        |hit| match hit {
-            Hit::Fact { fact, .. } => Some(fact.address().to_string()),
-            _ => None,
-        },
-        "one claim sitting in two docs must answer once, not once per doc",
-    );
-}
-
-/// **The same shape, for an entity.** `identity` keys an entity on its
-/// id, never its name or fields, so two copies of one entity's own doc
-/// disagreeing about what it is called are one entity and must be one
-/// hit — the same catching-up reindex the fact case covers, one layer up.
-#[tokio::test]
-async fn one_entity_scanned_into_two_docs_answers_once() {
-    let index = index_of(vec![
-        scan(
-            "doc-a-stale",
-            Some(entity("person:milhouse", "Milhouse, quimby-forty")),
-            "",
-            vec![],
-        ),
-        scan(
-            "doc-b-fresh",
-            Some(entity(
-                "person:milhouse",
-                "Milhouse Van Houten, quimby-forty",
-            )),
-            "",
-            vec![],
-        ),
-    ]);
-
-    answers_once(
-        &index,
-        &SearchQuery::text("quimby-forty"),
-        |hit| match hit {
-            Hit::Entity { entity, .. } => Some(entity.id.to_string()),
-            _ => None,
-        },
-        "one entity sitting in two docs must answer once, not once per doc",
-    );
-}
-
-/// **The same shape, for prose.** `identity` keys a prose hit on its
-/// `doc_id` alone — the one thing that has to name the SAME page for two
-/// writes to collide at all, unlike a fact or an entity, which carry
-/// their own address independent of which doc they arrived through. Two
-/// writes under one doc id, with different bodies, are one page's prose
-/// and must be one hit.
-#[tokio::test]
-async fn one_pages_prose_scanned_into_two_docs_answers_once() {
-    let index = index_of(vec![
-        scan(
-            "doc-milhouse",
-            None,
-            "the couch needs a leg fixed, quimby-forty",
-            vec![],
-        ),
-        scan(
-            "doc-milhouse",
-            None,
-            "the couch is fixed now, quimby-forty",
-            vec![],
-        ),
-    ]);
-
-    answers_once(
-        &index,
-        &SearchQuery::text("quimby-forty"),
-        |hit| match hit {
-            Hit::Prose { doc_id, .. } => Some(doc_id.clone()),
-            _ => None,
-        },
-        "one page's prose written twice must answer once, not once per write",
-    );
-}
-
 /// **The same shape, for mail.** `identity` keys a message hit on its
 /// mailbox and id, never its body — a message a board read handed over
 /// twice, once before and once after an edit, is one message and must be
@@ -230,7 +124,7 @@ async fn the_limit_caps_the_list_and_defaults_to_twenty() {
         .collect();
     let index = index_of(vec![scan(
         "doc-1",
-        Some(entity("person:alpha", "Alpha")),
+        entity("person:alpha", "Alpha"),
         "",
         facts,
     )]);
@@ -258,11 +152,7 @@ async fn the_limit_caps_the_list_and_defaults_to_twenty() {
 /// source of truth.
 #[tokio::test]
 async fn a_rebuild_drops_what_the_store_no_longer_says() {
-    let index = FullTextIndex::open().expect("index opens");
-    let before = alpha_scan("keeps a ferret");
-    index
-        .ingest_all(&[before], index.reading_begins(), &Default::default())
-        .expect("ingest");
+    let index = index_of(vec![alpha_scan("keeps a ferret")]);
     assert_eq!(
         index
             .search(&SearchQuery::text("ferret"))
@@ -271,9 +161,8 @@ async fn a_rebuild_drops_what_the_store_no_longer_says() {
         1
     );
 
-    let after = alpha_scan("keeps a tortoise");
     index
-        .ingest_all(&[after], index.reading_begins(), &Default::default())
+        .hold(&[alpha_scan("keeps a tortoise")])
         .expect("re-ingest");
     assert!(
         index
@@ -537,27 +426,27 @@ struct WritePath {
     /// The call of `add_document` that fails under [`Fault::Write`]: the one that writes
     /// the new document. `None` for a path that writes no document.
     write_at: Option<usize>,
-    seed: fn(&FullTextIndex),
+    seed: fn(&IndexOver),
     /// The rewrite, which fails: the answer of the call, so the failure says what it was.
-    rewrite: fn(&FullTextIndex) -> Result<(), jojobot_domain::memory::MemoryError>,
+    rewrite: fn(&IndexOver) -> Result<(), jojobot_domain::memory::MemoryError>,
     /// An unrelated write that reports the original unchanged, beside a new document. A
     /// call that reads a whole board leaves the original out only when it is evicted, which
     /// is a different question from the one asked here.
-    unrelated: fn(&FullTextIndex),
+    unrelated: fn(&IndexOver),
     /// Whether the original, the rewrite and the unrelated text are found.
-    found: fn(&FullTextIndex) -> (bool, bool, bool),
+    found: fn(&IndexOver) -> (bool, bool, bool),
     /// What a search finds for each of the three, for the failure message.
-    shown: fn(&FullTextIndex) -> String,
+    shown: fn(&IndexOver) -> String,
     /// How many hits the whole result for the original holds, for a path whose result is
     /// more than its ids: exactly one before the fault.
-    hits: Option<fn(&FullTextIndex) -> usize>,
+    hits: Option<fn(&IndexOver) -> usize>,
 }
 
 fn mail_message(id: &str, body: &str) -> Message {
     message(id, "pm", "dev", None, body, MessageState::New)
 }
 
-fn mail_found(index: &FullTextIndex) -> (bool, bool, bool) {
+fn mail_found(index: &IndexOver) -> (bool, bool, bool) {
     (
         mail_ids_for(index, "quokka") == ["1"],
         !mail_ids_for(index, "pangolin").is_empty(),
@@ -565,7 +454,7 @@ fn mail_found(index: &FullTextIndex) -> (bool, bool, bool) {
     )
 }
 
-fn mail_shown(index: &FullTextIndex) -> String {
+fn mail_shown(index: &IndexOver) -> String {
     format!(
         "quokka {:?}, pangolin {:?}, axolotl {:?}",
         mail_ids_for(index, "quokka"),
@@ -586,7 +475,7 @@ fn gamma_run(beat: &str) -> super::RunDoc {
     )
 }
 
-fn doc_found(index: &FullTextIndex) -> (bool, bool, bool) {
+fn doc_found(index: &IndexOver) -> (bool, bool, bool) {
     (
         fact_ids_for(index, "quokka") == ["f1"],
         !fact_ids_for(index, "pangolin").is_empty(),
@@ -594,7 +483,7 @@ fn doc_found(index: &FullTextIndex) -> (bool, bool, bool) {
     )
 }
 
-fn doc_shown(index: &FullTextIndex) -> String {
+fn doc_shown(index: &IndexOver) -> String {
     format!(
         "quokka {:?}, pangolin {:?}, axolotl {:?}",
         fact_ids_for(index, "quokka"),
@@ -603,7 +492,7 @@ fn doc_shown(index: &FullTextIndex) -> String {
     )
 }
 
-fn doc_hits(index: &FullTextIndex) -> usize {
+fn doc_hits(index: &IndexOver) -> usize {
     index
         .search(&SearchQuery::text("quokka"))
         .expect("search ok")
@@ -698,76 +587,35 @@ fn write_paths() -> Vec<WritePath> {
             hits: None,
         },
         WritePath {
-            name: "a document batch",
+            name: "a whole reading",
             write_at: Some(2),
             seed: |index| {
                 index
-                    .ingest_all(
-                        &[alpha_scan("original quokka")],
-                        index.reading_begins(),
-                        &Default::default(),
-                    )
-                    .expect("the first ingest lands")
+                    .hold(&[alpha_scan("original quokka")])
+                    .expect("the first reading lands")
             },
-            rewrite: |index| {
-                index
-                    .ingest_all(
-                        &[alpha_scan("rewritten pangolin")],
-                        index.reading_begins(),
-                        &Default::default(),
-                    )
-                    .map(|_| ())
-            },
+            rewrite: |index| index.hold(&[alpha_scan("rewritten pangolin")]),
             unrelated: |index| {
                 index
-                    .ingest_all(
-                        &[alpha_scan("original quokka"), beta_scan()],
-                        index.reading_begins(),
-                        &Default::default(),
-                    )
-                    .expect("the unrelated ingest lands")
+                    .hold(&[alpha_scan("original quokka"), beta_scan()])
+                    .expect("the unrelated reading lands")
             },
             found: doc_found,
             shown: doc_shown,
             hits: Some(doc_hits),
         },
         WritePath {
-            name: "a single document",
+            name: "one thing",
             write_at: Some(2),
             seed: |index| {
                 index
-                    .ingest_doc(&alpha_scan("original quokka"), &FactHistoryTerms::new())
+                    .write(&[alpha_scan("original quokka")], "person:alpha")
                     .expect("the first write lands")
             },
-            rewrite: |index| {
-                index
-                    .ingest_doc(&alpha_scan("rewritten pangolin"), &FactHistoryTerms::new())
-                    .map(|_| ())
-            },
+            rewrite: |index| index.write(&[alpha_scan("rewritten pangolin")], "person:alpha"),
             unrelated: |index| {
                 index
-                    .ingest_doc(&beta_scan(), &FactHistoryTerms::new())
-                    .expect("the unrelated write lands")
-            },
-            found: doc_found,
-            shown: doc_shown,
-            hits: Some(doc_hits),
-        },
-        // `forget` stages only a delete, so the leftover would drop the document the
-        // failed call meant to evict from a commit that never named it. It writes no
-        // document, so only the commit can fail.
-        WritePath {
-            name: "a forget",
-            write_at: None,
-            seed: |index| {
-                index
-                    .ingest_doc(&alpha_scan("original quokka"), &FactHistoryTerms::new())
-                    .expect("the first write lands")
-            },
-            rewrite: |index| index.forget(&EntityId("person:alpha".into())),
-            unrelated: |index| {
-                index
-                    .ingest_doc(&beta_scan(), &FactHistoryTerms::new())
+                    .write(&[alpha_scan("original quokka"), beta_scan()], "person:beta")
                     .expect("the unrelated write lands")
             },
             found: doc_found,
@@ -871,7 +719,7 @@ async fn a_commit_failure_and_a_reload_failure_each_surface_as_an_error() {
 /// the retry the new text is found and the old one is not.
 #[tokio::test]
 async fn a_failed_reload_after_a_catch_up_is_made_up_by_the_retry() {
-    let index = FullTextIndex::open().expect("index opens");
+    let index = index_of(vec![]);
     let found = |index: &FullTextIndex, needle: &str| {
         !index
             .search(&SearchQuery::text(needle))
@@ -881,17 +729,13 @@ async fn a_failed_reload_after_a_catch_up_is_made_up_by_the_retry() {
     let doc = |text: &str| {
         scan(
             "doc-1",
-            Some(entity("person:alpha", "Alpha")),
+            entity("person:alpha", "Alpha"),
             "",
             vec![fact("person:alpha", "f1", text, date(2026, 1, 1))],
         )
     };
     index
-        .ingest_all(
-            &[doc("keeps a ferret ferretonly")],
-            index.reading_begins(),
-            &Default::default(),
-        )
+        .hold(&[doc("keeps a ferret ferretonly")])
         .expect("the first ingest lands");
     assert!(
         found(&index, "ferretonly"),
@@ -899,19 +743,11 @@ async fn a_failed_reload_after_a_catch_up_is_made_up_by_the_retry() {
     );
 
     index.fail_next_reload();
-    let failed = index.ingest_changes(
-        &[doc("keeps a tortoise tortoiseonly")],
-        index.reading_begins(),
-        &Default::default(),
-    );
+    let failed = index.hold(&[doc("keeps a tortoise tortoiseonly")]);
     assert!(failed.is_err(), "the reload fault must surface: {failed:?}");
 
     index
-        .ingest_changes(
-            &[doc("keeps a tortoise tortoiseonly")],
-            index.reading_begins(),
-            &Default::default(),
-        )
+        .hold(&[doc("keeps a tortoise tortoiseonly")])
         .expect("the retry lands");
     assert!(
         found(&index, "tortoiseonly"),
@@ -1013,41 +849,6 @@ async fn a_failed_reload_after_a_session_ingest_is_made_up_by_the_retry() {
         "the retry saw no change and left the reader behind the commit",
     );
     assert!(!found("ferretonly"), "the old beat is still served");
-}
-
-/// **A reload that began before a commit cannot clear the debt that commit's
-/// failed reload left.** The first reload yields where a real one waits on the
-/// store; a write of another half commits in that gap, and its own reload fails.
-/// When the first reload then succeeds it covers only what it began with, so the
-/// debt stays and the next read of that half reloads. Paired with the quiet
-/// start (nothing owed) and with the retry that clears the debt.
-#[tokio::test]
-async fn a_reload_begun_before_a_commit_does_not_clear_that_commits_failed_reload() {
-    let index = std::sync::Arc::new(FullTextIndex::open().expect("index opens"));
-    let board =
-        |id: &str, body: &str| vec![message(id, "pm", "dev", None, body, MessageState::New)];
-    let runs = || vec![run("s-gamma", "bot:gamma", "the kiln slice", "the damper")];
-    assert!(!index.owes_a_reload(), "nothing is owed at the start");
-
-    let other = index.clone();
-    let board_runs = runs();
-    index.during_next_reload(move || {
-        other.fail_next_reload();
-        let failed = other.ingest_sessions_changes(&board_runs, other.reading_begins());
-        assert!(failed.is_err(), "the other half's reload must fail");
-    });
-    index
-        .ingest_mail_changes(&board("1", "the kiln is relined"), index.reading_begins())
-        .expect("the first reload succeeds");
-    assert!(
-        index.owes_a_reload(),
-        "a reload that began before the commit cleared the commit's debt",
-    );
-
-    index
-        .ingest_sessions_changes(&runs(), index.reading_begins())
-        .expect("the retry reloads");
-    assert!(!index.owes_a_reload(), "the retry covers the commit");
 }
 
 /// **A merge that loses its source segment to a commit logs tantivy's warning

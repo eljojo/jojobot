@@ -173,7 +173,7 @@ impl Board {
     }
     async fn current(&self) {
         let before = self.reads();
-        self.projection.refresh().await;
+        self.projection.refresh().await.expect("refreshes");
         assert_eq!(self.reads() - before, 0, "the board is already held");
     }
     async fn person_box(&self) {
@@ -224,10 +224,10 @@ async fn a_board_read_that_began_after_a_failure_clears_it() {
     board.loaded();
     board.reads.down.store(true, Ordering::SeqCst);
     board.index.mail_refresh_failed();
-    board.projection.refresh().await;
+    board.projection.refresh().await.expect("refreshes");
     board.stale();
     board.reads.down.store(false, Ordering::SeqCst);
-    board.projection.refresh().await;
+    board.projection.refresh().await.expect("refreshes");
     board.loaded();
     assert_eq!(board.hits("damper").len(), 1);
 }
@@ -312,7 +312,7 @@ async fn mail_verbs_that_land_while_the_index_fails_leave_the_index_behind() {
             "{operation}"
         );
         board.stale();
-        board.projection.refresh().await;
+        board.projection.refresh().await.expect("refreshes");
         board.loaded();
         assert_eq!(board.hits("damper")[0].state, expected, "{operation}");
     }
@@ -405,7 +405,7 @@ async fn a_post_whose_reindex_failed_stays_stale_after_the_next_post_until_a_boa
     board.stale();
     assert!(board.hits("anvil").is_empty());
     assert_eq!(board.hits("glaze").len(), 1);
-    board.projection.refresh().await;
+    board.projection.refresh().await.expect("refreshes");
     board.loaded();
     assert_eq!(board.hits("anvil").len(), 1);
     assert_eq!(board.hits("glaze").len(), 1);
@@ -491,8 +491,8 @@ async fn two_subscribers_over_one_index_share_the_writer_order() {
         .mark_processed(&posted.id, &posted.mailbox, Some("filed"), acting())
         .await
         .unwrap();
-    board.projection.refresh().await;
-    second.refresh().await;
+    board.projection.refresh().await.expect("refreshes");
+    second.refresh().await.expect("refreshes");
     assert_eq!(board.hits("glaze")[0].state, MessageState::Processed);
 }
 #[tokio::test]
@@ -529,7 +529,7 @@ async fn an_unavailable_lender_logs_the_failed_projection_and_keeps_the_write() 
     assert!(board.hits("damper").is_empty());
     assert!(logged.text().contains("the mail State is not available"));
     board.reads.down.store(false, Ordering::SeqCst);
-    board.projection.refresh().await;
+    board.projection.refresh().await.expect("refreshes");
     assert_eq!(board.hits("damper").len(), 1);
     board.loaded();
 }
@@ -694,7 +694,7 @@ async fn a_rename_then_a_search_reads_no_whole_board_and_serves_the_new_handle()
     assert!(kiln[0].body.contains("@person:nelson"), "{}", kiln[0].body);
     assert_eq!(board.hits("glaze").len(), 1);
     let before = board.reads();
-    board.projection.refresh().await;
+    board.projection.refresh().await.expect("refreshes");
     assert_eq!(
         board.reads() - before,
         0,
@@ -731,7 +731,7 @@ async fn a_merge_serves_the_survivor_as_the_sender_of_mail_the_folded_bot_sent()
         )
         .await
         .unwrap();
-    board.projection.refresh().await;
+    board.projection.refresh().await.expect("refreshes");
     let state = board.mail.scan_messages().await.unwrap();
     assert_eq!(state[0].sender, "bot:alpha", "the State follows the merge");
     assert_eq!(board.hits("kiln")[0].sender, "bot:alpha");
@@ -749,7 +749,7 @@ async fn a_rename_onto_a_handle_mail_names_as_unknown_serves_it_as_known() {
         "the premise: a given-up handle is served as unknown"
     );
     rename(&board, "person:nelson", "person:milhouse").await;
-    board.projection.refresh().await;
+    board.projection.refresh().await.expect("refreshes");
     let state = board.mail.scan_messages().await.unwrap();
     assert!(
         !state[0].body.contains("(no such handle)"),

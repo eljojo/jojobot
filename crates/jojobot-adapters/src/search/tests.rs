@@ -5,6 +5,8 @@ mod sessions;
 
 mod contract_parts_tests;
 
+use std::collections::BTreeMap;
+
 use crate::log_capture::log_sink;
 use jiff::civil::date;
 use jojobot_domain::mailbox::{MailboxName, Message, MessageId, MessageState};
@@ -13,8 +15,8 @@ use jojobot_domain::memory::search::{
 };
 use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::{
-    Archived, Boot, Edge, EdgeShape, FactStatus, KeyWrite, NewEntity, NewFact, Provenance,
-    Standing, folded_fields, validate_subject_in,
+    Archived, Boot, Edge, EdgeShape, FactStatus, NewEntity, NewFact, Provenance, Standing,
+    validate_subject_in,
 };
 
 pub(super) use super::mail_fixtures::asking_for_mail;
@@ -579,7 +581,9 @@ async fn an_archive_and_a_restore_are_found_without_a_scan_of_the_store() {
 
 mod docs;
 
-pub(super) fn scan(doc_id: &str, entity: Option<Entity>, prose: &str, facts: Vec<Fact>) -> DocScan {
+pub(super) use crate::testing::index_over::IndexOver;
+
+pub(super) fn scan(doc_id: &str, entity: Entity, prose: &str, facts: Vec<Fact>) -> DocScan {
     docs::scan(doc_id, entity, prose, facts)
 }
 
@@ -605,7 +609,7 @@ pub(super) fn entity(id: &str, name: &str) -> Entity {
     }
 }
 
-fn fact(home: &str, id: &str, content: &str, on: jiff::civil::Date) -> Fact {
+pub(super) fn fact(home: &str, id: &str, content: &str, on: jiff::civil::Date) -> Fact {
     Fact {
         app_stamp: None,
         written_by_another: false,
@@ -634,12 +638,8 @@ fn fact(home: &str, id: &str, content: &str, on: jiff::civil::Date) -> Fact {
     }
 }
 
-pub(super) fn index_of(scans: Vec<DocScan>) -> FullTextIndex {
-    let index = FullTextIndex::open().expect("index opens");
-    index
-        .ingest_all(&scans, index.reading_begins(), &Default::default())
-        .expect("ingest");
-    index
+pub(super) fn index_of(scans: Vec<DocScan>) -> IndexOver {
+    IndexOver::new(&scans)
 }
 
 /// An edited fact is re-indexed in place: one hit, saying the new thing. The
@@ -1081,7 +1081,7 @@ fn fact_ids_for(index: &FullTextIndex, needle: &str) -> Vec<String> {
 fn alpha_scan(content: &str) -> DocScan {
     scan(
         "doc-1",
-        Some(entity("person:alpha", "Alpha")),
+        entity("person:alpha", "Alpha"),
         "",
         vec![fact("person:alpha", "f1", content, date(2026, 1, 1))],
     )
@@ -1090,7 +1090,7 @@ fn alpha_scan(content: &str) -> DocScan {
 fn beta_scan() -> DocScan {
     scan(
         "doc-2",
-        Some(entity("person:beta", "Beta")),
+        entity("person:beta", "Beta"),
         "",
         vec![fact(
             "person:beta",

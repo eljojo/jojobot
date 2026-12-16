@@ -84,24 +84,12 @@ fn a_bot_finds_its_own_run_and_not_another_bots() {
 /// query both match puts the other one first.
 #[test]
 fn a_session_is_reachable_and_ranks_below_what_it_shares_an_answer_with() {
-    let index = FullTextIndex::open().expect("index opens");
-    index
-        .ingest_all(
-            &[DocScan {
-                doc_id: "outline-uuid-1".into(),
-                title: "Alpha".into(),
-                prose: "the kiln was relined last spring".into(),
-                entity: Some(entity("person:alpha", "Alpha")),
-                facts: Vec::new(),
-                fields: Default::default(),
-                owner: None,
-                field_links: Default::default(),
-                unmapped: Vec::new(),
-            }],
-            index.reading_begins(),
-            &Default::default(),
-        )
-        .expect("memory ingested");
+    let index = index_of(vec![scan(
+        "doc-1",
+        entity("person:alpha", "Alpha"),
+        "the kiln was relined last spring",
+        vec![],
+    )]);
     index
         .ingest_sessions(&[run(
             "s-gamma",

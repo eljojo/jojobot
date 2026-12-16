@@ -38,7 +38,7 @@ fn coverage(indexed: &Arc<IndexedMemory>) -> Coverage {
 }
 
 /// **A committed capture returns its Fact while an unavailable post-write reader
-/// marks the projection stale.** Recovery reads the claim and fills that projection.
+/// leaves the projection unread.** Recovery reads the claim and fills that projection.
 #[tokio::test]
 async fn a_write_that_lands_and_a_refresh_that_fails_answers_landed_not_failed() {
     let world = LogHarness::boot(&Default::default(), &[]).await;
@@ -55,14 +55,7 @@ async fn a_write_that_lands_and_a_refresh_that_fails_answers_landed_not_failed()
         .expect("a failed projection refresh does not fail a committed write")
         .written()
         .expect("capture's landed payload is a Fact");
-    let Coverage::Partial(behind) = coverage(&indexed) else {
-        panic!("a failed post-write refresh must report stale coverage");
-    };
-    assert_eq!(
-        behind,
-        search::Behind::Stale,
-        "a write-path fold gap is always Stale, never Unscanned"
-    );
+    assert_eq!(coverage(&indexed), Coverage::Unread);
     assert_eq!(fact.content, "captured while the fold could not refresh");
     assert!(
         indexed.rebuild_scanned().await.is_err(),
@@ -148,7 +141,7 @@ async fn a_merge_the_image_cannot_follow_publishes_both_things_and_a_moved_handl
         )
         .await
         .expect("the write lands");
-    assert_eq!(coverage(&indexed), Coverage::Partial(search::Behind::Stale));
+    assert_eq!(coverage(&indexed), Coverage::Unread);
 
     assert_eq!(
         things_delivered(&seen),
@@ -182,7 +175,7 @@ async fn a_rename_the_image_cannot_follow_publishes_both_handles_and_a_moved_han
         )
         .await
         .expect("the write lands");
-    assert_eq!(coverage(&indexed), Coverage::Partial(search::Behind::Stale));
+    assert_eq!(coverage(&indexed), Coverage::Unread);
 
     assert_eq!(
         things_delivered(&seen),

@@ -241,7 +241,8 @@ fn indexed(hits: Vec<Hit>) -> Jojobot {
 }
 
 fn indexed_on(hits: Vec<Hit>, home: EntityId) -> Jojobot {
-    use jojobot_adapters::search::{FullTextIndex, Retrieval};
+    use jojobot_adapters::search::Retrieval;
+    use jojobot_adapters::testing::index_over::IndexOver;
     use jojobot_domain::memory::{Boot, search::DocScan};
     let world = Served::plain();
     let entity = Entity {
@@ -265,23 +266,18 @@ fn indexed_on(hits: Vec<Hit>, home: EntityId) -> Jojobot {
             _ => panic!("the fixture contains facts"),
         })
         .collect();
-    let index = Arc::new(FullTextIndex::open().expect("index"));
-    index
-        .ingest_doc(
-            &DocScan {
-                doc_id: "alpha".into(),
-                title: "Alpha".into(),
-                prose: String::new(),
-                entity: Some(entity),
-                facts,
-                fields: Default::default(),
-                field_links: Default::default(),
-                owner: None,
-                unmapped: Vec::new(),
-            },
-            &Default::default(),
-        )
-        .expect("index fixture");
+    let index = IndexOver::new(&[DocScan {
+        doc_id: "alpha".into(),
+        title: "Alpha".into(),
+        prose: String::new(),
+        entity: Some(entity),
+        facts,
+        fields: Default::default(),
+        field_links: Default::default(),
+        owner: None,
+        unmapped: Vec::new(),
+    }])
+    .index();
     Jojobot::new(
         world.ports(),
         Arc::new(Retrieval::new(index, Vec::new())),
@@ -515,7 +511,14 @@ async fn search_lean_part3_serves_one_parent_and_no_empty_or_internal_data() {
 
     let mut foreign = fact("damper", None);
     foreign.subject = EntityId("person:beta".into());
-    let foreign = indexed(vec![hit(foreign)]);
+    let mut foreign_hit = hit(foreign);
+    if let Hit::Fact { home, .. } = &mut foreign_hit {
+        home.id = EntityId("person:alpha".into());
+    }
+    let foreign = handler_on_searching(
+        &Served::plain(),
+        Arc::new(SpySearch::over_memory(Coverage::Loaded, vec![foreign_hit])),
+    );
     let body = answer(&foreign, "damper", None).await;
     assert_eq!(body["results"][0]["parent"]["id"], "person:alpha");
     assert_eq!(body["results"][0]["subject"]["id"], "person:beta");

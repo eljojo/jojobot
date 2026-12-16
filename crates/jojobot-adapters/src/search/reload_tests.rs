@@ -101,9 +101,9 @@ fn a_document_ingested_alone_is_found_straight_after() {
     let index = index_of(vec![]);
     let kiln = entity("thing:kettle", "Kiln");
     index
-        .ingest_doc(
-            &scan("doc-kiln", Some(kiln), "the potword page", vec![]),
-            &Default::default(),
+        .write(
+            &[scan("doc-kiln", kiln, "the potword page", vec![])],
+            "thing:kettle",
         )
         .expect("the document lands");
     assert_eq!(found(&index, "potword"), 1);
@@ -114,14 +114,9 @@ fn a_document_ingested_alone_is_found_straight_after() {
 #[test]
 fn a_document_that_is_forgotten_is_gone_straight_after() {
     let kiln = entity("thing:kettle", "Kiln");
-    let index = index_of(vec![scan(
-        "doc-kiln",
-        Some(kiln.clone()),
-        "the potword page",
-        vec![],
-    )]);
+    let index = index_of(vec![scan("doc-kiln", kiln, "the potword page", vec![])]);
     assert_eq!(found(&index, "potword"), 1, "found before it is forgotten");
-    index.forget(&kiln.id).expect("the document goes");
+    index.hold(&[]).expect("the document goes");
     assert_eq!(found(&index, "potword"), 0);
 }
 
@@ -131,11 +126,7 @@ fn a_scan_that_changed_a_document_is_found_straight_after() {
     let index = index_of(vec![]);
     let kiln = entity("thing:kettle", "Kiln");
     index
-        .ingest_all(
-            &[scan("doc-kiln", Some(kiln), "the scanword page", vec![])],
-            index.reading_begins(),
-            &Default::default(),
-        )
+        .hold(&[scan("doc-kiln", kiln, "the scanword page", vec![])])
         .expect("the scan lands");
     assert_eq!(found(&index, "scanword"), 1);
 }
@@ -155,30 +146,16 @@ fn a_run_read_from_the_runs_is_found_straight_after() {
     assert_eq!(found(&index, "runword"), 1);
 }
 
-/// **A memory catch-up that finds the store unchanged still retries a reload
-/// that another half left owed.** The reader is shared, so a mail commit whose
-/// reload failed is invisible to every search until some reload runs. The
-/// store's summary has not moved, so the cached scan would answer; the catch-up
-/// must reload first. Paired with the reading before the fault: the message is
-/// not there, and after the catch-up it is found.
-#[tokio::test]
-async fn an_unchanged_store_still_retries_a_reload_another_half_left_owed() {
-    let world = crate::testing::log_harness::LogHarness::boot(
-        &jojobot_domain::memory::owned::Provisions::default(),
-        &[],
-    )
-    .await;
-    let store = world.indexed().await;
-    Refresh::refresh(&store).await;
-    let index = store.index();
-    let seen = || {
-        index
-            .search(&asking_for_mail("tortoiseonly"))
-            .expect("search ok")
-            .iter()
-            .any(|hit| matches!(hit, Hit::Message { .. }))
-    };
-    assert!(!seen(), "nothing is there before the fault");
+/// **A commit whose reload failed is shown by the next search**, whichever half made it.
+/// Paired with the reading before the fault: the message is not there.
+#[test]
+fn a_search_makes_up_a_reload_that_failed() {
+    let index = index_of(vec![]);
+    assert_eq!(
+        found(&index, "tortoiseonly"),
+        0,
+        "nothing is there before the fault"
+    );
 
     index.fail_next_reload();
     let failed = index.ingest_mail_changes(
@@ -193,11 +170,5 @@ async fn an_unchanged_store_still_retries_a_reload_another_half_left_owed() {
         index.reading_begins(),
     );
     assert!(failed.is_err(), "the reload fault must surface: {failed:?}");
-    assert!(!seen(), "the failed reload left the message out of search");
-
-    Refresh::refresh(&store).await;
-    assert!(
-        seen(),
-        "the catch-up saw an unchanged store and left the reader behind the commit",
-    );
+    assert_eq!(found(&index, "tortoiseonly"), 1);
 }

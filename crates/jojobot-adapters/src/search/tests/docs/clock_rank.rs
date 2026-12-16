@@ -33,7 +33,7 @@ async fn a_named_clock_ranks_ahead_of_the_match_score_and_none_does_not() {
     let weak_and_new = fact("person:alpha", "f2", "bought bike", date(2026, 6, 1));
     let index = index_of(vec![scan(
         "doc-1",
-        Some(entity("person:alpha", "Alpha")),
+        entity("person:alpha", "Alpha"),
         "",
         vec![strong_and_old, weak_and_new],
     )]);
@@ -59,7 +59,7 @@ async fn a_named_clock_does_not_outrank_a_claim_matching_more_of_the_query() {
     let one_word = fact("person:alpha", "f2", "bought the pump", date(2026, 6, 1));
     let index = index_of(vec![scan(
         "doc-1",
-        Some(entity("person:alpha", "Alpha")),
+        entity("person:alpha", "Alpha"),
         "",
         vec![both_words, one_word],
     )]);

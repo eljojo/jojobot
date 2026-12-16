@@ -117,7 +117,7 @@ impl Reads {
     /// **A read of a role while the State lacks its renewals retries the load**; the
     /// read answers once it succeeds, with no write between, and is an error while it
     /// fails (rule 130). A read of anything else is not asked.
-    async fn leased(&self, entity: &EntityId) -> Result<(), MemoryError> {
+    pub async fn leased(&self, entity: &EntityId) -> Result<(), MemoryError> {
         self.leased_kind(entity.kind()).await
     }
 
@@ -147,7 +147,8 @@ impl Reads {
         Ok(())
     }
 
-    async fn reload_if_stale(&self) -> Result<(), MemoryError> {
+    /// **The renewals every role is read with**, asked before a read over every thing.
+    pub async fn reload_if_stale(&self) -> Result<(), MemoryError> {
         let Some(leases) = &self.leases else {
             return Ok(());
         };
@@ -308,34 +309,36 @@ impl Reads {
     pub async fn scan(&self) -> Result<Vec<DocScan>, MemoryError> {
         // Every document is read, the roles among them.
         self.reload_if_stale().await?;
-        self.at(|state| {
-            let declared = state.declared_types_shared();
-            let mut docs = Vec::new();
-            for entity in state.listing() {
-                let object = state
-                    .resolve(&entity.id.0)
-                    .ok_or_else(|| contradicted(&entity.id))?;
-                served_object(state, object, &entity.id)?;
-                // **Each listed thing's own document**, as `scan_entity` serves it: a folded
-                // row stays in the listing and resolves to its survivor, so the survivor's
-                // document would be served twice and the folded thing's forwarding document
-                // never.
-                docs.push(
-                    state
-                        .document_scan_named(&entity.id, &declared)
-                        .ok_or_else(|| contradicted(&entity.id))?,
-                );
-            }
-            let texts: Vec<&str> = docs
-                .iter()
-                .flat_map(|doc| mention::doc_texts(doc, &declared))
-                .collect();
-            let known = known_among(state, &texts)?;
-            for doc in &mut docs {
-                mention::render_scan_for_reader(&known.kinds, doc, &known, &declared);
-            }
-            Ok(docs)
-        })?
+        self.at(Self::scan_from)?
+    }
+
+    pub fn scan_from(state: &State) -> Result<Vec<DocScan>, MemoryError> {
+        let declared = state.declared_types_shared();
+        let mut docs = Vec::new();
+        for entity in state.listing() {
+            let object = state
+                .resolve(&entity.id.0)
+                .ok_or_else(|| contradicted(&entity.id))?;
+            served_object(state, object, &entity.id)?;
+            // **Each listed thing's own document**, as `scan_entity` serves it: a folded
+            // row stays in the listing and resolves to its survivor, so the survivor's
+            // document would be served twice and the folded thing's forwarding document
+            // never.
+            docs.push(
+                state
+                    .document_scan_named(&entity.id, &declared, true)
+                    .ok_or_else(|| contradicted(&entity.id))?,
+            );
+        }
+        let texts: Vec<&str> = docs
+            .iter()
+            .flat_map(|doc| mention::doc_texts(doc, &declared))
+            .collect();
+        let known = known_among(state, &texts)?;
+        for doc in &mut docs {
+            mention::render_scan_for_reader(&known.kinds, doc, &known, &declared);
+        }
+        Ok(docs)
     }
 
     pub async fn backing(
@@ -491,7 +494,7 @@ impl Reads {
                 let mut scan = if doc.entity.as_ref().is_some_and(|row| row.id == *entity) {
                     Some(doc)
                 } else {
-                    state.document_scan_named(entity, declared)
+                    state.document_scan_named(entity, declared, true)
                 };
                 if let Some(doc) = scan.as_mut()
                     && had_content
@@ -531,6 +534,30 @@ impl Reads {
         state: &State,
         entity: &EntityId,
     ) -> Result<Option<DocScan>, MemoryError> {
+        Self::document_from(state, entity, true)
+    }
+
+    /// **One thing's document with none of its claims**: its row, its page and what it
+    /// holds, for a reader that names the claims it wants by address.
+    pub fn page_from(state: &State, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
+        Self::document_from(state, entity, false)
+    }
+
+    /// **One claim as a read serves it**, by the address it is served at now. `None` for an
+    /// address that names no claim, and for one a claim gave up in a rename or a merge.
+    pub fn claim_from(state: &State, address: &FactAddress) -> Result<Option<Fact>, MemoryError> {
+        let held = state
+            .claim_at(&address.to_string())
+            .and_then(|at| state.fact(&at.record))
+            .filter(|fact| fact.address() == *address);
+        Ok(rendered_facts(state, held.into_iter().collect())?.pop())
+    }
+
+    fn document_from(
+        state: &State,
+        entity: &EntityId,
+        claims: bool,
+    ) -> Result<Option<DocScan>, MemoryError> {
         let Some(found) = state.resolved_entity(entity) else {
             return Ok(None);
         };
@@ -541,10 +568,10 @@ impl Reads {
         let declared = state.declared_types_shared();
         // A spelling with no document of its own has none; a thing folded away
         // answers with its row's forwarding stub.
-        let Some(mut doc) = state.document_scan_named(entity, &declared) else {
+        let Some(mut doc) = state.document_scan_named(entity, &declared, claims) else {
             return Ok(None);
         };
-        if doc.prose.is_empty() && doc.facts.is_empty() {
+        if claims && doc.prose.is_empty() && doc.facts.is_empty() {
             return Ok(Some(doc));
         }
         let known = known_among(state, &mention::doc_texts(&doc, &declared))?;
@@ -957,7 +984,14 @@ impl Reads {
     ) -> Result<HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
         self.named("claim_histories")?;
         self.leased(entity).await?;
-        self.served(entity, |state, object, _| {
+        self.at(|state| Self::claim_histories_from(state, entity))?
+    }
+
+    pub fn claim_histories_from(
+        state: &State,
+        entity: &EntityId,
+    ) -> Result<HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
+        Self::served_from(state, entity, |state, object, _| {
             let mut chains = state.claim_chains_of(object);
             let texts: Vec<&str> = chains
                 .values()

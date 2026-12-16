@@ -88,7 +88,7 @@ impl IndexedMemory {
         #[cfg(test)] blind: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Self, MemoryError> {
         let indexed = IndexedMemory {
-            index: Arc::new(FullTextIndex::with_owner(writer.clone())?),
+            index: Arc::new(FullTextIndex::over(reads.clone(), writer.clone())?),
             writer: writer.clone(),
             reads,
             #[cfg(test)]
@@ -115,13 +115,6 @@ impl IndexedMemory {
         self.blind.store(on, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// **The whole corpus as the index reads it**, for a case that holds a reading
-    /// across a write.
-    #[cfg(test)]
-    pub(crate) async fn read_corpus(&self) -> Result<Vec<DocScan>, MemoryError> {
-        self.reads.scan().await
-    }
-
     /// The owner shared by the store, fold, and search publication.
     pub fn writer(&self) -> crate::writer::Writer {
         self.writer.clone()
@@ -141,9 +134,8 @@ impl IndexedMemory {
         self.fill().await
     }
 
-    /// **Replace the projection from the whole corpus, read through Reads**, and
-    /// hand back what the read saw. The one whole read: the boot fill, and the
-    /// retry of a fill that failed. Nothing else scans the corpus.
+    /// **Bring the index level with the whole State**, and hand back what the read saw: the
+    /// boot fill, and the retry of a reading that failed. Nothing else scans the corpus.
     async fn fill(&self) -> Result<Vec<DocScan>, MemoryError> {
         // **A process that loaded no kinds reads no thing, so its scan is empty by
         // that fault and not by the corpus.** Ingesting it would empty an intact
@@ -151,39 +143,16 @@ impl IndexedMemory {
         if jojobot_domain::memory::kinds::all().is_empty() {
             return Err(MemoryError::KindsNeverLoaded { attempted: None });
         }
-        // **Before the read, never after.** What this scan is entitled to clear
-        // is what was already marked when it looked; a write that fails its
-        // re-read while the scan is in flight is not covered by it.
-        let began = self.index.reading_begins();
-        let phase = std::time::Instant::now();
-        let scan = self.reads.scan().await?;
-        phase_finished("scan", scan.len(), phase);
-        let phase = std::time::Instant::now();
-        let mut history = CorpusHistoryTerms::new();
-        for doc in &scan {
-            if let Some(entity) = &doc.entity {
-                let asked = std::time::Instant::now();
-                history.insert(entity.id.clone(), self.earlier_wordings(&entity.id).await?);
-                // **A thing whose history is slow to read is named**, and a long pass
-                // says where it is, so a boot that is slow here is told apart from one
-                // that is slow in the ingest.
-                if asked.elapsed() >= SLOW_HISTORY {
-                    tracing::info!(
-                        thing = %entity.id,
-                        elapsed_ms = asked.elapsed().as_millis() as u64,
-                        "search scan: one thing's history was slow to read"
-                    );
-                }
-                if history.len().is_multiple_of(500) {
-                    phase_finished("history progress", history.len(), phase);
-                }
-            }
-        }
-        phase_finished("history", history.len(), phase);
-        let phase = std::time::Instant::now();
-        self.index.ingest_all(&scan, began, &history)?;
-        phase_finished("ingest", scan.len(), phase);
-        Ok(scan)
+        // Every document is read, the roles among them.
+        self.reads.reload_if_stale().await?;
+        let started = std::time::Instant::now();
+        let taken = self.index.take(true, || {
+            let taken = self.reads.at(taken_whole)??;
+            phase_finished("read", taken.len(), started);
+            Ok(taken)
+        })?;
+        phase_finished("indexed", taken.len(), started);
+        Ok(taken.into_iter().map(|(doc, _)| doc).collect())
     }
 
     /// The index, for handing to whatever serves the `search` verb.
@@ -191,82 +160,55 @@ impl IndexedMemory {
         self.index.clone()
     }
 
-    /// **One entity's facts, each mapped to the terms of its earlier
-    /// wordings** — empty for a fact nobody has ever corrected.
-    ///
-    /// One read of the State per entity, through Reads, which serves each wording
-    /// rendered as a reader is served it.
-    async fn earlier_wordings(&self, entity: &EntityId) -> Result<FactHistoryTerms, MemoryError> {
-        Ok(self
-            .reads
-            .claim_histories(entity)
-            .await?
-            .into_iter()
-            .filter_map(|(id, chain)| {
-                let earlier = chain.len().checked_sub(1)?;
-                if earlier == 0 {
-                    return None;
-                }
-                Some((
-                    id,
-                    chain[..earlier]
-                        .iter()
-                        .map(|write| write.content.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                ))
-            })
-            .collect())
-    }
-
-    /// Re-index one entity's doc by **re-reading it through Reads**. A doc that
-    /// has vanished is dropped from the index rather than left as a ghost — by
-    /// the id its postings were stored under, which is the store's, not the
-    /// handle (see [`FullTextIndex::forget`]).
-    pub(crate) async fn reindex(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
-        match self.reads.scan_entity(entity).await? {
-            Some(scan) => {
-                let history = self.earlier_wordings(entity).await?;
-                self.index.ingest_doc(&scan, &history)?;
-                Ok(Some(scan))
-            }
-            None => self.index.forget(entity).map(|()| None),
+    /// **Bring the documents of these things level with the State**, in one commit, each read
+    /// through Reads. A handle a thing gave up names no document of its own, so it is left
+    /// out: the thing that wore it is read under the handle it wears now.
+    pub(crate) async fn reindex(&self, touched: &[EntityId]) -> Result<(), MemoryError> {
+        for entity in touched {
+            self.reads.leased(entity).await?;
         }
-    }
-
-    /// Refresh the projection for a document a **committed** write just changed.
-    ///
-    /// **A failure here is not the write failing.** The store took the write and
-    /// read it back; what could not be done is re-reading the page to refresh a
-    /// projection of it. Failing the verb for that tells the caller nothing was
-    /// written and to try again, and a caller who obeys records the same thing
-    /// twice.
-    ///
-    /// So the write is reported as what it is, and the index records that it is
-    /// holding an older version of this document than the store — which is what
-    /// makes `search` say so on every answer afterwards. Swallowing the failure
-    /// without that mark would trade a wrong answer to one caller for a wrong
-    /// answer to every later one.
-    async fn reread(&self, entity: &EntityId) {
-        match self.reindex(entity).await {
-            Ok(_) => self.index.current(entity),
-            Err(e) => {
-                self.index.behind(entity);
-                tracing::warn!(
-                    %entity,
-                    error = %e,
-                    "SEARCH INDEX BEHIND — this document was written and the index could not \
-                     re-read it, so `search` serves the version before that write and reports \
-                     itself partial until a write to this document succeeds or the server \
-                     restarts. The write itself landed; the memory verbs are unaffected."
-                );
-            }
-        }
+        self.index
+            .take(false, || self.reads.at(|state| taken_of(state, touched))?)?;
+        Ok(())
     }
 }
 
-/// The time one thing's history may take to read before the scan names it.
-const SLOW_HISTORY: std::time::Duration = std::time::Duration::from_millis(250);
+/// Every thing of the State, as the index takes it in.
+pub(crate) fn taken_whole(state: &State) -> Result<Vec<Taken>, MemoryError> {
+    Reads::scan_from(state)?
+        .into_iter()
+        .map(|doc| taken_from(state, doc))
+        .collect()
+}
+
+/// These things, as the index takes them in.
+pub(crate) fn taken_of(state: &State, things: &[EntityId]) -> Result<Vec<Taken>, MemoryError> {
+    things
+        .iter()
+        .filter_map(|thing| Reads::scan_entity_from(state, thing).transpose())
+        .map(|doc| taken_from(state, doc?))
+        .collect()
+}
+
+/// **A document with its claims' earlier wordings**, rendered as a reader is served them: a
+/// claim nobody has corrected has none.
+fn taken_from(state: &State, doc: DocScan) -> Result<Taken, MemoryError> {
+    let Some(entity) = doc.entity.as_ref().filter(|_| !doc.facts.is_empty()) else {
+        return Ok((doc, FactHistoryTerms::new()));
+    };
+    let earlier = Reads::claim_histories_from(state, &entity.id)?
+        .into_iter()
+        .filter(|(_, chain)| chain.len() > 1)
+        .map(|(id, chain)| {
+            let wordings: Vec<&str> = chain[..chain.len() - 1]
+                .iter()
+                .map(|write| write.content.as_str())
+                .collect();
+            (id, wordings.join(" "))
+        })
+        .collect();
+    Ok((doc, earlier))
+}
 
 /// **One phase of the index's full scan, with what it handled and how long it took**,
 /// as the fold's fill names its own, so a slow boot says which phase held it.
@@ -284,13 +226,17 @@ fn phase_finished(phase: &'static str, count: usize, started: std::time::Instant
 /// holds what a reader sees. A rename or a merge changes what other things'
 /// documents say (a mention is served as the handle a thing wears now), so the
 /// fold publishes with the things it names every thing the State's `holders_of`
-/// names for them, and each is re-read. A failure to re-read is not the write
-/// failing: the index marks itself behind that document, which makes `search`
-/// say so on every answer afterwards.
+/// names for them, and each is re-read.
+///
+/// **A failure to re-read is not the write failing**: the State took the write, and a
+/// caller told otherwise records the same thing twice. The index is marked short, and the
+/// next search reads the whole State again or refuses.
 #[async_trait]
 impl crate::writer::publish::Subscriber for IndexedMemory {
     async fn changed(&self, changes: &[crate::writer::publish::Change]) {
         use crate::writer::publish::Change;
+        let mut things: Vec<EntityId> = Vec::new();
+        let mut whole = false;
         for change in changes {
             let Change::Things {
                 touched,
@@ -305,18 +251,23 @@ impl crate::writer::publish::Subscriber for IndexedMemory {
                 self.index.names_changed();
             }
             // **A change that names nothing and moved names is a change of unknown
-            // reach**: the fold holds no image to say which things it touched, so a
-            // filled index reads the whole corpus again. One that is not filled yet
-            // has nothing to correct: its fill reads the State as it stands.
-            if *names_changed && touched.is_empty() {
-                if self.index.memory_is_loaded() && self.fill().await.is_err() {
-                    self.index.refresh_failed();
-                }
-                continue;
-            }
-            for entity in touched {
-                self.reread(entity).await;
-            }
+            // reach**, so a filled index reads the whole corpus again.
+            whole |= *names_changed && touched.is_empty();
+            things.extend(touched.iter().cloned());
+        }
+        let level = if whole && self.index.memory_is_loaded() {
+            self.fill().await.map(drop)
+        } else {
+            self.reindex(&things).await
+        };
+        if let Err(e) = level {
+            self.index.memory_is_short();
+            tracing::warn!(
+                error = %e,
+                "SEARCH INDEX BEHIND — a write landed and the index could not read what it \
+                 changed, so the next search reads the whole State again and refuses if it \
+                 cannot. The write itself landed; the memory verbs are unaffected."
+            );
         }
     }
 }
@@ -332,31 +283,24 @@ impl crate::writer::publish::Subscriber for IndexedMemory {
 /// an edit here.
 #[async_trait]
 pub trait Refresh: Send + Sync {
-    /// Take a scan and bring this half of the index to what it says.
+    /// Bring this half of the index to what its store says.
     ///
-    /// **Infallible on purpose.** A refresh that cannot reach its store does
-    /// not fail the search: it records that this half is behind, and the last
-    /// scan that succeeded goes on answering. Degrading is the promise; the
-    /// coverage is where it is admitted.
-    async fn refresh(&self);
+    /// **An error refuses the search.** The memory half answers one when it cannot be read
+    /// whole. The mail and session halves record that they are behind instead, and the last
+    /// reading that succeeded goes on answering; the coverage is where that is admitted.
+    async fn refresh(&self) -> Result<(), MemoryError>;
 }
 
 /// **The memory half is kept current by its subscriber, so a search has nothing to
-/// catch up on.** What a refresh still does is make the whole-corpus fill again
-/// when it has not landed (the boot fill failed, or a retry did), and make up a
-/// reload another half left owed: only a real fill clears either (see
-/// [`FullTextIndex::memory_is_loaded`], [`FullTextIndex::memory_refresh_pending`]
-/// and [`FullTextIndex::owes_a_reload`]).
+/// catch up on.** What a refresh still does is make the whole reading again when the boot
+/// fill failed or a write's re-read did.
 #[async_trait]
 impl Refresh for IndexedMemory {
-    async fn refresh(&self) {
-        if (!self.index.memory_is_loaded()
-            || self.index.memory_refresh_pending()
-            || self.index.owes_a_reload())
-            && self.fill().await.is_err()
-        {
-            self.index.refresh_failed();
+    async fn refresh(&self) -> Result<(), MemoryError> {
+        if self.index.memory_is_loaded() {
+            return Ok(());
         }
+        self.fill().await.map(drop)
     }
 }
 
@@ -656,11 +600,12 @@ fn run_docs(
 
 #[async_trait]
 impl Refresh for IndexedRuns {
-    async fn refresh(&self) {
+    async fn refresh(&self) -> Result<(), MemoryError> {
         // A read the State cannot answer leaves the last good one standing, and says so.
         if self.rebuild().is_err() {
             self.index.session_refresh_failed();
         }
+        Ok(())
     }
 }
 
@@ -710,19 +655,20 @@ impl Refresh for IndexedMailboxes {
     /// proves it: watched red without the rollback (a message neither call
     /// touched vanished from search after an unrelated commit), green with
     /// it.
-    async fn refresh(&self) {
+    async fn refresh(&self) -> Result<(), MemoryError> {
         if !self.owes_a_fill() {
-            return;
+            return Ok(());
         }
         // **Held from the read to the ingest.** A verb that finished while this
         // waited has re-read its messages, so the check is made again.
         owned!(self, this, [], this.refresh().await);
         if !self.owes_a_fill() {
-            return;
+            return Ok(());
         }
         if self.rebuild_owned().await.is_err() {
             self.index.mail_refresh_failed();
         }
+        Ok(())
     }
 }
 

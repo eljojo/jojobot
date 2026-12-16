@@ -154,7 +154,7 @@ async fn include_mail_is_a_filter_the_caller_holds() {
 async fn a_structural_filter_leaves_mail_out_the_way_it_leaves_prose_out() {
     let index = index_of(vec![scan(
         "doc-1",
-        Some(entity("person:alpha", "Alpha")),
+        entity("person:alpha", "Alpha"),
         "Alpha wrote about the shipment.",
         vec![fact(
             "person:alpha",
@@ -358,7 +358,7 @@ async fn mail_indexed_after_a_failed_board_read_is_partial_not_absent() {
     assert_eq!(index.mail_coverage(), Coverage::Loaded);
 }
 
-/// **Rebuilding one half must not empty the other.** `ingest_all` wiped the
+/// **Rebuilding one half must not empty the other.** A memory rebuild once wiped the
 /// whole index — mail included — while leaving the flag saying mail was
 /// loaded, so a Memory rebuild silently emptied the mail half and then
 /// vouched for it. Nothing but the boot ordering in `main.rs` stood between
@@ -402,17 +402,13 @@ async fn rebuilding_either_half_leaves_the_other_alone() {
         );
     };
 
-    let mail_first = FullTextIndex::open().expect("index opens");
+    let mail_first = index_of(vec![]);
     mail_first.ingest_mail(&[mail()]).expect("ingest mail");
-    mail_first
-        .ingest_all(&docs(), mail_first.reading_begins(), &Default::default())
-        .expect("ingest docs");
+    mail_first.hold(&docs()).expect("ingest docs");
     both_survive(&mail_first, "mail then memory");
 
-    let memory_first = FullTextIndex::open().expect("index opens");
-    memory_first
-        .ingest_all(&docs(), memory_first.reading_begins(), &Default::default())
-        .expect("ingest docs");
+    let memory_first = index_of(vec![]);
+    memory_first.hold(&docs()).expect("ingest docs");
     memory_first.ingest_mail(&[mail()]).expect("ingest mail");
     both_survive(&memory_first, "memory then mail");
 }

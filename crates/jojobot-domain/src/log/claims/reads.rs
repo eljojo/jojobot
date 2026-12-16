@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use jiff::Timestamp;
 
 use super::{
-    FieldValue, KeyId, ObjectBody, ObjectVersion, ObservedWrite, Record, Retirement, Revision,
-    State, Write,
+    ClaimBody, FieldValue, KeyId, ObjectBody, ObjectVersion, ObservedWrite, Record, Retirement,
+    Revision, State, Write,
 };
 use crate::log::{ObjectId, RecordId};
 use crate::memory::{
@@ -473,12 +473,7 @@ impl State {
                 );
             }
         }
-        let edge = claim.edge.as_ref().and_then(|(shape, object)| {
-            Some(memory::Edge {
-                shape: memory::EdgeShape::from_token(shape)?,
-                object: handle(object),
-            })
-        });
+        let edge = self.edge_of(claim);
         let written_by_another = edge
             .as_ref()
             .is_some_and(|edge| edge.shape == memory::EdgeShape::Connection)
@@ -522,6 +517,17 @@ impl State {
             sets,
             reaching,
             field_links,
+        })
+    }
+
+    /// The edge a claim draws, at the handle its object answers to now.
+    pub(super) fn edge_of(&self, claim: &ClaimBody) -> Option<memory::Edge> {
+        let (shape, object) = claim.edge.as_ref()?;
+        Some(memory::Edge {
+            shape: memory::EdgeShape::from_token(shape)?,
+            object: self
+                .handle_of(object)
+                .unwrap_or_else(|| EntityId(object.0.clone())),
         })
     }
 
