@@ -653,3 +653,75 @@ async fn kind_list_progress_read_builds_stay_constant_when_unrelated_work_double
 async fn kind_list_ticks_read_builds_stay_constant_when_unrelated_work_doubles() {
     list_browse_read_builds_stay_constant(Some("ticks")).await;
 }
+
+#[tokio::test]
+async fn explicit_list_plan_keeps_due_overdue_and_ready_work() {
+    let memory = Served::plain();
+    let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let sid = writing_as(&jojobot);
+    seed(&memory, 128).await;
+    let day = "2026-11-02".parse().expect("a day");
+    for (n, date) in [(0, "2026-11-04"), (1, "2026-11-01"), (2, "2026-11-05")] {
+        let mut fact = NewFact::about(
+            EntityId(numbered("work", "gamma", n)),
+            "Gizmo decision day",
+            day,
+        );
+        fact.fields.insert("decide_by".into(), date.into());
+        fact.sets.insert("decide_by".into());
+        let wrote = memory.writes.capture(fact).await;
+        assert!(matches!(wrote, Ok(Guarded::Written(_))), "{wrote:?}");
+    }
+    let mut plans = Vec::new();
+    for (subject, kind, keys) in [
+        (None, Some("list".into()), Some(vec!["plan".into()])),
+        (Some(numbered("list", "epsilon", 0)), None, None),
+        (
+            Some(numbered("list", "epsilon", 0)),
+            Some("list".into()),
+            None,
+        ),
+    ] {
+        let body = json_of(
+            &jojobot
+                .recall(Parameters(RecallArgs {
+                    subject,
+                    kind,
+                    keys,
+                    sid: Some(sid.clone()),
+                    reship: Some(true),
+                    ..RecallArgs::default()
+                }))
+                .await
+                .expect("the explicit plan answers"),
+        );
+        let plan = &body["objects"][0]["plan"];
+        assert_eq!(plan["due"][0]["handle"], numbered("work", "gamma", 0));
+        assert_eq!(plan["due"][0]["due_on"], "2026-11-04");
+        assert_eq!(plan["overdue"][0]["handle"], numbered("work", "gamma", 1));
+        assert_eq!(plan["overdue"][0]["due_on"], "2026-11-01");
+        assert_eq!(plan["overdue"][0]["overdue_by_days"], 1);
+        let ready: Vec<_> = plan["ready"]
+            .as_array()
+            .expect("ready work answers")
+            .iter()
+            .map(|item| item["handle"].as_str().expect("a handle"))
+            .collect();
+        assert!(
+            ready.contains(&numbered("work", "gamma", 0).as_str()),
+            "{plan}"
+        );
+        assert!(
+            ready.contains(&numbered("work", "gamma", 1).as_str()),
+            "{plan}"
+        );
+        assert!(
+            !ready.contains(&numbered("work", "gamma", 2).as_str()),
+            "{plan}"
+        );
+        assert_eq!(plan["due"].as_array().expect("due work").len(), 1);
+        assert_eq!(plan["overdue"].as_array().expect("overdue work").len(), 1);
+        plans.push(plan.clone());
+    }
+    assert!(plans.windows(2).all(|pair| pair[0] == pair[1]), "{plans:?}");
+}
