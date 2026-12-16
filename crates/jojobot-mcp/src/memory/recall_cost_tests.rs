@@ -32,7 +32,7 @@ const BOTS: usize = 40;
 const LISTS: usize = 36;
 const PLANS: usize = 6;
 const ENTRIES_PER_LIST: usize = 20;
-const DECISIONS: usize = 600;
+const DECISIONS: usize = 599;
 const SUBJECT_CLAIMS: usize = 200;
 const RUNS: usize = 15;
 
@@ -131,6 +131,14 @@ impl Batch {
 /// **The world**, one batch at the head of the log. The claim every body is
 /// cloned from is written through the verbs first.
 async fn seed(memory: &Served, work: usize) -> World {
+    let instance = crate::seed::ensure_instance_record(&memory.writes, &memory.reads).await;
+    assert!(
+        matches!(
+            instance,
+            crate::seed::Seeded::Created | crate::seed::Seeded::AlreadyThere
+        ),
+        "{instance:?}",
+    );
     let sampled = EntityId("thing:zeta".into());
     let added = memory
         .writes
@@ -148,13 +156,14 @@ async fn seed(memory: &Served, work: usize) -> World {
         .capture(NewFact::about(sampled.clone(), words, day))
         .await;
     assert!(matches!(noted, Ok(Guarded::Written(_))), "{noted:?}");
-    let sample = memory
+    let mut sample = memory
         .reads
         .recall(&sampled)
         .await
         .expect("the sample reads")
         .remove(0);
     let at: jiff::Timestamp = "2026-11-02T12:00:00Z".parse().expect("a moment");
+    sample.inserted_at = Some(at);
     let mut batch = Batch {
         events: Vec::new(),
         origin: emit::Origin {
