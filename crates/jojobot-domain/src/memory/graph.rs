@@ -3671,6 +3671,43 @@ pub async fn walk_in_window(
     query: &GraphQuery,
     window: Option<Window<'_>>,
 ) -> Result<Selected, MemoryError> {
+    walk_past(store, sessions, query, window, None).await
+}
+
+/// **Whether a pass that runs on the answer drops a thing**, decided by its kind and
+/// what it holds and by nothing else.
+pub type Drops<'a> = &'a (dyn Fn(super::EntityKind, &BTreeMap<String, String>) -> bool + Sync);
+
+/// **The whole selection, for a caller whose next pass drops what `drops` names.**
+///
+/// A thing the pass will drop is answered with its entity and its fields alone: no
+/// records, no prose, no ages and no revision counts, which nobody reads of a thing
+/// that is dropped. Every other object is what [`walk`] answers. **The caller has to
+/// drop them**: such an object is no answer to serve.
+///
+/// A question that reads more than the fields of a thing to choose it, or that reaches
+/// things from it, is walked as [`walk`] walks it.
+pub async fn walk_for_a_pass(
+    store: &Reads,
+    query: &GraphQuery,
+    drops: Drops<'_>,
+) -> Result<Selected, MemoryError> {
+    let select = &query.select;
+    let by_entity_alone = select.subject.is_none()
+        && select.candidates.is_none()
+        && !select.filters_facts()
+        && query.follow.is_none()
+        && query.history.is_none();
+    walk_past(store, &[], query, None, by_entity_alone.then_some(drops)).await
+}
+
+async fn walk_past(
+    store: &Reads,
+    sessions: &[DocScan],
+    query: &GraphQuery,
+    window: Option<Window<'_>>,
+    drops: Option<Drops<'_>>,
+) -> Result<Selected, MemoryError> {
     query.validate()?;
     let kinds = &store.kind_set().await?;
     // The entity index: what exists, what a kind selects, and what a handle
@@ -4078,11 +4115,31 @@ pub async fn walk_in_window(
         .map(|entity| &entity.id)
         .collect();
 
+    let mut dropped = match drops {
+        Some(drops) => fields_of_the_dropped(store, &entities, &wanted, query, drops)?,
+        None => HashMap::new(),
+    };
+    let dropped_ids: HashSet<EntityId> = dropped.keys().cloned().collect();
+
     // A document per entity, so a kind selection and a near-miss screen see
     // everything that exists — with records and prose filled in only for the
     // entities this query actually reads.
     let mut scanned: Vec<DocScan> = Vec::with_capacity(entities.len());
     for entity in &entities {
+        if let Some(fields) = dropped.remove(&entity.id) {
+            scanned.push(DocScan {
+                doc_id: entity.id.to_string(),
+                title: entity.name.clone(),
+                prose: String::new(),
+                facts: Vec::new(),
+                fields,
+                entity: Some(entity.clone()),
+                owner: None,
+                field_links: BTreeMap::new(),
+                unmapped: Vec::new(),
+            });
+            continue;
+        }
         // **A session is projected whole, never scanned.** It carries no row
         // any of the calls below could read; the caller already built its
         // document, and this only has to find the one that matches.
@@ -4143,7 +4200,11 @@ pub async fn walk_in_window(
     // walk that did not ask for facts has none on any object, so this counts
     // nothing on it either: the signal follows `include.facts` on its own
     // rather than needing a flag of its own. See [`Object::fact_revisions`].
-    for object in &mut found.objects {
+    for object in found
+        .objects
+        .iter_mut()
+        .filter(|object| !dropped_ids.contains(&object.entity.id))
+    {
         match pre_read
             .get(&object.entity.id)
             .and_then(|read| read.filled.as_ref())
@@ -4160,7 +4221,11 @@ pub async fn walk_in_window(
     // without an age; a plain read is never refused over one. A read that asks
     // for the backing is: it declines through `key_written_at`, because an entry
     // without its instant would read as a card that has none (rule 130).
-    for object in &mut found.objects {
+    for object in found
+        .objects
+        .iter_mut()
+        .filter(|object| !dropped_ids.contains(&object.entity.id))
+    {
         match pre_read
             .get(&object.entity.id)
             .and_then(|read| read.filled.as_ref())
@@ -4179,6 +4244,40 @@ pub async fn walk_in_window(
         .as_ref()
         .map(|subject| ChildCounts::of(&entities, subject));
     Ok(found)
+}
+
+/// **The fields of the wanted things the caller's next pass drops**, by handle. A thing
+/// that is archived or folded is only counted, a decision is read with the words of
+/// what replaced it, and a thing whose fields only its document can say is read whole:
+/// none of them is here.
+fn fields_of_the_dropped(
+    store: &Reads,
+    entities: &[Entity],
+    wanted: &HashSet<&EntityId>,
+    query: &GraphQuery,
+    drops: Drops<'_>,
+) -> Result<HashMap<EntityId, BTreeMap<String, String>>, MemoryError> {
+    let asked: Vec<&Entity> = entities
+        .iter()
+        .filter(|entity| {
+            entity.browsable()
+                && !entity.kind.is_projected()
+                && entity.kind != super::EntityKind::DECISION
+                && wanted.contains(&entity.id)
+        })
+        .collect();
+    let held = store.fields_as_documents_serve_them(&asked)?;
+    Ok(asked
+        .into_iter()
+        .zip(held)
+        .filter_map(|(entity, fields)| {
+            let mut fields = fields?;
+            for key in query.masked.get(&entity.id).into_iter().flatten() {
+                fields.remove(key);
+            }
+            drops(entity.kind, &fields).then(|| (entity.id.clone(), fields))
+        })
+        .collect())
 }
 
 type Filled = (

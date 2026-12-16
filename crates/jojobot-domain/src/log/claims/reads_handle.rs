@@ -637,6 +637,47 @@ impl Reads {
         Self::served_from(state, entity, fields_in)
     }
 
+    /// **What each of these things holds, as its document serves it**, in the order
+    /// they were named, from one lend and with no document built.
+    ///
+    /// `None` for a thing whose document could say something else or could not be
+    /// read, so the caller reads that document: a role, whose renewals may still have
+    /// to be loaded; a thing folded into another; and a thing that holds words a document
+    /// renders (an expression, the reason an archive records).
+    pub(crate) fn fields_as_documents_serve_them(
+        &self,
+        things: &[&memory::Entity],
+    ) -> Result<Vec<Option<std::collections::BTreeMap<String, String>>>, MemoryError> {
+        self.at(|state| {
+            // A damaged merge is reported by the document read of each thing it touches.
+            if !state.merge_damage.is_empty() {
+                return vec![None; things.len()];
+            }
+            let declared = state.declared_types_shared();
+            things
+                .iter()
+                .map(|thing| {
+                    let object = state.resolve(&thing.id.0)?;
+                    let own = thing.kind != memory::EntityKind::ROLE
+                        && state.handle_of(object).as_ref() == Some(&thing.id)
+                        && state.survivor(object) == object
+                        && !state.reads_from_the_store(object);
+                    if !own {
+                        return None;
+                    }
+                    let fields = state.fields_served(object, &declared);
+                    fields
+                        .keys()
+                        .all(|key| {
+                            key != memory::ARCHIVE_REASON
+                                && !mention::holds_an_expression(key, &declared)
+                        })
+                        .then_some(fields)
+                })
+                .collect()
+        })
+    }
+
     /// **The things that need this one**: those whose `depends_on` holds it now,
     /// by handle, in handle order. Read from the State's links, so the cost follows
     /// the pointers to the thing and not the size of the State. A thing the State

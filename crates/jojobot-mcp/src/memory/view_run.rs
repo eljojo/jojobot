@@ -343,9 +343,19 @@ pub async fn answer(
     question: &Question,
     context: &Context<'_>,
 ) -> Result<Answered, Failed> {
-    let mut selected = select(reads, &[], &question.query, None)
-        .await
-        .map_err(Failed::Selection)?;
+    let mut selected = match question.asks.overdue {
+        // The owed pass reads the kind and the fields of a thing and nothing else, so
+        // what it will drop is not read whole first.
+        Some(as_of) => {
+            let drops = |kind: EntityKind, fields: &BTreeMap<String, String>| {
+                !attention::owed_as(kind.as_token(), context.carriers, fields, context.instance)
+                    .owed_on(as_of)
+            };
+            graph::walk_for_a_pass(reads, &question.query, &drops).await
+        }
+        None => select(reads, &[], &question.query, None).await,
+    }
+    .map_err(Failed::Selection)?;
     let narrowed = narrow(reads, &mut selected.objects, &question.asks, context)
         .await
         .map_err(Failed::Readiness)?;
@@ -515,16 +525,11 @@ pub(crate) fn owed_by(
     )
 }
 
-/// **Why this object owes nothing on the day asked about.** Asked of the
-/// objects the pass dropped only; the finished decision is
+/// **Why an object that owes `owes` owes nothing on the day asked about.**
+/// Asked of the objects the pass dropped only; the finished decision is
 /// [`attention::owes_as`]'s, the same one the pass itself went through.
-fn left_out_because(
-    carriers: &[&dyn attention::Carrier],
-    object: &graph::Object,
-    instance: &BTreeMap<String, String>,
-) -> LeftOut {
-    let kind = object.entity.kind.as_token();
-    match attention::owes_as(kind, carriers, &object.fields, instance) {
+fn left_out_because(owes: attention::Owes) -> LeftOut {
+    match owes {
         attention::Owes::Finished => LeftOut::Finished,
         attention::Owes::Due(attention::Due::On(_)) => LeftOut::NotDueYet,
         attention::Owes::Due(attention::Due::NotYetOpened) => LeftOut::NotYetOpened,
@@ -568,51 +573,66 @@ pub fn keep_owed(
     measured_from: jiff::civil::Date,
 ) -> OwedPass {
     let before = found.len();
+    // **Each object is asked what it owes once.** The marks, the reason an object
+    // is left out, the order and the days all read this one answer, so none of
+    // them can disagree with another.
+    let asked: Vec<(graph::Object, attention::Owes)> = std::mem::take(found)
+        .into_iter()
+        .map(|object| {
+            let owes = attention::owes_as(
+                object.entity.kind.as_token(),
+                carriers,
+                &object.fields,
+                instance,
+            );
+            (object, owes)
+        })
+        .collect();
+    let due_of = |owes: attention::Owes| match owes {
+        attention::Owes::Finished => attention::Due::Never,
+        attention::Owes::Due(due) => due,
+    };
     // **Marked before anything is dropped**, so a loop that is not yet due still
     // says when it will be.
-    let marks = found
+    let marks = asked
         .iter()
-        .map(|object| {
-            let due = owed_by(carriers, object, instance);
+        .map(|(object, owes)| {
+            let due = due_of(*owes);
             let days_overdue = due.days_overdue(measured_from);
             (object.entity.id.clone(), DueMark { due, days_overdue })
         })
         .collect();
     let mut excluded_because: BTreeMap<LeftOut, BTreeMap<String, usize>> = BTreeMap::new();
-    found.retain(|object| {
-        let owed = owed_by(carriers, object, instance).owed_on(as_of);
-        if !owed {
+    let mut kept: Vec<(graph::Object, attention::Due)> = Vec::with_capacity(asked.len());
+    for (object, owes) in asked {
+        let due = due_of(owes);
+        if due.owed_on(as_of) {
+            kept.push((object, due));
+        } else {
             *excluded_because
-                .entry(left_out_because(carriers, object, instance))
+                .entry(left_out_because(owes))
                 .or_default()
                 .entry(object.entity.kind.as_token().to_string())
                 .or_default() += 1;
         }
-        owed
-    });
-    let excluded = before - found.len();
-    found.sort_by_key(|object| owed_by(carriers, object, instance).staleness());
-    let by_days = found
+    }
+    let excluded = before - kept.len();
+    // A stable sort, so objects that fall due on one day keep the selection's order.
+    kept.sort_by_key(|(_, due)| due.staleness());
+    let by_days = kept
         .iter()
-        .map(|object| {
-            (
-                object.entity.id.clone(),
-                owed_by(carriers, object, instance).days_overdue(measured_from),
-            )
+        .map(|(object, due)| (object.entity.id.clone(), due.days_overdue(measured_from)))
+        .collect();
+    let unreadable_because = kept
+        .iter()
+        .filter_map(|(object, due)| {
+            matches!(due, attention::Due::Unreadable)
+                .then(|| attention::unreadable_because(carriers, &object.fields))
+                .flatten()
+                .map(|why| (object.entity.id.clone(), why))
         })
         .collect();
-    let unreadable_because = found
-        .iter()
-        .filter_map(|object| {
-            matches!(
-                owed_by(carriers, object, instance),
-                attention::Due::Unreadable
-            )
-            .then(|| attention::unreadable_because(carriers, &object.fields))
-            .flatten()
-            .map(|why| (object.entity.id.clone(), why))
-        })
-        .collect();
+    found.extend(kept.into_iter().map(|(object, _)| object));
     OwedPass {
         excluded,
         excluded_because,

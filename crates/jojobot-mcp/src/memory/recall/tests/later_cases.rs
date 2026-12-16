@@ -494,6 +494,121 @@ async fn the_owed_pass_marks_every_object_it_was_asked_of_whether_or_not_it_keep
     assert_eq!(pass.excluded, 3);
 }
 
+/// **An overdue question answers what the whole read and the owed pass answer.**
+/// A question that asks what is owed reads only the fields of a thing it will drop.
+/// One thing per way that read can go: late, due that day, ahead, never checked in,
+/// no schedule, half a schedule, finished, finished by the instance's own word,
+/// ended, archived, and one whose fields only its document renders. The answer is
+/// held against the selection read whole and narrowed by the same pass.
+#[tokio::test]
+async fn an_overdue_question_answers_what_the_whole_read_narrowed_answers() {
+    use crate::memory::view_run;
+    use jojobot_domain::attention;
+
+    let (jojobot, served) = crate::harness::handler_staged();
+    a_rhythm(&jojobot, "alpha", "7", "2026-08-01").await;
+    a_rhythm(&jojobot, "omega", "7", "2026-08-03").await;
+    a_rhythm(&jojobot, "sigma", "90", "2026-08-01").await;
+    a_loop_holding(
+        &jojobot,
+        "kappa",
+        &[("cadence_days", "7"), ("advances_from", "due_date")],
+    )
+    .await;
+    a_loop_holding(&jojobot, "theta", &[]).await;
+    a_loop_holding(&jojobot, "lambda", &[]).await;
+    served.fields_past_the_guard("rhythm:lambda", &[("advances_from", "due_date")]);
+    let late = ("runs_out", "2026-08-04");
+    for (handle, keys) in [
+        ("work:atlas-root", vec![late, ("status", "next")]),
+        ("work:build-the-roof", vec![late, ("status", "done")]),
+        ("work:beta-queue", vec![late, ("status", "shipped")]),
+        ("thing:battery", vec![late, ("ended", "2026-08-05")]),
+        ("thing:canoe", vec![("runs_out", "2026-09-30")]),
+        ("work:bart-tent", vec![late, ("status", "next")]),
+        ("view:lantern", vec![late, ("where", "status = next")]),
+    ] {
+        ensure(&jojobot, handle).await;
+        served.fields_past_the_guard(handle, &keys);
+    }
+    jojobot
+        .archive_entity(Parameters(ArchiveEntityArgs {
+            request_id: None,
+            handle: "work:bart-tent".into(),
+            reason: "no longer part of the plan".into(),
+            restore: None,
+            sid: Some(writing_as(&jojobot)),
+        }))
+        .await
+        .expect("archive ok");
+
+    let day = "2026-08-10".parse().expect("a day");
+    let mut question = view_run::Question::new(
+        jojobot_domain::memory::graph::Selection {
+            owed: true,
+            ..Default::default()
+        },
+        jojobot_domain::memory::graph::Include::default(),
+        None,
+        None,
+    );
+    question.asks.overdue = Some(day);
+    let carriers = attention::shipped();
+    let carriers: Vec<&dyn attention::Carrier> =
+        carriers.iter().map(std::convert::AsRef::as_ref).collect();
+    let instance = [("status_word/shipped".to_string(), "done".to_string())].into();
+    let context = view_run::Context {
+        carriers: &carriers,
+        instance: &instance,
+    };
+
+    let answered = view_run::answer(&served.reads, &question, &context)
+        .await
+        .unwrap_or_else(|_| panic!("the question is answered"));
+    let mut whole = view_run::select(&served.reads, &[], &question.query, None)
+        .await
+        .unwrap_or_else(|_| panic!("the selection is read whole"));
+    let read_whole = whole.objects.len();
+    let pass = view_run::keep_owed(&mut whole.objects, &carriers, &instance, day, day);
+    let owed = answered.narrowed.owed.expect("the owed pass ran");
+
+    // The fixture holds both sides of the pass, or the comparison says nothing.
+    let kept: Vec<&str> = whole
+        .objects
+        .iter()
+        .map(|object| object.entity.id.as_str())
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            "rhythm:lambda",
+            "view:lantern",
+            "work:atlas-root",
+            "rhythm:alpha",
+            "rhythm:omega"
+        ],
+        "half a schedule first, then the oldest due"
+    );
+    assert!(read_whole > kept.len() + 6, "{read_whole} read whole");
+    assert!(
+        whole.objects.iter().all(|object| object.ages.is_some()),
+        "a kept thing says how old what it holds is"
+    );
+
+    assert_eq!(answered.selected.objects, whole.objects);
+    assert_eq!(answered.selected.archived_excluded, whole.archived_excluded);
+    assert_eq!(answered.selected.merged_excluded, whole.merged_excluded);
+    assert_eq!(answered.selected.withheld, whole.withheld);
+    assert_eq!(owed.marks, pass.marks);
+    assert_eq!(owed.excluded, pass.excluded);
+    assert_eq!(owed.excluded_because, pass.excluded_because);
+    assert_eq!(owed.by_days, pass.by_days);
+    assert_eq!(
+        format!("{:?}", owed.unreadable_because),
+        format!("{:?}", pass.unreadable_because)
+    );
+}
+
 /// **A key's history names the writer and the run of each write.** A capture
 /// from a booted bot names both. The write that names neither is the storage
 /// contract's case, `a_keys_history_names_the_writer_and_run_of_each_write`.
