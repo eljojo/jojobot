@@ -146,12 +146,6 @@ impl Mail {
         })
     }
 
-    pub async fn scan_message_events(
-        &self,
-    ) -> Result<Vec<(MessageId, Vec<MessageEvent>)>, MailboxError> {
-        self.read(|view| Ok(super::scan_message_events(view.mail)))
-    }
-
     pub async fn create_mailbox(
         &self,
         name: &MailboxName,

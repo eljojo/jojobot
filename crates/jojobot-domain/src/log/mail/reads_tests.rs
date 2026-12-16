@@ -55,7 +55,6 @@ fn an_imported_history_continues_after_its_highest_stored_ordinal() {
     );
     assert_eq!(history[0].kind, MessageEventKind::Read);
     assert_eq!(history[1].kind, MessageEventKind::Processed);
-    assert_eq!(scan_message_events(&state)[0].1, history);
     let mut replay = prefix.to_vec();
     replay.extend(prepared.events);
     assert_eq!(State::replay(&replay).expect("replay"), state);
@@ -256,7 +255,7 @@ fn a_history_names_each_change_with_its_prior_state_box_notes_reason_and_run() {
 }
 
 #[test]
-fn the_history_of_a_set_aside_message_reads_and_the_scan_names_only_messages_with_one() {
+fn the_history_of_a_set_aside_message_reads() {
     let state = state_after(&[
         created("alpha"),
         post("m1", "alpha", 10),
@@ -268,13 +267,6 @@ fn the_history_of_a_set_aside_message_reads_and_the_scan_names_only_messages_wit
     let aside = message_history(&state, &message("m3")).expect("a set-aside message has one");
     assert_eq!(aside[0].kind, MessageEventKind::Quarantined);
     assert_eq!(aside[0].reason.as_deref(), Some("set aside"));
-    let scanned = scan_message_events(&state);
-    let named: Vec<&str> = scanned.iter().map(|(id, _)| id.as_str()).collect();
-    assert_eq!(
-        named,
-        ["m1", "m3"],
-        "m2 has no history, and the ids are in order"
-    );
 }
 
 /// Counts the senders it names: a message is rendered once per name it asks for,

@@ -53,8 +53,8 @@ fn refuses_role_fields_catches_both_of_a_roles_fields_and_nothing_else() {
     assert!(refuses_role_fields(&role, [&ordinary]).is_none());
     assert!(refuses_role_fields(&role, std::iter::empty::<&String>()).is_none());
 
-    let old_holder = crate::session::role_keys::role_holder_key("dev-dispatch");
-    let old_claimed_at = crate::session::role_keys::role_claimed_at_key("dev-dispatch");
+    let old_holder = "role/dev-dispatch/holder".to_string();
+    let old_claimed_at = "role/dev-dispatch/claimed_at".to_string();
     assert!(
         refuses_role_fields(&bot, [&old_holder, &old_claimed_at]).is_none(),
         "the keys of the old shape are ordinary on a bot",

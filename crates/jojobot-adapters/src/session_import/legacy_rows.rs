@@ -9,10 +9,9 @@
 
 use jiff::Timestamp;
 use jiff::civil::Date;
-use jojobot_domain::session::history::{Change, next_change, next_wording};
+use jojobot_domain::session::history::ChangeKind;
 use jojobot_domain::session::{
-    CharterChange, EntryId, KeyTrail, MintedRun, NewEntry, SessionState, WrapWindow,
-    normalize_entry,
+    CharterChange, KeyTrail, MintedRun, NewEntry, SessionState, WrapWindow, normalize_entry,
 };
 use jojobot_domain::usage::CallKey;
 use sqlx::MySqlPool;
@@ -76,18 +75,17 @@ impl LegacyRows {
     }
 
     /// One record of the run's history, as the legacy adapter kept it for each change.
-    async fn change(&self, card: &str, change: Change<'_>) {
+    async fn change(&self, card: &str, changed: ChangeKind, value: Option<String>) {
         let highest = self.highest("session_write", &[("session", card)]).await;
-        let made = next_change(highest, change, self.at);
         self.run_sql(
             "INSERT INTO session_write (session, ordinal, written_at, changed, value) \
              VALUES (?, ?, ?, ?, ?)",
             &[
                 Some(card.into()),
-                Some(made.ordinal.to_string()),
-                made.written_at.map(|at| at.to_string()),
-                made.changed.map(|kind| kind.as_token().to_string()),
-                made.value,
+                Some((highest.unwrap_or(0) + 1).to_string()),
+                Some(self.at.to_string()),
+                Some(changed.as_token().to_string()),
+                value,
             ],
         )
         .await;
@@ -102,24 +100,22 @@ impl LegacyRows {
                 .fetch_one(&self.pool)
                 .await
                 .expect("the entry");
-        let touched = touched.map(|at| at.parse().expect("a stamp"));
         let highest = self
             .highest(
                 "journal_entry_write",
                 &[("session", card), ("entry", entry)],
             )
             .await;
-        let made = next_wording(highest, &text, touched, self.at);
         self.run_sql(
             "INSERT INTO journal_entry_write (session, entry, ordinal, text, touched, written_at) \
              VALUES (?, ?, ?, ?, ?, ?)",
             &[
                 Some(card.into()),
                 Some(entry.into()),
-                Some(made.revision.to_string()),
-                Some(made.text),
-                made.touched.map(|at| at.to_string()),
-                Some(made.written_at.to_string()),
+                Some((highest.unwrap_or(0) + 1).to_string()),
+                Some(text),
+                touched,
+                Some(self.at.to_string()),
             ],
         )
         .await;
@@ -144,7 +140,8 @@ impl LegacyRows {
             ],
         )
         .await;
-        self.change(card, Change::Begin(focus)).await;
+        self.change(card, ChangeKind::Begin, Some(focus.into()))
+            .await;
     }
 
     /// An entry appended to the run under `entry`, with its first wording.
@@ -166,7 +163,7 @@ impl LegacyRows {
             ],
         )
         .await;
-        self.change(card, Change::Entry(&EntryId(entry.into())))
+        self.change(card, ChangeKind::Entry, Some(entry.into()))
             .await;
         self.wording(card, entry).await;
     }
@@ -182,7 +179,7 @@ impl LegacyRows {
             ],
         )
         .await;
-        self.change(card, Change::AmendLast(&EntryId(entry.into())))
+        self.change(card, ChangeKind::AmendLast, Some(entry.into()))
             .await;
         self.wording(card, entry).await;
     }
@@ -194,7 +191,8 @@ impl LegacyRows {
             &[Some(agent.into()), Some(card.into())],
         )
         .await;
-        self.change(card, Change::Agent(agent)).await;
+        self.change(card, ChangeKind::Agent, Some(agent.into()))
+            .await;
     }
 
     /// The run closed in `to`; a window it held goes with the close.
@@ -210,9 +208,10 @@ impl LegacyRows {
             &[Some(to.as_token().into()), Some(card.into())],
         )
         .await;
-        self.change(card, Change::State(to)).await;
+        self.change(card, ChangeKind::State, Some(to.as_token().into()))
+            .await;
         if window.is_some() {
-            self.change(card, Change::WrapWindow(None)).await;
+            self.change(card, ChangeKind::WrapWindow, None).await;
         }
     }
 
@@ -226,7 +225,11 @@ impl LegacyRows {
             ],
         )
         .await;
-        self.change(card, Change::WrapWindow(window.as_ref())).await;
+        let held = window.as_ref().map(|window| match window {
+            WrapWindow::Offered(_) => "offered".to_string(),
+            WrapWindow::Open(_) => "open".to_string(),
+        });
+        self.change(card, ChangeKind::WrapWindow, held).await;
     }
 
     /// The key the run holds and the trail of the one it gave up.
@@ -248,7 +251,7 @@ impl LegacyRows {
             ],
         )
         .await;
-        self.change(card, Change::Key).await;
+        self.change(card, ChangeKind::Key, None).await;
     }
 
     /// A key a boot minted for a run that had not written yet.
@@ -364,7 +367,11 @@ impl LegacyRows {
             &[Some(card.into())],
         )
         .await;
-        self.change(card, Change::ServedReset(total.max(0) as u64))
-            .await;
+        self.change(
+            card,
+            ChangeKind::ServedReset,
+            Some(total.max(0).to_string()),
+        )
+        .await;
     }
 }

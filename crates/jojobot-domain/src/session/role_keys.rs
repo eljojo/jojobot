@@ -8,18 +8,6 @@
 use crate::log::claims::Writes;
 use crate::memory::{EntityId, Guarded, MemoryError, NewEntity, guard};
 
-/// **The field key a bot once held a role's claimant under**, on the bot
-/// entity's own fields. Only the old shape names it.
-pub fn role_holder_key(role: &str) -> String {
-    format!("role/{role}/holder")
-}
-
-/// **The field key a bot once held a role's last claim moment under**,
-/// alongside [`role_holder_key`].
-pub fn role_claimed_at_key(role: &str) -> String {
-    format!("role/{role}/claimed_at")
-}
-
 /// **What the claim record of a role says about itself**, so a role claimed
 /// before it was an object has somewhere to move to, and so the record the move
 /// leaves empty can be told from a record somebody wrote.

@@ -101,15 +101,3 @@ pub fn message_history(state: &State, id: &MessageId) -> Result<Vec<MessageEvent
     events.sort_by_key(|event| event.ordinal);
     Ok(events)
 }
-
-/// Every message that went through a change, with its history, by id.
-pub fn scan_message_events(state: &State) -> Vec<(MessageId, Vec<MessageEvent>)> {
-    state
-        .with_history()
-        .map(|id| {
-            let mut events: Vec<MessageEvent> = state.history(id).iter().map(event_of).collect();
-            events.sort_by_key(|event| event.ordinal);
-            (id.clone(), events)
-        })
-        .collect()
-}

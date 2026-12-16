@@ -126,19 +126,8 @@ pub struct CallKey {
     pub outcome: CallOutcome,
     /// **The public name of the run that made the call**, when it made one under
     /// a handle. A store keeps it in the counts of that run and never in the
-    /// counts of the bot and the day, which is [`CallKey::without_run`].
+    /// counts of the bot and the day.
     pub run: Option<String>,
-}
-
-impl CallKey {
-    /// The key the counts of a bot and a day are held under: this key, with no
-    /// run.
-    pub fn without_run(&self) -> CallKey {
-        CallKey {
-            run: None,
-            ..self.clone()
-        }
-    }
 }
 
 /// **Where a call's count and what it served are queued.** Both answer at once; the reads that
@@ -152,20 +141,6 @@ pub trait Counter: Send + Sync {
     fn add_served(&self, run: &str, chars: u64, day: Date);
     /// Wait until everything queued so far has been written.
     async fn settle(&self);
-}
-
-/// **How many calls one run made to a verb and how they ended.** The input of the
-/// calls a read of a run shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunCall {
-    /// The public name of the run.
-    pub run: String,
-    /// The verb's name.
-    pub verb: String,
-    /// How the calls ended.
-    pub outcome: CallOutcome,
-    /// How many calls.
-    pub count: u64,
 }
 
 /// How many calls one [`CallKey`] holds.

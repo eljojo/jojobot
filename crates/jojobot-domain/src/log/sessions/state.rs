@@ -109,20 +109,6 @@ impl State {
         Ok(state)
     }
 
-    pub fn load_lease_overlay(
-        &mut self,
-        leases: impl IntoIterator<Item = (ObjectId, RunId, Timestamp)>,
-    ) {
-        self.leases = leases
-            .into_iter()
-            .map(|(role, run, at)| (role, (run, at)))
-            .collect();
-    }
-
-    pub fn lease(&self, role: &ObjectId) -> Option<&(RunId, Timestamp)> {
-        self.leases.get(role)
-    }
-
     pub(super) fn row(&self, run: &RunId) -> Result<&Row, ApplyError> {
         self.runs
             .get(run)

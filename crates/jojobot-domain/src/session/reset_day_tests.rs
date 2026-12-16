@@ -1,6 +1,6 @@
 //! Which day a reset lands on, and how a change is picked from a run's writes.
 
-use super::history::{Change, SessionChange, next_change};
+use super::history::{ChangeKind, SessionChange};
 use super::*;
 
 fn at(second: i64) -> Timestamp {
@@ -18,15 +18,20 @@ fn day(text: &str) -> Date {
 #[test]
 fn a_compaction_carries_the_day_the_run_was_in_when_it_reported() {
     let mut kept: Vec<SessionChange> = Vec::new();
-    let mut push = |change: Change<'_>, second: i64| {
-        let highest = kept.last().map(|held| held.ordinal);
-        kept.push(next_change(highest, change, at(second)));
+    let mut push = |changed: ChangeKind, value: Option<&str>| {
+        let ordinal = kept.len() + 1;
+        kept.push(SessionChange {
+            ordinal,
+            changed: Some(changed),
+            value: value.map(str::to_string),
+            written_at: Some(at(ordinal as i64)),
+        });
     };
-    push(Change::ServedReset(100), 1);
-    push(Change::StatedDay(Some(day("2026-10-09"))), 2);
-    push(Change::ServedReset(40), 3);
-    push(Change::StatedDay(None), 4);
-    push(Change::ServedReset(7), 5);
+    push(ChangeKind::ServedReset, Some("100"));
+    push(ChangeKind::StatedDay, Some("2026-10-09"));
+    push(ChangeKind::ServedReset, Some("40"));
+    push(ChangeKind::StatedDay, None);
+    push(ChangeKind::ServedReset, Some("7"));
 
     let stated = resets_of(&kept, Some(day("2026-10-07")));
     assert_eq!(

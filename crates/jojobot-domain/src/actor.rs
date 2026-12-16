@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 /// **Who a write is attributed to.**
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum Actor {
-    /// A bot, as its writer is filed (`authorship::stored_writer`).
+    /// A bot, as its writer is filed.
     Bot(EntityId),
     /// An app, by its name. The mark the claim carries (the grant and the
     /// moment) belongs to the call, not to the actor, and is passed beside it.

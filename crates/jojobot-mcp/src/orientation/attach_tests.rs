@@ -278,7 +278,7 @@ mod tests {
     /// **The handover is the run that WRAPPED last, not the one that STARTED
     /// last.**
     ///
-    /// `sessions_of` sorts newest-start-first, and the handover used to take
+    /// The list of a bot's runs sorts newest-start-first, and the handover used to take
     /// the first `Wrapped` run off that list — the newest START among the
     /// wrapped runs, not the newest CLOSE. A run started Monday, worked all
     /// week and wrapped Friday lost to a same-evening run started Wednesday,

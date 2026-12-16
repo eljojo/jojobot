@@ -341,18 +341,18 @@ fn thing(handle: &str, badge: Option<&str>) -> Entity {
 #[test]
 fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
     let known = Roster::from([thing("person:milhouse", Some("k7h2mn"))]);
-    assert!(refusal_for_text(&["saw @person:milhouse"], &known).is_none());
-    assert!(refusal_for_text(&["`@person:ralph` in code"], &known).is_none());
+    assert!(refusal_for_words("saw @person:milhouse", None, &known).is_none());
+    assert!(refusal_for_words("`@person:ralph` in code", None, &known).is_none());
     assert_eq!(
-        refusal_for_text(&["plain", "saw @person:ralph"], &known).map(|e| match e {
+        refusal_for_words("plain", Some("saw @person:ralph"), &known).map(|e| match e {
             super::super::MemoryError::UnknownEntity { attempted, .. } => attempted,
             other => panic!("{other:?}"),
         }),
         Some("person:ralph".to_string()),
     );
-    assert!(refusal_for_text(&["copied @#k7h2mn"], &known).is_none());
+    assert!(refusal_for_words("copied @#k7h2mn", None, &known).is_none());
     assert!(matches!(
-        refusal_for_text(&["forged @#dead1"], &known),
+        refusal_for_words("forged @#dead1", None, &known),
         Some(super::super::MemoryError::InvalidFact(_))
     ));
 }

@@ -229,7 +229,7 @@ fn sessions_family_interpretation_does_not_reapply_current_write_policy() {
 }
 
 #[test]
-fn sessions_family_charter_notices_and_lease_overlay_keep_their_sources() {
+fn sessions_family_charter_notices_keep_their_sources() {
     let (mut state, mut events) = ready();
     let bot = ObjectId("alpha".into());
     let plan = prepare_charter_change(&state, bot.clone(), ObjectId("beta".into()), at(1)).unwrap();
@@ -243,18 +243,6 @@ fn sessions_family_charter_notices_and_lease_overlay_keep_their_sources() {
     assert_eq!(
         charter_change(&state, &bot).unwrap().by,
         ObjectId("beta".into())
-    );
-    let role = ObjectId("gamma".into());
-    state.load_lease_overlay([(role.clone(), RunId("abc123".into()), at(0))]);
-    assert_eq!(
-        state.lease(&role).unwrap().1,
-        at(0),
-        "loading does not renew a lease"
-    );
-    state.load_lease_overlay([]);
-    assert!(
-        state.lease(&role).is_none(),
-        "a replacement overlay forgets absent heartbeats"
     );
 }
 

@@ -241,7 +241,7 @@ async fn mentions_reader_numbered_hits_misses_and_former_collections_use_state()
         .unwrap();
     assert!(missing.known.iter().any(|e| e.id.0 == "topic:gamma/#"));
     let MemoryError::UnknownEntity { attempted, nearest } =
-        mention::refusal_for_text(&["see @topic:gamma/99"], &missing).unwrap()
+        mention::refusal_for_words("see @topic:gamma/99", None, &missing).unwrap()
     else {
         panic!("the whole numbered address is refused")
     };

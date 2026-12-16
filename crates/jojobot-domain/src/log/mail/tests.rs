@@ -128,7 +128,6 @@ fn a_post_counts_new_and_a_box_delivers_oldest_first_by_the_declared_instant() {
         ["m1", "m2"],
         "by the declared instant, not by arrival"
     );
-    assert_eq!(state.oldest_new(&box_id("alpha")), Some(at(10)));
     // Filing order breaks a tie between two messages declared at one instant.
     let tied = state_after(&[
         created("alpha"),
@@ -162,7 +161,6 @@ fn taking_delivery_and_processing_move_the_counts_and_keep_the_history() {
         .map(|step| step.to)
         .collect();
     assert_eq!(steps, [To::Read, To::Processed]);
-    assert_eq!(state.oldest_new(&box_id("alpha")), Some(at(11)));
     let owed: Vec<&str> = state
         .unprocessed(&box_id("alpha"))
         .map(|id| id.as_str())

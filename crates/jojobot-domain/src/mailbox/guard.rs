@@ -102,24 +102,6 @@ fn reason_for(incoming: &str, existing: &str) -> Option<MatchReason> {
     None
 }
 
-/// The decision on **creating** a box. Any suspicion blocks; the caller either
-/// uses the box that is already there or picks a name that is not a near miss
-/// of one.
-///
-/// **`override_token` is the token THIS refusal minted, handed back** (rule
-/// 75) — the same mechanism, and the same type, as the Memory guard's, because
-/// one gate's escape and the other's are one thing (rule 51). It clears the
-/// near/containment screen, because sibling fleets are real (`worker-2` beside
-/// `worker-1` must be creatable). It **never clears an exact name**: that box
-/// already exists, and there is nothing to create (rule 61).
-pub fn decide_create(
-    name: &MailboxName,
-    existing: &[MailboxName],
-    override_token: Option<&str>,
-) -> Decision {
-    decide_create_for(name, None, existing, override_token)
-}
-
 /// The same decision, for a box being opened **with the bot that owns it**.
 ///
 /// **A box named for its owner's handle is not a second adjudication.** The
@@ -187,6 +169,15 @@ mod tests {
 
     fn boxes(names: &[&str]) -> Vec<MailboxName> {
         names.iter().map(|n| MailboxName(n.to_string())).collect()
+    }
+
+    /// The decision on a box no owner's handle names.
+    fn decide_create(
+        name: &MailboxName,
+        existing: &[MailboxName],
+        token: Option<&str>,
+    ) -> Decision {
+        decide_create_for(name, None, existing, token)
     }
 
     fn name(n: &str) -> MailboxName {

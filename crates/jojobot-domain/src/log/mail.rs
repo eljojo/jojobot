@@ -26,8 +26,7 @@ pub use prepare::{
     refuse_if_set_aside,
 };
 pub use reads::{
-    list_mailboxes, message_by_id, message_history, messages_by_id, scan_message_events,
-    scan_messages, sent_by,
+    list_mailboxes, message_by_id, message_history, messages_by_id, scan_messages, sent_by,
 };
 pub use state::{ApplyError, Counts, PushRow, SetAside, State, Step};
 

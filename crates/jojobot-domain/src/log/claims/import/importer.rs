@@ -327,59 +327,26 @@ pub fn key_write_name(write: &FieldWriteRow) -> String {
     format!("{}/{}#{}", write.entity.0, write.key.0, write.ordinal)
 }
 
-/// **The key writes whose claim no row holds**, by their place among the rows. The
-/// one decision of which writes the import cannot place on a claim: the reader of
-/// the stored rows leaves them out and names them, and [`import`] refuses any that
-/// reach it.
-pub fn unexplained_key_writes(rows: &Rows) -> Vec<usize> {
-    let placed = placed_by_merges(rows);
-    let facts = fact_rows(rows);
-    rows.field_writes
-        .iter()
-        .enumerate()
-        .filter(|(at, write)| {
-            placed
-                .get(at)
-                .is_some_and(|(on, _, local)| claim_row_of(&facts, write, on, local).is_none())
-        })
-        .map(|(at, _)| at)
-        .collect()
-}
-
 /// **The merge numbers the rows hold**: the folded things that have a merge row,
-/// the things marked merged with no row, and every number below the highest that
-/// no row holds. **The stored numbers are kept as they are, gap and all.** A
-/// number held twice, or out of order, cannot be told apart from a damaged
-/// store, so it is refused by name.
+/// and how many numbers below the highest no row holds. **The stored numbers are
+/// kept as they are, gap and all.** A number held twice, or out of order, cannot
+/// be told apart from a damaged store, so it is refused by name.
 fn merge_numbers(
     rows: &Rows,
-) -> Result<(std::collections::HashSet<&ObjectId>, usize, Vec<i64>), ImportError> {
+) -> Result<(std::collections::HashSet<&ObjectId>, usize), ImportError> {
     let with_event: std::collections::HashSet<&ObjectId> =
         rows.merges.iter().map(|step| &step.folded).collect();
-    let marked_without_row = rows
-        .entities
-        .iter()
-        .filter(|row| row.merged_into.is_some() && !with_event.contains(&row.key))
-        .count();
     let mut numbers: Vec<i64> = rows.merges.iter().map(|step| step.no).collect();
     numbers.sort_unstable();
-    let (mut expected, mut holes) = (1_i64, Vec::new());
+    let (mut expected, mut holes) = (1_i64, 0);
     for found in numbers {
         if found < expected {
             return Err(ImportError::MergeNumberGap { expected, found });
         }
-        holes.extend(expected..found);
+        holes += (found - expected) as usize;
         expected = found + 1;
     }
-    Ok((with_event, marked_without_row, holes))
-}
-
-/// **The merge numbers no row holds and no marked thing accounts for.** The boot
-/// names them once; they are never reissued.
-pub fn unexplained_merge_numbers(rows: &Rows) -> Result<Vec<i64>, ImportError> {
-    let (_, marked, holes) = merge_numbers(rows)?;
-    let explained = marked.min(holes.len());
-    Ok(holes[explained..].to_vec())
+    Ok((with_event, holes))
 }
 
 /// **The events that make the state today's rows serve.** Objects first, then
@@ -398,8 +365,7 @@ pub fn import(rows: &Rows) -> Result<Vec<Event<ClaimEvent>>, ImportError> {
             key: row.key.clone(),
         });
     }
-    let (with_event, _, hole_numbers) = merge_numbers(rows)?;
-    let holes = hole_numbers.len();
+    let (with_event, holes) = merge_numbers(rows)?;
     let mut events = Vec::new();
     for row in &rows.entities {
         events.push(envelope(

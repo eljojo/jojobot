@@ -585,17 +585,6 @@ fn refuse_forged(text: &[&str], known: &[Entity]) -> Result<(), super::MemoryErr
     Ok(())
 }
 
-/// **What the words of a claim would be refused for, asked before anything is
-/// written.** An unknown stored badge is refused, and a handle that names nothing
-/// is refused with candidates: the two refusals a capture gets, for
-/// a caller that has many claims to write and must know none is refused before
-/// it writes the first.
-pub fn refusal_for_text(text: &[&str], known: &Roster) -> Option<super::MemoryError> {
-    refuse_forged(text, known)
-        .err()
-        .or_else(|| screen_or_unknown(text, known))
-}
-
 /// How a claim's content and its details are joined when the question is what
 /// is code: a blank line, so an inline span can never run from one into the other.
 const WORDS_BREAK: &str = "\n\n";
@@ -690,8 +679,11 @@ pub fn rendered_words(
     }
 }
 
-/// [`refusal_for_text`] for a claim's words: what they would be refused for, with
-/// what is code decided over content and details as one text.
+/// **What the words of a claim would be refused for, asked before anything is
+/// written.** An unknown stored badge is refused, and a handle that names nothing
+/// is refused with candidates: the two refusals a capture gets, for a caller that
+/// has many claims to write and must know none is refused before it writes the
+/// first. What is code is decided over content and details as one text.
 pub fn refusal_for_words(
     content: &str,
     details: Option<&str>,

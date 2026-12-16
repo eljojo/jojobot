@@ -27,29 +27,6 @@ pub fn handles_in_value(kinds: &kinds::KindSet, value: &str) -> Vec<EntityId> {
         .collect()
 }
 
-/// **The entities a write names through its field values**, which must already
-/// exist exactly as an edge's object must: the handles any key's value names
-/// (see [`handles_in_value`]).
-///
-/// A reference is a walkable link, so a value naming nothing leaves the same
-/// hole an edge into a missing entity leaves. This is rule 3 — everything a
-/// write NAMES must already exist — reached through a key rather than through
-/// an edge, which is why it is checked against what the write puts there rather
-/// than against the thing's whole state. Checking every reference the thing
-/// carries would make a link that went missing a wall in front of every later
-/// repair.
-///
-/// **Only a value that is a well-formed handle is named.** A reference key
-/// holding a phrase points at nothing and claims to point at nothing; asking
-/// whether it exists would refuse loose prose over a link nobody drew. That the
-/// phrase does not hold the key is the floor's question ([`guard_fit`]).
-pub fn referenced_by(kinds: &kinds::KindSet, fields: &BTreeMap<String, String>) -> Vec<EntityId> {
-    fields
-        .values()
-        .flat_map(|value| handles_in_value(kinds, value))
-        .collect()
-}
-
 /// **How a handle in a field value is stored**: the permanent id the thing
 /// wears, behind the mark a stored mention wears.
 ///
@@ -148,30 +125,4 @@ pub fn forward_field_value<E: From<claim_walk::MergeLoop>>(
         }
     }
     Ok(changed.then_some(forwarded))
-}
-
-/// **Whether any field of a record names `target`**, the question
-/// [`Memory::referring_to`] asks of every record: whether one of the handles
-/// [`handles_in_value`] reads out of a field is it, which is what keeps a handle
-/// inside a longer string from counting as more than it is.
-pub fn fields_name_target(
-    kinds: &kinds::KindSet,
-    fields: &BTreeMap<String, String>,
-    target: &EntityId,
-) -> bool {
-    names_in_fields(kinds, fields)
-        .iter()
-        .any(|named| named == target.as_str())
-}
-
-/// **Every name a record's fields point at**, as [`fields_name_target`] reads
-/// them: the handles [`handles_in_value`] reads out of each value. The one
-/// definition of what a field names, so a reader that holds the records by what
-/// they name and a reader that asks one record cannot come to disagree.
-pub fn names_in_fields(kinds: &kinds::KindSet, fields: &BTreeMap<String, String>) -> Vec<String> {
-    fields
-        .values()
-        .flat_map(|value| handles_in_value(kinds, value))
-        .map(|named| named.0)
-        .collect()
 }

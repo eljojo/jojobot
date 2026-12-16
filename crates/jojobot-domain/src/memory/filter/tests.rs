@@ -248,20 +248,6 @@ fn a_leaf_with_no_key_asks_about_any_value() {
     assert!(!anywhere.holds(&bag(&[("status", "next")])));
 }
 
-/// **A tree asked of records is answered by one record.** Two records each
-/// holding half of an All do not hold it; one record holding both does.
-#[test]
-fn a_tree_asked_of_records_is_answered_by_one_record() {
-    let both = Filter::All(vec![
-        Filter::equals("status", "now"),
-        Filter::equals("owner", "gamma"),
-    ]);
-    let halves = [bag(&[("status", "now")]), bag(&[("owner", "gamma")])];
-    assert!(!both.held_by_a_record(halves.iter()));
-    let whole = [bag(&[("status", "now"), ("owner", "gamma")])];
-    assert!(both.held_by_a_record(whole.iter()));
-}
-
 /// **An ordering no declaration licenses is an error that names the declaration
 /// that would.** Declared, the same leaf passes; declared as the wrong kind, it
 /// is refused again; and equality needs none.

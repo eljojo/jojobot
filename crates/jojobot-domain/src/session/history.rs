@@ -1,21 +1,10 @@
-//! **How a change to a session is recorded** (rule 498). The store, the fake and
-//! anything else that writes a session make the record of the change with
-//! [`next_change`], and a wording of a journal entry with [`next_wording`], so
-//! the number, the value and what a value never holds are decided at one site.
-//!
-//! A session row and a journal entry stay the projection and answer every
-//! current read. These are the writes behind them: one record for each change
-//! of a run, and every wording of each entry.
-//!
-//! **A value that must not be read back is never made.** A [`Change`] carries
-//! the typed thing that changed, and what it keeps of it is decided here: the
-//! key a run works through is recorded as changed and nothing else, and a wrap
-//! window is recorded as offered or open without the code that opens it.
+//! **What the history of a run reads as**: one [`SessionChange`] for each change
+//! of the run, and every [`Wording`] of each journal entry, with the order and
+//! the cut a read of them takes.
 
 use jiff::Timestamp;
-use jiff::civil::Date;
 
-use super::{EntryId, SessionId, SessionState, WrapWindow};
+use super::{EntryId, SessionId};
 
 /// **The one order of runs: newest start first, the id breaking a tie**, so the
 /// order is total and two reads agree (rule 598). It compares the moments, never
@@ -136,21 +125,6 @@ impl ChangeKind {
             ChangeKind::CharterTold => "charter_told",
         }
     }
-
-    /// **Whether this change is one the search index reads**: the text of an
-    /// entry and the focus of a run, and the run coming to be. Only these move
-    /// the signal a refresh checks, so a change nothing searches for — a zone, a
-    /// reset of what was served — is recorded and moves nothing.
-    pub fn moves_the_index(self) -> bool {
-        matches!(
-            self,
-            ChangeKind::Begin
-                | ChangeKind::Entry
-                | ChangeKind::AmendLast
-                | ChangeKind::AmendBeat
-                | ChangeKind::Focus
-        )
-    }
 }
 
 /// The name `history` takes on a session to trace the wordings of its journal
@@ -234,128 +208,6 @@ pub fn trace_journal(
     (part, total)
 }
 
-/// **What changed, as the writer has it.** The value is made from this, so a
-/// writer cannot hand over a secret to be kept.
-#[derive(Debug, Clone, Copy)]
-pub enum Change<'a> {
-    /// The run began with this focus.
-    Begin(&'a str),
-    /// This entry was appended.
-    Entry(&'a EntryId),
-    /// This entry, the newest, was rewritten.
-    AmendLast(&'a EntryId),
-    /// This automatic beat was rewritten.
-    AmendBeat(&'a EntryId),
-    /// The focus was set to this.
-    Focus(&'a str),
-    /// The zone was set to this, or cleared.
-    Timezone(Option<&'a str>),
-    /// The runtime agent hosting this run.
-    Agent(&'a str),
-    /// The stated day was set to this, or cleared.
-    StatedDay(Option<Date>),
-    /// The wrap window was set to this, or cleared.
-    WrapWindow(Option<&'a WrapWindow>),
-    /// The run moved to this state.
-    State(SessionState),
-    /// What was served was set back to nothing from this total.
-    ServedReset(u64),
-    /// The key changed.
-    Key,
-    /// The charter was told at this moment.
-    CharterTold(Timestamp),
-}
-
-impl Change<'_> {
-    /// Which change this is.
-    pub fn kind(&self) -> ChangeKind {
-        match self {
-            Change::Begin(_) => ChangeKind::Begin,
-            Change::Entry(_) => ChangeKind::Entry,
-            Change::AmendLast(_) => ChangeKind::AmendLast,
-            Change::AmendBeat(_) => ChangeKind::AmendBeat,
-            Change::Focus(_) => ChangeKind::Focus,
-            Change::Timezone(_) => ChangeKind::Timezone,
-            Change::Agent(_) => ChangeKind::Agent,
-            Change::StatedDay(_) => ChangeKind::StatedDay,
-            Change::WrapWindow(_) => ChangeKind::WrapWindow,
-            Change::State(_) => ChangeKind::State,
-            Change::ServedReset(_) => ChangeKind::ServedReset,
-            Change::Key => ChangeKind::Key,
-            Change::CharterTold(_) => ChangeKind::CharterTold,
-        }
-    }
-
-    /// **What is kept of the change**, and nothing a reader must not have.
-    pub fn value(&self) -> Option<String> {
-        match self {
-            Change::Begin(focus) | Change::Focus(focus) => Some((*focus).to_string()),
-            Change::Entry(id) | Change::AmendLast(id) | Change::AmendBeat(id) => {
-                Some(id.to_string())
-            }
-            Change::Timezone(zone) => zone.map(str::to_string),
-            Change::Agent(agent) => Some((*agent).to_string()),
-            Change::StatedDay(day) => day.map(|day| day.to_string()),
-            Change::WrapWindow(window) => window.map(|window| match window {
-                WrapWindow::Offered(_) => "offered".to_string(),
-                WrapWindow::Open(_) => "open".to_string(),
-            }),
-            Change::State(state) => Some(state.as_token().to_string()),
-            Change::ServedReset(total) => Some(total.to_string()),
-            Change::CharterTold(at) => Some(at.to_string()),
-            Change::Key => None,
-        }
-    }
-}
-
-/// **The moment of the write in flight, shared by whatever records it.** A layer
-/// above the store that also records every change — the fold image — takes the
-/// moment once and holds it here for the length of its write; the store beneath
-/// reads it instead of its own clock, so the record the layer makes and the one
-/// the store makes are one record rather than two with different times. A store
-/// that is written to with nothing held stamps on its own clock.
-///
-/// Wiring hands one of these to the store and to the layer above it. It holds no
-/// moment between writes: the guard that holds it clears it however the write
-/// ends.
-#[derive(Clone, Default)]
-pub struct WriteStamp(std::sync::Arc<std::sync::Mutex<Option<Timestamp>>>);
-
-impl WriteStamp {
-    /// A stamp holding nothing.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// **Hold `at` as the moment of the write that follows**, until the guard
-    /// drops. A hold inside another puts the outer one back when it ends.
-    #[must_use = "the moment is held only while the guard lives"]
-    pub fn hold(&self, at: Timestamp) -> HeldStamp {
-        let before = self.0.lock().expect("stamp lock").replace(at);
-        HeldStamp {
-            stamp: self.clone(),
-            before,
-        }
-    }
-
-    /// The moment a write in flight holds, if one does.
-    pub fn current(&self) -> Option<Timestamp> {
-        *self.0.lock().expect("stamp lock")
-    }
-}
-
-/// The moment held by [`WriteStamp::hold`], released when it drops.
-pub struct HeldStamp {
-    stamp: WriteStamp,
-    before: Option<Timestamp>,
-}
-
-impl Drop for HeldStamp {
-    fn drop(&mut self) {
-        *self.stamp.0.lock().expect("stamp lock") = self.before;
-    }
-}
-
 /// **One change of a run, as it happened.**
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionChange {
@@ -371,22 +223,6 @@ pub struct SessionChange {
     pub written_at: Option<Timestamp>,
 }
 
-/// **The next change record of a run**: the change, numbered one past
-/// `highest_held`, the highest ordinal of the records the run already has, and
-/// stamped `at`. A run that holds none numbers its first change one.
-pub fn next_change(
-    highest_held: Option<usize>,
-    change: Change<'_>,
-    at: Timestamp,
-) -> SessionChange {
-    SessionChange {
-        ordinal: highest_held.unwrap_or(0) + 1,
-        changed: Some(change.kind()),
-        value: change.value(),
-        written_at: Some(at),
-    }
-}
-
 /// **One wording of a journal entry.**
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wording {
@@ -400,43 +236,9 @@ pub struct Wording {
     pub written_at: Timestamp,
 }
 
-/// **Every record of every run, for the image that answers the history reads
-/// from memory.** The changes of each run that has any, oldest first, and the
-/// wordings of each entry that has any, oldest first.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SessionHistories {
-    /// The changes of each run.
-    pub changes: Vec<(SessionId, Vec<SessionChange>)>,
-    /// The wordings of each entry.
-    pub wordings: Vec<(SessionId, EntryId, Vec<Wording>)>,
-}
-
-/// **The next wording of an entry**: numbered one past `highest_held`, the
-/// revision of the newest wording the entry already has, as [`next_change`]
-/// numbers a change.
-pub fn next_wording(
-    highest_held: Option<usize>,
-    text: &str,
-    touched: Option<Timestamp>,
-    at: Timestamp,
-) -> Wording {
-    Wording {
-        revision: highest_held.unwrap_or(0) + 1,
-        text: text.to_string(),
-        touched,
-        written_at: at,
-    }
-}
-
-/// **The moments the runs of a bot began**, of the runs that could be read. A run
-/// whose row cannot be read has no moment to count, so it counts for none of the
-/// questions that ask when a bot's runs began.
-pub fn started_ats(runs: &[crate::log::sessions::Summary]) -> Vec<Timestamp> {
-    runs.iter().map(|run| run.started_at).collect()
-}
-
-/// **The moments the runs of a bot began**, read from the sessions State:
-/// the same answer as [`started_ats`], for a caller that holds no summaries.
+/// **The moments the runs of a bot began**, read from the sessions State, of the
+/// runs that could be read. A run whose row cannot be read has no moment to
+/// count, so it counts for none of the questions that ask when a bot's runs began.
 pub fn start_moments(runs: &[super::RunStart]) -> Vec<Timestamp> {
     runs.iter()
         .filter(|run| run.readable)
@@ -450,96 +252,6 @@ mod tests {
 
     fn at(second: i64) -> Timestamp {
         Timestamp::from_second(1_790_000_000 + second).expect("a valid instant")
-    }
-
-    /// **The number is one past the highest held**, and one for a run that holds
-    /// none.
-    #[test]
-    fn a_change_is_numbered_one_past_the_highest_held() {
-        let change = Change::Focus("reading");
-        assert_eq!(next_change(None, change, at(0)).ordinal, 1);
-        assert_eq!(next_change(Some(1), change, at(0)).ordinal, 2);
-        assert_eq!(next_change(Some(5), change, at(0)).ordinal, 6);
-    }
-
-    /// **A wording is numbered the same way.**
-    #[test]
-    fn a_wording_is_numbered_one_past_the_highest_held() {
-        assert_eq!(next_wording(None, "first", None, at(0)).revision, 1);
-        assert_eq!(next_wording(Some(2), "third", None, at(0)).revision, 3);
-        let moved = next_wording(Some(1), "second", Some(at(5)), at(6));
-        assert_eq!(moved.text, "second");
-        assert_eq!(moved.touched, Some(at(5)));
-        assert_eq!(moved.written_at, at(6));
-    }
-
-    /// **Each change keeps what it should and the key keeps nothing.** The window
-    /// is recorded as offered or open, and the code that opens it is not in the
-    /// value anywhere.
-    #[test]
-    fn what_a_change_keeps_of_itself() {
-        let entry = EntryId("e1".into());
-        let code = "ab12cd34".to_string();
-        let kept = |change: Change<'_>| {
-            let made = next_change(None, change, at(1));
-            (made.changed, made.value, made.written_at)
-        };
-        assert_eq!(
-            kept(Change::Focus("reading")),
-            (Some(ChangeKind::Focus), Some("reading".into()), Some(at(1)))
-        );
-        assert_eq!(
-            kept(Change::Entry(&entry)),
-            (Some(ChangeKind::Entry), Some("e1".into()), Some(at(1)))
-        );
-        assert_eq!(
-            kept(Change::Timezone(None)),
-            (Some(ChangeKind::Timezone), None, Some(at(1)))
-        );
-        assert_eq!(
-            kept(Change::State(SessionState::Wrapped)).1,
-            Some("wrapped".into())
-        );
-        assert_eq!(kept(Change::ServedReset(42)).1, Some("42".into()));
-        assert_eq!(
-            kept(Change::Key),
-            (Some(ChangeKind::Key), None, Some(at(1)))
-        );
-        let offered = WrapWindow::Offered(code.clone());
-        let open = WrapWindow::Open(code.clone());
-        assert_eq!(
-            kept(Change::WrapWindow(Some(&offered))).1,
-            Some("offered".into())
-        );
-        assert_eq!(kept(Change::WrapWindow(Some(&open))).1, Some("open".into()));
-        assert_eq!(kept(Change::WrapWindow(None)).1, None);
-    }
-
-    /// **A moment is held for the length of a write and gone after it**, and a
-    /// hold inside another gives the outer moment back.
-    #[test]
-    fn a_held_moment_is_current_until_its_guard_drops() {
-        let stamp = WriteStamp::new();
-        assert_eq!(stamp.current(), None, "nothing is held to begin with");
-        let outer = stamp.hold(at(1));
-        assert_eq!(stamp.current(), Some(at(1)));
-        {
-            let _inner = stamp.hold(at(2));
-            assert_eq!(stamp.current(), Some(at(2)));
-        }
-        assert_eq!(stamp.current(), Some(at(1)), "the outer moment is back");
-        drop(outer);
-        assert_eq!(stamp.current(), None, "nothing is held after the write");
-    }
-
-    /// **A clone shares the moment**, which is how the store and the layer above
-    /// it see the same one.
-    #[test]
-    fn a_clone_of_the_stamp_sees_the_same_moment() {
-        let stamp = WriteStamp::new();
-        let seen_by_the_store = stamp.clone();
-        let _held = stamp.hold(at(5));
-        assert_eq!(seen_by_the_store.current(), Some(at(5)));
     }
 
     /// **A change belongs to the field a caller names it by**, and the journal
@@ -669,24 +381,12 @@ mod tests {
         assert_eq!(texts(&trace_journal(entries, 1, 3).0), ["one"]);
     }
 
-    /// **A token round-trips, and only the five the index reads move it.**
+    /// **A token round-trips**, and a token no kind wears names none.
     #[test]
-    fn a_token_round_trips_and_only_five_kinds_move_the_index() {
+    fn a_token_round_trips() {
         for kind in ChangeKind::ALL {
             assert_eq!(ChangeKind::from_token(kind.as_token()), Some(kind));
         }
         assert_eq!(ChangeKind::from_token("nonesuch"), None);
-        let moving: Vec<&str> = ChangeKind::ALL
-            .into_iter()
-            .filter(|kind| kind.moves_the_index())
-            .map(ChangeKind::as_token)
-            .collect();
-        assert_eq!(
-            moving,
-            ["begin", "entry", "amend_last", "amend_beat", "focus"]
-        );
     }
 }
-
-#[cfg(test)]
-mod table_tests;

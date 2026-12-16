@@ -625,10 +625,6 @@ fn a_write_of_a_claim_no_merge_maps_is_not_placed_on_a_survivors_claim_of_that_l
         }],
         ..Rows::default()
     };
-    assert!(
-        unexplained_key_writes(&rows).is_empty(),
-        "the merge leaves the write out with its claim, so it is no orphan to name"
-    );
     let events = imported(&rows);
     assert!(
         events.iter().all(|event| !matches!(
@@ -777,11 +773,6 @@ fn a_mark_fills_the_first_hole_and_a_hole_nothing_explains_stays_empty() {
         ],
         ..Rows::default()
     };
-    assert_eq!(
-        unexplained_merge_numbers(&rows).expect("the numbers are readable"),
-        vec![4],
-        "number 4 has no merge and no mark"
-    );
     let state = state_of(&rows);
     assert_eq!(state.highest_merge_number(), 5);
     for handle in [
@@ -1063,7 +1054,6 @@ fn the_rows_the_upgrade_gate_keeps_import_with_the_number_of_the_deleted_row() {
         2,
         "a hole no mark explains still counts"
     );
-    assert_eq!(unexplained_merge_numbers(&unmarked), Ok(vec![1]));
 }
 
 /// A folded write of a claim the merge did not map is left out, as the claim is.
@@ -1193,17 +1183,12 @@ fn merge_numbers_with_a_gap_are_kept_and_a_repeat_is_refused_by_name() {
             found: 1
         })
     );
-    for (numbers, empty) in [([1, 3], vec![2]), ([2, 4], vec![1, 3]), ([1, 2], vec![])] {
+    for numbers in [[1, 3], [2, 4], [1, 2]] {
         let held = rows(numbers);
         assert_eq!(
             State::replay(&imported(&held)).highest_merge_number(),
             numbers[1] as u64,
             "{numbers:?}: the State's highest is the store's highest"
-        );
-        assert_eq!(
-            unexplained_merge_numbers(&held),
-            Ok(empty),
-            "{numbers:?}: the empty numbers are named"
         );
     }
 }

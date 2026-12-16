@@ -3329,7 +3329,7 @@ async fn a_role_holder_field_cannot_be_set_through_an_ordinary_capture() {
         "the refused writes must not be readable back: {after}"
     );
 
-    let old_key = jojobot_domain::session::role_keys::role_holder_key("dev-dispatch");
+    let old_key = "role/dev-dispatch/holder".to_string();
     let landed = capture_ok(
         &jojobot,
         CaptureArgs {

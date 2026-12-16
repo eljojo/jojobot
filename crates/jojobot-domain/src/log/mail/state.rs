@@ -571,22 +571,9 @@ impl State {
         held.into_iter().map(|(id, _)| id).collect()
     }
 
-    /// Every message that holds a history, by id.
-    pub fn with_history(&self) -> impl Iterator<Item = &MessageId> {
-        self.messages
-            .iter()
-            .filter(|(_, row)| !row.history.is_empty())
-            .map(|(id, _)| id)
-    }
-
     /// What a box holds in each state.
     pub fn counts(&self, id: &BoxId) -> Option<Counts> {
         self.boxes.get(id).map(|row| row.counts)
-    }
-
-    /// When the oldest message still waiting in the box was sent.
-    pub fn oldest_new(&self, id: &BoxId) -> Option<Timestamp> {
-        self.waiting.get(id)?.iter().next().map(|(at, ..)| *at)
     }
 
     /// The messages a box owes, oldest first by the instant the sender declared, filing
@@ -677,11 +664,6 @@ impl State {
         }
         .into_iter()
         .flatten()
-    }
-
-    /// The messages that answer a message.
-    pub fn answers_to(&self, message: &MessageId) -> impl Iterator<Item = &MessageId> {
-        self.children.get(message).into_iter().flatten()
     }
 
     /// The pushes owed on or before `now`, earliest first.

@@ -13,9 +13,7 @@
 //! Only things that stand in a default browse are answered (rule 292's index of
 //! the keys a thing holds leaves out an archived thing, and so do these).
 
-use std::cmp::Ordering;
-
-use super::filter::{Direction, Filter, Orderable, Test};
+use super::filter::{Filter, Test};
 use super::{EntityId, EntityKind, MemoryError};
 use crate::log::claims::Reads;
 
@@ -49,84 +47,4 @@ pub async fn holding_by_reading(
     }
     held.sort();
     Ok(held)
-}
-
-/// **The head of these placed things**, nearest the front first and cut after the
-/// last tie of the `k`th. For the stores that find the things placed by some
-/// other means than the sorted copy they keep.
-pub fn head_of(
-    mut placed: Vec<(Orderable, EntityId, String)>,
-    direction: Direction,
-    k: usize,
-) -> OrderedHead {
-    placed.sort_by(|a, b| {
-        let by_value = match direction {
-            Direction::Ascending => a.0.cmp(&b.0),
-            Direction::Descending => b.0.cmp(&a.0),
-        };
-        by_value.then_with(|| a.1.cmp(&b.1))
-    });
-    let mut end = k.min(placed.len());
-    while end > 0 && end < placed.len() && placed[end].0.cmp(&placed[end - 1].0) == Ordering::Equal
-    {
-        end += 1;
-    }
-    let cut = end < placed.len();
-    placed.truncate(end);
-    OrderedHead {
-        head: placed.into_iter().map(|(_, id, held)| (id, held)).collect(),
-        cut,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn placed(values: &[(&str, f64)]) -> Vec<(Orderable, EntityId, String)> {
-        values
-            .iter()
-            .map(|(id, value)| {
-                (
-                    Orderable::Number(*value),
-                    EntityId::new(EntityKind::THING, *id),
-                    value.to_string(),
-                )
-            })
-            .collect()
-    }
-
-    fn ids(head: &OrderedHead) -> Vec<&str> {
-        head.head.iter().map(|(id, _)| id.slug()).collect()
-    }
-
-    #[test]
-    fn a_head_is_cut_after_the_last_tie_of_the_kth() {
-        let all = placed(&[("a", 1.0), ("b", 2.0), ("c", 2.0), ("d", 2.0), ("e", 3.0)]);
-        let head = head_of(all.clone(), Direction::Ascending, 2);
-        assert_eq!(ids(&head), ["a", "b", "c", "d"]);
-        assert!(head.cut, "e stands behind the head");
-
-        let head = head_of(all.clone(), Direction::Ascending, 1);
-        assert_eq!(
-            ids(&head),
-            ["a"],
-            "a tie is only extended when the cut falls in it"
-        );
-
-        let head = head_of(all.clone(), Direction::Descending, 1);
-        assert_eq!(ids(&head), ["e"]);
-        assert!(head.cut);
-
-        let head = head_of(all.clone(), Direction::Ascending, 5);
-        assert_eq!(head.head.len(), 5);
-        assert!(!head.cut, "the head is all of them");
-
-        let head = head_of(all, Direction::Ascending, 0);
-        assert!(head.head.is_empty());
-        assert!(head.cut, "things are placed, and none was asked for");
-
-        let none = head_of(Vec::new(), Direction::Ascending, 3);
-        assert_eq!(none, OrderedHead::default());
-    }
 }

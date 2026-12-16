@@ -85,25 +85,3 @@ fn a_value_naming_a_kind_the_store_lacks_is_prose() {
         [EntityId("topic:widgets".into())]
     );
 }
-
-#[test]
-fn what_a_record_names_does_not_depend_on_what_any_type_declares() {
-    let fields = BTreeMap::from([("tags".to_string(), "kitchen, topic:widgets".to_string())]);
-    let set = kinds::KindSet::shipped();
-    assert_eq!(at_write::names_in_fields(&set, &fields), ["topic:widgets"]);
-    assert!(at_write::fields_name_target(
-        &set,
-        &fields,
-        &EntityId("topic:widgets".into())
-    ));
-    assert!(!at_write::fields_name_target(
-        &set,
-        &fields,
-        &EntityId("topic:all-rules".into())
-    ));
-    assert_eq!(
-        at_write::referenced_by(&set, &fields),
-        [EntityId("topic:widgets".into())],
-        "the write guard asks of the same handles"
-    );
-}

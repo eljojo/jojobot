@@ -2115,7 +2115,6 @@ pub mod emit;
 pub mod entity_change;
 pub mod entity_write;
 mod generation;
-mod history_entries;
 pub mod import;
 mod indexes;
 pub mod job;
@@ -2134,7 +2133,6 @@ pub use writes_handle::{Serial, Writes};
 mod rules;
 pub mod supplied;
 pub mod type_change;
-pub use history_entries::{HistoryEntries, KeyWriteEntry};
 pub use indexes::Located;
 pub use prepare::{
     Admitted, BootFloor, CaptureRequest, ClaimSize, Door, Draft, Measures, MergePlan, MergeRequest,
@@ -2161,6 +2159,3 @@ mod positions_tests;
 mod displaced_tests;
 #[cfg(test)]
 mod stored_kinds_tests;
-
-#[cfg(test)]
-mod history_entries_tests;

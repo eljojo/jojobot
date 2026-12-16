@@ -1057,7 +1057,7 @@ fn unreadable_row(run: &jojobot_domain::log::sessions::Unreadable) -> String {
 
 /// Every run of this bot, newest first, each with the chronology it wrote.
 ///
-/// `sessions_of` is a read: it begins nothing, closes nothing and sweeps
+/// This is a read: it begins nothing, closes nothing and sweeps
 /// nothing. Booting is what starts a run, and this page is not a boot.
 async fn sessions_section(queries: &jojobot_query_api::QueryHandle, bot: &EntityId) -> String {
     // **The runs are read through the shared boundary, as the operator**: the

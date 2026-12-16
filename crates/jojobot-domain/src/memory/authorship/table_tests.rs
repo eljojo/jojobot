@@ -45,15 +45,3 @@ fn the_run_is_asked_only_when_no_bot_was_recorded() {
     let _ = first_writer(None, behind);
     assert_eq!(asked.get(), 1, "an unrecorded write asks its run once");
 }
-
-/// The writer a rename never changes: the id the bot is filed under, else the
-/// bot as it was named.
-#[test]
-fn a_stored_writer_is_the_id_the_bot_is_filed_under_else_the_bot_as_named() {
-    let filed = bot("bot:epsilon");
-    assert_eq!(
-        stored_writer(&bot("bot:gamma"), |_| Some(filed.clone())),
-        filed
-    );
-    assert_eq!(stored_writer(&bot("bot:gamma"), |_| None), bot("bot:gamma"));
-}

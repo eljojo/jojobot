@@ -11,10 +11,10 @@
 //! write is kept from storing it back, and the store holds only what the
 //! operator wrote.
 //!
-//! **That is what makes upgrading free and reclaiming unnecessary.** A later
-//! build improves the value and every instance reads the new one; a build that
-//! stops supplying one stops supplying it, and the operator's half was never
-//! touched. Nothing marks it, because nothing of it is there to mark.
+//! **That is what makes upgrading free.** A later build improves the value and
+//! every instance reads the new one; a build that stops supplying one takes it
+//! away, and the operator's half was never touched. Nothing marks it, because
+//! nothing of it is there to mark.
 //!
 //! # …except where the store has to enforce it
 //!
@@ -25,52 +25,12 @@
 //! cannot stand on.
 //!
 //! So a kind is **materialized**: written into the store, marked with an
-//! [`Origin`] of [`Shipped`](Origin::Shipped), and **reconciled rather than
-//! upserted** — what the store holds as the software's and this build no longer
-//! ships is taken back by [`reclaimed`]. **The mark is read, never listed**
-//! (rule 106): nothing here holds the names of the rows to protect.
-//!
-//! # Reclaiming is not a delete verb
-//!
-//! Rule 60 says the served surface has no delete. This is not that rule's
-//! subject: reclaiming happens at startup, no caller can reach it, and what it
-//! removes is a row the software wrote about itself. Nothing the operator said
-//! is reachable from here — [`reclaimed`] never names a row a caller owns, and
-//! the store refuses to remove one even when handed its name.
+//! [`Origin`](super::types::Origin) of `Shipped`. **The mark is read, never
+//! listed** (rule 106): nothing here holds the names of the rows to protect.
 
-use super::types::Origin;
 use std::collections::BTreeMap;
 
 use super::{Entity, EntityId, MemoryError};
-
-/// **Which owned rows this build no longer ships**, out of what the store
-/// holds.
-///
-/// The general half of the mechanism, and it is general because it knows
-/// nothing about what the rows are: a registry hands over what it holds with
-/// each row's origin, and the set of names this build ships. What comes back
-/// is the names to reclaim.
-///
-/// **A caller's row is never in the answer**, whatever this build ships. That
-/// is the composition property: the owned half and the operator's own half sit
-/// in one table, and reconciling one leaves the other exactly as it was.
-///
-/// **A row this build ships is never in the answer either**, so a set that
-/// grew is written by the declarations and a set that shrank is closed by
-/// this.
-pub fn reclaimed<'a, H, S>(held: H, ships: S) -> Vec<String>
-where
-    H: IntoIterator<Item = (&'a str, Origin)>,
-    S: IntoIterator<Item = &'a str>,
-{
-    let ships: Vec<&str> = ships.into_iter().collect();
-    held.into_iter()
-        .filter(|(_, origin)| *origin == Origin::Shipped)
-        .map(|(name, _)| name)
-        .filter(|name| !ships.contains(name))
-        .map(str::to_string)
-        .collect()
-}
 
 /// **What a provision puts into the store's answers.**
 ///
@@ -428,38 +388,6 @@ mod tests {
     use super::*;
     use crate::memory::EntityKind;
 
-    /// **The three answers a reconcile has to keep apart**, in one call: a row
-    /// that left the build's set goes, a row still in it stays, and a row the
-    /// caller wrote stays whatever the build ships.
-    ///
-    /// All three, because each covers how the others pass on a build that is
-    /// wrong. Only the first would pass on a build that reclaims everything;
-    /// only the second and third on a build that reclaims nothing.
-    #[test]
-    fn an_owned_row_that_left_the_set_is_reclaimed_and_no_other_row_is() {
-        let held = vec![
-            ("person", Origin::Shipped),
-            ("zeta", Origin::Shipped),
-            ("eta", Origin::Declared),
-        ];
-        assert_eq!(
-            reclaimed(held, ["person"]),
-            vec!["zeta".to_string()],
-            "the row that left the build's set, and only it",
-        );
-    }
-
-    /// **A caller's row is never reclaimed, even under a name the build once
-    /// shipped.** The origin decides, and nothing else does: a caller who
-    /// declares under a retired shipped name owns what they declared.
-    #[test]
-    fn a_callers_row_survives_a_name_the_build_dropped() {
-        assert!(
-            reclaimed(vec![("zeta", Origin::Declared)], ["person"]).is_empty(),
-            "the column says whose the row is, and this one is not the build's",
-        );
-    }
-
     /// A record the build supplies, as the overlay composes over it.
     fn shipped_view() -> Entity {
         Entity {
@@ -563,14 +491,5 @@ mod tests {
         ]);
         assert_eq!(without_overlay(all), held(&[("rank", "3")]));
         assert!(is_overlay_key("overlay_name") && !is_overlay_key("rank"));
-    }
-
-    /// **A build that ships nothing reclaims every owned row and no other.**
-    /// The edge the loop would get wrong by treating an empty set as "keep
-    /// everything".
-    #[test]
-    fn a_build_that_ships_nothing_reclaims_only_what_it_owns() {
-        let held = vec![("zeta", Origin::Shipped), ("eta", Origin::Declared)];
-        assert_eq!(reclaimed(held, []), vec!["zeta".to_string()]);
     }
 }

@@ -8,8 +8,8 @@ use super::*;
 
 pub mod at_write;
 pub use at_write::{
-    field_link_targets, fields_name_target, forward_field_value, handles_in_value,
-    marked_stored_handle, names_in_fields, referenced_by, repoint_field_value, stored_handle_id,
+    field_link_targets, forward_field_value, handles_in_value, marked_stored_handle,
+    repoint_field_value, stored_handle_id,
 };
 #[cfg(test)]
 mod claim_order_tests;
@@ -50,12 +50,10 @@ pub fn lone_reference_names<'a>(
 }
 
 /// **Every reference-typed key on a fields map, with the items its value
-/// holds, kept apart by key** — what [`referenced_by`] flattens for the
-/// existence check, an adapter needs back in shape to resolve each item and
-/// put the key back together.
+/// holds, kept apart by key**, so an adapter can resolve each item and put the
+/// key back together.
 ///
-/// Same key-matching as [`referenced_by`]: a key any declaration calls a
-/// reference counts. **Unlike `referenced_by`, an item is kept whichever
+/// A key any declaration calls a reference counts. **An item is kept whichever
 /// shape it holds** — never filtered to what looks like a well-formed
 /// handle. A caller lowering a value writes handles and a caller composing
 /// one reads permanent ids, and neither shape passes a filter built for the

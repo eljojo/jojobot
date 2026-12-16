@@ -9,8 +9,7 @@
 //! **One scope for the whole tree, never one per leaf.** The tree is evaluated
 //! against a bag of fields and does not know which bag. Handed what a thing
 //! HOLDS (its folded fields) it answers a question about the thing; handed one
-//! record's fields it answers a question about that record
-//! ([`Filter::held_by_a_record`]). A list of key filters that mixes the two
+//! record's fields it answers a question about that record. A list of key filters that mixes the two
 //! scopes, as recall's always could, compiles to two trees: the thing's leaves,
 //! and one group of record leaves that one record has to answer. A mixed list
 //! then means exactly what it meant.
@@ -495,16 +494,6 @@ impl Filter {
             }
             Filter::Not(_) | Filter::Refs { .. } | Filter::Finished => None,
         }
-    }
-
-    /// **Does one of these records satisfy the whole filter.** A question asked
-    /// of records is answered by ONE record: two records each satisfying half of
-    /// an `All` do not satisfy it.
-    pub fn held_by_a_record<'a>(
-        &self,
-        mut records: impl Iterator<Item = &'a BTreeMap<String, String>>,
-    ) -> bool {
-        records.any(|record| self.holds(record))
     }
 
     /// **The keys the leaves name**, in the order they are met. A leaf that
