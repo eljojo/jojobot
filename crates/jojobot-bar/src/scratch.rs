@@ -14,6 +14,14 @@ pub use jojobot_ports::scratch::name;
 /// The memory-backed directory every Linux host offers.
 pub const MEMORY_DIR: &str = "/dev/shm";
 
+/// **The memory-backed directory a run places its run root in and sweeps**:
+/// [`MEMORY_DIR`], unless `BAR_MEMORY_DIR` names another. A case that drives the real
+/// `bar` names one of its own, because the host's own is shared with every other run
+/// and the sweep would read it.
+pub fn memory_dir() -> PathBuf {
+    std::env::var_os("BAR_MEMORY_DIR").map_or_else(|| PathBuf::from(MEMORY_DIR), PathBuf::from)
+}
+
 /// **The free bytes the memory-backed directory needs before the run root goes
 /// there.** Below it the run falls back to disk. A report run on a build runner
 /// held about 330 MiB there at its peak; the smaller runner has an 8 GiB

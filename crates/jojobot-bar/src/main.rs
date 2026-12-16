@@ -203,7 +203,8 @@ fn sweep_orphaned_scratch() {
     // **A run root left in memory costs memory until the host restarts**, so the
     // memory-backed directory is swept whichever base this run chooses. It is
     // shared and owned by root, so the sweep is of what this user made in it.
-    let memory = Path::new(jojobot_bar::scratch::MEMORY_DIR);
+    let memory = jojobot_bar::scratch::memory_dir();
+    let memory = memory.as_path();
     // SAFETY: `geteuid` takes no arguments and cannot fail.
     let user = unsafe { libc::geteuid() };
     say_what_was_swept(
@@ -257,7 +258,8 @@ impl RunRoot {
             .duration_since(std::time::UNIX_EPOCH)
             .ok()?
             .as_nanos();
-        let memory = Path::new(jojobot_bar::scratch::MEMORY_DIR);
+        let memory = jojobot_bar::scratch::memory_dir();
+        let memory = memory.as_path();
         let placement = jojobot_bar::scratch::place(
             memory,
             jojobot_bar::scratch::free_bytes(memory),

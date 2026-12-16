@@ -247,7 +247,15 @@ pub fn sweep_orphans(parent: &Path, gone: &dyn Fn(u32) -> bool) -> Swept {
 /// memory-backed one is owned by root and shared, so the user who made the
 /// scratch directories in it is not the user who owns it.
 pub fn sweep_orphans_of(parent: &Path, user: u32, gone: &dyn Fn(u32) -> bool) -> Swept {
-    sweep_orphans_among(parent, user, gone, Path::new("/proc"))
+    sweep_orphans_among(parent, user, gone, &process_table())
+}
+
+/// **The process table a run's sweep reads**: the kernel's, unless
+/// `BAR_PROCESS_TABLE` names another. Over the kernel's, any same-user process
+/// that is starting a program keeps every directory, so a case that drives the
+/// bar binary names a table of its own.
+fn process_table() -> PathBuf {
+    std::env::var_os("BAR_PROCESS_TABLE").map_or_else(|| PathBuf::from("/proc"), PathBuf::from)
 }
 
 /// The same sweep over the process table at `processes`.

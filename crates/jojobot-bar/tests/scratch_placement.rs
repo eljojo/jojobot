@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use jojobot_bar::scratch::{MEMORY_DIR, MINIMUM_FREE_BYTES, Placement, free_bytes, place};
+use jojobot_bar::scratch::{MINIMUM_FREE_BYTES, Placement, free_bytes, place};
 
 mod support;
 
@@ -126,14 +126,29 @@ fn scratch_dir(tag: &str) -> PathBuf {
     dir
 }
 
+/// The memory directory a case gives the bar: one of its own, inside its directory.
+fn memory_of(dir: &Path) -> PathBuf {
+    dir.join("memory")
+}
+
 /// Runs `bar <args>` over the stub, with the disk temp directory `dir`.
 fn bar(dir: &Path, args: &[&str]) -> std::process::Output {
+    // The bar sweeps the temp directory and the memory directory it is given, and both
+    // belong to the case, so it reads a table with no process in it: a process of the
+    // host that is starting a program would otherwise keep the run root a case expects
+    // swept. A case never names the host's own memory directory, where another run's
+    // directory, with a process working in it, would be swept as well.
+    let table = dir.join("no-processes");
+    fs::create_dir_all(&table).expect("an empty process table");
+    fs::create_dir_all(memory_of(dir)).expect("a memory directory of the case");
     let cargo = write_recording_cargo(dir);
     let mut command = Command::new(env!("CARGO_BIN_EXE_jojobot-bar"));
     command
         .args(args)
         .current_dir(dir)
         .env("TMPDIR", dir)
+        .env("BAR_PROCESS_TABLE", &table)
+        .env("BAR_MEMORY_DIR", memory_of(dir))
         .env("CARGO", &cargo)
         .env("BAR_HISTORY_DIR", dir.join("history-none"))
         .env_remove("BAR_JOBS");
@@ -161,8 +176,8 @@ fn a_test_process_starts_with_its_temp_directory_where_the_choice_put_it() {
             .next()
             .expect("a temp directory was recorded");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let memory = Path::new(MEMORY_DIR);
-        match place(memory, free_bytes(memory), MINIMUM_FREE_BYTES, &dir) {
+        let memory = memory_of(&dir);
+        match place(&memory, free_bytes(&memory), MINIMUM_FREE_BYTES, &dir) {
             Placement::Memory(base) => {
                 assert!(
                     given.starts_with(&format!("{}/jojobot-bar-", base.display())),
@@ -192,26 +207,27 @@ fn a_test_process_starts_with_its_temp_directory_where_the_choice_put_it() {
 /// process that is gone, and the directory is the kind the bar names.
 #[test]
 fn a_run_root_a_killed_run_left_in_memory_is_swept() {
-    assert!(
-        Path::new(MEMORY_DIR).is_dir(),
-        "this host has no {MEMORY_DIR}"
-    );
+    let dir = scratch_dir("memory-sweep");
+    let memory = memory_of(&dir);
+    fs::create_dir_all(&memory).expect("a memory directory of the case");
     let dead = {
         let mut child = Command::new("true").spawn().expect("a child to start");
         let pid = child.id();
         child.wait().expect("the child ends");
         pid
     };
-    let stale = Path::new(MEMORY_DIR).join(format!("jojobot-bar-{dead}-1791471848664039428"));
+    let stale = memory.join(format!("jojobot-bar-{dead}-1791471848664039428"));
     fs::create_dir_all(stale.join("db")).expect("a stale run root");
     fs::write(stale.join("db").join("file"), b"x").expect("a file in it");
 
-    let dir = scratch_dir("memory-sweep");
     let output = bar(&dir, TARGETS[0]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 
     let left = stale.exists();
-    let _ = fs::remove_dir_all(&stale);
     let _ = fs::remove_dir_all(&dir);
-    assert!(!left, "the stale run root in memory was kept");
+    assert!(
+        !left,
+        "the stale run root in memory was kept; the bar said: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
