@@ -377,8 +377,8 @@ pub async fn seed_log_served(
 pub struct LogBoard {
     pub stack: support::log_stack::LogStack,
     pub mailboxes: Arc<Mail>,
-    /// **Set to make the State unable to answer**: the reads of [`LogBoard::reads`] are held
-    /// behind a gate that is closed while this is set.
+    /// **Set to make the State unable to answer**: the reads of [`LogBoard::reads`] are lent
+    /// no State while this is set.
     pub state_down: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -445,23 +445,28 @@ impl LogBoard {
         self
     }
 
-    /// The reads of the State, held while `state_down` is set.
+    /// The reads of the State, which answer nothing while `state_down` is set.
     pub fn reads(&self) -> jojobot_domain::log::claims::Reads {
-        let down = self.state_down.clone();
-        self.stack
-            .harness
-            .follower
-            .clone()
-            .gated(Arc::new(move || {
-                if down.load(std::sync::atomic::Ordering::SeqCst) {
-                    Err(jojobot_domain::memory::MemoryError::Store(
-                        "the rail is uncertain".into(),
-                    ))
-                } else {
-                    Ok(())
-                }
-            }))
-            .reads()
+        let writer = self.stack.harness.follower.writer();
+        let lender = LentUnlessDown {
+            port: writer.write_port(),
+            down: self.state_down.clone(),
+        };
+        jojobot_adapters::follower::Follower::over_lender(writer, Arc::new(lender)).reads()
+    }
+}
+
+/// The writer's own State, which is not lent while `down` is set, as the writer lends none
+/// while its State is behind the log.
+struct LentUnlessDown {
+    port: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    down: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for LentUnlessDown {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        !self.down.load(std::sync::atomic::Ordering::SeqCst)
+            && jojobot_domain::log::claims::ClaimsLender::lend(self.port.as_ref(), read)
     }
 }
 

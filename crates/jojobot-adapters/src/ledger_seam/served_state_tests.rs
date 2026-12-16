@@ -1,6 +1,6 @@
-//! **The state a served process keeps beside the claims State**: the gate that holds every
-//! read while the rail is uncertain and the State is unfilled, and the load of the renewals
-//! the heartbeat home holds (rule 130). No memory port stands anywhere in it.
+//! **The state a served process keeps beside the claims State**: the load of the renewals the
+//! heartbeat home holds, and the gate on a read of a role (rule 130). No memory port stands
+//! anywhere in it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -249,27 +249,6 @@ async fn a_read_of_roles(state: &ServedState) -> Result<(), MemoryError> {
         .keys_holding(jojobot_domain::session::ROLE_HOLDER, &Test::Exists, None)
         .await
         .map(|_| ())
-}
-
-/// **Every read is held while the rail is uncertain and the State is unfilled**, and
-/// answers once a fill has marked it filled.
-#[tokio::test]
-async fn a_read_is_held_while_the_rail_is_uncertain_until_a_fill() {
-    let (state, _down, _calls) = served().await;
-    state.writer().mark_uncertain("memory");
-
-    state
-        .reads()
-        .declared_types()
-        .await
-        .expect_err("an unfilled State on an uncertain rail is held");
-
-    state.rebuild().await.expect("the fill reads nothing");
-    state
-        .reads()
-        .declared_types()
-        .await
-        .expect("the filled State answers");
 }
 
 /// **A failed lease load holds the reads of roles and no other read** (rule 130): a role
@@ -587,12 +566,11 @@ async fn a_role_read_inside_a_writer_job_retries_the_lease_load_without_waiting_
         .expect("the retried load answers the role");
 }
 
-/// **A filled State answers every read while the rail is uncertain, and says whole what a
-/// merge left** (rule 130): a read that learns whether a write landed is told the State at its
-/// last applied batch, never the store's, and the state owns no store to ask. The case holds a
+/// **The served State says whole what a merge left** (rule 130): a read is told the State at
+/// its last applied batch, never the store's, and the state owns no store to ask. The case holds a
 /// thing and its claim, a merge survivor with the folded thing's claim and holder, and a role.
 #[tokio::test]
-async fn a_filled_state_answers_every_read_while_the_rail_is_uncertain() {
+async fn the_served_state_says_whole_what_a_merge_left() {
     use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
     let (writes, _reads, seam, _log, _home) = super::logstore_tests::writes_over_a_role().await;
@@ -648,7 +626,6 @@ async fn a_filled_state_answers_every_read_while_the_rail_is_uncertain() {
         }),
     );
     state.rebuild().await.expect("the fill reads nothing");
-    state.writer().mark_uncertain("memory");
     let reads = state.reads();
 
     let claims = reads.recall(&thing).await.expect("served from the State");
@@ -700,7 +677,6 @@ async fn an_address_the_state_cannot_follow_is_refused() {
         }),
     );
     state.rebuild().await.expect("the fill reads nothing");
-    state.writer().mark_uncertain("memory");
     let asked = FactAddress::new(EntityId("person:alpha".into()), FactId("f1".into()));
     state
         .reads()

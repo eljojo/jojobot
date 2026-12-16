@@ -220,7 +220,7 @@ pub struct Booted {
 
 /// **The fold's fill**: the read of the kinds the store declares.
 /// **The served boot's fill**: the renewals the heartbeat home holds are laid over the State,
-/// then the State is marked filled.
+/// then the subscribers are told that every name may have moved.
 async fn fill_served(served: &ServedState) {
     let filling = std::time::Instant::now();
     // **The renewals the heartbeat home holds are laid over the State first**: a renewal is
@@ -239,7 +239,7 @@ async fn fill_served(served: &ServedState) {
         ),
         Err(e) => tracing::warn!(
             error = %e,
-            "the claims State could not be filled; reads wait for a write through this process"
+            "the renewals are still not over the claims State; a read of a role retries the load"
         ),
     }
 }

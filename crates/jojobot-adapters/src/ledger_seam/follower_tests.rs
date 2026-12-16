@@ -123,35 +123,3 @@ async fn without_the_follower_the_write_is_not_found() {
     );
     assert_eq!(follower.generation(), 0);
 }
-
-/// **A follower's reads are held while its gate refuses, and answer once it allows.**
-#[tokio::test]
-async fn a_gated_follower_holds_its_reads_until_the_gate_allows() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    let log = InMemoryLog::default();
-    let seam = booted(&log).await;
-    let open = Arc::new(AtomicBool::new(false));
-    let gate = open.clone();
-    let follower = Follower::over_lender(Writer::default(), seam as Arc<dyn ClaimsLender>).gated(
-        Arc::new(move || {
-            if gate.load(Ordering::SeqCst) {
-                Ok(())
-            } else {
-                Err(jojobot_domain::memory::MemoryError::Store(
-                    "the rail is uncertain".into(),
-                ))
-            }
-        }),
-    );
-
-    let held = follower.reads().declared_types().await;
-    assert!(held.is_err(), "a read is held while the gate refuses");
-
-    open.store(true, Ordering::SeqCst);
-    follower
-        .reads()
-        .declared_types()
-        .await
-        .expect("a read answers once the gate allows");
-}

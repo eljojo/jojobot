@@ -1,7 +1,7 @@
-//! **What a process that serves from the claims State needs besides the State**: the gate
-//! that holds every read while the rail is uncertain and the State is unfilled, the load of
-//! the renewals the heartbeat home holds, and the fill. It holds a [`Writer`], a lender of
-//! the State and a source of renewals, and no store and no image of one.
+//! **What a process that serves from the claims State needs besides the State**: the load of
+//! the renewals the heartbeat home holds, the gate that holds a read of a role until it
+//! succeeds, and the fill. It holds a [`Writer`], a lender of the State and a source of
+//! renewals, and no store and no image of one.
 //!
 //! The fold held these with an image beneath them. They are the same rules (rule 130): a
 //! State without the renewals serves every role at the moment of its claim, so a read of a
@@ -52,9 +52,6 @@ pub struct ServedState {
     writer: Writer,
     lender: Arc<dyn ClaimsLender>,
     source: Arc<dyn LeaseSource>,
-    /// Set by a fill; cleared when a load of the renewals fails, so every read is held again
-    /// while the rail is uncertain.
-    filled: Arc<AtomicBool>,
     /// Set when a renewal the home holds could not be read into the State.
     stale: Arc<AtomicBool>,
     retry: Arc<LeaseRetry>,
@@ -77,7 +74,6 @@ impl ServedState {
             writer,
             lender,
             source,
-            filled: Arc::new(AtomicBool::new(false)),
             stale: Arc::new(AtomicBool::new(false)),
             retry: Arc::new(LeaseRetry::default()),
         }
@@ -100,13 +96,11 @@ impl ServedState {
         *self.retry.failed_at.lock().expect("never poisoned") = None;
     }
 
-    /// **The reads of the State**, behind the gate and the lease gate this state holds.
+    /// **The reads of the State**, behind the lease gate this state holds.
     pub fn reads(&self) -> Reads {
-        let this = self.clone();
         let stale = self.clone();
         let reloaded = self.clone();
         Follower::over_lender(self.writer.clone(), self.lender.clone())
-            .gated(Arc::new(move || this.readable()))
             .with_leases(LeaseGate::new(
                 Arc::new(move || stale.stale.load(Ordering::SeqCst)),
                 Arc::new(move || {
@@ -117,18 +111,9 @@ impl ServedState {
             .reads()
     }
 
-    fn readable(&self) -> Result<(), MemoryError> {
-        if self.writer.rail_uncertain("memory") && !self.filled.load(Ordering::SeqCst) {
-            return Err(MemoryError::Store(
-                "the uncertain rail has no published image".into(),
-            ));
-        }
-        Ok(())
-    }
-
     /// **Fill from the State**: lay the renewals over it when a read of them failed and they
-    /// are still owed, mark it filled and tell the subscribers that every name may have
-    /// moved. It reads nothing from the store otherwise.
+    /// are still owed, and tell the subscribers that every name may have moved. It reads
+    /// nothing from the store otherwise.
     pub async fn rebuild(&self) -> Result<(), MemoryError> {
         let this = self.clone();
         self.writer
@@ -136,7 +121,6 @@ impl ServedState {
                 if this.stale.load(Ordering::SeqCst) {
                     this.load_in_the_job().await?;
                 }
-                this.filled.store(true, Ordering::SeqCst);
                 this.writer.publish(Change::Things {
                     touched: Vec::new(),
                     names_changed: true,
@@ -175,7 +159,6 @@ impl ServedState {
                 // that succeeds cannot be overwritten by a reader that saw it fail.
                 *self.retry.failed_at.lock().expect("never poisoned") =
                     Some(std::time::Instant::now());
-                self.filled.store(false, Ordering::SeqCst);
                 Err(unread)
             }
         }
