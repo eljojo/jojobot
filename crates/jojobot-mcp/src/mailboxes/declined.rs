@@ -377,16 +377,9 @@ fn mailbox_malformed(
 /// Map a domain [`MailboxError`] to an MCP error, splitting client mistakes from
 /// server-side failures — the same split [`memory_error`] makes.
 pub(crate) fn mailbox_error(e: MailboxError) -> McpError {
-    let code = mailbox_refusal_code(&e);
-    let word = mailbox_fix_by(&e);
-    match e {
-        MailboxError::Indeterminate => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            e.to_string(),
-            None,
-            code,
-            word,
-        ),
+    use rmcp::model::ErrorCode;
+    let (kind, message) = match &e {
+        MailboxError::Indeterminate => (ErrorCode::INTERNAL_ERROR, e.to_string()),
         // **Backstops, not the intended answer.** Every one of these is a
         // caller mistake and `mailbox_declined` answers all of them as blocked
         // results with a way forward (rule 68). They are reached only by a verb
@@ -404,46 +397,38 @@ pub(crate) fn mailbox_error(e: MailboxError) -> McpError {
         | MailboxError::CannotSupersede(_)
         | MailboxError::OwnerHasMultipleBoxes { .. }
         | MailboxError::NameTaken { .. }
-        | MailboxError::KindsNeverLoaded => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            e.to_string(),
-            None,
-            code,
-            word,
-        ),
+        | MailboxError::KindsNeverLoaded => (ErrorCode::INVALID_PARAMS, e.to_string()),
         // Not a caller mistake, and not something a caller can fix by calling
         // differently: the store failed, which is a condition on the server
         // side.
-        MailboxError::Store(msg) => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            crate::boundary::store_failed("this call", &msg),
-            None,
-            code,
-            word,
+        MailboxError::Store(msg) => (
+            ErrorCode::INTERNAL_ERROR,
+            crate::boundary::store_failed("this call", msg),
         ),
         // **A refusal is not an outage** — see the memory rail's own doc on
         // this shape: the store answered, and the same call meets the same
         // refusal.
-        MailboxError::Refused(rule) => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            crate::boundary::refused("this call", &rule),
-            None,
-            code,
-            word,
+        MailboxError::Refused(rule) => (
+            ErrorCode::INTERNAL_ERROR,
+            crate::boundary::refused("this call", rule),
         ),
         // **A conflict is not a failure** — see the memory rail's own doc on
         // this shape. It reaches the caller through the same JSON-RPC error
         // shape as `Store` (a payload a client cannot act on is a server
         // fault whatever the underlying cause), but the sentence itself
         // says the opposite of `store_failed`'s: retry, not escalate.
-        MailboxError::Conflict => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            crate::boundary::conflict("this call", &MailboxError::Conflict.to_string()),
-            None,
-            code,
-            word,
+        MailboxError::Conflict => (
+            ErrorCode::INTERNAL_ERROR,
+            crate::boundary::conflict("this call", &e.to_string()),
         ),
-    }
+    };
+    crate::answer::protocol_error(
+        kind,
+        message,
+        None,
+        mailbox_refusal_code(&e),
+        mailbox_fix_by(&e),
+    )
 }
 
 #[cfg(test)]

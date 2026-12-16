@@ -240,16 +240,9 @@ fn session_declined_arms(e: SessionError, sid: &str) -> Result<Answer, McpError>
 /// Map a [`SessionError`] to an MCP error, splitting client mistakes from
 /// server-side failures — the same split the other two contexts make.
 pub(crate) fn session_error(e: SessionError) -> McpError {
-    let code = session_refusal_code(&e);
-    let word = session_fix_by(&e);
-    match e {
-        SessionError::Indeterminate => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            e.to_string(),
-            None,
-            code,
-            word,
-        ),
+    use rmcp::model::ErrorCode;
+    let (kind, message) = match &e {
+        SessionError::Indeterminate => (ErrorCode::INTERNAL_ERROR, e.to_string()),
         // **Backstops, not the intended answer.** Every one of these is a
         // caller mistake and `session_declined` answers all of them as blocked
         // results with a way forward (rule 68). They are reached only by a verb
@@ -262,54 +255,43 @@ pub(crate) fn session_error(e: SessionError) -> McpError {
         | SessionError::NotWrapped { .. }
         | SessionError::NoEntries { .. }
         | SessionError::NotABeat { .. }
-        | SessionError::KindsNeverLoaded => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            e.to_string(),
-            None,
-            code,
-            word,
-        ),
+        | SessionError::KindsNeverLoaded => (ErrorCode::INVALID_PARAMS, e.to_string()),
         // **The adapter's own account does not cross.** It names pages and
         // tables, which is its business and never a caller's — logged instead,
         // where an operator debugging a real failure wants it. See
         // [`crate::boundary`].
-        SessionError::Store(_) => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
+        SessionError::Store(_) => (
+            ErrorCode::INTERNAL_ERROR,
             crate::boundary::store_failed("this call", &e.to_string()),
-            None,
-            code,
-            word,
         ),
-        SessionError::Unreadable { what } => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            crate::boundary::damaged("this call", &what),
-            None,
-            code,
-            word,
+        SessionError::Unreadable { what } => (
+            ErrorCode::INTERNAL_ERROR,
+            crate::boundary::damaged("this call", what),
         ),
         // **A refusal is not an outage** — see the memory rail's own doc on
         // this shape: the store answered, and the same call meets the same
         // refusal.
-        SessionError::Refused(rule) => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            crate::boundary::refused("this call", &rule),
-            None,
-            code,
-            word,
+        SessionError::Refused(rule) => (
+            ErrorCode::INTERNAL_ERROR,
+            crate::boundary::refused("this call", rule),
         ),
         // **A conflict is not a failure** — see the memory rail's own doc on
         // this shape. It reaches the caller through the same JSON-RPC error
         // shape as `Store` (a payload a client cannot act on is a server
         // fault whatever the underlying cause), but the sentence itself
         // says the opposite of `store_failed`'s: retry, not escalate.
-        SessionError::Conflict => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            crate::boundary::conflict("this call", &SessionError::Conflict.to_string()),
-            None,
-            code,
-            word,
+        SessionError::Conflict => (
+            ErrorCode::INTERNAL_ERROR,
+            crate::boundary::conflict("this call", &e.to_string()),
         ),
-    }
+    };
+    crate::answer::protocol_error(
+        kind,
+        message,
+        None,
+        session_refusal_code(&e),
+        session_fix_by(&e),
+    )
 }
 
 #[cfg(test)]
