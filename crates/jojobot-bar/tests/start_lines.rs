@@ -309,7 +309,7 @@ fn the_own_crates_job_prepares_the_deployed_store_as_the_report_job_does() {
     let (own, report) = (steps("own-crates"), steps("report"));
     let prepares = at(&own, "scripts/prepare-upgrade-fixture");
     let tests = at(&own, "make dev");
-    assert!(prepares < tests, "the store comes after the tests");
+    assert!(prepares < tests, "the store must come before the tests");
     let asked = own[prepares].replace(
         "if: ${{ steps.plan.outputs.fast != 'true' && steps.plan.outputs.store == 'true' }}",
         "if: ${{ steps.plan.outputs.fast != 'true' }}",
