@@ -810,3 +810,39 @@ async fn the_shipped_colleagues_view_answers_with_the_small_list_by_default() {
         "the shipped view does not carry a charter unasked: {body}",
     );
 }
+
+#[tokio::test]
+async fn an_unknown_view_name_is_refused_with_the_available_views() {
+    let jojobot = handler_shipped();
+    let refused = blocked(
+        &jojobot
+            .recall(Parameters(by_view("bare-listing")))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(refused["refusal_code"], "NoSuchView", "{refused}");
+    for handle in ["view:colleagues", "view:ready"] {
+        assert!(
+            refused["how_to_proceed"].as_str().unwrap().contains(handle),
+            "{refused}"
+        );
+    }
+    let known = recall_json(&jojobot, by_view("colleagues")).await;
+    assert!(known["objects"].is_array(), "{known}");
+}
+
+#[tokio::test]
+async fn a_new_view_cannot_take_a_shipped_views_handle() {
+    let jojobot = handler_shipped();
+    let refused = blocked(
+        &jojobot
+            .add_entity(Parameters(add_args("view", "colleagues", "My colleagues")))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(refused["refusal_code"], "HandleTaken", "{refused}");
+    assert!(refused.to_string().contains("view:colleagues"), "{refused}");
+    declared_view(&jojobot, "bare-listing", &[("selects", "person")]).await;
+    let own = recall_json(&jojobot, by_view("bare-listing")).await;
+    assert!(own["objects"].is_array(), "{own}");
+}

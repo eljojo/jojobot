@@ -8,15 +8,17 @@ use crate::session::testing::journal_entry;
 async fn clearing_a_derivation_keeps_the_claim_and_removes_it_from_built_on() {
     let jojobot = handler();
     let source = capture_ok(&jojobot, capture_args("person:alpha", "a source")).await;
-    let derived = capture_ok(
+    let derived = capture_ok(&jojobot, capture_args("person:alpha", "a second opinion")).await;
+    let address = address_of(&derived);
+    let linked = updated_and_delivered(
         &jojobot,
-        CaptureArgs {
+        UpdateFactArgs {
             derived_from: Some(address_of(&source)),
-            ..capture_args("person:alpha", "a second opinion")
+            ..update_args(&address)
         },
     )
     .await;
-    let address = address_of(&derived);
+    assert_ne!(linked["status"], "blocked", "{linked}");
     let ask = || RecallArgs {
         built_on: Some(address_of(&source)),
         facts: Some(true),

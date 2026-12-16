@@ -87,8 +87,6 @@ async fn the_software_ships_a_vocabulary_a_session_never_declared() {
     // is what a reader acts on. A count would leave them nothing to fill in.
     described.says("event:krusty-fest");
     described.says("\"lacking\":[\"leaves_on\",\"returns_on\"]");
-    // …and the negative in the same answer that just proved it is not empty:
-    // the bike shares no key with a trip, so it is not a weak match.
 
     // ── the strict question, about the same two things ──────────────────────
     //

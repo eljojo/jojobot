@@ -98,7 +98,7 @@ async fn a_saved_view_naming_a_number_nobody_holds_is_refused() {
 
 /// **A view that takes a decision as an input takes it by its number**, and the
 /// kind it must be is the kind of the decision, not of the collection it is
-/// addressed through. A number nobody holds is refused when the view is asked.
+/// addressed through.
 #[tokio::test]
 async fn a_view_input_of_kind_decision_takes_a_decision_by_its_number() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
@@ -293,7 +293,7 @@ async fn an_address_through_two_collections_names_its_member_everywhere() {
 }
 
 /// **A collection that was renamed still answers for its numbers by its old
-/// handle** in a document write, as `recall` does.
+/// handle** in a document write and a `where`, as `recall` does.
 #[tokio::test]
 async fn a_number_through_a_renamed_collections_old_handle_names_its_member() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
@@ -306,6 +306,21 @@ async fn a_number_through_a_renamed_collections_old_handle_names_its_member() {
     )
     .await;
     let address = "topic:rules-old/20";
+    s.add("thing:omega", "Omega").await;
+    s.event_with(
+        "thing:omega",
+        "is kept in the minutes",
+        json!({"kept_in": "document:homer"}),
+        &[],
+    )
+    .await;
+    let filtered = s
+        .call(
+            "recall",
+            json!({"kind": "thing", "where": format!("kept_in = {address}")}),
+        )
+        .await;
+    assert_eq!(filtered.ids(), ["thing:omega"], "{}", filtered.raw());
 
     let recalled = s.call("recall", json!({"subject": address})).await;
     assert_eq!(recalled.ids(), ["document:homer"], "{}", recalled.raw());

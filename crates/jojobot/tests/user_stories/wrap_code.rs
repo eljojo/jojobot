@@ -7,9 +7,8 @@
 //! ends at the first of three things: the run wraps a second time, a newer run
 //! of the bot starts, or two hours pass from the wrap.
 //!
-//! One story for each edge of that window, and each puts the refusal beside the
-//! write that lands: a window that refuses everything passes every "is refused"
-//! check below.
+//! The stories put a refusal beside a write that lands: a window that refuses
+//! everything passes every "is refused" check below.
 
 use std::collections::HashMap;
 
@@ -369,10 +368,9 @@ async fn a_reopened_run_can_capture_and_post_and_the_second_wrap_ends_both() {
     );
 }
 
-/// **A run wrapped twice hands over the story it ended on.** The first wrap, one
-/// last change and a second wrap leave two closing entries in the chronology;
-/// the handover is the second, the newest, and not the first story and not the
-/// last change between them.
+/// **A run wrapped twice hands over the story it ended on.** The two wraps
+/// leave two closing entries in the chronology; the handover is the second,
+/// the newest, and not the first story.
 #[tokio::test]
 async fn the_handover_after_a_second_wrap_is_the_newest_closing_story() {
     let (story, run) = Story::begin_with_session("bot:otto").await;
@@ -412,7 +410,7 @@ async fn the_handover_after_a_second_wrap_is_the_newest_closing_story() {
     );
     assert!(
         !handover.contains("first closing story"),
-        "and neither the first story nor the change between the wraps: {handover}"
+        "the first story is not the handover: {handover}"
     );
 }
 

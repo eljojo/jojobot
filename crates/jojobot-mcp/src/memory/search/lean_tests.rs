@@ -902,6 +902,28 @@ async fn search_lean_part5_an_empty_type_does_not_spend_unshown_teaching() {
         "{lean}"
     );
     set_search_mode(&jojobot, &sid, "off").await;
+    for (query, kind) in [(None, Some("person".into())), (Some("damper".into()), None)] {
+        let narrowed = answer_args(
+            &jojobot,
+            SearchArgs {
+                answers_type: Some("trip".into()),
+                query,
+                kind,
+                sid: Some(sid.clone()),
+                ..search_args()
+            },
+        )
+        .await;
+        assert_eq!(narrowed["results"], serde_json::json!([]), "{narrowed}");
+        assert_eq!(narrowed["type_keys"][0]["name"], "trip", "{narrowed}");
+        assert!(
+            !narrowed["teaching"]
+                .as_array()
+                .is_some_and(|notes| notes.iter().any(|note| note.as_str()
+                    == Some(&crate::teaching::empty_shipped_type_teaching("trip")))),
+            "{narrowed}"
+        );
+    }
     let normal = answer_args(
         &jojobot,
         SearchArgs {

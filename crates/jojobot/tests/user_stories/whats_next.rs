@@ -5,8 +5,7 @@
 //! waits on whom, and gets both from the keys on the work: the status says
 //! where a piece of work stands, `waiting_on` says whose move it is, and
 //! `depends_on` lists what stands behind what — a record is found from every
-//! item in that list, not only the first. A project may add columns of its own
-//! beside the five, and the work filed under it moves through those.
+//! item in that list, not only the first.
 
 use serde_json::json;
 
@@ -30,7 +29,7 @@ async fn a_cold_session_finds_what_is_next_and_what_waits_on_whom_from_the_keys(
     .await;
     s.event_with(
         "work:sigma",
-        "cannot start until sign-off, and needs two others first",
+        "cannot start until sign-off",
         json!({
             "status": "waiting", "waiting_on": "person:ned-flanders",
         }),
@@ -124,11 +123,8 @@ async fn a_work_item_depending_on_two_things_is_found_from_each_of_them() {
         .await;
 }
 
-/// "The orientation said no write is ever blocked by a type, and the project
-/// told me my status was outside its words." The essay a cold session reads says
-/// which key a kind holds to a named set and where that set is extended, and the
-/// session that follows the note the essay prepared it for ends with a write
-/// that no longer needs one.
+/// A status outside the project's columns lands with a note. The session
+/// follows that note, extends the columns and repeats the write without a note.
 #[tokio::test]
 async fn a_cold_session_taught_by_the_essay_follows_a_status_note_to_a_write_that_needs_none() {
     let story = Story::begin("bot:otto").await;
