@@ -816,11 +816,6 @@ impl Budget {
             ceiling: jojobot_domain::text::ANSWER_CEILING,
         }
     }
-
-    /// The layer allowance for clients of the scalar entry point.
-    pub(crate) fn limit(self) -> usize {
-        self.layers
-    }
 }
 
 /// A rendered candidate with its measured whole form and optional smaller form.
@@ -846,13 +841,6 @@ impl PageItem {
     /// Name the item, for a page that continues by id ([`ById`]).
     pub(crate) fn named(mut self, id: impl Into<String>) -> Self {
         self.id = Some(id.into());
-        self
-    }
-
-    /// Charge the item what it adds to the answer when a verb serves it in a
-    /// different form from `body`.
-    pub(crate) fn served_as(mut self, cost: usize) -> Self {
-        self.cost = cost;
         self
     }
 
@@ -1143,26 +1131,15 @@ pub(crate) fn account_of(omitted: &[(&str, &str)], form: Form) -> Value {
 #[derive(Clone, Debug)]
 pub(crate) struct Composed {
     pub(crate) served: Value,
+    #[cfg_attr(not(test), expect(dead_code, reason = "the compose cases read it"))]
     pub(crate) left_out: Vec<LeftOut>,
     /// The form the account of `left_out` is written in; `Full` when nothing
     /// was left out.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the compose cases read it"))]
     pub(crate) form: Form,
     /// Set when the floor exceeds the complete answer's ceiling: its size.
     pub(crate) over_budget: Option<usize>,
     pub(crate) kept_domains: BTreeSet<String>,
-}
-
-impl Composed {
-    /// An answer with nothing to compose: served as it is, nothing left out.
-    pub(crate) fn of(served: Value) -> Self {
-        Composed {
-            served,
-            left_out: Vec::new(),
-            form: Form::Full,
-            over_budget: None,
-            kept_domains: BTreeSet::new(),
-        }
-    }
 }
 
 /// **Core layers beside an answer that was composed earlier and saved.** The
@@ -1472,17 +1449,4 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
     // A floor that also exceeds the answer ceiling says how big it is.
     let (served, left_out, _, layers_cost, beyond) = attempt(0, Form::Floor);
     complete(served, left_out, Form::Floor, layers_cost, beyond)
-}
-
-/// Existing scalar clients supply a layer allowance. The complete answer still
-/// uses the one ceiling; dispatch can pass both limits through [`compose`].
-pub(crate) fn compose_within(answer: &Answer, layers: usize, taught: &BTreeSet<&str>) -> Composed {
-    compose(
-        answer,
-        Budget {
-            layers,
-            ..Budget::of_setting(false)
-        },
-        taught,
-    )
 }

@@ -113,7 +113,7 @@ fn run(layers: Vec<Layer>, extra_room: usize, taught: &[&str]) -> Composed {
     )
 }
 
-/// Rule 1. Row names are the arms of `compose_within`: `core_over_budget`.
+/// Rule 1. Row names are the arms of `compose`: `core_over_budget`.
 #[test]
 fn rule_1_core_is_served_whole() {
     let layers = vec![sized("a", Kind::Detail, Tier::High, 30)];
@@ -481,9 +481,9 @@ fn six_dear() -> Vec<Layer> {
 fn six_omissions_under_strict_fit_by_the_grouped_form() {
     assert_eq!(core_len(), 21);
     let answer = Answer::new(core(), six_dear());
-    let composed = within(&answer, Budget::of_setting(true).limit(), &BTreeSet::new());
+    let composed = within(&answer, Budget::of_setting(true).layers, &BTreeSet::new());
     assert_eq!(composed.over_budget, None);
-    assert!(crate::answer::served_len(&composed.served) <= Budget::of_setting(true).limit());
+    assert!(crate::answer::served_len(&composed.served) <= Budget::of_setting(true).layers);
     assert_eq!(composed.form, Form::Grouped);
     assert_eq!(left(&composed), ["a", "b", "c", "d", "e", "f"]);
     assert_eq!(

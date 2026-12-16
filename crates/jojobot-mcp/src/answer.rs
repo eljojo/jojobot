@@ -7,8 +7,6 @@
 
 use super::*;
 
-// Capture's suggestions are the first client; its notes and the budget follow.
-#[allow(dead_code)]
 pub(crate) mod compose;
 #[cfg(test)]
 mod compose_tests;

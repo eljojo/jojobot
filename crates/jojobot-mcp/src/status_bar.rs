@@ -81,26 +81,6 @@ impl StatusBar {
             serde_json::Value::Object(bar),
         )]
     }
-
-    #[cfg(test)]
-    pub(crate) fn attach(
-        &self,
-        body: &mut serde_json::Value,
-        untaught: &std::collections::BTreeSet<String>,
-    ) -> bool {
-        let Some(body) = body.as_object_mut() else {
-            return false;
-        };
-        let mut bar = self.0.clone();
-        if !untaught.contains(MAIL_PILE_DOMAIN) {
-            bar.remove("mail_pile");
-        }
-        let kept = bar.contains_key("mail_pile");
-        if !bar.is_empty() {
-            body.insert(STATUS_BAR.into(), serde_json::Value::Object(bar));
-        }
-        kept
-    }
 }
 
 fn charter_notice(by: &str, at: jiff::Timestamp, subject: &str) -> serde_json::Value {
@@ -167,34 +147,6 @@ impl Jojobot {
             bar.insert("charter_changed".into(), changed);
         }
         StatusBar(bar)
-    }
-
-    /// Adapt direct handler tests to the native status candidate.
-    #[cfg(test)]
-    pub(crate) async fn add_status_bar(&self, answered: &mut CallToolResponse, sid: Option<&str>) {
-        let bar = self.status_bar_candidate(sid).await;
-        let mut untaught = std::collections::BTreeSet::new();
-        if bar.has_pile()
-            && self
-                .first_contact(MAIL_PILE_DOMAIN, self.caller(sid).ok().flatten().as_ref())
-                .await
-        {
-            untaught.insert(MAIL_PILE_DOMAIN.into());
-        }
-        let CallToolResponse::Complete(result) = answered else {
-            return;
-        };
-        for block in &mut result.content {
-            let Some(text) = block.as_text() else {
-                continue;
-            };
-            let Ok(mut body) = serde_json::from_str::<serde_json::Value>(&text.text) else {
-                continue;
-            };
-            bar.attach(&mut body, &untaught);
-            *block = ContentBlock::text(body.to_string());
-            return;
-        }
     }
 
     /// **That the caller's charter was rewritten by another identity since the
@@ -356,26 +308,10 @@ mod tests {
         send(&jojobot, "otto", "gamma", "your turn on the damper").await;
 
         let before = board.reads();
-        let mut answered: CallToolResponse = CallToolResult::success(vec![ContentBlock::text(
-            serde_json::json!({ "status": "ok" }).to_string(),
-        )])
-        .into();
-        jojobot.add_status_bar(&mut answered, Some(&asking)).await;
-
-        let CallToolResponse::Complete(result) = &answered else {
-            panic!("a completed call is what the block attaches to");
-        };
-        let text = result
-            .content
-            .first()
-            .and_then(|block| block.as_text())
-            .expect("the answer is one text block")
-            .text
-            .clone();
-        let body: serde_json::Value = serde_json::from_str(&text).expect("the answer is JSON");
+        let StatusBar(bar) = jojobot.status_bar_candidate(Some(&asking)).await;
         assert_eq!(
-            body["status_bar"]["mail_waiting"], 1,
-            "the block reports the one message waiting: {body}"
+            bar["mail_waiting"], 1,
+            "the block reports the one message waiting: {bar:?}"
         );
         assert_eq!(
             board.reads() - before,
