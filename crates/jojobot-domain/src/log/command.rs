@@ -50,12 +50,14 @@ pub async fn serially<T: Send + 'static>(
 }
 
 impl<P> Event<P> {
-    /// An envelope that names nothing but its payload.
-    pub fn bare(payload: P) -> Self {
+    /// **The one constructor of an envelope.** `kind` and `version` are what the event
+    /// is called in memory; the codec of its family writes the stored ones. What is not
+    /// named here (the run, the request, the moments) is empty until the caller sets it.
+    pub fn new(kind: &str, version: u32, actor: Option<Actor>, payload: P) -> Self {
         Event {
-            event_kind: String::new(),
-            meaning_version: 0,
-            actor: None,
+            event_kind: kind.to_string(),
+            meaning_version: version,
+            actor,
             run: None,
             session_card: None,
             request: None,
@@ -64,6 +66,21 @@ impl<P> Event<P> {
             written_at: None,
             imported_source_time: None,
             payload,
+        }
+    }
+
+    /// The same envelope around the stored form of its payload, under the kind and the
+    /// version a codec writes.
+    pub fn stored_as<Q>(&self, kind: &str, version: u32, payload: Q) -> Event<Q> {
+        Event {
+            run: self.run.clone(),
+            session_card: self.session_card.clone(),
+            request: self.request.clone(),
+            part: self.part.clone(),
+            occurred_at: self.occurred_at,
+            written_at: self.written_at,
+            imported_source_time: self.imported_source_time,
+            ..Event::new(kind, version, self.actor.clone(), payload)
         }
     }
 }
@@ -91,12 +108,11 @@ pub fn enveloped<P>(
     let events = payloads
         .into_iter()
         .map(|payload| Event {
-            actor: Some(actor.clone()),
             run: run.clone().map(RunId),
             request: request.clone(),
             part: part.clone(),
             written_at: Some(at),
-            ..Event::bare(payload)
+            ..Event::new("", 0, Some(actor.clone()), payload)
         })
         .collect();
     (events, held)

@@ -1336,10 +1336,9 @@ impl Writes {
             );
             let mut events: Vec<_> = staged
                 .into_iter()
-                .map(|payload| {
-                    let mut event = live(payload, at, origin.run.clone());
-                    event.actor = origin.actor.clone();
-                    event
+                .map(|payload| Event {
+                    actor: origin.actor.clone(),
+                    ..live(payload, at, origin.run.clone())
                 })
                 .collect();
             events.push(merged);

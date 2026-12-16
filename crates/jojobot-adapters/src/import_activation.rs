@@ -55,7 +55,7 @@ pub(crate) async fn logged<S: Default, E: StoreError>(
 pub(crate) fn imported_event<P>(payload: P, at: Timestamp) -> Event<P> {
     Event {
         written_at: Some(at),
-        ..Event::bare(payload)
+        ..Event::new("", 0, None, payload)
     }
 }
 

@@ -691,19 +691,7 @@ fn event_of(payload: Payload) -> Result<ClaimEvent, DecodeError> {
 /// kind the payload does not match.
 pub fn encode(event: &Event<ClaimEvent>) -> Vec<u8> {
     let payload = payload_wire(&event.payload);
-    let envelope = Event {
-        event_kind: payload.kind(),
-        meaning_version: MEANING_VERSION,
-        actor: event.actor.clone(),
-        run: event.run.clone(),
-        session_card: event.session_card.clone(),
-        request: event.request.clone(),
-        part: event.part.clone(),
-        occurred_at: event.occurred_at,
-        written_at: event.written_at,
-        imported_source_time: event.imported_source_time,
-        payload,
-    };
+    let envelope = event.stored_as(&payload.kind(), MEANING_VERSION, payload);
     serde_json::to_vec(&envelope).expect("a claims event is plain data")
 }
 

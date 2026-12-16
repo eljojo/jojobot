@@ -301,7 +301,12 @@ impl LogHarness {
         if !sessions_ready && complete_sessions_import {
             let marker = jojobot_domain::log::projection::Member::Sessions(Event {
                 written_at: Some(at),
-                ..Event::bare(jojobot_domain::log::sessions::SessionEvent::SessionsImportCompleted)
+                ..Event::new(
+                    "",
+                    0,
+                    None,
+                    jojobot_domain::log::sessions::SessionEvent::SessionsImportCompleted,
+                )
             });
             seam.submit_members(None, Vec::new(), Vec::new(), vec![marker], at)
                 .await

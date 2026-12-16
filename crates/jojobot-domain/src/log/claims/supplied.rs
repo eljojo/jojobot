@@ -1,6 +1,7 @@
 //! The build's supplied values, reconciled onto their existing supply identities.
 
-use super::{ClaimBody, ClaimEvent, FieldValue, KeyId, ObjectBody, State, import};
+use super::import::{self, plain as event};
+use super::{ClaimBody, ClaimEvent, FieldValue, KeyId, ObjectBody, State};
 use crate::log::{Event, ObjectId, RecordId};
 use crate::memory::owned::Provisions;
 use crate::memory::{FactStatus, Provenance, Standing, WriteClass};
@@ -435,14 +436,6 @@ fn clear_what_the_build_supplied(held: &State, identity: &ObjectId) -> Vec<Event
         }));
     }
     events
-}
-
-fn event(payload: ClaimEvent) -> Event<ClaimEvent> {
-    Event {
-        event_kind: "claim".into(),
-        meaning_version: 1,
-        ..Event::bare(payload)
-    }
 }
 
 impl State {

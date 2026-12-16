@@ -18,6 +18,8 @@
 use std::collections::BTreeMap;
 
 use super::{Admitted, Door, Refusal, candidates, chart, field_links, kind, limits};
+use crate::log::Event;
+use crate::log::claims::import::live;
 use crate::log::claims::job::{SizeMeasure, SizeOf};
 use crate::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId, ObjectId, RecordId, State};
 use crate::memory::{
@@ -113,10 +115,11 @@ pub fn prepare_after_edit(
 ) -> Result<Admitted, Refusal> {
     let mut left = state.clone();
     for payload in edit {
-        let mut event = crate::log::claims::import::live(payload.clone(), at, None);
-        event.actor = Some(by.clone());
-        event.run = run.clone();
-        left.apply(&event);
+        left.apply(&Event {
+            actor: Some(by.clone()),
+            run: run.clone(),
+            ..live(payload.clone(), at, None)
+        });
     }
     super::prepare(&left, declared, capture)
 }

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use jiff::Timestamp;
 
-use super::import::{EVENT_KIND, MEANING_VERSION};
+use super::import::plain;
 use super::{ClaimEvent, MovedRecord, MovedWrite};
 use crate::actor::Actor;
 use crate::log::{Event, ObjectId, RunId};
@@ -32,12 +32,10 @@ pub struct Origin {
 
 fn event(origin: &Origin, payload: ClaimEvent) -> Event<ClaimEvent> {
     Event {
-        event_kind: EVENT_KIND.into(),
-        meaning_version: MEANING_VERSION,
         actor: origin.actor.clone(),
         run: origin.run.clone().map(RunId),
         written_at: origin.written_at,
-        ..Event::bare(payload)
+        ..plain(payload)
     }
 }
 

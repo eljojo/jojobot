@@ -58,20 +58,9 @@ pub enum CodecError {
 /// The stored form of an event, with the kind and meaning version this build writes.
 /// Attribution and source times remain those of the supplied envelope.
 pub fn encode<P: FamilyEvent>(event: &Event<P>) -> Result<Vec<u8>, CodecError> {
-    serde_json::to_vec(&Event {
-        event_kind: format!("{}{}", P::FAMILY, event.payload.kind()),
-        meaning_version: MEANING_VERSION,
-        actor: event.actor.clone(),
-        run: event.run.clone(),
-        session_card: event.session_card.clone(),
-        request: event.request.clone(),
-        part: event.part.clone(),
-        occurred_at: event.occurred_at,
-        written_at: event.written_at,
-        imported_source_time: event.imported_source_time,
-        payload: &event.payload,
-    })
-    .map_err(unreadable)
+    let kind = format!("{}{}", P::FAMILY, event.payload.kind());
+    serde_json::to_vec(&event.stored_as(&kind, MEANING_VERSION, &event.payload))
+        .map_err(unreadable)
 }
 
 /// Whether the event in `bytes` is one of `family`'s, by the kind its envelope names.

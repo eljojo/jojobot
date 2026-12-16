@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
+use super::import::live;
 use super::job::{self, CaptureJob};
 use super::{CaptureRequest, ClaimEvent, Declined, Measures, Refusal, Route, State, prepare};
 use crate::log::projection::{FamilyImage, FamilyLender, FamilyView};
@@ -165,12 +166,10 @@ pub fn stage(
             payload
         })
         .map(|payload| Event {
-            meaning_version: 1,
             actor: Some(actor.clone()),
             run: run.clone(),
             occurred_at: Some(at),
-            written_at: Some(at),
-            ..Event::bare(payload)
+            ..live(payload, at, None)
         })
         .collect();
     Ok(Ok(Staged { events }))

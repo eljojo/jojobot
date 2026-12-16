@@ -279,17 +279,10 @@ pub fn encode(event: &LedgerEvent) -> Vec<u8> {
         ),
     };
     let envelope = Event {
-        event_kind: kind.to_string(),
-        meaning_version: MEANING_VERSION,
-        actor: None,
-        run: None,
-        session_card: None,
         request,
         part,
-        occurred_at: None,
-        written_at: None,
         imported_source_time: source,
-        payload,
+        ..Event::new(kind, MEANING_VERSION, None, payload)
     };
     serde_json::to_vec(&envelope).expect("a ledger event is plain data")
 }

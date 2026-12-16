@@ -312,17 +312,9 @@ fn envelope(
     payload: ClaimEvent,
 ) -> Event<ClaimEvent> {
     Event {
-        event_kind: EVENT_KIND.into(),
-        meaning_version: MEANING_VERSION,
-        actor,
         run: run.map(RunId),
-        session_card: None,
-        request: None,
-        part: None,
-        occurred_at: None,
-        written_at: None,
         imported_source_time: at,
-        payload,
+        ..Event::new(EVENT_KIND, MEANING_VERSION, actor, payload)
     }
 }
 
@@ -334,9 +326,10 @@ pub(crate) fn plain(payload: ClaimEvent) -> Event<ClaimEvent> {
 /// The envelope carries the moment the store took the write in and the run that
 /// made it; an import's events carry neither.
 pub fn live(payload: ClaimEvent, at: Timestamp, run: Option<String>) -> Event<ClaimEvent> {
-    let mut event = envelope(None, run, None, payload);
-    event.written_at = Some(at);
-    event
+    Event {
+        written_at: Some(at),
+        ..envelope(None, run, None, payload)
+    }
 }
 
 /// The importer and the row types it reads. Only a test or the `testing` feature
