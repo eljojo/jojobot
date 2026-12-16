@@ -594,9 +594,9 @@ async fn teaching_native_gate(release_before_receipt: bool) {
     );
     if !release_before_receipt {
         assert!(writer.rail_uncertain("event-log"));
-        // The native append tries once; teaching's four eager tail reads each
-        // retry that same still-held fence before returning its receipt.
-        assert_eq!(writer.recovery_counts().failed, 5);
+        // The native append tries once, and the seam's catch-up retries that same
+        // still-held fence once before the receipt returns.
+        assert_eq!(writer.recovery_counts().failed, 2);
         assert_eq!(writer.recovery_counts().recovered, 0);
         let commits = native.commits.load(Ordering::SeqCst);
         assert!(teachings.first_contact(&next, "claims", at).await.is_err());
@@ -605,11 +605,12 @@ async fn teaching_native_gate(release_before_receipt: bool) {
             commits,
             "an uncertain rail accepted a write"
         );
-        assert!(teachings.has_contact(&control, "claims").await.unwrap());
-        assert!(matches!(
-            teachings.has_contact(&pending, "claims").await,
-            Err(TeachingError::Indeterminate)
-        ));
+        for run in [&control, &pending] {
+            assert!(matches!(
+                teachings.has_contact(run, "claims").await,
+                Err(TeachingError::Indeterminate)
+            ));
+        }
         sqlx::query("SELECT RELEASE_LOCK('alpha-gate')")
             .execute(&mut *gate)
             .await

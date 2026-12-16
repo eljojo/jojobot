@@ -19,7 +19,7 @@
 //! **A batch is a list of members**, so a later family can add its events to the
 //! same transaction's batch before it is sealed.
 
-use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Instant;
 
 use jiff::Timestamp;
@@ -57,9 +57,6 @@ mod fixtures;
 
 #[cfg(test)]
 mod emission_tests;
-
-#[cfg(test)]
-mod handoff_tests;
 
 #[cfg(test)]
 mod generation_tests;
@@ -150,11 +147,6 @@ struct Held {
     behind: bool,
     /// A committed apply failed: no read may use the partial image before replay.
     replay_required: bool,
-    /// **The members a catch-up has applied that a write may have been decided over**,
-    /// counted. A write built on this State and met by a moved head reads the count to learn
-    /// whether what moved the head was a family no write is decided over (the State it was
-    /// built on is the same) or another one (it is not).
-    caught_up_members: u64,
 }
 
 impl Held {
@@ -182,12 +174,6 @@ pub(crate) struct Seam {
     #[cfg(test)]
     pub(crate) marks_to: std::sync::OnceLock<sql::Pool>,
     held: RwLock<Held>,
-    /// **The teaching half of the State the boot restored, with the position the boot restored
-    /// it at**, held for the teaching ledger to take once. One boot serves every family, so the
-    /// teaching ledger does not boot again. The position stays the boot's: the seam's own cursor
-    /// moves with later commits and recovery, and a State paired with a cursor past it would
-    /// start beyond an event it never applied.
-    teaching: Mutex<Option<(jojobot_domain::teaching::events::State, Position)>>,
     /// What the boot that opened the seam did. The snapshot keeper counts coverage from it,
     /// and the cases that hold a boot to what it must not replay read it.
     boot: crate::log_snapshot::BootReport,
@@ -422,8 +408,8 @@ impl Seam {
     /// family commits): the ledger and claims events are sealed as one batch at the head
     /// the seam holds and appended. A committed append applies to the State; an append
     /// whose outcome is not known leaves the seam behind, so the next write settles from
-    /// the log before it builds on the State; a head that has moved (another family
-    /// appended) is read up to and the batch sealed again, once.
+    /// the log before it builds on the State; a head that has moved (a second writer
+    /// appended) is read up to, and the caller decides the write again.
     ///
     /// **The caller serializes writes on one seam.** `submit` is called inside the
     /// writer's job, so no second write is decided or committed between this write's
@@ -454,8 +440,7 @@ impl Seam {
 
     /// **Commit a write that spends the id of its call**, in the same batch. The ledger
     /// event is built here, at seal time, by [`events::spend`](jojobot_domain::request::events::spend)
-    /// over the State the batch is sealed on, so a resealed batch is checked again over
-    /// a State that holds the batch that moved the head. A commit spends the id for the
+    /// over the State the batch is sealed on. A commit spends the id for the
     /// call; a commit whose outcome is not known leaves the id unspent for this call and
     /// the seam behind, so the next call settles from the log first and a resend finds
     /// the id and answers as a repeat; any other failure hands the id back.
@@ -465,7 +450,7 @@ impl Seam {
         members: Vec<Member>,
         at: Timestamp,
     ) -> Result<(), LedgerError> {
-        let outcome = self.submit_attempts(receipt.as_ref(), members, at).await;
+        let outcome = self.append(receipt.as_ref(), members, at).await;
         match (outcome, receipt) {
             (Ok(Some(key)), Some((reservation, landed))) => {
                 reservation.spent_as(key, landed);
@@ -511,92 +496,73 @@ impl Seam {
         )
     }
 
-    async fn submit_attempts(
+    async fn append(
         self: &Arc<Self>,
         receipt: Option<&(Reservation, String)>,
         members: Vec<Member>,
         at: Timestamp,
     ) -> Result<Option<jojobot_domain::request::events::RequestKey>, LedgerError> {
         let mut members = self.admit(members, at).await?;
-        // The event that spends the id stands after the ledger events the batch opens with.
-        let spend_at = members
-            .iter()
-            .take_while(|member| matches!(member, Member::Ledger(_)))
-            .count();
-        for attempt in 0..2 {
-            let mut key = None;
-            if let Some((reservation, landed)) = receipt {
-                let spent = self
-                    .spend_id(reservation, landed.clone(), at)
+        let mut key = None;
+        if let Some((reservation, landed)) = receipt {
+            let spent =
+                self.spend_id(reservation, landed.clone(), at)
                     .map_err(|error| match error {
                         // The id is spent, or a batch another family sealed spent it: the
                         // write was not committed, and sending it again finds the id.
                         jojobot_domain::request::events::NotSpent::Spent => LedgerError::Conflict,
                         other => LedgerError::Refused(other.to_string()),
                     })?;
-                if attempt == 1 {
-                    members.remove(spend_at);
-                }
-                members.insert(spend_at, Member::Ledger(spent.event));
-                key = Some(spent.key);
-            }
-            self.lock("commit_check")
-                .0
-                .replica
-                .projection
-                .check_members(
-                    members
-                        .iter()
-                        .filter(|member| matches!(member, Member::Ledger(_))),
-                )
-                .map_err(|error| LedgerError::Refused(error.to_string()))?;
-            let head = self.lock("commit_head").0.replica.applied;
-            let batch = Self::seal(head.0, &members, at, None)?;
-            match self.store.append(head, &batch).await {
-                Ok(Append::Committed(range)) => {
-                    let batch = self.applied_commit(StoredBatch::committed(range, members, false));
-                    self.mark_sessions(batch.members.iter().map(|(_, member)| member));
-                    return Ok(key);
-                }
-                Ok(Append::DefinitelyNotCommitted) => {
-                    return Err(LedgerError::Store(
-                        "the write was not committed; send it again".into(),
-                    ));
-                }
-                Ok(Append::Indeterminate) | Err(jojobot_domain::log::LogError::Indeterminate) => {
-                    self.lock_mut("commit_unknown").0.behind = true;
-                    // **A lost acknowledgement is recovered in this job**, before the
-                    // answer: the store fences the connection that sent the write, and the
-                    // catch-up reads what the log holds, so a read that follows is not
-                    // served from before a write that landed. A catch-up that fails
-                    // leaves the seam behind, and the next write settles it as before.
-                    if self.catch_up().await.is_ok() && self.landed(head, &batch).await {
-                        self.mark_sessions(&members);
-                    }
-                    return Err(LedgerError::Indeterminate);
-                }
-                Err(jojobot_domain::log::LogError::Conflict) => {
-                    // The second conflict is the log busy, not a State that moved: the
-                    // write was not committed and sending it again is safe.
-                    if attempt == 1 {
-                        break;
-                    }
-                    let before = self.lock("conflict_before").0.caught_up_members;
-                    self.catch_up().await?;
-                    // **Another family's batch moved the head, and sealing again is safe**:
-                    // the State this write was built on is the State now. A batch of this
-                    // family's own moved it past what the write was decided over, so the
-                    // caller decides it again (rule 130: a second writer is never papered over).
-                    if self.lock("conflict_after").0.caught_up_members != before {
-                        return Err(LedgerError::Conflict);
-                    }
-                }
-                Err(error) => return Err(refused(error)),
-            }
+            // The event that spends the id stands after the ledger events the batch opens with.
+            let spend_at = members
+                .iter()
+                .take_while(|member| matches!(member, Member::Ledger(_)))
+                .count();
+            members.insert(spend_at, Member::Ledger(spent.event));
+            key = Some(spent.key);
         }
-        Err(LedgerError::Store(
-            "the log moved under the write twice; send it again".into(),
-        ))
+        self.lock("commit_check")
+            .0
+            .replica
+            .projection
+            .check_members(
+                members
+                    .iter()
+                    .filter(|member| matches!(member, Member::Ledger(_))),
+            )
+            .map_err(|error| LedgerError::Refused(error.to_string()))?;
+        let head = self.lock("commit_head").0.replica.applied;
+        let batch = Self::seal(head.0, &members, at, None)?;
+        match self.store.append(head, &batch).await {
+            Ok(Append::Committed(range)) => {
+                let batch = self.applied_commit(StoredBatch::committed(range, members, false));
+                self.mark_sessions(batch.members.iter().map(|(_, member)| member));
+                Ok(key)
+            }
+            Ok(Append::DefinitelyNotCommitted) => Err(LedgerError::Store(
+                "the write was not committed; send it again".into(),
+            )),
+            Ok(Append::Indeterminate) | Err(jojobot_domain::log::LogError::Indeterminate) => {
+                self.lock_mut("commit_unknown").0.behind = true;
+                // **A lost acknowledgement is recovered in this job**, before the
+                // answer: the store fences the connection that sent the write, and the
+                // catch-up reads what the log holds, so a read that follows is not
+                // served from before a write that landed. A catch-up that fails
+                // leaves the seam behind, and the next write settles it as before.
+                if self.catch_up().await.is_ok() && self.landed(head, &batch).await {
+                    self.mark_sessions(&members);
+                }
+                Err(LedgerError::Indeterminate)
+            }
+            Err(jojobot_domain::log::LogError::Conflict) => {
+                // Every family commits here, so a head that moved is a second writer's: the
+                // State the write was decided over is no longer the State, and the caller
+                // decides it again (rule 130).
+                self.catch_up().await?;
+                Err(LedgerError::Conflict)
+            }
+            Err(error) => Err(refused(error)),
+        }
     }
 
     /// **Boot from the snapshot and the tail of the log, and fill an empty ledger once from the
@@ -651,10 +617,6 @@ impl Seam {
         } = Box::pin(crate::log_snapshot::boot(&*store))
             .await
             .map_err(refused)?;
-        // The teaching ledger takes a copy and follows its own cursor. The seam keeps the
-        // family too, because a snapshot is taken from this State and holds every family.
-        let teaching = (*replica.projection.teaching).clone();
-        let position = replica.applied;
         Ok(Arc::new(Self {
             store,
             rows,
@@ -665,27 +627,13 @@ impl Seam {
                 replica,
                 behind: false,
                 replay_required: false,
-                caught_up_members: 0,
             }),
-            teaching: Mutex::new(Some((teaching, position))),
             boot: report,
             #[cfg(test)]
             reread: std::sync::atomic::AtomicU64::new(0),
             #[cfg(test)]
             while_encoding: std::sync::OnceLock::new(),
         }))
-    }
-
-    /// **The teaching State the boot restored, once, at the position the boot restored it at.**
-    /// The teaching ledger takes it and reads the batches after that position; a second call
-    /// finds none and the ledger boots on its own.
-    pub(crate) fn take_teaching(
-        &self,
-    ) -> Option<(jojobot_domain::teaching::events::State, Position)> {
-        self.teaching
-            .lock()
-            .expect("the teaching half is not poisoned")
-            .take()
     }
 
     /// Whether the State has applied every batch through `head`, and no commit of unknown
@@ -797,7 +745,6 @@ impl Seam {
                 held.replica
                     .apply(&batch)
                     .map_err(|error| LedgerError::Store(error.to_string()))?;
-                held.caught_up_members += batch.decided_over();
                 if let Some(writer) = Writer::current() {
                     writer.publish(PublishedChange::Appended(Arc::new(batch)));
                 }
@@ -1108,6 +1055,17 @@ impl Seam {
     #[cfg(test)]
     pub(crate) fn read<T>(&self, read: impl FnOnce(&State) -> T) -> T {
         read(&self.lock("ledger_read").0.replica.projection.ledger)
+    }
+
+    /// **Read the held teaching State**, or `None` while the seam may be behind the log: a
+    /// run whose commit is not settled would read as not taught. It needs no claims, so it
+    /// is lent before the claims import and while a claims member cannot be read.
+    pub(crate) fn read_teaching<T>(
+        &self,
+        read: impl FnOnce(&jojobot_domain::teaching::events::State) -> T,
+    ) -> Option<T> {
+        let (held, _hold) = self.lock("teaching_read");
+        (!held.behind).then(|| read(&held.replica.projection.teaching))
     }
 
     /// **Lend the State to a served read, at its last applied batch**, while the seam is

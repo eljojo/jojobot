@@ -116,7 +116,7 @@ fn has(
 }
 
 /// The values the `site` label of the seam lock histograms can take.
-const SEAM_SITES: [&str; 29] = [
+const SEAM_SITES: [&str; 28] = [
     "admit_behind",
     "admit_import",
     "apply",
@@ -133,8 +133,6 @@ const SEAM_SITES: [&str; 29] = [
     "commit_check",
     "commit_head",
     "commit_unknown",
-    "conflict_after",
-    "conflict_before",
     "holds_through",
     "import_check",
     "import_plan",
@@ -146,6 +144,7 @@ const SEAM_SITES: [&str; 29] = [
     "snapshot",
     "spend_id",
     "staged_unknown",
+    "teaching_read",
 ];
 
 /// The values the `rail` label of the store operation series can take.
@@ -375,6 +374,7 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
             "number_claims",
             "served_read",
             "session_mark",
+            "teaching_read",
         ] {
             assert!(has(&all, family, &[("site", site)]), "{site}: {text}");
         }

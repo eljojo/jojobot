@@ -6,9 +6,8 @@
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use jojobot_domain::log::{BatchId, LogStore, ObjectId, RequestId, SealedBatch};
+use jojobot_domain::log::{ObjectId, RequestId};
 use jojobot_domain::request::events::{Commit, LedgerEvent, Request, RequestKey};
-use jojobot_domain::teaching::events::{RunId as TeachingRun, TeachingEvent};
 use sqlx::mysql::MySqlPoolOptions;
 
 use crate::dolt::Dolt;
@@ -16,7 +15,6 @@ use crate::ledger_log::LedgerError;
 use crate::ledger_seam::Seam;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::{Writer, sql};
-use crate::writer_log::WriterLog;
 
 fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_800_000_000 + second).expect("a moment")
@@ -100,66 +98,6 @@ async fn a_write_submitted_in_a_job_commits_through_the_rows_log() {
             .await
             .expect("the transaction path stages at the head the submit moved");
             assert_eq!(held(&seam, &["one", "two"]), [true, true]);
-        })
-        .await;
-    drop(writer);
-    server.stop().await;
-}
-
-/// **A head the teaching family moved is read up to over the real writer, and the write
-/// commits after it.** The teaching ledger appends through the same log: the seam's first
-/// append meets a conflict, reads the batch, and seals its own at the new head.
-#[tokio::test]
-async fn a_head_the_teaching_family_moved_is_read_up_to_and_the_write_commits() {
-    let scratch = Scratch::new("ledger-seam-submit-teaching");
-    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let pool = migrated_database(&server, "alpha").await.unwrap();
-    let writer = Writer::default();
-    let sql_pool = sql::Pool::from(pool.clone());
-    let job_writer = writer.clone();
-    writer
-        .run(async move {
-            let seam = Seam::open(&job_writer, &sql_pool).await.unwrap();
-            let log = WriterLog::over(
-                job_writer.clone(),
-                sql_pool.clone(),
-                job_writer.shared_log(&sql_pool),
-            );
-            let head = log
-                .head()
-                .expect("the log holds a head after the seam opened");
-            let teaching = SealedBatch::seal(
-                BatchId("teaching:one".into()),
-                head,
-                at(0),
-                1,
-                vec![crate::teaching_log::codec::encode(
-                    &TeachingEvent::Cleared {
-                        run: TeachingRun("marge".into()),
-                    },
-                )],
-            )
-            .unwrap();
-            log.append(head, &teaching)
-                .await
-                .expect("the teaching family appends through the log");
-            seam.submit(
-                vec![LedgerEvent::RequestCommitted(commit("one"))],
-                Vec::new(),
-                at(1),
-            )
-            .await
-            .expect("the write reads up to the moved head and commits");
-            assert_eq!(held(&seam, &["one"]), [true]);
-            // The batches after the head the teaching batch was appended at.
-            let batches = seam.store.read_from(head, 10).await.unwrap();
-            let ids: Vec<&str> = batches
-                .iter()
-                .map(|batch| batch.header().batch_id.0.as_str())
-                .collect();
-            assert_eq!(ids.len(), 2, "the teaching batch and the write: {ids:?}");
-            assert_eq!(ids[0], "teaching:one", "{ids:?}");
-            assert!(ids[1].starts_with("ledger:"), "{ids:?}");
         })
         .await;
     drop(writer);

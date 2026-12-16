@@ -64,18 +64,6 @@ impl StoredBatch {
             import,
         }
     }
-
-    /// The members a write may have been decided over. No write is decided over the teaching
-    /// family. A claims member that could not be read counts: it moved the head with no change
-    /// to the claims State, which is as much a move past a decision as one that applied.
-    pub(crate) fn decided_over(&self) -> u64 {
-        let members = self
-            .members
-            .iter()
-            .filter(|(_, member)| !matches!(member, Member::Teaching(_)))
-            .count();
-        members as u64 + u64::from(self.unreadable_claim.is_some())
-    }
 }
 
 /// **The State, and how far into the log it has applied.**

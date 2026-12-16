@@ -2,6 +2,7 @@ use super::*;
 
 use crate::log_snapshot::take_snapshot;
 
+use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{Append, BatchId, SealedBatch};
 use jojobot_domain::teaching::events::{RunId, TeachingEvent};
@@ -10,7 +11,22 @@ use crate::teaching_log::codec as teaching;
 
 const SMALL: Cadence = Cadence { events: 3 };
 
-/// Append one batch of `count` teaching events and return the new head.
+/// `count` teaching events, each of a run of its own.
+fn recorded(id: &str, count: u64) -> impl Iterator<Item = TeachingEvent> + '_ {
+    (0..count).map(move |n| TeachingEvent::Recorded {
+        run: RunId(format!("{id}-{n}")),
+        domain: "claims".into(),
+        taught_at: jiff::Timestamp::UNIX_EPOCH,
+    })
+}
+
+/// Commit one batch of `count` teaching events through the State that `seam` serves.
+async fn teach(seam: &Arc<crate::ledger_seam::Seam>, id: &str, count: u64) {
+    let members = recorded(id, count).map(Member::Teaching).collect();
+    seam.submit_members(None, members, at(0)).await.unwrap();
+}
+
+/// Append one batch of `count` teaching events to the log itself, and return the new head.
 async fn append(log: &InMemoryLog, id: &str, count: u64) -> Position {
     let head = log
         .read_from(Position(0), 256)
@@ -18,14 +34,8 @@ async fn append(log: &InMemoryLog, id: &str, count: u64) -> Position {
         .unwrap()
         .last()
         .map_or(Position(0), |batch| batch.range().last);
-    let members = (0..count)
-        .map(|n| {
-            teaching::encode(&TeachingEvent::Recorded {
-                run: RunId(format!("{id}-{n}")),
-                domain: "claims".into(),
-                taught_at: jiff::Timestamp::UNIX_EPOCH,
-            })
-        })
+    let members = recorded(id, count)
+        .map(|event| teaching::encode(&event))
         .collect();
     let batch = SealedBatch::seal(
         BatchId(id.into()),
@@ -519,8 +529,7 @@ fn committed(id: &str) -> jojobot_domain::request::events::LedgerEvent {
 }
 
 /// **A snapshot is the State the process serves, and no batch is read to take it.** The log
-/// holds a teaching batch, which its own ledger appends, and a write that went through the
-/// State after it. The next boot restores both and has no tail to replay.
+/// holds a teaching batch and a request batch, both committed through the State. The next boot restores both and has no tail to replay.
 #[tokio::test]
 async fn a_snapshot_of_the_served_state_reads_no_batch_and_holds_every_family() {
     let log = Publications::default();
@@ -528,8 +537,8 @@ async fn a_snapshot_of_the_served_state_reads_no_batch_and_holds_every_family() 
     let keeper = SnapshotKeeper::open(Arc::new(log.clone()), writer.clone(), SMALL, Position(0))
         .await
         .unwrap();
-    append(&log.log, "homer", 1).await;
     let seam = writer.seam().unwrap();
+    teach(&seam, "homer", 1).await;
     seam.submit(vec![committed("beta")], Vec::new(), at(1))
         .await
         .unwrap();
@@ -577,7 +586,8 @@ async fn the_served_state_is_the_state_a_replay_of_the_log_builds() {
         .unwrap()
         .written()
         .unwrap();
-    append(&log, "marge", 2).await;
+    let seam = world.writer().seam().unwrap();
+    teach(&seam, "marge", 2).await;
     let name = MailboxName("homer".into());
     world
         .mail
@@ -597,7 +607,6 @@ async fn the_served_state_is_the_state_a_replay_of_the_log_builds() {
         .unwrap()
         .written()
         .unwrap();
-    let seam = world.writer().seam().unwrap();
     seam.submit(vec![committed("gamma")], Vec::new(), at(1))
         .await
         .unwrap();

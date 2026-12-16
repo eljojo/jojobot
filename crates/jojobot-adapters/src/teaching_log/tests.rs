@@ -1,9 +1,12 @@
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
-use jojobot_domain::log::{LogStore, Position, ValidatedSnapshot};
+use jojobot_domain::log::{
+    Append, BatchId, LogError, LogStore, Position, SealedBatch, ValidatedSnapshot,
+};
 use jojobot_domain::teaching::events::{RunId, TeachingEvent};
 use jojobot_domain::teaching::{DOMAIN_WIDTH, TeachingError};
 
 use super::*;
+use crate::ledger_log::REPRESENTATION_VERSION;
 
 pub(super) fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_700_000_000 + second).expect("a moment")
@@ -99,8 +102,10 @@ async fn the_import_keeps_source_times_and_runs_once() {
             (sid("marge"), "mail".to_string())
         ]
     );
-    let held = teachings.held.lock().await;
-    let mut times: Vec<_> = held.state.history().to_vec();
+    let mut times: Vec<_> = teachings
+        .seam
+        .read_teaching(|state| state.history().to_vec())
+        .unwrap();
     times.sort();
     assert_eq!(
         times,
@@ -109,7 +114,6 @@ async fn the_import_keeps_source_times_and_runs_once() {
             (RunId("marge".into()), "mail".to_string(), at(9)),
         ]
     );
-    drop(held);
     let imported = head(&log).await;
     assert_eq!(imported, 2);
     let again = LoggedTeachings::open(Arc::new(log.clone()), &marks)
@@ -257,7 +261,7 @@ pub(super) async fn contacts_and_clears_on(log: Arc<dyn LogStore>) {
 }
 
 #[derive(Default)]
-struct PausedTail {
+struct PausedAppend {
     log: InMemoryLog,
     pause: std::sync::atomic::AtomicBool,
     entered: tokio::sync::Notify,
@@ -265,12 +269,16 @@ struct PausedTail {
 }
 
 #[async_trait::async_trait]
-impl LogStore for PausedTail {
+impl LogStore for PausedAppend {
     async fn validity(&self) -> Result<jojobot_domain::log::Validity, LogError> {
         self.log.validity().await
     }
 
     async fn append(&self, head: Position, batch: &SealedBatch) -> Result<Append, LogError> {
+        if self.pause.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
         self.log.append(head, batch).await
     }
 
@@ -279,10 +287,6 @@ impl LogStore for PausedTail {
         position: Position,
         bound: usize,
     ) -> Result<Vec<SealedBatch>, LogError> {
-        if self.pause.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            self.entered.notify_one();
-            self.release.notified().await;
-        }
         self.log.read_from(position, bound).await
     }
 
@@ -296,28 +300,24 @@ impl LogStore for PausedTail {
 }
 
 /// **An answer that teaches nothing new is selected from memory.** It submits no writer
-/// job and reads no log, whether every candidate is taught or the selection drops the
-/// untaught one. The paused tail stays armed only while nothing reads the log.
+/// job, whether every candidate is taught or the selection drops the untaught one.
 #[tokio::test]
-async fn a_selection_that_keeps_nothing_enters_no_writer_and_reads_no_log() {
-    let log = Arc::new(PausedTail::default());
+async fn a_selection_that_keeps_nothing_enters_no_writer() {
+    let log = Arc::new(InMemoryLog::default());
     let writer = Writer::default();
-    let teachings = LoggedTeachings::open(log.clone(), &[mark("homer", "alpha", 0)])
+    let teachings = LoggedTeachings::open(log, &[mark("homer", "alpha", 0)])
         .await
         .unwrap()
         .with_writer(writer.clone());
     let candidates = ["alpha".to_string(), "beta".to_string()];
     for (offered, untaught) in [(&candidates[..1], vec![]), (&candidates[..], vec!["beta"])] {
         let jobs = writer.submitted_jobs();
-        log.pause.store(true, std::sync::atomic::Ordering::SeqCst);
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let ran = seen.clone();
         let select = Box::new(move |found: &BTreeSet<String>| {
             ran.lock().unwrap().push(found.clone());
             BTreeSet::new()
         });
-        // A log read would wait on the paused tail, so the release stands ready.
-        log.release.notify_one();
         let kept = teachings
             .select_contacts(&sid("homer"), offered, select, at(1))
             .await
@@ -330,19 +330,15 @@ async fn a_selection_that_keeps_nothing_enters_no_writer_and_reads_no_log() {
             "the answer is composed once"
         );
         assert_eq!(writer.submitted_jobs(), jobs, "no writer job");
-        assert!(
-            log.pause.load(std::sync::atomic::Ordering::SeqCst),
-            "no log read"
-        );
     }
 }
 
 /// **Two answers that compete for one domain teach it once.** The first call waits in the
-/// writer on the log's tail while the second selects the same domain from memory and
+/// writer on the log's append while the second selects the same domain from memory and
 /// queues. The second then selects again, over the State the first call left.
 #[tokio::test]
 async fn competing_selections_teach_a_domain_once() {
-    let log = Arc::new(PausedTail::default());
+    let log = Arc::new(PausedAppend::default());
     let writer = Writer::default();
     let teachings = LoggedTeachings::open(log.clone(), &[])
         .await
@@ -387,14 +383,14 @@ async fn competing_selections_teach_a_domain_once() {
     );
 }
 
-/// **Certain reads stay ready while another run waits for the log.** The
-/// writer has entered a real tail read, so a free mutex before admission cannot
-/// make this pass. Once committed, the same reads must see the new mark.
+/// **Reads stay ready while a contact waits for the log.** The writer has entered
+/// the append, so a lock held over it would stop them. Once committed, the same
+/// reads must see the new mark.
 #[tokio::test]
-async fn certain_teaching_reads_do_not_wait_for_another_runs_tail_read() {
+async fn teaching_reads_do_not_wait_for_another_runs_append() {
     use futures_util::FutureExt;
 
-    let log = Arc::new(PausedTail::default());
+    let log = Arc::new(PausedAppend::default());
     let teachings = LoggedTeachings::open(log.clone(), &[mark("lisa", "claims", 0)])
         .await
         .unwrap();
@@ -405,7 +401,7 @@ async fn certain_teaching_reads_do_not_wait_for_another_runs_tail_read() {
     });
     tokio::select! {
         () = log.entered.notified() => {}
-        result = &mut contact => panic!("the contact must enter the paused tail read: {result:?}"),
+        result = &mut contact => panic!("the contact must enter the paused append: {result:?}"),
     }
     let held = teachings.has_contact(&sid("lisa"), "claims").now_or_never();
     let absent = teachings
@@ -422,6 +418,37 @@ async fn certain_teaching_reads_do_not_wait_for_another_runs_tail_read() {
     );
     assert!(teachings.has_contact(&sid("bart"), "mail").await.unwrap());
     assert_eq!(teachings.taught().await.unwrap().unwrap().len(), 2);
+}
+
+/// **A contact and the write after it read nothing of the log.** Teaching commits through
+/// the one State every family is decided over, so it neither reads the tail before its own
+/// write nor moves the head behind the next one.
+#[tokio::test]
+async fn a_contact_and_the_write_after_it_read_nothing_of_the_log() {
+    use jojobot_domain::memory::{EntityId, NewEntity};
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let writer = world.writer();
+    let seam = writer.seam().expect("the ledgers are open");
+    let teachings = LoggedTeachings::over(writer, seam, &[]).await.unwrap();
+    let before = world.log().reads();
+    assert!(
+        teachings
+            .first_contact(&sid("homer"), "claims", at(0))
+            .await
+            .unwrap()
+    );
+    world
+        .writes
+        .add_entity(NewEntity::new(
+            EntityId("person:homer".into()),
+            "Homer",
+            "fixture",
+        ))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(world.log().reads(), before);
 }
 
 /// **A domain of 64 characters is admitted and one of 65 is refused with
@@ -504,11 +531,10 @@ async fn an_unresolved_append_is_not_answered_and_blocks_the_next_write() {
     );
 }
 
-/// **After an append whose outcome is unknown, the batch's runs refuse to read
-/// and every other run serves.** The refusal lasts until a tail read the log
-/// itself resolves; the next write that resolves it lifts it.
+/// **After an append whose outcome is unknown, every read refuses** until a tail read
+/// the log itself resolves; the next write that resolves it lifts the refusal.
 #[tokio::test]
-async fn an_unresolved_append_makes_its_runs_refuse_and_leaves_the_others_serving() {
+async fn an_unresolved_append_makes_every_read_refuse_until_it_settles() {
     let log = InMemoryLog::default();
     let teachings = LoggedTeachings::open(Arc::new(log.clone()), &[])
         .await
@@ -532,8 +558,10 @@ async fn an_unresolved_append_makes_its_runs_refuse_and_leaves_the_others_servin
         teachings.taught().await,
         Err(TeachingError::Indeterminate)
     ));
-    assert!(teachings.has_contact(&sid("lisa"), "claims").await.unwrap());
-    assert!(!teachings.has_contact(&sid("bart"), "claims").await.unwrap());
+    assert!(matches!(
+        teachings.has_contact(&sid("lisa"), "claims").await,
+        Err(TeachingError::Indeterminate)
+    ));
     log.finish_delayed(true).await;
     teachings
         .first_contact(&sid("bart"), "claims", at(2))
@@ -568,62 +596,6 @@ async fn an_unresolved_append_is_recovered_without_another_write() {
             .has_contact(&sid("homer"), "claims")
             .await
             .unwrap()
-    );
-}
-
-/// A log whose append commits and then answers `Err(LogError::Indeterminate)`,
-/// the way the Dolt log does when its session loses the connection: the
-/// in-memory log answers `Ok(Append::Indeterminate)` for every unknown outcome
-/// and never takes this path.
-#[derive(Clone, Default)]
-struct ErrLog(InMemoryLog);
-
-#[async_trait::async_trait]
-impl LogStore for ErrLog {
-    async fn validity(&self) -> Result<jojobot_domain::log::Validity, LogError> {
-        self.0.validity().await
-    }
-
-    async fn append(&self, head: Position, batch: &SealedBatch) -> Result<Append, LogError> {
-        self.0.append(head, batch).await?;
-        Err(LogError::Indeterminate)
-    }
-    async fn read_from(
-        &self,
-        position: Position,
-        bound: usize,
-    ) -> Result<Vec<SealedBatch>, LogError> {
-        self.0.read_from(position, bound).await
-    }
-    async fn load_snapshot(&self) -> Result<Option<ValidatedSnapshot>, LogError> {
-        self.0.load_snapshot().await
-    }
-    async fn store_snapshot(&self, snapshot: &ValidatedSnapshot) -> Result<(), LogError> {
-        self.0.store_snapshot(snapshot).await
-    }
-}
-
-/// **An append that answers with the error is recovered like one that answers
-/// with the unknown outcome.** The commit landed and the answer was lost as an
-/// error; no other call follows. Paired with the case above, which loses the
-/// acknowledgement as `Ok(Append::Indeterminate)`: both read the commit back.
-#[tokio::test]
-async fn an_append_that_errs_indeterminate_is_recovered() {
-    let teachings = LoggedTeachings::open(Arc::new(ErrLog::default()), &[])
-        .await
-        .unwrap();
-    assert!(matches!(
-        teachings
-            .first_contact(&sid("homer"), "claims", at(0))
-            .await,
-        Err(TeachingError::Indeterminate)
-    ));
-    assert!(
-        teachings
-            .has_contact(&sid("homer"), "claims")
-            .await
-            .unwrap(),
-        "the commit that landed is read back, not served as 'not taught'"
     );
 }
 
@@ -742,61 +714,6 @@ pub(super) async fn a_mixed_batch_is_applied(log: Arc<dyn LogStore>, foreign_fir
         3,
         "it appends at the head past the batch"
     );
-}
-
-/// **The same mixed batch, appended after the ledger is open, is applied by the live
-/// catch-up of the next write.** The cases above append before the open, so they prove
-/// the boot's replay and never the tail a running ledger reads. The batch is written
-/// behind the ledger's back, as another family's writer does, and the ledger meets it
-/// only when a write reads the log from its held head.
-pub(super) async fn a_mixed_batch_written_after_open_is_caught_up(
-    log: Arc<dyn LogStore>,
-    foreign_first: bool,
-) {
-    let opened = LoggedTeachings::open(log.clone(), &[]).await.unwrap();
-    let recorded = codec::encode(&TeachingEvent::Recorded {
-        run: RunId("marge".into()),
-        domain: "mail".into(),
-        taught_at: at(3),
-    });
-    let foreign = foreign_member();
-    let members = if foreign_first {
-        vec![foreign, recorded]
-    } else {
-        vec![recorded, foreign]
-    };
-    append_members(&*log, members).await;
-    assert!(
-        !opened.has_contact(&sid("marge"), "mail").await.unwrap(),
-        "the ledger has not read the tail yet"
-    );
-    assert!(
-        opened
-            .first_contact(&sid("homer"), "claims", at(4))
-            .await
-            .unwrap(),
-        "a write after the batch lands"
-    );
-    assert!(
-        opened.has_contact(&sid("marge"), "mail").await.unwrap(),
-        "the write's catch-up applied the teaching member of the mixed batch: {:?}",
-        opened.taught().await
-    );
-    assert_eq!(
-        head(&*log).await,
-        3,
-        "it appends at the head past the batch"
-    );
-}
-
-#[tokio::test]
-async fn a_teaching_member_after_a_foreign_one_written_after_open_is_caught_up() {
-    a_mixed_batch_written_after_open_is_caught_up(Arc::new(InMemoryLog::default()), true).await;
-}
-
-#[tokio::test]
-async fn a_teaching_member_before_a_foreign_one_written_after_open_is_caught_up() {
-    a_mixed_batch_written_after_open_is_caught_up(Arc::new(InMemoryLog::default()), false).await;
 }
 
 #[tokio::test]

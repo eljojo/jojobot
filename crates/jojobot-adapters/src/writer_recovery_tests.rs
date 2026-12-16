@@ -8,8 +8,8 @@ use jiff::Timestamp;
 use jojobot_domain::memory::EntityId;
 use jojobot_domain::request::{self, Request, RequestId, Scope};
 use jojobot_domain::session::Sid;
+use jojobot_domain::teaching::Teachings;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
-use jojobot_domain::teaching::{TeachingError, Teachings};
 use tokio::sync::Notify;
 
 use crate::teaching_log::{LoggedTeachings, Mark};
@@ -129,8 +129,8 @@ async fn writer_recovery_a_cancelled_caller_cannot_cut_publication_after_commit(
     );
     assert_eq!(
         store.reads.load(Ordering::SeqCst),
-        2,
-        "only the contact and its following write fence read the tail"
+        0,
+        "neither the contact nor the write after it reads the tail"
     );
     let recorded = scope
         .recorded("teaching")
@@ -173,8 +173,8 @@ async fn writer_recovery_a_known_teaching_read_passes_a_pending_write() {
     .await;
     assert_eq!(
         store.reads.load(Ordering::SeqCst),
-        1,
-        "a known contact reread the ledger"
+        0,
+        "a known contact read the log"
     );
     store.release.notify_one();
     assert!(
@@ -303,50 +303,6 @@ async fn writer_recovery_a_known_teaching_read_passes_a_pending_write_on_the_ser
     release.notify_one();
     unrelated.await.expect("the unrelated write ends");
     assert!(new_pair.await.expect("the new teaching is recorded"));
-}
-
-/// A run whose append is unresolved still refuses on the served ledger, even for
-/// a pair it held before; a run the ledger holds with certainty is answered
-/// beside it.
-#[tokio::test]
-async fn writer_recovery_an_unresolved_teaching_refuses_beside_a_known_pair_on_the_served_ledger() {
-    use crate::teaching_log::LoggedTeachings;
-    use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
-    let log = InMemoryLog::default();
-    let ledger = LoggedTeachings::open(Arc::new(log.clone()), &[])
-        .await
-        .expect("the ledger opens");
-    let (lisa, marge) = (Sid("lisaqq".into()), Sid("margeq".into()));
-    for run in [&lisa, &marge] {
-        assert!(
-            ledger
-                .first_contact(run, "claims", Timestamp::UNIX_EPOCH)
-                .await
-                .expect("the run is taught")
-        );
-    }
-    log.inject(Fault::DelayedCommit).await;
-    assert!(matches!(
-        ledger
-            .first_contact(&lisa, "kitchen", Timestamp::UNIX_EPOCH)
-            .await,
-        Err(TeachingError::Indeterminate)
-    ));
-    // Lisa held `claims` before, and still refuses: her run is unresolved.
-    assert!(
-        ledger
-            .first_contact(&lisa, "claims", Timestamp::UNIX_EPOCH)
-            .await
-            .is_err(),
-        "an unresolved run was answered as held"
-    );
-    // Marge is held with certainty and is answered.
-    assert!(
-        !ledger
-            .first_contact(&marge, "claims", Timestamp::UNIX_EPOCH)
-            .await
-            .expect("marge is answered"),
-    );
 }
 
 /// Opening a held box with no new messages moves nothing. The read keeps its
