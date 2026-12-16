@@ -402,11 +402,13 @@ impl Reads {
             read_subject(state, parent)?;
             let found = state
                 .resolved_entity(parent)
+                .and_then(|found| state.resolve(found.id.as_str()))
                 .ok_or_else(|| state.unknown_entity(parent))?;
-            let all = state.listing();
-            let mut children: Vec<EntityId> = memory::children_in(&all, &found.id)
-                .into_iter()
-                .map(|child| child.id.clone())
+            let mut children: Vec<EntityId> = state
+                .children_filed_under(found)
+                .iter()
+                .filter_map(|child| state.own_handle_of(child))
+                .filter(|child| child.kind().is_some())
                 .collect();
             children.sort();
             Ok(children)

@@ -575,9 +575,8 @@ pub struct FormerHandle {
 }
 
 /// **The entities sitting directly under `parent`**, from an inventory already
-/// read. The one place "whose child is it" is decided: [`Memory::children`] lists
-/// them by handle and the walk counts them for a subject, so the two cannot
-/// disagree about who is whose. `parent` is the current handle of the parent.
+/// read. A read with no inventory asks the State, which keeps the children of each
+/// thing. `parent` is the current handle of the parent.
 ///
 /// **A thing folded into another is not a child of anything any more.** It stays
 /// as a row that forwards to the survivor, and the survivor is where the thing

@@ -105,7 +105,7 @@ impl State {
         let declared = self.declared_types_shared();
         let kinds = self.kind_set();
         let below = self.members_below(object);
-        let direct = self.children_before_merge(object);
+        let direct = self.children_filed_under(object);
         let own_sources = self.held_sources(object);
         let mut sources = own_sources.clone();
         sources.extend(below.iter().filter_map(|id| self.handle_of(id)));

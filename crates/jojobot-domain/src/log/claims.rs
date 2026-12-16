@@ -1341,7 +1341,7 @@ impl State {
         if self.survivor(folded) == self.survivor(survivor) {
             return;
         }
-        for child in self.children_before_merge(folded) {
+        for child in self.children_filed_under(folded) {
             if let Some(mut body) = self.objects.get(&child).cloned() {
                 body.parent = Some(survivor.clone());
                 self.record_object_version(&child, body, None, event, position);

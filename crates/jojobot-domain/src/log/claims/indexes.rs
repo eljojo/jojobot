@@ -668,10 +668,9 @@ impl State {
         }
     }
 
-    /// After a merge changed the state: what the folded object held moves to its
-    /// survivor, the moved claims take the labels they are served under, and
-    /// every seat that can have changed is read again.
-    pub(super) fn children_before_merge(&self, object: &ObjectId) -> Vec<ObjectId> {
+    /// The things filed directly under `object`, a merge survivor: the archived ones
+    /// too, and none that was folded into another.
+    pub(super) fn children_filed_under(&self, object: &ObjectId) -> Vec<ObjectId> {
         self.indexes
             .children
             .get(object)
@@ -682,6 +681,9 @@ impl State {
             .collect()
     }
 
+    /// After a merge changed the state: what the folded object held moves to its
+    /// survivor, the moved claims take the labels they are served under, and
+    /// every seat that can have changed is read again.
     pub(super) fn index_after_merge(
         &mut self,
         folded: &ObjectId,

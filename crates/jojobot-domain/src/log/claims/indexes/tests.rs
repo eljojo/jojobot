@@ -79,12 +79,12 @@ fn a_thing_folded_into_a_second_survivor_takes_its_children_with_it() {
         apply(&mut state, &event);
     }
     assert_eq!(
-        state.children_before_merge(&object("o3")),
+        state.children_filed_under(&object("o3")),
         vec![object("o4")],
         "the child is filed under the second survivor"
     );
     assert!(
-        state.children_before_merge(&object("o2")).is_empty(),
+        state.children_filed_under(&object("o2")).is_empty(),
         "and no longer under the first"
     );
     assert_selecting_indexes_equal_a_recomputation(&state, "a second fold of one thing");
@@ -2047,7 +2047,7 @@ fn assert_selecting_indexes_equal_a_recomputation(state: &State, context: &str) 
             })
             .map(|(child, _)| child.clone())
             .collect();
-        let got: BTreeSet<ObjectId> = state.children_before_merge(&parent).into_iter().collect();
+        let got: BTreeSet<ObjectId> = state.children_filed_under(&parent).into_iter().collect();
         assert_eq!(got, want, "{context}: the children of {name}");
     }
 }
