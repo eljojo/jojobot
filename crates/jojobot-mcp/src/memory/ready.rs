@@ -15,6 +15,7 @@ use jojobot_domain::memory::filter::Subject;
 use jojobot_domain::memory::readiness::{self, Blocker, Why};
 use jojobot_domain::memory::types::list_items;
 
+use crate::answer::budget;
 use crate::orientation::instance_zone::instance_fields_of;
 
 /// **The most characters one object's blockers may take**, whole entries only.
@@ -155,7 +156,6 @@ pub fn fit_under_ceiling(
     body: &mut serde_json::Value,
     measure: &dyn Fn(&serde_json::Value) -> usize,
 ) {
-    use jojobot_domain::text::ANSWER_CEILING;
     // The dependency picture takes what the row and its blockers leave.
     let picture = body
         .as_object_mut()
@@ -163,11 +163,11 @@ pub fn fit_under_ceiling(
     fit_objects(body, measure);
     if let Some(mut picture) = picture {
         let reserve = crate::answer::widest_not_shown("objects");
-        let room = ANSWER_CEILING.saturating_sub(measure(body) + reserve);
+        let room = budget().ceiling.saturating_sub(measure(body) + reserve);
         if crate::memory::needs::fit_into_room(&mut picture, room) {
             let mut trial = body.clone();
             trial["dependencies"] = picture;
-            if measure(&trial) + reserve <= ANSWER_CEILING {
+            if measure(&trial) + reserve <= budget().ceiling {
                 *body = trial;
             }
         }
@@ -176,7 +176,6 @@ pub fn fit_under_ceiling(
 
 /// Each object's blockers share its complete finished envelope.
 fn fit_objects(body: &mut serde_json::Value, measure: &dyn Fn(&serde_json::Value) -> usize) {
-    use jojobot_domain::text::ANSWER_CEILING;
     let Some(mut objects) = body
         .get_mut("objects")
         .and_then(|objects| objects.as_array_mut())
@@ -214,7 +213,7 @@ fn fit_objects(body: &mut serde_json::Value, measure: &dyn Fn(&serde_json::Value
                 kept == 1 || crate::answer::served_len(&object["blocked_by"]) <= BLOCKED_BY_ROOM;
             let mut trial = body.clone();
             trial["objects"] = serde_json::json!([object]);
-            within_own_room && measure(&trial) + reserve <= ANSWER_CEILING
+            within_own_room && measure(&trial) + reserve <= budget().ceiling
         };
         let kept = if fits(blockers.len()) {
             blockers.len()
