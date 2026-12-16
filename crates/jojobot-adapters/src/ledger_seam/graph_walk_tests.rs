@@ -352,16 +352,12 @@ async fn a_windowed_browse_reads_what_fits_and_counts_what_it_did_not() {
     assert_eq!(handles(&later.objects)[0], names[10].as_str());
 }
 
-/// **A windowed browse in order reads the front of the order and no more.** Sixty
+/// **A windowed browse in order reads the objects of the window and no more.** Sixty
 /// places each hold a size; many tie, one holds a word where a number goes, and one
-/// holds none. The head of the ordering names the first dozen and the ties of the last,
-/// and a window the room fits inside it reads those objects only.
-///
-/// Paired: a window that reaches past a head that was cut is not served from it. It
-/// reads what it always read, and its objects are the full read's, in the same places,
-/// for a room that runs past the head and for an offset that starts beyond it.
+/// holds none. Every window, the front, one far behind it and the whole, is the part
+/// of the full read's order that stands in its place.
 #[tokio::test]
-async fn an_ordered_window_is_served_from_the_head_of_the_order_and_never_past_it() {
+async fn an_ordered_window_is_the_full_order_in_its_place() {
     let harness = LogHarness::boot(
         &Provisions::default(),
         &[DeclaredType::new(
@@ -387,7 +383,7 @@ async fn an_ordered_window_is_served_from_the_head_of_the_order_and_never_past_i
         }
         writes.capture(fact).await.expect("the record is written");
     }
-    let mut query = selecting(Selection {
+    let query = selecting(Selection {
         kind: Some(EntityKind::PLACE),
         order: Some(Order::new("size", Direction::Ascending)),
         ..Selection::default()
@@ -404,25 +400,6 @@ async fn an_ordered_window_is_served_from_the_head_of_the_order_and_never_past_i
         [names[13].as_str(), names[41].as_str()],
         "a word where a number goes and no value at all come last"
     );
-    let head = reads
-        .ordered_first_k(
-            "size",
-            ValueType::Number,
-            Direction::Ascending,
-            Some(EntityKind::PLACE),
-            None,
-            12,
-        )
-        .await
-        .expect("a head");
-    assert!(
-        head.cut,
-        "{} of 58 placed things stand in the head",
-        head.head.len()
-    );
-    assert!(head.head.len() >= 12, "the ties of the last are not cut");
-    query.select.ordered_head = Some(head.clone());
-
     let cost = |_: &Object| 100usize;
     let window = |offset: usize, budget: usize| Window {
         offset,
@@ -447,34 +424,15 @@ async fn an_ordered_window_is_served_from_the_head_of_the_order_and_never_past_i
     assert_eq!((inside.skipped, inside.left_over), (0, 54));
     same_as_full(&inside, 0);
 
-    // Past the head: a room for forty, and an offset beyond the head.
-    for (offset, budget) in [(0, 4_000), (head.head.len() + 3, 500)] {
-        let past = walk_in_window(reads, &[], &query, Some(window(offset, budget)))
+    for (offset, budget, read, left_over) in [(0, 4_000, 41, 19), (30, 500, 6, 24)] {
+        let served = walk_in_window(reads, &[], &query, Some(window(offset, budget)))
             .await
             .expect("a kind selects");
-        assert_eq!(
-            handles(&past.objects),
-            handles(&full.objects),
-            "answered in full, as a question the window cannot serve is"
-        );
-        assert_eq!((past.skipped, past.left_over), (0, 0));
+        assert_eq!(served.objects.len(), read, "the window from {offset}");
+        assert_eq!((served.skipped, served.left_over), (offset, left_over));
+        same_as_full(&served, offset);
     }
 
-    // A head that was not cut is every placed thing, and the rest follow in the order
-    // they came in: the whole order is served.
-    let whole_head = reads
-        .ordered_first_k(
-            "size",
-            ValueType::Number,
-            Direction::Ascending,
-            Some(EntityKind::PLACE),
-            None,
-            100,
-        )
-        .await
-        .expect("a head");
-    assert!(!whole_head.cut);
-    query.select.ordered_head = Some(whole_head);
     let all = walk_in_window(reads, &[], &query, Some(window(0, 100_000)))
         .await
         .expect("a kind selects");

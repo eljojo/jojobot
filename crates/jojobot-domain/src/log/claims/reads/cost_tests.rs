@@ -9,8 +9,7 @@
 
 use super::super::tests::{body, claim, key, object, record, under};
 use super::super::{ClaimEvent, FieldValue, State};
-use crate::memory::filter::{Direction, Test};
-use crate::memory::types::ValueType;
+use crate::memory::filter::Test;
 use crate::memory::{EntityId, EntityKind, WriteClass};
 
 const THINGS: usize = 3000;
@@ -181,19 +180,12 @@ fn a_browse_looks_at_every_thing_once_and_builds_only_what_it_returns() {
     );
 
     State::reset_folds_counted();
-    let first = state.ordered_first_k(
-        "due",
-        ValueType::Date,
-        Direction::Ascending,
-        Some(EntityKind::THING),
-        None,
-        5,
-    );
-    assert!(first.head.len() >= 5, "the front of the order is placed");
+    let due = state.held_under("due", Some(EntityKind::THING));
+    assert!(due.len() >= 5, "the things that hold the key are named");
     assert_eq!(
         costs(),
         (0, 0, THINGS + BOTS + 1, 0),
-        "ordered_first_k looks at every thing once, folds none and builds no entity or map"
+        "held_under looks at every thing once, folds none and builds no entity or map"
     );
 }
 

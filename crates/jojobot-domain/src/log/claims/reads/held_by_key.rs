@@ -1,17 +1,15 @@
-//! **Which things hold a key, and in what order**, read from the State alone, in
+//! **Which things hold a key, and what they hold**, read from the State alone, in
 //! one pass over the things it holds. The pass looks each thing's key up in the
 //! fold the State already holds, in place: it builds no entity and copies no map
 //! for a thing it does not return, and an id is built only for a thing the read
 //! answers with.
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use super::super::State;
 use crate::log::ObjectId;
-use crate::memory::filter::{Direction, Filter, Orderable, Test};
-use crate::memory::holders::OrderedHead;
-use crate::memory::types::ValueType;
+use crate::memory::filter::{Filter, Test};
 use crate::memory::{EntityId, EntityKind};
 
 impl State {
@@ -100,52 +98,14 @@ impl State {
         held
     }
 
-    /// **The front of the order of a key**: the things a browse offers that are of
-    /// `kind` and among `among` when it is given, each holding a value of `holds`
-    /// that has a place in the order, cut after the last tie of the `k`th. The
-    /// things are placed borrowed; an id and a value are built for the head alone.
-    pub fn ordered_first_k(
-        &self,
-        key: &str,
-        holds: ValueType,
-        direction: Direction,
-        kind: Option<EntityKind>,
-        among: Option<&[EntityId]>,
-        k: usize,
-    ) -> OrderedHead {
-        let key = key.trim();
-        let among: Option<std::collections::HashSet<&str>> =
-            among.map(|among| among.iter().map(EntityId::as_str).collect());
-        let mut placed: Vec<(Orderable, &str, Cow<'_, str>)> = self
-            .browse(kind)
-            .filter(|(_, handle)| among.as_ref().is_none_or(|among| among.contains(handle)))
+    /// **What each thing a browse offers holds under a key**, as a read serves it,
+    /// for an ordering to place. A thing that holds no such key is not named.
+    pub fn held_under(&self, key: &str, kind: Option<EntityKind>) -> HashMap<EntityId, String> {
+        self.browse(kind)
             .filter_map(|(object, handle)| {
                 let held = self.served_value(object, key)?;
-                Some((Orderable::read_to_order(holds, &held)?, handle, held))
+                Some((EntityId(handle.to_string()), held.into_owned()))
             })
-            .collect();
-        placed.sort_by(|a, b| {
-            let by_value = match direction {
-                Direction::Ascending => a.0.cmp(&b.0),
-                Direction::Descending => b.0.cmp(&a.0),
-            };
-            by_value.then_with(|| a.1.cmp(b.1))
-        });
-        let mut end = k.min(placed.len());
-        while end > 0
-            && end < placed.len()
-            && placed[end].0.cmp(&placed[end - 1].0) == Ordering::Equal
-        {
-            end += 1;
-        }
-        let cut = end < placed.len();
-        placed.truncate(end);
-        OrderedHead {
-            head: placed
-                .into_iter()
-                .map(|(_, handle, held)| (EntityId(handle.to_string()), held.into_owned()))
-                .collect(),
-            cut,
-        }
+            .collect()
     }
 }

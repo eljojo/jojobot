@@ -371,17 +371,14 @@ impl Reads {
         })?
     }
 
-    pub async fn ordered_first_k(
+    /// **What each thing a browse offers holds under a key**, for an ordering to place.
+    pub async fn held_under(
         &self,
         key: &str,
-        holds: memory::types::ValueType,
-        direction: memory::filter::Direction,
         kind: Option<memory::EntityKind>,
-        among: Option<&[EntityId]>,
-        k: usize,
-    ) -> Result<memory::holders::OrderedHead, MemoryError> {
-        self.leased_values(kind, among).await?;
-        self.at(|state| state.ordered_first_k(key, holds, direction, kind, among, k))
+    ) -> Result<HashMap<EntityId, String>, MemoryError> {
+        self.leased_values(kind, None).await?;
+        self.at(|state| state.held_under(key, kind))
     }
 
     pub async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {

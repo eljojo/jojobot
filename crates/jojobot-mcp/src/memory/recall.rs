@@ -600,12 +600,6 @@ const NEAR_WINDOW: u32 = 7;
 /// rather than none.
 const CARRIER_CANDIDATES_LIMIT: usize = 10_000;
 
-/// **The most objects one page of an answer can hold.** An object served is at
-/// least dozens of bytes and the answer ceiling is 28,000, so a page never holds
-/// more than this. The front of an ordering is asked for this many past the
-/// offset, which is the room a page can need.
-const MOST_OBJECTS_A_PAGE_HOLDS: usize = 1_024;
-
 /// **Whether the type-only search path's own ceiling was reached.** A count
 /// at the ceiling cannot be told apart from a store that holds exactly that
 /// many things and no more — but treating it as capped is the caller-safe
@@ -2693,43 +2687,6 @@ impl Jojobot {
             } else {
                 (window, None)
             };
-        // **An ordering by a date or a number is served from the front of the
-        // order when the store keeps its values by key.** The window reads the
-        // objects in answer order until its room is spent, so the front of the
-        // order is all it needs: a page and the most a page can hold, and the ties
-        // of the last. The walk reads what it always read when the page runs past
-        // a front that was cut.
-        if walk_window.is_some()
-            && query.follow.is_none()
-            && query.history.is_none()
-            && query.select.takes_an_ordered_head()
-            && let Some(order) = query.select.order.clone()
-            && let Ok(declared) = self.reads.declared_types_shared().await
-            && let Ok(kinds) = self.reads.kind_set().await
-            && let Some(holds) =
-                order.reads_as(&kinds, &declared, query.select.kind.map(|k| k.as_token()))
-        {
-            let among = if query.select.candidates_exact {
-                query.select.candidates.clone()
-            } else {
-                None
-            };
-            match self
-                .reads
-                .ordered_first_k(
-                    &order.key,
-                    holds,
-                    order.direction,
-                    query.select.kind,
-                    among.as_deref(),
-                    offset.saturating_add(MOST_OBJECTS_A_PAGE_HOLDS),
-                )
-                .await
-            {
-                Ok(head) => query.select.ordered_head = Some(head),
-                Err(e) => return memory_declined("recall", e),
-            }
-        }
         let graph::Selected {
             objects: mut found,
             unreadable_scans,

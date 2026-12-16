@@ -138,18 +138,12 @@ impl LogMemory {
         self.reads.keys_holding(key, test, kind).await
     }
 
-    pub async fn ordered_first_k(
+    pub async fn held_under(
         &self,
         key: &str,
-        holds: m::types::ValueType,
-        direction: m::filter::Direction,
         kind: Option<m::EntityKind>,
-        among: Option<&[EntityId]>,
-        k: usize,
-    ) -> Result<m::holders::OrderedHead, MemoryError> {
-        self.reads
-            .ordered_first_k(key, holds, direction, kind, among, k)
-            .await
+    ) -> Result<std::collections::HashMap<EntityId, String>, MemoryError> {
+        self.reads.held_under(key, kind).await
     }
 
     pub async fn referring_to(&self, target: &EntityId) -> Result<Vec<m::Fact>, MemoryError> {

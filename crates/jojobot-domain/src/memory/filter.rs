@@ -971,8 +971,8 @@ impl Order {
     }
 
     /// **The type this ordering reads its key as when it is a date or a number**,
-    /// and `None` when it reads it as text. The store's sorted copy of a key
-    /// answers an ordering only for these two.
+    /// and `None` when it reads it as text. A window over an ordering is served
+    /// only for these two.
     pub fn reads_as(
         &self,
         kinds: &super::kinds::KindSet,

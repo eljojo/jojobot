@@ -411,7 +411,6 @@ impl Jojobot {
                 answers_type,
                 candidates: None,
                 candidates_exact: false,
-                ordered_head: None,
                 fields: {
                     // **The caller's own `fields` win whole, never merged item
                     // by item.** A caller that named a filter meant that

@@ -1,5 +1,5 @@
-//! **Who holds a key, and in what order**, as [`Memory::keys_holding`] and
-//! [`Memory::ordered_first_k`] answer it on every store.
+//! **Who holds a key, and what each holds under it**, as [`Memory::keys_holding`] and
+//! [`Memory::held_under`] answer it on every store.
 //!
 //! The expected sets are written out by hand from what each leaf means, so a
 //! store that answers from values it keeps is held to the meaning and not to the
@@ -7,7 +7,7 @@
 
 use super::support::{add, capture, state};
 use super::*;
-use crate::memory::filter::{Direction, Op, Test};
+use crate::memory::filter::{Op, Test};
 use std::collections::BTreeMap;
 
 fn handles(kind: &str, slugs: &[&str]) -> Vec<EntityId> {
@@ -599,168 +599,47 @@ pub async fn keys_holding_answers_each_leaf_as_a_filter_reads_it(store: &LogMemo
     );
 }
 
-/// **The head of an ordering is the front of what the ordering places.** A value
-/// that is no value of the type has no place, a tie is never cut, the direction
-/// turns it round, `among` limits who is placed, and the head says whether
-/// anything stands behind it.
-pub async fn ordered_first_k_places_things_by_value_and_never_cuts_a_tie(store: &LogMemory) {
-    let slugs = [
-        ("contract-ordered-walnut", "5"),
-        ("contract-ordered-spruce", "1"),
-        ("contract-ordered-hazel", "3"),
-        ("contract-ordered-willow", "3"),
-        ("contract-ordered-poplar", " 3 "),
-        ("contract-ordered-larch", "soon"),
-        ("contract-ordered-sycamore", "inf"),
-        ("contract-ordered-juniper", "-2"),
-    ];
-    for (slug, value) in slugs {
-        holding(
-            store,
-            &EntityId(format!("thing:{slug}")),
-            &[("ordered_points", value)],
-        )
-        .await;
+/// **What each thing holds under a key is named for the things a browse offers**: each
+/// value as it is held, nothing for a thing that holds no such key or is archived, and
+/// the kind named decides who is read.
+pub async fn held_under_names_what_each_browsed_thing_holds(store: &LogMemory) {
+    let id = |handle: &str| EntityId(handle.to_string());
+    let walnut = id("thing:contract-ordered-walnut");
+    let hazel = id("thing:contract-ordered-hazel");
+    let larch = id("thing:contract-ordered-larch");
+    let redwood = id("thing:contract-ordered-redwood");
+    let hickory = id("thing:contract-ordered-hickory");
+    let planter = id("topic:contract-ordered-planter");
+    for (thing, value) in [
+        (&walnut, "5"),
+        (&hazel, " 3 "),
+        (&larch, "soon"),
+        (&hickory, "-9"),
+        (&planter, "99"),
+    ] {
+        holding(store, thing, &[("ordered_points", value)]).await;
     }
-    // No such key at all, and one that is archived.
-    holding(
-        store,
-        &EntityId("thing:contract-ordered-redwood".into()),
-        &[],
-    )
-    .await;
-    let out = EntityId("thing:contract-ordered-hickory".into());
-    holding(store, &out, &[("ordered_points", "-9")]).await;
+    holding(store, &redwood, &[]).await;
     store
-        .archive_entity(&out, "a fixture taken out", None)
+        .archive_entity(&hickory, "a fixture taken out", None)
         .await
         .expect("archive_entity should succeed");
 
-    async fn ask(
-        store: &LogMemory,
-        direction: Direction,
-        among: Option<&[EntityId]>,
-        k: usize,
-    ) -> crate::memory::holders::OrderedHead {
-        store
-            .ordered_first_k(
-                "ordered_points",
-                ValueType::Number,
-                direction,
-                None,
-                among,
-                k,
-            )
-            .await
-            .expect("ordered_first_k should succeed")
-    }
-    let names = |head: &crate::memory::holders::OrderedHead| -> Vec<String> {
-        head.head
-            .iter()
-            .map(|(id, _)| {
-                id.slug()
-                    .trim_start_matches("contract-ordered-")
-                    .to_string()
-            })
-            .collect()
-    };
-    let held = |head: &crate::memory::holders::OrderedHead, slug: &str| -> Option<String> {
-        head.head
-            .iter()
-            .find(|(id, _)| id.slug() == format!("contract-ordered-{slug}"))
-            .map(|(_, held)| held.clone())
-    };
-
-    // Six things have a place: -2, 1, 3, 3, 3, 5. The other three hold a word, a
-    // number with no end and nothing.
-    let first = ask(store, Direction::Ascending, None, 2).await;
-    assert_eq!(names(&first), ["juniper", "spruce"]);
-    assert!(first.cut, "the 3s and the 5 stand behind");
-
-    let ties = ask(store, Direction::Ascending, None, 3).await;
-    let mut three = names(&ties);
-    assert_eq!(
-        three.len(),
-        5,
-        "the third place is a tie of three, none cut"
-    );
-    assert_eq!(three.remove(0), "juniper");
-    assert_eq!(three.remove(0), "spruce");
-    three.sort();
-    assert_eq!(three, ["hazel", "poplar", "willow"]);
-    assert!(ties.cut, "the 5 stands behind");
-    assert_eq!(
-        held(&ties, "poplar").as_deref(),
-        Some(" 3 "),
-        "each value comes as it is held"
-    );
-
-    let all = ask(store, Direction::Ascending, None, 100).await;
-    assert_eq!(
-        all.head.len(),
-        6,
-        "a word, a number with no end and no value have no place"
-    );
-    assert!(!all.cut);
-
-    let last = ask(store, Direction::Descending, None, 1).await;
-    assert_eq!(names(&last), ["walnut"]);
-    assert!(last.cut);
-
-    let nothing = ask(store, Direction::Ascending, None, 0).await;
-    assert!(nothing.head.is_empty());
-    assert!(nothing.cut, "things are placed and none was asked for");
-
-    let only = [
-        EntityId("thing:contract-ordered-walnut".into()),
-        EntityId("thing:contract-ordered-hazel".into()),
-        EntityId("thing:contract-ordered-larch".into()),
-        EntityId("thing:contract-ordered-redwood".into()),
-    ];
-    let among = ask(store, Direction::Descending, Some(&only), 1).await;
-    assert_eq!(names(&among), ["walnut"]);
-    assert!(among.cut, "gamma stands behind within those asked about");
-    let among_all = ask(store, Direction::Descending, Some(&only), 10).await;
-    assert_eq!(names(&among_all), ["walnut", "hazel"]);
-    assert!(!among_all.cut);
-
-    let dated = store
-        .ordered_first_k(
-            "ordered_points",
-            ValueType::Date,
-            Direction::Ascending,
-            None,
-            None,
-            5,
-        )
+    let mut expected = std::collections::HashMap::from([
+        (walnut, "5".to_string()),
+        (hazel, " 3 ".to_string()),
+        (larch, "soon".to_string()),
+    ]);
+    let things = store
+        .held_under("ordered_points", Some(EntityKind::THING))
         .await
-        .expect("ordered_first_k should succeed");
-    assert!(
-        dated.head.is_empty() && !dated.cut,
-        "no value of these is a date, so none has a place"
-    );
+        .expect("held_under should succeed");
+    assert_eq!(things, expected, "the kind named decides who is read");
 
-    // A thing of another kind holds the key too: the kind named decides who is
-    // placed, and none named places every kind.
-    holding(
-        store,
-        &EntityId("topic:contract-ordered-planter".into()),
-        &[("ordered_points", "99")],
-    )
-    .await;
-    let of_kind = |kind| async move {
-        store
-            .ordered_first_k(
-                "ordered_points",
-                ValueType::Number,
-                Direction::Descending,
-                kind,
-                None,
-                1,
-            )
-            .await
-            .expect("ordered_first_k should succeed")
-    };
-    assert_eq!(names(&of_kind(None).await), ["planter"]);
-    assert_eq!(names(&of_kind(Some(EntityKind::THING)).await), ["walnut"]);
+    expected.insert(planter, "99".to_string());
+    let everyone = store
+        .held_under("ordered_points", None)
+        .await
+        .expect("held_under should succeed");
+    assert_eq!(everyone, expected, "no kind named reads every kind");
 }

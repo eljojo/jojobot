@@ -874,8 +874,7 @@ mod tests {
     /// does, and a value the operator wrote on top wins in all three.
     #[test]
     fn a_supplied_default_is_held_by_the_key_queries_as_the_fields_read_serves_it() {
-        use crate::memory::filter::{Direction, Test};
-        use crate::memory::types::ValueType;
+        use crate::memory::filter::Test;
         let (handle, mut supplied) = loops();
         // A key with a place in the order: text has none.
         supplied.extend(vec![Provision::field(handle.clone(), "rank", "3")]);
@@ -894,18 +893,10 @@ mod tests {
             vec![handle.clone()],
             "keys_holding finds the thing by the default"
         );
-        let head = state.ordered_first_k(
-            "rank",
-            ValueType::Number,
-            Direction::Ascending,
-            None,
-            None,
-            5,
-        );
         assert_eq!(
-            head.head,
-            vec![(handle.clone(), "3".to_string())],
-            "an ordered query places the thing by the default"
+            state.held_under("rank", None),
+            std::collections::HashMap::from([(handle.clone(), "3".to_string())]),
+            "an ordering places the thing by the default"
         );
         // The operator's own write on the key wins in every read.
         let mut claim = state

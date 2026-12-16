@@ -44,7 +44,6 @@ pub mod dependencies;
 pub mod graph;
 pub mod guard;
 pub use guard::Override;
-pub mod holders;
 pub mod kinds;
 pub mod likeness;
 mod links;
