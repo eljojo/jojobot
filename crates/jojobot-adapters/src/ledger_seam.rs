@@ -527,11 +527,16 @@ impl Seam {
         }))
     }
 
-    /// Whether the State has applied every batch through `head`, and no commit of unknown
-    /// outcome may have left it behind.
-    pub(crate) fn holds_through(&self, head: Position) -> bool {
-        let (held, _hold) = self.lock("holds_through");
-        !held.behind && held.replica.applied >= head
+    /// The last position the State applied, or None while a commit of unknown outcome may
+    /// have left it behind the log.
+    pub(crate) fn applied(&self) -> Option<Position> {
+        let (held, _hold) = self.lock("applied");
+        (!held.behind).then_some(held.replica.applied)
+    }
+
+    /// The log the seam commits to and boots from.
+    pub(crate) fn store(&self) -> &Arc<dyn LogStore> {
+        &self.store
     }
 
     /// **The State as a snapshot stores it**, and the position it is whole at.

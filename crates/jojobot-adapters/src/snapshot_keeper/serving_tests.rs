@@ -27,7 +27,7 @@ async fn an_import_is_snapshotted_and_a_quiet_second_boot_is_not() {
     let (teachings, snapshots) = crate::teaching_log::serving_kept(&pool, writer.clone())
         .await
         .unwrap();
-    let head = snapshots.head().expect("the log holds a head");
+    let head = snapshots.seam.applied().expect("the log holds a head");
     assert!(head > Position(0), "the import appended its event");
     assert_eq!(snapshots.covered(), head, "the import is covered");
     let first = DoltLog::unread(pool.clone())
@@ -79,7 +79,7 @@ async fn a_refused_stored_snapshot_is_replaced_by_boot_and_credited_to_its_keepe
     let (teachings, snapshots) = crate::teaching_log::serving_kept(&pool, writer.clone())
         .await
         .unwrap();
-    let head = snapshots.head().expect("the log holds a head");
+    let head = snapshots.seam.applied().expect("the log holds a head");
     drop((teachings, snapshots));
     writer.drain().await;
     drop(writer);

@@ -16,7 +16,6 @@ use jojobot_domain::session::Sid;
 use jojobot_domain::teaching::events::{Prepared, Refused, RunId, State, TeachingEvent};
 use jojobot_domain::teaching::{TeachingError, Teachings};
 
-use crate::dolt_log::DoltLog;
 use crate::ledger_log::LedgerError;
 use crate::ledger_seam::Seam;
 use crate::writer::Writer;
@@ -36,7 +35,7 @@ pub async fn serving(
 
 /// **The same boot, and the snapshots of the log it serves from.** A boot that
 /// found the log empty and imported the old rows covers the import with a
-/// snapshot before it returns; the caller runs the keeper's loop and stops it at
+/// snapshot before it returns; the caller runs their loop and stops it at
 /// shutdown.
 pub async fn serving_kept(
     pool: &sqlx::MySqlPool,
@@ -48,26 +47,17 @@ pub async fn serving_kept(
     ),
     TeachingError,
 > {
-    let unavailable = |e: jojobot_domain::log::LogError| {
-        TeachingError::Store(format!("the event log is unavailable: {e}"))
-    };
-    let log = Arc::new(
-        DoltLog::open(pool.clone(), writer.clone())
-            .await
-            .map_err(unavailable)?,
-    );
-    // **One boot serves every family**: opening the log opened the writer's seam, and the
-    // snapshot keeper counts coverage from that boot.
+    // **One boot serves every family**: opening the log opens the writer's seam, and the
+    // snapshots count coverage from that boot.
+    writer
+        .open_ledgers(pool)
+        .await
+        .map_err(|e| TeachingError::Store(format!("the event log is unavailable: {e}")))?;
     let seam = writer
         .seam()
         .ok_or_else(|| TeachingError::Store("the event log is not open on this writer".into()))?;
-    let covered = crate::log_snapshot::credited(seam.boot_report());
-    let was_empty = log.head() == Some(Position::default());
-    let snapshots = Arc::new(
-        crate::snapshot_keeper::ServingSnapshots::open(log, writer.clone(), covered)
-            .await
-            .map_err(unavailable)?,
-    );
+    let was_empty = seam.applied() == Some(Position::default());
+    let snapshots = Arc::new(crate::snapshot_keeper::ServingSnapshots::of(seam.clone()));
     let marks = import_marks(pool).await?;
     let ledger = LoggedTeachings::over(writer, seam, &marks).await?;
     if was_empty {
@@ -148,7 +138,7 @@ impl LoggedTeachings {
     /// `(sid, domain)` order, each with its own `taught_at`.
     async fn over(writer: Writer, seam: Arc<Seam>, marks: &[Mark]) -> Result<Self, TeachingError> {
         let this = Self { writer, seam };
-        if !this.seam.holds_through(Position(1)) && !marks.is_empty() {
+        if this.seam.applied() == Some(Position::default()) && !marks.is_empty() {
             let mut marks = marks.to_vec();
             marks.sort_by(|a, b| (&a.sid, &a.domain).cmp(&(&b.sid, &b.domain)));
             let at = marks.iter().map(|mark| mark.taught_at).max();

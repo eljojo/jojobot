@@ -149,6 +149,7 @@ impl DoltLog {
     /// with it. Their open takes the lock before it reads the head: a predecessor that can
     /// still commit holds the lock, so a second owner is refused. A caller with no writer of
     /// its own passes a new one.
+    #[cfg(any(test, feature = "testing"))]
     pub async fn open(pool: MySqlPool, writer: Writer) -> Result<Self, LogError> {
         writer.open_ledgers(&pool).await.map_err(failed)?;
         Ok(Self {

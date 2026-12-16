@@ -2,221 +2,105 @@
 //! (event log, section 7) names three moments: after a full replay or family
 //! import, after [`CADENCE`] events, and on an orderly shutdown with writes not
 //! yet covered. A snapshot is the State the process serves, encoded where it stands, and
-//! that State is coherent at the last batch it applied. A State that has not read the log
-//! to its head reads the rest first, as a job of the writer. The shutdown snapshot is the
-//! writer's last job. This type only decides when to take one. The numbers are engineering
-//! defaults to measure, not settings.
+//! that State is coherent at the last batch it applied. The shutdown snapshot is the
+//! writer's last job. The number is an engineering default to measure, not a setting.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use jojobot_domain::log::{LogError, LogStore, Position};
+use jojobot_domain::log::{LogError, Position};
 
-use crate::writer::Writer;
+use crate::ledger_seam::Seam;
 
-/// How much unsnapshotted work makes a snapshot due.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Cadence {
-    /// Committed events past the newest snapshot.
-    pub events: u64,
+/// How many committed events past the newest snapshot make the next one due.
+pub const CADENCE: u64 = 10_000;
+
+/// How often the serving loop asks whether a snapshot is due.
+pub const TICK: Duration = Duration::from_secs(30);
+
+/// **The snapshots of the log the process serves from**: the State they are taken of, and
+/// the position the newest one covers.
+pub struct ServingSnapshots {
+    seam: Arc<Seam>,
+    cadence: u64,
+    covered: Mutex<Position>,
 }
 
-/// The design's initial cadence.
-pub const CADENCE: Cadence = Cadence { events: 10_000 };
-
-/// Why a snapshot is taken now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Why {
-    Events,
-}
-
-struct Kept {
-    covered: Position,
-}
-
-pub struct SnapshotKeeper {
-    log: Arc<dyn LogStore>,
-    /// The writer whose State a snapshot is taken from.
-    writer: Writer,
-    cadence: Cadence,
-    kept: Mutex<Kept>,
-}
-
-impl SnapshotKeeper {
+impl ServingSnapshots {
     /// Start from the position the boot's snapshot covered, as
     /// [`crate::log_snapshot::credited`] reads it off the boot: a restored snapshot
     /// or one successfully published from the boot's full replay earns coverage.
     /// A full replay whose snapshot publication failed earns zero coverage.
-    pub async fn open(
-        log: Arc<dyn LogStore>,
-        writer: Writer,
-        cadence: Cadence,
-        covered: Position,
-    ) -> Result<Self, LogError> {
-        Ok(Self {
-            log,
-            writer,
-            cadence,
-            kept: Mutex::new(Kept { covered }),
-        })
+    pub(crate) fn of(seam: Arc<Seam>) -> Self {
+        let covered = Mutex::new(crate::log_snapshot::credited(seam.boot_report()));
+        Self {
+            seam,
+            cadence: CADENCE,
+            covered,
+        }
     }
 
-    /// The position the newest snapshot this keeper knows covers.
+    /// The position the newest snapshot this process knows covers.
     pub fn covered(&self) -> Position {
-        self.kept
-            .lock()
-            .expect("the keeper is not poisoned")
-            .covered
+        *self.covered.lock().expect("the coverage is not poisoned")
     }
 
-    /// Whether enough events have committed past the newest snapshot.
-    pub fn due(&self, head: Position, _now: Instant) -> Option<Why> {
-        let kept = self.kept.lock().expect("the keeper is not poisoned");
-        if head <= kept.covered {
-            return None;
-        }
-        if head.0 - kept.covered.0 >= self.cadence.events {
-            Some(Why::Events)
-        } else {
-            None
-        }
-    }
-
-    /// Take a snapshot when one is due.
-    pub async fn keep(
+    /// Take a snapshot when the State holds at least `uncovered` events the newest one does
+    /// not. A State that may be behind the log takes none: the next write settles it.
+    async fn take_past(
         &self,
-        head: Position,
-        now: Instant,
+        uncovered: u64,
         at: jiff::Timestamp,
     ) -> Result<Option<Position>, LogError> {
-        match self.due(head, now) {
-            Some(_) => self.take(head, at).await.map(Some),
-            None => Ok(None),
-        }
-    }
-
-    /// Take a snapshot when the log holds anything the newest one does not cover:
-    /// after a family import and on an orderly shutdown.
-    pub async fn flush(
-        &self,
-        head: Position,
-        at: jiff::Timestamp,
-    ) -> Result<Option<Position>, LogError> {
-        if head <= self.covered() {
+        let Some(applied) = self.seam.applied() else {
+            return Ok(None);
+        };
+        if applied.0.saturating_sub(self.covered().0) < uncovered {
             return Ok(None);
         }
-        self.take(head, at).await.map(Some)
+        let covered = crate::log_snapshot::take(self.seam.clone(), at).await?;
+        let mut newest = self.covered.lock().expect("the coverage is not poisoned");
+        *newest = covered.max(*newest);
+        Ok(Some(covered))
     }
 
-    /// **Keep the log's snapshot while the process serves.** A tick asks whether
-    /// one is due; when `stop` ends, the writer owns the final flush after its
-    /// other jobs have drained. A failed snapshot is logged and tried again at
-    /// the next tick: a snapshot is disposable, so a miss costs boot time and nothing else.
-    pub async fn run(
-        &self,
-        head: impl Fn() -> Option<Position>,
-        every: Duration,
-        stop: impl std::future::Future<Output = ()>,
-    ) {
+    /// **Take a snapshot and say so**, with the `moment` it was taken at. A failed one is
+    /// logged and nothing else: a snapshot is disposable, so a miss costs boot time.
+    async fn keep(&self, uncovered: u64, moment: &str) {
+        match self.take_past(uncovered, jiff::Timestamp::now()).await {
+            Ok(Some(covered)) => tracing::info!(covered = covered.0, "snapshot taken{moment}"),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, "snapshot not taken{moment}; until one is, a boot replays more of the log")
+            }
+        }
+    }
+
+    /// A family import landed: cover it, so the next boot does not replay it.
+    pub async fn after_import(&self) {
+        self.keep(1, " after import").await;
+    }
+
+    /// Serve until `stop` ends. The writer takes the shutdown snapshot separately.
+    pub async fn run(&self, stop: impl std::future::Future<Output = ()>) {
+        self.run_every(TICK, stop).await;
+    }
+
+    async fn run_every(&self, every: Duration, stop: impl std::future::Future<Output = ()>) {
         tokio::pin!(stop);
         let mut ticks = tokio::time::interval(every);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 () = &mut stop => break,
-                _ = ticks.tick() => {
-                    let Some(head) = head() else { continue };
-                    match self.keep(head, Instant::now(), jiff::Timestamp::now()).await {
-                        Ok(Some(covered)) => tracing::info!(covered = covered.0, "snapshot taken"),
-                        Ok(None) => {}
-                        Err(error) => {
-                            tracing::warn!(%error, "snapshot not taken; the next tick tries again")
-                        }
-                    }
-                }
+                _ = ticks.tick() => self.keep(self.cadence, "").await,
             }
         }
-    }
-
-    async fn take(&self, head: Position, at: jiff::Timestamp) -> Result<Position, LogError> {
-        let unavailable = |why: String| LogError::Store(why);
-        let seam = self
-            .writer
-            .seam()
-            .ok_or_else(|| unavailable("the writer holds no State".into()))?;
-        // An append whose outcome was learned late can leave the State behind the head. Only a
-        // job of the writer may read the batch in.
-        if !seam.holds_through(head) {
-            let behind = seam.clone();
-            self.writer
-                .run(async move { behind.catch_up().await })
-                .await
-                .map_err(|error| unavailable(error.to_string()))?;
-        }
-        let covered = crate::log_snapshot::take(self.log.as_ref(), seam, at).await?;
-        let mut kept = self.kept.lock().expect("the keeper is not poisoned");
-        kept.covered = kept.covered.max(covered);
-        Ok(covered)
-    }
-}
-
-/// How often the serving loop asks whether a snapshot is due.
-pub const TICK: Duration = Duration::from_secs(30);
-
-/// **The snapshots of the log the process serves from**: the keeper, and the
-/// writer's log it reads the head of.
-pub struct ServingSnapshots {
-    keeper: SnapshotKeeper,
-    log: Arc<crate::dolt_log::DoltLog>,
-}
-
-impl ServingSnapshots {
-    pub async fn open(
-        log: Arc<crate::dolt_log::DoltLog>,
-        writer: Writer,
-        covered: Position,
-    ) -> Result<Self, LogError> {
-        let keeper = SnapshotKeeper::open(log.clone(), writer, CADENCE, covered).await?;
-        Ok(Self { keeper, log })
-    }
-
-    /// The head the log's writer holds.
-    pub fn head(&self) -> Option<Position> {
-        self.log.head()
-    }
-
-    pub fn covered(&self) -> Position {
-        self.keeper.covered()
-    }
-
-    /// A family import landed: cover it, so the next boot does not replay it.
-    /// A failure is logged and left to the cadence.
-    pub async fn after_import(&self) {
-        let Some(head) = self.head() else { return };
-        match self.keeper.flush(head, jiff::Timestamp::now()).await {
-            Ok(Some(covered)) => tracing::info!(covered = covered.0, "snapshot taken after import"),
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(%error, "no snapshot after import; the cadence tries later")
-            }
-        }
-    }
-
-    /// Serve until `stop` ends. The writer takes the shutdown snapshot separately.
-    pub async fn run(&self, stop: impl std::future::Future<Output = ()>) {
-        self.keeper.run(|| self.head(), TICK, stop).await;
     }
 
     /// Called as the writer's last job, after its other writes have drained.
     pub async fn shutdown(&self) {
-        let Some(head) = self.head() else { return };
-        match self.keeper.flush(head, jiff::Timestamp::now()).await {
-            Ok(Some(covered)) => tracing::info!(covered = covered.0, "snapshot taken at shutdown"),
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(%error, "no snapshot at shutdown; the next boot replays the tail")
-            }
-        }
+        self.keep(1, " at shutdown").await;
     }
 }
 

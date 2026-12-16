@@ -324,11 +324,8 @@ pub async fn boot(log: &dyn LogStore) -> Result<Boot, LogError> {
 /// position it covers. It replays nothing and reads no batch: the State is whole at the last
 /// batch it applied, and later appends stay in the tail. Publication checks the generation
 /// again atomically in the backend.
-pub(crate) async fn take(
-    log: &dyn LogStore,
-    seam: Arc<Seam>,
-    at: jiff::Timestamp,
-) -> Result<Position, LogError> {
+pub(crate) async fn take(seam: Arc<Seam>, at: jiff::Timestamp) -> Result<Position, LogError> {
+    let log = seam.store().clone();
     // Read first, so a generation that moves while the State is encoded refuses the result.
     let validity = log.validity().await?;
     // Off the executor: the State of a served log takes a long time to encode.
@@ -342,7 +339,7 @@ pub(crate) async fn take(
             .await?
             .ok_or_else(|| LogError::Store(format!("no batch of the log ends at {}", covered.0)))?,
     };
-    publish(log, validity, blob, covered, checksum, at).await
+    publish(&*log, validity, blob, covered, checksum, at).await
 }
 
 /// Leave a snapshot on a log no process serves, for a case: the log is opened as a process
@@ -355,7 +352,7 @@ pub async fn take_snapshot(
     let seam = Seam::over(Arc::new(log.clone()))
         .await
         .map_err(unreadable)?;
-    take(log, seam, at).await
+    take(seam, at).await
 }
 
 async fn publish(

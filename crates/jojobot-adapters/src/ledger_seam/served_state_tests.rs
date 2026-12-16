@@ -104,7 +104,7 @@ fn every_seam_acquisition_names_its_own_site() {
             ("append", "commit_head"),
             ("append", "commit_unknown"),
             ("open", "boot_report"),
-            ("holds_through", "holds_through"),
+            ("applied", "applied"),
             ("encoded", "snapshot"),
             ("catch_up", "catch_up_reset"),
             ("catch_up", "catch_up_cursor"),

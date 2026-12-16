@@ -4,12 +4,10 @@ use crate::log_snapshot::take_snapshot;
 
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::testing::InMemoryLog;
-use jojobot_domain::log::{Append, BatchId, SealedBatch};
+use jojobot_domain::log::{Append, LogStore, SealedBatch};
 use jojobot_domain::teaching::events::{RunId, TeachingEvent};
 
-use crate::teaching_log::codec as teaching;
-
-const SMALL: Cadence = Cadence { events: 3 };
+const SMALL: u64 = 3;
 
 /// `count` teaching events, each of a run of its own.
 fn recorded(id: &str, count: u64) -> impl Iterator<Item = TeachingEvent> + '_ {
@@ -20,163 +18,120 @@ fn recorded(id: &str, count: u64) -> impl Iterator<Item = TeachingEvent> + '_ {
     })
 }
 
-/// Commit one batch of `count` teaching events through the State that `seam` serves.
-async fn teach(seam: &Arc<crate::ledger_seam::Seam>, id: &str, count: u64) {
+/// Commit one batch of `count` teaching events through the State that `seam` serves, and
+/// return the position it is whole at.
+async fn teach(seam: &Arc<Seam>, id: &str, count: u64) -> Position {
     let members = recorded(id, count).map(Member::Teaching).collect();
     seam.submit_members(None, members, at(0)).await.unwrap();
-}
-
-/// Append one batch of `count` teaching events to the log itself, and return the new head.
-async fn append(log: &InMemoryLog, id: &str, count: u64) -> Position {
-    let head = log
-        .read_from(Position(0), 256)
-        .await
-        .unwrap()
-        .last()
-        .map_or(Position(0), |batch| batch.range().last);
-    let members = recorded(id, count)
-        .map(|event| teaching::encode(&event))
-        .collect();
-    let batch = SealedBatch::seal(
-        BatchId(id.into()),
-        head,
-        jiff::Timestamp::UNIX_EPOCH,
-        1,
-        members,
-    )
-    .unwrap();
-    assert_eq!(
-        log.append(head, &batch).await.unwrap(),
-        Append::Committed(batch.range())
-    );
-    batch.range().last
+    seam.applied().expect("the State is not behind")
 }
 
 fn at(second: i64) -> jiff::Timestamp {
     jiff::Timestamp::from_second(second).unwrap()
 }
 
-/// A writer that serves the State of `log`, as the serving process does.
-async fn serving(log: &(impl LogStore + Clone + 'static)) -> Writer {
-    let writer = Writer::default();
-    writer.hold_seam(
-        crate::ledger_seam::Seam::over(Arc::new(log.clone()))
-            .await
-            .unwrap(),
-    );
-    writer
-}
-
-/// A keeper opened as the serving boot opens it: from what a boot of the log restored.
-async fn keeper(log: &InMemoryLog, cadence: Cadence) -> SnapshotKeeper {
-    let report = crate::log_snapshot::boot(log).await.unwrap().report;
-    SnapshotKeeper::open(
-        Arc::new(log.clone()),
-        serving(log).await,
+/// The snapshots of a process that opened `log`, as the serving boot makes them.
+async fn serving(log: &(impl LogStore + Clone + 'static), cadence: u64) -> ServingSnapshots {
+    let seam = Seam::over(Arc::new(log.clone())).await.unwrap();
+    ServingSnapshots {
         cadence,
-        crate::log_snapshot::credited(&report),
-    )
-    .await
-    .unwrap()
-}
-
-/// **The decision, one row per case.** Nothing past the snapshot is never due;
-/// events past it are due at the event count, regardless of elapsed time.
-#[tokio::test]
-async fn a_snapshot_is_due_by_events_and_never_when_covered() {
-    let log = InMemoryLog::default();
-    let keeper = keeper(&log, SMALL).await;
-    let t0 = Instant::now();
-    //   (head, seconds after t0, due)
-    let table = [
-        (0, 0, None),
-        (2, 0, None),
-        (2, 59, None),
-        (2, 60, None),
-        (3, 61, Some(Why::Events)),
-        (0, 62, None),
-    ];
-    for (head, after, due) in table {
-        assert_eq!(
-            keeper.due(Position(head), t0 + Duration::from_secs(after)),
-            due,
-            "head {head} at +{after}s"
-        );
+        ..ServingSnapshots::of(seam)
     }
 }
 
-/// **A snapshot taken because it is due covers the head and restarts the count.**
-/// The keeper takes it through the log's own publication, so the next boot reads
-/// it, and the same head is not due again.
+/// **A snapshot is taken at the event count and not before it**, and the count starts again
+/// at the position it covers. It is taken through the log's own publication, so the next
+/// boot reads it.
 #[tokio::test]
-async fn keep_takes_a_due_snapshot_and_is_quiet_after() {
+async fn a_snapshot_is_taken_at_the_event_count_and_restarts_it() {
     let log = InMemoryLog::default();
-    let keeper = keeper(&log, SMALL).await;
-    let t0 = Instant::now();
-    let head = append(&log, "alpha", 3).await;
+    let snapshots = serving(&log, SMALL).await;
+    assert_eq!(snapshots.take_past(SMALL, at(1)).await.unwrap(), None);
+    teach(&snapshots.seam, "alpha", 2).await;
+    assert_eq!(snapshots.take_past(SMALL, at(2)).await.unwrap(), None);
 
-    let taken = keeper.keep(head, t0, at(1)).await.unwrap();
-    assert_eq!(taken, Some(head));
-    assert_eq!(keeper.covered(), head);
+    let head = teach(&snapshots.seam, "beta", 1).await;
+    assert_eq!(snapshots.take_past(SMALL, at(3)).await.unwrap(), Some(head));
+    assert_eq!(snapshots.covered(), head);
     let stored = log.load_snapshot().await.unwrap().expect("published");
     assert_eq!(stored.covered_position, head);
 
-    assert_eq!(keeper.keep(head, t0, at(2)).await.unwrap(), None);
+    teach(&snapshots.seam, "gamma", 2).await;
+    assert_eq!(snapshots.take_past(SMALL, at(4)).await.unwrap(), None);
     assert_eq!(
         log.load_snapshot().await.unwrap().unwrap().created_at,
-        at(1),
+        at(3),
         "nothing was taken again"
     );
 }
 
-/// **A flush covers whatever the newest snapshot does not, and only that.** It is
-/// the after-import and the shutdown moment: any uncovered event is enough, a
-/// covered head takes nothing.
+/// **The import and the shutdown cover any event the newest snapshot does not**, and take
+/// nothing when it covers them all.
 #[tokio::test]
-async fn flush_snapshots_an_uncovered_head_and_leaves_a_covered_one() {
+async fn one_uncovered_event_is_enough_for_the_import_and_the_shutdown() {
     let log = InMemoryLog::default();
-    let keeper = keeper(&log, SMALL).await;
-    assert_eq!(keeper.flush(Position(0), at(1)).await.unwrap(), None);
+    let snapshots = serving(&log, SMALL).await;
+    snapshots.shutdown().await;
     assert!(log.load_snapshot().await.unwrap().is_none());
 
-    let head = append(&log, "alpha", 1).await;
-    assert_eq!(keeper.flush(head, at(2)).await.unwrap(), Some(head));
-    assert_eq!(keeper.flush(head, at(3)).await.unwrap(), None);
-    assert_eq!(
-        log.load_snapshot().await.unwrap().unwrap().created_at,
-        at(2)
-    );
+    let imported = teach(&snapshots.seam, "alpha", 1).await;
+    snapshots.after_import().await;
+    assert_eq!(snapshots.covered(), imported);
+    let first = log.load_snapshot().await.unwrap().expect("published");
+    snapshots.shutdown().await;
+    assert_eq!(log.load_snapshot().await.unwrap(), Some(first));
+
+    let last = teach(&snapshots.seam, "beta", 1).await;
+    snapshots.shutdown().await;
+    assert_eq!(snapshots.covered(), last);
 }
 
-/// **A keeper starts from the snapshot the log already holds**, so a restart does
+/// **A State that may be behind the log is not snapshotted**, and the first moment after a
+/// write settles it takes one.
+#[tokio::test]
+async fn a_state_behind_the_log_takes_no_snapshot_until_it_is_settled() {
+    let log = InMemoryLog::default();
+    let snapshots = serving(&log, SMALL).await;
+    teach(&snapshots.seam, "alpha", 3).await;
+    snapshots.seam.set_behind(true);
+    assert_eq!(snapshots.take_past(1, at(1)).await.unwrap(), None);
+    assert!(log.load_snapshot().await.unwrap().is_none());
+
+    let head = teach(&snapshots.seam, "beta", 1).await;
+    assert_eq!(snapshots.take_past(1, at(2)).await.unwrap(), Some(head));
+}
+
+/// **A process starts from the snapshot the log already holds**, so a restart does
 /// not take a snapshot of a head the last process had covered.
 #[tokio::test]
-async fn a_new_keeper_starts_from_the_stored_snapshot() {
+async fn a_new_process_starts_from_the_stored_snapshot() {
     let log = InMemoryLog::default();
-    let head = append(&log, "alpha", 2).await;
-    keeper(&log, SMALL).await.flush(head, at(1)).await.unwrap();
+    let first = serving(&log, SMALL).await;
+    let head = teach(&first.seam, "alpha", 2).await;
+    first.shutdown().await;
 
-    let restarted = keeper(&log, SMALL).await;
+    let restarted = serving(&log, SMALL).await;
     assert_eq!(restarted.covered(), head);
-    assert_eq!(restarted.flush(head, at(2)).await.unwrap(), None);
+    assert_eq!(restarted.take_past(1, at(2)).await.unwrap(), None);
 }
 
 /// **A snapshot of another build covers nothing for this build.** The log hands
-/// back the newest foreign snapshot when this build has none, so the keeper must
+/// back the newest foreign snapshot when this build has none, so the process must
 /// not count its position: it would publish nothing and every restart would
 /// replay the log. The envelope is a valid one of another projection version.
 #[tokio::test]
 async fn a_foreign_snapshot_does_not_suppress_this_builds_own() {
     let log = InMemoryLog::default();
-    let head = append(&log, "alpha", 2).await;
-    keeper(&log, SMALL).await.flush(head, at(1)).await.unwrap();
+    let first = serving(&log, SMALL).await;
+    let head = teach(&first.seam, "alpha", 2).await;
+    first.shutdown().await;
     let mut foreign = log.load_snapshot().await.unwrap().expect("published");
     foreign.projection_version = foreign.projection_version.wrapping_add(1);
     log.store_snapshot(&foreign).await.unwrap();
 
-    let restarted = keeper(&log, SMALL).await;
+    let restarted = serving(&log, SMALL).await;
     assert_eq!(restarted.covered(), head);
-    assert_eq!(restarted.flush(head, at(2)).await.unwrap(), None);
+    assert_eq!(restarted.take_past(1, at(2)).await.unwrap(), None);
     assert_eq!(
         log.load_snapshot()
             .await
@@ -188,41 +143,33 @@ async fn a_foreign_snapshot_does_not_suppress_this_builds_own() {
 }
 
 /// **A refused snapshot earns no coverage, but its boot replacement does.** The
-/// blob does not read, so boot replays and publishes the State it holds. The keeper
+/// blob does not read, so boot replays and publishes the State it holds. The process
 /// credits that publication and the next boot restores it.
 #[tokio::test]
 async fn a_snapshot_the_boot_replaces_is_coverage() {
     use sha2::{Digest, Sha256};
     let log = InMemoryLog::default();
-    let head = append(&log, "alpha", 2).await;
+    let head = teach(&serving(&log, SMALL).await.seam, "alpha", 2).await;
     take_snapshot(&log, at(1)).await.unwrap();
     let mut refused = log.load_snapshot().await.unwrap().expect("published");
     refused.blob = b"not a state".to_vec();
     refused.serialized_length = refused.blob.len() as u64;
     refused.checksum = Sha256::digest(&refused.blob).into();
     log.replace_snapshot(Some(refused));
-    let boot = crate::log_snapshot::boot(&log).await.unwrap();
+    let restarted = serving(&log, SMALL).await;
     assert!(
-        !boot.report.from_snapshot,
+        !restarted.seam.boot_report().from_snapshot,
         "the control: the boot refuses this snapshot"
     );
-    let restarted = SnapshotKeeper::open(
-        Arc::new(log.clone()),
-        serving(&log).await,
-        SMALL,
-        crate::log_snapshot::credited(&boot.report),
-    )
-    .await
-    .unwrap();
     assert_eq!(restarted.covered(), head);
-    assert_eq!(restarted.flush(head, at(2)).await.unwrap(), None);
+    assert_eq!(restarted.take_past(1, at(2)).await.unwrap(), None);
     assert!(
         crate::log_snapshot::boot(&log)
             .await
             .unwrap()
             .report
             .from_snapshot,
-        "the next boot restores from the snapshot the keeper published"
+        "the next boot restores from the snapshot this one published"
     );
 }
 
@@ -232,10 +179,10 @@ async fn a_snapshot_the_boot_replaces_is_coverage() {
 #[tokio::test]
 async fn the_loop_takes_a_due_snapshot_on_a_tick() {
     let log = InMemoryLog::default();
-    let keeper = keeper(&log, SMALL).await;
-    let head = append(&log, "alpha", 3).await;
+    let snapshots = serving(&log, SMALL).await;
+    let head = teach(&snapshots.seam, "alpha", 3).await;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let running = keeper.run(|| Some(head), Duration::from_millis(5), async move {
+    let running = snapshots.run_every(Duration::from_millis(5), async move {
         let _ = stopped.await;
     });
     let watching = async {
@@ -249,7 +196,7 @@ async fn the_loop_takes_a_due_snapshot_on_a_tick() {
     })
     .await
     .expect("a tick published the snapshot before the stop");
-    assert_eq!(keeper.covered(), head);
+    assert_eq!(snapshots.covered(), head);
 }
 
 /// **Stopping the periodic loop leaves the shutdown snapshot to the writer.**
@@ -257,12 +204,9 @@ async fn the_loop_takes_a_due_snapshot_on_a_tick() {
 #[tokio::test]
 async fn the_loop_leaves_the_shutdown_snapshot_to_the_writer() {
     let log = InMemoryLog::default();
-    let far = Cadence { events: 1_000_000 };
-    let keeper = keeper(&log, far).await;
-    let head = append(&log, "alpha", 2).await;
-    keeper
-        .run(|| Some(head), Duration::from_secs(3600), async {})
-        .await;
+    let snapshots = serving(&log, 1_000_000).await;
+    teach(&snapshots.seam, "alpha", 2).await;
+    snapshots.run(async {}).await;
     assert!(
         log.load_snapshot().await.unwrap().is_none(),
         "the periodic loop snapshotted before the writer drained"
@@ -274,16 +218,17 @@ async fn the_loop_leaves_the_shutdown_snapshot_to_the_writer() {
 #[tokio::test]
 async fn the_shutdown_snapshot_is_the_writers_last_act() {
     let log = InMemoryLog::default();
-    let keeper = keeper(&log, SMALL).await;
+    let snapshots = serving(&log, SMALL).await;
+    let seam = snapshots.seam.clone();
     let writer = crate::writer::Writer::default();
     let (release, held) = tokio::sync::oneshot::channel();
     let writing = tokio::spawn({
-        let (writer, log) = (writer.clone(), log.clone());
+        let (writer, seam) = (writer.clone(), seam.clone());
         async move {
             writer
                 .run(async move {
                     held.await.unwrap();
-                    append(&log, "alpha", 2).await
+                    teach(&seam, "alpha", 2).await
                 })
                 .await
         }
@@ -297,7 +242,7 @@ async fn the_shutdown_snapshot_is_the_writers_last_act() {
     let (entered, final_started) = tokio::sync::oneshot::channel();
     let (snapshot, take) = tokio::sync::oneshot::channel();
     let finishing = tokio::spawn({
-        let (writer, log) = (writer.clone(), log.clone());
+        let writer = writer.clone();
         async move {
             let nested = writer.clone();
             writer
@@ -307,8 +252,8 @@ async fn the_shutdown_snapshot_is_the_writers_last_act() {
                     // Snapshot I/O uses the same writer as the accepted writes.
                     nested
                         .run(async move {
-                            let head = append(&log, "beta", 1).await;
-                            keeper.flush(head, at(1)).await.unwrap();
+                            let head = teach(&seam, "beta", 1).await;
+                            snapshots.shutdown().await;
                             head
                         })
                         .await
@@ -440,36 +385,24 @@ impl LogStore for Publications {
 }
 
 #[tokio::test]
-async fn publications_follow_ten_thousand_events_and_not_elapsed_time() {
+async fn publications_follow_ten_thousand_events() {
     let log = Publications::default();
-    let keeper = SnapshotKeeper::open(
-        Arc::new(log.clone()),
-        serving(&log).await,
-        CADENCE,
-        Position(0),
-    )
-    .await
-    .unwrap();
-    let t0 = Instant::now();
-    let head = append(&log.log, "alpha", 9_999).await;
-    keeper.keep(head, t0, at(1)).await.unwrap();
-    keeper
-        .keep(head, t0 + Duration::from_secs(3600), at(2))
-        .await
-        .unwrap();
-    assert_eq!(log.count(), 0, "elapsed time must not publish");
-    let head = append(&log.log, "beta", 1).await;
-    keeper.keep(head, t0, at(3)).await.unwrap();
+    let seam = Seam::over(Arc::new(log.clone())).await.unwrap();
+    let snapshots = ServingSnapshots::of(seam.clone());
+    let tick = async || snapshots.keep(snapshots.cadence, "").await;
+    teach(&seam, "alpha", 9_999).await;
+    tick().await;
+    tick().await;
+    assert_eq!(log.count(), 0, "a tick before the count publishes nothing");
+    teach(&seam, "beta", 1).await;
+    tick().await;
     assert_eq!(log.count(), 1);
-    let head = append(&log.log, "gamma", 9_999).await;
-    keeper.keep(head, t0, at(4)).await.unwrap();
+    teach(&seam, "gamma", 9_999).await;
+    tick().await;
     assert_eq!(log.count(), 1, "count restarts at the publication");
-    let head = append(&log.log, "delta", 1).await;
-    keeper.keep(head, t0, at(5)).await.unwrap();
-    keeper
-        .keep(head, t0 + Duration::from_secs(7200), at(6))
-        .await
-        .unwrap();
+    let head = teach(&seam, "delta", 1).await;
+    tick().await;
+    tick().await;
     assert_eq!(log.count(), 2);
     assert_eq!(
         log.load_snapshot().await.unwrap().unwrap().covered_position,
@@ -480,25 +413,16 @@ async fn publications_follow_ten_thousand_events_and_not_elapsed_time() {
 #[tokio::test]
 async fn publications_cover_a_full_replay_and_the_writers_orderly_stop() {
     let log = Publications::default();
-    let head = append(&log.log, "alpha", 2).await;
-    let boot = crate::log_snapshot::boot(&log).await.unwrap();
-    assert_eq!(boot.replica.applied, head);
+    let head = teach(&serving(&log, CADENCE).await.seam, "alpha", 2).await;
+    let replayed = serving(&log, CADENCE).await;
+    assert_eq!(replayed.covered(), head);
     assert_eq!(log.count(), 1, "the full replay publishes once");
-    let restored = crate::log_snapshot::boot(&log).await.unwrap();
+    let snapshots = serving(&log, CADENCE).await;
     assert_eq!(log.count(), 1, "a restored boot does not publish");
 
-    let keeper = SnapshotKeeper::open(
-        Arc::new(log.clone()),
-        serving(&log).await,
-        CADENCE,
-        crate::log_snapshot::credited(&restored.report),
-    )
-    .await
-    .unwrap();
-    let writer = crate::writer::Writer::default();
-    let head = append(&log.log, "beta", 1).await;
-    writer
-        .finish(async move { keeper.flush(head, at(2)).await.unwrap() })
+    let head = teach(&snapshots.seam, "beta", 1).await;
+    crate::writer::Writer::default()
+        .finish(async move { snapshots.shutdown().await })
         .await;
     assert_eq!(log.count(), 2, "the final writer job publishes once");
     assert_eq!(
@@ -533,11 +457,8 @@ fn committed(id: &str) -> jojobot_domain::request::events::LedgerEvent {
 #[tokio::test]
 async fn a_snapshot_of_the_served_state_reads_no_batch_and_holds_every_family() {
     let log = Publications::default();
-    let writer = serving(&log).await;
-    let keeper = SnapshotKeeper::open(Arc::new(log.clone()), writer.clone(), SMALL, Position(0))
-        .await
-        .unwrap();
-    let seam = writer.seam().unwrap();
+    let snapshots = serving(&log, SMALL).await;
+    let seam = snapshots.seam.clone();
     teach(&seam, "homer", 1).await;
     seam.submit(vec![committed("beta")], Vec::new(), at(1))
         .await
@@ -545,7 +466,7 @@ async fn a_snapshot_of_the_served_state_reads_no_batch_and_holds_every_family() 
     let head = Position(2);
 
     let before = log.reads.load(std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(keeper.flush(head, at(2)).await.unwrap(), Some(head));
+    assert_eq!(snapshots.take_past(1, at(2)).await.unwrap(), Some(head));
     assert_eq!(
         log.reads.load(std::sync::atomic::Ordering::SeqCst),
         before,

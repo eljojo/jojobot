@@ -119,6 +119,7 @@ fn has(
 const SEAM_SITES: [&str; 28] = [
     "admit_behind",
     "admit_import",
+    "applied",
     "apply",
     "behind",
     "boot_report",
@@ -133,7 +134,6 @@ const SEAM_SITES: [&str; 28] = [
     "commit_check",
     "commit_head",
     "commit_unknown",
-    "holds_through",
     "import_check",
     "import_plan",
     "members_check",
