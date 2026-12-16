@@ -234,30 +234,47 @@ fn sabotage_probe_reads_its_named_log_and_keeps_unmeasured_runs_unmeasured() {
     fs::create_dir_all(&root).unwrap();
     let target = root.join("alpha.rs");
     let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/sabotage");
-    for (marker, kept, verdict) in [
-        (true, true, "DEPENDED ON"),
-        (false, true, "NOT MEASURED"),
-        (true, false, "DEPENDED ON"),
+    let escaped = r#"Output { status: ExitStatus(unix_wait_status(25856)), stdout: "", stderr: "\nthread 'main' (2523820) panicked at crates/jojobot-bar/src/plan.rs:93:53:\nSABOTAGE-PROBE-REACHED-THIS-SITE\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n" }"#;
+    let absent = escaped.replace("SABOTAGE-PROBE-REACHED-THIS-SITE", "no marker");
+    let source = format!("123 | {escaped}");
+    for (body, kept, verdict) in [
+        ("SABOTAGE-PROBE-REACHED-THIS-SITE\n", true, "DEPENDED ON"),
+        ("build stopped\n", true, "NOT MEASURED"),
+        ("SABOTAGE-PROBE-REACHED-THIS-SITE\n", false, "DEPENDED ON"),
+        (escaped, true, "DEPENDED ON"),
+        (escaped, false, "DEPENDED ON"),
+        (absent.as_str(), true, "NOT MEASURED"),
+        (source.as_str(), true, "NOT MEASURED"),
     ] {
         fs::write(&target, "let alpha = 1;\n").unwrap();
         let ran = support::output_fenced(
             Command::new(&tool)
                 .current_dir(&root)
                 .env("SABOTAGE_STATE_DIR", root.join("state"))
-                .args([target.to_str().unwrap(), "let alpha = 1;", "let alpha = 2;", "--"])
-                .args(["python3", "-c", r#"
+                .args([
+                    target.to_str().unwrap(),
+                    "let alpha = 1;",
+                    "let alpha = 2;",
+                    "--",
+                ])
+                .args([
+                    "python3",
+                    "-c",
+                    r#"
 import pathlib, sys
 probe = 'panic!' in pathlib.Path(sys.argv[1]).read_text()
-said = 'SABOTAGE-PROBE-REACHED-THIS-SITE\n' if probe and sys.argv[2] == 'true' else 'build stopped\n'
+said = sys.argv[2] if probe else 'build stopped\n'
 if sys.argv[3] == 'true':
     pathlib.Path('narrow alpha.log').write_text(said)
     print('log: narrow alpha.log (1 lines)')
 else:
     print(said)
+print('test result: FAILED. 0 passed; 1 failed;' if probe else 'test result: ok. 1 passed; 0 failed;')
 sys.exit(101 if probe else 0)
-"#])
+"#,
+                ])
                 .arg(&target)
-                .arg(marker.to_string())
+                .arg(body)
                 .arg(kept.to_string()),
         )
         .unwrap();

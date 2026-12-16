@@ -902,12 +902,32 @@ def classify(said, returncode):
     quoted source line always carries the compiler's gutter, so the test is a
     whole line rather than a substring.
 
+    A child panic can reach the log inside a Debug-rendered Output. Decode
+    only its stderr record and require the panic header before the marker;
+    compiler quotes and source text do not establish that a child panicked.
+
     A run that neither panicked nor succeeded says nothing: usually the panic
     could not be written where the site stands. **Reporting that as BLIND would
     tell somebody their case is worthless when nothing was measured.**
     """
-    if any(line.strip() == MARKER for line in said.splitlines()):
-        return DEPENDED_ON
+    for line in said.splitlines():
+        if line.strip() == MARKER:
+            return DEPENDED_ON
+        child = re.fullmatch(
+            r'Output \{ status: ExitStatus\([^"\n]+\), stdout: "(?:[^"\\]|\\.)*", stderr: ("(?:[^"\\]|\\.)*") \}',
+            line.strip(),
+        )
+        if child:
+            try:
+                stderr = json.loads(child[1])
+            except json.JSONDecodeError:
+                continue
+            if re.search(
+                r"(?m)^thread '[^\n]+'[^\n]* panicked at [^\n]+:\n"
+                + re.escape(MARKER) + r"(?:\n|$)",
+                stderr,
+            ):
+                return DEPENDED_ON
     return BLIND if returncode == 0 else NOT_MEASURED
 
 
