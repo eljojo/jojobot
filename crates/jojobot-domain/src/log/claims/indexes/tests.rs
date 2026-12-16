@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::super::tests::{
     apply, archived, body, claim, clear, created, key, object, record, replay, write,
@@ -7,8 +7,8 @@ use super::super::{
     ClaimEvent, FieldValue, KindId, MovedRecord, MovedWrite, ObjectBody, ObjectId, RecordId, State,
 };
 use super::{Located, claim_number};
-use crate::memory::FactStatus;
 use crate::memory::numbered::NUMBERS_BY;
+use crate::memory::{EntityId, FactStatus};
 
 fn thing(id: &str, parent: Option<&str>) -> ClaimEvent {
     ClaimEvent::ObjectCreated {
@@ -79,16 +79,69 @@ fn a_thing_folded_into_a_second_survivor_takes_its_children_with_it() {
         apply(&mut state, &event);
     }
     assert_eq!(
-        state.live_child_count(&object("o3")),
-        1,
-        "the child is counted under the second survivor"
+        state.children_before_merge(&object("o3")),
+        vec![object("o4")],
+        "the child is filed under the second survivor"
     );
-    assert_eq!(
-        state.live_child_count(&object("o2")),
-        0,
+    assert!(
+        state.children_before_merge(&object("o2")).is_empty(),
         "and no longer under the first"
     );
     assert_selecting_indexes_equal_a_recomputation(&state, "a second fold of one thing");
+}
+
+/// **What sits under a thing is counted live and archived apart, with the whole
+/// subtree.** The subtree is the live things reached through live children, so an
+/// archived child hides what sits under it. A thing folded into another and a thing that
+/// wears no handle are counted nowhere, and parents that loop are walked once. A live row
+/// the State does not hold counts under its parent and in the subtree above.
+#[test]
+fn what_sits_under_a_thing_is_counted_live_archived_and_whole() {
+    let mut state = State::default();
+    for (id, parent, archived) in [
+        ("project:atlas", None, false),
+        ("work:sigma", Some("project:atlas"), false),
+        ("work:delta", Some("work:sigma"), false),
+        ("work:kappa", Some("work:delta"), false),
+        ("work:omega", Some("work:sigma"), true),
+        ("work:rho", Some("work:omega"), false),
+        ("work:tau", Some("work:sigma"), false),
+        ("work:eta", Some("work:theta"), false),
+        ("work:theta", Some("work:eta"), false),
+        ("work:iota", Some("work:theta"), false),
+    ] {
+        apply(&mut state, &thing(id, None));
+        apply(&mut state, &moved_to(id, parent, archived));
+        apply(&mut state, &bound(id, id));
+    }
+    apply(&mut state, &thing("unnamed", Some("work:sigma")));
+    apply(&mut state, &merged("work:tau", "work:kappa", &[], &[]));
+
+    let delta = EntityId("work:delta".into());
+    let counts = |handle: &str, projected: &HashMap<&EntityId, usize>| {
+        let counted = state.child_counts(&EntityId(handle.into()), projected);
+        assert_eq!(counted.parent.as_str(), handle);
+        (counted.live, counted.archived, counted.subtree)
+    };
+    let none = HashMap::new();
+    for (handle, want) in [
+        ("project:atlas", (1, 0, 3)),
+        ("work:sigma", (1, 1, 2)),
+        ("work:delta", (1, 0, 1)),
+        ("work:kappa", (0, 0, 0)),
+        ("work:eta", (1, 0, 2)),
+        ("work:theta", (2, 0, 2)),
+        ("work:zeta", (0, 0, 0)),
+    ] {
+        assert_eq!(counts(handle, &none), want, "{handle}");
+    }
+    let joined = HashMap::from([(&delta, 2)]);
+    assert_eq!(counts("work:delta", &joined), (3, 0, 3), "its own rows");
+    assert_eq!(
+        counts("project:atlas", &joined),
+        (1, 0, 5),
+        "and from above"
+    );
 }
 
 /// A claim homed on `subject` that writes `value` to `k` at ordinal one.
@@ -1986,8 +2039,7 @@ fn assert_selecting_indexes_equal_a_recomputation(state: &State, context: &str) 
             .objects
             .iter()
             .filter(|(child, body)| {
-                !body.archived
-                    && !state.redirects.contains_key(*child)
+                !state.redirects.contains_key(*child)
                     && body
                         .parent
                         .as_ref()
@@ -1995,13 +2047,8 @@ fn assert_selecting_indexes_equal_a_recomputation(state: &State, context: &str) 
             })
             .map(|(child, _)| child.clone())
             .collect();
-        let got: BTreeSet<ObjectId> = state.live_children_of(&object(name)).cloned().collect();
-        assert_eq!(got, want, "{context}: the live children of {name}");
-        assert_eq!(
-            state.live_child_count(&object(name)),
-            want.len(),
-            "{context}: the count of the live children of {name}"
-        );
+        let got: BTreeSet<ObjectId> = state.children_before_merge(&parent).into_iter().collect();
+        assert_eq!(got, want, "{context}: the children of {name}");
     }
 }
 

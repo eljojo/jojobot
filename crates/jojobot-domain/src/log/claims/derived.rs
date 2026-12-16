@@ -4,8 +4,6 @@
 //!
 //! - [`State::things_of_kind`]: the things a browse offers, by the kind their handle names.
 //! - [`State::things_holding`]: the things whose folded fields hold a value under a key.
-//! - [`State::live_children_of`] and [`State::live_child_count`]: the things that stand and
-//!   are not archived, by the parent they are filed under now.
 //!
 //! **Each equals a recomputation from the State's own maps.** The generated run in
 //! `indexes::tests` holds that.
@@ -30,9 +28,6 @@ pub(super) struct Derived {
     /// The key and value pairs each thing holds.
     posted: SharedMap<ObjectId, Vec<(String, String)>>,
     postings: SharedMap<(String, String), Members>,
-    /// The parent, as a merge survivor, each live thing is filed under.
-    filed_under: SharedMap<ObjectId, ObjectId>,
-    live_children: SharedMap<ObjectId, Members>,
 }
 
 /// Take `member` out of the set `at` holds in `map`, and drop the set when it empties.
@@ -69,24 +64,6 @@ impl State {
             .flatten()
     }
 
-    /// **The things filed under `parent` now** (a merged parent is followed to its
-    /// survivor) that stand and are not archived.
-    pub fn live_children_of(&self, parent: &ObjectId) -> impl Iterator<Item = &ObjectId> + '_ {
-        self.derived
-            .live_children
-            .get(self.survivor(parent))
-            .into_iter()
-            .flatten()
-    }
-
-    /// How many things [`State::live_children_of`] names.
-    pub fn live_child_count(&self, parent: &ObjectId) -> usize {
-        self.derived
-            .live_children
-            .get(self.survivor(parent))
-            .map_or(0, OrdSet::len)
-    }
-
     /// The kind token a thing is filed under now: the one its handle names, for a thing
     /// that stands, is not archived and wears a handle. Whether the kind is known is
     /// asked when the index is read.
@@ -99,18 +76,8 @@ impl State {
         Some(token.to_string())
     }
 
-    /// The parent a thing counts under now, as a merge survivor, while it stands and is
-    /// not archived.
-    fn counted_parent(&self, object: &ObjectId) -> Option<ObjectId> {
-        let body = self.objects.get(object)?;
-        if body.archived || self.redirects.contains_key(object) {
-            return None;
-        }
-        Some(self.survivor(body.parent.as_ref()?).clone())
-    }
-
-    /// **Enter a thing again under its kind and its parent**, after its row, its handle
-    /// or a merge changed either.
+    /// **Enter a thing again under its kind**, after its row, its handle or a merge
+    /// changed it.
     pub(super) fn relist(&mut self, object: &ObjectId) {
         let kind = self.offered_kind(object);
         if self.derived.kind_of.get(object) != kind.as_ref() {
@@ -124,61 +91,6 @@ impl State {
                     .or_default()
                     .insert(object.clone());
                 self.derived.kind_of.insert(object.clone(), new);
-            }
-        }
-        let parent = self.counted_parent(object);
-        if self.derived.filed_under.get(object) != parent.as_ref() {
-            if let Some(old) = self.derived.filed_under.remove(object) {
-                take_out(&mut self.derived.live_children, &old, object);
-            }
-            if let Some(new) = parent {
-                self.derived
-                    .live_children
-                    .entry(new.clone())
-                    .or_default()
-                    .insert(object.clone());
-                self.derived.filed_under.insert(object.clone(), new);
-            }
-        }
-    }
-
-    /// **A merge folded `folded` into `survivor`**: what was filed under the folded thing
-    /// is filed under the survivor, and the folded thing is no longer offered or counted.
-    /// `before` is the end of the chain the folded thing was on before this merge, when it
-    /// was already folded: its children are filed under that end, so they are entered
-    /// again under where their parent leads now.
-    pub(super) fn relist_after_merge(
-        &mut self,
-        folded: &ObjectId,
-        survivor: &ObjectId,
-        before: Option<&ObjectId>,
-    ) {
-        for child in self
-            .derived
-            .live_children
-            .remove(folded)
-            .into_iter()
-            .flatten()
-        {
-            self.derived
-                .live_children
-                .entry(survivor.clone())
-                .or_default()
-                .insert(child.clone());
-            self.derived.filed_under.insert(child, survivor.clone());
-        }
-        self.relist(folded);
-        if let Some(end) = before {
-            let filed: Vec<ObjectId> = self
-                .derived
-                .live_children
-                .get(end)
-                .into_iter()
-                .flatten()
-                .cloned()
-                .collect();
-            for child in &filed {
-                self.relist(child);
             }
         }
     }

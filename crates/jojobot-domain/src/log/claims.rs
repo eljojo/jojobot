@@ -1389,7 +1389,7 @@ impl State {
             .get(folded)
             .map(|previous| self.survivor(previous).clone());
         self.redirects.insert(folded.clone(), named.clone());
-        self.relist_after_merge(folded, survivor, before.as_ref());
+        self.relist(folded);
         self.merge_positions.insert(folded.clone(), position);
         let mut under = self.folded_under.remove(folded).unwrap_or_default();
         under.insert(folded.clone());
@@ -1504,7 +1504,7 @@ impl State {
         self.held_fields.things.remove(folded);
         self.repost(folded);
         self.refold(survivor);
-        self.index_after_merge(folded, survivor, records, numbered);
+        self.index_after_merge(folded, survivor, before.as_ref(), records, numbered);
         // After the index: the folded thing's claims join the survivor's only there,
         // and the newest change is worked out from the claims the survivor homes.
         self.recompute_newest(survivor);

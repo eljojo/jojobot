@@ -1,6 +1,6 @@
 use super::*;
 use jiff::Timestamp;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// The version of an entity and of the things its served parts depend on.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -151,14 +151,10 @@ impl State {
                 self.field_ages_of(id, &declared).newest
             })
             .max();
-        let children: Vec<_> = below
-            .iter()
-            .filter_map(|id| self.handle_of(id).and_then(|handle| self.entity(&handle)))
-            .collect();
         Ok(EntityHeld {
             own: self.field_ages_of(object, &declared).newest,
             around,
-            children: memory::graph::ChildCounts::of(&children, &entity.id),
+            children: self.child_counts(&entity.id, &HashMap::new()),
             all_descendants: below.len(),
         })
     }

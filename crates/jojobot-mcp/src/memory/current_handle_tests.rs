@@ -164,8 +164,7 @@ async fn a_number_through_a_merged_collection_is_the_member_the_survivor_holds()
 }
 
 /// **Finding the thing or the parent a read names lists nothing**, here by a name it
-/// wore. A read of one thing lists every thing for its answer and once more for the
-/// count of what sits under it. A read of one kind lists that kind alone.
+/// wore. A read of one thing lists every thing once, for its answer. A read of one kind lists that kind alone.
 #[tokio::test]
 async fn a_read_of_a_named_thing_lists_no_second_time_to_find_it() {
     use jojobot_domain::memory::graph::{GraphQuery, Selection, walk_in_window};
@@ -184,7 +183,7 @@ async fn a_read_of_a_named_thing_lists_no_second_time_to_find_it() {
         ..Default::default()
     };
     for (select, found, listings) in [
-        (of_thing, "topic:omicron", 2),
+        (of_thing, "topic:omicron", 1),
         (of_parent, "thing:gamma", 0),
     ] {
         let query = GraphQuery {

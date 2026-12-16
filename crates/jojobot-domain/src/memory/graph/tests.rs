@@ -3762,55 +3762,8 @@ fn a_window_spends_one_room_over_the_sizes_it_is_given() {
 }
 
 // ---------------------------------------------------------------------------
-// H. Who sits under a subject: live, archived, and folded away
+// H. The order a container's decisions read in
 // ---------------------------------------------------------------------------
-
-#[test]
-fn children_are_counted_live_and_archived_apart_and_a_folded_one_is_not_counted() {
-    let parent = EntityId("project:atlas".into());
-    let under = |handle: &str| Entity {
-        parent: Some(parent.clone()),
-        ..entity(handle, handle)
-    };
-    let archived = Entity {
-        archived: Some(crate::memory::Archived {
-            reason: "no longer part of the plan".into(),
-            at: "2026-10-01T00:00:00Z".parse().expect("a moment"),
-        }),
-        ..under("work:omega")
-    };
-    let folded = Entity {
-        merged_into: Some(EntityId("work:sigma".into())),
-        ..under("work:tau")
-    };
-    let elsewhere = Entity {
-        parent: Some(EntityId("project:atlas-two".into())),
-        ..entity("work:kappa", "kappa")
-    };
-    let all = vec![
-        entity("project:atlas", "atlas"),
-        under("work:sigma"),
-        under("work:delta"),
-        archived,
-        folded,
-        elsewhere,
-    ];
-
-    let counts = ChildCounts::of(&all, &parent);
-
-    assert_eq!(counts.live, 2, "sigma and delta stand: {counts:?}");
-    assert_eq!(counts.archived, 1, "omega is counted apart: {counts:?}");
-    assert_eq!(
-        ChildCounts::of(&all, &EntityId("work:sigma".into())),
-        ChildCounts {
-            parent: EntityId("work:sigma".into()),
-            live: 0,
-            archived: 0,
-            subtree: 0
-        },
-        "a leaf has none"
-    );
-}
 
 /// **A container reads its decisions by the number they hold under the key it
 /// numbers by, then by handle.** A thread that numbers its decisions puts 2 before
@@ -3857,74 +3810,6 @@ fn decisions_read_by_number_when_the_container_numbers_them_and_by_handle_otherw
         order,
         ["cabinets-oak", "floor-tile"],
         "a container that numbers nothing reads by handle"
-    );
-}
-
-/// **Every thing's children are counted in one pass, with the whole subtree.**
-/// The subtree is the live things reached through live children, so an archived
-/// child hides what sits under it, as a page listing what stands would. A loop in
-/// the parents ends.
-#[test]
-fn every_things_children_and_subtree_are_counted_in_one_pass() {
-    let under = |handle: &str, parent: &str| Entity {
-        parent: Some(EntityId(parent.into())),
-        ..entity(handle, handle)
-    };
-    let archived = Entity {
-        archived: Some(crate::memory::Archived {
-            reason: "no longer part of the plan".into(),
-            at: "2026-10-01T00:00:00Z".parse().expect("a moment"),
-        }),
-        ..under("work:omega", "work:sigma")
-    };
-    let folded = Entity {
-        merged_into: Some(EntityId("work:kappa".into())),
-        ..under("work:tau", "work:sigma")
-    };
-    let all = vec![
-        entity("project:atlas", "atlas"),
-        under("work:sigma", "project:atlas"),
-        under("work:delta", "work:sigma"),
-        under("work:kappa", "work:delta"),
-        archived,
-        under("work:rho", "work:omega"),
-        folded,
-        under("work:eta", "work:theta"),
-        under("work:theta", "work:eta"),
-        under("work:iota", "work:theta"),
-    ];
-
-    let counts = ChildCounts::all(&all);
-    let of = |handle: &str| {
-        let counted = &counts[&EntityId(handle.into())];
-        (counted.live, counted.archived, counted.subtree)
-    };
-
-    assert_eq!(of("project:atlas"), (1, 0, 3), "sigma, delta, kappa");
-    assert_eq!(
-        of("work:sigma"),
-        (1, 1, 2),
-        "omega is apart, rho under it is hidden"
-    );
-    assert_eq!(of("work:delta"), (1, 0, 1));
-    assert!(
-        !counts.contains_key(&EntityId("work:kappa".into())),
-        "a leaf has none"
-    );
-    assert_eq!(
-        of("work:eta"),
-        (1, 0, 2),
-        "the loop is walked once: theta, and iota under it"
-    );
-    assert_eq!(
-        of("work:theta"),
-        (2, 0, 2),
-        "eta and iota, and eta's own child theta is the start"
-    );
-    assert_eq!(
-        ChildCounts::of(&all, &EntityId("work:sigma".into())),
-        counts[&EntityId("work:sigma".into())],
-        "one parent read alone counts what the pass counts"
     );
 }
 

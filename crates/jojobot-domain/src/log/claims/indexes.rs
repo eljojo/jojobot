@@ -16,12 +16,13 @@
 //! **Each index equals a recomputation from the final state.** The tests hold
 //! that against a generated run of events.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::super::shared_map::SharedMap;
 use super::{ClaimBody, FieldValue, KeyId, MovedRecord, ObjectId, RecordId, State};
 use crate::memory::{
-    self, FactStatus,
+    self, EntityId, FactStatus,
+    graph::ChildCounts,
     numbered::{NUMBERS_BY, whole_number},
 };
 
@@ -685,6 +686,7 @@ impl State {
         &mut self,
         folded: &ObjectId,
         survivor: &ObjectId,
+        before: Option<&ObjectId>,
         records: &[MovedRecord],
         numbered: bool,
     ) {
@@ -756,6 +758,28 @@ impl State {
                 .entry(survivor.clone())
                 .or_default()
                 .extend(children);
+        }
+        // `before` is the end of the chain the folded thing was already on: its
+        // children are filed there, and their parent leads to the survivor now.
+        for child in before
+            .and_then(|end| self.indexes.children.get(end))
+            .cloned()
+            .unwrap_or_default()
+        {
+            let parent = self
+                .objects
+                .get(&child)
+                .and_then(|body| body.parent.as_ref());
+            if parent.is_some_and(|parent| self.survivor(parent) == survivor) {
+                if let Some(held) = before.and_then(|end| self.indexes.children.get_mut(end)) {
+                    held.remove(&child);
+                }
+                self.indexes
+                    .children
+                    .entry(survivor.clone())
+                    .or_default()
+                    .insert(child);
+            }
         }
         // A redirect the store never numbered folds the object and is not counted.
         if numbered {
@@ -949,6 +973,56 @@ impl State {
             .skip(1)
             .filter(|object| !self.redirects.contains_key(object))
             .collect()
+    }
+
+    /// **How many things sit under `parent`**: its direct children that stand, those
+    /// archived, and every thing that stands anywhere below it. An archived child hides
+    /// what sits under it, and parents that loop are walked once. `projected` is how
+    /// many live rows the State does not hold sit directly under each thing.
+    pub(crate) fn child_counts(
+        &self,
+        parent: &EntityId,
+        projected: &HashMap<&EntityId, usize>,
+    ) -> ChildCounts {
+        let mut counts = ChildCounts {
+            parent: parent.clone(),
+            live: 0,
+            archived: 0,
+            subtree: 0,
+        };
+        let Some(root) = self.resolve(parent.as_str()) else {
+            return counts;
+        };
+        let mut seen = BTreeSet::from([root]);
+        let mut next = vec![root];
+        while let Some(node) = next.pop() {
+            let direct = node == root;
+            if !projected.is_empty()
+                && let Some(rows) = self.handle_of(node).and_then(|id| projected.get(&id))
+            {
+                counts.live += if direct { *rows } else { 0 };
+                counts.subtree += rows;
+            }
+            for child in self.indexes.children.get(node).into_iter().flatten() {
+                let served = self
+                    .own_handle_of(child)
+                    .is_some_and(|id| id.kind().is_some());
+                if !served || self.redirects.contains_key(child) {
+                    continue;
+                }
+                let archived = self.objects.get(child).is_none_or(|body| body.archived);
+                match (direct, archived) {
+                    (true, true) => counts.archived += 1,
+                    (true, false) => counts.live += 1,
+                    (false, _) => {}
+                }
+                if !archived && seen.insert(child) {
+                    counts.subtree += 1;
+                    next.push(child);
+                }
+            }
+        }
+        counts
     }
 
     /// **The numbers a claim once held under `key` in `container` that nobody

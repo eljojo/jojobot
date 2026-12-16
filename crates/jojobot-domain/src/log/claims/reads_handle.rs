@@ -650,8 +650,8 @@ impl Reads {
     /// **The newest write and the child counts of each thing named**, from one
     /// lend of the State and no document of any thing: the values a counted walk
     /// gives the same things. The newest write is the one [`Reads::field_ages`]
-    /// serves, so a thing the State cannot serve has none. The counts come from
-    /// one inventory of the State, so a thing with nothing under it has none.
+    /// serves, so a thing the State cannot serve has none. A thing with nothing
+    /// under it has no counts.
     pub async fn counted(
         &self,
         things: &[EntityId],
@@ -667,7 +667,6 @@ impl Reads {
             self.reload_if_stale().await?;
         }
         self.at(|state| {
-            let mut children = memory::graph::ChildCounts::all(&state.listing());
             things
                 .iter()
                 .map(|thing| {
@@ -676,7 +675,8 @@ impl Reads {
                     })
                     .ok()
                     .flatten();
-                    (thing.clone(), (newest, children.remove(thing)))
+                    let children = state.child_counts(thing, &HashMap::new()).if_any();
+                    (thing.clone(), (newest, children))
                 })
                 .collect()
         })
