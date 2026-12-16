@@ -1,4 +1,4 @@
-//! Resolve a selection's parent before matching children against it.
+//! Resolve the names of a selection before matching children against it.
 
 use super::*;
 
@@ -15,24 +15,34 @@ pub(super) async fn parent(
     // it would read as "there is none", and a caller could not repair the typo
     // from it.
     //
-    // **The listing stays the kind's own when the parent is of that kind.** A
-    // parent of another kind (a project's work) is not in it, so only then is the
-    // whole listing asked for, to find the parent or to screen a miss against.
+    // **A kind's own listing is too small to screen a miss against**, so only a miss
+    // asks for the whole one.
     let Some(parent) = &select.parent else {
         return Ok(None);
     };
-    let former = store.former_handles().await?;
+    if let Some(found) = current(store, sessions, parent).await? {
+        return Ok(Some(found));
+    }
     let mut everything: Option<Vec<Entity>> = None;
-    let mut found = crate::memory::resolve_handle(parent, entities, &former).map(|e| e.id.clone());
-    if found.is_none() && kind_listing {
+    if kind_listing {
         let mut all = store.list_entities(None).await?;
         all.extend(sessions.iter().filter_map(|doc| doc.entity.clone()));
-        found = crate::memory::resolve_handle(parent, &all, &former).map(|e| e.id.clone());
         everything = Some(all);
     }
-    if found.is_none() {
-        let screened = everything.as_deref().unwrap_or(entities);
-        return Err(unknown_entity(store, sessions, select, parent, screened)?);
+    let screened = everything.as_deref().unwrap_or(entities);
+    Err(unknown_entity(store, sessions, select, parent, screened)?)
+}
+
+/// **The handle a name answers to now**: a run answers to its own, and every other
+/// name is resolved in the State. `None` when nothing ever answered to it.
+pub(super) async fn current(
+    store: &Reads,
+    sessions: &[DocScan],
+    name: &EntityId,
+) -> Result<Option<EntityId>, MemoryError> {
+    let mut runs = sessions.iter().filter_map(|doc| doc.entity.as_ref());
+    if runs.any(|run| &run.id == name) {
+        return Ok(Some(name.clone()));
     }
-    Ok(found)
+    Ok(store.resolve(name).await?.map(|(_, handle)| handle))
 }

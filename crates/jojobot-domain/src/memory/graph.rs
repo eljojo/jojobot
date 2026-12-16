@@ -3760,15 +3760,12 @@ async fn walk_past(
     // this walk gates on the current index alone and refuses it, which is
     // the bug this rule closes.
     let resolved_subject = match &select.subject {
-        Some(subject) => {
-            let former = store.former_handles().await?;
-            match super::resolve_handle(subject, &entities, &former) {
-                Some(current) => Some(current.id.clone()),
-                None => {
-                    return Err(unknown_entity(store, sessions, select, subject, &entities)?);
-                }
+        Some(subject) => match addresses::current(store, sessions, subject).await? {
+            Some(current) => Some(current),
+            None => {
+                return Err(unknown_entity(store, sessions, select, subject, &entities)?);
             }
-        }
+        },
         None => None,
     };
     let resolved_parent =
@@ -3800,11 +3797,10 @@ async fn walk_past(
         Some(Trace::Entity(id)) => Some(id),
         Some(Trace::Key(_)) | None => None,
     };
-    if let Some(home) = traced_home {
-        let former = store.former_handles().await?;
-        if let Some(current) = super::resolve_handle(home, &entities, &former) {
-            *home = current.id.clone();
-        }
+    if let Some(home) = traced_home
+        && let Some(current) = addresses::current(store, sessions, home).await?
+    {
+        *home = current;
     }
     let query = &query;
     let select = &query.select;
