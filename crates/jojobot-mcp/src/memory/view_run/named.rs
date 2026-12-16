@@ -1,5 +1,4 @@
 use super::*;
-use jojobot_domain::log::claims::State;
 use jojobot_domain::memory::{kinds, types::DeclaredType, view_inputs};
 use jojobot_query_api::{Board, ViewAnswer, ViewOutcome, ViewRequest};
 
@@ -7,16 +6,6 @@ pub(crate) async fn read_view(reads: &Reads, view: &EntityId) -> Result<graph::A
     let held = reads.fields(view).await?;
     let facts = reads.recall(view).await?;
     Ok(graph::asked_by_view(&held, &facts))
-}
-
-pub(crate) fn bind_view(
-    asked: graph::Asked,
-    view: &EntityId,
-    given: &BTreeMap<String, String>,
-    state: &State,
-    today: jiff::civil::Date,
-) -> Result<(graph::Asked, Option<EntityId>), view_inputs::Refusal> {
-    asked.filled(view.as_str(), given, state, today)
 }
 
 pub(super) async fn prepare(
@@ -46,7 +35,7 @@ pub(super) async fn prepare(
             (
                 Reads::list_entities_from(state, None),
                 unasked,
-                bind_view(asked, &view, &given, state, today),
+                asked.filled(view.as_str(), &given, state, today),
             )
         })
         .map_err(named)?;

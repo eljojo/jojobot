@@ -26,7 +26,7 @@ use jojobot_domain::memory::search::DocScan;
 use jojobot_domain::memory::{EntityId, EntityKind, MemoryError};
 
 mod named;
-pub(crate) use named::{bind_view, board_of};
+pub(crate) use named::{board_of, read_view};
 
 use super::list_ticks::TickRead;
 use super::ready;

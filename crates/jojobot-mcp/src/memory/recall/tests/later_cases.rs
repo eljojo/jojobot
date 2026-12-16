@@ -773,6 +773,22 @@ async fn a_view_that_cannot_be_read_stops_the_lookup_and_is_not_no_such_view() {
     );
 }
 
+/// **A view made with no keys is a view**, so the lookup finds it, and a name that no
+/// view has is refused.
+#[tokio::test]
+async fn a_view_with_no_keys_is_found_and_an_unknown_name_is_refused() {
+    let handler = handler();
+    handler
+        .add_entity(Parameters(add_args("view", "view:alpha", "Alpha")))
+        .await
+        .expect("add ok");
+    let day = jiff::civil::date(2026, 11, 22);
+    let found = handler.asked_by_name("alpha", of_nothing(), day).await;
+    assert!(found.is_ok(), "the view is found");
+    let unknown = handler.asked_by_name("beta", of_nothing(), day).await;
+    assert!(matches!(unknown, Err(ViewStop::Said(_))), "no view has it");
+}
+
 /// **A walk in along `parent` follows the KEY called parent on records, and not the tree**
 /// (rule 130 for what it may name). `parent` is declared a reference key on vouchers, so
 /// the relation is accepted, and it reaches records whose `parent` field points at the

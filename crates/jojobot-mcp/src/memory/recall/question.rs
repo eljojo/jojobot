@@ -95,18 +95,6 @@ impl Jojobot {
                 }
             }
         };
-        // **A readiness ask with no kind means the work kind.** A walk over every
-        // kind would count a person as ready, so a view that asks it and selects
-        // nothing is asked of work. A call that named a kind or a subject keeps
-        // it: `depends_on` is read by its key on any kind.
-        let args = if readiness_asked.is_some() && args.kind.is_none() && args.subject.is_none() {
-            RecallArgs {
-                kind: Some(EntityKind::WORK.as_token().to_string()),
-                ..args
-            }
-        } else {
-            args
-        };
         // **The name is resolved to its declaration here, once**, exactly as
         // `search` resolves it: everything below takes the keys rather than
         // the name, and a name nobody declared is answered where the roster to

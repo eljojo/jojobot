@@ -939,105 +939,54 @@ impl Jojobot {
         today: jiff::civil::Date,
     ) -> Result<ViewFilled, ViewStop> {
         let handle = view_handle(named);
-        let held = self.reads.fields(&handle).await;
-        let held = match held {
-            Ok(held) if !held.is_empty() => held,
-            // **A read the store could not serve is not "no such view".**
-            Err(e) if super::declined::is_a_failed_read(&e) => {
-                return Err(ViewStop::Outage(e));
-            }
-            // **No view under that name.** The candidates are the views that
-            // exist, which is what a caller who guessed a name needs — and it
-            // costs one read they were about to make anyway.
-            _ => {
-                let known = self
-                    .reads
-                    .list_entities(Some(EntityKind::VIEW))
-                    .await
-                    .map_err(ViewStop::Outage)?;
-                // **A view made with no keys is a view.** It holds no fields, which
-                // is what "no view under that name" looks like from here, so the
-                // list of views settles which it is. Such a view goes on to the
-                // refusal that names it and the keys that would narrow it.
-                if known.iter().any(|view| view.id == handle) {
-                    Default::default()
-                } else {
-                    return Err(ViewStop::said(no_such_view(&handle, &known)));
-                }
+        let refused = |nearest: &[_], words: String| {
+            ViewStop::said(blocked_body("AskedByName", &handle, nearest, words))
+        };
+        let cannot_run = |why: String| {
+            let view = handle.as_str();
+            refused(
+                &[],
+                format!("Nothing was read: the view '{view}' cannot be run{why}"),
+            )
+        };
+        let asked = match view_run::read_view(&self.reads, &handle).await {
+            Ok(asked) => asked,
+            // **A read the store could not serve is not "no such view"**, and a view
+            // run without its filters would answer with every thing it selects
+            // (rules 130 and 473).
+            Err(e) if super::declined::is_a_failed_read(&e) => return Err(ViewStop::Outage(e)),
+            // The candidates are the views that exist, which is what a caller who
+            // guessed a name needs.
+            Err(_) => {
+                let known = self.reads.list_entities(Some(EntityKind::VIEW)).await;
+                let known = known.map_err(ViewStop::Outage)?;
+                return Err(ViewStop::said(no_such_view(&handle, &known)));
             }
         };
-        // **The view's own keys and its own records, read where the page
-        // reads them** (rule 51). A filter is a record on the view, so
-        // reading the view's question needs its facts beside its fields. A
-        // read of them that fails is the outage, as every other read this
-        // view needs is: answering without them would run the question with no
-        // filter and hand back every thing it selects as though that were the
-        // answer (rule 473).
-        let facts = self.reads.recall(&handle).await.map_err(ViewStop::Outage)?;
-        let asked = graph::asked_by_view(&held, &facts);
-        // **The call's inputs are bound to what the view declares, and the view is
-        // filled from them**, through the one function the page fills a view
-        // through. A call that does not fit is refused naming what the view takes,
-        // and nothing else runs. Handles are bound by the resolvers a write uses:
-        // the current and former names of a thing, and the nearest things when a
-        // handle names nothing.
-        let given = match inputs_as_text(args.inputs.as_ref()) {
-            Ok(given) => given,
-            Err(words) => {
-                return Err(ViewStop::said(blocked_body(
-                    "AskedByName",
-                    &handle,
-                    &[],
-                    words,
-                )));
-            }
-        };
-        let filled = self
+        let given = inputs_as_text(args.inputs.as_ref()).map_err(|words| refused(&[], words))?;
+        let (asked, view_parent) = self
             .reads
-            .at(|state| view_run::bind_view(asked, &handle, &given, state, today))
-            .map_err(ViewStop::Outage)?;
-        let (asked, view_parent) = match filled {
-            Ok(filled) => filled,
-            Err(refused) => {
-                return Err(ViewStop::said(blocked_body(
-                    "AskedByName",
-                    &handle,
-                    &refused.nearest,
-                    refused.words,
-                )));
-            }
-        };
-        // **The view's own filters, handed on whole.** Whether they apply is
-        // decided once, where the query is built: the caller's own `fields`
-        // replace them there.
-        let view_filters = asked.filters.clone();
-        // **The view's own `where` has to read, unless the caller brought one.** A
-        // `where` past a cap, or one that does not parse, was stored before the cap
-        // or by an edit outside jojobot. The caller's call is not what is wrong, so
-        // the answer is about the view: its name, what its line broke, and that
-        // rewriting the line is the fix. Not asked when the caller's own `where`
-        // wins, because the view's is not the one that runs.
+            .at(|state| asked.filled(handle.as_str(), &given, state, today))
+            .map_err(ViewStop::Outage)?
+            .map_err(|stop| refused(&stop.nearest, stop.words))?;
+        // **The view's own `where` has to read, unless the caller brought one.** One
+        // that does not was stored before a cap, or by an edit outside jojobot, so
+        // the refusal is about the view and not about the call.
         if args.expression.is_none()
             && let Some(line) = asked.expression.as_deref()
-            && let Err(why) = filter::expression::reads_saved(line)
         {
-            return Err(ViewStop::said(blocked_body(
-                "AskedByName",
-                &handle,
-                &[],
-                format!(
-                    "Nothing was read: the view '{}' cannot be run, because its stored `where` \
-                     does not read: {why}. Rewrite the view's `where` (capture on the view with \
-                     `sets`, or update_fact on the record that holds it), or ask with a `where` of \
-                     your own, which runs in its place.",
-                    handle.as_str()
-                ),
-            )));
+            filter::expression::reads_saved(line).map_err(|why| {
+                cannot_run(format!(
+                    ", because its stored `where` does not read: {why}. Rewrite the view's \
+                     `where` (capture on the view with `sets`, or update_fact on the record that \
+                     holds it), or ask with a `where` of your own, which runs in its place."
+                ))
+            })?;
         }
-        // **The view's ordering reads as one line**, and a view whose ordering
-        // does not read is a view that cannot be run: said here, with its name.
-        let view_order = match asked.ordering() {
-            Ok(order) => order.map(|order| OrderArgs {
+        let view_order = asked
+            .ordering()
+            .map_err(|why| cannot_run(format!(". {why}")))?
+            .map(|order| OrderArgs {
                 direction: Some(
                     match order.direction {
                         filter::Direction::Ascending => "ascending",
@@ -1046,19 +995,7 @@ impl Jojobot {
                     .to_string(),
                 ),
                 key: order.key,
-            }),
-            Err(why) => {
-                return Err(ViewStop::said(blocked_body(
-                    "AskedByName",
-                    &handle,
-                    &[],
-                    format!(
-                        "Nothing was read: the view '{}' cannot be run. {why}",
-                        handle.as_str()
-                    ),
-                )));
-            }
-        };
+            });
         Ok((
             RecallArgs {
                 // **The caller's own `where`, `scope` and `order` win whole**,
@@ -1066,7 +1003,12 @@ impl Jojobot {
                 expression: args.expression.or(asked.expression),
                 scope: args.scope.or(asked.scope),
                 order: args.order.or(view_order),
-                kind: args.kind.or(asked.selects),
+                // **A readiness ask with no kind means the work kind**: a walk over every
+                // kind would count a person as ready. A named subject keeps its own kind.
+                kind: args.kind.or(asked.selects).or_else(|| {
+                    (asked.ready.is_some() && args.subject.is_none())
+                        .then(|| EntityKind::WORK.as_token().to_string())
+                }),
                 parent: args.parent.or(view_parent.map(|parent| parent.to_string())),
                 facts: args.facts.or(asked.facts.then_some(true)),
                 prose: args.prose.or(asked.prose.then_some(true)),
@@ -1092,7 +1034,9 @@ impl Jojobot {
                 }),
                 ..args
             },
-            view_filters,
+            // Whether they apply is decided once, where the query is built: the
+            // caller's own `fields` replace them there.
+            asked.filters,
             asked.ready,
             asked.overdue,
         ))
