@@ -124,6 +124,17 @@ impl Writing<'_> {
         layers
     }
 
+    /// The teaching on claims, once a session, for a verb that writes one.
+    pub(crate) async fn claims_taught(&self) -> Option<Layer> {
+        use crate::teaching::{CLAIMS_DOMAIN, CLAIMS_TEACHING};
+        let untaught = self.server.untaught(CLAIMS_DOMAIN, &self.caller).await;
+        untaught.then(|| {
+            Layer::core(CLAIMS_DOMAIN, CLAIMS_TEACHING.into())
+                .in_slot("teaching")
+                .taught_once(CLAIMS_DOMAIN)
+        })
+    }
+
     pub(crate) fn receipt(&self, mut body: serde_json::Value, layers: Vec<Layer>) -> Answer {
         self.reads.note(&mut body);
         super::receipt::composed_receipt(body, layers)

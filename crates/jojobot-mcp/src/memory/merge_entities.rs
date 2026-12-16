@@ -15,7 +15,6 @@ pub(crate) use descriptions::MERGE_OWN_THOUGHT;
 pub(crate) use descriptions::ROLE_GATE;
 
 use super::*;
-use crate::teaching::{CLAIMS_DOMAIN, CLAIMS_TEACHING};
 
 /// Arguments to `merge_entities`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -66,22 +65,21 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<MergeArgs>,
     ) -> Result<Answer, McpError> {
-        let caller = match self.identified_for_write(args.sid.as_deref()).await {
-            Ok(caller) => caller,
-            Err(refused) => return Ok(refused),
-        };
+        Halt::settle(self.merge_entities_call(args).await)
+    }
+
+    async fn merge_entities_call(&self, args: MergeArgs) -> Result<Answer, Halt> {
+        let mut call = self.writing("merge_entities", args.sid.as_deref()).await?;
         let duplicate = EntityId(args.duplicate.trim().to_string());
         let survivor = EntityId(args.survivor.trim().to_string());
         // **A voucher is issued, never folded into another thing or made the
         // survivor of one.** Judged on both handles' kinds.
         for side in [&duplicate, &survivor] {
             if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(side) {
-                return memory_declined("merge_entities", refused);
+                return Err(call.declined(refused));
             }
         }
-        let date = self
-            .dated(args.recorded_at.as_deref(), args.sid.as_deref())
-            .await?;
+        let date = call.day(args.recorded_at.as_deref()).await?;
 
         // **A merge of lists or documents mints keys on the survivor from a read
         // of both**, so it holds both placement locks, in one order, from before
@@ -89,10 +87,9 @@ impl Jojobot {
         let _placing = if jojobot_domain::memory::entries::places_its_records(duplicate.kind())
             || jojobot_domain::memory::entries::places_its_records(survivor.kind())
         {
-            match self.hold_placing_both(&duplicate, &survivor).await {
-                Ok(held) => held,
-                Err(e) => return memory_declined("merge_entities", e),
-            }
+            self.hold_placing_both(&duplicate, &survivor)
+                .await
+                .map_err(|e| call.declined(e))?
         } else {
             Vec::new()
         };
@@ -103,87 +100,66 @@ impl Jojobot {
             .refuses_a_merge_too_big_to_read(&duplicate, &survivor, args.reason.as_deref(), date)
             .await
         {
-            return memory_declined("merge_entities", refused);
+            return Err(call.declined(refused));
         }
         // **A merge that would leave the survivor bot's boot over the ceiling is
         // refused before anything moves**, as a star on it would be: the
         // survivor boots with the duplicate's rules and names.
-        let floor_reads = super::reads_left::ReadsLeft::default();
         if let Some(refused) = self
-            .refuses_a_boot_floor_for_merge(&duplicate, &survivor, &floor_reads)
+            .refuses_a_boot_floor_for_merge(&duplicate, &survivor, &call.reads)
             .await
         {
-            return memory_declined("merge_entities", refused);
+            return Err(call.declined(refused));
         }
         // **A merge carries the duplicate's record number onto the survivor, so it
         // asks the question an edit of that number asks**, through the one helper
         // every verb that sets the number reaches: a bot that filled the survivor
         // is not licensed to raise it, whether it wrote a thought or only notes.
-        match self.reads.fields(&duplicate).await {
-            Ok(carried) => {
-                if let Some(number) = carried.get(jojobot_domain::memory::capacity::RECORD_CAPACITY)
-                {
-                    let sent = std::collections::BTreeMap::from([(
-                        jojobot_domain::memory::capacity::RECORD_CAPACITY.to_string(),
-                        number.clone(),
-                    )]);
-                    if let Some(refused) = self
-                        .refuses_a_filler_widening(
-                            "merge_entities",
-                            &survivor,
-                            &caller.bot,
-                            &sent,
-                            &[],
-                        )
-                        .await?
-                    {
-                        return Ok(refused);
-                    }
-                }
+        let carried = self
+            .reads
+            .fields(&duplicate)
+            .await
+            .map_err(|e| call.declined(e))?;
+        let capacity = jojobot_domain::memory::capacity::RECORD_CAPACITY;
+        if let Some(number) = carried.get(capacity) {
+            let sent = [(capacity.to_string(), number.clone())].into();
+            if let Some(refused) = self
+                .refuses_a_filler_widening(
+                    "merge_entities",
+                    &survivor,
+                    &call.caller.bot,
+                    &sent,
+                    &[],
+                )
+                .await?
+            {
+                return Err(refused.into());
             }
-            Err(e) => return memory_declined("merge_entities", e),
         }
         // **A merge into the caller's own bot carries the duplicate's ceiling
         // onto it, and the store decides that in the same act as the merge.**
         // A check made here, before the merge, left a gap a second session of
         // the same bot could write a ceiling into.
-        // **Both things as they stand before the write**, for the receipt's
-        // account of what the write changed on each.
-        let duplicate_before = self.as_it_stands(&duplicate).await;
-        let survivor_before = self.as_it_stands(&survivor).await;
-        // **A write that landed is never reported as failed** (rule 130): see
-        // `capture`'s own note on the same shape.
-        //
+        call.watch(&duplicate).await;
+        call.watch(&survivor).await;
         // **A merge into a bot request that changes its folded spec carries the
         // next generation**, which the store writes in the same act from the claims
         // State: this verb works out no number.
-        let merged = jojobot_domain::request::armed(self.writes.merge(
+        let done = jojobot_domain::request::armed(self.writes.merge(
             &duplicate,
             &survivor,
             args.reason.as_deref(),
             date,
-            &caller.bot,
-            Some(caller.sid.as_str()),
+            &call.caller.bot,
+            Some(call.caller.sid.as_str()),
         ))
-        .await;
-        let (done, fold_behind) = match merged {
-            Ok(done) => (done, None),
-            Err(MemoryError::FoldBehind {
-                landed: Landed::Merge(done),
-                behind,
-                ..
-            }) => (*done, Some(behind)),
-            Err(e) => return memory_declined("merge_entities", e),
-        };
+        .await
+        .map_err(|e| call.declined(e))?;
         self.registry.note_merged(done.folded.as_str());
-        self.beat(
-            "merge_entities",
-            &duplicate.to_string(),
-            args.sid.as_deref(),
-        )
-        .await;
-        let mut layers = Vec::new();
-        let mut body = serde_json::json!({
+        let mut layers = call
+            .landed(duplicate.as_str(), &[&done.folded, &done.survivor.id])
+            .await;
+        let body = serde_json::json!({
             "survivor": entity_json(&done.survivor),
             // **The handle that went, said back with where it now sends a
             // reader.** A recall of it answers that it was merged and names the
@@ -209,28 +185,8 @@ impl Jojobot {
                 done.survivor.id.as_str(),
             ),
         });
-        let changed = match fold_behind {
-            Some(_) => crate::changed::Changed::not_read(),
-            None => self
-                .changed_on(&duplicate_before, &done.folded)
-                .await
-                .and(self.changed_on(&survivor_before, &done.survivor.id).await),
-        };
-        layers.extend(changed.layers());
-        floor_reads.note(&mut body);
-        layers.extend(
-            fold_behind
-                .into_iter()
-                .flat_map(crate::answer::fold_behind_layers),
-        );
-        if self.untaught(CLAIMS_DOMAIN, &caller).await {
-            layers.push(
-                crate::answer::compose::Layer::core(CLAIMS_DOMAIN, CLAIMS_TEACHING.into())
-                    .in_slot("teaching")
-                    .taught_once(CLAIMS_DOMAIN),
-            );
-        }
-        Ok(super::receipt::composed_receipt(body, layers))
+        layers.extend(call.claims_taught().await);
+        Ok(call.receipt(body, layers))
     }
 }
 

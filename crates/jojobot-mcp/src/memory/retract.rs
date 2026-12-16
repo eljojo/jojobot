@@ -6,7 +6,6 @@
 mod descriptions;
 
 use super::*;
-use crate::teaching::{CLAIMS_DOMAIN, CLAIMS_TEACHING};
 
 /// Arguments to `retract`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -79,12 +78,11 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<RetractArgs>,
     ) -> Result<Answer, McpError> {
-        // Refused here, before anything is written — see
-        // [`Jojobot::attributable`].
-        let caller = match self.identified_for_write(args.sid.as_deref()).await {
-            Ok(caller) => caller,
-            Err(refused) => return Ok(refused),
-        };
+        Halt::settle(self.retract_call(args).await)
+    }
+
+    async fn retract_call(&self, args: RetractArgs) -> Result<Answer, Halt> {
+        let mut call = self.writing("retract", args.sid.as_deref()).await?;
         let address = match FactAddress::parse(&args.address) {
             Ok(address) => address,
             Err(e) => {
@@ -92,23 +90,21 @@ impl Jojobot {
                 // taken back.** The way to replace or withdraw one is on the
                 // verb that sends.
                 if let Some(refused) = self.refuses_a_message_id(&args.address).await {
-                    return Ok(refused);
+                    return Err(refused.into());
                 }
-                return Err(memory_error(e));
+                return Err(memory_error(e).into());
             }
         };
-        let address = match self.address_a_write_is_judged_under(address).await {
-            Ok(address) => address,
-            Err(e) => return memory_declined("retract", e),
-        };
-        let date = self
-            .dated(args.recorded_at.as_deref(), args.sid.as_deref())
-            .await?;
+        let address = self
+            .address_a_write_is_judged_under(address)
+            .await
+            .map_err(|e| call.declined(e))?;
+        let date = call.day(args.recorded_at.as_deref()).await?;
 
         let carried = match self.reads.recall(&address.home).await {
             Ok(carried) => carried,
             Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
-            Err(e) => return memory_declined("retract", e),
+            Err(e) => return Err(call.declined(e)),
         };
         let record = carried.iter().find(|fact| fact.id == address.local);
         // What the thing holds before the record comes off it, for the receipt's
@@ -118,39 +114,25 @@ impl Jojobot {
             None => None,
         };
 
-        // **The thing as it stands before the write**, for the receipt's account
-        // of what the write changed.
-        let before = self.as_it_stands(&address.home).await;
-        // **A write that landed is never reported as failed** (rule 130): see
-        // `capture`'s own note on the same shape.
-        //
+        call.watch(&address.home).await;
         // **Taking back a claim of a bot request that changes its folded spec
         // makes the next generation in the store**, on a claim of its own written
         // in the same act. The verb sends no number.
-        let reads = std::sync::Arc::new(super::reads_left::ReadsLeft::default());
-        let withdrawn = Box::pin(jojobot_domain::log::claims::job::within(
+        let taken_back = Box::pin(jojobot_domain::log::claims::job::within(
             self.capture_job(
-                &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
-                std::sync::Arc::clone(&reads),
+                &jojobot_domain::actor::Actor::Bot(call.caller.bot.clone()),
+                std::sync::Arc::clone(&call.reads),
             ),
             jojobot_domain::request::armed(self.writes.retract(
                 &address,
                 args.reason.as_deref(),
                 date,
-                &caller.bot,
-                Some(caller.sid.as_str()),
+                &call.caller.bot,
+                Some(call.caller.sid.as_str()),
             )),
         ))
-        .await;
-        let (taken_back, fold_behind) = match withdrawn {
-            Ok(taken_back) => (taken_back, None),
-            Err(MemoryError::FoldBehind {
-                landed: Landed::Retraction(taken_back),
-                behind,
-                ..
-            }) => (*taken_back, Some(behind)),
-            Err(e) => return memory_declined("retract", e),
-        };
+        .await
+        .map_err(|e| call.declined(e))?;
         // **What was built on it, said at the moment it is taken back.** That
         // is when the question is asked and it is the moment a caller can still
         // act on the answer — nothing here changes those claims, because what
@@ -162,14 +144,15 @@ impl Jojobot {
         let standing_on = match self.reads.built_on(&address).await {
             Ok(standing_on) => standing_on,
             Err(e) => {
-                reads.left(super::reads_left::BUILT_ON_THIS, &address, &e);
+                call.reads
+                    .left(super::reads_left::BUILT_ON_THIS, &address, &e);
                 Vec::new()
             }
         };
-        self.beat("retract", &address.to_string(), args.sid.as_deref())
+        let mut layers = call
+            .landed(&address.to_string(), &[&taken_back.retracted.subject])
             .await;
-        let mut layers = Vec::new();
-        let mut body = serde_json::json!({
+        let body = serde_json::json!({
             // **Both rows, because both were written.** The mark alone would
             // leave a caller holding a record it could not explain, and the
             // account alone would not prove the mark landed.
@@ -188,35 +171,15 @@ impl Jojobot {
                 }))
                 .collect::<Vec<_>>(),
         });
-        let changed = match fold_behind {
-            Some(_) => crate::changed::Changed::not_read(),
-            None => {
-                self.changed_on(&before, &taken_back.retracted.subject)
-                    .await
-            }
-        };
-        layers.extend(changed.layers());
-        layers.extend(
-            fold_behind
-                .into_iter()
-                .flat_map(crate::answer::fold_behind_layers),
-        );
         if let Some((subject, before)) = held_before {
-            let left = self.what_left_layers(&subject, before, &reads).await;
+            let left = self.what_left_layers(&subject, before, &call.reads).await;
             layers.extend(left);
         }
-        reads.note(&mut body);
         layers.extend(crate::answer::postcondition_layers(
             what_a_retraction_left_standing(&address, &standing_on),
         ));
-        if self.untaught(CLAIMS_DOMAIN, &caller).await {
-            layers.push(
-                crate::answer::compose::Layer::core(CLAIMS_DOMAIN, CLAIMS_TEACHING.into())
-                    .in_slot("teaching")
-                    .taught_once(CLAIMS_DOMAIN),
-            );
-        }
-        Ok(super::receipt::composed_receipt(body, layers))
+        layers.extend(call.claims_taught().await);
+        Ok(call.receipt(body, layers))
     }
 }
 
