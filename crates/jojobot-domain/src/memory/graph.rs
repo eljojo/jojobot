@@ -3689,8 +3689,8 @@ pub async fn walk_in_window(
     // wanted.
     let listed = match (&query.select.subject, &query.follow) {
         (None, None)
-            if !query.select.roots
-                && !(query.include.counted
+            if !(query.select.roots
+                || query.include.counted
                     && query
                         .select
                         .kind
