@@ -242,3 +242,45 @@ async fn a_recall_through_a_view_lists_no_more_than_the_same_recall_without_it()
     let (missed, _) = ask(missed).await;
     assert_eq!(missed["status"], "blocked", "{missed}");
 }
+
+/// **Taking an item off a list and reading what a bot works on list nothing.** The
+/// item is sent by the handle its thing wore, and it still comes off.
+#[tokio::test]
+async fn a_list_delta_and_a_bots_working_on_resolve_names_without_listing() {
+    use crate::memory::working_on::{WorkingOn, working_on_of};
+    let handler = handler();
+    for handle in ["work:alpha", "work:gamma", "work:delta", "bot:beta"] {
+        ensure(&handler, handle).await;
+    }
+    set(
+        &handler,
+        "work:delta",
+        "depends_on",
+        "work:alpha, work:gamma",
+    )
+    .await;
+    set(&handler, "bot:beta", "working_on", "work:delta").await;
+    rename(&handler, "work:alpha", "work:omega").await;
+
+    let remove = [("depends_on".to_string(), "work:alpha".to_string())].into();
+    let mut sets = std::collections::BTreeMap::new();
+    State::reset_listings_examined();
+    handler
+        .resolve_list_deltas(
+            &EntityId("work:delta".into()),
+            None,
+            Some(remove),
+            &mut sets,
+        )
+        .await
+        .expect("the delta resolves");
+    assert_eq!(sets["depends_on"], "work:gamma");
+    assert_eq!(State::listings_examined(), 0, "the item adds no listing");
+
+    let bot = EntityId("bot:beta".into());
+    let working = working_on_of(&handler.reads, &handler.session_log, &bot)
+        .await
+        .expect("the read answers");
+    assert_ne!(working, WorkingOn::Unset);
+    assert_eq!(State::listings_examined(), 0, "the bot adds no listing");
+}
