@@ -281,6 +281,46 @@ fn the_own_crates_job_runs_dev_on_a_full_dispatch_without_waiting_for_another_jo
     }
 }
 
+/// **The own-crates job has the deployed store its upgrade-gate cases read.** It
+/// prepares the store with the step the report job uses, before its tests, and
+/// names the same directory to them.
+#[test]
+fn the_own_crates_job_prepares_the_deployed_store_as_the_report_job_does() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(root.join(".forgejo/workflows/branch.yml")).unwrap();
+    let steps = |job: &str| -> Vec<String> {
+        workflow_job(&text, job)
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .split("\n      - ")
+            .map(|step| step.trim_end().to_string())
+            .collect()
+    };
+    let at = |steps: &[String], wanted: &str| -> usize {
+        steps
+            .iter()
+            .position(|step| step.contains(wanted))
+            .unwrap_or_else(|| panic!("no step with {wanted}: {steps:#?}"))
+    };
+    let (own, report) = (steps("own-crates"), steps("report"));
+    let prepares = at(&own, "scripts/prepare-upgrade-fixture");
+    let tests = at(&own, "make dev");
+    assert!(prepares < tests, "the store comes after the tests");
+    assert_eq!(
+        own[prepares],
+        report[at(&report, "scripts/prepare-upgrade-fixture")]
+    );
+    let directory = |step: &str| -> Option<String> {
+        step.lines()
+            .find(|line| line.trim_start().starts_with("UPGRADE_FIXTURE_DIR:"))
+            .map(|line| line.trim().to_string())
+    };
+    assert!(directory(&own[prepares]).is_some(), "{}", own[prepares]);
+    assert_eq!(directory(&own[tests]), directory(&own[prepares]));
+}
+
 #[test]
 fn the_startup_static_gate_stops_expensive_jobs_before_they_start() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
