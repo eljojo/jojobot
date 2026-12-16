@@ -231,6 +231,9 @@ fn landing_in(standing: &Standing, release: Value, repo: Option<&Path>) -> (i32,
     )
 }
 
+/// The id of the green report the forge gives a head that no run of a case names.
+const HEAD_PROOF: u64 = 7;
+
 fn trunk_gate(id: u64, status: &str) -> Value {
     let mut gate = run(id, "em-carry", RED_SHA, status);
     gate["workflow_id"] = json!("pull-request.yml");
@@ -398,6 +401,44 @@ fn boundary_omissions_refuse_touched_crates_until_the_same_head_has_covering_pro
             );
         }
     }
+
+    // The trunk moves and the head is rebased: its patch is the same and its sha has no
+    // run, so the omissions of the old sha are out of sight. Only a full gate covers it.
+    git(&["checkout", "-q", "--detach", &base]);
+    git(&["commit", "--allow-empty", "-qm", "trunk"]);
+    let trunk = git(&["rev-parse", "HEAD"]);
+    git(&["rebase", "-q", "--onto", &trunk, &base, &head]);
+    let rebased = git(&["rev-parse", "HEAD"]);
+    for (workflow, job, refused) in [
+        (None, "report", true),
+        (Some("targeted.yml"), "targeted", true),
+        (Some("pull-request.yml"), "check", false),
+    ] {
+        let mut gate = trunk_gate(101, "success");
+        gate["commit_sha"] = json!(trunk);
+        let old = run(102, "dev-case-work", &head, "success");
+        let mut runs = vec![(old, partial.to_string()), (gate, String::new())];
+        if let Some(workflow) = workflow {
+            let mut own = run(103, "dev-case-work", &rebased, "success");
+            own["workflow_id"] = json!(workflow);
+            let log = "level: boundary, 92 jobs\nverdict: GREEN\nlog: target/bar/check.log\n";
+            runs.insert(0, (own, log.to_string()));
+        }
+        let standing = stand(Forge {
+            branches: vec![("em-carry", trunk.clone())],
+            runs,
+            job_name: Some(job),
+            unproven_head: true,
+            ..Default::default()
+        });
+        let (code, output) = landing_in(&standing, json!({}), Some(&dir));
+        assert_eq!(code, i32::from(refused), "{workflow:?}: {output}");
+        assert_eq!(
+            output.contains("pull-request.yml on HEAD"),
+            refused,
+            "a refusal names the run to dispatch: {workflow:?}: {output}"
+        );
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -433,6 +474,7 @@ fn landing_gate_sha_ref_verdict_matches_the_tip_or_an_unchanged_ancestor() {
     // An identical descendant tree cannot license the earlier trunk tip.
     git(&["commit", "--allow-empty", "-qm", "descendant"]);
     let descendant = git(&["rev-parse", "HEAD"]);
+    git(&["commit", "--allow-empty", "-qm", "head"]);
     for (sha, accepted) in [
         (&tip, true),
         (&changed, true),
@@ -573,7 +615,7 @@ fn landing_gate_cancelled_jobs_have_no_verdict_but_completed_failures_block() {
                 "{output}"
             );
         }
-        assert_eq!(standing.asked_for("/logs"), 0, "{output}");
+        assert_eq!(standing.asked_for("/jobs/1101/logs"), 0, "{output}");
     }
     let standing = stand(Forge {
         runs: vec![(trunk_gate(101, "failure"), String::new())],
@@ -921,7 +963,9 @@ fn landing_gate_a_red_run_blocks_only_while_its_sha_is_at_the_tip() {
     git(&["switch", "-q", "-c", "side", &base]);
     git(&["commit", "--allow-empty", "-qm", "side"]);
     let side = git(&["rev-parse", "HEAD"]);
-    git(&["switch", "-q", "em-carry"]);
+    // The head to land stands on the trunk and is none of the shas above.
+    git(&["switch", "-q", "-c", "head", "em-carry"]);
+    git(&["commit", "--allow-empty", "-qm", "head"]);
 
     for (sha, blocks) in [
         (&tip, true),
@@ -1150,6 +1194,9 @@ struct Forge {
     down_for: usize,
     /// Return a foreign run despite the requested head, so the reader must check it.
     ignore_head_sha: bool,
+    /// No run holds the head a landing asks about. Unless a case says so, a head that no
+    /// run of the case names has a green report of its own.
+    unproven_head: bool,
     /// The name of the job each run has; `report` when none.
     job_name: Option<&'static str>,
     /// The primary job's log has been removed by the forge.
@@ -1261,7 +1308,7 @@ fn answer(forge: &Forge, path: &str, lists: usize) -> (u16, String) {
         } else {
             (0, usize::MAX)
         };
-        let listed: Vec<Value> = forge
+        let mut listed: Vec<Value> = forge
             .runs
             .iter()
             .map(|(run, _)| {
@@ -1279,6 +1326,13 @@ fn answer(forge: &Forge, path: &str, lists: usize) -> (u16, String) {
             .skip(skip)
             .take(take)
             .collect();
+        // Only a landing asks for the runs of one head by page.
+        if let (Some(sha), Some("1")) = (query("head_sha"), query("page"))
+            && listed.is_empty()
+            && !forge.unproven_head
+        {
+            listed.push(run(HEAD_PROOF, "dev-case-work", sha, "success"));
+        }
         return (
             200,
             json!({"total_count": listed.len(), "workflow_runs": listed}).to_string(),
@@ -1289,6 +1343,10 @@ fn answer(forge: &Forge, path: &str, lists: usize) -> (u16, String) {
         .and_then(|r| r.strip_suffix("/jobs"))
     {
         let run_id = id.parse::<u64>().unwrap_or(0);
+        if run_id == HEAD_PROOF {
+            let job = json!({"id": 1000 + run_id, "name": "report", "status": "success"});
+            return (200, json!([job]).to_string());
+        }
         // **A job reads `running` for as long as its run does**: the forge does not
         // hold a run going beside a job that has ended and a status of its own.
         let status = if lists <= forge.running_for {
@@ -1319,6 +1377,9 @@ fn answer(forge: &Forge, path: &str, lists: usize) -> (u16, String) {
         .and_then(|r| r.strip_suffix("/logs"))
     {
         let job: u64 = job.parse().unwrap_or(0);
+        if job == 1000 + HEAD_PROOF {
+            return (200, "verdict: GREEN\nlog: target/bar/report.log\n".into());
+        }
         if forge.gone_log && job < 9000 {
             return (404, "404 page not found".into());
         }

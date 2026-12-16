@@ -29,12 +29,11 @@ No finished verdict means no red to block.
 Exit 0 permits landing, 1 names the red run to ticket to the EM, 3 means no gate
 has run on the trunk since it left main (the walk stops at the first run created
 before the merge-base of the trunk and main), 4 means the check could not read
-its inputs. This check does not replace a dispatched green run on the branch's
-exact head and independent review. A work-branch push starts no run.
+its inputs. This check starts no run and does not replace the independent review.
 
-A report that left a touched crate's jobs to the boundary cannot prove HEAD.
-A successful pull-request boundary run on that same SHA can supply the missing
-proof. This check reads once and never starts a run.
+HEAD needs a successful report or check job on its own SHA, so a rebase needs a new run.
+If that report left a touched crate's jobs to the boundary, a successful pull-request
+run on the same SHA must supply them.
 """
 import argparse
 import datetime
@@ -166,8 +165,7 @@ def git(*args):
 def head_omissions(trunk):
     """Boundary jobs omitted on HEAD, less proof that executed their owning crate."""
     head = git("rev-parse", "HEAD")
-    omitted = set()
-    full = False
+    omitted, full, covered = set(), False, False
     for page in range(1, wr.PAGES + 1):
         runs = wr.runs_of(head_sha=head, page=page)
         for run in runs:
@@ -177,6 +175,7 @@ def head_omissions(trunk):
             for job in jobs:
                 if job["status"] != "success":
                     continue
+                covered |= job["name"] in {"report", "check"}
                 text = wr.fetch(f"/actions/jobs/{job['id']}/logs")
                 omitted.update(wr.boundary_jobs(text))
                 kind, block = wr.classify(text, False)
@@ -189,6 +188,8 @@ def head_omissions(trunk):
             break
     else:
         raise ValueError("head proof history exceeds the read window")
+    if not covered:
+        return {"every job (HEAD has no covering run of its own)"}
     if not omitted or full:
         return set()
     tip, _ = wr.resolve(trunk)
@@ -245,7 +246,7 @@ def main():
         owed_inventory(args.trunk, args.release)
         missing = head_omissions(args.trunk)
         if missing:
-            print(f"REFUSE: HEAD proof left touched crates' jobs to the boundary: {', '.join(sorted(missing))}; ticket the EM for a covering run on HEAD")
+            print(f"REFUSE: HEAD's own runs do not cover {', '.join(sorted(missing))}; ticket the EM to dispatch pull-request.yml on HEAD")
             return 1
         run = newest_verdict(args.trunk)
         if run is None:
