@@ -51,8 +51,41 @@ fn selected_cases_need_fixture(items: &[&str]) -> std::io::Result<bool> {
         .any(local_upgrade::requires_fixture))
 }
 
+/// **Whether the own-crates run selects the package whose cases read the last
+/// deployed store**, by the paths and the packages `bar dev` selects from. A host
+/// with no recording spends up to an hour and a half on one, so a run that reads
+/// none must not ask for it. With no base to measure from, every package runs.
+fn own_crates_read_the_store() -> std::io::Result<bool> {
+    let output = Command::new(cargo_bin())
+        .args(["metadata", "--format-version", "1", "--locked", "--no-deps"])
+        .output()?;
+    if !output.status.success() {
+        return Err(std::io::Error::other(
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
+    }
+    let workspace = dev::parse_metadata(&String::from_utf8_lossy(&output.stdout))
+        .map_err(std::io::Error::other)?;
+    Ok(match jojobot_bar::changes::checked_changed_paths()? {
+        Some((_, paths)) => dev::selected_packages(&dev::touched(&paths, &workspace), &workspace)
+            .contains("jojobot"),
+        None => true,
+    })
+}
+
 pub(super) fn run(args: &[String]) -> std::io::Result<ExitCode> {
     let lane = args.first().map(String::as_str).unwrap_or("");
+    if lane == "own-crates" {
+        let store = own_crates_read_the_store()?;
+        if let Ok(path) = std::env::var("GITHUB_OUTPUT") {
+            writeln!(
+                OpenOptions::new().create(true).append(true).open(path)?,
+                "store={store}"
+            )?;
+        }
+        println!("own-crates reads the last deployed store: {store}");
+        return Ok(ExitCode::SUCCESS);
+    }
     if lane == "targeted" {
         let (krate, filter, list) = match args {
             [_, krate, filter] => (krate, filter.clone(), ""),
@@ -116,7 +149,7 @@ pub(super) fn run(args: &[String]) -> std::io::Result<ExitCode> {
     }
     if !matches!(lane, "report" | "check" | "build" | "rooms" | "year") {
         return Err(std::io::Error::other(
-            "plan needs report, check, build, rooms or year",
+            "plan needs report, check, build, rooms, year or own-crates",
         ));
     }
     let docs_only =

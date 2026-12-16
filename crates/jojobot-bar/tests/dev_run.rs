@@ -1059,6 +1059,52 @@ fn an_own_crates_run_on_ci_is_measured_against_the_trunk_the_branch_is_cut_from(
     let _ = fs::remove_dir_all(&repo);
 }
 
+/// What `bar plan own-crates` writes to the step's outputs on this checkout.
+fn own_crates_outputs(repo: &Path) -> String {
+    let stub_dir = PathBuf::from(format!("{}-stub", repo.display()));
+    fs::create_dir_all(&stub_dir).expect("stub dir");
+    let outputs = stub_dir.join("outputs");
+    let out = support::output_fenced(
+        Command::new(env!("CARGO_BIN_EXE_jojobot-bar"))
+            .args(["plan", "own-crates"])
+            .current_dir(repo)
+            .env("CARGO", write_cargo(&stub_dir))
+            .env("GITHUB_OUTPUT", &outputs)
+            .env("GITHUB_ACTIONS", "true")
+            .env("BAR_OWN_CRATES", "1")
+            .env_remove("BAR_DEV_BASE")
+            .env_remove("SIZE_BASE"),
+    )
+    .expect("run bar");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let said = fs::read_to_string(&outputs).unwrap_or_default();
+    let _ = fs::remove_dir_all(&stub_dir);
+    said
+}
+
+/// **The own-crates plan asks for the deployed store when the run selects the
+/// package whose cases read it**, and for no other selection. A checkout with no
+/// base selects every package, so it asks too.
+#[test]
+fn the_own_crates_plan_asks_for_the_store_only_when_its_package_is_selected() {
+    let repo = repository();
+    git(&repo, &["switch", "-q", "-c", "work"]);
+    commit_change(&repo, "jojobot-bar", "another package");
+    assert_eq!(own_crates_outputs(&repo), "store=false\n");
+    commit_change(&repo, "jojobot", "the package of the upgrade gate");
+    assert_eq!(own_crates_outputs(&repo), "store=true\n");
+    let _ = fs::remove_dir_all(&repo);
+
+    let repo = repository();
+    git(&repo, &["branch", "-q", "-m", "elsewhere"]);
+    assert_eq!(own_crates_outputs(&repo), "store=true\n");
+    let _ = fs::remove_dir_all(&repo);
+}
+
 /// **An own-crates run ends at its first red test**, so the forge shows the red
 /// when the test ends and the lint, which a green run does next, is not run.
 /// **Paired**: a plain dev run with red tests still lints

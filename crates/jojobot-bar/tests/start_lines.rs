@@ -283,7 +283,9 @@ fn the_own_crates_job_runs_dev_on_a_full_dispatch_without_waiting_for_another_jo
 
 /// **The own-crates job has the deployed store its upgrade-gate cases read.** It
 /// prepares the store with the step the report job uses, before its tests, and
-/// names the same directory to them.
+/// names the same directory to them. It does so only when its plan asks for the
+/// store, and a host with no recording has the time the boot-store job has to
+/// make one.
 #[test]
 fn the_own_crates_job_prepares_the_deployed_store_as_the_report_job_does() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -308,10 +310,33 @@ fn the_own_crates_job_prepares_the_deployed_store_as_the_report_job_does() {
     let prepares = at(&own, "scripts/prepare-upgrade-fixture");
     let tests = at(&own, "make dev");
     assert!(prepares < tests, "the store comes after the tests");
+    let asked = own[prepares].replace(
+        "if: ${{ steps.plan.outputs.fast != 'true' && steps.plan.outputs.store == 'true' }}",
+        "if: ${{ steps.plan.outputs.fast != 'true' }}",
+    );
+    assert_ne!(asked, own[prepares], "the plan's answer is not read");
     assert_eq!(
-        own[prepares],
+        asked,
         report[at(&report, "scripts/prepare-upgrade-fixture")]
     );
+    // The plan reads the branch as `make dev` does, or it answers for another selection.
+    let plan = &own[at(&own, "plan own-crates")];
+    assert!(plan.contains("id: plan"), "{plan}");
+    let asks = plan
+        .lines()
+        .find(|line| line.contains("plan own-crates"))
+        .unwrap();
+    for setting in ["BAR_OWN_CRATES=1", "SIZE_BASE=main"] {
+        assert!(asks.contains(setting), "{asks}");
+    }
+    let minutes = |job: &str| -> u32 {
+        workflow_job(&text, job)
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("timeout-minutes: "))
+            .and_then(|minutes| minutes.parse().ok())
+            .expect("the job's timeout")
+    };
+    assert!(minutes("own-crates") >= minutes("boot-store"));
     let directory = |step: &str| -> Option<String> {
         step.lines()
             .find(|line| line.trim_start().starts_with("UPGRADE_FIXTURE_DIR:"))
