@@ -19,8 +19,8 @@ The baseline is a 24 hour window. The p95 is histogram_quantile over the
 per-verb bucket counters of jojobot_mcp_call_duration_seconds. A verb the store holds
 no series for reads `no reading`. The window mixes sessions that wait on the single
 writer's queue, so a high p95 may be queueing and not the verb's own work: read the p50
-beside it. The buckets are powers of two, so a value at the top finite bucket reads as
-"at or above".
+beside it. The bucket edges double, with one more edge at 0.1 s, and a value at the top
+finite bucket reads as "at or above".
 """
 import http.client
 import json
