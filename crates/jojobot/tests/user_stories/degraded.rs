@@ -15,15 +15,15 @@ use serde_json::json;
 
 use super::dsl::Story;
 
-/// **A search while the memory rail may be behind says which way it is behind.** The
+/// **A search while the State may be behind the log says which way it is behind.** The
 /// claims State answers every read, so a store that goes away leaves an answer whole; what
 /// an answer can miss is a commit whose outcome is unknown, which the State may not hold.
-/// While the rail is in that state the answer says `unsettled`, and says so beside the hits it
-/// found; once the rail is sure again it says nothing. `recall` of a person is the State's and
+/// While the State is like that the answer says `unsettled`, and says so beside the hits it
+/// found; once the State is level with the log it says nothing. `recall` of a person is the State's and
 /// still answers, and it may miss the same write, so the note does not call it complete.
 /// The `unscanned` half is gone: a boot cannot complete without the store, so no production
 /// server starts with its corpus unread. **Staging, not production**: the story marks the
-/// rail as the fence does after a commit of unknown outcome, because a refused write cannot
+/// State as the append does after a commit of unknown outcome, because a refused write cannot
 /// be staged through the served surface.
 #[tokio::test]
 async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missing() {

@@ -171,7 +171,7 @@ pub(crate) struct Seam {
     #[cfg(test)]
     pub(crate) marks_to: std::sync::OnceLock<sql::Pool>,
     held: RwLock<Held>,
-    /// What the boot that opened the seam did. The snapshot keeper counts coverage from it,
+    /// What the boot that opened the seam did. The snapshots count coverage from it,
     /// and the cases that hold a boot to what it must not replay read it.
     boot: crate::log_snapshot::BootReport,
     /// How many batches `catch_up` has read and applied: a seam that booted to the log's head

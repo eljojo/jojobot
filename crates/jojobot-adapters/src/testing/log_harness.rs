@@ -132,7 +132,7 @@ pub struct LogHarness {
     clock: Clock,
     /// The heartbeat home the write verbs keep a role's renewals in.
     lease_home: Arc<MapLeaseHome>,
-    /// The layer that follows the log: it counts and publishes each landed write.
+    /// The layer that follows the log: it publishes each landed write.
     pub follower: ServedState,
     /// The write verbs, serialised as the served stack serialises them.
     pub writes: Writes,
@@ -318,8 +318,8 @@ impl LogHarness {
             jojobot_domain::log::mail::Mail::over_log(writer.family_port(), clock)
                 .serialised_by(writer.serial()),
         );
-        // **The layer that follows the log is the follower the served stack uses**: a landed
-        // write is counted and published to the writer the index subscribes to.
+        // **The layer that follows the log is the one the served stack uses**: a landed write
+        // is published to the writer the index subscribes to.
         let follower =
             ServedState::over_lender(writer.clone(), seam.clone() as Arc<dyn FamilyLender>);
         let lease_home = Arc::new(MapLeaseHome::default());

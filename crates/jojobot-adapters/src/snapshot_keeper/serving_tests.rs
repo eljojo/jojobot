@@ -8,7 +8,7 @@ use jojobot_domain::log::Position;
 /// **A boot that imports the old teaching rows covers the import with a snapshot,
 /// and a quiet boot after it takes none.** The first boot finds a log with no
 /// event and one old mark, so it appends the import and snapshots at its head.
-/// The second boot opens the same store with nothing to import: its keeper starts
+/// The second boot opens the same store with nothing to import: it starts
 /// from the stored snapshot and publishes no other.
 #[tokio::test]
 async fn an_import_is_snapshotted_and_a_quiet_second_boot_is_not() {
@@ -47,7 +47,7 @@ async fn an_import_is_snapshotted_and_a_quiet_second_boot_is_not() {
     assert_eq!(
         snapshots.covered(),
         head,
-        "the keeper starts from the store"
+        "the snapshots start from the store"
     );
     let second = DoltLog::unread(pool.clone())
         .load_snapshot()
@@ -60,11 +60,11 @@ async fn an_import_is_snapshotted_and_a_quiet_second_boot_is_not() {
     server.stop().await;
 }
 
-/// **A boot replaces a refused snapshot from its replayed State.** Its keeper
+/// **A boot replaces a refused snapshot from its replayed State.** It
 /// credits that publication, so a quiet shutdown leaves it alone. The
 /// next boot restores the replacement.
 #[tokio::test]
-async fn a_refused_stored_snapshot_is_replaced_by_boot_and_credited_to_its_keeper() {
+async fn a_refused_stored_snapshot_is_replaced_by_boot_and_credited_to_its_snapshots() {
     let scratch = Scratch::new("serving-refused-snapshot");
     let mut server = start_unhurried(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
@@ -108,7 +108,7 @@ async fn a_refused_stored_snapshot_is_replaced_by_boot_and_credited_to_its_keepe
     assert_eq!(
         snapshots.covered(),
         head,
-        "the keeper credits the boot publication"
+        "the snapshots credit the boot publication"
     );
     snapshots.shutdown().await;
     let stored = DoltLog::unread(pool.clone())
@@ -116,10 +116,7 @@ async fn a_refused_stored_snapshot_is_replaced_by_boot_and_credited_to_its_keepe
         .await
         .unwrap()
         .expect("the boot snapshot remains stored");
-    assert_eq!(
-        stored, replayed,
-        "a quiet keeper publishes no second snapshot"
-    );
+    assert_eq!(stored, replayed, "a quiet log publishes no second snapshot");
     drop((teachings, snapshots));
     writer.drain().await;
     drop(writer);

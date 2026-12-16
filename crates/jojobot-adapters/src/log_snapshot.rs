@@ -168,7 +168,7 @@ fn skipped(skip: Skip, nothing_to_replay: bool) {
     }
 }
 
-/// **The position a boot's snapshot covers for the keeper**, or zero when the boot
+/// **The position a boot's snapshot covers**, or zero when the boot
 /// neither restored nor published one. A refused snapshot earns no coverage; a
 /// successful publication from this boot's replayed State does.
 pub(crate) fn credited(report: &BootReport) -> Position {
