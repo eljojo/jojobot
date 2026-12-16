@@ -531,8 +531,7 @@ fn handle_at(kinds: &kinds::KindSet, text: &str, at: usize) -> Attempt {
 pub mod roster;
 use roster::mention_at;
 pub use roster::{
-    Offers, Roster, known_among_reads, known_among_with, roster_for_reads, roster_for_with,
-    served_names, wanted_by, wanted_in_expression, wanted_names,
+    Offers, Roster, known_from, roster_from, served_names, wanted_by, wanted_in_expression,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use roster::{render_roster, roster_for_whole};
@@ -1066,12 +1065,12 @@ fn first_unresolved(
     None
 }
 
-/// **A claim's words resolved for writing, once, over any source of names.** Every
+/// **A claim's words resolved for writing, once, over the claims State.** Every
 /// handle an author wrote becomes the badge its row wears; a stored mark that names
 /// nothing is refused; a mention that names nothing blocks the write. The roster
 /// comes back so the claim the write hands back is rendered with it.
-pub async fn prepare_fact<S: roster::NameSource + ?Sized>(
-    source: &S,
+pub fn prepare_fact(
+    state: &crate::log::claims::State,
     fact: super::NewFact,
 ) -> Result<super::Guarded<(super::NewFact, Roster)>, super::MemoryError> {
     let said = [
@@ -1079,13 +1078,13 @@ pub async fn prepare_fact<S: roster::NameSource + ?Sized>(
         fact.details.as_deref().unwrap_or(""),
         fact.drop_because.as_deref().unwrap_or(""),
     ];
-    let known = roster::roster_from(source, &said, super::Wanted::default()).await?;
+    let known = roster::roster_from(state, &said, super::Wanted::default());
     refuse_forged(&said, &known)?;
     if let Some(blocked) = screen_words(&fact.content, fact.details.as_deref(), &known) {
         return Ok(blocked);
     }
     let mut fields = fact.fields.clone();
-    roster::bind_where_in(source, &mut fields, &known, &fact.subject).await?;
+    roster::bind_where_in(state, &mut fields, &known, &fact.subject)?;
     let (content, details) =
         resolved_words(&known.kinds, &fact.content, fact.details.as_deref(), &known)
             .map_err(unloaded)?;
@@ -1113,17 +1112,17 @@ pub async fn prepare_fact<S: roster::NameSource + ?Sized>(
     Ok(super::Guarded::Written((fact, known)))
 }
 
-/// **A reason resolved for writing, once, over any source of names**: the text to store
+/// **A reason resolved for writing, once, over the claims State**: the text to store
 /// and the roster its answer is rendered with. A stored mark that names nothing is
 /// refused. With `screened`, a handle that names nothing is refused too, as an unknown
 /// thing with the candidates the guard found.
-pub async fn prepared_reason<S: roster::NameSource + ?Sized>(
-    source: &S,
+pub fn prepared_reason(
+    state: &crate::log::claims::State,
     reason: Option<&str>,
     screened: bool,
 ) -> Result<(Option<String>, Roster), super::MemoryError> {
     let said = [reason.unwrap_or("")];
-    let known = roster::roster_from(source, &said, super::Wanted::default()).await?;
+    let known = roster::roster_from(state, &said, super::Wanted::default());
     refuse_forged(&said, &known)?;
     if screened && let Some(err) = screen_or_unknown(&said, &known) {
         return Err(err);
@@ -1137,64 +1136,64 @@ pub async fn prepared_reason<S: roster::NameSource + ?Sized>(
 
 /// **A reason an answer carries, rendered as a reader is served it.** Reads the roster
 /// only when the reason holds a stored mark.
-pub async fn rendered_reason_in<S: roster::NameSource + ?Sized>(
-    source: &S,
+pub fn rendered_reason_in(
+    state: &crate::log::claims::State,
     reason: &str,
 ) -> Result<String, super::MemoryError> {
     if !reason.contains(MARK) {
         return Ok(reason.to_string());
     }
-    let kinds = source.kind_set().await?;
-    let known = roster::known_from(source, &[reason]).await?;
+    let kinds = state.kind_set();
+    let known = roster::known_from(state, &[reason]);
     Ok(rendered(&kinds, reason, &known))
 }
 
-/// **Claims a write hands back, rendered as a reader is served them**, over any source
-/// of names: the names their stored marks read as are asked of the source once.
-pub async fn rendered_facts_in<S: roster::NameSource + ?Sized>(
-    source: &S,
+/// **Claims a write hands back, rendered as a reader is served them**: the names their
+/// stored marks read as are read from the claims State once.
+pub fn rendered_facts_in(
+    state: &crate::log::claims::State,
     facts: &mut [super::Fact],
 ) -> Result<(), super::MemoryError> {
     if facts.is_empty() {
         return Ok(());
     }
-    let declared = source.declared_types().await?;
+    let declared = state.declared_types_shared();
     let texts: Vec<&str> = facts
         .iter()
         .flat_map(|fact| fact_texts(fact, &declared))
         .collect();
-    let kinds = source.kind_set().await?;
-    let known = roster::known_from(source, &texts).await?;
+    let kinds = state.kind_set();
+    let known = roster::known_from(state, &texts);
     for fact in facts {
         render_fact_for_reader(&kinds, fact, &known, &declared);
     }
     Ok(())
 }
 
-/// **One claim a write hands back, rendered with the names the source holds now.** A write
+/// **One claim a write hands back, rendered with the names the State holds now.** A write
 /// that renames what its words mention (a merge folds the thing its reason names) cannot
 /// render with the roster it made before it landed: that roster still wears the old
 /// handle. The roster is read again here, after the write.
-pub async fn rendered_fact_after<S: roster::NameSource + ?Sized>(
-    source: &S,
+pub fn rendered_fact_after(
+    state: &crate::log::claims::State,
     fact: &mut super::Fact,
 ) -> Result<(), super::MemoryError> {
-    let declared = source.declared_types().await?;
+    let declared = state.declared_types_shared();
     let known = {
         let texts = fact_texts(fact, &declared);
-        roster::roster_from(source, &texts, super::Wanted::default()).await?
+        roster::roster_from(state, &texts, super::Wanted::default())
     };
     render_fact_for_reader(&known.kinds, fact, &known.known, &declared);
     Ok(())
 }
 
-/// **An edit of a claim's words prepared for writing, once, over any source of names.**
+/// **An edit of a claim's words prepared for writing, once, over the claims State.**
 /// The words that replace a find, and the words sent whole, resolve as a capture's do; a
 /// find and replace is made over the words a reader is served and written back with the
 /// marks the claim holds. A mention that names nothing blocks the edit. The patch comes
 /// back with its text decided, and the roster its answer is rendered with.
-pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
-    source: &S,
+pub fn prepare_edit(
+    state: &crate::log::claims::State,
     address: &super::FactAddress,
     patch: super::FactPatch,
 ) -> Result<super::Guarded<(super::FactPatch, Roster)>, super::MemoryError> {
@@ -1238,7 +1237,7 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
         .as_deref()
         .filter(|_| editing != Some(TextField::Details));
     let stored_beside = if editing.is_none() && sent_content.is_some() != sent_details.is_some() {
-        source.stored_chain(address).await?.pop()
+        crate::log::claims::stored_chain_in(state, address)?.pop()
     } else {
         None
     };
@@ -1262,7 +1261,7 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
     let paired = words.as_ref().map(|(c, d)| words_text(c, d.as_deref()));
     let paired: Vec<&str> = paired.iter().flatten().map(String::as_str).collect();
     let mut known = roster::roster_from(
-        source,
+        state,
         &[
             &[
                 screened[0],
@@ -1276,8 +1275,7 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
         ]
         .concat(),
         super::Wanted::default(),
-    )
-    .await?;
+    );
     refuse_forged(&screened, &known)?;
     if let Some((c, d)) = &words
         && let Some(blocked) = screen_words(c, d.as_deref(), &known)
@@ -1285,7 +1283,7 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
         return Ok(blocked);
     }
     let mut fields = patch.fields.clone();
-    roster::bind_where_in(source, &mut fields, &known, &address.home).await?;
+    roster::bind_where_in(state, &mut fields, &known, &address.home)?;
     let resolved_in_words = match &words {
         Some((c, d)) => {
             Some(resolved_words(&known.kinds, c, d.as_deref(), &known).map_err(unloaded)?)
@@ -1304,7 +1302,7 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
         // served and the splice lands in what is kept. The write carries the
         // revision of this read, so the store refuses it if the claim has
         // moved since.
-        let chain = source.stored_chain(address).await?;
+        let chain = crate::log::claims::stored_chain_in(state, address)?;
         if let Some(refused) =
             super::refuses_a_stale_revision(address, expected_revision, chain.len())
         {
@@ -1322,7 +1320,7 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
             newest.content.as_str(),
             newest.details.as_deref().unwrap_or(""),
         ];
-        for entity in roster::known_from(source, &stored_words).await? {
+        for entity in roster::known_from(state, &stored_words) {
             if !known.iter().any(|held| held.id == entity.id) {
                 known.push(entity);
             }
@@ -1350,7 +1348,7 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
                 TextField::Details => words_text(newest.content.as_str(), Some(&after)),
             };
             let after_words: Vec<&str> = after_words.iter().map(String::as_str).collect();
-            for entity in roster::known_from(source, &after_words).await? {
+            for entity in roster::known_from(state, &after_words) {
                 if !known.iter().any(|held| held.id == entity.id) {
                     known.push(entity);
                 }
@@ -1383,13 +1381,13 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
     Ok(super::Guarded::Written((patch, known)))
 }
 
-/// **A page resolved for writing, once, over any source of names**: the text to store,
+/// **A page resolved for writing, once, over the claims State**: the text to store,
 /// and the roster the answer is rendered with.
-pub async fn resolved_page<S: roster::NameSource + ?Sized>(
-    source: &S,
+pub fn resolved_page(
+    state: &crate::log::claims::State,
     prose: &str,
 ) -> Result<(String, Roster), super::MemoryError> {
-    let known = roster::roster_from(source, &[prose], super::Wanted::default()).await?;
+    let known = roster::roster_from(state, &[prose], super::Wanted::default());
     refuse_forged(&[prose], &known)?;
     let stored = resolved(&known.kinds, prose, &known).map_err(unloaded)?;
     Ok((stored, known))

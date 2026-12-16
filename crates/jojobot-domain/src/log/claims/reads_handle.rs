@@ -1052,16 +1052,6 @@ impl Reads {
         Ok(chain)
     }
 
-    /// **Every wording of one claim, as stored**: the marks a mention is kept as are not
-    /// rendered, for a write that edits the words a reader is served.
-    pub(crate) async fn stored_claim_chain(
-        &self,
-        address: &FactAddress,
-    ) -> Result<Vec<ClaimWrite>, MemoryError> {
-        self.leased(&address.home).await?;
-        self.at(|state| stored_chain_in(state, address))?
-    }
-
     /// **The versions of one thing's own row**, each page served rendered.
     pub async fn entity_history(
         &self,
@@ -1090,7 +1080,7 @@ impl Reads {
 /// **Every wording of one claim, as the State stores it.** An address on a thing merged
 /// away is moved first, when the merge kept an event that maps it; a claim the thing
 /// holds none of is the miss the port gives, naming the claims it does hold.
-pub(super) fn stored_chain_in(
+pub(crate) fn stored_chain_in(
     state: &State,
     address: &FactAddress,
 ) -> Result<Vec<ClaimWrite>, MemoryError> {

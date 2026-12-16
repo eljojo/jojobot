@@ -1,6 +1,7 @@
 //! **The roster a text-taking write resolves against.**
 
 use super::{Attempt, handle_at, named};
+use crate::log::claims::State;
 use crate::memory::{Entity, EntityId};
 
 #[cfg(test)]
@@ -11,60 +12,6 @@ mod address_tests;
 mod reference;
 #[cfg(any(test, feature = "testing"))]
 pub use reference::{render_roster, roster_for_whole};
-
-/// **Where a write reads the names its text mentions**: a store, or the claims State.
-/// One step resolves a write's words whichever it reads (rule 498).
-#[async_trait::async_trait]
-pub trait NameSource: Sync {
-    /// The things the wanted marks and handles name.
-    async fn names(
-        &self,
-        wanted: &crate::memory::Wanted,
-    ) -> Result<Option<crate::memory::Names>, crate::memory::MemoryError>;
-
-    /// **The kinds this source's store declares**, the set a mention's handle is read
-    /// against.
-    async fn kind_set(&self) -> Result<crate::memory::kinds::KindSet, crate::memory::MemoryError>;
-
-    /// The declarations that say which keys hold an expression.
-    async fn declared_types(
-        &self,
-    ) -> Result<Vec<crate::memory::types::DeclaredType>, crate::memory::MemoryError>;
-
-    /// **Every wording of one claim, as stored**: the marks a mention is kept as are not
-    /// rendered, so an edit of the words a reader is served can be made over them.
-    async fn stored_chain(
-        &self,
-        address: &crate::memory::FactAddress,
-    ) -> Result<Vec<crate::memory::ClaimWrite>, crate::memory::MemoryError>;
-}
-
-#[async_trait::async_trait]
-impl NameSource for crate::log::claims::Reads {
-    async fn names(
-        &self,
-        wanted: &crate::memory::Wanted,
-    ) -> Result<Option<crate::memory::Names>, crate::memory::MemoryError> {
-        crate::log::claims::Reads::names(self, wanted).await
-    }
-
-    async fn kind_set(&self) -> Result<crate::memory::kinds::KindSet, crate::memory::MemoryError> {
-        crate::log::claims::Reads::kind_set(self).await
-    }
-
-    async fn declared_types(
-        &self,
-    ) -> Result<Vec<crate::memory::types::DeclaredType>, crate::memory::MemoryError> {
-        crate::log::claims::Reads::declared_types(self).await
-    }
-
-    async fn stored_chain(
-        &self,
-        address: &crate::memory::FactAddress,
-    ) -> Result<Vec<crate::memory::ClaimWrite>, crate::memory::MemoryError> {
-        crate::log::claims::Reads::stored_claim_chain(self, address).await
-    }
-}
 
 /// **The numbered segments after a slug, and where they end.** A numbered
 /// member's address ends in a slash and its number (`recall` takes
@@ -94,7 +41,7 @@ pub(super) fn number_chain(text: &str, after: usize) -> (String, usize) {
 }
 
 /// **The member addresses a saved expression names as values**, each written as
-/// a mention, for [`roster_for_reads`] to enter in the roster: the one function that
+/// a mention, for [`roster_from`] to enter in the roster: the one function that
 /// builds it reads `@` mentions, and a `where` writes its handles bare. An
 /// expression that does not read names none; the parser says why where it is
 /// parsed.
@@ -115,23 +62,22 @@ pub fn expression_member_mentions(text: &str) -> Vec<String> {
 /// **[`bind_expression_fields`](super::bind_expression_fields) over a roster
 /// that holds the member addresses the expressions name**, so a saved `where`
 /// binds a member by its number as it binds a thing by its handle.
-pub(super) async fn bind_where_in<S: NameSource + ?Sized>(
-    source: &S,
+pub(super) fn bind_where_in(
+    state: &State,
     fields: &mut std::collections::BTreeMap<String, String>,
     known: &[Entity],
     owner: &EntityId,
 ) -> Result<(), crate::memory::MemoryError> {
-    let declared = source.declared_types().await?;
+    let declared = state.declared_types_shared();
     let mentions: Vec<String> = fields
         .iter()
         .filter(|(key, _)| super::holds_an_expression(key, &declared))
         .flat_map(|(_, value)| expression_member_mentions(value))
         .collect();
-    let kinds = source.kind_set().await?;
     let mut roster = Roster {
         known: known.to_vec(),
         offers: Offers::new(),
-        kinds,
+        kinds: state.kind_set(),
     };
     // **The handles a saved expression writes bare**, which no text names: the roster
     // a write started from holds what its words name, so the expressions' own are
@@ -143,7 +89,7 @@ pub(super) async fn bind_where_in<S: NameSource + ?Sized>(
         }
     }
     if !wanted.is_empty() {
-        for entity in known_of(source.names(&wanted).await?)? {
+        for entity in state.names_read(&wanted).known {
             if !roster.known.iter().any(|held| held.id == entity.id) {
                 roster.known.push(entity);
             }
@@ -151,7 +97,7 @@ pub(super) async fn bind_where_in<S: NameSource + ?Sized>(
     }
     if !mentions.is_empty() {
         let texts: Vec<&str> = mentions.iter().map(String::as_str).collect();
-        let named = roster_from(source, &texts, crate::memory::Wanted::default()).await?;
+        let named = roster_from(state, &texts, crate::memory::Wanted::default());
         roster.known.extend(named.known);
         roster.offers = named.offers;
     }
@@ -188,152 +134,38 @@ pub fn members_named(text: &str, known: &[Entity]) -> String {
     out
 }
 
-/// **The roster of a text, over any source of names**: the one read a write's roster is
-/// made by, whether it reads a store or the claims State.
-pub async fn roster_from<S: NameSource + ?Sized>(
-    source: &S,
-    texts: &[&str],
-    extra: crate::memory::Wanted,
-) -> Result<Roster, crate::memory::MemoryError> {
-    let kinds = source.kind_set().await?;
+/// **The roster of a text, read from the claims State**: the one read a write's
+/// roster is made by.
+pub fn roster_from(state: &State, texts: &[&str], extra: crate::memory::Wanted) -> Roster {
+    let kinds = state.kind_set();
     let mut wanted = wanted_by(&kinds, texts);
     wanted.extend(extra);
     if wanted.is_empty() {
-        return Ok(Roster {
+        return Roster {
             kinds,
             ..Roster::default()
-        });
+        };
     }
-    roster_of(kinds, source.names(&wanted).await?)
-}
-
-/// **The roster of a text over the claims State**, for a verb that reads through the handle.
-pub async fn roster_for_reads(
-    reads: &crate::log::claims::Reads,
-    texts: &[&str],
-) -> Result<Roster, crate::memory::MemoryError> {
-    roster_from(reads, texts, crate::memory::Wanted::default()).await
-}
-
-/// The one place a read of names becomes a roster.
-fn roster_of(
-    kinds: crate::memory::kinds::KindSet,
-    names: Option<crate::memory::Names>,
-) -> Result<Roster, crate::memory::MemoryError> {
-    let names = names.ok_or_else(|| {
-        crate::memory::MemoryError::Store("the State cannot resolve these mentions".into())
-    })?;
+    let names = state.names_read(&wanted);
     let mut known = names.known;
     known.extend(names.members);
-    Ok(Roster {
+    Roster {
         known,
         offers: names.offers,
         kinds,
-    })
+    }
 }
 
-/// **What these texts name, over any source of names.**
-pub async fn known_from<S: NameSource + ?Sized>(
-    source: &S,
-    texts: &[&str],
-) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    let kinds = source.kind_set().await?;
-    let wanted = wanted_by(&kinds, texts);
+/// **What these texts name, read from the claims State.** No synthetic member rides
+/// along: a render reads a collection's numbering from its marker, which `known` holds,
+/// and a typed address in stored text is marked as the whole listing marks it, whether
+/// or not a member holds the number.
+pub fn known_from(state: &State, texts: &[&str]) -> Vec<Entity> {
+    let wanted = wanted_by(&state.kind_set(), texts);
     if wanted.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
-    known_of(source.names(&wanted).await?)
-}
-
-/// **What these texts name, over the claims State**, for a caller that reads through the handle.
-pub async fn known_among_reads(
-    reads: &crate::log::claims::Reads,
-    texts: &[&str],
-) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    known_from(reads, texts).await
-}
-
-fn known_of(
-    names: Option<crate::memory::Names>,
-) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    match names {
-        // **No synthetic member rides along**: a render reads a collection's numbering
-        // from its marker, which `known` holds, and a typed address in stored text is
-        // marked as the whole listing marks it, whether or not a member holds the number.
-        Some(names) => Ok(names.known),
-        None => Err(crate::memory::MemoryError::Store(
-            "the State cannot resolve these mentions".into(),
-        )),
-    }
-}
-
-/// **Names a layer carries beside its texts** (a message's sender, a run's bot): each is
-/// a stored badge or a plain handle, so each is asked for as both.
-pub fn wanted_names(names: &[&str]) -> crate::memory::Wanted {
-    let mut wanted = crate::memory::Wanted::default();
-    for name in names {
-        wanted.badges.insert((*name).to_string());
-        let id = EntityId((*name).to_string());
-        if id.kind().is_some() {
-            wanted.handles.insert(id);
-        }
-    }
-    wanted
-}
-
-/// What these texts name, and the entities these names read as.
-pub async fn known_among_with<S: NameSource + ?Sized>(
-    source: &S,
-    texts: &[&str],
-    names: &[&str],
-) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    let kinds = source.kind_set().await?;
-    let mut wanted = wanted_by(&kinds, texts);
-    wanted.extend(wanted_names(names));
-    if wanted.is_empty() {
-        return Ok(Vec::new());
-    }
-    known_of(source.names(&wanted).await?)
-}
-
-/// [`roster_for_reads`], and the entities these names resolve to.
-pub async fn roster_for_with<S: NameSource + ?Sized>(
-    source: &S,
-    texts: &[&str],
-    names: &[&str],
-) -> Result<Roster, crate::memory::MemoryError> {
-    let mut roster = roster_from(source, texts, wanted_names(names)).await?;
-    // **A name a rename retired still keys the thing that wore it.** The roster of a text keeps
-    // a typed former handle as the words it was, so the name answers with no row of its own;
-    // a name asked for as a key (a session's bot, a mail sender) answers with a forwarding row
-    // that wears the survivor's badge, which is the key the runs of the thing are stored under.
-    for name in names {
-        if roster.known.iter().any(|entity| entity.id.0 == *name) {
-            continue;
-        }
-        let id = EntityId((*name).to_string());
-        if id.kind().is_none() {
-            continue;
-        }
-        let asked = crate::memory::Wanted {
-            handles: [id.clone()].into(),
-            ..Default::default()
-        };
-        let Some(answered) = source.names(&asked).await? else {
-            continue;
-        };
-        if !answered.missed.is_empty() {
-            continue;
-        }
-        if let Some(survivor) = answered.known.into_iter().find(|entity| entity.id != id) {
-            roster.known.push(Entity {
-                id,
-                merged_into: Some(survivor.id.clone()),
-                ..survivor
-            });
-        }
-    }
-    Ok(roster)
+    state.names_read(&wanted).known
 }
 
 /// **Each adjacent pair of texts, joined the way a claim's content and details are.**
@@ -671,16 +503,28 @@ mod tests {
     #[tokio::test]
     async fn a_numbering_marker_is_not_read_for_a_number() {
         let (reads, _log) = nested_numbering().await;
-        let found = roster_for_reads(&reads, &["see @topic:contract-ordinances-story/2"])
-            .await
+        let found = reads
+            .at(|state| {
+                roster_from(
+                    state,
+                    &["see @topic:contract-ordinances-story/2"],
+                    crate::memory::Wanted::default(),
+                )
+            })
             .expect("the number is found below the guard collection");
         let held = found
             .iter()
             .find(|e| e.id.as_str() == "topic:contract-ordinances-story/2")
             .expect("the address names a member");
         assert_eq!(held.name, "Zeta");
-        let missing = roster_for_reads(&reads, &["see @topic:contract-ordinances-story/9"])
-            .await
+        let missing = reads
+            .at(|state| {
+                roster_from(
+                    state,
+                    &["see @topic:contract-ordinances-story/9"],
+                    crate::memory::Wanted::default(),
+                )
+            })
             .expect("a number nobody holds is a miss and not a failure");
         assert!(
             missing
@@ -696,8 +540,14 @@ mod tests {
     #[tokio::test]
     async fn a_missed_number_adds_no_stand_in_member_to_the_roster() {
         let (reads, _log) = nested_numbering().await;
-        let missing = roster_for_reads(&reads, &["see @topic:contract-ordinances-story/9"])
-            .await
+        let missing = reads
+            .at(|state| {
+                roster_from(
+                    state,
+                    &["see @topic:contract-ordinances-story/9"],
+                    crate::memory::Wanted::default(),
+                )
+            })
             .expect("a number nobody holds is a miss and not a failure");
         assert!(
             missing

@@ -116,7 +116,6 @@ impl Jojobot {
         // to the story as sent, and the guard below then compares as it did
         // before this existed.
         let story_as_read = jojobot_domain::session::mention::as_read(&self.reads, &story)
-            .await
             .unwrap_or_else(|_| story.clone());
         let closing_focus = if focus.is_empty() || display_line(&story) == focus {
             None
@@ -666,7 +665,6 @@ mod tests {
         );
         let story = "see @topic:flea";
         let as_read = jojobot_domain::session::mention::as_read(&jojobot.reads, story)
-            .await
             .expect("a healthy State reads the story back");
         assert_ne!(as_read, story, "the story reads back as other words");
         tell_the_story(&jojobot, &card, story).await;

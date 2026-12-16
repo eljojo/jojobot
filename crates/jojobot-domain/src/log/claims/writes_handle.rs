@@ -34,7 +34,7 @@ use crate::log::command::Log;
 use crate::log::projection::{FamilyPort, Member};
 use crate::log::watch::{End, Landed, Operation, Rail, Watched};
 use crate::log::{Event, ObjectId};
-use crate::memory::mention::{self, roster::NameSource};
+use crate::memory::mention;
 use crate::memory::{
     self as memory, Archived, Entity, EntityId, EntityPatch, Fact, FactAddress, FactPatch, Guarded,
     MemoryError, Merge, NewEntity, NewFact, Retraction, types,
@@ -209,29 +209,6 @@ impl Batch {
     }
 }
 
-/// The names a write's text mentions are read from the State the log holds.
-#[async_trait::async_trait]
-impl NameSource for Writes {
-    async fn names(&self, wanted: &memory::Wanted) -> Result<Option<memory::Names>, MemoryError> {
-        self.read(|state| Some(state.names_read(wanted)))
-    }
-
-    async fn kind_set(&self) -> Result<memory::kinds::KindSet, MemoryError> {
-        self.kinds()
-    }
-
-    async fn declared_types(&self) -> Result<Vec<types::DeclaredType>, MemoryError> {
-        self.read(|state| state.declared_types_shared().as_ref().clone())
-    }
-
-    async fn stored_chain(
-        &self,
-        address: &FactAddress,
-    ) -> Result<Vec<memory::ClaimWrite>, MemoryError> {
-        self.read(|state| super::reads_handle::stored_chain_in(state, address))?
-    }
-}
-
 /// The steps of a write, which each verb takes in this order.
 impl Writes {
     /// **Run one verb in the writer's queue**, and tell the watchers how long the caller
@@ -392,7 +369,7 @@ impl Writes {
         at: jiff::Timestamp,
     ) -> Result<Admission, MemoryError> {
         memory::validate_new_fact_in(kinds, &fact)?;
-        let (fact, _) = unblocked(Box::pin(mention::prepare_fact(self, fact)).await?)?;
+        let (fact, _) = unblocked(self.read(|state| mention::prepare_fact(state, fact))??)?;
         let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&fact)));
         let admitted = Box::pin(admit_fact(view, &fact, &job, at)).await?;
         if let Some(home) = &self.lease_home {
@@ -425,7 +402,7 @@ impl Writes {
         let mut stored = self
             .read(|state| state.fact(&admitted.record))?
             .ok_or_else(|| not_held("an admitted capture"))?;
-        Box::pin(mention::rendered_fact_after(self, &mut stored)).await?;
+        self.read(|state| mention::rendered_fact_after(state, &mut stored))??;
         Ok(stored)
     }
 
@@ -561,7 +538,7 @@ impl Writes {
                 memory::validate_new_fact_in(&kinds, record)?;
             }
             memory::validate_new_fact_in(&kinds, &first)?;
-            let (first, _) = unblocked(Box::pin(mention::prepare_fact(&me, first)).await?)?;
+            let (first, _) = unblocked(me.read(|state| mention::prepare_fact(state, first))??)?;
             let key = me.free_key()?;
             let (events, entity) = me.read(|state| prepare_add_entity(state, &new, &key))??;
             let at = me.clock().now();
@@ -580,7 +557,7 @@ impl Writes {
             let mut fact = batch.fact(&record)?;
             let landed = made_landed(&entity.id, &fact);
             me.commit(&batch.events, at, landed, None).await?;
-            Box::pin(mention::rendered_fact_after(&me, &mut fact)).await?;
+            me.read(|state| mention::rendered_fact_after(state, &mut fact))??;
             Ok((entity, fact))
         })
         .await
@@ -639,7 +616,7 @@ impl Writes {
                 let fact = fact.ok_or_else(|| not_held("the claim of a supplied edit"))?;
                 return Ok((entity, fact));
             }
-            let (claim, _) = unblocked(Box::pin(mention::prepare_fact(&me, claim)).await?)?;
+            let (claim, _) = unblocked(me.read(|state| mention::prepare_fact(state, claim))??)?;
             let (events, entity) = me.read(|state| match patch == EntityPatch::default() {
                 // A call that names no change to the thing writes nothing of its own:
                 // the claim is the whole of it.
@@ -655,7 +632,7 @@ impl Writes {
             let mut fact = batch.fact(&record)?;
             let landed = crate::request::entity_claim_landed(&entity, &fact);
             me.commit(&batch.events, at, landed, None).await?;
-            Box::pin(mention::rendered_fact_after(&me, &mut fact)).await?;
+            me.read(|state| mention::rendered_fact_after(state, &mut fact))??;
             Ok((entity, fact))
         })
         .await
@@ -740,7 +717,8 @@ impl Writes {
         self.run(async move {
             me.settled().await?;
             memory::validate_write_subject_in(&me.kinds()?, &id)?;
-            let (reason, _) = mention::prepared_reason(&me, Some(&reason), false).await?;
+            let (reason, _) =
+                me.read(|state| mention::prepared_reason(state, Some(&reason), false))??;
             let at = me.clock().now();
             let request = ArchiveRequest {
                 handle: id.to_string(),
@@ -755,7 +733,8 @@ impl Writes {
             me.commit(&events, at, handle_landed(&handle), None).await?;
             let mut archived = me.read(|state| entity_named(state, handle.as_str()))??;
             if let Some(held) = archived.archived.as_mut() {
-                held.reason = mention::rendered_reason_in(&me, &held.reason).await?;
+                held.reason =
+                    me.read(|state| mention::rendered_reason_in(state, &held.reason))??;
             }
             Ok(archived)
         })
@@ -814,7 +793,7 @@ impl Writes {
             me.commit(&batch.events, at, landed, None).await?;
             let entity = me.read(|state| entity_named(state, handle.as_str()))??;
             let was = Archived {
-                reason: mention::rendered_reason_in(&me, &was.reason).await?,
+                reason: me.read(|state| mention::rendered_reason_in(state, &was.reason))??,
                 ..was
             };
             Ok((entity, was, fact))
@@ -843,7 +822,7 @@ impl Writes {
             // The reason is text a reader meets: a mention in it is stored as a mark and one
             // that names nothing is refused before anything is written, as a claim's words are.
             let reason = reason.as_deref();
-            let (reason, _) = Box::pin(mention::prepared_reason(&me, reason, true)).await?;
+            let (reason, _) = me.read(|state| mention::prepared_reason(state, reason, true))??;
             // The runs behind the duplicate's claims, so a thought another bot's run wrote
             // takes no seat in the survivor's room.
             let runs = me.run_bots(folded.as_str(), None)?;
@@ -896,7 +875,7 @@ impl Writes {
             if let Ok(Some(held)) = me.read(served) {
                 (survivor, record) = held;
             }
-            let _ = Box::pin(mention::rendered_fact_after(&me, &mut record)).await;
+            let _ = me.read(|state| mention::rendered_fact_after(state, &mut record));
             Ok(Merge {
                 survivor,
                 folded: request.folded,
@@ -919,7 +898,7 @@ impl Writes {
         self.run(async move {
             me.settled().await?;
             memory::validate_write_subject_in(&me.kinds()?, &entity)?;
-            let (text, known) = Box::pin(mention::resolved_page(&me, &prose)).await?;
+            let (text, known) = me.read(|state| mention::resolved_page(state, &prose))??;
             let request = ProseRequest {
                 handle: entity.to_string(),
                 prose: text,
@@ -1043,7 +1022,7 @@ impl Writes {
                 let landed = format!("{{\"addresses\":[{}]}}", addresses.join(","));
                 me.commit(&batch.events, at, landed, None).await?;
             }
-            Box::pin(mention::rendered_facts_in(&me, &mut written)).await?;
+            me.read(|state| mention::rendered_facts_in(state, &mut written))??;
             Ok(written)
         })
         .await
@@ -1078,7 +1057,7 @@ impl Writes {
                 me.log.watched.landed(&landed).await;
                 return Ok(renewed);
             }
-            let prepared = Box::pin(mention::prepare_edit(&me, &address, patch)).await?;
+            let prepared = me.read(|state| mention::prepare_edit(state, &address, patch))??;
             let (patch, _) = unblocked(prepared)?;
             let renewal = renewal_moment(&patch);
             let at = me.clock().now();
@@ -1098,7 +1077,7 @@ impl Writes {
             let mut stored = me
                 .read(|state| state.fact(&patched.edited))?
                 .ok_or_else(|| not_held("the edit committed and its claim"))?;
-            Box::pin(mention::rendered_fact_after(&me, &mut stored)).await?;
+            me.read(|state| mention::rendered_fact_after(state, &mut stored))??;
             Ok(stored)
         })
         .await
@@ -1181,7 +1160,7 @@ impl Writes {
         // mark of what it names and one that names nothing is refused, as the words of a
         // claim are, before anything is written.
         let reason = reason.as_deref();
-        let (reason, _) = Box::pin(mention::prepared_reason(self, reason, true)).await?;
+        let (reason, _) = self.read(|state| mention::prepared_reason(state, reason, true))??;
         // After the settle: a State the port withholds until it settles answers no read
         // before it.
         if let Some(claim) = &claim {
@@ -1208,7 +1187,7 @@ impl Writes {
             let fact = self.read(|state| state.fact(record))?;
             facts.push(fact.ok_or_else(|| not_held("the act committed and its claim"))?);
         }
-        Box::pin(mention::rendered_facts_in(self, &mut facts)).await?;
+        self.read(|state| mention::rendered_facts_in(state, &mut facts))??;
         let mut facts = facts.into_iter();
         let retracted = facts.next().expect("the edited claim");
         let record = facts.next().expect("the account claim");
@@ -1302,7 +1281,7 @@ impl Writes {
         let submitted = self.log.port.submit(None, members, at).await;
         submitted.map_err(MemoryError::from)?;
         self.landed(&batch.events).await;
-        Box::pin(mention::rendered_fact_after(self, &mut fact)).await?;
+        self.read(|state| mention::rendered_fact_after(state, &mut fact))??;
         Ok(AppOutcome::Landed(Box::new(Guarded::Written((
             entity, fact,
         )))))

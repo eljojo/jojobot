@@ -140,12 +140,25 @@ async fn numbered_collection(layer: &Store, collection: &EntityId, members: &[(&
     numbered_under(layer, collection, members).await;
 }
 
+/// The roster of these texts, read from the State the reads lend.
+async fn roster_for(
+    reads: &Reads,
+    texts: &[&str],
+) -> Result<jojobot_domain::memory::mention::Roster, jojobot_domain::memory::MemoryError> {
+    reads.at(|state| jojobot_domain::memory::mention::roster_from(state, texts, Default::default()))
+}
+
+/// What these texts name, read from the State the reads lend.
+async fn known_among(
+    reads: &Reads,
+    texts: &[&str],
+) -> Result<Vec<Entity>, jojobot_domain::memory::MemoryError> {
+    reads.at(|state| jojobot_domain::memory::mention::known_from(state, texts))
+}
+
 #[tokio::test]
 async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
-    use jojobot_domain::memory::mention::{
-        known_among_reads as known_among, render_roster, rendered, resolved,
-        roster_for_reads as roster_for, roster_for_whole,
-    };
+    use jojobot_domain::memory::mention::{render_roster, rendered, resolved, roster_for_whole};
 
     let (layer, _, provisioned) = the_mention_stack().await;
     let make = |n: usize| EntityId(format!("{}:{}", "person", spelled_slug(n)));
@@ -406,9 +419,7 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
 
 #[tokio::test]
 async fn the_names_read_under_an_archived_collection_renders_as_the_whole_roster() {
-    use jojobot_domain::memory::mention::{
-        known_among_reads as known_among, render_roster, rendered,
-    };
+    use jojobot_domain::memory::mention::{render_roster, rendered};
 
     let (layer, _, provisioned) = the_mention_stack().await;
     let collection = EntityId(format!("topic:{}", spelled_slug(18)));
@@ -445,9 +456,7 @@ async fn the_names_read_under_an_archived_collection_renders_as_the_whole_roster
 
 #[tokio::test]
 async fn a_mark_followed_through_a_long_chain_of_merges_reaches_the_survivor() {
-    use jojobot_domain::memory::mention::{
-        known_among_reads as known_among, render_roster, rendered,
-    };
+    use jojobot_domain::memory::mention::{render_roster, rendered};
 
     let (layer, _, provisioned) = the_mention_stack().await;
     let chain: Vec<EntityId> = (1..=70)

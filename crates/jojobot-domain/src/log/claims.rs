@@ -2128,6 +2128,7 @@ mod prepare;
 mod reads;
 mod reads_handle;
 mod writes_handle;
+pub(crate) use reads_handle::stored_chain_in;
 pub use reads_handle::{EntityHeld, LeaseGate, ReadGate, Reads};
 pub use writes_handle::{Serial, Writes};
 mod rules;

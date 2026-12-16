@@ -4,6 +4,14 @@ use crate::memory::testing::state_log::{StateLog, state_log};
 use crate::memory::*;
 use std::sync::Arc;
 
+async fn roster_for_reads(reads: &Reads, texts: &[&str]) -> Result<mention::Roster, MemoryError> {
+    reads.at(|state| mention::roster_from(state, texts, Wanted::default()))
+}
+
+async fn known_among_reads(reads: &Reads, texts: &[&str]) -> Result<Vec<Entity>, MemoryError> {
+    reads.at(|state| mention::known_from(state, texts))
+}
+
 fn day() -> jiff::civil::Date {
     jiff::civil::date(2026, 11, 1)
 }
@@ -61,7 +69,7 @@ impl FamilyLender for Withheld {
 #[tokio::test]
 async fn mentions_reader_resolves_from_state_without_listing_rows() {
     let (_, reads, _, entity) = fixture().await;
-    let roster = mention::roster_for_reads(&reads, &["see @thing:alpha"])
+    let roster = roster_for_reads(&reads, &["see @thing:alpha"])
         .await
         .expect("the State resolves the mention without old rows");
     let stored = mention::resolved(&roster.kinds, "see @thing:alpha", &roster.known).unwrap();
@@ -120,12 +128,12 @@ async fn mentions_reader_a_declined_state_never_falls_back_to_rows() {
     // and a read of known names with an error and nothing to consult instead.
     let withheld = Reads::new(Arc::new(Withheld), Arc::new(|| Ok(())));
     assert!(
-        mention::roster_for_reads(&withheld, &["see @thing:alpha"])
+        roster_for_reads(&withheld, &["see @thing:alpha"])
             .await
             .is_err()
     );
     assert!(
-        mention::known_among_reads(&withheld, &["see @thing:alpha"])
+        known_among_reads(&withheld, &["see @thing:alpha"])
             .await
             .is_err()
     );
@@ -171,23 +179,19 @@ async fn mentions_reader_keeps_a_merged_collection_row_beside_its_survivor() {
         .await
         .unwrap();
     let text = "@topic:gamma/1";
-    let known = mention::known_among_reads(&reads, &[text]).await.unwrap();
+    let known = known_among_reads(&reads, &[text]).await.unwrap();
     assert!(known.iter().any(|row| row.id.0 == "topic:gamma"));
     let kinds = kinds::KindSet::shipped();
     assert_eq!(mention::rendered(&kinds, text, &known), text);
-    let roster = mention::roster_for_reads(&reads, &[text]).await.unwrap();
+    let roster = roster_for_reads(&reads, &[text]).await.unwrap();
     let stored = mention::resolved(&kinds, text, &roster.known).unwrap();
-    let known = mention::known_among_reads(&reads, &[&stored])
-        .await
-        .unwrap();
+    let known = known_among_reads(&reads, &[&stored]).await.unwrap();
     // **A number through a merged collection stays the text that was typed**, as the whole
     // roster serves it: it is not turned into the mark of the member.
     assert_eq!(stored, text);
     assert_eq!(mention::rendered(&kinds, &stored, &known), text);
     let missing_text = "@topic:gamma/99";
-    let known = mention::known_among_reads(&reads, &[missing_text])
-        .await
-        .unwrap();
+    let known = known_among_reads(&reads, &[missing_text]).await.unwrap();
     assert_eq!(
         mention::rendered(&kinds, missing_text, &known),
         missing_text
@@ -217,24 +221,22 @@ async fn mentions_reader_numbered_hits_misses_and_former_collections_use_state()
         }
         writes.capture(fact).await.unwrap().written().unwrap();
     }
-    let found = mention::roster_for_reads(&reads, &["see @topic:gamma/2"])
+    let found = roster_for_reads(&reads, &["see @topic:gamma/2"])
         .await
         .unwrap();
     let stored = mention::resolved(&found.kinds, "see @topic:gamma/2", &found.known).unwrap();
-    let read = mention::known_among_reads(&reads, &[&stored])
-        .await
-        .unwrap();
+    let read = known_among_reads(&reads, &[&stored]).await.unwrap();
     assert_eq!(
         mention::rendered(&found.kinds, &stored, &read),
         "see @work:delta"
     );
     rename(&writes, "topic:gamma", "topic:epsilon").await;
-    let read = mention::known_among_reads(&reads, &["see @topic:gamma/99"])
+    let read = known_among_reads(&reads, &["see @topic:gamma/99"])
         .await
         .unwrap();
     assert!(!read.iter().any(|e| e.id.0 == "topic:gamma/#"));
     assert!(read.iter().any(|e| e.id.0 == "topic:epsilon/#"));
-    let missing = mention::roster_for_reads(&reads, &["see @topic:gamma/99"])
+    let missing = roster_for_reads(&reads, &["see @topic:gamma/99"])
         .await
         .unwrap();
     assert!(missing.known.iter().any(|e| e.id.0 == "topic:gamma/#"));

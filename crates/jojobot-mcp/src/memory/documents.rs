@@ -557,11 +557,12 @@ impl Jojobot {
             })
             .flat_map(|new| [new.content.as_str(), new.details.as_deref().unwrap_or("")])
             .collect();
-        let known =
-            match jojobot_domain::memory::mention::roster_for_reads(&self.reads, &words).await {
-                Ok(known) => known,
-                Err(e) => return memory_declined("put_document", e),
-            };
+        let known = match self.reads.at(|state| {
+            jojobot_domain::memory::mention::roster_from(state, &words, Default::default())
+        }) {
+            Ok(known) => known,
+            Err(e) => return memory_declined("put_document", e),
+        };
         for step in &plan.steps {
             if let Step::Recreate { new, .. } = step
                 && let Some(refused) = jojobot_domain::memory::mention::refusal_for_words(

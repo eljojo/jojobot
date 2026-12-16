@@ -225,11 +225,10 @@ fn an_unloaded_set_refuses_a_reason_that_names_a_mention_rather_than_keeping_its
         declaring.apply(&event);
     }
     let loaded = runtime
-        .block_on(mention::prepared_reason(
-            &reads_over(declaring),
-            Some(reason),
-            false,
-        ))
+        .block_on(async {
+            reads_over(declaring)
+                .at(|state| mention::prepared_reason(state, Some(reason), false))?
+        })
         .expect("over a loaded set a reason that names nothing known is kept as written");
     assert_eq!(
         loaded.0.as_deref(),
@@ -238,11 +237,10 @@ fn an_unloaded_set_refuses_a_reason_that_names_a_mention_rather_than_keeping_its
     );
 
     let refused = runtime
-        .block_on(mention::prepared_reason(
-            &reads_over(State::default()),
-            Some(reason),
-            false,
-        ))
+        .block_on(async {
+            reads_over(State::default())
+                .at(|state| mention::prepared_reason(state, Some(reason), false))?
+        })
         .map(|(stored, _)| stored);
     assert!(
         matches!(
