@@ -1250,8 +1250,9 @@ async fn h1_an_answer_that_teaches_nothing_new_runs_no_writer_job_and_reads_no_l
         ),
     ));
     handler.teachings = teachings.clone();
+    assert!(log.reads() > 0, "the open reads the log, and is counted");
     let recall = json!({"handle":"person:alpha", "facts":true});
-    let (jobs, reads) = (writer.submitted_jobs(), log.reads());
+    let jobs = writer.submitted_jobs();
     let first = served(&handler, "recall", recall.clone()).await;
     assert!(
         first["teaching"]
@@ -1260,8 +1261,8 @@ async fn h1_an_answer_that_teaches_nothing_new_runs_no_writer_job_and_reads_no_l
         "{first}"
     );
     assert!(
-        writer.submitted_jobs() > jobs && log.reads() > reads,
-        "a first teaching moves both counters"
+        writer.submitted_jobs() > jobs,
+        "a first teaching is a job of the writer"
     );
     let (jobs, reads) = (writer.submitted_jobs(), log.reads());
     let second = served(&handler, "recall", recall).await;
