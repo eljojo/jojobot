@@ -2015,7 +2015,7 @@ pub use rules::HeldRecord;
 mod restore_tests;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod generation_tests;

@@ -55,6 +55,58 @@ pub(super) fn replay<'a>(events: impl IntoIterator<Item = &'a ClaimEvent>) -> St
     state
 }
 
+/// **A thing a case puts in a State**: the handle it wears, the handles it wore, the
+/// thing it stands under and the keys it holds.
+#[derive(Default)]
+pub(crate) struct Thing<'a> {
+    pub handle: &'a str,
+    pub wore: &'a [&'a str],
+    pub under: Option<&'a str>,
+    pub sets: &'a [(&'a str, &'a str)],
+}
+
+/// **A State that holds these things**, for a case outside the log that resolves a
+/// name. A thing is listed after the one it stands under.
+pub(crate) fn state_of(things: &[Thing<'_>]) -> State {
+    let mut state = shipped_state();
+    for thing in things {
+        let id = thing.handle;
+        let kind = id.split(':').next().unwrap_or_default();
+        let made = ClaimEvent::ObjectCreated {
+            object: object(id),
+            body: ObjectBody {
+                parent: thing.under.map(object),
+                ..body(kind, id)
+            },
+        };
+        let mut events = vec![made];
+        for address in thing.wore {
+            events.push(ClaimEvent::AddressBound {
+                object: object(id),
+                address: address.to_string(),
+            });
+            events.push(ClaimEvent::AddressRetired {
+                object: object(id),
+                address: address.to_string(),
+                day: day(1),
+            });
+        }
+        events.push(ClaimEvent::AddressBound {
+            object: object(id),
+            address: id.to_string(),
+        });
+        let claimed = format!("{id}#f1");
+        events.push(created(&claimed, claim("f1", id, "what it holds", 1)));
+        for (ordinal, (k, value)) in (1..).zip(thing.sets) {
+            events.push(write(&claimed, id, k, ordinal, value));
+        }
+        for event in &events {
+            apply(&mut state, event);
+        }
+    }
+    state
+}
+
 pub(super) fn object(name: &str) -> ObjectId {
     ObjectId(name.to_string())
 }

@@ -23,8 +23,9 @@ use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
+use super::EntityId;
 use super::guard::EntityMatch;
-use super::{Entity, EntityId, FormerHandle};
+use crate::log::claims::State;
 
 /// **The view's key that declares its inputs.**
 pub const KEY: &str = "inputs";
@@ -403,13 +404,14 @@ fn takes(view: &str, decls: &[InputDecl]) -> String {
 }
 
 /// **Check what a call sent against what the view declares, and bind it.**
-/// `today` is the asker's day, which a relative date is read against.
+/// `today` is the asker's day, which a relative date is read against. A handle is
+/// resolved in `state`, and the nearest things are screened only for one that names
+/// nothing.
 pub fn bind(
     view: &str,
     decls: &[InputDecl],
     given: &BTreeMap<String, String>,
-    known: &[Entity],
-    former: &[FormerHandle],
+    state: &State,
     today: Date,
 ) -> Result<Bound, Refusal> {
     if let Some(name) = given
@@ -474,14 +476,14 @@ pub fn bind(
                 if id.kind().is_none() {
                     return Err(wrong(format!("'{sent}' is not a handle (kind:slug)")));
                 }
-                let Some(entity) = super::resolve_handle(&id, known, former) else {
+                let Some((_, handle)) = state.thing_named(&id) else {
                     let mut refused = wrong(format!("'{sent}' names nothing"));
-                    refused.nearest = super::guard::screen(&id, &[], known);
+                    refused.nearest = super::guard::screen(&id, &[], &state.listing());
                     return Err(refused);
                 };
                 Value {
-                    text: entity.id.to_string(),
-                    handle: Some(entity.id.clone()),
+                    text: handle.to_string(),
+                    handle: Some(handle),
                 }
             }
             InputType::Kind(kind) => {
@@ -492,20 +494,20 @@ pub fn bind(
                 if id.kind().is_none_or(|k| k.as_token() != kind) && !by_number {
                     return Err(wrong(format!("'{sent}' is not a handle of kind {kind}")));
                 }
-                let Some(entity) = super::resolve_handle(&id, known, former) else {
+                let Some((_, handle)) = state.thing_named(&id) else {
                     let mut refused = wrong(format!("'{sent}' names nothing"));
-                    refused.nearest = super::guard::screen(&id, &[], known);
+                    refused.nearest = super::guard::screen(&id, &[], &state.listing());
                     return Err(refused);
                 };
-                if entity.id.kind().is_none_or(|k| k.as_token() != kind) {
+                if handle.kind().is_none_or(|k| k.as_token() != kind) {
                     return Err(wrong(format!(
                         "'{}' is not a thing of kind {kind}",
-                        entity.id.as_str()
+                        handle.as_str()
                     )));
                 }
                 Value {
-                    text: entity.id.to_string(),
-                    handle: Some(entity.id.clone()),
+                    text: handle.to_string(),
+                    handle: Some(handle),
                 }
             }
         };
@@ -517,23 +519,12 @@ pub fn bind(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::log::claims::tests::{Thing, state_of};
 
-    fn entity(handle: &str, badge: &str) -> Entity {
-        Entity {
-            id: EntityId(handle.to_string()),
-            kind: EntityId(handle.to_string())
-                .kind()
-                .expect("a handle of a shipped kind"),
-            name: handle.to_string(),
-            aliases: Vec::new(),
-            folded_names: Vec::new(),
-            source: "test".to_string(),
-            crm: None,
-            parent: None,
-            boot: Default::default(),
-            merged_into: None,
-            badge: Some(badge.to_string()),
-            archived: None,
+    fn worn(handle: &str) -> Thing<'_> {
+        Thing {
+            handle,
+            ..Default::default()
         }
     }
 
@@ -609,7 +600,8 @@ mod tests {
                 .expect("declared")
                 .map(|value| value.text.clone())
         };
-        let left_out = bind("view:due", &read, &given(&[]), &[], &[], TODAY).expect("binds");
+        let left_out =
+            bind("view:due", &read, &given(&[]), &State::default(), TODAY).expect("binds");
         assert_eq!(text_of(&left_out, "by").as_deref(), Some("2026-10-21"));
         assert_eq!(text_of(&left_out, "count").as_deref(), Some("3"));
         assert_eq!(text_of(&left_out, "note").as_deref(), Some("none"));
@@ -618,15 +610,14 @@ mod tests {
             "view:due",
             &read,
             &given(&[("by", "2026-12-01")]),
-            &[],
-            &[],
+            &State::default(),
             TODAY,
         )
         .expect("binds");
         assert_eq!(text_of(&sent, "by").as_deref(), Some("2026-12-01"));
         // Paired: an optional input with no default still binds to no value.
         let plain = decls("by: date?");
-        let none = bind("view:due", &plain, &given(&[]), &[], &[], TODAY).expect("binds");
+        let none = bind("view:due", &plain, &given(&[]), &State::default(), TODAY).expect("binds");
         assert_eq!(none.get("by"), Some(None));
     }
 
@@ -636,21 +627,20 @@ mod tests {
     #[test]
     fn a_required_input_with_a_default_is_not_demanded() {
         let with = decls("type: text = marked");
-        let bound = bind("view:due", &with, &given(&[]), &[], &[], TODAY).expect("binds");
+        let bound = bind("view:due", &with, &given(&[]), &State::default(), TODAY).expect("binds");
         let text = |bound: &Bound| bound.get("type").expect("declared").map(|v| v.text.clone());
         assert_eq!(text(&bound).as_deref(), Some("marked"));
         let sent = bind(
             "view:due",
             &with,
             &given(&[("type", "other")]),
-            &[],
-            &[],
+            &State::default(),
             TODAY,
         )
         .expect("binds");
         assert_eq!(text(&sent).as_deref(), Some("other"));
         let without = decls("type: text");
-        bind("view:due", &without, &given(&[]), &[], &[], TODAY).expect_err("demanded");
+        bind("view:due", &without, &given(&[]), &State::default(), TODAY).expect_err("demanded");
     }
 
     /// **A default that is not a value of the input's type is refused when the
@@ -696,19 +686,16 @@ mod tests {
     /// out is bound to nothing when the view allows it.
     #[test]
     fn a_handle_binds_to_the_thing_and_follows_a_rename() {
-        let known = vec![entity("project:atlas", "k7h2mn")];
-        let former = vec![FormerHandle {
-            former: EntityId("project:the-move".into()),
-            badge: "k7h2mn".into(),
-            changed_at: TODAY,
-        }];
+        let state = state_of(&[Thing {
+            wore: &["project:the-move"],
+            ..worn("project:atlas")
+        }]);
         let view = decls("project: kind project?");
         let bound = bind(
             "view:ready",
             &view,
             &given(&[("project", "project:the-move")]),
-            &known,
-            &former,
+            &state,
             TODAY,
         )
         .expect("a handle the thing wore binds");
@@ -719,7 +706,7 @@ mod tests {
             Some("project:atlas")
         );
 
-        let left_out = bind("view:ready", &view, &given(&[]), &known, &former, TODAY)
+        let left_out = bind("view:ready", &view, &given(&[]), &state, TODAY)
             .expect("an optional input may be left out");
         assert_eq!(left_out.get("project"), Some(None));
         assert_eq!(left_out.get("projekt"), None);
@@ -731,31 +718,30 @@ mod tests {
     /// a number nobody holds.
     /// **A nested address binds the final member.** Outer numbers its members;
     /// member 2 is an inner collection that numbers its own; the decision is
-    /// member 5 of that. The derived former handles name `outer/2` and `inner/5`,
-    /// and `outer/2/5` is read through both, as `recall` reads it.
+    /// member 5 of that. `outer/2/5` is read through both, as `recall` reads it.
     /// **A number through a collection's FORMER handle finds the member.** The
-    /// collection was renamed: the held numbers are derived under its handle now,
-    /// and its old handle is an ordinary former handle of the collection alone. A
-    /// whole former handle as the reference is still refused.
+    /// former handle as the whole reference is still refused, because the
+    /// collection is of another kind.
     #[test]
     fn kind_inputs_follow_numbered_nested_and_renamed_collections() {
-        let former = |address: &str, badge: &str| crate::memory::FormerHandle {
-            former: EntityId(address.to_string()),
-            badge: badge.to_string(),
-            changed_at: TODAY,
-        };
         let view = decls("ruling: kind decision");
-        for (known, held, asks) in [
+        let numbers = |handle, key: &'static [(&'static str, &'static str)]| Thing {
+            sets: key,
+            ..worn(handle)
+        };
+        for (state, asks) in [
             (
-                vec![
-                    entity("topic:rules-springfield", "p3w8zc"),
-                    entity("decision:springfield-12", "k7h2mn"),
-                    entity("person:homer", "q4r9xt"),
-                ],
-                vec![
-                    former("topic:rules-springfield/12", "k7h2mn"),
-                    former("topic:rules-springfield/13", "q4r9xt"),
-                ],
+                state_of(&[
+                    numbers("topic:rules-springfield", &[("numbers_by", "number")]),
+                    Thing {
+                        under: Some("topic:rules-springfield"),
+                        ..numbers("decision:springfield-12", &[("number", "12")])
+                    },
+                    Thing {
+                        under: Some("topic:rules-springfield"),
+                        ..numbers("person:homer", &[("number", "13")])
+                    },
+                ]),
                 vec![
                     ("topic:rules-springfield/12", Ok("decision:springfield-12")),
                     ("topic:rules-springfield/13", Err("kind decision")),
@@ -763,29 +749,36 @@ mod tests {
                 ],
             ),
             (
-                vec![
-                    entity("topic:rules-springfield", "p3w8zc"),
-                    entity("topic:rules-shelbyville", "m5c2yd"),
-                    entity("decision:springfield-12", "k7h2mn"),
-                ],
-                vec![
-                    former("topic:rules-springfield/2", "m5c2yd"),
-                    former("topic:rules-shelbyville/5", "k7h2mn"),
-                ],
+                state_of(&[
+                    numbers("topic:rules-springfield", &[("numbers_by", "number")]),
+                    Thing {
+                        under: Some("topic:rules-springfield"),
+                        ..numbers(
+                            "topic:rules-shelbyville",
+                            &[("number", "2"), ("numbers_by", "part")],
+                        )
+                    },
+                    Thing {
+                        under: Some("topic:rules-shelbyville"),
+                        ..numbers("decision:springfield-12", &[("part", "5")])
+                    },
+                ]),
                 vec![
                     ("topic:rules-springfield/2/5", Ok("decision:springfield-12")),
                     ("topic:rules-springfield/2/9", Err("names nothing")),
                 ],
             ),
             (
-                vec![
-                    entity("topic:rules-shelbyville", "m5c2yd"),
-                    entity("decision:springfield-12", "k7h2mn"),
-                ],
-                vec![
-                    former("topic:rules-springfield", "m5c2yd"),
-                    former("topic:rules-shelbyville/20", "k7h2mn"),
-                ],
+                state_of(&[
+                    Thing {
+                        wore: &["topic:rules-springfield"],
+                        ..numbers("topic:rules-shelbyville", &[("numbers_by", "number")])
+                    },
+                    Thing {
+                        under: Some("topic:rules-shelbyville"),
+                        ..numbers("decision:springfield-12", &[("number", "20")])
+                    },
+                ]),
                 vec![
                     ("topic:rules-springfield/20", Ok("decision:springfield-12")),
                     ("topic:rules-springfield", Err("kind decision")),
@@ -797,8 +790,7 @@ mod tests {
                     "view:rulings",
                     &view,
                     &given(&[("ruling", address)]),
-                    &known,
-                    &held,
+                    &state,
                     TODAY,
                 );
                 match expected {
@@ -830,18 +822,14 @@ mod tests {
     /// where a kind is named and bound where `handle` is.
     #[test]
     fn a_handle_input_binds_a_thing_of_any_kind_that_exists() {
-        let known = vec![
-            entity("person:homer", "k7h2mn"),
-            entity("thing:springfield-camping", "q4r9xt"),
-        ];
+        let state = state_of(&[worn("person:homer"), worn("thing:springfield-camping")]);
         let view = decls("under: handle?");
         for handle in ["person:homer", "thing:springfield-camping"] {
             let bound = bind(
                 "view:lists",
                 &view,
                 &given(&[("under", handle)]),
-                &known,
-                &[],
+                &state,
                 TODAY,
             )
             .expect("a handle of any kind binds");
@@ -851,8 +839,7 @@ mod tests {
             "view:lists",
             &view,
             &given(&[("under", "person:lisa")]),
-            &known,
-            &[],
+            &state,
             TODAY,
         )
         .expect_err("a handle that names nothing is refused");
@@ -863,8 +850,7 @@ mod tests {
             "view:lists",
             &named,
             &given(&[("under", "thing:springfield-camping")]),
-            &known,
-            &[],
+            &state,
             TODAY,
         )
         .expect_err("a named kind still refuses another");
@@ -877,14 +863,11 @@ mod tests {
     /// above: the same view takes the right call.
     #[test]
     fn a_call_that_does_not_fit_is_refused_naming_every_input() {
-        let known = vec![
-            entity("project:atlas", "k7h2mn"),
-            entity("person:bart", "b0bb0b"),
-        ];
+        let state = state_of(&[worn("project:atlas"), worn("person:bart")]);
         let view = decls("project: kind project, due: date?, count: number?");
         let declared = "project: kind project, due: date?, count: number?";
         let refuse = |pairs: &[(&str, &str)]| {
-            bind("view:ready", &view, &given(pairs), &known, &[], TODAY).expect_err("a refusal")
+            bind("view:ready", &view, &given(pairs), &state, TODAY).expect_err("a refusal")
         };
 
         let missing = refuse(&[]);
@@ -946,8 +929,7 @@ mod tests {
                 ("due", "today+3d"),
                 ("count", "12"),
             ]),
-            &known,
-            &[],
+            &state,
             TODAY,
         )
         .expect("the right call binds");

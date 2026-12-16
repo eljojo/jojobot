@@ -1,5 +1,6 @@
 use super::*;
-use jojobot_domain::memory::{Entity, FormerHandle, kinds, types::DeclaredType, view_inputs};
+use jojobot_domain::log::claims::State;
+use jojobot_domain::memory::{kinds, types::DeclaredType, view_inputs};
 use jojobot_query_api::{Board, ViewAnswer, ViewOutcome, ViewRequest};
 
 pub(crate) async fn read_view(reads: &Reads, view: &EntityId) -> Result<graph::Asked, MemoryError> {
@@ -8,34 +9,14 @@ pub(crate) async fn read_view(reads: &Reads, view: &EntityId) -> Result<graph::A
     Ok(graph::asked_by_view(&held, &facts))
 }
 
-pub(crate) struct Binding {
-    pub known: Vec<Entity>,
-    pub former: Vec<FormerHandle>,
-}
-
-impl Binding {
-    pub(crate) async fn read(reads: &Reads) -> Result<Self, (&'static str, MemoryError)> {
-        Ok(Self {
-            known: reads
-                .list_entities(None)
-                .await
-                .map_err(|e| ("the things it names", e))?,
-            former: reads
-                .former_handles()
-                .await
-                .map_err(|e| ("the former handles", e))?,
-        })
-    }
-}
-
 pub(crate) fn bind_view(
     asked: graph::Asked,
     view: &EntityId,
     given: &BTreeMap<String, String>,
-    binding: &Binding,
+    state: &State,
     today: jiff::civil::Date,
 ) -> Result<(graph::Asked, Option<EntityId>), view_inputs::Refusal> {
-    asked.filled(view.as_str(), given, &binding.known, &binding.former, today)
+    asked.filled(view.as_str(), given, state, today)
 }
 
 pub(super) async fn prepare(
@@ -44,46 +25,45 @@ pub(super) async fn prepare(
 ) -> Result<(Question, ViewAnswer), Failed> {
     let view = request.view;
     let asked = read_view(reads, &view).await.map_err(Failed::Selection)?;
-    let binding = Binding::read(reads)
-        .await
-        .map_err(|(part, error)| Failed::Preparation(part, error))?;
+    let named = |error| Failed::Preparation("the things it names", error);
     // The instance owns the frame for every read whose caller states no zone.
     let frame = crate::orientation::instance_zone::unzoned_frame(reads).await;
     let today = request.clock.today_in(&frame);
+    let ready = asked.ready;
     let declared = view_inputs::parse(asked.inputs.as_deref().unwrap_or(""));
+    let takes = declared.as_deref().unwrap_or_default();
+    // Only declared URL fields are inputs; a tracking parameter is not a call argument.
+    let given: BTreeMap<_, _> = request
+        .inputs
+        .into_iter()
+        .filter(|(name, value)| takes.iter().any(|d| d.name == *name) && !value.trim().is_empty())
+        .collect();
+    // The choices and the values bound are read in one State, so they agree.
+    let (choices, unasked, filled) = reads
+        .at(|state| {
+            let unasked = given.is_empty()
+                && view_inputs::bind(view.as_str(), takes, &given, state, today).is_err();
+            (
+                Reads::list_entities_from(state, None),
+                unasked,
+                bind_view(asked, &view, &given, state, today),
+            )
+        })
+        .map_err(named)?;
+    let choices = choices.map_err(named)?;
     let mut meta = ViewAnswer {
         inputs: declared.clone().unwrap_or_default(),
-        choices: binding.known.clone(),
+        choices,
         shown: Vec::new(),
-        ready: asked.ready,
-        outcome: ViewOutcome::Answered,
+        ready,
+        outcome: match unasked {
+            true => ViewOutcome::NeedsInputs,
+            false => ViewOutcome::Answered,
+        },
         board: None,
     };
     let question = async {
-        let declared = declared.map_err(|e| MemoryError::InvalidQuery(e.words))?;
-        // Only declared URL fields are inputs; a tracking parameter is not a call argument.
-        let given: BTreeMap<_, _> = request
-            .inputs
-            .into_iter()
-            .filter(|(name, value)| {
-                declared.iter().any(|d| d.name == *name) && !value.trim().is_empty()
-            })
-            .collect();
-        if given.is_empty()
-            && view_inputs::bind(
-                view.as_str(),
-                &declared,
-                &given,
-                &binding.known,
-                &binding.former,
-                today,
-            )
-            .is_err()
-        {
-            meta.outcome = ViewOutcome::NeedsInputs;
-        }
-        let (asked, parent) = bind_view(asked, &view, &given, &binding, today)
-            .map_err(|e| MemoryError::InvalidQuery(e.words))?;
+        let (asked, parent) = filled.map_err(|e| MemoryError::InvalidQuery(e.words))?;
         let set = reads.kind_set().await?;
         let kind = asked
             .selects

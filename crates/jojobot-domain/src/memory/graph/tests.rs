@@ -1,4 +1,5 @@
 use super::*;
+use crate::log::claims::tests::{Thing, state_of};
 use crate::memory::{Boot, FactId, FactStatus, Provenance, Standing};
 
 /// [`super::resolve`] against the shipped kinds, the kinds these cases declare.
@@ -166,6 +167,13 @@ fn a_views_own_fields_name_the_keys_to_show() {
     );
 }
 
+fn worn(handle: &str) -> Thing<'_> {
+    Thing {
+        handle,
+        ..Default::default()
+    }
+}
+
 /// **A view is filled from the inputs of a call**: its `where` takes the values,
 /// its `parent` is the thing the input names, and a left-out input drops the
 /// terms that use it. **Paired**: the same view asked with nothing is the view
@@ -174,16 +182,12 @@ fn a_views_own_fields_name_the_keys_to_show() {
 #[test]
 fn a_view_is_filled_from_the_inputs_of_a_call() {
     let day = jiff::civil::date(2026, 10, 14);
-    let known = vec![
-        badged("project:atlas", "k7h2mn"),
-        badged("bot:gamma", "g4mm4g"),
-    ];
+    let state = state_of(&[worn("project:atlas"), worn("bot:gamma")]);
     let (filled, parent) = a_view_with_an_input()
         .filled(
             "view:ready",
             &kv(&[("project", "project:atlas"), ("who", "bot:gamma")]),
-            &known,
-            &[],
+            &state,
             day,
         )
         .expect("a call that fits");
@@ -194,7 +198,7 @@ fn a_view_is_filled_from_the_inputs_of_a_call() {
     assert_eq!(parent.as_ref().map(EntityId::as_str), Some("project:atlas"));
 
     let (left_out, no_parent) = a_view_with_an_input()
-        .filled("view:ready", &kv(&[]), &known, &[], day)
+        .filled("view:ready", &kv(&[]), &state, day)
         .expect("every input is optional");
     assert_eq!(left_out.expression.as_deref(), Some("status != done"));
     assert_eq!(no_parent, None);
@@ -205,7 +209,7 @@ fn a_view_is_filled_from_the_inputs_of_a_call() {
     );
     let (same, nothing) = plain
         .clone()
-        .filled("view:colleagues", &kv(&[]), &known, &[], day)
+        .filled("view:colleagues", &kv(&[]), &state, day)
         .expect("nothing asked of a view that takes nothing");
     assert_eq!(same.expression, plain.expression);
     assert_eq!(nothing, None);
@@ -227,7 +231,12 @@ fn a_view_takes_the_type_it_asks_for_from_an_input() {
         )
     };
     let (filled, _) = view()
-        .filled("view:of-type", &kv(&[("type", "bike")]), &[], &[], day)
+        .filled(
+            "view:of-type",
+            &kv(&[("type", "bike")]),
+            &State::default(),
+            day,
+        )
         .expect("a call that fits");
     assert_eq!(filled.answers_type.as_deref(), Some("bike"));
 
@@ -240,14 +249,14 @@ fn a_view_takes_the_type_it_asks_for_from_an_input() {
         &[],
     );
     let (left_out, _) = optional
-        .filled("view:of-type", &kv(&[]), &[], &[], day)
+        .filled("view:of-type", &kv(&[]), &State::default(), day)
         .expect("the input is optional");
     assert_eq!(left_out.answers_type, None);
 
     // A type written into the view is the type, whatever a call sends.
     let named = asked_by_view(&kv(&[("selects", "thing"), ("answers_type", "bike")]), &[]);
     let (same, _) = named
-        .filled("view:my-bikes", &kv(&[]), &[], &[], day)
+        .filled("view:my-bikes", &kv(&[]), &State::default(), day)
         .expect("a view that names its type");
     assert_eq!(same.answers_type.as_deref(), Some("bike"));
 }
@@ -257,13 +266,15 @@ fn a_view_takes_the_type_it_asks_for_from_an_input() {
 #[test]
 fn a_call_that_does_not_fit_a_view_is_refused_and_a_named_parent_follows_a_rename() {
     let day = jiff::civil::date(2026, 10, 14);
-    let known = vec![badged("project:atlas", "k7h2mn")];
+    let state = state_of(&[Thing {
+        wore: &["project:the-move"],
+        ..worn("project:atlas")
+    }]);
     let refused = a_view_with_an_input()
         .filled(
             "view:ready",
             &kv(&[("projekt", "project:atlas")]),
-            &known,
-            &[],
+            &state,
             day,
         )
         .expect_err("an input nobody declared");
@@ -278,13 +289,8 @@ fn a_call_that_does_not_fit_a_view_is_refused_and_a_named_parent_follows_a_renam
         &kv(&[("selects", "work"), ("parent", "project:the-move")]),
         &[],
     );
-    let former = vec![crate::memory::FormerHandle {
-        former: EntityId("project:the-move".into()),
-        badge: "k7h2mn".into(),
-        changed_at: day,
-    }];
     let (_, parent) = named
-        .filled("view:loops", &kv(&[]), &known, &former, day)
+        .filled("view:loops", &kv(&[]), &state, day)
         .expect("a view that names its parent");
     assert_eq!(
         parent.as_ref().map(EntityId::as_str),

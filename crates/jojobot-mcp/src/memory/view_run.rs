@@ -26,7 +26,7 @@ use jojobot_domain::memory::search::DocScan;
 use jojobot_domain::memory::{EntityId, EntityKind, MemoryError};
 
 mod named;
-pub(crate) use named::{Binding, bind_view, board_of};
+pub(crate) use named::{bind_view, board_of};
 
 use super::list_ticks::TickRead;
 use super::ready;
@@ -712,6 +712,66 @@ mod tests {
 
     use crate::memory::testing::add_args;
     use rmcp::handler::server::wrapper::Parameters;
+
+    /// **A State that cannot bind a view is a failure of the things it names, and one
+    /// read gives both the choices and the values bound.** Each read of the question
+    /// fails in turn, so a second read that gives the choices is a second failure.
+    #[tokio::test]
+    async fn one_read_binds_a_view_and_its_failure_names_what_could_not_be_read() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let handler = crate::harness::handler_shipped();
+        handler
+            .add_entity(Parameters(add_args("project", "project:alpha", "Alpha")))
+            .await
+            .expect("add ok");
+        let mut unbound = Vec::new();
+        for failing in 0.. {
+            let seen = Arc::new(AtomicUsize::new(0));
+            let gate = seen.clone();
+            let reads = Reads::new(
+                handler
+                    .reads
+                    .claims_lender()
+                    .expect("the fake lends a State"),
+                Arc::new(
+                    move || match gate.fetch_add(1, Ordering::SeqCst) == failing {
+                        true => Err(MemoryError::Store("that one read failed".into())),
+                        false => Ok(()),
+                    },
+                ),
+            );
+            let answered = handle(reads, handler.session_log.clone(), handler.search.clone())
+                .ask(
+                    &jojobot_domain::actor::Actor::Operator,
+                    Question::named_view(
+                        EntityId("view:ready".into()),
+                        [("project".into(), "project:alpha".into())].into(),
+                        jojobot_domain::clock::Clock::default(),
+                    ),
+                )
+                .await;
+            if let Err(Failed::Preparation("the things it names", error)) = &answered {
+                unbound.push((failing, error.to_string()));
+            }
+            if seen.load(Ordering::SeqCst) <= failing {
+                let view = answered
+                    .ok()
+                    .and_then(|read| read.view)
+                    .expect("the view is read");
+                assert!(
+                    view.choices
+                        .iter()
+                        .any(|e| e.id.as_str() == "project:alpha")
+                );
+                break;
+            }
+        }
+        assert!(
+            matches!(unbound.as_slice(), [(_, why)] if why.contains("that one read failed")),
+            "one read binds the view: {unbound:?}"
+        );
+    }
 
     /// **A list whose records cannot be read is told apart from a list nobody
     /// ticked**: the page of a view reads the same answer. The list's merge chain

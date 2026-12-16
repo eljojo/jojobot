@@ -541,11 +541,3 @@ pub(super) fn a_view_with_an_input() -> Asked {
     ]);
     asked_by_view(&held, &[])
 }
-
-/// An entity that wears a badge.
-pub(super) fn badged(handle: &str, badge: &str) -> Entity {
-    Entity {
-        badge: Some(badge.to_string()),
-        ..entity(handle, handle)
-    }
-}

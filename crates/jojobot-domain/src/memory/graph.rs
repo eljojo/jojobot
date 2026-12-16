@@ -25,9 +25,9 @@ use super::filter::{Filter, Order, Ordered, Test};
 
 use super::{
     Edge, EdgeShape, Entity, EntityId, EntityKind, Fact, FactAddress, FactId, FactStatus,
-    FormerHandle, MemoryError, guard, mention, search::DocScan, types, validate_form,
+    MemoryError, guard, mention, search::DocScan, types, validate_form,
 };
-use crate::log::claims::Reads;
+use crate::log::claims::{Reads, State};
 
 /// **How far a walk may go.** A bound rather than a preference: an edge may
 /// point back at where it came from, and a walk with no ceiling on a graph with
@@ -1107,12 +1107,11 @@ impl Asked {
         mut self,
         view: &str,
         given: &BTreeMap<String, String>,
-        known: &[Entity],
-        former: &[FormerHandle],
+        state: &State,
         today: jiff::civil::Date,
     ) -> Result<(Asked, Option<EntityId>), super::view_inputs::Refusal> {
         let declared = super::view_inputs::parse(self.inputs.as_deref().unwrap_or(""))?;
-        let bound = super::view_inputs::bind(view, &declared, given, known, former, today)?;
+        let bound = super::view_inputs::bind(view, &declared, given, state, today)?;
         if let Some(line) = self.expression.take() {
             self.expression =
                 super::filter::expression::with_inputs(&line, &bound).map_err(|e| {
@@ -1147,8 +1146,9 @@ impl Asked {
                 // A thing the view names itself, reached through its former
                 // handles too, so a rename does not leave it asking after a name.
                 None => Some(
-                    super::resolve_handle(&EntityId(named.to_string()), known, former)
-                        .map_or_else(|| EntityId(named.to_string()), |e| e.id.clone()),
+                    state
+                        .thing_named(&EntityId(named.to_string()))
+                        .map_or_else(|| EntityId(named.to_string()), |(_, handle)| handle),
                 ),
             },
         };

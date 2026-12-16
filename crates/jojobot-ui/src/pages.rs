@@ -1202,21 +1202,6 @@ fn unreadable_id(what: &str) -> String {
     format!("unreadable-{}", words.join("-"))
 }
 
-/// The former handles a view page binds its inputs with, or the blind section
-/// the page shows in place of its answer: a read that failed is never taken for
-/// a list with nothing in it.
-fn former_or_blind(
-    read: Result<Vec<jojobot_domain::memory::FormerHandle>, jojobot_domain::memory::MemoryError>,
-) -> Result<Vec<jojobot_domain::memory::FormerHandle>, String> {
-    read.map_err(|err| {
-        blind(
-            "What this view answers",
-            "the former handles",
-            &err.to_string(),
-        )
-    })
-}
-
 /// The section a page shows when the writes behind a key cannot be read. **The
 /// heading goes in unescaped**: [`blind`] escapes it, once.
 fn blind_history(key: &str, err: &str) -> String {
@@ -1489,9 +1474,6 @@ pub(crate) async fn answer_named_view_with(
         )
         .await
         .map_err(|error| match error {
-            jojobot_query_api::Failed::Preparation("the former handles", error) => {
-                former_or_blind(Err(error)).expect_err("the read failed")
-            }
             jojobot_query_api::Failed::Preparation(part, error) => {
                 blind("What this view answers", part, &error.to_string())
             }
@@ -2217,18 +2199,7 @@ mod tests {
         assert!(!section.contains("amp;amp;"), "{section}");
     }
 
-    /// **A failed read of the former handles is a blind section, not an empty
-    /// list.**
-    #[test]
-    fn a_failed_read_of_the_former_handles_is_a_blind_section() {
-        let failed = former_or_blind(Err(jojobot_domain::memory::MemoryError::Store(
-            "down".into(),
-        )));
-        let section = failed.expect_err("a failed read stays a failure");
-        assert!(section.contains("former handles"), "{section}");
-        assert!(former_or_blind(Ok(Vec::new())).is_ok());
-    }
-    use super::{blind_history, block, escape, former_or_blind};
+    use super::{blind_history, block, escape};
 
     /// **A fold is a promise that there is more behind it.** The long half is
     /// the positive the short half depends on: without it, a `block` that never

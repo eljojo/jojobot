@@ -205,3 +205,40 @@ async fn a_read_of_a_named_thing_lists_no_second_time_to_find_it() {
         assert_eq!(listed, listings, "{found}: the name adds no listing");
     }
 }
+
+/// **A view binds the thing its input names without listing every thing**, here by a
+/// handle the thing wore. The recall through the view lists as often as the recall
+/// that names the same parent itself. An input that names nothing is refused.
+#[tokio::test]
+async fn a_recall_through_a_view_lists_no_more_than_the_same_recall_without_it() {
+    let handler = handler();
+    // Every read asks this record for the operator's day. A store with none screens
+    // every thing for the miss.
+    ensure(&handler, "topic:instance").await;
+    ensure(&handler, "topic:lambda").await;
+    member(&handler, "topic:lambda", "thing:gamma", "2").await;
+    rename(&handler, "topic:lambda", "topic:omicron").await;
+    ensure(&handler, "view:sigma").await;
+    for (key, value) in [
+        ("selects", "thing"),
+        ("inputs", "under: kind topic"),
+        ("parent", "$under"),
+    ] {
+        set(&handler, "view:sigma", key, value).await;
+    }
+    let ask = async |sent: Value| {
+        State::reset_listings_examined();
+        let answer = handler.recall(args(&handler, sent)).await;
+        let listed = State::listings_examined();
+        (json_of(&answer.expect("recall answers")), listed)
+    };
+    let (direct, direct_lists) = ask(json!({"kind": "thing", "parent": "topic:omicron"})).await;
+    assert_eq!(direct["objects"][0]["id"], "thing:gamma", "{direct}");
+    let through = json!({"view": "view:sigma", "inputs": {"under": "topic:lambda"}});
+    let (viewed, view_lists) = ask(through).await;
+    assert_eq!(viewed["objects"][0]["id"], "thing:gamma", "{viewed}");
+    assert_eq!(view_lists, direct_lists, "the view adds no listing");
+    let missed = json!({"view": "view:sigma", "inputs": {"under": "topic:zeta"}});
+    let (missed, _) = ask(missed).await;
+    assert_eq!(missed["status"], "blocked", "{missed}");
+}

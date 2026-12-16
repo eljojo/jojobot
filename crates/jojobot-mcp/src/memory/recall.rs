@@ -992,21 +992,21 @@ impl Jojobot {
                 )));
             }
         };
-        let binding = view_run::Binding::read(&self.reads)
-            .await
-            .map_err(|(_, error)| ViewStop::Outage(error))?;
-        let (asked, view_parent) =
-            match view_run::bind_view(asked, &handle, &given, &binding, today) {
-                Ok(filled) => filled,
-                Err(refused) => {
-                    return Err(ViewStop::said(blocked_body(
-                        "AskedByName",
-                        &handle,
-                        &refused.nearest,
-                        refused.words,
-                    )));
-                }
-            };
+        let filled = self
+            .reads
+            .at(|state| view_run::bind_view(asked, &handle, &given, state, today))
+            .map_err(ViewStop::Outage)?;
+        let (asked, view_parent) = match filled {
+            Ok(filled) => filled,
+            Err(refused) => {
+                return Err(ViewStop::said(blocked_body(
+                    "AskedByName",
+                    &handle,
+                    &refused.nearest,
+                    refused.words,
+                )));
+            }
+        };
         // **The view's own filters, handed on whole.** Whether they apply is
         // decided once, where the query is built: the caller's own `fields`
         // replace them there.
