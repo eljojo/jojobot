@@ -14,6 +14,45 @@ use jojobot_domain::memory::Boot;
 use jojobot_domain::memory::search::RankedPage;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 
+#[tokio::test]
+async fn a_walks_keeping_expression_refuses_record_scope() {
+    let jojobot = handler();
+    capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sets: Some([("status".into(), "now".into())].into()),
+            ..capture_args("thing:alpha", "ready")
+        },
+    )
+    .await;
+    for (scope, blocked) in [("thing", false), ("record", true)] {
+        let answer = recall_json(
+            &jojobot,
+            RecallArgs {
+                scope: Some(scope.into()),
+                follow: Some(FollowArgs {
+                    keeping: Some(Keeping::Expression("status = now".into())),
+                    ..no_follow()
+                }),
+                ..recall_args("thing:alpha")
+            },
+        )
+        .await;
+        assert_eq!(answer["status"] == "blocked", blocked, "{answer}");
+        if blocked {
+            assert!(
+                answer["how_to_proceed"]
+                    .as_str()
+                    .unwrap()
+                    .contains("keeping"),
+                "{answer}"
+            );
+        } else {
+            assert_eq!(answer["objects"][0]["id"], "thing:alpha", "{answer}");
+        }
+    }
+}
+
 /// A fresh, empty store, shared across a setup handler and a test handler
 /// so both see the same entities — the shape the search-routed path needs
 /// proving against: a store real writes landed in, and a search port

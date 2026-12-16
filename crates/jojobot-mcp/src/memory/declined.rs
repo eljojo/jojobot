@@ -3691,22 +3691,50 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn a_room_with_no_capacity_does_not_offer_a_thought_to_drop() {
+    #[tokio::test]
+    async fn a_room_with_no_capacity_does_not_offer_a_thought_to_drop() {
+        let jojobot = handler();
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sets: Some([("thought_capacity".into(), "0".into())].into()),
+                ..capture_args("bot:epsilon", "an empty room")
+            },
+        )
+        .await;
+        ensure(&jojobot, "thing:the-fern").await;
+        let sid = as_bot(&jojobot, "epsilon");
+        let claim = capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sid: Some(sid.clone()),
+                ..capture_args("bot:epsilon", "the fern is on the sill")
+            },
+        )
+        .await;
         for verb in ["capture", "update_fact"] {
-            let answer = json_of(
-                &memory_declined(
-                    verb,
-                    MemoryError::RoomFull {
-                        subject: "bot:epsilon".into(),
-                        live: 0,
-                        capacity: 0,
-                        room: Vec::new(),
-                        aged_out: 0,
-                    },
-                )
-                .unwrap(),
-            );
+            let answer = json_of(&if verb == "capture" {
+                jojobot
+                    .capture(Parameters(CaptureArgs {
+                        sid: Some(sid.clone()),
+                        shape: Some("connection".into()),
+                        object: Some("thing:the-fern".into()),
+                        ..capture_args("bot:epsilon", "the fern needs water")
+                    }))
+                    .await
+                    .unwrap()
+            } else {
+                jojobot
+                    .update_fact(Parameters(UpdateFactArgs {
+                        sid: Some(sid.clone()),
+                        shape: Some("connection".into()),
+                        object: Some("thing:the-fern".into()),
+                        ..update_args(&address_of(&claim))
+                    }))
+                    .await
+                    .unwrap()
+            });
+            assert_eq!(answer["status"], "blocked", "{answer}");
             assert_eq!(answer["room"], serde_json::json!([]));
             assert!(answer["archive_needed"].is_null(), "{answer}");
             assert!(
@@ -3766,32 +3794,57 @@ pub(crate) mod tests {
 
     /// **A record ceiling keeps its four routes and says raising it is not one of
     /// them.** The sentence about raising is for a thing whose job has grown.
-    #[test]
-    fn a_record_ceiling_names_raising_it_as_for_a_grown_job_and_not_a_route() {
-        let how = json_of(
-            &memory_declined(
-                "capture",
-                MemoryError::OverCapacity {
-                    subject: "bot:gamma".into(),
-                    live: 3,
-                    limit: 3,
-                    adding: 1,
-                    from_setting: false,
-                    records: Vec::new(),
-                },
-            )
-            .expect("a blocked answer"),
-        )["how_to_proceed"]
-            .as_str()
-            .expect("advice")
-            .to_string();
-        for route in ["REWRITE", "ARCHIVE", "SPLIT", "DOCUMENT"] {
-            assert!(how.contains(route), "the four routes stay: {how}");
+    #[tokio::test]
+    async fn a_record_ceiling_names_raising_it_as_for_a_grown_job_and_not_a_route() {
+        for (from_setting, expected) in [(false, "default"), (true, "setting")] {
+            let jojobot = handler();
+            let mut records = Vec::new();
+            for n in 0..3 {
+                let content = format!("live record {n}");
+                let written = capture_ok(
+                    &jojobot,
+                    CaptureArgs {
+                        sets: (from_setting && n == 0)
+                            .then(|| [("record_capacity".into(), "3".into())].into()),
+                        ..capture_args("thread:milhouse-moves", &content)
+                    },
+                )
+                .await;
+                records
+                    .push(serde_json::json!({"address": address_of(&written), "content": content}));
+            }
+            let answer = json_of(
+                &jojobot
+                    .capture(Parameters(capture_args(
+                        "thread:milhouse-moves",
+                        "one too many",
+                    )))
+                    .await
+                    .expect("a blocked answer"),
+            );
+            assert_eq!(answer["status"], "blocked", "{answer}");
+            assert_eq!(answer["ceiling_from"], expected, "{answer}");
+            let listed = answer["records"].as_array().unwrap();
+            assert_eq!(listed.len(), records.len(), "{answer}");
+            for record in records {
+                assert!(listed.contains(&record), "{answer}");
+            }
+            assert_eq!(
+                answer["routes"],
+                serde_json::json!(["rewrite", "archive", "split", "document"])
+            );
+            let how = answer["how_to_proceed"]
+                .as_str()
+                .expect("advice")
+                .to_string();
+            for route in ["REWRITE", "ARCHIVE", "SPLIT", "DOCUMENT"] {
+                assert!(how.contains(route), "the four routes stay: {how}");
+            }
+            assert!(
+                how.contains("job has grown") && how.contains("never a way around"),
+                "raising the ceiling is for a grown job and never a way around the routes: {how}"
+            );
         }
-        assert!(
-            how.contains("job has grown") && how.contains("never a way around"),
-            "raising the ceiling is for a grown job and never a way around the routes: {how}"
-        );
     }
 
     /// **A write to a thought ceiling is sent to the route the refusal itself

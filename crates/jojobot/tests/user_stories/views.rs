@@ -1,8 +1,7 @@
-//! "Who are my colleagues, and what has gone quiet?"
+//! "Who are my colleagues, and who do I keep an eye on?"
 //!
-//! **Two questions a session asks by name.** It declared neither and it does
-//! not build a query: it names a view and reads the answer. The software ships
-//! these two, so a session that was told nothing can still ask them.
+//! **Two questions a session asks by name.** One view ships with the software;
+//! the other is declared through the same surface that reads them both.
 //!
 //! **The point of the design is what this story CANNOT show.** A shipped view
 //! and a view the operator declared come back through the same read, and
@@ -14,8 +13,7 @@
 //! else is here, answered as a question over the graph rather than as a verb of
 //! its own.
 //!
-//! **Every half is paired**: a shipped view beside a declared one in one read,
-//! and a view that exists beside a name that is not one.
+//! **The shipped view and the declared one answer through the same read.**
 
 use serde_json::json;
 
@@ -152,8 +150,7 @@ async fn the_colleagues_view_says_who_each_bot_reports_to_and_a_second_call_says
 /// **The colleagues view shows each bot's one-liner and who it reports to, and
 /// leaves the operational keys out, naming them.** A bot holds keys that run it
 /// and that nobody reading the directory asked for; the view says which it
-/// kept, says which it left out, and the caller's own `keys` and a plain recall
-/// both reach them.
+/// kept and says which it left out.
 #[tokio::test]
 async fn the_colleagues_view_leaves_operational_keys_out_and_names_what_it_left_out() {
     let (story, s) = Story::begin_with_session("bot:gamma").await;
@@ -210,8 +207,7 @@ async fn the_colleagues_view_leaves_operational_keys_out_and_names_what_it_left_
 /// When `keys` came from the view, asking the view again without `keys` applies
 /// the view's keys again and loops, so the note names the two calls that do
 /// return every key: leave the view out, or pass `keys` naming the ones wanted.
-/// Both are followed here as the note gives them, and a direct `keys` call, where
-/// "ask again without keys" is true, says nothing of a view.
+/// Both are followed here as the note gives them.
 #[tokio::test]
 async fn the_note_a_view_leaves_names_calls_that_return_the_keys_it_left_out() {
     let story = Story::begin("bot:gamma").await;
@@ -378,24 +374,20 @@ fn booted_names_the_skill(booted: &serde_json::Value) {
 /// **A view that narrows nothing is made, and is refused only when it is asked.**
 /// Whatever the caller sends beside a view wins, so a view that only shows or
 /// orders is a call a caller can make with a kind of their own; declaring one is
-/// not refused. Its receipt says it narrows nothing on its own, and asking it as
-/// it stands is refused, naming the view and the keys that would narrow it.
-/// Paired with a view that selects a kind, which answers and carries no note,
-/// and with the same view asked beside a kind, which answers.
+/// not refused. Asking it as it stands is refused, naming the view.
 #[tokio::test]
 async fn a_view_holding_nothing_that_narrows_is_made_and_refused_only_when_asked() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("thing:omega", "Omega").await;
 
-    // ── declared with keys that narrow nothing: it lands, and the receipt says
-    // it narrows nothing on its own ───────────────────────────────────────────
+    // ── declared with keys that narrow nothing: it lands ─────────────────────
     s.call(
         "add_entity",
         json!({"kind": "view", "root": true, "handle": "plain-listing", "name": "Plain listing",
                    "source": "user-named", "sets": {"shows": "facts"}}),
     )
     .await;
-    // ── asked as it stands: refused, naming the view and every key ──────────
+    // ── asked as it stands: refused, naming the view ────────────────────────
     let asked = s.refused("recall", json!({"view": "plain-listing"})).await;
     asked.says("view:plain-listing");
 }

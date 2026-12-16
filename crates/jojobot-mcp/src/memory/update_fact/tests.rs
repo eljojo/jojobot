@@ -4,6 +4,53 @@ use crate::memory::recall::FollowArgs;
 use crate::memory::testing::*;
 use crate::session::testing::journal_entry;
 
+#[tokio::test]
+async fn clearing_a_derivation_keeps_the_claim_and_removes_it_from_built_on() {
+    let jojobot = handler();
+    let source = capture_ok(&jojobot, capture_args("person:alpha", "a source")).await;
+    let derived = capture_ok(
+        &jojobot,
+        CaptureArgs {
+            derived_from: Some(address_of(&source)),
+            ..capture_args("person:alpha", "a second opinion")
+        },
+    )
+    .await;
+    let address = address_of(&derived);
+    let ask = || RecallArgs {
+        built_on: Some(address_of(&source)),
+        facts: Some(true),
+        ..Default::default()
+    };
+    let before = json_of(&jojobot.recall(Parameters(ask())).await.unwrap());
+    assert!(before.to_string().contains(&address), "{before}");
+    let edited = updated_and_delivered(
+        &jojobot,
+        UpdateFactArgs {
+            clear_derived_from: Some(true),
+            ..update_args(&address)
+        },
+    )
+    .await;
+    assert_ne!(edited["status"], "blocked", "{edited}");
+    let after = json_of(&jojobot.recall(Parameters(ask())).await.unwrap());
+    assert!(!after.to_string().contains(&address), "{after}");
+    let read = json_of(
+        &jojobot
+            .recall(Parameters(recall_args("person:alpha")))
+            .await
+            .unwrap(),
+    );
+    let claim = read["objects"][0]["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fact| fact["address"] == address)
+        .expect("the claim remains");
+    assert_eq!(claim["content"], "a second opinion");
+    assert!(claim["derived_from"].is_null(), "{claim}");
+}
+
 async fn captured_and_delivered(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
     ensure(jojobot, &args.subject).await;
     if let Some(object) = args.object.as_deref() {

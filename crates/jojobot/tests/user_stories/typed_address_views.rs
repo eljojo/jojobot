@@ -293,8 +293,7 @@ async fn an_address_through_two_collections_names_its_member_everywhere() {
 }
 
 /// **A collection that was renamed still answers for its numbers by its old
-/// handle** in a document read and write and in a `where`, live and saved, as
-/// `recall` does. The old handle as a WHOLE reference stays refused.
+/// handle** in a document write, as `recall` does.
 #[tokio::test]
 async fn a_number_through_a_renamed_collections_old_handle_names_its_member() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
@@ -310,4 +309,19 @@ async fn a_number_through_a_renamed_collections_old_handle_names_its_member() {
 
     let recalled = s.call("recall", json!({"subject": address})).await;
     assert_eq!(recalled.ids(), ["document:homer"], "{}", recalled.raw());
+    s.call(
+        "put_document",
+        json!({"document": address,
+        "markdown": "# Minutes\n\nThe rule stands.\n"}),
+    )
+    .await;
+    let read = s
+        .call("read_document", json!({"document": "document:homer"}))
+        .await;
+    assert_eq!(
+        read.json()["markdown"],
+        "# Minutes\n\nThe rule stands.\n",
+        "{}",
+        read.raw()
+    );
 }

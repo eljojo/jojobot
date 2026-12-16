@@ -4146,16 +4146,29 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
 
 #[test]
 fn a_thread_with_no_decisions_answers_alone() {
-    let scanned = vec![doc(
-        entity("thread:milhouse-moves", "Milhouse moves"),
-        "",
-        vec![],
-    )];
-    let found = resolved(
-        &scanned,
-        &[],
-        &GraphQuery::subject(EntityId("thread:milhouse-moves".into())),
-    )
-    .unwrap();
-    assert_eq!(handles(&found), vec!["thread:milhouse-moves"]);
+    let scanned = vec![
+        doc(
+            entity("thread:milhouse-moves", "Milhouse moves"),
+            "",
+            vec![],
+        ),
+        doc(entity("project:atlas", "Atlas"), "", vec![]),
+        doc(
+            Entity {
+                parent: Some(EntityId("project:atlas".into())),
+                ..entity("decision:alpha", "Alpha")
+            },
+            "",
+            vec![],
+        ),
+    ];
+    for subject in ["thread:milhouse-moves", "project:atlas"] {
+        let found = resolved(
+            &scanned,
+            &[],
+            &GraphQuery::subject(EntityId(subject.into())),
+        )
+        .unwrap();
+        assert_eq!(handles(&found), vec![subject]);
+    }
 }

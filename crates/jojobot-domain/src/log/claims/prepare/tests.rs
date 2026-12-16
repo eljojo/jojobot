@@ -2882,6 +2882,20 @@ fn a_thought_joining_a_full_room_gives_up_one_or_is_refused() {
                 && claim.details.as_deref() == Some("no longer earns it")
     ));
     assert!(matches!(&events[1], ClaimEvent::RecordCreated { .. }));
+    let mut not_full = roomy(1, own(), now);
+    let events = prepare(&not_full, &[], &dropping("bot:alpha#f2")).expect("room for both");
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ClaimEvent::RecordRevised { .. }))
+    );
+    for event in events {
+        apply(&mut not_full, &event);
+    }
+    assert_eq!(
+        not_full.record(&record("t0")).unwrap().claim.status,
+        FactStatus::Active
+    );
     let mut guarded = full.clone();
     apply(
         &mut guarded,

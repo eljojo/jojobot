@@ -2,6 +2,21 @@ use super::*;
 use crate::memory::kinds::KindSet;
 use crate::memory::types::Field;
 
+#[test]
+fn an_order_refuses_a_direction_that_is_neither_word() {
+    for (sent, expected) in [
+        (None, Direction::Ascending),
+        (Some("asc"), Direction::Ascending),
+        (Some("descending"), Direction::Descending),
+    ] {
+        assert_eq!(Order::asked("name", sent).unwrap().direction, expected);
+    }
+    assert!(matches!(
+        Order::asked("name", Some("sideways")),
+        Err(MemoryError::InvalidQuery(_))
+    ));
+}
+
 /// A bag of fields from pairs.
 fn bag(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs

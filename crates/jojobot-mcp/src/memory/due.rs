@@ -813,6 +813,36 @@ mod tests {
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     use std::collections::BTreeMap;
 
+    #[tokio::test]
+    async fn a_view_write_names_when_the_view_narrows_nothing() {
+        use crate::harness::*;
+        use crate::memory::testing::*;
+        for (kind, sets, note) in [
+            ("view", serde_json::json!({"shows": "facts"}), true),
+            ("view", serde_json::json!({"selects": "thing"}), false),
+            ("thing", serde_json::json!({}), false),
+        ] {
+            let jojobot = handler();
+            let mut args = add_args(kind, "alpha", "Alpha");
+            args.root = Some(true);
+            args.sets = serde_json::from_value(sets).unwrap();
+            let answer = json_of(&jojobot.add_entity(Parameters(args)).await.unwrap());
+            assert_ne!(answer["status"], "blocked", "{answer}");
+            assert_eq!(
+                answer.get("narrows_nothing_note").is_some(),
+                note,
+                "{answer}"
+            );
+            if note {
+                let said = answer["narrows_nothing_note"].as_str().unwrap();
+                assert!(
+                    said.contains("view:alpha") && !said.contains('\n') && !said.contains("  "),
+                    "{said}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn due_source_projection_clears_blank_and_removed_sources() {
         let fields = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
