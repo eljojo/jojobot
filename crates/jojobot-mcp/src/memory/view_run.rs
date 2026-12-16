@@ -182,6 +182,14 @@ pub fn handle(
                 .collect())
         }
 
+        async fn ancestries(
+            &self,
+            _asker: &jojobot_domain::actor::Actor,
+            things: &[EntityId],
+        ) -> Result<std::collections::HashMap<EntityId, Vec<EntityId>>, MemoryError> {
+            self.reads.ancestries(things).await
+        }
+
         async fn search(
             &self,
             asker: &jojobot_domain::actor::Actor,

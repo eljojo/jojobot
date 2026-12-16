@@ -106,6 +106,16 @@ fn row(entity: &Entity, by_id: &HashMap<&EntityId, &Entity>) -> String {
     row_with(entity, by_id, &[])
 }
 
+/// A link to the page of a thing, labelled with its handle, at the path in `paths`.
+/// A thing nothing answers to has no path and is shown as its handle alone.
+pub(crate) fn link_to(paths: &HashMap<EntityId, String>, id: &EntityId) -> String {
+    let handle = escape(id.as_str());
+    match paths.get(id) {
+        Some(path) => format!("<a href=\"{}\">{handle}</a>", escape(path)),
+        None => handle,
+    }
+}
+
 /// A row with a cell after the two every listing carries for each of `cells`,
 /// already escaped. A view's `shows_keys` are those cells.
 fn row_with(entity: &Entity, by_id: &HashMap<&EntityId, &Entity>, cells: &[String]) -> String {
@@ -195,31 +205,7 @@ pub(crate) async fn node(
         return not_found();
     };
 
-    // **The ancestry and the children are asked of the graph**, one subject
-    // question for each parent up and one question for the direct children, and
-    // are never worked out of the listing above.
-    let canonical = match jojobot_query_api::ancestry(
-        &queries,
-        &jojobot_domain::actor::Actor::Operator,
-        &entity.id,
-        entity.parent.as_ref(),
-    )
-    .await
-    {
-        Ok(chain) => format!(
-            "/{}/",
-            chain
-                .iter()
-                .map(EntityId::as_str)
-                .collect::<Vec<_>>()
-                .join("/")
-        ),
-        Err(
-            jojobot_query_api::Failed::Selection(error)
-            | jojobot_query_api::Failed::Readiness(error)
-            | jojobot_query_api::Failed::Preparation(_, error),
-        ) => return unreadable(error),
-    };
+    let canonical = tree::canonical_path(entity, &by_id);
     if canonical.trim_matches('/') != path.trim_matches('/') {
         // **The question goes with the browser**: a history key or a view's
         // inputs would otherwise be dropped by the redirect.

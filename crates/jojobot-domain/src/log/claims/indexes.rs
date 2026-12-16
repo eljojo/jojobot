@@ -1069,6 +1069,19 @@ impl State {
         out
     }
 
+    /// **Where a thing sits in the tree**: the handles above it and its own,
+    /// root first. A parent nothing answers to ends the walk, so the thing under
+    /// it is the root of what can be reached. `None` for a handle that names
+    /// nothing.
+    pub fn ancestry(&self, thing: &EntityId) -> Option<Vec<EntityId>> {
+        let object = self.resolve(&thing.0)?;
+        let above = self.ancestors(object);
+        let mut chain = vec![self.handle_of(object)?];
+        chain.extend(above.iter().map_while(|parent| self.handle_of(parent)));
+        chain.reverse();
+        Some(chain)
+    }
+
     /// The object and everything under it by parent.
     fn subtree(&self, root: &ObjectId) -> Vec<ObjectId> {
         let root = self.survivor(root).clone();

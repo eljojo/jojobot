@@ -698,6 +698,20 @@ impl Reads {
         })
     }
 
+    /// **Where each of these things sits in the tree**, root first and the thing
+    /// last. A handle that names nothing is not in the answer.
+    pub async fn ancestries(
+        &self,
+        things: &[EntityId],
+    ) -> Result<HashMap<EntityId, Vec<EntityId>>, MemoryError> {
+        self.at(|state| {
+            things
+                .iter()
+                .filter_map(|thing| Some((thing.clone(), state.ancestry(thing)?)))
+                .collect()
+        })
+    }
+
     /// **Whether a thing's page holds prose of its own.**
     pub async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
         self.named_of("has_prose", entity.as_str())?;

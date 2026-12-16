@@ -1060,6 +1060,23 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
     ct.cancel();
 }
 
+/// **A thing keeps its place when the thing above it cannot be read**: the path is made of
+/// handles, and the handle of a damaged thing still stands.
+#[tokio::test]
+async fn a_child_of_an_unreadable_thing_is_served_at_its_full_path() {
+    let board = seeded_log_board().await;
+    board
+        .damage_the_merge_chain_of(&EntityId("person:alpha".into()))
+        .await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
+
+    let bare = read(&client, addr, "/topic:widgets/", &cookie).await;
+    assert_eq!(location(&bare), "/person:alpha/topic:widgets/");
+    let page = read(&client, addr, "/person:alpha/topic:widgets/", &cookie).await;
+    assert_eq!(page.status(), reqwest::StatusCode::OK);
+    ct.cancel();
+}
+
 async fn recall_body(addr: std::net::SocketAddr, view: Option<&str>) -> serde_json::Value {
     let http = reqwest::Client::new();
     let url = format!("http://{addr}/mcp");

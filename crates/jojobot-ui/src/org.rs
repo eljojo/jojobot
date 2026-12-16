@@ -8,11 +8,11 @@
 use std::collections::{HashMap, HashSet};
 
 use axum::{extract::State, http::StatusCode, response::Response};
-use jojobot_domain::memory::{Entity, EntityId};
-use jojobot_query_api::{Failed, QueryHandle};
+use jojobot_domain::memory::{Entity, EntityId, MemoryError};
+use jojobot_query_api::QueryHandle;
 
 use crate::PageState;
-use crate::{pages, shell};
+use crate::{pages, shell, tree};
 
 /// The address of the org chart. It is no entity's path, so the gate knows it
 /// by name ([`crate::require_browser`]).
@@ -123,45 +123,13 @@ fn forest(all: &[Colleague]) -> Vec<(usize, &Colleague)> {
     out
 }
 
-/// **Where each of these bots lives**, as a URL path, each asked of the graph
-/// through [`jojobot_query_api::ancestry`]. A bot whose ancestry cannot be read
-/// fails the whole set: a link to a guessed path is a link to the wrong page.
+/// **Where each of these bots lives**, as a URL path.
 async fn paths(
     queries: &QueryHandle,
     of: &[&Colleague],
-) -> Result<HashMap<EntityId, String>, Failed> {
-    let mut out = HashMap::new();
-    for colleague in of {
-        let chain = jojobot_query_api::ancestry(
-            queries,
-            &jojobot_domain::actor::Actor::Operator,
-            &colleague.entity.id,
-            colleague.entity.parent.as_ref(),
-        )
-        .await?;
-        let spelled: Vec<&str> = chain.iter().map(EntityId::as_str).collect();
-        out.insert(
-            colleague.entity.id.clone(),
-            format!("/{}/", spelled.join("/")),
-        );
-    }
-    Ok(out)
-}
-
-/// Why the ancestry could not be read.
-fn reason(failed: Failed) -> String {
-    let (Failed::Selection(error) | Failed::Readiness(error) | Failed::Preparation(_, error)) =
-        failed;
-    error.to_string()
-}
-
-/// A bot as a link to its page.
-fn link(colleague: &Colleague, paths: &HashMap<EntityId, String>) -> String {
-    format!(
-        "<a href=\"{}\">{}</a>",
-        pages::escape(&paths[&colleague.entity.id]),
-        pages::escape(colleague.entity.id.as_str())
-    )
+) -> Result<HashMap<EntityId, String>, MemoryError> {
+    let bots: Vec<EntityId> = of.iter().map(|c| c.entity.id.clone()).collect();
+    tree::paths(queries, &bots).await
 }
 
 /// **The org chart section of a bot's page**: the chain it reports through, a
@@ -178,7 +146,7 @@ pub async fn bot_section(state: &PageState, queries: &QueryHandle, bot: &EntityI
     let by_id = match paths(queries, &shown).await {
         Ok(by_id) => by_id,
         Err(failed) => {
-            return pages::blind("Org chart", "where the bots live", &reason(failed));
+            return pages::blind("Org chart", "where the bots live", &failed.to_string());
         }
     };
     let steps: Vec<String> = up
@@ -187,7 +155,7 @@ pub async fn bot_section(state: &PageState, queries: &QueryHandle, bot: &EntityI
             if &colleague.entity.id == bot {
                 pages::escape(bot.as_str())
             } else {
-                link(colleague, &by_id)
+                pages::link_to(&by_id, &colleague.entity.id)
             }
         })
         .collect();
@@ -204,7 +172,10 @@ pub async fn bot_section(state: &PageState, queries: &QueryHandle, bot: &EntityI
     } else {
         out.push_str("<ul id=\"reports\">\n");
         for colleague in under {
-            out.push_str(&format!("<li>{}</li>\n", link(colleague, &by_id)));
+            out.push_str(&format!(
+                "<li>{}</li>\n",
+                pages::link_to(&by_id, &colleague.entity.id)
+            ));
         }
         out.push_str("</ul>\n");
     }
@@ -222,7 +193,7 @@ pub(crate) async fn chart(State(state): State<PageState>) -> Response {
             let by_id = match paths(&queries, &listed).await {
                 Ok(by_id) => by_id,
                 Err(failed) => {
-                    tracing::warn!(error = %reason(failed), "the org chart could not read where the bots live");
+                    tracing::warn!(error = %failed, "the org chart could not read where the bots live");
                     return crate::refuse(
                         StatusCode::BAD_GATEWAY,
                         "jojobot could not read where its bots live, so this page would be empty rather than accurate.",
@@ -234,7 +205,7 @@ pub(crate) async fn chart(State(state): State<PageState>) -> Response {
                 lines.push_str(&format!(
                     "<li data-depth=\"{depth}\" style=\"margin-left:{}em\">{} <span class=\"m\">{}</span></li>\n",
                     depth * 2,
-                    link(colleague, &by_id),
+                    pages::link_to(&by_id, &colleague.entity.id),
                     pages::escape(&colleague.entity.name)
                 ));
             }

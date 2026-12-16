@@ -497,6 +497,13 @@ impl Answerer for NotedQueries {
         self.reads.lock().unwrap().push("counted");
         self.inner.counted(asker, things).await
     }
+    async fn ancestries(
+        &self,
+        asker: &Actor,
+        things: &[EntityId],
+    ) -> Result<std::collections::HashMap<EntityId, Vec<EntityId>>, MemoryError> {
+        self.inner.ancestries(asker, things).await
+    }
 }
 
 /// **The homepage reads the document of a thing that is due, and of no thing that is
@@ -655,6 +662,17 @@ impl jojobot_query_api::Answerer for ThroughTheCountedQuestion {
         asker: &jojobot_domain::actor::Actor,
     ) -> Result<Vec<jojobot_domain::memory::Entity>, jojobot_domain::memory::MemoryError> {
         self.0.entity_index(asker).await
+    }
+
+    async fn ancestries(
+        &self,
+        asker: &jojobot_domain::actor::Actor,
+        things: &[EntityId],
+    ) -> Result<
+        std::collections::HashMap<EntityId, Vec<EntityId>>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        self.0.ancestries(asker, things).await
     }
 
     async fn counted(

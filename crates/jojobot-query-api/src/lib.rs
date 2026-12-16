@@ -1,6 +1,5 @@
 //! The read-only boundary shared by the verbs and their other renderers.
 
-mod ancestry;
 mod answer;
 mod list_ticks;
 mod mail;
@@ -14,7 +13,6 @@ mod working_on;
 #[path = "boundary.rs"]
 mod read_path_boundary;
 
-pub use ancestry::ancestry;
 pub use answer::{
     Answered, Backing, Board, DueMark, Failed, LeftOut, Narrowed, OwedPass, ReadyPass, TickCell,
     Verdict, ViewAnswer, ViewOutcome,
@@ -76,6 +74,15 @@ pub trait Answerer: Send + Sync {
         asker: &Actor,
         things: &[EntityId],
     ) -> Result<HashMap<EntityId, Counts>, MemoryError>;
+
+    /// **Where each thing named sits in the tree**, root first and the thing
+    /// last, each under the handle it wears now. A handle nothing answers to is
+    /// not in the answer.
+    async fn ancestries(
+        &self,
+        asker: &Actor,
+        things: &[EntityId],
+    ) -> Result<HashMap<EntityId, Vec<EntityId>>, MemoryError>;
 }
 
 /// **What a listing counts for one thing**: the newest write of any kind on it,
@@ -124,5 +131,14 @@ impl QueryHandle {
         things: &[EntityId],
     ) -> Result<HashMap<EntityId, Counts>, MemoryError> {
         self.0.counted(asker, things).await
+    }
+
+    /// **Where each thing sits in the tree**, see [`Answerer::ancestries`].
+    pub async fn ancestries(
+        &self,
+        asker: &Actor,
+        things: &[EntityId],
+    ) -> Result<HashMap<EntityId, Vec<EntityId>>, MemoryError> {
+        self.0.ancestries(asker, things).await
     }
 }

@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use jojobot_domain::memory::{Entity, EntityId};
+use jojobot_domain::memory::{Entity, EntityId, MemoryError};
 
 /// The handles a URL path names, root first, or `None` when a segment is not a
 /// handle at all.
@@ -39,6 +39,24 @@ pub fn followed<'a>(
         jojobot_domain::memory::numbered::numbered_handle(handle)
             .and_then(|(collection, _)| by_id.get(&collection).copied())
     })
+}
+
+/// **Where each of these things lives**, as a URL path. One nothing answers to is
+/// not in the answer, and a failure to read is the caller's, never a shorter path.
+pub async fn paths(
+    queries: &jojobot_query_api::QueryHandle,
+    things: &[EntityId],
+) -> Result<HashMap<EntityId, String>, MemoryError> {
+    let chains = queries
+        .ancestries(&jojobot_domain::actor::Actor::Operator, things)
+        .await?;
+    Ok(chains
+        .into_iter()
+        .map(|(thing, chain)| {
+            let spelled: Vec<&str> = chain.iter().map(EntityId::as_str).collect();
+            (thing, format!("/{}/", spelled.join("/")))
+        })
+        .collect())
 }
 
 /// Where this entity actually lives, as a URL path with a trailing slash.

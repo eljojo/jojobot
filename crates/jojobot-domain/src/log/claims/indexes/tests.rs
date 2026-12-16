@@ -146,6 +146,46 @@ fn what_sits_under_a_thing_is_counted_live_archived_and_whole() {
     );
 }
 
+/// **Where a thing sits is spelled root first, under the handles worn now.** A parent
+/// folded into another is the survivor, a parent nothing answers to ends the walk at its
+/// child, and parents that loop are each named once.
+#[test]
+fn where_a_thing_sits_is_its_handles_from_the_root_down() {
+    let mut state = State::default();
+    for (id, parent) in [
+        ("project:atlas", None),
+        ("work:sigma", Some("project:atlas")),
+        ("work:delta", Some("work:sigma")),
+        ("work:kappa", None),
+        ("work:lambda", Some("work:kappa")),
+        ("work:omega", Some("unnamed")),
+        ("work:eta", Some("work:theta")),
+        ("work:theta", Some("work:eta")),
+    ] {
+        apply(&mut state, &thing(id, parent));
+        apply(&mut state, &bound(id, id));
+    }
+    apply(&mut state, &merged("work:kappa", "work:delta", &[], &[]));
+    let sits = |handle: &str| {
+        let chain = state.ancestry(&EntityId(handle.into()))?;
+        let spelled: Vec<&str> = chain.iter().map(EntityId::as_str).collect();
+        Some(spelled.join("/"))
+    };
+    for (handle, want) in [
+        ("project:atlas", Some("project:atlas")),
+        ("work:delta", Some("project:atlas/work:sigma/work:delta")),
+        (
+            "work:lambda",
+            Some("project:atlas/work:sigma/work:delta/work:lambda"),
+        ),
+        ("work:omega", Some("work:omega")),
+        ("work:eta", Some("work:theta/work:eta")),
+        ("work:zeta", None),
+    ] {
+        assert_eq!(sits(handle).as_deref(), want, "{handle}");
+    }
+}
+
 /// A claim homed on `subject` that writes `value` to `k` at ordinal one.
 fn holds(record_id: &str, subject: &str, k: &str, value: &str) -> Vec<ClaimEvent> {
     vec![
