@@ -160,29 +160,33 @@ impl LoggedTeachings {
                     taught_at: mark.taught_at,
                 })
                 .collect();
-            this.write(at.unwrap_or_default(), |_| {
-                Ok(Prepared { events, answer: () })
-            })
-            .await?;
+            this.write(at, |_| Ok(Prepared { events, answer: () }))
+                .await?;
         }
         Ok(this)
     }
 
     /// **Decide over the State and append what was decided**, in the writer's queue. The
-    /// request id of the call stays with the call: teaching never spends it.
+    /// request id of the call stays with the call: teaching never spends it. A write with no
+    /// time of its own is dated by the newest mark of the State it is decided over.
     async fn write<T: Send + 'static>(
         &self,
-        at: Timestamp,
+        at: Option<Timestamp>,
         prepare: impl FnOnce(&State) -> Result<Prepared<T>, Refused> + Send + 'static,
     ) -> Result<T, TeachingError> {
         let seam = self.seam.clone();
         self.writer
             .run(async move {
                 seam.settle().await.map_err(refused)?;
-                let prepared = seam
-                    .read_teaching(prepare)
-                    .ok_or(TeachingError::Indeterminate)?
-                    .map_err(|refusal| TeachingError::Refused(refusal.to_string()))?;
+                let (newest, prepared) = seam
+                    .read_teaching(|state| {
+                        let newest = state.history().last().map(|(_, _, at)| *at);
+                        (newest, prepare(state))
+                    })
+                    .ok_or(TeachingError::Indeterminate)?;
+                let at = at.or(newest).unwrap_or_default();
+                let prepared =
+                    prepared.map_err(|refusal| TeachingError::Refused(refusal.to_string()))?;
                 if !prepared.events.is_empty() {
                     let members = prepared.events.into_iter().map(Member::Teaching).collect();
                     seam.submit_members(None, members, at)
@@ -209,8 +213,10 @@ impl Teachings for LoggedTeachings {
             return Ok(false);
         }
         let (run, domain) = (run(sid), domain.to_string());
-        self.write(at, move |state| state.first_contact(&run, &domain, at))
-            .await
+        self.write(Some(at), move |state| {
+            state.first_contact(&run, &domain, at)
+        })
+        .await
     }
 
     async fn select_contacts(
@@ -245,7 +251,7 @@ impl Teachings for LoggedTeachings {
             }
             None => select,
         };
-        self.write(at, move |state| {
+        self.write(Some(at), move |state| {
             state.select_contacts(&run, &domains, select, at)
         })
         .await
@@ -258,14 +264,8 @@ impl Teachings for LoggedTeachings {
     }
 
     async fn forget(&self, sid: &Sid) -> Result<(), TeachingError> {
-        // A clear has no source time of its own; the newest mark's time dates its batch.
-        let at = self
-            .seam
-            .read_teaching(|state| state.history().last().map(|(_, _, at)| *at))
-            .flatten()
-            .unwrap_or_default();
         let run = run(sid);
-        self.write(at, move |state| Ok(state.forget(&run))).await
+        self.write(None, move |state| Ok(state.forget(&run))).await
     }
 
     async fn taught(&self) -> Result<Option<Vec<(Sid, String)>>, TeachingError> {

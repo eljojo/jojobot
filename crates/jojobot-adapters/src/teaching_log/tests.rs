@@ -599,6 +599,58 @@ async fn an_unresolved_append_is_recovered_without_another_write() {
     );
 }
 
+/// **A head another ledger moved is a conflict, and a batch that was not committed is a store
+/// failure.** Neither teaches the contact, and the same call sent again teaches it.
+#[tokio::test]
+async fn a_moved_head_is_a_conflict_and_an_append_that_failed_is_a_store_error() {
+    let log = InMemoryLog::default();
+    let first = LoggedTeachings::open(Arc::new(log.clone()), &[])
+        .await
+        .unwrap();
+    let second = LoggedTeachings::open(Arc::new(log.clone()), &[])
+        .await
+        .unwrap();
+    let (homer, marge) = (sid("homer"), sid("marge"));
+    assert!(first.first_contact(&homer, "claims", at(0)).await.unwrap());
+
+    let moved = second.first_contact(&marge, "claims", at(1)).await;
+    assert!(matches!(moved, Err(TeachingError::Conflict)), "{moved:?}");
+    assert!(
+        second.has_contact(&homer, "claims").await.unwrap(),
+        "the batch that moved the head is in the State"
+    );
+    assert!(!second.has_contact(&marge, "claims").await.unwrap());
+
+    log.inject(Fault::BetweenMembers).await;
+    let failed = second.first_contact(&marge, "claims", at(2)).await;
+    assert!(matches!(failed, Err(TeachingError::Store(_))), "{failed:?}");
+    assert!(!second.has_contact(&marge, "claims").await.unwrap());
+
+    assert!(second.first_contact(&marge, "claims", at(3)).await.unwrap());
+    assert_eq!(head(&log).await, 2, "one batch for each contact taught");
+}
+
+/// **A clear is dated by the newest mark the log holds**, so one that follows a contact whose
+/// outcome was unknown is dated after the State has read that contact.
+#[tokio::test]
+async fn a_clear_after_an_unknown_outcome_is_dated_by_the_mark_that_landed() {
+    let log = InMemoryLog::default();
+    let teachings = LoggedTeachings::open(Arc::new(log.clone()), &[])
+        .await
+        .unwrap();
+    let homer = sid("homer");
+    log.inject(Fault::LostAcknowledgementUnreadable).await;
+    let lost = teachings.first_contact(&homer, "claims", at(5)).await;
+    assert!(
+        matches!(lost, Err(TeachingError::Indeterminate)),
+        "{lost:?}"
+    );
+    teachings.forget(&homer).await.unwrap();
+    let batches = log.read_from(Position::default(), 10).await.unwrap();
+    assert_eq!(batches.len(), 2, "the contact and its clear");
+    assert_eq!(batches[1].header().append_time_utc, at(5));
+}
+
 /// A batch holding one member whose envelope names `kind`, appended at the
 /// log's head, as another family's writer would append it.
 pub(super) async fn append_member_of_kind(log: &dyn LogStore, kind: &str) {
