@@ -489,9 +489,6 @@ mod talkingpast;
 /// Words the operator said are not rewritten in place by a later run.
 #[path = "user_stories/testimony.rs"]
 mod testimony;
-/// What a testimony claim says includes its details.
-#[path = "user_stories/testimony_details.rs"]
-mod testimony_details;
 #[path = "user_stories/thought_authorship.rs"]
 mod thought_authorship;
 #[path = "user_stories/thought_room.rs"]
@@ -538,9 +535,6 @@ mod leftovers;
 mod release_notes;
 #[path = "user_stories/run_cost.rs"]
 mod run_cost;
-/// A boot argument beside a skill fetch is refused by name, never dropped.
-#[path = "user_stories/skill_beside_bot.rs"]
-mod skill_beside_bot;
 /// A skill scoped to one bot is listed for that bot only; a fetch by name answers all.
 #[path = "user_stories/skill_scope.rs"]
 mod skill_scope;

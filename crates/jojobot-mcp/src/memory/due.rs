@@ -1039,6 +1039,54 @@ mod tests {
             .to_string();
             assert!(text.contains(key), "{text}");
             assert_eq!(text.contains("done"), finished, "{text}");
+            assert!(text.contains("'ended'"), "{text}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_own_field_hint_names_the_kind_key_and_not_the_label() {
+        use crate::memory::testing::*;
+        let jojobot = crate::harness::handler();
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                fields: Some(
+                    [
+                        ("status".into(), "next".into()),
+                        ("label".into(), "watch".into()),
+                    ]
+                    .into(),
+                ),
+                ..capture_args("work:phi", "a claim with own fields")
+            },
+        )
+        .await;
+        let fact = jojobot
+            .reads
+            .recall(&EntityId("work:phi".into()))
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        let layers = jojobot
+            .reach_and_hint_layers(
+                &fact,
+                &["status".into(), "label".into()],
+                &[],
+                &super::super::reads_left::ReadsLeft::default(),
+            )
+            .await;
+        let answer = crate::Answer::new(serde_json::json!({}), layers);
+        let body = crate::answer::compose::compose(
+            &answer,
+            crate::answer::compose::Budget::of_setting(false),
+            &Default::default(),
+        )
+        .served;
+        let hint = body["hint"]
+            .as_str()
+            .expect("the kind reads status off the thing");
+        assert!(hint.contains("status"), "{body}");
+        assert!(!hint.contains("label"), "{body}");
     }
 }

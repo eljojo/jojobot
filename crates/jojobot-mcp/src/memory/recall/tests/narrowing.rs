@@ -517,12 +517,12 @@ async fn backing_follows_the_latest_write_in_both_provenance_orders() {
         ("shoulder_width", ["inference", "testimony"]),
         ("sleeve_length", ["testimony", "inference"]),
     ] {
-        for provenance in order {
+        for (at, provenance) in order.into_iter().enumerate() {
             capture_ok(
                 &jojobot,
                 CaptureArgs {
                     provenance: Some(provenance.into()),
-                    sets: Some([(key.into(), "narrow".into())].into()),
+                    sets: Some([(key.into(), ["narrow", "wide"][at].into())].into()),
                     ..capture_args("alpha", "measured")
                 },
             )
@@ -537,7 +537,7 @@ async fn backing_follows_the_latest_write_in_both_provenance_orders() {
         )
         .await;
         let object = &backed["objects"][0];
-        assert_eq!(object["fields"][key], "narrow", "{backed}");
+        assert_eq!(object["fields"][key], "wide", "{backed}");
         assert_eq!(
             object["fields_backing"][key]["provenance"], order[1],
             "{backed}"

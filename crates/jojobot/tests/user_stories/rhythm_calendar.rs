@@ -325,12 +325,9 @@ async fn a_loop_holding_counts_from_and_no_cadence_is_overdue_and_one_holding_no
     s.wrap("one half-built loop, one with no schedule").await;
 }
 
-/// **The operator's page words a rule it can word and shows the rule itself
-/// when it cannot.** A day of the month under MONTHLY reads as words; a weekday
-/// under MONTHLY would be worded as something the rule does not say, so the page
-/// shows the rule.
+/// **A monthly loop's page carries its cadence.**
 #[tokio::test]
-async fn the_page_words_a_monthly_day_and_shows_a_monthly_weekday_as_the_rule() {
+async fn a_monthly_loop_page_includes_its_cadence() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:homer", "Homer").await;
     a_rhythm(
@@ -349,7 +346,7 @@ async fn the_page_words_a_monthly_day_and_shows_a_monthly_weekday_as_the_rule() 
     };
     let rent = story.page("person:homer/rhythm:pay-rent").await;
     assert!(!cadence(&rent).is_empty(), "{}", rent.raw());
-    s.wrap("two rules, one worded").await;
+    s.wrap("read a monthly loop's cadence").await;
 }
 
 /// "The first time I looked at the leap check was in an odd year."

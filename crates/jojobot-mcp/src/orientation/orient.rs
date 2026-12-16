@@ -1704,6 +1704,12 @@ mod tests {
         assert_eq!(claim["fix_by"], "change", "{body}");
         assert_eq!(claim["wrote"], false, "{body}");
         assert_eq!(claim["refusal_code"], "HandleDeclined", "{body}");
+        let way = claim["how_to_proceed"]
+            .as_str()
+            .expect("a way to restore the role");
+        for named in ["role:dev-dispatch", "archive_entity", "bot:gamma"] {
+            assert!(way.contains(named), "{claim}");
+        }
         assert_eq!(
             jojobot
                 .reads

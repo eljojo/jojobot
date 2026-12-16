@@ -69,3 +69,31 @@ async fn the_first_check_in_offers_the_rhythms_skill_and_the_second_does_not() {
     assert!(!offers(&second, "rhythms"), "{}", second.raw());
     second.says("\"due_on\":\"2026-10-31\"");
 }
+
+/// **A session that read the skill first is not offered it** — and another
+/// session on the same loop, which did not read it, is. The pair is what makes
+/// the silence mean something.
+#[tokio::test]
+async fn a_session_that_read_the_rhythms_skill_is_not_offered_it() {
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
+    a_worming_loop(&s).await;
+    let reader = story.session_in("UTC", Some("new")).await;
+    reader
+        .call("start_here", json!({ "skill": "rhythms" }))
+        .await
+        .says("rhythms");
+
+    let after_reading = check_in(&reader, "gave the tablet").await;
+    assert!(
+        !offers(&after_reading, "rhythms"),
+        "{}",
+        after_reading.raw()
+    );
+    after_reading
+        .says("\"derived\"")
+        .says("\"due_on\"")
+        .says("\"outcome\":\"ran\"");
+
+    let unread = check_in(&s, "gave the tablet").await;
+    assert!(offers(&unread, "rhythms"), "{}", unread.raw());
+}

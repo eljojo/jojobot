@@ -355,6 +355,13 @@ async fn creating_a_bot_says_which_bots_it_pushes_over_the_ceiling() {
         .expect("the bots it pushed over are named");
     assert_eq!(pushed.len(), 1, "{body}");
     assert_eq!(pushed[0]["bot"], "bot:omega", "{body}");
+    let note = body["pushes_over_note"]
+        .as_str()
+        .expect("the creation explains the new floor");
+    assert!(
+        !note.is_empty() && !note.contains('\n') && !note.contains("  "),
+        "{body}"
+    );
     assert!(pushed[0]["over"].as_u64().unwrap() > 0, "{body}");
     assert!(
         pushed[0]["floor"].as_u64().unwrap() > BOOT_CEILING,
@@ -1016,4 +1023,60 @@ async fn lean_receipts_keep_call_specific_notes_on_each_write() {
         missing.is_empty(),
         "missing contextual warnings: {missing:?}"
     );
+}
+
+/// An edit beside three unstars is taught unless it records the rules it stands for.
+#[tokio::test]
+async fn an_edit_beside_three_unstars_is_taught_unless_it_stands_for_them() {
+    for stands_for in [false, true] {
+        let (_story, s) = Story::begin_with_session("bot:otto").await;
+        s.add("bot:gamma", "Gamma").await;
+        let mut rules = Vec::new();
+        for n in 0..3 {
+            rules.push(
+                rule(
+                    &s,
+                    "bot:gamma",
+                    &format!("rule {n}"),
+                    json!({"starred": "true"}),
+                )
+                .await,
+            );
+        }
+        let summary = s
+            .call(
+                "capture",
+                json!({
+                    "subject": "bot:gamma", "content": "the three rules, in short"
+                }),
+            )
+            .await
+            .field("address");
+        for address in &rules {
+            s.call(
+                "update_fact",
+                json!({"address": address, "fields": {"starred": "false"}}),
+            )
+            .await;
+        }
+        let edit = if stands_for {
+            json!({"address": &summary, "stands_for": &rules})
+        } else {
+            json!({"address": &summary, "content": "the three rules, reworded"})
+        };
+        let edited = s.call("update_fact", edit).await;
+        let taught = edited.json()["teaching"].as_array().is_some_and(|lines| {
+            lines.iter().any(|line| {
+                line.as_str()
+                    .is_some_and(|text| text.contains("organizing"))
+            })
+        });
+        assert_eq!(taught, !stands_for, "{}", edited.raw());
+        if stands_for {
+            let read = s.recall("bot:gamma").await;
+            for source in &rules {
+                read.claim(&summary).says(source);
+            }
+        }
+    }
 }

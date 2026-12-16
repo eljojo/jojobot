@@ -3,6 +3,45 @@
 
 use super::*;
 
+#[tokio::test]
+async fn a_runs_charter_history_names_never_told_and_then_the_reading_time() {
+    let jojobot = handler();
+    make_bot(&jojobot, "otto").await;
+    let sid = writing_as(&jojobot);
+    let journal = journal_with_focus(&jojobot, &sid, "before the charter", "reading").await;
+    let handle = format!("session:{}", journal["session"].as_str().unwrap());
+    let history = |sid: String| RecallArgs {
+        sid: Some(sid),
+        history: Some("charter_told".into()),
+        ..recall_args(&handle)
+    };
+    let before = recall_json(&jojobot, history(sid.clone())).await;
+    let writes = before["objects"][0]["history"]["writes"]
+        .as_array()
+        .unwrap();
+    assert_eq!(writes.len(), 1, "{before}");
+    assert_eq!(writes[0]["value"], "never told", "{before}");
+
+    recall_json(
+        &jojobot,
+        RecallArgs {
+            sid: Some(sid.clone()),
+            charter: Some(true),
+            ..recall_args("bot:otto")
+        },
+    )
+    .await;
+    let after = recall_json(&jojobot, history(sid)).await;
+    let writes = after["objects"][0]["history"]["writes"].as_array().unwrap();
+    let latest = writes.last().unwrap()["value"].as_str().unwrap();
+    assert!(
+        latest
+            .parse::<jiff::Timestamp>()
+            .is_ok_and(|at| at.as_second() > 0),
+        "{after}"
+    );
+}
+
 /// **The writes behind a key come back on the read that already exists**,
 /// and only when the call asks for them.
 ///

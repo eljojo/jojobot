@@ -1494,11 +1494,16 @@ mod tests {
             capture_ok(
                 &jojobot,
                 CaptureArgs {
-                    fields: purpose.as_ref().map(|purpose| {
-                        [("purpose".to_string(), purpose.clone())]
+                    fields: Some(
+                        [("subject".to_string(), format!("rule {n}"))]
                             .into_iter()
-                            .collect()
-                    }),
+                            .chain(
+                                purpose
+                                    .iter()
+                                    .map(|purpose| ("purpose".to_string(), purpose.clone())),
+                            )
+                            .collect(),
+                    ),
                     ..capture_args("bot:sigma", &format!("rule number {n} binds this bot"))
                 },
             )
@@ -1506,6 +1511,11 @@ mod tests {
         }
 
         let booted = boot(&jojobot, "sigma").await;
+        let listed = booted["identity"]["unseated_rules"]["listed"]
+            .as_array()
+            .expect("the newest unseated rules are listed");
+        assert_eq!(listed.first().unwrap()["line"], "rule 53", "{booted}");
+        assert_eq!(listed.last().unwrap()["line"], "rule 34", "{booted}");
         let left_out = &booted["identity"]["unseated_rules"]["left_out"];
         assert_eq!(left_out["count"], 34, "{booted}");
         let by_purpose = left_out["by_purpose"]
