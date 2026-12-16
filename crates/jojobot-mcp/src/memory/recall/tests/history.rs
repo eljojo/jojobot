@@ -8,6 +8,18 @@ async fn a_runs_charter_history_names_never_told_and_then_the_reading_time() {
     let jojobot = handler();
     make_bot(&jojobot, "otto").await;
     let sid = writing_as(&jojobot);
+    let written = json_of(
+        &jojobot
+            .set_charter(Parameters(SetCharterArgs {
+                request_id: None,
+                bot: "otto".into(),
+                prose: "Read the alpha charter.".into(),
+                sid: Some(sid.clone()),
+            }))
+            .await
+            .expect("the charter is written"),
+    );
+    assert_ne!(written["status"], "blocked", "{written}");
     let journal = journal_with_focus(&jojobot, &sid, "before the charter", "reading").await;
     let handle = format!("session:{}", journal["session"].as_str().unwrap());
     // Delivery persists an acknowledgement only for a handle bound to its run card.
