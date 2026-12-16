@@ -13,14 +13,17 @@ mod support;
 
 /// **A fake `cargo`** that records every call and answers by environment:
 /// `FAKE_TESTS=fail` fails one test, `FAKE_CLIPPY=fail` fails the lint,
-/// `FAKE_FMT=fail` fails the format check.
+/// `FAKE_FMT=fail` fails the format check. `FAKE_CLIPPY_SAYS` fails the lint with
+/// that text on stderr, where the real clippy writes.
 fn write_fake_cargo(dir: &Path) -> PathBuf {
     let path = dir.join("cargo");
     let script = r#"#!/bin/sh
 echo "$*" >> "$(dirname "$0")/argv.log"
 case "$1" in
   fmt) [ "$FAKE_FMT" = fail ] && exit 1; exit 0 ;;
-  clippy) [ "$FAKE_CLIPPY" = fail ] && { echo 'error: a lint'; exit 101; }; exit 0 ;;
+  clippy)
+    [ -n "$FAKE_CLIPPY_SAYS" ] && { printf '%s' "$FAKE_CLIPPY_SAYS" >&2; exit 101; }
+    [ "$FAKE_CLIPPY" = fail ] && { echo 'error: a lint'; exit 101; }; exit 0 ;;
   test)
     case " $* " in
       *" --list "*)
@@ -184,4 +187,67 @@ fn a_failed_format_check_still_ends_the_run_before_the_lint() {
         );
         assert_eq!(ran.clippy_calls, 0, "{args:?}");
     }
+}
+
+/// What clippy wrote in a CI run of `make narrow` that failed its lint.
+const CLIPPY_SAID: &str = r#"    Checking schemars v1.2.3
+    Checking jojobot-domain v0.1.0 (/checkout/crates/jojobot-domain)
+error: this call to `clone` can be replaced with `std::slice::from_ref`
+    --> crates/jojobot-domain/src/memory/guard.rs:2022:76
+     |
+2022 |         let found = screen_creating(&asked, &["Card 2701"], Some(&parent), &[existing.clone()]);
+     |                                                                            ^^^^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&existing)`
+     |
+     = note: `-D clippy::cloned-ref-to-slice-refs` implied by `-D warnings`
+
+error: could not compile `jojobot-domain` (lib test) due to 1 previous error
+"#;
+
+/// **A narrow run whose lint failed prints the diagnostics**, the place in the
+/// source among them, and none of cargo's progress lines. A job log on the forge
+/// is the stream alone, so a line that only names the log file tells its reader
+/// nothing.
+#[test]
+fn a_narrow_lint_failure_prints_the_diagnostics_and_not_the_progress() {
+    let ran = bar("lint-says", NARROW, &[("FAKE_CLIPPY_SAYS", CLIPPY_SAID)]);
+    assert!(!ran.success, "{}", ran.stdout);
+    let (progress, diagnostics): (Vec<&str>, Vec<&str>) = CLIPPY_SAID
+        .lines()
+        .filter(|line| !line.is_empty())
+        .partition(|line| line.starts_with("    Checking "));
+    for line in diagnostics {
+        assert!(
+            ran.stdout.lines().any(|said| said == line),
+            "{line:?} is not in {}",
+            ran.stdout
+        );
+    }
+    for line in progress {
+        assert!(
+            !ran.stdout.contains(line.trim()),
+            "{line:?} is in {}",
+            ran.stdout
+        );
+    }
+}
+
+/// **The diagnostics stop at 200 lines and say how many are left**, so a crate
+/// full of warnings does not bury the verdict.
+#[test]
+fn a_long_narrow_lint_failure_prints_its_first_200_lines_and_counts_the_rest() {
+    let said: String = (1..=203).map(|n| format!("error: lint {n}\n")).collect();
+    let ran = bar("lint-long", NARROW, &[("FAKE_CLIPPY_SAYS", &said)]);
+    let shown: Vec<&str> = ran
+        .stdout
+        .lines()
+        .filter(|line| line.starts_with("error: lint "))
+        .collect();
+    assert_eq!(shown.len(), 200, "{}", ran.stdout);
+    assert_eq!(shown[199], "error: lint 200");
+    let rest = ran
+        .stdout
+        .lines()
+        .skip_while(|line| *line != "error: lint 200")
+        .nth(1);
+    assert!(rest.is_some_and(|line| line.contains(" 3 ")), "{rest:?}");
 }

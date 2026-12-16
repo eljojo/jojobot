@@ -676,6 +676,34 @@ impl Summary {
     }
 }
 
+/// **What a failed lint said, for the stream**: clippy's lines without cargo's
+/// progress, the first 200 of them, and then how many are left in the log.
+///
+/// It is printed beside the verdict and not inside it, because the verdict reads
+/// its own lines for `: FAILED` and a diagnostic quotes source code.
+pub fn lint_diagnostics(text: &str) -> String {
+    const SHOWN: usize = 200;
+    let progress = |line: &str| {
+        line.starts_with("  ")
+            && ["Checking ", "Compiling ", "Blocking waiting "]
+                .iter()
+                .any(|step| line.trim_start().starts_with(step))
+    };
+    let said: Vec<&str> = text.lines().filter(|line| !progress(line)).collect();
+    let mut out: String = said
+        .iter()
+        .take(SHOWN)
+        .flat_map(|line| [*line, "\n"])
+        .collect();
+    if said.len() > SHOWN {
+        out.push_str(&format!(
+            "... {} more lines (see log)\n",
+            said.len() - SHOWN
+        ));
+    }
+    out
+}
+
 impl Default for Summary {
     fn default() -> Self {
         Self::new()

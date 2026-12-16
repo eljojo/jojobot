@@ -2178,7 +2178,7 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
     // was red; the two are separate questions and the verdict carries both. The
     // run is green only when both are.
 
-    let (ok, _) = run_phase(
+    let (ok, text) = run_phase(
         &log_path,
         "cargo clippy -p <crate> --all-targets --all-features -- -D warnings -D clippy::large_futures",
         &cargo,
@@ -2198,6 +2198,7 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
     if ok {
         summary.phase_ok("lint", "clean");
     } else {
+        print!("{}", jojobot_bar::lint_diagnostics(&text));
         summary.phase_failed("lint", "see log");
     }
 
