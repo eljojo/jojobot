@@ -76,6 +76,11 @@ impl State {
             .records_homed_on(bot)
             .into_iter()
             .filter(|record| self.has_served_address(record))
+            // Only a record that wrote the key can be starred, so only that one is served whole.
+            .filter(|record| {
+                let written = self.streams_written_by(record);
+                written.iter().any(|(_, key)| key.0 == "starred")
+            })
             .filter_map(|record| Some((record, self.fact(record)?)))
             .filter(|(_, rule)| review::is_rule(rule) && seats::is_starred(&rule.fields))
             .collect();

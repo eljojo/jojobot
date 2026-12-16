@@ -4,10 +4,12 @@ use jiff::civil::date;
 
 use super::super::prepare::{CaptureRequest, ClaimSize, Door, Measures, Route, prepare};
 use super::super::tests::{archived, body, claim, created, moment, object, replay, write};
-use super::super::{ClaimBody, ClaimEvent, ObjectBody};
+use super::super::{ClaimBody, ClaimEvent, ObjectBody, Reads};
 use crate::actor::Actor;
 use crate::log::RecordId;
-use crate::memory::{EdgeShape, EntityId, NewFact, capacity, review};
+use crate::memory::{
+    EdgeShape, EntityId, NewFact, Provenance, capacity, review, rules_in_force, seats,
+};
 
 fn bot() -> Vec<ClaimEvent> {
     vec![
@@ -31,13 +33,23 @@ fn starred(id: &str, label: &str) -> Vec<ClaimEvent> {
     ]
 }
 
+/// The rules that hold a seat, as the admission of a star counts them. **The boot
+/// reads the same rules in the same order from the same State**, in every case here.
 fn labels(events: &[ClaimEvent]) -> Vec<String> {
     let state = replay(events);
-    state
+    let admitted: Vec<String> = state
         .starred_rules(&object("bot:alpha"))
         .iter()
         .map(|rule| state.fact(rule).expect("a held rule").id.0)
-        .collect()
+        .collect();
+    let recalled = Reads::recall_from(&state, &EntityId("bot:alpha".to_string()));
+    let in_force = rules_in_force(&recalled.expect("the bot is read"));
+    let booted: Vec<String> = seats::starred_by_age(&in_force)
+        .into_iter()
+        .map(|rule| rule.id.0.clone())
+        .collect();
+    assert_eq!(admitted, booted, "the admission and the boot agree");
+    admitted
 }
 
 /// **Which records of a bot hold a seat**, one row for each way a record does
@@ -179,6 +191,67 @@ fn a_rule_kept_without_a_moment_comes_before_every_stamped_rule() {
 fn two_rules_without_a_moment_keep_the_label_order() {
     let events = [bot(), starred("r10", "f10"), starred("r2", "f2")].concat();
     assert_eq!(labels(&events), vec!["f2", "f10"]);
+}
+
+/// **A label with no number comes before the numbered ones** when no moment orders
+/// them.
+#[test]
+fn a_label_with_no_number_comes_first() {
+    let events = [bot(), starred("r1", "f1"), starred("r2", "zeta")].concat();
+    assert_eq!(labels(&events), vec!["zeta", "f1"]);
+}
+
+/// **A starred rule a merge left on the folded bot holds no seat of the survivor**,
+/// because no read of the survivor serves it. A rule the survivor wrote keeps its own.
+#[test]
+fn a_starred_rule_left_on_a_folded_bot_holds_no_seat() {
+    let folded = [
+        ClaimEvent::ObjectCreated {
+            object: object("bot:beta"),
+            body: body("bot", "Beta"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("bot:beta"),
+            address: "bot:beta".to_string(),
+        },
+        created("r2", claim("f2", "bot:beta", "left behind", 3)),
+        write("r2", "bot:beta", "starred", 1, "true"),
+        ClaimEvent::ObjectsMerged {
+            folded: object("bot:beta"),
+            survivor: object("bot:alpha"),
+            records: Vec::new(),
+            writes: Vec::new(),
+        },
+    ];
+    let events = [bot(), starred("r1", "f1"), folded.to_vec()].concat();
+    assert_eq!(labels(&events), vec!["f1"]);
+}
+
+/// **The words jojobot writes for its own records keep a record out of the seats.**
+/// The same words under a person's word are a rule.
+#[test]
+fn a_record_in_the_words_jojobot_generates_holds_no_seat() {
+    for words in [review::WORKING_ON_RECORD, "Set starred on @bot:alpha."] {
+        for (provenance, seated) in [
+            (Provenance::Inference, vec!["f1"]),
+            (Provenance::Testimony, vec!["f1", "f2"]),
+        ] {
+            let record = ClaimBody {
+                provenance,
+                ..claim("f2", "bot:alpha", words, 3)
+            };
+            let events = [
+                bot(),
+                starred("r1", "f1"),
+                vec![
+                    created("r2", record),
+                    write("r2", "bot:alpha", "starred", 1, "true"),
+                ],
+            ]
+            .concat();
+            assert_eq!(labels(&events), seated, "{words} {provenance:?}");
+        }
+    }
 }
 
 /// **Each bookkeeping key alone keeps a record out of the seats.**

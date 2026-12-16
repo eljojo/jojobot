@@ -1999,7 +1999,8 @@ fn a_star_into_full_seats_is_refused() {
         }) => {
             assert_eq!((seats, starred), (1, 1));
             assert_eq!(seated.len(), 1);
-            assert_eq!(seated[0].0, "r1");
+            let seated = full.fact(&seated[0]).expect("a held rule");
+            assert_eq!(seated.id.as_str(), "f2");
         }
         other => panic!("expected full seats, got {other:?}"),
     }
