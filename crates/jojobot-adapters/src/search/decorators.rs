@@ -499,10 +499,10 @@ impl IndexedMailboxes {
         self.settle(indexed);
     }
 
-    /// **The messages the index holds that mention one of `touched`**, read from what
-    /// the index holds: each mention there is the handle its thing wore when the
-    /// message was last read, so a handle the thing gave up still names it. `None`
-    /// when the State cannot be read.
+    /// **The messages the index holds that mention or were sent by one of `touched`**,
+    /// read from what the index holds: each mention and each sender there is the handle
+    /// its thing wore when the message was last read, so a handle the thing gave up
+    /// still names it. `None` when the State cannot be read.
     fn mentioning(&self, touched: &[EntityId]) -> Option<Vec<jojobot_domain::mailbox::MessageId>> {
         let held = self
             .index
@@ -518,16 +518,21 @@ impl IndexedMailboxes {
                 .iter()
                 .filter_map(|handle| claims.resolve(&handle.0))
                 .collect();
+            let wanted_handle = |handle: &str| {
+                claims
+                    .wearer_of(handle)
+                    .is_some_and(|object| wanted.contains(claims.survivor(object)))
+            };
             let names = |text: &str| {
                 jojobot_domain::memory::mention::followable(&kinds, text)
                     .into_iter()
-                    .filter_map(|(_, handle)| claims.wearer_of(&handle.0))
-                    .any(|object| wanted.contains(claims.survivor(object)))
+                    .any(|(_, handle)| wanted_handle(&handle.0))
             };
             found = held
                 .iter()
                 .filter(|message| {
-                    names(&message.body)
+                    wanted_handle(&message.sender)
+                        || names(&message.body)
                         || message.subject.as_deref().is_some_and(names)
                         || message.notes.as_deref().is_some_and(names)
                 })

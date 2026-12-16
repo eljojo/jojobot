@@ -339,7 +339,7 @@ async fn a_delivery_reads_the_boxes_once_however_many_messages_it_carries() {
     board.current().await;
 }
 #[tokio::test]
-async fn a_delivery_a_read_and_a_retirement_leave_the_next_refresh_only_the_position() {
+async fn a_delivery_a_read_and_a_retirement_leave_the_next_refresh_nothing_to_read() {
     let board = Board::new(true).await;
     let second = board.post("the glaze is mixed").await;
     board
@@ -668,6 +668,7 @@ async fn a_rename_then_a_search_reads_no_whole_board_and_serves_the_new_handle()
     let board = Board::new(true).await;
     board.post("the kiln is for @person:milhouse").await;
     board.post("the glaze is mixed").await;
+    let before_rename = board.reads();
     board
         ._world
         .writes
@@ -683,6 +684,11 @@ async fn a_rename_then_a_search_reads_no_whole_board_and_serves_the_new_handle()
         .unwrap()
         .written()
         .unwrap();
+    assert_eq!(
+        board.reads() - before_rename,
+        2,
+        "the rename re-read the message that mentions it: one box read and one batch read"
+    );
     let kiln = board.hits("kiln");
     assert_eq!(kiln.len(), 1);
     assert!(kiln[0].body.contains("@person:nelson"), "{}", kiln[0].body);
@@ -695,4 +701,38 @@ async fn a_rename_then_a_search_reads_no_whole_board_and_serves_the_new_handle()
         "a search after a rename read the board"
     );
     board.loaded();
+}
+
+/// **A merge re-reads the mail the folded bot sent**: its sender is served as the
+/// survivor, as the mail State serves it, with no write to mail.
+#[tokio::test]
+async fn a_merge_serves_the_survivor_as_the_sender_of_mail_the_folded_bot_sent() {
+    let board = Board::new(true).await;
+    let mut sent = new_message("alpha", "the kiln is relined", None);
+    sent.sender = "bot:beta".into();
+    board
+        .mail
+        .post_message(sent)
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(board.hits("kiln")[0].sender, "bot:beta");
+    board
+        ._world
+        .writes
+        .merge(
+            &EntityId("bot:beta".into()),
+            &EntityId("bot:alpha".into()),
+            None,
+            jiff::civil::date(2026, 7, 2),
+            &EntityId("bot:alpha".into()),
+            None,
+        )
+        .await
+        .unwrap();
+    board.projection.refresh().await;
+    let state = board.mail.scan_messages().await.unwrap();
+    assert_eq!(state[0].sender, "bot:alpha", "the State follows the merge");
+    assert_eq!(board.hits("kiln")[0].sender, "bot:alpha");
 }
