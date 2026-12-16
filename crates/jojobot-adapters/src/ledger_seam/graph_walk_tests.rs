@@ -18,15 +18,15 @@ use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityId, EntityKind, Guarded, NewEntity, NewFact};
 use jojobot_domain::session::{EntryId, JournalEntry, SessionState};
 
+use super::Seam;
 use super::logstore_tests::{booted, reads_of};
-use super::{Seam, SeamPort};
 use crate::testing::log_harness::LogHarness;
 
 /// A seam with no things, and a handle over its port.
 async fn an_empty_seam() -> (Arc<Seam>, Writes) {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
-    let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), Clock::Real);
+    let writes = Writes::over_log(seam.clone(), Clock::Real);
     (seam, writes)
 }
 

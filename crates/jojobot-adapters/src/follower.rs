@@ -17,7 +17,6 @@ use jojobot_domain::log::claims::{LeaseGate, Reads};
 use jojobot_domain::log::projection::FamilyLender;
 use jojobot_domain::log::watch::{Landed, Watch, Watched};
 
-use crate::ledger_seam::WriterPort;
 use crate::writer::Writer;
 use crate::writer::publish::Change;
 
@@ -51,7 +50,7 @@ impl Follower {
     /// The follower of `writer`'s own State, whichever ledgers it opens.
     pub fn over(writer: Writer) -> Follower {
         Follower {
-            lender: Arc::new(WriterPort(writer.clone())),
+            lender: Arc::new(writer.clone()),
             writer,
             generation: Arc::new(AtomicU64::new(0)),
             leases: None,

@@ -17,7 +17,6 @@ use jojobot_domain::memory::MemoryError;
 use jojobot_domain::session::LeaseRenewal;
 
 use crate::follower::Follower;
-use crate::ledger_seam::WriterPort;
 use crate::writer::Writer;
 use crate::writer::publish::Change;
 
@@ -62,7 +61,7 @@ pub struct ServedState {
 impl ServedState {
     /// The state of `writer`'s own State, whichever ledgers it opens.
     pub fn new(writer: Writer, source: Arc<dyn LeaseSource>) -> ServedState {
-        let lender = Arc::new(WriterPort(writer.clone()));
+        let lender = Arc::new(writer.clone());
         ServedState::over_lender(writer, lender, source)
     }
 

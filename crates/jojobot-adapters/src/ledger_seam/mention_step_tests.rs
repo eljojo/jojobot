@@ -10,8 +10,8 @@ use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::mention::MARK;
 use jojobot_domain::memory::{EntityId, Guarded, NewFact};
 
+use super::Seam;
 use super::logstore_tests::{booted, creating, reads_of};
-use super::{Seam, SeamPort};
 use crate::ledger_seam::fixtures::at;
 
 /// A seam holding `person:homer` and `person:marge`, and a handle over its port alone.
@@ -27,7 +27,7 @@ pub(super) async fn two_people() -> (Arc<Seam>, Writes, EntityId, EntityId) {
             .await
             .expect("the thing commits");
     }
-    let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), Clock::Real);
+    let writes = Writes::over_log(seam.clone(), Clock::Real);
     (
         seam,
         writes,

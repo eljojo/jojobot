@@ -16,13 +16,13 @@ use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::types::Origin;
 use jojobot_domain::memory::{EntityId, Guarded, MemoryError, NewFact};
 
+use super::Seam;
 use super::logstore_tests::booted_declaring;
-use super::{Seam, SeamPort};
 use crate::ledger_seam::fixtures::at;
 
 /// A handle over a seam whose State declares `sloth` and no other kind.
 async fn a_state_of_sloths() -> Writes {
-    let handle = |seam: &Arc<Seam>| Writes::over_log(Arc::new(SeamPort(seam.clone())), Clock::Real);
+    let handle = |seam: &Arc<Seam>| Writes::over_log(seam.clone(), Clock::Real);
     let sloths = booted_declaring(&InMemoryLog::default(), &[]).await;
     let declared = sloths.read_claims(|state| {
         reconcile_kinds(state, &[], &[("sloth".to_string(), Origin::Declared)])
@@ -87,7 +87,7 @@ async fn a_state_with_no_kind_refuses_a_claim_and_an_archive_as_unseeded() {
         seam.read_claims(|state| state.declared_kinds().is_empty()),
         "the State holds no kind"
     );
-    let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), Clock::Real);
+    let writes = Writes::over_log(seam.clone(), Clock::Real);
     let unseeded = |what: &str, answer: Result<(), MemoryError>| {
         assert!(
             matches!(answer, Err(MemoryError::KindsNeverLoaded { .. })),

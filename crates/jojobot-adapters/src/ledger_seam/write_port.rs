@@ -12,6 +12,7 @@ use jojobot_domain::request::Reservation;
 
 use super::Seam;
 use crate::ledger_log::LedgerError;
+use crate::writer::Writer;
 
 fn log_error(error: LedgerError) -> LogError {
     match error {
@@ -28,20 +29,11 @@ impl FamilyLender for Seam {
     }
 }
 
-/// A seam, as the port a write commits through.
-pub(crate) struct SeamPort(pub(crate) Arc<Seam>);
-
-impl FamilyLender for SeamPort {
-    fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        self.0.lend(read)
-    }
-}
-
 #[async_trait]
-impl FamilyPort for SeamPort {
+impl FamilyPort for Seam {
     async fn settle(&self) -> Result<(), LogError> {
-        self.0.settle().await.map_err(log_error)?;
-        self.0.settle_claims().await.map_err(log_error)
+        self.settle().await.map_err(log_error)?;
+        self.settle_claims().await.map_err(log_error)
     }
 
     async fn submit(
@@ -50,38 +42,31 @@ impl FamilyPort for SeamPort {
         members: Vec<Member>,
         at: Timestamp,
     ) -> Result<(), LogError> {
-        self.0
-            .submit_members(receipt, members, at)
+        self.submit_members(receipt, members, at)
             .await
             .map_err(log_error)
     }
 }
 
-/// **The port over a writer's ledgers, found at the call.** The writer opens its seam on
-/// its first job, so a handle built at assembly cannot hold the seam; this holds the
-/// writer and looks the seam up each time. A write that finds none fails and never falls
-/// back to the old tables.
-pub(crate) struct WriterPort(pub(crate) crate::writer::Writer);
-
-impl WriterPort {
-    fn seam(&self) -> Result<SeamPort, LogError> {
-        self.0
-            .seam()
-            .map(SeamPort)
-            .ok_or_else(|| LogError::Store("the event log is not open on this writer".to_string()))
-    }
+/// **The port of a writer is the seam it holds, found at the call.** The writer opens its
+/// seam on its first job, so a handle built at assembly cannot hold the seam. A write that
+/// finds none fails and never falls back to the old tables.
+fn opened(writer: &Writer) -> Result<Arc<Seam>, LogError> {
+    writer
+        .seam()
+        .ok_or_else(|| LogError::Store("the event log is not open on this writer".to_string()))
 }
 
-impl FamilyLender for WriterPort {
+impl FamilyLender for Writer {
     fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        self.0.seam().is_some_and(|seam| seam.lend(read))
+        self.seam().is_some_and(|seam| seam.lend(read))
     }
 }
 
 #[async_trait]
-impl FamilyPort for WriterPort {
+impl FamilyPort for Writer {
     async fn settle(&self) -> Result<(), LogError> {
-        self.seam()?.settle().await
+        FamilyPort::settle(&*opened(self)?).await
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -94,6 +79,6 @@ impl FamilyPort for WriterPort {
         members: Vec<Member>,
         at: Timestamp,
     ) -> Result<(), LogError> {
-        self.seam()?.submit(receipt, members, at).await
+        FamilyPort::submit(&*opened(self)?, receipt, members, at).await
     }
 }

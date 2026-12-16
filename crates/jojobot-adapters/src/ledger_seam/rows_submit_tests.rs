@@ -3,8 +3,6 @@
 //! the job that is running, so a head the teaching family moved is read up to, a commit
 //! whose answer is lost leaves the seam behind, and the next write settles it.
 
-use std::sync::Arc;
-
 use jiff::Timestamp;
 use jojobot_domain::log::{ObjectId, RequestId};
 use jojobot_domain::request::events::{Commit, LedgerEvent, Request, RequestKey};
@@ -172,7 +170,7 @@ async fn set_prose_through_the_writes_handle_commits_through_the_rows_log() {
         .written()
         .expect("not blocked");
     let seam = writer.seam().expect("the ledgers are open");
-    let writes = Writes::over_log(Arc::new(crate::ledger_seam::SeamPort(seam)), Clock::Real);
+    let writes = Writes::over_log(seam, Clock::Real);
 
     let stored = {
         let (writes, homer) = (writes.clone(), homer.clone());

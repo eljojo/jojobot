@@ -163,14 +163,14 @@ async fn an_unknown_outcome_is_answered_as_a_repeat_on_the_resend() {
 /// A port whose commit is beaten: just before it submits, another writer commits through a
 /// second seam over the same log, so the log has moved under the write when it appends.
 struct Beaten {
-    own: crate::ledger_seam::SeamPort,
+    own: std::sync::Arc<dyn jojobot_domain::log::projection::FamilyPort>,
     foreign:
         std::sync::Mutex<Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>>,
 }
 
 impl jojobot_domain::log::projection::FamilyLender for Beaten {
     fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(&self.own, read)
+        jojobot_domain::log::projection::FamilyLender::lend(&*self.own, read)
     }
 }
 
@@ -213,12 +213,9 @@ async fn two_writers(
     let other = super::Seam::over(std::sync::Arc::new(log.clone()))
         .await
         .expect("the second seam opens");
-    let rival = Writes::over_log(
-        std::sync::Arc::new(crate::ledger_seam::SeamPort(other)),
-        Clock::Real,
-    );
+    let rival = Writes::over_log(other, Clock::Real);
     let port = std::sync::Arc::new(Beaten {
-        own: crate::ledger_seam::SeamPort(own.clone()),
+        own: own.clone(),
         foreign: std::sync::Mutex::new(Some(foreign(rival))),
     });
     (Writes::over_log(port, Clock::Real), log, own)

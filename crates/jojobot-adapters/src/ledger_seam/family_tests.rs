@@ -269,11 +269,9 @@ async fn mail_handle(log: &InMemoryLog) -> (Arc<Seam>, jojobot_domain::log::mail
         .await
         .unwrap();
     let writer = crate::writer::Writer::default();
-    let handle = jojobot_domain::log::mail::Mail::over_log(
-        Arc::new(super::SeamPort(seam.clone())),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
+    let handle =
+        jojobot_domain::log::mail::Mail::over_log(seam.clone(), jojobot_domain::clock::Clock::Real)
+            .serialised_by(writer.serial());
     for name in ["alpha", "beta"] {
         assert!(matches!(
             handle
@@ -548,10 +546,8 @@ async fn the_mail_handle_commits_post_closure_delivery_and_request_as_one_batch(
             .is_some()
     }));
     let replay = Seam::over(Arc::new(log.clone())).await.unwrap();
-    let replayed = jojobot_domain::log::mail::Mail::over_log(
-        Arc::new(super::SeamPort(replay)),
-        jojobot_domain::clock::Clock::Real,
-    );
+    let replayed =
+        jojobot_domain::log::mail::Mail::over_log(replay, jojobot_domain::clock::Clock::Real);
     assert_eq!(
         handle.scan_messages().await.unwrap(),
         replayed.scan_messages().await.unwrap()

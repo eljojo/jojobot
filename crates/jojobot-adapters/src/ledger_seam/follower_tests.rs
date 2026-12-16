@@ -11,7 +11,6 @@ use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::search::{Hit, SearchQuery};
 use jojobot_domain::memory::{EntityId, NewEntity};
 
-use super::SeamPort;
 use super::logstore_tests::booted;
 use crate::follower::Follower;
 use crate::search::{IndexedMemory, SearchViaPort};
@@ -27,8 +26,7 @@ async fn stack(follow: bool) -> (Writes, Arc<IndexedMemory>, Follower) {
         IndexedMemory::over_reads(follower.reads(), writer.clone()).expect("the index opens"),
     );
     indexed.rebuild().await.expect("the index fills");
-    let mut writes =
-        Writes::over_log(Arc::new(SeamPort(seam)), Clock::Real).serialised_by(writer.serial());
+    let mut writes = Writes::over_log(seam, Clock::Real).serialised_by(writer.serial());
     if follow {
         writes = writes.watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
             follower.clone(),

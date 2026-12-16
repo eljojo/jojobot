@@ -332,11 +332,11 @@ async fn a_call_of_unknown_outcome_is_counted_as_a_store_error() {
 }
 
 /// A port whose append fails as the store does.
-struct FailsToAppend(crate::ledger_seam::SeamPort);
+struct FailsToAppend(std::sync::Arc<dyn jojobot_domain::log::projection::FamilyPort>);
 
 impl jojobot_domain::log::projection::FamilyLender for FailsToAppend {
     fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(&self.0, read)
+        jojobot_domain::log::projection::FamilyLender::lend(&*self.0, read)
     }
 }
 
@@ -366,7 +366,7 @@ async fn a_call_that_fails_in_the_store_is_counted_as_a_store_error() {
     let counted = Arc::new(Counted::default());
     let landed = Arc::new(Recorder::default());
     let writes = Writes::over_log(
-        Arc::new(FailsToAppend(crate::ledger_seam::SeamPort(seam))),
+        Arc::new(FailsToAppend(seam)),
         jojobot_domain::clock::Clock::Real,
     )
     .watched_by(Watched::by(counted.clone()))

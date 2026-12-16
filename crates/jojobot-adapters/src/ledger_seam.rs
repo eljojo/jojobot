@@ -43,9 +43,6 @@ use crate::writer::{Writer, sql};
 
 mod write_port;
 
-#[allow(unused_imports)]
-pub(crate) use write_port::{SeamPort, WriterPort};
-
 #[cfg(test)]
 mod capture_io_tests;
 
@@ -317,7 +314,7 @@ impl Seam {
     /// one, because under that serialization it cannot happen between decide and append.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) async fn submit(
-        self: &Arc<Self>,
+        &self,
         events: Vec<LedgerEvent>,
         claims: Vec<Event<ClaimEvent>>,
         at: Timestamp,
@@ -344,7 +341,7 @@ impl Seam {
     /// the seam behind, so the next call settles from the log first and a resend finds
     /// the id and answers as a repeat; any other failure hands the id back.
     pub(crate) async fn submit_members(
-        self: &Arc<Self>,
+        &self,
         receipt: Option<(Reservation, String)>,
         members: Vec<Member>,
         at: Timestamp,
@@ -396,7 +393,7 @@ impl Seam {
     }
 
     async fn append(
-        self: &Arc<Self>,
+        &self,
         receipt: Option<&(Reservation, String)>,
         members: Vec<Member>,
         at: Timestamp,

@@ -191,7 +191,7 @@ impl Writer {
     /// **The port a handle over the log commits through**: this writer's ledgers, found
     /// at the call because they open on the writer's first job.
     pub fn family_port(&self) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
-        Arc::new(crate::ledger_seam::WriterPort(self.clone()))
+        Arc::new(self.clone())
     }
 
     /// The request ledger shares this writer's State and queue.

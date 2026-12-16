@@ -13,8 +13,8 @@ use jojobot_domain::log::{
 };
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact};
 
+use super::Seam;
 use super::fixtures::{at, event};
-use super::{Seam, SeamPort};
 use crate::dolt::{Dolt, migrate};
 use crate::dolt_log::DoltLog;
 use crate::testing::{Scratch, free_port, migrated_database};
@@ -113,8 +113,7 @@ async fn a_capture_after_boot_calls_only_the_real_logs_append() {
     log.append(Position(0), &import).await.unwrap();
     let seam = Seam::over(log.clone()).await.unwrap();
     let reads = super::logstore_tests::reads_of(&seam);
-    let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), Clock::Real)
-        .serialised_by(writer.serial());
+    let writes = Writes::over_log(seam.clone(), Clock::Real).serialised_by(writer.serial());
     let plain = EntityId("person:homer".into());
     let collection = EntityId("topic:alpha".into());
     let member = EntityId("decision:beta".into());

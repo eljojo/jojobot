@@ -28,7 +28,7 @@ use jojobot_domain::memory::types::DeclaredType;
 
 use crate::follower::Follower;
 use crate::ledger_log::REPRESENTATION_VERSION;
-use crate::ledger_seam::{Seam, SeamPort};
+use crate::ledger_seam::Seam;
 use crate::writer::Writer;
 
 /// **The heartbeat home of a harness, kept in a map** (rule 743): a renewal of a role's
@@ -322,7 +322,7 @@ impl LogHarness {
         // write is counted and published to the writer the index subscribes to.
         let follower = Follower::over_lender(writer.clone(), seam.clone() as Arc<dyn FamilyLender>);
         let lease_home = Arc::new(MapLeaseHome::default());
-        let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), clock)
+        let writes = Writes::over_log(seam.clone(), clock)
             .serialised_by(writer.serial())
             .with_lease_home(lease_home.clone())
             .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
@@ -590,7 +590,7 @@ impl LogHarness {
     /// gives way or fails is, and build its own `Writes::over_log(wrapper(port), clock)`
     /// over the State this harness's `reads` answer from.
     pub fn port(&self) -> Arc<dyn FamilyPort> {
-        Arc::new(SeamPort(self.seam.clone()))
+        self.seam.clone()
     }
 
     /// **The write verbs of this harness at another clock**: the same seam, writer, lease home

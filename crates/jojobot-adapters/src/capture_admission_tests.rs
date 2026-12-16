@@ -22,7 +22,7 @@ use jojobot_domain::memory::{
 };
 
 use crate::dolt::Dolt;
-use crate::ledger_seam::{Seam, SeamPort};
+use crate::ledger_seam::Seam;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::{Writer, sql};
 use jojobot_domain::log::claims::capture_write::{self, Admission, Build, Lent};
@@ -37,17 +37,17 @@ async fn admit(
     measure: ClaimsMeasure<'_>,
     at: Timestamp,
 ) -> Result<Admission, MemoryError> {
-    let port = SeamPort(seam.clone());
+    let port: Arc<dyn FamilyPort> = seam.clone();
     port.settle().await?;
     let request = capture_write::request_of(
-        &Lent(&port),
+        &Lent(&*port),
         build,
         Box::new(move |view, request| measure(view.claims, request)),
         true,
         at,
     )
     .await?;
-    let admitted = capture_write::decide(&Lent(&port), request, at)?;
+    let admitted = capture_write::decide(&Lent(&*port), request, at)?;
     port.submit(None, Seam::members(Vec::new(), admitted.events.clone()), at)
         .await?;
     Ok(admitted)
