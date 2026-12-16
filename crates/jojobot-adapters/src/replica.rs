@@ -92,7 +92,8 @@ impl StoredBatch {
 
     /// The members a write may have been decided over. No write is decided over the teaching
     /// family. A claims member that could not be read counts: it moved the head with no change
-    /// to the claims State, which is as much a move past a decision as one that applied.
+    /// to the claims State, which is as much a move past a decision as one that applied. A
+    /// caller reads only whether its sum of these moved, so such a batch counts as one.
     pub(crate) fn decided_over(&self) -> u64 {
         let members = self
             .members
