@@ -3682,12 +3682,22 @@ pub async fn walk_in_window(
     // identity's), is taken over entities of the kind selected. A subject is
     // resolved and screened against everything that exists, and a walk reaches
     // any kind, so those two ask for the whole listing, and so does a roots
-    // question, which looks each parent up whatever its kind, and so does a counted
-    // one, whose children are of any kind. Sessions are joined
+    // question, which looks each parent up whatever its kind. Native child counts
+    // take their own fresh inventory below; projected counts need this full index.
+    // Sessions are joined
     // below whatever was listed, and a kind filter drops the ones that are not
     // wanted.
     let listed = match (&query.select.subject, &query.follow) {
-        (None, None) if !query.select.roots && !query.include.counted => query.select.kind,
+        (None, None)
+            if !query.select.roots
+                && !(query.include.counted
+                    && query
+                        .select
+                        .kind
+                        .is_some_and(super::EntityKind::is_projected)) =>
+        {
+            query.select.kind
+        }
         _ => None,
     };
     let mut entities = store.list_entities(listed).await?;
