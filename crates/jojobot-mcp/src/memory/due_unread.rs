@@ -108,3 +108,41 @@ async fn a_word_the_unread_record_may_map_stores_no_due_day_and_a_shipped_word_s
     );
     assert!(blind_now.get("reads_left").is_none(), "{blind_now}");
 }
+
+/// **The unread record withholds a day only from a thing its words can finish.** A work
+/// item with no status has no word to look up, and a thing of another kind is never finished
+/// by its status, so each stores its day with the record unread and its receipt names nothing.
+/// Sabotage: leave the day off a work item with no status, or off every kind.
+#[tokio::test]
+async fn a_thing_the_unread_words_cannot_finish_stores_its_due_day() {
+    let (jojobot, world) = handler_staged();
+    an_instance_mapping_shipped_to_done(&jojobot).await;
+    world.damage_the_merge_chain_of("topic:instance");
+
+    for (kind, slug, sets) in [
+        ("work", "theta", vec![("decide_by", "2031-11-01")]),
+        (
+            "thing",
+            "iota",
+            vec![("runs_out", "2031-11-01"), ("status", "shipped")],
+        ),
+    ] {
+        let receipt = json_of(
+            &jojobot
+                .add_entity(Parameters(AddEntityArgs {
+                    sets: Some(
+                        sets.iter()
+                            .map(|(key, value)| (key.to_string(), value.to_string()))
+                            .collect(),
+                    ),
+                    sid: Some(writing_as(&jojobot)),
+                    ..add_args(kind, slug, slug)
+                }))
+                .await
+                .expect("add_entity call ok"),
+        );
+        assert!(receipt.get("reads_left").is_none(), "{slug}: {receipt}");
+        let held = fields_of(&jojobot, &format!("{kind}:{slug}")).await;
+        assert_eq!(held["due_on"], "2031-11-01", "{slug}: {held}");
+    }
+}
