@@ -220,7 +220,7 @@ fn is_a_thought(state: &State, home: &ObjectId, request: &CaptureRequest) -> boo
         && !written_by_another(state, home, request)
 }
 
-fn whole(held: &std::collections::BTreeMap<String, String>, key: &str) -> Option<usize> {
+pub(super) fn whole(held: &std::collections::BTreeMap<String, String>, key: &str) -> Option<usize> {
     held.get(key).and_then(|value| value.trim().parse().ok())
 }
 
@@ -306,6 +306,29 @@ pub(super) fn writer_object(state: &State, named: &memory::EntityId) -> Option<O
     }
 }
 
+/// **The thoughts of `home` among live records**: each draws a `connection` edge and
+/// no other bot wrote it.
+pub(super) fn thoughts(
+    state: &State,
+    home: &ObjectId,
+    live: &[HeldRecord],
+    runs: &std::collections::BTreeMap<super::super::RunId, memory::EntityId>,
+) -> Vec<HeldRecord> {
+    live.iter()
+        .filter(|held| {
+            state.record(&held.record).is_some_and(|record| {
+                record
+                    .claim
+                    .edge
+                    .as_ref()
+                    .is_some_and(|(shape, _)| *shape == memory::EdgeShape::Connection.to_string())
+                    && !record_by_another(state, home, record, runs)
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 /// **The thoughts a thing keeps that count against its room**: live claims that
 /// draw a `connection` edge, no other bot wrote, and have not gone quiet since
 /// `aged_before`, with how many have. `except` is a claim the caller is editing.
@@ -316,19 +339,8 @@ fn counted_room(
     aged_before: Option<jiff::Timestamp>,
     except: Option<&RecordId>,
 ) -> (Vec<HeldRecord>, usize) {
-    let nominal: Vec<HeldRecord> =
-        state
-            .live_records(home)
-            .into_iter()
-            .filter(|held| Some(&held.record) != except)
-            .filter(|held| {
-                state.record(&held.record).is_some_and(|record| {
-                    record.claim.edge.as_ref().is_some_and(|(shape, _)| {
-                        *shape == memory::EdgeShape::Connection.to_string()
-                    }) && !record_by_another(state, home, record, &door.runs)
-                })
-            })
-            .collect();
+    let mut nominal = thoughts(state, home, &state.live_records(home), &door.runs);
+    nominal.retain(|held| Some(&held.record) != except);
     let (aged, live): (Vec<HeldRecord>, Vec<HeldRecord>) = nominal
         .into_iter()
         .partition(|held| memory::is_quiet(state.last_touched(&held.record), aged_before));
@@ -374,18 +386,7 @@ pub(super) fn room_for_a_thought(
     let Some(capacity) = whole(&state.fields(home, declared), THOUGHT_CAPACITY) else {
         return Ok(None);
     };
-    let nominal: Vec<HeldRecord> =
-        state
-            .live_records(home)
-            .into_iter()
-            .filter(|held| {
-                state.record(&held.record).is_some_and(|record| {
-                    record.claim.edge.as_ref().is_some_and(|(shape, _)| {
-                        *shape == memory::EdgeShape::Connection.to_string()
-                    }) && !record_by_another(state, home, record, &request.door.runs)
-                })
-            })
-            .collect();
+    let nominal = thoughts(state, home, &state.live_records(home), &request.door.runs);
     if nominal.len() < capacity {
         return Ok(None);
     }

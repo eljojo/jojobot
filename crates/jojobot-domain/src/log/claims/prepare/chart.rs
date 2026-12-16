@@ -18,7 +18,7 @@ use crate::memory::{
 
 pub(in crate::log::claims) struct Chart<'a> {
     state: &'a State,
-    declared: &'a [DeclaredType],
+    pub(super) declared: &'a [DeclaredType],
     runs: &'a BTreeMap<RunId, EntityId>,
 }
 

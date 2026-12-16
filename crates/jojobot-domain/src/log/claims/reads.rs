@@ -554,7 +554,7 @@ impl State {
     }
 
     /// **The handle an object wore itself**, folded or not, else the id.
-    fn handle_worn_by(&self, object: &ObjectId) -> EntityId {
+    pub(super) fn handle_worn_by(&self, object: &ObjectId) -> EntityId {
         self.own_handle_of(object)
             .or_else(|| self.handle_of(object))
             .unwrap_or_else(|| EntityId(object.0.clone()))

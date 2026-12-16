@@ -634,7 +634,7 @@ pub enum MemoryError {
         cap: usize,
     },
     /// **A merge would bring more thoughts than the survivor's room holds.**
-    /// See [`refuses_merge_into_room`]. The room rides on the refusal, as
+    /// The room rides on the refusal, as
     /// [`MemoryError::RoomFull`]'s does, so choosing what to archive costs no
     /// second read.
     #[error(
@@ -653,8 +653,7 @@ pub enum MemoryError {
         /// The survivor's room as it stands.
         room: Vec<Fact>,
     },
-    /// **A merge would bring a thought over the survivor's body cap.** See
-    /// [`refuses_merge_into_room`].
+    /// **A merge would bring a thought over the survivor's body cap.**
     #[error(
         "'{subject}' would hold the thought {thought}, {len} characters long and over its cap \
          of {cap}"

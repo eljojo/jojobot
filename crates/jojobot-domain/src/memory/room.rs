@@ -35,58 +35,6 @@ pub fn refuses_thought_over_cap(
     }
 }
 
-/// **Whether a merge would leave the survivor holding thoughts its room
-/// cannot take.**
-///
-/// A merge moves the duplicate's claims onto the survivor, so each active
-/// connection-edged one becomes a thought of the survivor's: the same claim
-/// `capture` would have weighed against the room and the body cap, arriving
-/// by a door that weighed nothing. `incoming` is every claim the duplicate
-/// holds and `room` is the survivor's room as it stands now. A merge that
-/// brings no thought has nothing for either check to say.
-///
-/// The body cap is read first, as `capture` reads it, and names the thought
-/// that is over by its address on the duplicate. The room is full when what
-/// it holds and what arrives together pass the capacity. A merge has no drop
-/// and no borrow, and it does not age any thought out of the count: the way
-/// forward is archiving thoughts, or shortening the one that is over.
-pub fn refuses_merge_into_room(
-    survivor: &EntityId,
-    incoming: &[Fact],
-    room: Vec<Fact>,
-    capacity: Option<usize>,
-    cap: Option<usize>,
-) -> Option<MemoryError> {
-    let arriving = thought_room(incoming);
-    for thought in &arriving {
-        if let Some(MemoryError::ThoughtTooLong { len, cap, .. }) = refuses_thought_over_cap(
-            survivor,
-            &thought.content,
-            thought.details.as_deref(),
-            cap,
-            capacity,
-        ) {
-            return Some(MemoryError::MergeThoughtTooLong {
-                subject: survivor.to_string(),
-                thought: thought.address().to_string(),
-                len,
-                cap,
-            });
-        }
-    }
-    let capacity = capacity?;
-    if arriving.is_empty() || room.len() + arriving.len() <= capacity {
-        return None;
-    }
-    Some(MemoryError::MergeOverfillsRoom {
-        subject: survivor.to_string(),
-        live: room.len(),
-        capacity,
-        incoming: arriving.len(),
-        room,
-    })
-}
-
 /// **A role's holder and claim moment are the claim's to write, never an
 /// ordinary capture or edit's.**
 ///
