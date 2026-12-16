@@ -2017,9 +2017,19 @@ mod tests {
             ..entity("work:alpha-queue", "Card 2700", "fixture")
         };
         let asked = EntityId("work:beta-queue".into());
-        let found = screen_creating(&asked, &["Card 2701"], Some(&parent), &[existing.clone()]);
+        let found = screen_creating(
+            &asked,
+            &["Card 2701"],
+            Some(&parent),
+            std::slice::from_ref(&existing),
+        );
         assert!(found.is_empty(), "{found:?}");
-        let same_name = screen_creating(&asked, &["Card 2700"], Some(&parent), &[existing]);
+        let same_name = screen_creating(
+            &asked,
+            &["Card 2700"],
+            Some(&parent),
+            std::slice::from_ref(&existing),
+        );
         assert!(!same_name.is_empty(), "an exact name is still refused");
     }
 
