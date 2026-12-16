@@ -65,9 +65,8 @@ async fn a_write_that_lands_and_a_refresh_that_fails_answers_landed_not_failed()
         indexed
             .index()
             .search(&SearchQuery::text("captured"))
-            .expect("search")
-            .is_empty(),
-        "the unavailable State installed no new claim in the projection"
+            .is_err(),
+        "a search is refused while the State cannot be read"
     );
 
     // Recovery can read the committed claim and catch the projection up.

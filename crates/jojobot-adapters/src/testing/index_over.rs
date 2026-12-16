@@ -4,9 +4,10 @@
 
 use std::sync::Arc;
 
+use jojobot_domain::log::claims::emit::{Served, claim_body};
 use jojobot_domain::log::claims::import::live;
 use jojobot_domain::log::claims::{
-    ClaimBody, ClaimEvent, FieldValue, KeyId, KindId, ObjectBody, Reads, State,
+    ClaimEvent, FieldValue, KeyId, KindId, ObjectBody, Reads, State,
 };
 use jojobot_domain::log::{ObjectId, RecordId};
 use jojobot_domain::memory::search::DocScan;
@@ -95,29 +96,20 @@ fn state_of(docs: &[DocScan]) -> State {
         let home = key(&fact.home);
         events.push(ClaimEvent::RecordCreated {
             record: record(&fact.address()),
-            claim: ClaimBody {
-                label: fact.id.0.clone(),
-                home: home.clone(),
-                content: fact.content.clone(),
-                details: fact.details.clone(),
-                provenance: fact.provenance,
-                standing: fact.standing,
-                status: fact.status,
-                recorded_at: fact.recorded_at,
-                happened_at: fact.happened_at,
-                happened_through: fact.happened_through,
-                stale_after: fact.stale_after,
-                edge: fact
-                    .edge
-                    .as_ref()
-                    .map(|edge| (edge.shape.as_token().to_string(), key(&edge.object))),
-                derived_from: fact.derived_from.as_ref().map(record),
-                refs: fact.refs.iter().map(key).collect(),
-                stands_for: fact.stands_for.iter().map(record).collect(),
-                receipt: None,
-                app: None,
-                inserted_at: None,
-            },
+            claim: claim_body(
+                fact,
+                Served {
+                    home: home.clone(),
+                    label: fact.id.0.clone(),
+                    edge: fact
+                        .edge
+                        .as_ref()
+                        .map(|edge| (edge.shape.as_token().to_string(), key(&edge.object))),
+                    derived_from: fact.derived_from.as_ref().map(record),
+                    refs: fact.refs.iter().map(key).collect(),
+                    stands_for: fact.stands_for.iter().map(record).collect(),
+                },
+            ),
         });
         for (field, value) in &fact.fields {
             let ordinal = ordinals.entry((home.clone(), field.clone())).or_default();

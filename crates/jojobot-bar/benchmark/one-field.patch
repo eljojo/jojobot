@@ -244,37 +244,6 @@ index 834492671..11b6bb384 100644
              stale_after: None,
              edge: None,
              derived_from: None,
-diff --git a/crates/jojobot-adapters/src/search.rs b/crates/jojobot-adapters/src/search.rs
-index 67fd6fe54..7bd9b98bb 100644
---- a/crates/jojobot-adapters/src/search.rs
-+++ b/crates/jojobot-adapters/src/search.rs
-@@ -86,7 +86,7 @@ enum Payload {
-         doc_id: String,
-     },
-     Fact {
--        fact: Fact,
-+        fact: Box<Fact>,
-     },
-     Prose {
-         doc_id: String,
-@@ -1600,7 +1600,7 @@ impl FullTextIndex {
-                 f.status => fact.status.as_token(),
-                 f.provenance => fact.provenance.as_token(),
-                 f.standing => fact.standing.as_token(),
--                f.payload => payload_json(&Payload::Fact { fact: fact.clone() })?,
-+                f.payload => payload_json(&Payload::Fact { fact: Box::new(fact.clone()) })?,
-             );
-             if fact.status == FactStatus::Archived && taken_back.contains(fact.id.as_str()) {
-                 document.add_text(f.retracted, "yes");
-@@ -2230,7 +2230,7 @@ impl Payload {
-                 home: resolve(mirror, &fact.home),
-                 source: standing_of(mirror, fact.derived_from.as_ref()),
-                 superseded_by: superseded_by(mirror, &fact),
--                fact: Box::new(fact),
-+                fact,
-             },
-             Payload::Prose {
-                 doc_id,
 diff --git a/crates/jojobot-adapters/src/search/tests.rs b/crates/jojobot-adapters/src/search/tests.rs
 index 430d20081..6fad07bab 100644
 --- a/crates/jojobot-adapters/src/search/tests.rs
