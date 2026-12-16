@@ -1,9 +1,7 @@
 //! **A query costs about what it returns (rule 432), and answers what it did.**
 //!
-//! `where` leaves and key filters are routed to the index of the keys a thing
-//! holds, and the leaves that index cannot hold (`!=`, `contains`, the four
-//! orderings, and the order of an answer) to the store, which keeps its values by
-//! key. A routed answer reads only the page that fits under the answer ceiling.
+//! The State decides a `where`, a key filter and a type named alone by the values each
+//! thing holds, and the walk reads only the page that fits under the answer ceiling.
 //! These cases hold both halves: every routed shape answers exactly as the read
 //! of everyone does, page after page, and the reads of the State a query makes
 //! follow what it returns and not the size of the store.
@@ -12,16 +10,11 @@ use std::sync::Arc;
 
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
-use jojobot_domain::teaching::testing::InMemoryTeachings;
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};
 
-use crate::harness::{
-    Served, TEST_SID, handler_indexed_on, handler_indexed_reading, json_of, seeded_registry,
-};
-use crate::memory::testing::SpySearch;
+use crate::harness::{Served, TEST_SID, handler_indexed_on, handler_indexed_reading, json_of};
 use crate::{Jojobot, memory::recall::RecallArgs};
-use jojobot_domain::memory::search::Coverage;
 
 /// A handle slug that is far from every other, so the near-miss screen has
 /// nothing to say about a fixture of hundreds.
@@ -249,21 +242,28 @@ fn shapes() -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// **The read of everyone**: the same store behind an index that has not read it,
-/// whose candidates are never believed, so every thing is read and asked.
-fn reference(store: &Served) -> Jojobot {
-    Jojobot::new(
-        store.ports(),
-        Arc::new(SpySearch::over_memory(Coverage::Unread, Vec::new())),
-        store.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
+/// **The same question, asked so that every thing is read.** The State decides no
+/// negation, so a doubled one keeps the same things and narrows nothing, and a type named
+/// beside the kind of all the things here is asked of each one read.
+fn of_everyone(shape: &Value) -> Value {
+    let mut asked = shape.clone();
+    if let Some(line) = shape["where"].as_str() {
+        asked["where"] = json!(format!("!(!({line}))"));
+    }
+    if let Some(filter) = shape["fields"].get(0) {
+        let (key, value) = (&filter["key"], &filter["value"]);
+        let line = format!("{} = {}", key.as_str().unwrap(), value.as_str().unwrap());
+        asked["where"] = json!(format!("!(!({line}))"));
+        asked.as_object_mut().unwrap().remove("fields");
+    }
+    if shape.get("answers_type").is_some() {
+        asked["kind"] = json!("thing");
+    }
+    asked
 }
 
 /// **A routed answer is the answer the read of everyone gives, on every page.**
-/// The store is the same; the reference is a handler whose index is never
-/// believed, so every candidate is read.
+/// The store is the same; the reference question is [`of_everyone`].
 ///
 /// **What is compared**: the objects both answers show, in order (one answer may
 /// show one more than the other, because a routed answer says
@@ -274,7 +274,6 @@ fn reference(store: &Served) -> Jojobot {
 async fn one_routed_shape_answers_as_the_read_of_everyone_does(index: usize) {
     let (name, shape) = shapes().swap_remove(index);
     let store = tracked(160).await;
-    let reference = reference(&store);
     let selected_in_all = |answer: &Value, offset: u64| {
         offset
             + answer["count"].as_u64().unwrap_or(0)
@@ -286,7 +285,7 @@ async fn one_routed_shape_answers_as_the_read_of_everyone_does(index: usize) {
         for page in 0..2 {
             let mut args = shape.clone();
             args["offset"] = json!(offset);
-            let want = asked(&reference, args.clone()).await;
+            let want = asked(&routed, of_everyone(&args)).await;
             let got = asked(&routed, args).await;
             let (got_ids, want_ids) = (listed(&got), listed(&want));
             let shared = got_ids.len().min(want_ids.len());
@@ -365,10 +364,11 @@ fn every_routed_shape_has_a_test_of_its_own() {
 /// read of everyone decides where a page is cut, so it is asked alone.
 #[tokio::test]
 async fn some_routed_shape_is_cut_at_the_ceiling() {
-    let reference = reference(&tracked(160).await);
+    let store = tracked(160).await;
+    let jojobot = handler_indexed_on(&store);
     let mut cut_somewhere = false;
     for (_, shape) in shapes() {
-        let answer = asked(&reference, shape).await;
+        let answer = asked(&jojobot, of_everyone(&shape)).await;
         cut_somewhere |= answer["not_shown"]["offset"].as_u64().is_some();
     }
     assert!(
@@ -454,7 +454,6 @@ async fn a_routed_query_reads_about_what_it_returns() {
 #[tokio::test]
 async fn a_leaf_the_store_answers_is_refused_when_no_declaration_licenses_it() {
     let store = tracked(40).await;
-    let reference = reference(&store);
     for (name, routed) in [("over the State", handler_indexed_on(&store))] {
         for (leaf, shape) in [
             (
@@ -464,7 +463,7 @@ async fn a_leaf_the_store_answers_is_refused_when_no_declaration_licenses_it() {
             ("an ordering of a key that is text", "status > now"),
             ("an ordering of a key nobody declared", "unknown_key > 3"),
         ] {
-            let want = asked(&reference, json!({"where": shape})).await;
+            let want = asked(&routed, of_everyone(&json!({"where": shape}))).await;
             let got = asked(&routed, json!({"where": shape})).await;
             assert_eq!(
                 want["status"], "blocked",

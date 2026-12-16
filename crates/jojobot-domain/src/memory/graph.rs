@@ -328,9 +328,8 @@ pub struct Selection {
     ///
     /// **What this exists for:** `answers_type` alone forces reading every
     /// entity's records to find the ones that answer it — `filters_facts`'s
-    /// own reason for existing. A caller that already knows the answer from
-    /// an index built for exactly this question (a structural match over the
-    /// same keys, kept in memory) has no reason to pay for that read twice.
+    /// own reason for existing. A caller the State already answered, from the
+    /// values each thing holds, has no reason to pay for that read twice.
     /// This is how it hands the narrowed set back in rather than asking this
     /// walk to rediscover it.
     ///
@@ -339,11 +338,10 @@ pub struct Selection {
     pub candidates: Option<Vec<EntityId>>,
     /// **The candidates are exactly the things every filter on this selection
     /// keeps**, and not a superset the evaluator still has to cut down. Set by a
-    /// caller that decided the filters from an index and believes it. Then the
-    /// walk selects the candidates without reading them, and reads, re-checks
-    /// and hydrates only the page that fits under the window. Unset (the
-    /// ordinary case), every candidate is read, because a candidate may fail the
-    /// filter. See [`walk_in_window`].
+    /// caller that decided the filters from the State. Then the walk selects the
+    /// candidates without reading them, and reads, re-checks and hydrates only the
+    /// page that fits under the window. Unset (the ordinary case), every candidate
+    /// is read, because a candidate may fail the filter. See [`walk_in_window`].
     pub candidates_exact: bool,
     /// Objects carrying these keys and the values named. **Each filter says
     /// what it is asked of** — what the thing holds, or what one record says
@@ -3058,7 +3056,8 @@ fn parents_of(
 /// One test serves every link: could this thing have been in this answer? A thing an
 /// object of the answer points at, by its parent, an edge or a field, could. So could
 /// a child of the parent a selection names, whether or not that parent is in the
-/// answer, if the kind the selection asks for would keep it. A walk never reaches the
+/// answer, if the kind the selection asks for would keep it. So could a candidate of a
+/// selection that names no parent, because only a read decides it. A walk never reaches the
 /// children of an object by the tree, so a damaged child is named for no walk. A thing
 /// the walk read and the question never reached, or that a filter left out, could not
 /// have been. A thing already named is not named twice.
@@ -3084,14 +3083,19 @@ pub fn unreadable_left_over(
         gather(object, &mut pointed);
     }
     let selected_parent = query.select.parent.as_ref();
+    let selected = |id: &EntityId| match selected_parent {
+        Some(parent) => parents.get(id) == Some(parent),
+        None => query
+            .select
+            .candidates
+            .iter()
+            .flatten()
+            .any(|one| one == id),
+    };
     let kept_by_kind = |id: &EntityId| query.select.kind.is_none_or(|kind| id.kind() == Some(kind));
     scans
         .iter()
-        .filter(|(id, _)| {
-            pointed.contains(*id)
-                || (kept_by_kind(id)
-                    && selected_parent.is_some_and(|parent| parents.get(*id) == Some(parent)))
-        })
+        .filter(|(id, _)| pointed.contains(*id) || (kept_by_kind(id) && selected(id)))
         .filter(|(id, _)| !named.iter().any(|(taken, _)| taken == *id))
         .map(|(id, error)| (id.clone(), error.clone()))
         .collect()

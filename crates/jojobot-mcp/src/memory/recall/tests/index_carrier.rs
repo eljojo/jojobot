@@ -1,5 +1,5 @@
-//! A field-filtered recall asks the search index for its carriers, trusts no cut or
-//! stale answer, and reads only what it serves.
+//! A field-filtered recall over the real store and over what the build supplies, and a
+//! browse that reads only what it serves.
 
 use super::*;
 
@@ -23,10 +23,9 @@ impl Drop for LazinessScratch {
     }
 }
 
-/// The same case over the real store: the answers are the same, and the index
-/// is asked for the same keys and values.
+/// The same case over the real store, with the same answers.
 #[tokio::test]
-async fn over_the_real_store_a_field_filtered_recall_asks_the_index_and_answers_as_before() {
+async fn over_the_real_store_a_field_filtered_recall_answers_the_carriers() {
     let scratch = LazinessScratch::new();
     let mut store = jojobot_adapters::testing::start_unhurried(
         &scratch.0,
@@ -41,7 +40,7 @@ async fn over_the_real_store_a_field_filtered_recall_asks_the_index_and_answers_
         .await
         .expect("the schema");
     let writer = jojobot_adapters::testing::TestStore::open(&pool).await;
-    a_field_filtered_recall_asks_for_the_carriers(
+    a_field_filtered_recall_answers_the_carriers(
         writer.reads.clone(),
         writer.writes.clone(),
         writer.folded.writer(),
@@ -51,12 +50,11 @@ async fn over_the_real_store_a_field_filtered_recall_asks_the_index_and_answers_
 }
 
 /// **A key-filtered recall over what the build supplies still names it.** The
-/// shipped views are records the store holds no row for, so the index has to
-/// hold them, or asking it for the carriers of `selects` drops them from the
-/// answer. The handles come from the build's own provisions rather than from
+/// shipped views are records the store holds no row for, so the State has to answer
+/// for them, or asking for the carriers of `selects` drops them from the answer. The handles come from the build's own provisions rather than from
 /// this case, so a view added to the build is held to the same bar.
 #[tokio::test]
-async fn a_key_filtered_recall_over_the_shipped_views_names_every_one_through_the_index() {
+async fn a_key_filtered_recall_over_the_shipped_views_names_every_one() {
     let supplied = crate::provisions();
     let shipped: Vec<String> = supplied
         .records()
@@ -72,7 +70,7 @@ async fn a_key_filtered_recall_over_the_shipped_views_names_every_one_through_th
     );
     for value in [None, Some("bot")] {
         let answer = json_of(
-            &crate::harness::handler_shipped_indexed()
+            &crate::harness::handler_shipped()
                 .recall(Parameters(RecallArgs {
                     kind: Some("view".into()),
                     fields: Some(vec![KeyFilterArgs {
@@ -99,193 +97,6 @@ async fn a_key_filtered_recall_over_the_shipped_views_names_every_one_through_th
                 }
             }
             Some(_) => assert!(named.contains(&"view:colleagues"), "{answer}"),
-        }
-    }
-}
-
-/// **A key-filtered recall does not trust an index answer cut at its ceiling.**
-/// The candidates a filter gets from the index are a list of at most
-/// `CARRIER_CANDIDATES_LIMIT`; at the ceiling the list may have lost carriers
-/// the full read would find, so the full read stands. One short of the ceiling
-/// the list is complete, and the walk reads those things and no others.
-#[tokio::test]
-async fn a_key_filtered_recall_falls_back_to_the_full_read_when_the_index_answer_is_cut() {
-    let memory = shared_memory();
-    let setup = handler_on(memory.clone(), Arc::new(SpySearch::default()));
-    let sid = writing_as(&setup);
-    ensure(&setup, "thing:teapot").await;
-    ensure(&setup, "thing:the-couch").await;
-    capture_ok(
-        &setup,
-        CaptureArgs {
-            sid: Some(sid),
-            sets: Some([("volume".to_string(), "eleven".to_string())].into()),
-            ..capture_args("thing:teapot", "the dial goes to eleven")
-        },
-    )
-    .await;
-    // The index names a thing that does not hold the key, and not the one that
-    // does: a list that is complete would be believed, a cut one may not be.
-    let the_couch = captured(&memory, "thing:the-couch").await;
-    let hits = |count: usize| -> Vec<Hit> {
-        std::iter::repeat_with(|| Hit::Entity {
-            entity: the_couch.clone(),
-            doc_id: "doc-couch".into(),
-            edges: Vec::new(),
-            answers: None,
-        })
-        .take(count)
-        .collect()
-    };
-    let asked = || RecallArgs {
-        kind: Some("thing".into()),
-        fields: Some(vec![KeyFilterArgs {
-            key: Some("volume".into()),
-            value: Some("eleven".into()),
-            compare: None,
-            scope: None,
-        }]),
-        ..of_nothing()
-    };
-    let ids = |body: &serde_json::Value| -> Vec<String> {
-        body["objects"]
-            .as_array()
-            .expect("objects")
-            .iter()
-            .map(|o| o["id"].as_str().expect("id").to_string())
-            .collect()
-    };
-
-    let cut = handler_on(
-        memory.clone(),
-        Arc::new(SpySearch::answering(hits(CARRIER_CANDIDATES_LIMIT))),
-    );
-    let cut = recall_json(&cut, asked()).await;
-    assert_eq!(ids(&cut), ["thing:teapot"], "{cut}");
-
-    let whole = handler_on(
-        memory,
-        Arc::new(SpySearch::answering(hits(CARRIER_CANDIDATES_LIMIT - 1))),
-    );
-    let whole = recall_json(&whole, asked()).await;
-    assert!(
-        ids(&whole).is_empty(),
-        "a list one short of the ceiling is the whole answer, and it names no carrier: {whole}"
-    );
-}
-
-/// **A recall that asks the index for its candidates believes it only while the
-/// memory half reads loaded.** An index that is behind the store may not hold a
-/// carrier the store holds, and the read of everyone cannot miss one. The key
-/// filter and the type question share the one guard.
-///
-/// The index here names a thing that does not carry the key and not the one that
-/// does. Loaded, the walk believes it and finds nothing; in each of the three
-/// states that read as behind, the carrier is found anyway.
-#[tokio::test]
-async fn a_recall_reads_everyone_when_the_index_is_behind_the_store() {
-    use jojobot_domain::memory::search::{Behind, Coverage};
-
-    let memory = shared_memory();
-    let setup = handler_on(memory.clone(), Arc::new(SpySearch::default()));
-    let sid = writing_as(&setup);
-    setup
-        .declare_type(Parameters(DeclareTypeArgs {
-            must: None,
-            request_id: None,
-            override_token: None,
-            override_reason: None,
-            name: "loud".into(),
-            fields: vec![FieldArgs {
-                key: "volume".into(),
-                holds: Some("text".into()),
-                folds: None,
-                required: false,
-                one_of: None,
-            }],
-            sid: Some(sid.clone()),
-        }))
-        .await
-        .expect("declare_type ok");
-    ensure(&setup, "thing:teapot").await;
-    ensure(&setup, "thing:the-couch").await;
-    capture_ok(
-        &setup,
-        CaptureArgs {
-            sid: Some(sid),
-            sets: Some([("volume".to_string(), "eleven".to_string())].into()),
-            ..capture_args("thing:teapot", "the dial goes to eleven")
-        },
-    )
-    .await;
-    let the_couch = captured(&memory, "thing:the-couch").await;
-    let hits = vec![Hit::Entity {
-        entity: the_couch,
-        doc_id: "doc-couch".into(),
-        edges: Vec::new(),
-        answers: None,
-    }];
-    let by_key = || RecallArgs {
-        kind: Some("thing".into()),
-        fields: Some(vec![KeyFilterArgs {
-            key: Some("volume".into()),
-            value: Some("eleven".into()),
-            compare: None,
-            scope: None,
-        }]),
-        ..of_nothing()
-    };
-    let by_type = || RecallArgs {
-        answers_type: Some("loud".into()),
-        ..of_nothing()
-    };
-    let ids = |body: &serde_json::Value| -> Vec<String> {
-        body["objects"]
-            .as_array()
-            .expect("objects")
-            .iter()
-            .map(|o| o["id"].as_str().expect("id").to_string())
-            .collect()
-    };
-
-    for (coverage, believed) in [
-        (Coverage::Loaded, true),
-        (Coverage::Unread, false),
-        (Coverage::Partial(Behind::Unscanned), false),
-        (Coverage::Partial(Behind::Stale), false),
-    ] {
-        let reader = handler_on(
-            memory.clone(),
-            Arc::new(SpySearch::over_memory(coverage, hits.clone())),
-        );
-        for (asked, args) in [("key", by_key()), ("type", by_type())] {
-            let body = recall_json(&reader, args).await;
-            let found = ids(&body);
-            // The type question reports whether its routed search hit the
-            // ceiling. A search that was not believed routed nothing, so it
-            // reports nothing rather than a cap of a list nobody used.
-            if asked == "type" {
-                assert_eq!(
-                    body["candidates_capped"],
-                    if believed {
-                        serde_json::json!(false)
-                    } else {
-                        serde_json::Value::Null
-                    },
-                    "{coverage:?}: {body}"
-                );
-            }
-            match believed {
-                true => assert!(
-                    found.is_empty(),
-                    "{asked}: a loaded index is believed, and it names no carrier: {body}"
-                ),
-                false => assert_eq!(
-                    found,
-                    ["thing:teapot"],
-                    "{asked}: an index that is behind ({coverage:?}) is not believed: {body}"
-                ),
-            }
         }
     }
 }

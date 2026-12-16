@@ -983,6 +983,55 @@ async fn a_key_filter_over_a_kind_with_a_damaged_thing_answers_the_damage_naming
     }
 }
 
+/// **A key filter serves the things it can read and names the damaged one** (rule 130),
+/// though the State cannot say whether that one holds the value. The control is the same
+/// read before the damage, which names none.
+#[tokio::test]
+async fn a_recall_by_a_key_serves_the_readable_and_names_the_damaged_thing() {
+    let (jojobot, served) = crate::harness::handler_staged();
+    for handle in ["work:alpha", "work:gamma"] {
+        work_with(&jojobot, handle, &[("status", "next")]).await;
+    }
+    ensure(&jojobot, "thing:teapot").await;
+    let ask = |kind: Option<&str>, wanted: &str| {
+        let by_key = KeyFilterArgs {
+            key: Some("status".into()),
+            value: Some(wanted.into()),
+            compare: None,
+            scope: None,
+        };
+        let asked = RecallArgs {
+            kind: kind.map(str::to_string),
+            fields: Some(vec![by_key]),
+            ..of_nothing()
+        };
+        let jojobot = &jojobot;
+        async move { recall_json(jojobot, asked).await }
+    };
+    let whole = ask(None, "next").await;
+    assert_eq!(listed(&whole), ["work:alpha", "work:gamma"], "{whole}");
+    assert!(whole["unreadable"].is_null(), "{whole}");
+
+    served.damage_the_merge_chain_of("work:gamma");
+    for (kind, wanted, readable) in [
+        (None, "next", &["work:alpha"][..]),
+        (Some("work"), "next", &["work:alpha"]),
+        (None, "done", &[]),
+    ] {
+        let partial = ask(kind, wanted).await;
+        assert_eq!(listed(&partial), readable, "{partial}");
+        assert_eq!(
+            partial["unreadable"][0]["handle"], "work:gamma",
+            "{partial}"
+        );
+    }
+    let elsewhere = ask(Some("thing"), "next").await;
+    assert!(
+        elsewhere["unreadable"].is_null(),
+        "a thing of another kind could not have been in it: {elsewhere}"
+    );
+}
+
 /// A parent's filtered listing names a child it cannot read (rule 130).
 #[tokio::test]
 async fn a_status_filtered_parent_listing_names_its_unreadable_child() {

@@ -18,7 +18,6 @@ use super::*;
 use crate::answer::compose::Answer;
 use crate::memory::{left_out, view_run};
 use crate::session::{session_declined, session_declined_for};
-use jojobot_domain::memory::search::{Coverage, HeldField};
 use jojobot_domain::memory::{entitlement, filter, graph, readiness};
 use jojobot_domain::text;
 
@@ -591,23 +590,6 @@ pub struct OverdueArgs {
 /// long enough that a day's neighbours are what a person would call the same
 /// stretch, short enough that the answer is still a neighbourhood.
 const NEAR_WINDOW: u32 = 7;
-
-/// **How many candidates the search-routed path asks for.** A ranked search
-/// caps its answer at a page a person reads; this is not a ranked answer, it
-/// is an existence question over every match a structural filter finds, so it
-/// asks for far more than [`DEFAULT_LIMIT`] — large enough that a personal
-/// graph's carrier hits never silently truncate, while still a real bound
-/// rather than none.
-const CARRIER_CANDIDATES_LIMIT: usize = 10_000;
-
-/// **Whether the type-only search path's own ceiling was reached.** A count
-/// at the ceiling cannot be told apart from a store that holds exactly that
-/// many things and no more — but treating it as capped is the caller-safe
-/// read: the wrong guess costs nothing, and the other one lets a truncated
-/// answer read as complete.
-fn hit_candidate_ceiling(hit_count: usize, limit: usize) -> bool {
-    hit_count >= limit
-}
 
 /// **Whether an answer returns an active claim**: a `facts` list, on an object or
 /// on one it walked to, holding a claim that still stands.
@@ -2193,242 +2175,42 @@ impl Jojobot {
                 (_, refused) => refused,
             }
         };
-        // **Route through the search index when nothing else already makes
-        // the walk cheap.** A type-only selection — no handle, no kind — is
-        // exactly the shape `graph::walk` cannot answer without reading every
-        // entity's records to find the ones that carry the type's keys. The
-        // same structural match already answers cheaply through the index
-        // ingest already builds (search.rs's `type_clause`, a real query over
-        // the `meta_key` postings a document carries — not a scan). This asks
-        // that question first and hands the narrowed set in as `candidates`,
-        // which `graph::walk` then reads instead of reopening the full list.
-        //
-        // **Every other selection shape is untouched.** A kind or a subject
-        // already makes `graph::walk` itself cheap — existing callers,
-        // rhythms included, keep the path they have.
-        //
-        // **`None` when this call took no path that could ever hit the
-        // ceiling** — the same shape `overdue_excluded` uses, because a
-        // question never asked and a question answered zero are different
-        // claims.
-        let mut candidates_capped: Option<bool> = None;
-        // **A key filter asked of the thing is a lookup, not a scan.** What a
-        // thing holds is in the index as postings, so the things carrying the
-        // key (and the value, when equality is asked) come from it, and the walk
-        // reads those and no other. A walk (`follow`), a subject, a candidate
-        // set already chosen, a filter asked of one record (the index holds what
-        // a thing holds, not what its records say), a filter naming no key, and a
-        // question about runs (which are not in the index as things) all keep the
-        // read of everyone they always had.
-        // **One function says what the index can answer for the filters**
-        // (`Filter::routed`, rule 498): a union of conjunctions of the keys a
-        // thing holds, and whether the carriers are exactly the things the
-        // filters keep. A `where` leaves the same way a key filter does.
-        let routed: Option<filter::Routed> = if query.follow.is_none()
-            && query.select.subject.is_none()
-            && query.select.candidates.is_none()
-            && !query.select.kind.is_some_and(EntityKind::is_projected)
-        {
-            let asked: Vec<filter::Filter> = query
-                .select
-                .fields
-                .iter()
-                .filter(|filter| filter.scope == graph::Scope::Thing)
-                .map(graph::FieldFilter::as_filter)
-                .collect();
-            (!asked.is_empty())
-                .then(|| filter::Filter::All(asked).routed())
-                .flatten()
-        } else {
-            None
-        };
-        let type_only = matches!(
-            (
-                &query.select.answers_type,
-                &query.select.subject,
-                query.select.kind
-            ),
-            (Some(_), None, None)
+        // **The State says which things a question about keys can keep**, and the walk
+        // reads those and no other. A type named alone asks for the things that hold
+        // any of its keys. A walk (`follow`), a subject, a filter asked of one record
+        // and a question about runs keep the read of everyone.
+        let type_only = query.select.subject.is_none() && query.select.kind.is_none();
+        let by_type = query.select.answers_type.as_ref().filter(|_| type_only);
+        let by_key = query.select.fields.iter().filter(|field| {
+            field.scope == graph::Scope::Thing
+                && query.follow.is_none()
+                && query.select.subject.is_none()
+                && !query.select.kind.is_some_and(EntityKind::is_projected)
+        });
+        let tree = filter::Filter::All(
+            by_type
+                .map(|declared| {
+                    let keys = declared.fields.iter();
+                    filter::Filter::Any(keys.map(|key| filter::Filter::exists(&key.key)).collect())
+                })
+                .into_iter()
+                .chain(by_key.map(graph::FieldFilter::as_filter))
+                .collect(),
         );
-        if type_only || routed.is_some() {
-            let asking_a_type = if type_only {
-                query.select.answers_type.clone()
-            } else {
-                None
-            };
-            // **One search for each conjunction, and the carriers are their
-            // union.** A tree without an `||` is one search, as it was. **A term
-            // the search index cannot hold is asked of the store**
-            // (`Memory::keys_holding`), and a conjunction's carriers are the
-            // things every one of its terms keeps.
-            let conjunctions: Vec<Vec<filter::Term>> = match &routed {
-                Some(routed) => routed.any_of.clone(),
-                None => vec![Vec::new()],
-            };
-            let mut candidates: Vec<EntityId> = Vec::new();
-            let mut ceiling_reached = false;
-            let mut carriers_seen: std::collections::HashSet<EntityId> = Default::default();
-            for terms in conjunctions {
-                let (asked_of_the_store, indexed): (Vec<filter::Term>, Vec<filter::Term>) =
-                    terms.into_iter().partition(|term| term.ask.is_some());
-                let only_the_store = routed.is_some() && indexed.is_empty();
-                // **The index is refreshed by a search, and a conjunction the
-                // store answers alone asks none.** Belief in a candidate set is
-                // asked of the index's coverage below, so a first read that
-                // would have filled it asks the smallest search that does.
-                let holding: Vec<HeldField> = if only_the_store {
-                    let refreshing = (self.search.memory_coverage() != Coverage::Loaded)
-                        .then(|| asked_of_the_store.first())
-                        .flatten();
-                    refreshing
-                        .map(|term| {
-                            vec![HeldField {
-                                key: term.key.clone(),
-                                value: None,
-                            }]
-                        })
-                        .unwrap_or_default()
-                } else {
-                    indexed
-                        .iter()
-                        .map(|term| HeldField {
-                            key: term.key.clone(),
-                            value: term.value.clone(),
-                        })
-                        .collect()
-                };
-                let mut carriers: Option<std::collections::HashSet<EntityId>> = None;
-                if !only_the_store || !holding.is_empty() {
-                    let hits = match self
-                        .search
-                        .search(&SearchQuery {
-                            answers_type: asking_a_type.clone(),
-                            holding,
-                            kind: query.select.kind,
-                            limit: if only_the_store {
-                                1
-                            } else {
-                                CARRIER_CANDIDATES_LIMIT
-                            },
-                            ..SearchQuery::default()
-                        })
-                        .await
-                    {
-                        Ok(hits) => hits,
-                        Err(e) => return memory_declined("recall", e),
-                    };
-                    if !only_the_store {
-                        ceiling_reached |=
-                            hit_candidate_ceiling(hits.len(), CARRIER_CANDIDATES_LIMIT);
-                        carriers = Some(
-                            hits.into_iter()
-                                .filter_map(|hit| match hit {
-                                    Hit::Entity { entity, .. } => Some(entity.id),
-                                    _ => None,
-                                })
-                                .collect(),
-                        );
-                    }
-                }
-                for term in &asked_of_the_store {
-                    let Some(test) = term.ask.as_ref() else {
-                        continue;
-                    };
-                    let kept = match self
-                        .reads
-                        .keys_holding(&term.key, test, query.select.kind)
-                        .await
-                    {
-                        Ok(kept) => kept,
-                        Err(e) => return memory_declined("recall", e),
-                    };
-                    carriers = Some(match carriers {
-                        None => kept.into_iter().collect(),
-                        Some(held) => kept.into_iter().filter(|id| held.contains(id)).collect(),
-                    });
-                }
-                let mut carriers: Vec<EntityId> =
-                    carriers.unwrap_or_default().into_iter().collect();
-                carriers.sort();
-                candidates.extend(
-                    carriers
-                        .into_iter()
-                        .filter(|id| carriers_seen.insert(id.clone())),
-                );
+        // `false` for a type named alone, because the State is never cut short.
+        let candidates_capped = by_type.map(|_| false);
+        let decides_the_type = by_type.is_some() || query.select.answers_type.is_none();
+        match self.reads.kept_by(&tree, query.select.kind).await {
+            // **A `where` that keeps nobody is read in full**: a key no thing holds is
+            // refused, and a key only the records hold names the scope that asks it.
+            Ok(Some((kept, exact)))
+                if !kept.is_empty() || query.select.fields.iter().all(|f| f.tree.is_none()) =>
+            {
+                query.select.candidates_exact = exact && decides_the_type;
+                query.select.candidates = Some(kept);
             }
-            // **The candidates are believed only while the memory half reads
-            // loaded.** An index that is behind the store (never read, or
-            // holding an older version) may lack a carrier the store holds, and
-            // the read of everyone cannot miss one. It is asked after the search,
-            // which refreshes the half, so a first read that fills it is counted.
-            let believed = self.search.memory_coverage() == Coverage::Loaded;
-            let capped = ceiling_reached;
-            if type_only && believed {
-                candidates_capped = Some(capped);
-            }
-            // **A key filter's answer does not change with the index's depth**: a
-            // candidate list cut at the ceiling would drop carriers the full read
-            // finds, so a capped one is not used and the read of everyone stands.
-            // **A `where` that finds no carrier is not answered from the index.**
-            // An empty answer is where a caller needs to be told why: a key no
-            // thing holds is refused, and a key only the records hold names the
-            // scope that asks it. Both are decided by reading, so the read of
-            // everyone stands.
-            let asked_a_where = query
-                .select
-                .fields
-                .iter()
-                .any(|filter| filter.tree.is_some());
-            let finds_nobody = candidates.is_empty() && asked_a_where;
-            if believed && (type_only || !capped) && !finds_nobody {
-                // **Exact when the index decided every filter and was believed
-                // in full**: a type the index asked is the type's own keys, a
-                // key filter is the keys the thing holds, and nothing is left
-                // for a record or a type the index did not ask.
-                // **A term a declaration licenses is exact where every thing is
-                // licensed.** Under a kind named the walk has refused a key that
-                // kind does not license. With none named each thing is licensed by
-                // its own kind's declaration, which the store does not read: the
-                // candidates are exact when every kind among them is licensed, and
-                // otherwise the walk decides each one and counts what it leaves out.
-                let licensed = match &routed {
-                    Some(routed)
-                        if query.select.kind.is_none()
-                            && routed.any_of.iter().flatten().any(|term| {
-                                matches!(
-                                    term.ask,
-                                    Some(filter::Test::Contains(_) | filter::Test::Order(..))
-                                )
-                            }) =>
-                    {
-                        let held = match self.reads.kind_set().await {
-                            Ok(held) => held,
-                            Err(e) => return memory_declined("recall", e),
-                        };
-                        match self.reads.declared_types_shared().await {
-                            Ok(declared) => {
-                                let kinds: std::collections::BTreeSet<&str> = candidates
-                                    .iter()
-                                    .filter_map(|id| id.kind())
-                                    .map(|kind| kind.as_token())
-                                    .collect();
-                                routed.licensed_for_every(
-                                    &held,
-                                    &declared,
-                                    &kinds.into_iter().collect::<Vec<_>>(),
-                                )
-                            }
-                            Err(e) => return memory_declined("recall", e),
-                        }
-                    }
-                    _ => true,
-                };
-                query.select.candidates_exact = !capped
-                    && licensed
-                    && routed.as_ref().is_none_or(|routed| routed.exact)
-                    && (type_only || query.select.answers_type.is_none());
-                query.select.candidates = Some(candidates);
-            }
+            Ok(_) => {}
+            Err(e) => return memory_declined("recall", e),
         }
 
         // **The frame an intake moment is read as a day in**: the server's clock
@@ -3454,15 +3236,8 @@ impl Jojobot {
             // thing**, apart from the archived ones: the handle still answers,
             // naming where it went, but a browse does not offer it.
             "merged_excluded": merged_excluded,
-            // 🚨 **The type-only search path has its own ceiling, and this is
-            // the only place a caller can learn it was reached.** A structural
-            // query naming no handle and no kind routes through the search
-            // index with a bound far above what a ranked answer would ever
-            // need — see `CARRIER_CANDIDATES_LIMIT` — and a store holding more
-            // than that many things answering the type still only ever gets
-            // the first slice. `true` when the search sat at its own ceiling,
-            // `false` when it did not, `null` when this call took no path
-            // that could ever reach it.
+            // **Whether the candidates of a type named alone were cut short**: never,
+            // and `null` for a call that asked none.
             "candidates_capped": candidates_capped,
             "objects": found
                 .iter()

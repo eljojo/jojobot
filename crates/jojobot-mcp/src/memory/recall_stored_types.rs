@@ -7,10 +7,8 @@ use crate::memory::testing::*;
 use jojobot_domain::memory::types::{DESCRIBING_KEYS, DeclaredType, Field, Fold, ValueType};
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::json;
-use std::sync::Arc;
 
 use super::RecallArgs;
-use jojobot_domain::memory::search::Hit;
 
 /// A pantry as an older build kept it: the describing `key` with a fold of its
 /// own, and `donuts`.
@@ -49,25 +47,6 @@ async fn a_stored_type_with_a_describing_key_answers_recall_by_type() {
             }))
             .await
             .expect("capture ok");
-        let tau = world
-            .reads
-            .list_entities(None)
-            .await
-            .expect("list ok")
-            .into_iter()
-            .find(|e| e.id.as_str() == "thing:tau")
-            .expect("tau was captured");
-        // A type-only question is routed to the search port, so the port answers
-        // with the thing it would find.
-        let jojobot = handler_on_searching(
-            &world,
-            Arc::new(SpySearch::answering(vec![Hit::Entity {
-                entity: tau,
-                doc_id: "doc-tau".into(),
-                edges: vec![],
-                answers: None,
-            }])),
-        );
         world.stored_type_past_the_guard(stored_pantry(key));
         world.stored_type_past_the_guard(DeclaredType::new(
             "legacy-clean",

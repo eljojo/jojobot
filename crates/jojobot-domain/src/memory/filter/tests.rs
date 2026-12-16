@@ -838,178 +838,96 @@ fn without_a_lookup_nothing_resolves() {
 
 // ── What the index can answer for a tree ────────────────────────────────────
 
-/// A term as the index holds it: a key, and the value when equality is asked.
-fn term(key: &str, value: Option<&str>) -> Term {
-    Term {
-        key: key.to_string(),
-        value: value.map(str::to_string),
-        ask: None,
-    }
-}
-
-/// A term the store answers: the test a leaf makes, asked of the key.
-fn asked(key: &str, test: Test) -> Term {
-    Term {
-        key: key.to_string(),
-        value: None,
-        ask: Some(test),
-    }
-}
-
 fn today() -> jiff::civil::Date {
     jiff::civil::date(2026, 2, 1)
 }
 
-/// **A tree, read the way a caller writes it, and routed.**
-fn routed(text: &str) -> Option<Routed> {
-    expression::parse(text, today())
-        .expect("the expression reads")
-        .routed()
+fn parsed(text: &str) -> Filter {
+    expression::parse(text, today()).expect("the expression reads")
 }
 
+/// **What the values decide is what the evaluator answers**, for every tree of leaves on
+/// keys, over things that hold each key, another value of it, or no such key.
 #[test]
-fn an_equality_a_set_and_a_bare_key_route_exactly() {
-    let equal = routed("status = now").expect("an equality routes");
-    assert_eq!(equal.any_of, vec![vec![term("status", Some("now"))]]);
-    assert!(equal.exact, "an equality is what the index holds");
-
-    let any_of_two = routed("status in (now, next)").expect("a set routes");
-    assert_eq!(
-        any_of_two.any_of,
-        vec![
-            vec![term("status", Some("now"))],
-            vec![term("status", Some("next"))]
-        ]
-    );
-    assert!(any_of_two.exact);
-
-    let carried = routed("assignee").expect("a bare key routes");
-    assert_eq!(carried.any_of, vec![vec![term("assignee", None)]]);
-    assert!(carried.exact);
+fn the_values_decide_a_tree_of_keys_as_the_evaluator_does() {
+    let things = [
+        bag(&[]),
+        bag(&[("status", "now"), ("due", "2026-01-05")]),
+        bag(&[("status", " now "), ("assignee", "bea"), ("due", "soon")]),
+        bag(&[("status", "done"), ("tags", "kitchen, garden")]),
+        bag(&[
+            ("assignee", "carl"),
+            ("tags", "garden"),
+            ("due", "2026-03-01"),
+        ]),
+    ];
+    for text in [
+        "status = now",
+        "status in (now, next)",
+        "assignee",
+        "status != done",
+        "tags contains kitchen",
+        "due <= 2026-02-01",
+        "status = now && assignee != carl",
+        "status = now || tags contains garden",
+        "(status = now || status = done) && due < 2026-02-01",
+    ] {
+        let tree = parsed(text);
+        let kept = things.iter().filter(|held| tree.holds(held)).count();
+        assert!(
+            0 < kept && kept < things.len(),
+            "{text} tells no two things apart"
+        );
+        for held in &things {
+            assert_eq!(
+                tree.decided_by(
+                    &|key| held.get(key).map(|value| value.as_str().into()),
+                    &|_, _| true
+                ),
+                Some(tree.holds(held)),
+                "{text} over {held:?}"
+            );
+        }
+    }
 }
 
+/// **What the values cannot decide is left undecided**, unless another branch settles
+/// the tree: a negation, a value under any key, a finished thing, and a thing that
+/// passes a test no declaration licenses.
 #[test]
-fn an_and_of_servable_conjuncts_routes_as_one_conjunction_and_stays_exact() {
-    let both = routed("status = now && assignee = bea").expect("an and routes");
+fn a_branch_the_values_cannot_decide_leaves_the_tree_undecided_unless_another_settles_it() {
+    let held = bag(&[("status", "now"), ("due", "2026-01-05")]);
+    let decided = |tree: &Filter, licensed: bool| {
+        tree.decided_by(
+            &|key| held.get(key).map(|value| value.as_str().into()),
+            &|_, _| licensed,
+        )
+    };
+    for tree in [
+        parsed("!(status = done)"),
+        Filter::anywhere(Test::Equals("now".into())),
+        Filter::Finished,
+        parsed("status = now && !(status = done)"),
+        parsed("status = done || !(status = done)"),
+    ] {
+        assert_eq!(decided(&tree, true), None, "{tree:?}");
+    }
     assert_eq!(
-        both.any_of,
-        vec![vec![
-            term("status", Some("now")),
-            term("assignee", Some("bea"))
-        ]]
+        decided(&parsed("status = done && !(assignee = bea)"), true),
+        Some(false),
+        "one branch that fails settles an and"
     );
-    assert!(both.exact);
-}
-
-#[test]
-fn an_and_with_a_conjunct_nothing_can_serve_routes_the_rest_and_is_not_exact() {
-    let mixed = routed("status = now && !(assignee = bea)").expect("the servable half routes");
-    assert_eq!(mixed.any_of, vec![vec![term("status", Some("now"))]]);
-    assert!(!mixed.exact, "the evaluator has to decide the rest");
-
-    let unservable = routed("!(status = now) && !(status = next)");
-    assert!(unservable.is_none(), "a negation routes to nothing");
-}
-
-/// **A leaf the index of the keys cannot hold is asked of the store**, and the
-/// store answers it exactly: `!=`, `not in`, `contains` and the four orderings.
-#[test]
-fn a_leaf_only_the_store_can_answer_is_asked_of_the_store_and_stays_exact() {
-    let not_equal = routed("status != done").expect("a != routes");
     assert_eq!(
-        not_equal.any_of,
-        vec![vec![asked("status", Test::NotEquals("done".into()))]]
+        decided(&parsed("status = now || !(assignee = bea)"), true),
+        Some(true),
+        "one branch that holds settles an or"
     );
-    assert!(not_equal.exact);
-
-    let none_of = Filter::not_in("status", &["done", "waiting"])
-        .routed()
-        .expect("a not in routes");
+    assert_eq!(decided(&parsed("due < 2026-02-01"), false), None);
     assert_eq!(
-        none_of.any_of,
-        vec![vec![asked(
-            "status",
-            Test::NotIn(vec!["done".into(), "waiting".into()])
-        )]]
+        decided(&parsed("due > 2026-02-01"), false),
+        Some(false),
+        "a test that fails is decided without a licence"
     );
-
-    let listed = routed("tags contains kitchen").expect("a contains routes");
-    assert_eq!(
-        listed.any_of,
-        vec![vec![asked("tags", Test::Contains("kitchen".into()))]]
-    );
-    assert!(listed.exact);
-
-    let ranged = routed("due <= 2026-02-01").expect("an ordering routes");
-    assert_eq!(
-        ranged.any_of,
-        vec![vec![asked(
-            "due",
-            Test::Order(Op::LessOrEqual, ValueType::Date, "2026-02-01".into())
-        )]]
-    );
-    assert!(ranged.exact);
-
-    let mixed = routed("status = now && assignee != bea").expect("both halves route");
-    assert_eq!(
-        mixed.any_of,
-        vec![vec![
-            term("status", Some("now")),
-            asked("assignee", Test::NotEquals("bea".into()))
-        ]]
-    );
-    assert!(mixed.exact, "the index and the store decide every conjunct");
-}
-
-#[test]
-fn an_or_routes_only_when_every_branch_does() {
-    let either = routed("status = now || status = next").expect("an or of equalities routes");
-    assert_eq!(
-        either.any_of,
-        vec![
-            vec![term("status", Some("now"))],
-            vec![term("status", Some("next"))]
-        ]
-    );
-    assert!(either.exact);
-
-    assert!(
-        routed("status = now || !(status = next)").is_none(),
-        "one branch the index cannot serve loses every other branch's hits"
-    );
-}
-
-#[test]
-fn an_and_over_an_or_distributes_and_a_wide_product_is_refused() {
-    let wide = routed("(status = now || status = next) && assignee = bea").expect("routes");
-    assert_eq!(
-        wide.any_of,
-        vec![
-            vec![term("status", Some("now")), term("assignee", Some("bea"))],
-            vec![term("status", Some("next")), term("assignee", Some("bea"))],
-        ]
-    );
-    let big = (0..6)
-        .map(|n| format!("(k{n} in (a, b, c, d))"))
-        .collect::<Vec<_>>()
-        .join(" && ");
-    assert!(
-        routed(&big).is_none(),
-        "4 to the 6th conjunctions is not worth the searches"
-    );
-}
-
-#[test]
-fn a_value_asked_under_any_key_and_a_negation_do_not_route() {
-    assert!(
-        Filter::anywhere(Test::Equals("bea".into()))
-            .routed()
-            .is_none(),
-        "a value under any key names no key to look up"
-    );
-    assert!(Filter::Any(Vec::new()).routed().is_none());
-    assert!(Filter::All(Vec::new()).routed().is_none());
-    assert!(Filter::Finished.routed().is_none());
 }
 
 /// **A value is read once, for every question that orders.** A comparison reads
@@ -1041,12 +959,10 @@ fn a_value_reads_as_one_place_in_the_order() {
     assert!(Orderable::read_to_order(ValueType::Number, "1e3").is_some());
 }
 
-/// **A term a declaration licenses is exact only where every kind it is asked of
-/// is licensed.** A `contains` needs a list and an ordering a date or a number,
-/// by the declaration of each thing's own kind; an equality and a `!=` need
-/// nothing.
+/// **A test is licensed by the declaration of the thing's own kind.** A `contains` needs
+/// a list and an ordering a date or a number; an equality and a `!=` need nothing.
 #[test]
-fn a_term_is_exact_for_the_kinds_a_declaration_licenses() {
+fn a_test_is_licensed_by_the_declaration_of_the_kind() {
     let declared = vec![
         DeclaredType::new(
             "ticket",
@@ -1059,11 +975,16 @@ fn a_term_is_exact_for_the_kinds_a_declaration_licenses() {
         DeclaredType::new("person", vec![Field::new("due", ValueType::Number)]),
     ];
     let licensed = |text: &str, kinds: &[&str]| {
-        routed(text).expect("the tree routes").licensed_for_every(
-            &KindSet::shipped(),
-            &declared,
-            kinds,
-        )
+        let Filter::Leaf(Leaf {
+            key: Some(key),
+            test,
+        }) = parsed(text)
+        else {
+            panic!("{text} is one leaf on a key")
+        };
+        kinds
+            .iter()
+            .all(|kind| test.licensed_on(&key, &KindSet::shipped(), &declared, kind))
     };
     assert!(licensed("tags contains kitchen", &["thing"]));
     assert!(licensed("due <= 2026-02-01", &["thing", "place"]));
@@ -1080,5 +1001,4 @@ fn a_term_is_exact_for_the_kinds_a_declaration_licenses() {
         "nothing licenses a !="
     );
     assert!(licensed("status = now", &["person"]));
-    assert!(licensed("status != done && due > 2026-02-01", &["thing"]));
 }

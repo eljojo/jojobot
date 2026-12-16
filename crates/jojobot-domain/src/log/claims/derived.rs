@@ -13,10 +13,11 @@ use imbl::OrdSet;
 use super::super::shared_map::SharedMap;
 use super::{ObjectId, State};
 use crate::memory::EntityKind;
+use crate::memory::mention::MARK;
 
 /// **The members of one entry, shared between copies of the State**: a write copies the
 /// nodes on the path to the member it changes and not the whole set.
-type Members = OrdSet<ObjectId>;
+pub(super) type Members = OrdSet<ObjectId>;
 
 /// **The maps a read selects with.** Each thing is entered under what it is now, and
 /// the reverse map says where, so a change takes its old entry back out.
@@ -28,6 +29,15 @@ pub(super) struct Derived {
     /// The key and value pairs each thing holds.
     posted: SharedMap<ObjectId, Vec<(String, String)>>,
     postings: SharedMap<(String, String), Members>,
+}
+
+/// **What a value is posted as**: its text without the space around it, or, when a mark of
+/// a handle is in it, the stored text behind one more mark, so those stand together.
+fn posted_as(value: &str) -> String {
+    match value.contains(MARK) {
+        true => format!("{MARK}{value}"),
+        false => value.trim().to_string(),
+    }
 }
 
 /// Take `member` out of the set `at` holds in `map`, and drop the set when it empties.
@@ -53,15 +63,35 @@ impl State {
     }
 
     /// **The things whose folded fields hold `value` under `key`**, keyed by the survivor
-    /// of a merge. `value` is the stored text: a handle in a value is a mark, so it is
-    /// compared as the mark and not as the handle it names now. What the build supplies
-    /// and a lease overlays are not held, so they are not here.
+    /// of a merge, for a value that wears no mark of a handle. What the build supplies and
+    /// a lease overlays are not held, so they are not here.
     pub fn things_holding(&self, key: &str, value: &str) -> impl Iterator<Item = &ObjectId> + '_ {
         self.derived
             .postings
-            .get(&(key.to_string(), value.to_string()))
+            .get(&(key.to_string(), value.trim().to_string()))
             .into_iter()
             .flatten()
+    }
+
+    /// **The values held under `key` that wear the mark of a handle**, as they are stored,
+    /// each with its holders. The handle a mark names now is not in the text, so a reader
+    /// composes each value before it compares it.
+    pub(super) fn marked_values(&self, key: &str) -> impl Iterator<Item = (&str, &Members)> {
+        self.values_from(key, MARK)
+            .map_while(|(value, members)| Some((value.strip_prefix(MARK)?, members)))
+    }
+
+    /// The values posted under `key` from `first` on, each with its holders.
+    pub(super) fn values_from(
+        &self,
+        key: &str,
+        first: &str,
+    ) -> impl Iterator<Item = (&str, &Members)> {
+        self.derived
+            .postings
+            .range((key.to_string(), first.to_string())..)
+            .take_while(move |((held, _), _)| held == key)
+            .map(|((_, value), members)| (value.as_str(), members))
     }
 
     /// The kind token a thing is filed under now: the one its handle names, for a thing
@@ -104,7 +134,7 @@ impl State {
             .map(|held| {
                 held.keys
                     .iter()
-                    .map(|(key, held)| (key.clone(), held.value.clone()))
+                    .map(|(key, held)| (key.clone(), posted_as(&held.value)))
                     .collect()
             })
             .unwrap_or_default();

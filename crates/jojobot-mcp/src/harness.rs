@@ -1290,9 +1290,7 @@ pub(crate) async fn log_booted(
 
 /// **[`handler_shipped`] with the real index in front of it**, in the order
 /// `main.rs` wires them: the index over the store that already answers for
-/// what the build supplies. A recall that filters on a key asks the index for
-/// its carriers, so this is the seam where a supplied record the index never
-/// held would drop out of the answer.
+/// what the build supplies.
 pub(crate) fn handler_shipped_indexed() -> Jojobot {
     let served = Served::of(served(&crate::provisions()));
     indexed_over(&served, jojobot_domain::attention::shipped())

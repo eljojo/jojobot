@@ -7,9 +7,9 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use super::super::State;
+use super::super::{ObjectBody, State};
 use crate::log::ObjectId;
-use crate::memory::filter::{Filter, Test};
+use crate::memory::filter::{Filter, Leaf, Test};
 use crate::memory::{EntityId, EntityKind};
 
 impl State {
@@ -21,17 +21,71 @@ impl State {
         &self,
         kind: Option<EntityKind>,
     ) -> impl Iterator<Item = (&ObjectId, &str)> + '_ {
-        self.objects.iter().filter_map(move |(object, body)| {
-            #[cfg(test)]
-            State::note_visit();
-            if body.archived || self.redirects.contains_key(object) {
-                return None;
+        self.objects
+            .iter()
+            .filter_map(move |(object, body)| self.offered(object, body, kind))
+    }
+
+    /// One thing as [`State::browse`] offers it, or `None` for one it leaves out.
+    fn offered<'a>(
+        &'a self,
+        object: &'a ObjectId,
+        body: &ObjectBody,
+        kind: Option<EntityKind>,
+    ) -> Option<(&'a ObjectId, &'a str)> {
+        #[cfg(test)]
+        State::note_visit();
+        if body.archived || self.redirects.contains_key(object) {
+            return None;
+        }
+        let handle = self.own_handle_str(object)?;
+        let found = EntityKind::from_token(handle.split_once(':')?.0)?;
+        kind.is_none_or(|wanted| wanted == found)
+            .then_some((object, handle))
+    }
+
+    /// **The things `tree` can keep, read from the postings**: every thing it keeps and
+    /// perhaps others, so the caller asks the tree of each. `None` where they do not say.
+    /// They answer a value, one of several and that a key is there. The other tests keep
+    /// most of what holds the key, and a key the build supplies or a lease overlays has
+    /// values no posting holds: those are a pass over the things.
+    fn narrowed(&self, tree: &Filter) -> Option<Vec<&ObjectId>> {
+        match tree {
+            Filter::Leaf(Leaf {
+                key: Some(key),
+                test,
+            }) if key != crate::session::ROLE_CLAIMED_AT && !self.supplies(key) => {
+                let values = match test {
+                    Test::Exists => {
+                        let all = self.values_from(key, "");
+                        return Some(all.flat_map(|(_, members)| members).collect());
+                    }
+                    Test::Equals(value) => std::slice::from_ref(value),
+                    Test::In(values) => values,
+                    _ => return None,
+                };
+                let named = self.marked_values(key).filter(|(stored, _)| {
+                    let served = self.serve_handles(stored);
+                    tree.holds_the_value_of_its_key(Some(served.as_deref().unwrap_or(stored)))
+                });
+                Some(
+                    values
+                        .iter()
+                        .flat_map(|value| self.things_holding(key, value))
+                        .chain(named.flat_map(|(_, members)| members))
+                        .collect(),
+                )
             }
-            let handle = self.own_handle_str(object)?;
-            let found = EntityKind::from_token(handle.split_once(':')?.0)?;
-            kind.is_none_or(|wanted| wanted == found)
-                .then_some((object, handle))
-        })
+            Filter::All(all) => all
+                .iter()
+                .filter_map(|one| self.narrowed(one))
+                .min_by_key(Vec::len),
+            Filter::Any(any) => {
+                let each: Option<Vec<_>> = any.iter().map(|one| self.narrowed(one)).collect();
+                each.map(|each| each.concat())
+            }
+            _ => None,
+        }
     }
 
     /// **The value a thing holds under a key, as a read serves it**, looked up in
@@ -96,6 +150,42 @@ impl State {
             .collect();
         held.sort();
         held
+    }
+
+    /// **The things a browse offers that `tree` may keep**, in handle order, and whether
+    /// they are exactly the things it keeps. A thing this State does not decide a read
+    /// of stays in, so the read that follows names it (rule 130). The tree is asked of the
+    /// things the postings name where they can, and of every thing otherwise.
+    pub fn kept_by(&self, tree: &Filter, kind: Option<EntityKind>) -> (Vec<EntityId>, bool) {
+        let (kinds, declared) = (self.kind_set(), self.declared_types_shared());
+        let mut exact = true;
+        let offered: Vec<_> = match self.narrowed(tree) {
+            Some(named) => named
+                .into_iter()
+                .chain(self.merge_damage.keys())
+                .filter_map(|object| self.offered(object, self.objects.get(object)?, kind))
+                .collect(),
+            None => self.browse(kind).collect(),
+        };
+        let mut kept: Vec<EntityId> = offered
+            .into_iter()
+            .filter(|(object, handle)| {
+                let of = handle.split_once(':').map_or("", |(kind, _)| kind);
+                let decided = (!self.reads_from_the_store(object))
+                    .then(|| {
+                        tree.decided_by(&|key| self.served_value(object, key), &|key, test| {
+                            test.licensed_on(key, &kinds, &declared, of)
+                        })
+                    })
+                    .flatten();
+                exact &= decided.is_some();
+                decided != Some(false)
+            })
+            .map(|(_, handle)| EntityId(handle.to_string()))
+            .collect();
+        kept.sort();
+        kept.dedup();
+        (kept, exact)
     }
 
     /// **What each thing a browse offers holds under a key**, as a read serves it,

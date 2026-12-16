@@ -110,6 +110,110 @@ fn a_write_folds_the_thing_it_lands_on_and_no_other() {
     );
 }
 
+/// **The State names the things a tree of keys keeps, and says when they are exact**: a
+/// branch the values cannot decide, and an ordering no declaration licenses, keep the
+/// things they may hold of and are not exact. A kind narrows the things.
+#[test]
+fn the_state_names_what_a_tree_may_keep_and_says_when_it_is_exact() {
+    use crate::memory::filter::{Filter, Op};
+
+    let mut state = a_state_of_three();
+    let due = || Filter::ordering("due", Op::LessOrEqual, ValueType::Date, "2026-09-02");
+    let calm = || Filter::equals("mood", "calm");
+    let kept = |state: &State, tree: Filter, kind| {
+        let (kept, exact) = state.kept_by(&tree, kind);
+        let kept: Vec<String> = kept.iter().map(ToString::to_string).collect();
+        (kept.join(" "), exact)
+    };
+    let first_two = "person:alpha person:beta".to_string();
+    assert_eq!(
+        kept(&state, due(), None),
+        (first_two.clone(), false),
+        "no declaration licenses the ordering"
+    );
+    state.apply(&under(
+        None,
+        None,
+        ClaimEvent::TypeDeclared {
+            kind: object("kept"),
+            declaration: DeclaredType::new("kept", vec![Field::new("due", ValueType::Date)]),
+        },
+    ));
+    assert_eq!(kept(&state, due(), None), (first_two.clone(), true));
+    assert_eq!(
+        kept(&state, Filter::All(vec![due(), calm()]), None),
+        (first_two.clone(), true)
+    );
+    let undecided = Filter::negated(Filter::equals("mood", "tired"));
+    assert_eq!(
+        kept(&state, Filter::All(vec![due(), undecided]), None),
+        (first_two, false),
+        "the negation is the evaluator's"
+    );
+    assert_eq!(
+        kept(&state, calm(), Some(crate::memory::EntityKind::PLACE)),
+        (String::new(), true)
+    );
+}
+
+/// **A tree that asks for a value looks at the things that hold it, and at no other**; a
+/// test the postings do not answer looks at every thing. Both keep what a pass keeps: a
+/// value is compared as it is served, with its handle and without the space around it.
+#[test]
+fn a_tree_that_asks_for_a_value_looks_at_its_holders_alone() {
+    use crate::memory::filter::Filter;
+
+    let mut state = a_state_of_three();
+    let mark = crate::memory::marked_stored_handle("k3");
+    apply_all(
+        &mut state,
+        [
+            writes("k1/f1", "k1", "owner", 3, &mark),
+            writes("k2/f1", "k2", "mood", 3, " tired "),
+            writes("k3/f1", "k3", "note", 3, &format!("see {mark}")),
+        ],
+    );
+    let tired = || Filter::equals("mood", "tired");
+    let owned = || Filter::equals("owner", "person:gamma");
+    let all = || Filter::exists("mood");
+    for (tree, looked_at, keeps) in [
+        (tired(), 1, "person:beta"),
+        (owned(), 1, "person:alpha"),
+        (Filter::exists("owner"), 1, "person:alpha"),
+        (
+            Filter::equals("note", &format!("see {mark}")),
+            1,
+            "person:gamma",
+        ),
+        (Filter::is_in("mood", &["tired", "glad"]), 1, "person:beta"),
+        (Filter::All(vec![all(), owned()]), 1, "person:alpha"),
+        (
+            Filter::Any(vec![tired(), owned()]),
+            2,
+            "person:alpha person:beta",
+        ),
+        (Filter::All(vec![tired(), owned()]), 1, ""),
+        (Filter::equals("mood", "glad"), 0, ""),
+        (
+            Filter::Any(vec![all(), tired()]),
+            4,
+            "person:alpha person:beta person:gamma",
+        ),
+        (
+            Filter::Any(vec![tired(), Filter::not_equals("mood", "glad")]),
+            3,
+            "person:alpha person:beta person:gamma",
+        ),
+        (Filter::not_equals("mood", "calm"), 3, "person:beta"),
+    ] {
+        State::reset_folds_counted();
+        let (kept, exact) = state.kept_by(&tree, None);
+        assert_eq!(State::visits_counted(), looked_at, "{tree:?}");
+        let kept: Vec<String> = kept.iter().map(ToString::to_string).collect();
+        assert_eq!((kept.join(" ").as_str(), exact), (keeps, true), "{tree:?}");
+    }
+}
+
 #[test]
 fn a_declaration_folds_only_the_things_that_hold_a_key_it_names() {
     let mut state = a_state_of_three();

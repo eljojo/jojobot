@@ -10,8 +10,6 @@ use crate::memory::archive_entity::ArchiveEntityArgs;
 use crate::memory::testing::*;
 use crate::session::testing::{seeded_amend, seeded_journal, seeded_journal_entry, seeded_wrap};
 
-use jojobot_domain::memory::Boot;
-use jojobot_domain::memory::search::RankedPage;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 
 #[tokio::test]
@@ -54,9 +52,7 @@ async fn a_walks_keeping_expression_refuses_record_scope() {
 }
 
 /// A fresh, empty store, shared across a setup handler and a test handler
-/// so both see the same entities — the shape the search-routed path needs
-/// proving against: a store real writes landed in, and a search port
-/// configured separately from it.
+/// so both see the same entities, and a search port is configured apart from it.
 fn shared_memory() -> crate::harness::Served {
     crate::harness::Served::bare()
 }
@@ -66,21 +62,6 @@ fn shared_memory() -> crate::harness::Served {
 /// apart, where [`handler`] fixes both.
 fn handler_on(memory: crate::harness::Served, search: Arc<SpySearch>) -> Jojobot {
     crate::harness::handler_on_searching(&memory, search)
-}
-
-/// **The real entity a setup pass captured**, read back off the shared
-/// store rather than hand-built — so the `Hit` a configured [`SpySearch`]
-/// answers with is the thing that was actually written, not a guess at
-/// its shape.
-async fn captured(memory: &crate::harness::Served, id: &str) -> Entity {
-    memory
-        .reads
-        .list_entities(None)
-        .await
-        .expect("list ok")
-        .into_iter()
-        .find(|e| e.id.as_str() == id)
-        .unwrap_or_else(|| panic!("{id} was not captured"))
 }
 
 /// 🚨 **`near`'s `clock: "happened_at"` reaches the day a thing happened,
@@ -1332,25 +1313,16 @@ async fn a_kind_comes_back_with_each_objects_prose() {
     );
 }
 
-/// 🚨 **The routed path fires, and it fires only for the one shape that
-/// needed it.**
-///
-/// Both answers are correct whichever path served them — that is the
-/// whole risk this pair exists to close: a case asserting only the
-/// answer would pass identically whether the routing predicate has ever
-/// fired once. `SpySearch::reached` is the observable that tells the two
-/// apart, over the one port a routed query has to touch and a
-/// kind-scoped one never does.
+/// **A type named alone is answered from the State**: an overdue read that names a type
+/// and no kind finds the thing that holds the type's key, leaves out the thing that does
+/// not, says its candidates were not cut short, and never asks the search port.
 #[tokio::test]
-async fn a_type_only_overdue_read_routes_through_search_and_a_kind_scoped_one_never_does() {
-    // **The positive: no kind, no subject, a declared type and overdue —
-    // exactly the shape `graph::walk` cannot answer without a full read.**
-    let memory = shared_memory();
-    let setup = handler_on(memory.clone(), Arc::new(SpySearch::default()));
-    // The real build ships "runs-out" at every boot (seed.rs); a bare
-    // test store starts with no declared types at all, so this declares
-    // the same shape by hand.
-    setup
+async fn a_type_only_overdue_read_finds_the_holders_and_asks_no_search() {
+    let spy = Arc::new(SpySearch::default());
+    let jojobot = handler_on(shared_memory(), spy.clone());
+    // The real build ships "runs-out" at every boot (seed.rs); a bare test store
+    // starts with no declared types at all, so this declares the same shape by hand.
+    jojobot
         .declare_type(Parameters(DeclareTypeArgs {
             must: None,
             request_id: None,
@@ -1368,29 +1340,19 @@ async fn a_type_only_overdue_read_routes_through_search_and_a_kind_scoped_one_ne
         }))
         .await
         .expect("declare_type ok");
-    ensure(&setup, "thing:battery").await;
+    ensure(&jojobot, "thing:teapot").await;
+    ensure(&jojobot, "thing:battery").await;
     capture_ok(
-        &setup,
+        &jojobot,
         CaptureArgs {
-            sets: Some(
-                [(attention::RUNS_OUT.to_string(), "2026-01-01".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
+            sets: Some([(attention::RUNS_OUT.to_string(), "2026-01-01".to_string())].into()),
             ..capture_args("thing:battery", "the spare battery")
         },
     )
     .await;
-    let battery = captured(&memory, "thing:battery").await;
-    let spy = Arc::new(SpySearch::answering(vec![Hit::Entity {
-        entity: battery,
-        doc_id: "doc-battery".into(),
-        edges: vec![],
-        answers: None,
-    }]));
-    let routed = handler_on(memory.clone(), spy.clone());
+    let asked_before = spy.reached();
     let found = recall_json(
-        &routed,
+        &jojobot,
         RecallArgs {
             answers_type: Some("runs-out".into()),
             overdue: Some(OverdueArgs {
@@ -1400,162 +1362,12 @@ async fn a_type_only_overdue_read_routes_through_search_and_a_kind_scoped_one_ne
         },
     )
     .await;
+    assert_eq!(handles(&found), ["thing:battery"], "{found}");
+    assert_eq!(found["candidates_capped"], false, "{found}");
     assert_eq!(
-        found["objects"][0]["id"], "thing:battery",
-        "the routed read did not find what its own search port handed it: {found}",
-    );
-    assert!(
-        spy.reached(),
-        "a type-only, kind-less, subject-less query never asked the search port at all",
-    );
-    assert_eq!(
-        spy.query().answers_type.as_ref().map(|t| t.name.as_str()),
-        Some("runs-out"),
-        "the search port was asked, but not for the type the call actually named",
-    );
-
-    // **The negative that exercises the SAME guard**: the type is still
-    // named, but a kind is too — kind alone already makes `graph::walk`
-    // cheap, so this must stay on the old path exactly as a bare kind
-    // query does. This is what a "route everything with a type" break
-    // catches that the rhythm case below cannot, because the rhythm case
-    // never names a type at all. Same store as the positive half, so
-    // "runs-out" is already a declared type here.
-    let guarded = Arc::new(SpySearch::default());
-    let kind_and_type = handler_on(memory, guarded.clone());
-    let _ = recall_json(
-        &kind_and_type,
-        RecallArgs {
-            kind: Some("thing".into()),
-            answers_type: Some("runs-out".into()),
-            overdue: Some(OverdueArgs {
-                as_of: Some("2026-06-01".into()),
-            }),
-            ..of_nothing()
-        },
-    )
-    .await;
-    assert!(
-        !guarded.reached(),
-        "a query naming both a kind and a type reached the search port anyway",
-    );
-
-    // **The negative, same case: a kind-scoped overdue read — every
-    // existing caller, rhythms included — must still never touch search
-    // at all.** A predicate that routes everything would pass the
-    // positive half above and this is the only thing that catches it.
-    let rhythm_memory = shared_memory();
-    let rhythm_setup = handler_on(rhythm_memory.clone(), Arc::new(SpySearch::default()));
-    make_bot(&rhythm_setup, "otto").await;
-    a_rhythm(&rhythm_setup, "descale", "7", "2026-01-01").await;
-    let untouched = Arc::new(SpySearch::default());
-    let kind_scoped = handler_on(rhythm_memory, untouched.clone());
-    let overdue = recall_json(
-        &kind_scoped,
-        RecallArgs {
-            kind: Some("rhythm".into()),
-            overdue: Some(OverdueArgs {
-                as_of: Some("2026-06-01".into()),
-            }),
-            ..of_nothing()
-        },
-    )
-    .await;
-    assert_eq!(
-        handles(&overdue),
-        vec!["rhythm:descale".to_string()],
-        "the kind-scoped read itself broke: {overdue}",
-    );
-    assert!(
-        !untouched.reached(),
-        "a kind-scoped overdue query reached the search port, which is the OLD path's job \
-             alone",
-    );
-}
-
-/// 🚨 **The type-only search path has its own ceiling, and nothing on the
-/// wire ever said so.** `CARRIER_CANDIDATES_LIMIT` bounds the routed
-/// search itself; a store holding more things than that ceiling still
-/// only ever gets the first slice, and the answer reads as complete
-/// either way.
-///
-/// **Both directions, on the same shape of query, through the real
-/// surface** — a flag that is never `false` is not measuring anything.
-#[tokio::test]
-async fn a_type_only_recall_says_when_it_hit_its_own_candidate_ceiling() {
-    let memory = shared_memory();
-    let setup = handler_on(memory.clone(), Arc::new(SpySearch::default()));
-    setup
-        .declare_type(Parameters(DeclareTypeArgs {
-            must: None,
-            request_id: None,
-            override_token: None,
-            override_reason: None,
-            name: "runs-out".into(),
-            fields: vec![FieldArgs {
-                key: attention::RUNS_OUT.into(),
-                holds: Some("date".into()),
-                folds: None,
-                required: false,
-                one_of: None,
-            }],
-            sid: Some(crate::harness::TEST_SID.into()),
-        }))
-        .await
-        .expect("declare_type ok");
-
-    let one_hit = || Hit::Entity {
-        entity: Entity {
-            folded_names: Vec::new(),
-            id: EntityId("thing:battery".into()),
-            kind: EntityKind::THING,
-            name: "the spare battery".into(),
-            aliases: Vec::new(),
-            source: "user-named".into(),
-            crm: None,
-            parent: None,
-            boot: Boot::OnDemand,
-            merged_into: None,
-            badge: None,
-            archived: None,
-        },
-        doc_id: "doc-battery".into(),
-        edges: Vec::new(),
-        answers: None,
-    };
-
-    let at_ceiling: Vec<Hit> = std::iter::repeat_with(one_hit)
-        .take(CARRIER_CANDIDATES_LIMIT)
-        .collect();
-    let capped_reader = handler_on(memory.clone(), Arc::new(SpySearch::answering(at_ceiling)));
-    let capped = recall_json(
-        &capped_reader,
-        RecallArgs {
-            answers_type: Some("runs-out".into()),
-            ..of_nothing()
-        },
-    )
-    .await;
-    assert_eq!(
-        capped["candidates_capped"], true,
-        "a search answer sitting exactly at the ceiling was not reported as capped: {capped}"
-    );
-
-    let under_ceiling: Vec<Hit> = std::iter::repeat_with(one_hit)
-        .take(CARRIER_CANDIDATES_LIMIT - 1)
-        .collect();
-    let plain_reader = handler_on(memory, Arc::new(SpySearch::answering(under_ceiling)));
-    let plain = recall_json(
-        &plain_reader,
-        RecallArgs {
-            answers_type: Some("runs-out".into()),
-            ..of_nothing()
-        },
-    )
-    .await;
-    assert_eq!(
-        plain["candidates_capped"], false,
-        "an answer one short of the ceiling was reported as capped anyway: {plain}"
+        (asked_before, spy.reached()),
+        (false, false),
+        "the search port was asked"
     );
 }
 
@@ -1572,14 +1384,9 @@ async fn a_type_only_recall_says_when_it_hit_its_own_candidate_ceiling() {
 /// named, and the bare value type is NOT what the answer says it wanted.
 #[tokio::test]
 async fn a_narrowed_key_reports_the_set_it_wanted() {
-    // **A type-only, kind-less, subject-less `answers_type` query routes
-    // through search** — see `type_clause` in search.rs. A setup handler
-    // does the writing; the store it wrote into is what the real handler
-    // reads, its search port told what that write produced.
-    let memory = shared_memory();
-    let setup = handler_on(memory.clone(), Arc::new(SpySearch::default()));
-    ensure(&setup, "person:alpha").await;
-    setup
+    let jojobot = handler();
+    ensure(&jojobot, "person:alpha").await;
+    jojobot
         .declare_type(Parameters(DeclareTypeArgs {
             must: None,
             request_id: None,
@@ -1598,7 +1405,7 @@ async fn a_narrowed_key_reports_the_set_it_wanted() {
         .await
         .expect("declaring a type is accepted");
     capture_ok(
-        &setup,
+        &jojobot,
         CaptureArgs {
             sets: Some(
                 [("worked".to_string(), "overnight".to_string())]
@@ -1609,17 +1416,6 @@ async fn a_narrowed_key_reports_the_set_it_wanted() {
         },
     )
     .await;
-    let alpha = captured(&memory, "person:alpha").await;
-    let jojobot = handler_on(
-        memory,
-        Arc::new(SpySearch::answering(vec![Hit::Entity {
-            entity: alpha,
-            doc_id: "doc-alpha".into(),
-            edges: vec![],
-            answers: None,
-        }])),
-    );
-
     let body = recall_json(
         &jojobot,
         RecallArgs {
@@ -2162,14 +1958,9 @@ async fn a_query_that_narrows_nothing_is_blocked() {
 /// rather than the things that answer it.
 #[tokio::test]
 async fn a_type_query_reaches_a_record_written_with_no_label() {
-    // Same shape as `a_narrowed_key_reports_the_set_it_wanted`: a
-    // type-only query with no kind and no subject routes through search,
-    // so the setup writes and the search port that answers for them are
-    // built apart, over one shared store.
-    let memory = shared_memory();
-    let setup = handler_on(memory.clone(), Arc::new(SpySearch::default()));
-    ensure(&setup, "alpha").await;
-    setup
+    let jojobot = handler();
+    ensure(&jojobot, "alpha").await;
+    jojobot
         .declare_type(Parameters(DeclareTypeArgs {
             must: None,
             request_id: None,
@@ -2188,24 +1979,13 @@ async fn a_type_query_reaches_a_record_written_with_no_label() {
         .await
         .expect("declare_type ok");
     capture_ok(
-        &setup,
+        &jojobot,
         CaptureArgs {
             sets: Some([("odometer".to_string(), "18000".to_string())].into()),
             ..capture_args("person:alpha", "the chain was replaced")
         },
     )
     .await;
-    let alpha = captured(&memory, "person:alpha").await;
-    let jojobot = handler_on(
-        memory,
-        Arc::new(SpySearch::answering(vec![Hit::Entity {
-            entity: alpha,
-            doc_id: "doc-alpha".into(),
-            edges: vec![],
-            answers: None,
-        }])),
-    );
-
     let found = recall_json(
         &jojobot,
         RecallArgs {
@@ -3001,46 +2781,17 @@ async fn a_parent_selects_its_direct_children_and_combines_with_a_kind() {
     assert!(ids(&none).is_empty(), "no child is a person: {none}");
 }
 
-/// **A search port that remembers what it was asked**, over the real index: the
-/// answer it gives is the index's own, so a case built on it cannot pass on a
-/// port that agrees with whatever the caller wanted.
-struct RecordingSearch {
-    inner: jojobot_adapters::search::Retrieval,
-    asked: std::sync::Mutex<Vec<SearchQuery>>,
-}
-
-#[async_trait::async_trait]
-impl jojobot_domain::memory::search::Search for RecordingSearch {
-    fn mail_coverage(&self) -> jojobot_domain::memory::search::Coverage {
-        self.inner.mail_coverage()
-    }
-    fn memory_coverage(&self) -> jojobot_domain::memory::search::Coverage {
-        self.inner.memory_coverage()
-    }
-    fn session_coverage(&self) -> jojobot_domain::memory::search::Coverage {
-        self.inner.session_coverage()
-    }
-
-    async fn search_page(&self, query: &SearchQuery) -> Result<RankedPage, MemoryError> {
-        self.asked.lock().expect("asked").push(query.clone());
-        self.inner.search_page(query).await
-    }
-}
-
 /// **A recall that filters on a key answers the things that carry it.**
 ///
-/// Thirty things, a handful carrying `steward`. A key filter asked of the thing is
-/// a lookup in the index. The answer is the carriers that pass, and a filter
-/// asked of one record is not put to the index, because the index holds what a
-/// thing holds and not what its records say.
-/// The case, over any store: the answers and what the index was asked.
-/// Judge PORT: `over_the_real_store_a_field_filtered_recall_asks_the_index_and_answers_as_before`.
-async fn a_field_filtered_recall_asks_for_the_carriers(
+/// Thirty things, a handful carrying `steward`. The State decides a filter asked of the
+/// thing, and the records decide one asked of a record. Neither asks the search port.
+/// The case, over any store.
+/// Judge PORT: `over_the_real_store_a_field_filtered_recall_answers_the_carriers`.
+async fn a_field_filtered_recall_answers_the_carriers(
     reads: jojobot_domain::log::claims::Reads,
     writes: jojobot_domain::log::claims::Writes,
     writer: jojobot_adapters::writer::Writer,
 ) {
-    use jojobot_adapters::search::{IndexedMemory, Retrieval};
     use jojobot_domain::memory::{NewEntity, NewFact};
 
     let mailboxes = Arc::new(
@@ -3050,12 +2801,7 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
         )
         .serialised_by(writer.serial()),
     );
-    let indexed = Arc::new(IndexedMemory::over_reads(reads.clone(), writer).expect("index opens"));
-    indexed.rebuild().await.expect("index fills");
-    let port = Arc::new(RecordingSearch {
-        inner: Retrieval::new(indexed.index(), vec![indexed.clone()]),
-        asked: std::sync::Mutex::new(Vec::new()),
-    });
+    let port = Arc::new(SpySearch::default());
     let jojobot = Jojobot::new(
         crate::MemoryPorts {
             reads: reads.clone(),
@@ -3134,69 +2880,49 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
         compare: None,
         scope: scope.map(str::to_string),
     };
-    // Asks one recall and returns the ids it answered with and the holding the
-    // index was asked for.
-    let ask = |filters: Vec<KeyFilterArgs>| {
-        let (jojobot, port) = (&jojobot, &port);
-        async move {
-            let asked = port.asked.lock().expect("asked").len();
-            let answer = recall_json(
-                jojobot,
-                RecallArgs {
-                    fields: Some(filters),
-                    ..of_nothing()
-                },
-            )
-            .await;
-            let mut ids: Vec<String> = answer["objects"]
-                .as_array()
-                .expect("objects")
-                .iter()
-                .map(|o| o["id"].as_str().expect("id").to_string())
-                .collect();
-            ids.sort();
-            let queries: Vec<SearchQuery> = port.asked.lock().expect("asked")[asked..].to_vec();
-            (ids, queries)
-        }
-    };
-
-    // A value nobody holds answers nothing.
-    let (ids, _) = ask(vec![filter("steward", Some("cy"), None)]).await;
-    assert!(ids.is_empty(), "{ids:?}");
-
-    // A key and a value: the four of homer's.
-    let (ids, asked) = ask(vec![filter("steward", Some("homer"), None)]).await;
-    assert_eq!(ids, named(&[0, 7, 10, 20]), "{ids:?}");
-    assert_eq!(
-        asked
-            .iter()
-            .flat_map(|q| q.holding.iter())
-            .map(|h| (h.key.as_str(), h.value.as_deref()))
-            .collect::<Vec<_>>(),
-        [("steward", Some("homer"))],
-        "the index was asked for the key and the value: {asked:?}"
-    );
-
-    // Two filters: the index is asked for both, so the three open ones only.
-    let (ids, _) = ask(vec![
-        filter("steward", Some("homer"), None),
-        filter("status", Some("open"), None),
-    ])
-    .await;
-    assert_eq!(ids, named(&[0, 10, 20]), "{ids:?}");
-
-    // The key alone: everything carrying it.
-    let (ids, _) = ask(vec![filter("steward", None, None)]).await;
-    assert_eq!(ids, named(&[0, 5, 7, 10, 20]), "{ids:?}");
-
-    // The control: a filter asked of one record is not answered by the index, and
-    // the answer is the same.
-    let (ids, asked) = ask(vec![filter("steward", Some("homer"), Some("record"))]).await;
-    assert_eq!(ids, named(&[0, 7, 10, 20]), "{ids:?}");
-    assert!(
-        asked.iter().all(|q| q.holding.is_empty()),
-        "the index is not asked about what only a record says: {asked:?}"
-    );
+    for (what, filters, kept) in [
+        (
+            "a value nobody holds",
+            vec![filter("steward", Some("cy"), None)],
+            &[][..],
+        ),
+        (
+            "a key and a value",
+            vec![filter("steward", Some("homer"), None)],
+            &[0, 7, 10, 20],
+        ),
+        (
+            "two filters, and both must hold",
+            vec![
+                filter("steward", Some("homer"), None),
+                filter("status", Some("open"), None),
+            ],
+            &[0, 10, 20],
+        ),
+        (
+            "the key alone",
+            vec![filter("steward", None, None)],
+            &[0, 5, 7, 10, 20],
+        ),
+        (
+            "a filter asked of one record",
+            vec![filter("steward", Some("homer"), Some("record"))],
+            &[0, 7, 10, 20],
+        ),
+    ] {
+        let answer = recall_json(
+            &jojobot,
+            RecallArgs {
+                fields: Some(filters),
+                ..of_nothing()
+            },
+        )
+        .await;
+        let mut ids = listed(&answer);
+        ids.sort();
+        assert_eq!(ids, named(kept), "{what}: {answer}");
+    }
+    assert!(!port.reached(), "the search port was asked");
 }
 
 /// [`work_with`], by the slug alone.

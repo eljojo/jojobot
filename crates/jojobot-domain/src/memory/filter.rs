@@ -42,6 +42,7 @@
 
 pub mod expression;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use super::types::{Compare, DeclaredType, ValueType, list_holds, list_items};
@@ -120,6 +121,26 @@ impl Lookup for Nothing {
     }
 }
 
+impl Test {
+    /// **Whether a declaration licenses this test of `key` on a thing of `kind`**: a
+    /// `contains` needs a list, an ordering needs its type, and the rest need nothing.
+    pub fn licensed_on(
+        &self,
+        key: &str,
+        kinds: &super::kinds::KindSet,
+        declared: &[DeclaredType],
+        kind: &str,
+    ) -> bool {
+        match self {
+            Test::Contains(_) => declares(kinds, declared, Some(kind), key, |field| field.list),
+            Test::Order(_, holds, _) => declares(kinds, declared, Some(kind), key, |field| {
+                field.holds == *holds
+            }),
+            _ => true,
+        }
+    }
+}
+
 /// **A test of one key's value.**
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leaf {
@@ -130,117 +151,6 @@ pub struct Leaf {
     pub key: Option<String>,
     /// What is asked of the value.
     pub test: Test,
-}
-
-/// **One term an index of the keys a thing holds can look up**: a key, and the
-/// value when equality is asked.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Term {
-    /// The key, trimmed.
-    pub key: String,
-    /// The value the key must hold, whole and trimmed. `None` asks only that the
-    /// key is carried.
-    pub value: Option<String>,
-    /// **A question the search index cannot hold and the store can**: the test a
-    /// leaf makes, asked of [`Reads::keys_holding`](crate::log::claims::Reads::keys_holding).
-    /// Set, the term names no `value` and is not sent to the search index.
-    pub ask: Option<Test>,
-}
-
-/// **What the index says about a tree**: a union of conjunctions of terms.
-/// Every thing the tree selects is in at least one conjunction's carriers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Routed {
-    /// The conjunctions, each a set of terms every one of which must hold. A
-    /// thing answers when it answers any one of them.
-    pub any_of: Vec<Vec<Term>>,
-    /// Whether the carriers are exactly the things the tree selects, and not a
-    /// superset the evaluator still has to cut down.
-    pub exact: bool,
-}
-
-impl Routed {
-    /// **Whether the declarations license what every term asks of a thing of each
-    /// of these kinds.** A `contains` needs a key declared a list and an ordering
-    /// one declared a date or a number, and when a selection names no kind each
-    /// thing is licensed by its own kind's declaration. The store answers by the
-    /// value alone, so where a kind is not licensed its answer is a superset, and
-    /// the walk decides each thing and counts what it leaves out for want of a
-    /// licence. Where every kind is, nothing is left out and the store's answer is
-    /// exact.
-    pub fn licensed_for_every(
-        &self,
-        held: &super::kinds::KindSet,
-        declared: &[DeclaredType],
-        kinds: &[&str],
-    ) -> bool {
-        self.any_of.iter().flatten().all(|term| {
-            let needs = match &term.ask {
-                Some(Test::Contains(_)) => Some(None),
-                Some(Test::Order(_, holds, _)) => Some(Some(*holds)),
-                _ => None,
-            };
-            needs.is_none_or(|holds| {
-                kinds.iter().all(|kind| {
-                    declares(held, declared, Some(kind), &term.key, |field| match holds {
-                        Some(holds) => field.holds == holds,
-                        None => field.list,
-                    })
-                })
-            })
-        })
-    }
-
-    /// **The most conjunctions a tree is turned into.** An `&&` over several
-    /// `in` lists multiplies, and each conjunction is a search.
-    pub const MOST_CONJUNCTIONS: usize = 16;
-}
-
-impl Leaf {
-    /// The terms of this leaf, as [`Filter::routed`] reads them.
-    fn routed(&self) -> Option<Routed> {
-        let key = self.key.as_ref()?.trim().to_string();
-        let one = |value: Option<String>| Term {
-            key: key.clone(),
-            value,
-            ask: None,
-        };
-        let asked_of_the_store = |test: &Test| Routed {
-            any_of: vec![vec![Term {
-                key: key.clone(),
-                value: None,
-                ask: Some(test.clone()),
-            }]],
-            exact: true,
-        };
-        match &self.test {
-            Test::Exists => Some(Routed {
-                any_of: vec![vec![one(None)]],
-                exact: true,
-            }),
-            Test::Equals(wanted) => Some(Routed {
-                any_of: vec![vec![one(Some(wanted.trim().to_string()))]],
-                exact: true,
-            }),
-            Test::In(wanted) if !wanted.is_empty() => Some(Routed {
-                any_of: wanted
-                    .iter()
-                    .map(|value| vec![one(Some(value.trim().to_string()))])
-                    .collect(),
-                exact: true,
-            }),
-            // Held only as "the key is carried": the evaluator decides the rest.
-            Test::In(_) => Some(Routed {
-                any_of: vec![vec![one(None)]],
-                exact: false,
-            }),
-            // The store holds what these ask, value by value, and answers them
-            // as the evaluator would.
-            test @ (Test::NotEquals(_) | Test::NotIn(_) | Test::Contains(_) | Test::Order(..)) => {
-                Some(asked_of_the_store(test))
-            }
-        }
-    }
 }
 
 /// **Which of the four orderings.**
@@ -435,65 +345,40 @@ impl Filter {
         }
     }
 
-    /// **What an index of the keys a thing holds can say about this tree**, or
-    /// `None` when it can say nothing. The one place a tree is turned into index
-    /// terms (rule 498): the walk's candidate set and the search's postings are
-    /// both asked through it.
+    /// **What the values a thing holds decide about this tree**, or `None` when they
+    /// decide nothing. `held` is the value under a key, and `licensed` is whether a
+    /// declaration lets the thing be asked the test ([`Test::licensed_on`]).
     ///
-    /// The answer is a SUPERSET of the things the tree selects, and
-    /// [`Routed::exact`] says when it is no more than that. A leaf is served as
-    /// the key and, for an equality, its value, as the search index holds them.
-    /// **A leaf the search index cannot hold is a term the store answers**
-    /// ([`Term::ask`]): `!=`, `not in`, `contains` and the four orderings are
-    /// asked of [`Reads::keys_holding`](crate::log::claims::Reads::keys_holding), and it
-    /// answers each exactly. `&&` is served by whichever conjuncts are servable,
-    /// so it is exact only when all are; `||` only when every branch is. A
-    /// negation, a reference walk and a test of the value under any key are not
-    /// served. The evaluator decides every candidate it reads, whatever this
-    /// says.
-    pub fn routed(&self) -> Option<Routed> {
-        match self {
-            Filter::Leaf(leaf) => leaf.routed(),
-            Filter::All(children) => {
-                let served: Vec<Option<Routed>> = children.iter().map(Filter::routed).collect();
-                let exact = served
-                    .iter()
-                    .all(|child| child.as_ref().is_some_and(|c| c.exact));
-                let mut any_of: Vec<Vec<Term>> = vec![Vec::new()];
-                let mut routed_any = false;
-                for child in served.into_iter().flatten() {
-                    routed_any = true;
-                    any_of = any_of
-                        .iter()
-                        .flat_map(|held| {
-                            child.any_of.iter().map(move |also| {
-                                let mut joined = held.clone();
-                                joined.extend(also.iter().cloned());
-                                joined
-                            })
-                        })
-                        .collect();
-                    if any_of.len() > Routed::MOST_CONJUNCTIONS {
-                        return None;
-                    }
-                }
-                routed_any.then_some(Routed { any_of, exact })
+    /// A thing that passes a test no declaration licenses is undecided, because the
+    /// walk leaves it out and counts it. So is a negation, a reference walk and a
+    /// test of the value under any key: the walk decides those.
+    pub fn decided_by<'a>(
+        &self,
+        held: &impl Fn(&str) -> Option<Cow<'a, str>>,
+        licensed: &impl Fn(&str, &Test) -> bool,
+    ) -> Option<bool> {
+        let (children, settles) = match self {
+            Filter::Leaf(Leaf {
+                key: Some(key),
+                test,
+            }) => {
+                let key = key.trim();
+                let passes = self.holds_the_value_of_its_key(held(key).as_deref());
+                return (!passes || licensed(key, test)).then_some(passes);
             }
-            Filter::Any(children) => {
-                if children.is_empty() {
-                    return None;
-                }
-                let mut any_of = Vec::new();
-                let mut exact = true;
-                for child in children {
-                    let child = child.routed()?;
-                    exact &= child.exact;
-                    any_of.extend(child.any_of);
-                }
-                (any_of.len() <= Routed::MOST_CONJUNCTIONS).then_some(Routed { any_of, exact })
+            Filter::All(children) => (children, false),
+            Filter::Any(children) => (children, true),
+            _ => return None,
+        };
+        let mut decided = Some(!settles);
+        for child in children {
+            match child.decided_by(held, licensed) {
+                Some(said) if said == settles => return Some(settles),
+                Some(_) => {}
+                None => decided = None,
             }
-            Filter::Not(_) | Filter::Refs { .. } | Filter::Finished => None,
         }
+        decided
     }
 
     /// **The keys the leaves name**, in the order they are met. A leaf that

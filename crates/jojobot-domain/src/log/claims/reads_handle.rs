@@ -431,6 +431,20 @@ impl Reads {
         })?
     }
 
+    /// **The things a tree over keys may keep**, read from the State ([`State::kept_by`]).
+    /// `None` for a tree that may keep a thing holding nothing: its keys leave nobody out.
+    pub async fn kept_by(
+        &self,
+        tree: &memory::filter::Filter,
+        kind: Option<memory::EntityKind>,
+    ) -> Result<Option<(Vec<EntityId>, bool)>, MemoryError> {
+        if tree.decided_by(&|_| None, &|_, _| true) != Some(false) {
+            return Ok(None);
+        }
+        self.leased_values(kind, None).await?;
+        self.at(|state| Some(state.kept_by(tree, kind)))
+    }
+
     /// **The claims on a thing, as a reader is served them.**
     pub async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.named_of("recall", subject.as_str())?;

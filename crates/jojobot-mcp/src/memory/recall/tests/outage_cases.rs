@@ -3,19 +3,13 @@
 
 use super::*;
 
-/// **A recall that filters on a key reads only the things that carry it.**
+/// **A recall that filters on a key answers the things that carry it.**
 ///
-/// Thirty things, a handful carrying `steward`. A key filter asked of the thing is
-/// a lookup in the index, so the walk reads the records of the carriers and of
-/// no other thing; before it, any field filter read every thing's records and
-/// threw most away. The answer is the one the full read gave: the carriers that
-/// pass, in the same objects. A filter asked of one record still reads
-/// everyone, because the index holds what a thing holds and not what its
-/// records say.
+/// The case is [`a_field_filtered_recall_answers_the_carriers`], over the fake store.
 #[tokio::test]
-async fn over_the_fake_a_field_filtered_recall_reads_only_the_things_carrying_the_key() {
+async fn over_the_fake_a_field_filtered_recall_answers_the_carriers() {
     let store = shared_memory();
-    a_field_filtered_recall_asks_for_the_carriers(
+    a_field_filtered_recall_answers_the_carriers(
         store.reads.clone(),
         store.writes.clone(),
         store.writer(),

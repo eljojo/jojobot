@@ -4,7 +4,7 @@
 
 use super::tests::{body, claim, key, object, record, under};
 use super::{ClaimEvent, FieldValue, State};
-use crate::memory::filter::Test;
+use crate::memory::filter::{Filter, Test};
 use crate::memory::{EntityId, WriteClass};
 use crate::session::ROLE_CLAIMED_AT;
 
@@ -157,8 +157,12 @@ fn a_renewal_is_what_every_read_of_the_lease_serves() {
         Some(&at(RENEWED)),
         "the age is the renewal's"
     );
-    let holding =
-        |value: &str| state.keys_holding(ROLE_CLAIMED_AT, &Test::Equals(value.to_string()), None);
+    let holding = |value: &str| {
+        let held = state.keys_holding(ROLE_CLAIMED_AT, &Test::Equals(value.to_string()), None);
+        let tree = Filter::equals(ROLE_CLAIMED_AT, value);
+        assert_eq!(state.kept_by(&tree, None), (held.clone(), true));
+        held
+    };
     assert_eq!(holding(RENEWED), vec![EntityId("role:alpha".to_string())]);
     assert!(
         holding(CLAIMED).is_empty(),

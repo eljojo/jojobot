@@ -476,6 +476,19 @@ impl State {
         }
     }
 
+    /// **Whether the build supplies a value under a key**, to any thing.
+    pub(super) fn supplies(&self, key: &str) -> bool {
+        self.objects
+            .range(ObjectId(import::SUPPLY_PREFIX.to_string())..)
+            .take_while(|(object, _)| object.0.starts_with(import::SUPPLY_PREFIX))
+            .any(|(object, _)| {
+                let record = defaults_record(object);
+                self.streams
+                    .get(&(object.clone(), KeyId(key.to_string())))
+                    .is_some_and(|writes| writes.iter().any(|write| write.record == record))
+            })
+    }
+
     /// **The supply identity under a thing**: the one the boot linked it to, or the
     /// one named for the handle it wears when it was made after the boot.
     fn supplier(&self, subject: &ObjectId) -> Option<ObjectId> {
@@ -2035,6 +2048,11 @@ mod tests {
                 problems.push(format!("{name}: the fields read serves {fields:?}"));
             }
             let found = state.keys_holding("rank", &Test::Exists, None);
+            if state.kept_by(&crate::memory::filter::Filter::exists("rank"), None)
+                != (found.clone(), true)
+            {
+                problems.push(format!("{name}: a tree does not keep {found:?}"));
+            }
             if found.contains(&id(handle)) != rank.is_some() {
                 problems.push(format!("{name}: a key query finds {found:?}"));
             }
