@@ -1,34 +1,36 @@
 //! **The memory writes, through one handle.**
 //!
-//! A [`Writes`] is the twin of [`Reads`](super::Reads): a concrete, cheaply cloned
-//! handle that a caller names instead of the whole memory port. Each write it offers
-//! keeps the port's name, argument types and [`MemoryError`] result, so a caller
-//! changes its type and nothing else, and a write answers, stamps its receipt and maps
-//! its errors exactly as the port's does.
+//! A [`Writes`] is the twin of [`Reads`](super::Reads): a concrete, cheaply cloned handle
+//! on the claims' door to the log. Each verb settles the State, decides over it, and
+//! commits its events with the id of the call as one append.
 //!
-//! **The handle always holds the log.** Each verb decides over the State the log holds and
-//! commits its events through the log's port.
+//! **A verb has one body.** [`Writes::run`] enters it through the writer's queue and tells
+//! the layers that follow the log how it ended. A refusal leaves a body by `?` as a
+//! [`Declined`]; a block is an answer, so [`Writes::guarded`] makes it one.
 
+use std::collections::BTreeMap;
+use std::future::Future;
 use std::sync::Arc;
 
 use jiff::civil::Date;
 
 use super::after_append::{AfterAppend, CallOutcome, Finished, Landed, touched_by};
-use super::capture_write::{Lent, StateView, admit_fact, jobless_actor, jobless_job};
+use super::capture_write::{Admission, Lent, StateView, admit_fact, jobless_actor, jobless_job};
 use super::entity_write::{
-    ArchiveRequest, EntityRefusal, ProseRequest, entity_named, is_supplied_handle,
-    prepare_add_entity, prepare_archive, prepare_overlay_edit, prepare_restore, prepare_set_prose,
+    ArchiveRequest, ProseRequest, entity_named, is_supplied_handle, prepare_add_entity,
+    prepare_archive, prepare_overlay_edit, prepare_restore, prepare_set_prose,
     prepare_update_entity,
 };
 use super::import::live;
-use super::lease_home::{LeaseHome, after_append, renew_in_place, renewal_moment};
+use super::lease_home::{LeaseHome, after_append, check_claim, renew_in_place, renewal_moment};
 use super::patch_write;
-use super::type_change::{FoldOverride, TypeDeclaration};
+use super::type_change::{self, FoldOverride, TypeDeclaration};
 use super::{
     ClaimEvent, Declined, MergeRequest, RenameInputs, RenameRequest, State, job, prepare_merge,
     prepare_rename,
 };
 use crate::clock::Clock;
+use crate::log::command::Log;
 use crate::log::projection::{FamilyPort, Member};
 use crate::log::{Event, ObjectId};
 use crate::memory::mention::{self, roster::NameSource};
@@ -36,21 +38,15 @@ use crate::memory::{
     self as memory, Archived, Entity, EntityId, EntityPatch, Fact, FactAddress, FactPatch, Guarded,
     MemoryError, Merge, NewEntity, NewFact, Retraction, types,
 };
+use crate::request::{Reservation, json_text};
 
 /// **A cheap handle on the memory writes.** Cloning it shares the one write path.
 #[derive(Clone)]
 pub struct Writes {
-    /// The log a moved verb decides over and commits to.
-    log: LogPath,
-}
-
-/// The log a write body reaches, and the clock it stamps with.
-#[derive(Clone)]
-struct LogPath {
-    port: Arc<dyn FamilyPort>,
+    log: Log,
     clock: Clock,
-    /// **A clock a case moves between two writes.** When it is held, the log path reads the
-    /// clock from it at each write, and the fixed `clock` is the one it was made with.
+    /// **A clock a case moves between two writes.** When it is held, each write reads the
+    /// clock from it, and the fixed `clock` is the one the handle was made with.
     hand: Option<Arc<std::sync::Mutex<Clock>>>,
     /// HEARTBEAT (rule 743): where a role's renewals are kept, which a write that
     /// moves a lease tells after its batch has landed.
@@ -58,9 +54,6 @@ struct LogPath {
     /// Where a key for a new thing comes from. A value, so a case can supply a draw
     /// that collides and watch the retry.
     draw: Arc<dyn Fn() -> String + Send + Sync>,
-    /// Where a log-path verb is run, so that its settle, its decision and its append are
-    /// one step of the writer and a second verb sees the first.
-    serial: Option<Serial>,
     /// The layers that follow the log, told once for each write that landed.
     after: Vec<Arc<dyn AfterAppend>>,
 }
@@ -76,22 +69,7 @@ pub type Serial = Arc<
         + Sync,
 >;
 
-/// **How a verb's answer ended the call**, the way the observed store reads it.
-trait Answered {
-    fn ended(&self) -> CallOutcome;
-}
-
-impl<T> Answered for Result<T, MemoryError> {
-    fn ended(&self) -> CallOutcome {
-        match self {
-            Ok(_) => CallOutcome::Ok,
-            Err(MemoryError::Store(_)) => CallOutcome::StoreError,
-            Err(_) => CallOutcome::Refused,
-        }
-    }
-}
-
-/// **One call of a verb on the log path**: which verb, and when it began.
+/// **One call of a verb**: which verb, and when it began to decide.
 struct Call {
     verb: &'static str,
     began: std::time::Instant,
@@ -105,236 +83,124 @@ const KEY_LEN: usize = 6;
 /// How many draws a new key may take before the write gives up.
 const KEY_ATTEMPTS: usize = 64;
 
-impl LogPath {
-    /// The clock this write stamps with: the hand's, when a case holds one.
-    fn clock(&self) -> Clock {
-        match &self.hand {
-            Some(hand) => *hand.lock().expect("the hand of the clock is not poisoned"),
-            None => self.clock,
-        }
+/// What a verb answers: a block is an answer, and any other refusal is an error.
+fn answered<T>(decided: Result<T, Declined>) -> Result<Guarded<T>, MemoryError> {
+    match decided {
+        Ok(written) => Ok(Guarded::Written(written)),
+        Err(Declined::Blocked {
+            attempted,
+            candidates,
+        }) => Ok(Guarded::Blocked {
+            attempted,
+            candidates,
+        }),
+        Err(Declined::Refused(error)) => Err(error),
     }
+}
 
-    fn new(port: Arc<dyn FamilyPort>, clock: Clock) -> LogPath {
-        LogPath {
-            port,
-            clock,
-            hand: None,
-            lease_home: None,
-            draw: Arc::new(|| crate::handle::draw(KEY_LEN)),
-            serial: None,
-            after: Vec::new(),
-        }
+/// [`answered`] the other way, so a body leaves by `?` at a step that blocks.
+fn unblocked<T>(guarded: Guarded<T>) -> Result<T, Declined> {
+    match guarded {
+        Guarded::Written(written) => Ok(written),
+        Guarded::Blocked {
+            attempted,
+            candidates,
+        } => Err(Declined::Blocked {
+            attempted,
+            candidates,
+        }),
     }
+}
 
-    /// Run `read` over the State the log holds, or say the State cannot answer.
-    fn read<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
-        Lent(self.port.as_ref()).view(read)
-    }
+/// A State that does not hold what a landed or staged batch wrote to it.
+fn not_held(what: &str) -> MemoryError {
+    MemoryError::Store(format!("{what} is not held"))
+}
 
-    /// **Which bot each run behind a write on `home` belongs to**: the runs that
-    /// first wrote its claims and the run the write is made in, read at one position.
-    fn run_bots(
-        &self,
-        home: &str,
-        session: Option<&str>,
-    ) -> Result<std::collections::BTreeMap<crate::log::RunId, EntityId>, MemoryError> {
-        Lent(self.port.as_ref()).families(|view| {
-            let mut runs = view.claims.first_runs_on(home);
-            runs.extend(session.map(|run| crate::log::RunId(run.into())));
-            job::run_bots(&view, runs)
-        })?
-    }
+/// **The id of the call, spent with `landed`**, which is what a repeat of the call is
+/// answered. It is taken once the write is decided: a refusal or a block before that leaves
+/// the id unspent.
+fn receipt(landed: String) -> Option<(Reservation, String)> {
+    crate::request::take().map(|reservation| (reservation, landed))
+}
 
-    /// **Commit the claims events of one write as one append**, with the id it spends.
-    async fn append(
-        &self,
-        receipt: Option<(crate::request::Reservation, String)>,
-        claims: &[Event<ClaimEvent>],
-        at: jiff::Timestamp,
-    ) -> Result<(), MemoryError> {
-        let members = claims.iter().cloned().map(Member::Claims).collect();
-        Ok(self.port.submit(receipt, members, at).await?)
-    }
+/// What a repeat of a call that wrote one thing is answered: the handle it wrote.
+fn handle_landed(handle: &EntityId) -> String {
+    format!("{{\"handle\":{}}}", json_text(handle.as_str()))
+}
 
-    /// **The kinds the State holds**, and no others. A State no reconcile has filled with
-    /// kinds declares none, and an empty set refuses every write as an unseeded store:
-    /// the kinds this process has seen declared are not a stand-in for them.
-    fn kinds(&self) -> Result<memory::kinds::KindSet, MemoryError> {
-        Ok(memory::kinds::KindSet::new(
-            self.read(|state| state.declared_kinds())?,
-        ))
-    }
+/// What a repeat of a call that made a thing and a claim about it is answered.
+fn made_landed(handle: &EntityId, fact: &Fact) -> String {
+    format!(
+        "{{\"handle\":{},\"address\":{}}}",
+        json_text(handle.as_str()),
+        json_text(&fact.address().to_string()),
+    )
+}
 
-    /// **Begin a call on the log path**: settle the State, and note the moment the verb
-    /// began, which the layers that follow the log are told it took.
-    async fn entered(&self, verb: &'static str) -> Result<Call, MemoryError> {
-        self.port.settle().await?;
-        Ok(Call {
-            verb,
-            began: std::time::Instant::now(),
+/// The events a decision admitted, as this call writes them.
+fn stamped(
+    events: Vec<ClaimEvent>,
+    at: jiff::Timestamp,
+    session: Option<&str>,
+) -> Vec<Event<ClaimEvent>> {
+    events
+        .into_iter()
+        .map(|payload| live(payload, at, session.map(str::to_string)))
+        .collect()
+}
+
+/// The handle the object an admitted decision revised wears now.
+fn handle_of_revision(state: &State, events: &[ClaimEvent]) -> Result<EntityId, MemoryError> {
+    events
+        .iter()
+        .find_map(|event| match event {
+            ClaimEvent::ObjectRevised { object, .. } => state.handle(object),
+            _ => None,
         })
-    }
+        .ok_or_else(|| MemoryError::Store("no handle".to_string()))
+}
 
-    /// **Tell the layers that follow the log that a write landed.** It runs after the
-    /// append and the heartbeat home, so a layer reads the State and the home as the
-    /// caller will; it is never called for a write that did not land.
-    async fn landed(&self, call: &Call, events: &[Event<ClaimEvent>]) {
-        if self.after.is_empty() {
-            return;
+/// **A write of more than one decision.** Each claim is decided over a copy of the State
+/// with the events decided before it applied, so it finds what the write made or changed;
+/// the batch commits as one append or not at all.
+struct Batch {
+    working: crate::log::projection::FamilyImage,
+    events: Vec<Event<ClaimEvent>>,
+    at: jiff::Timestamp,
+}
+
+impl Batch {
+    /// Stage `events`: apply them to the copy and keep them for the append.
+    fn stage(&mut self, events: Vec<Event<ClaimEvent>>) {
+        for event in &events {
+            let _ = self.working.claims.apply(event);
         }
-        let Ok((touched, names_changed)) = self.read(|state| touched_by(state, events)) else {
-            return;
-        };
-        self.told(call, touched, names_changed).await;
+        self.events.extend(events);
     }
 
-    /// **Tell the layers that follow the log which things a write touched.** A write that
-    /// appended nothing, a plain renewal of a role's lease, names what it touched itself.
-    async fn told(&self, call: &Call, touched: Vec<EntityId>, names_changed: bool) {
-        if self.after.is_empty() {
-            return;
-        }
-        let landed = Landed {
-            verb: call.verb,
-            touched,
-            names_changed,
-            elapsed: call.began.elapsed(),
-        };
-        for hook in &self.after {
-            hook.landed(&landed).await;
-        }
+    /// **Decide `claim` over the copy**, and stage its events. The record it made is
+    /// answered; a block or a refusal stages nothing.
+    async fn admit(
+        &mut self,
+        claim: &NewFact,
+        job: &job::CaptureJob,
+    ) -> Result<super::RecordId, Declined> {
+        let admitted = admit_fact(&self.working, claim, job, self.at).await??;
+        self.stage(admitted.events);
+        Ok(admitted.record)
     }
 
-    /// **What follows a landed batch, in the one order**: the heartbeat home first, then the
-    /// layers that follow the log, so a layer reads the home as the caller will. Every verb
-    /// that appends calls this and nothing else after its append; the call has landed, so
-    /// neither step fails it.
-    async fn after_the_append(
-        &self,
-        call: &Call,
-        events: &[super::Event<super::ClaimEvent>],
-        renewal: Option<&str>,
-    ) {
-        self.kept(events, renewal).await;
-        self.landed(call, events).await;
-    }
-
-    /// **Tell the heartbeat home what a landed batch did to the leases it moved.** The
-    /// call has landed: a home that cannot be written does not fail it.
-    async fn kept(&self, events: &[super::Event<super::ClaimEvent>], renewal: Option<&str>) {
-        if let Some(home) = &self.lease_home {
-            after_append(home.as_ref(), &Lent(self.port.as_ref()), events, renewal).await;
-        }
-    }
-
-    /// **A retraction**, with a companion claim when one is given: the claim archived
-    /// and its account written beside it, decided over the claims State and committed
-    /// as one append.
-    async fn retract(
-        &self,
-        address: &FactAddress,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        session: Option<&str>,
-        claim: Option<NewFact>,
-    ) -> Result<Guarded<(Retraction, Option<Fact>)>, MemoryError> {
-        // Boxed: the decision's future is large, and every caller of the verb holds it.
-        Box::pin(async move {
-            let archive = FactPatch {
-                status: Some(memory::FactStatus::Archived),
-                session: session.map(str::to_string),
-                ..FactPatch::default()
-            };
-            memory::owned::refuse_overlay_keys_in_patch(&archive)?;
-            if let Some(claim) = &claim {
-                memory::owned::refuse_overlay_keys(claim.fields.keys())?;
-            }
-            let call = self.entered("retract").await?;
-            // **The reason is text a reader meets**, so a mention in it is resolved to the
-            // mark of what it names and one that names nothing is refused, as the words of a
-            // claim are, before anything is written.
-            let (reason, _) = Box::pin(mention::prepared_reason(self, reason, true)).await?;
-            let reason = reason.as_deref();
-            // After the settle: a State the port withholds until it settles answers no read
-            // before it.
-            if let Some(claim) = &claim {
-                memory::validate_new_fact_in(&self.kinds()?, claim)?;
-            }
-            // A call that carries no job names no writer for the companion claim,
-            // measures no claim and weighs no boot, as the writes without a job always did.
-            let job = job::current()
-                .unwrap_or_else(|| jobless_job(&crate::actor::Actor::System("retract".into())));
-            let runs = self.run_bots(address.home.as_str(), archive.session.as_deref())?;
-            let (reason, _) = mention::prepared_reason(self, reason, true).await?;
-            let at = self.clock().now();
-            let request = patch_write::request_of(address, archive, caller, runs);
-            let landed = match patch_write::admit_act(
-                &Lent(self.port.as_ref()),
-                request,
-                Some((reason.as_deref(), date)),
-                claim.as_ref(),
-                &job,
-                at,
-            )
-            .await?
-            {
-                Ok(landed) => landed,
-                Err(Declined::Blocked {
-                    attempted,
-                    candidates,
-                }) => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-                Err(Declined::Refused(error)) => return Err(error),
-            };
-            // The id of the call is spent in the batch of the write, once the write is
-            // decided: a refusal or a block before this point leaves the id unspent.
-            let receipt = crate::request::take().map(|reservation| {
-                let taken_back = format!(
-                    "{{\"address\":{}}}",
-                    crate::request::json_text(&address.to_string())
-                );
-                (reservation, taken_back)
-            });
-            self.append(receipt, &landed.staged.events, at).await?;
-            self.after_the_append(&call, &landed.staged.events, None)
-                .await;
-            let held = |record: &crate::log::RecordId| {
-                self.read(|state| state.fact(record))?.ok_or_else(|| {
-                    MemoryError::Store("the act committed and its claim is not held".to_string())
-                })
-            };
-            let (Some(account), edited) = (landed.account.as_ref(), &landed.edited) else {
-                return Err(MemoryError::Store(
-                    "the retraction committed and its account is not held".to_string(),
-                ));
-            };
-            // The facts the answer hands back are rendered as a reader is served them: a claim
-            // keeps the marks it was stored with, and the capture's answer renders them.
-            let mut answered = vec![held(edited)?, held(account)?];
-            answered.extend(landed.claimed.as_ref().map(held).transpose()?);
-            Box::pin(mention::rendered_facts_in(self, &mut answered)).await?;
-            let mut answered = answered.into_iter();
-            let (retracted, record) = (
-                answered.next().expect("the edited claim"),
-                answered.next().expect("the account claim"),
-            );
-            Ok(Guarded::Written((
-                Retraction { retracted, record },
-                answered.next(),
-            )))
-        })
-        .await
+    /// The claim a record made, as the batch holds it.
+    fn fact(&self, record: &super::RecordId) -> Result<Fact, MemoryError> {
+        let fact = self.working.claims.fact(record);
+        fact.ok_or_else(|| not_held("an admitted claim"))
     }
 }
 
 /// The names a write's text mentions are read from the State the log holds.
 #[async_trait::async_trait]
-impl NameSource for LogPath {
+impl NameSource for Writes {
     async fn names(&self, wanted: &memory::Wanted) -> Result<Option<memory::Names>, MemoryError> {
         self.read(|state| Some(state.names_read(wanted)))
     }
@@ -355,26 +221,96 @@ impl NameSource for LogPath {
     }
 }
 
-impl LogPath {
-    /// **Commit what a decision admitted as one append.** The id of the call is spent
-    /// in the same batch, with `landed` as the answer a repeat of the call is given: a
-    /// refusal before this point leaves the id unspent.
-    async fn commit(
+/// The steps of a write, which each verb takes in this order.
+impl Writes {
+    /// **Run one verb in the writer's queue**, and tell the layers that follow the log how
+    /// long the caller waited and how the call ended. The work is boxed here, so the
+    /// caller's future holds a pointer to it.
+    fn run<T: Send + 'static>(
         &self,
-        call: &Call,
-        events: Vec<ClaimEvent>,
-        at: jiff::Timestamp,
+        verb: &'static str,
+        work: impl Future<Output = Result<T, MemoryError>> + Send + 'static,
+    ) -> impl Future<Output = Result<T, MemoryError>> + Send {
+        let work = Box::pin(work);
+        async move {
+            self.log.has_its_writer()?;
+            let began = std::time::Instant::now();
+            let answer = self.log.serially(work).await;
+            let finished = Finished {
+                verb,
+                outcome: match &answer {
+                    Ok(_) => CallOutcome::Ok,
+                    Err(MemoryError::Store(_)) => CallOutcome::StoreError,
+                    Err(_) => CallOutcome::Refused,
+                },
+                elapsed: began.elapsed(),
+            };
+            for hook in &self.after {
+                hook.finished(&finished).await;
+            }
+            answer
+        }
+    }
+
+    /// [`Self::run`], for a verb that a name the guard does not know can block.
+    fn guarded<T: Send + 'static>(
+        &self,
+        verb: &'static str,
+        work: impl Future<Output = Result<T, Declined>> + Send + 'static,
+    ) -> impl Future<Output = Result<Guarded<T>, MemoryError>> + Send {
+        let work = Box::pin(work);
+        self.run(verb, async move { answered(work.await) })
+    }
+
+    /// The clock this write stamps with: the hand's, when a case holds one.
+    fn clock(&self) -> Clock {
+        match &self.hand {
+            Some(hand) => *hand.lock().expect("the hand of the clock is not poisoned"),
+            None => self.clock,
+        }
+    }
+
+    /// The State the log holds, for a decision that reads it more than once.
+    fn lent(&self) -> Lent<'_> {
+        Lent(self.log.port.as_ref())
+    }
+
+    /// Run `read` over the State the log holds, or say the State cannot answer.
+    fn read<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
+        self.lent().view(read)
+    }
+
+    /// **Which bot each run behind a write on `home` belongs to**: the runs that
+    /// first wrote its claims and the run the write is made in, read at one position.
+    fn run_bots(
+        &self,
+        home: &str,
         session: Option<&str>,
-        landed: String,
-    ) -> Result<(), MemoryError> {
-        let events: Vec<Event<ClaimEvent>> = events
-            .into_iter()
-            .map(|payload| live(payload, at, session.map(str::to_string)))
-            .collect();
-        let receipt = crate::request::take().map(|reservation| (reservation, landed));
-        self.append(receipt, &events, at).await?;
-        self.after_the_append(call, &events, None).await;
-        Ok(())
+    ) -> Result<BTreeMap<crate::log::RunId, EntityId>, MemoryError> {
+        self.lent().families(|view| {
+            let mut runs = view.claims.first_runs_on(home);
+            runs.extend(session.map(|run| crate::log::RunId(run.into())));
+            job::run_bots(&view, runs)
+        })?
+    }
+
+    /// **The kinds the State holds**, and no others. A State no reconcile has filled with
+    /// kinds declares none, and an empty set refuses every write as an unseeded store:
+    /// the kinds this process has seen declared are not a stand-in for them.
+    fn kinds(&self) -> Result<memory::kinds::KindSet, MemoryError> {
+        Ok(memory::kinds::KindSet::new(
+            self.read(|state| state.declared_kinds())?,
+        ))
+    }
+
+    /// **Begin a call**: settle the State, and note the moment the verb began, which the
+    /// layers that follow the log are told it took.
+    async fn entered(&self, verb: &'static str) -> Result<Call, MemoryError> {
+        self.log.port.settle().await?;
+        Ok(Call {
+            verb,
+            began: std::time::Instant::now(),
+        })
     }
 
     /// **A key no object holds**, drawn until the State says it is free.
@@ -389,581 +325,372 @@ impl LogPath {
             "no free entity key could be drawn".into(),
         ))
     }
-}
 
-/// **What a repeat of a call that wrote one thing is answered**: the handle it wrote.
-fn handle_landed(handle: &EntityId) -> String {
-    format!(
-        "{{\"handle\":{}}}",
-        crate::request::json_text(handle.as_str())
-    )
-}
-
-/// **A write that decides a claim beside its entity events.** The claim is decided over
-/// a copy of the State with the events decided before it applied, so it finds the thing
-/// the write made or changed; the batch commits as one append or not at all.
-struct Batch {
-    working: crate::log::projection::FamilyImage,
-    events: Vec<Event<ClaimEvent>>,
-    at: jiff::Timestamp,
-}
-
-impl Batch {
-    /// **Decide `claim` over the State the batch holds**, and stage its events. The
-    /// record it made is answered; a block or a refusal stages nothing.
-    async fn admit(
-        &mut self,
-        claim: &NewFact,
-        job: &job::CaptureJob,
-    ) -> Result<Result<super::RecordId, Declined>, MemoryError> {
-        match admit_fact(&self.working, claim, job, self.at).await? {
-            Ok(admitted) => {
-                for event in &admitted.events {
-                    let _ = self.working.claims.apply(event);
-                }
-                self.events.extend(admitted.events);
-                Ok(Ok(admitted.record))
-            }
-            Err(declined) => Ok(Err(declined)),
-        }
-    }
-
-    /// The claim a record made, as the batch holds it.
-    fn fact(&self, record: &super::RecordId) -> Result<Fact, MemoryError> {
-        self.working
-            .claims
-            .fact(record)
-            .ok_or_else(|| MemoryError::Store("an admitted claim is not held".to_string()))
-    }
-}
-
-impl LogPath {
-    /// **Begin a batch with the entity events a decision admitted**, applied to a copy
-    /// of the State.
+    /// **Begin a batch with the events a decision admitted**, applied to a copy of the State.
     fn begin(
         &self,
-        entity_events: Vec<ClaimEvent>,
+        events: Vec<ClaimEvent>,
         at: jiff::Timestamp,
         session: Option<&str>,
     ) -> Result<Batch, MemoryError> {
-        let mut working = Lent(self.port.as_ref()).families(|view| view.to_owned())?;
-        let events: Vec<Event<ClaimEvent>> = entity_events
-            .into_iter()
-            .map(|payload| live(payload, at, session.map(str::to_string)))
-            .collect();
-        for event in &events {
-            let _ = working.claims.apply(event);
-        }
-        Ok(Batch {
-            working,
-            events,
+        let mut batch = Batch {
+            working: self.lent().families(|view| view.to_owned())?,
+            events: Vec::new(),
             at,
-        })
+        };
+        batch.stage(stamped(events, at, session));
+        Ok(batch)
     }
 
-    /// **Commit a batch as one append**, spending the id of the call with `landed`.
-    async fn finish(&self, call: &Call, batch: &Batch, landed: String) -> Result<(), MemoryError> {
-        let receipt = crate::request::take().map(|reservation| (reservation, landed));
-        self.append(receipt, &batch.events, batch.at).await?;
-        self.after_the_append(call, &batch.events, None).await;
+    /// **Append the claims events of one write**, with the id it spends.
+    async fn append(
+        &self,
+        receipt: Option<(Reservation, String)>,
+        events: &[Event<ClaimEvent>],
+        at: jiff::Timestamp,
+    ) -> Result<(), MemoryError> {
+        let members = events.iter().cloned().map(Member::Claims).collect();
+        Ok(self.log.port.submit(receipt, members, at).await?)
+    }
+
+    /// **Commit one write and tell who follows it, in the one order**: the append, the
+    /// heartbeat home, then the layers that follow the log, so a layer reads the home as the
+    /// caller will. The call has landed at the append, so neither later step fails it.
+    async fn commit(
+        &self,
+        call: &Call,
+        events: &[Event<ClaimEvent>],
+        at: jiff::Timestamp,
+        landed: String,
+        renewal: Option<&str>,
+    ) -> Result<(), MemoryError> {
+        self.append(receipt(landed), events, at).await?;
+        self.kept(events, renewal).await;
+        self.landed(call, events).await;
         Ok(())
     }
+
+    /// **Tell the heartbeat home what a landed batch did to the leases it moved.** A home
+    /// that cannot be written does not fail the call.
+    async fn kept(&self, events: &[Event<ClaimEvent>], renewal: Option<&str>) {
+        if let Some(home) = &self.lease_home {
+            after_append(home.as_ref(), &self.lent(), events, renewal).await;
+        }
+    }
+
+    /// **Tell the layers that follow the log that a write landed.** It is never called for
+    /// a write that did not land.
+    async fn landed(&self, call: &Call, events: &[Event<ClaimEvent>]) {
+        if self.after.is_empty() {
+            return;
+        }
+        if let Ok((touched, names_changed)) = self.read(|state| touched_by(state, events)) {
+            self.told(call, touched, names_changed).await;
+        }
+    }
+
+    /// **Tell the layers that follow the log which things a write touched.** A write that
+    /// appended nothing, a plain renewal of a role's lease, names what it touched itself.
+    async fn told(&self, call: &Call, touched: Vec<EntityId>, names_changed: bool) {
+        let landed = Landed {
+            verb: call.verb,
+            touched,
+            names_changed,
+            elapsed: call.began.elapsed(),
+        };
+        for hook in &self.after {
+            hook.landed(&landed).await;
+        }
+    }
+
+    /// **Decide one capture over `view`.** Its words are resolved and the ordered admission
+    /// judges it, which owns the source and reference refusals. A newer heartbeat can still
+    /// refuse the claim of a role before anything commits. A call that carries no job is
+    /// decided under the job of its claim.
+    async fn decide_capture(
+        &self,
+        view: &(impl StateView + Sync),
+        kinds: &memory::kinds::KindSet,
+        fact: NewFact,
+        at: jiff::Timestamp,
+    ) -> Result<Admission, Declined> {
+        memory::validate_new_fact_in(kinds, &fact)?;
+        let (fact, _) = unblocked(Box::pin(mention::prepare_fact(self, fact)).await?)?;
+        let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&fact)));
+        let admitted = Box::pin(admit_fact(view, &fact, &job, at)).await??;
+        if let Some(home) = &self.lease_home {
+            check_claim(home.as_ref(), view, &fact.subject, &fact.fields).await?;
+        }
+        Ok(admitted)
+    }
+
+    /// **A claim captured as one append.** The keys that carry the operator's name are
+    /// refused to a caller before this; the edit of a supplied record writes them.
+    async fn captured(&self, fact: NewFact) -> Result<Fact, Declined> {
+        let call = self.entered("capture").await?;
+        let at = self.clock().now();
+        let kinds = self.kinds()?;
+        let admitted = self.decide_capture(&self.lent(), &kinds, fact, at).await?;
+        let address = self.read(|state| {
+            admitted
+                .events
+                .iter()
+                .find_map(|event| match &event.payload {
+                    ClaimEvent::RecordCreated { claim, .. } => state
+                        .handle(&claim.home)
+                        .map(|home| format!("{home}#{}", claim.label)),
+                    _ => None,
+                })
+        })?;
+        let address = address.map_or_else(|| "null".to_string(), |address| json_text(&address));
+        let landed = format!("{{\"address\":{address}}}");
+        self.commit(&call, &admitted.events, at, landed, None)
+            .await?;
+        let mut stored = self
+            .read(|state| state.fact(&admitted.record))?
+            .ok_or_else(|| not_held("an admitted capture"))?;
+        Box::pin(mention::rendered_fact_after(self, &mut stored)).await?;
+        Ok(stored)
+    }
+
+    /// **An edit of a record the build supplies.** `None` when the handle is no supplied
+    /// record, and the caller edits it as any stored thing. The operator's name and aliases
+    /// are one claim's settings on the record (rule 508): the claim is the edit's own, with
+    /// the settings laid on it when the call carries one. An edit that names no label is that
+    /// claim alone, and the record is answered as the State lists it.
+    async fn overlay_write(
+        &self,
+        handle: &EntityId,
+        patch: &EntityPatch,
+        claim: Option<NewFact>,
+    ) -> Result<Option<(Entity, Option<Fact>)>, Declined> {
+        if !patch.edits_a_label()
+            && let Some(claim) = claim.clone()
+            && self.read(|state| is_supplied_handle(state, handle.as_str()))?
+        {
+            let entity = self.read(|state| entity_named(state, handle.as_str()))??;
+            return Ok(Some((entity, Some(self.captured(claim).await?))));
+        }
+        let decided = self.read(|state| prepare_overlay_edit(state, handle.as_str(), patch))??;
+        let Some(edit) = decided else {
+            return Ok(None);
+        };
+        let carried = claim.is_some();
+        let mut claim = claim.unwrap_or_else(|| {
+            let mut fact = NewFact::about(
+                handle.clone(),
+                format!("Set the {} of this record.", edit.what),
+                self.clock().today_in(&jiff::tz::TimeZone::UTC),
+            );
+            fact.session = patch.session.clone();
+            fact
+        });
+        claim.sets.extend(edit.fields.keys().cloned());
+        claim.fields.extend(edit.fields);
+        let fact = self.captured(claim).await?;
+        Ok(Some((edit.after, carried.then_some(fact))))
+    }
 }
 
-/// The handle the object an admitted decision revised wears now.
-fn handle_of_revision(state: &State, events: &[ClaimEvent]) -> Option<EntityId> {
-    events.iter().find_map(|event| match event {
-        ClaimEvent::ObjectRevised { object, .. } => state.handle(object),
-        _ => None,
-    })
-}
-
+/// How the handle is built.
 impl Writes {
     /// **The handle over the log**: each verb decides over its State and commits through it.
     pub fn over_log(port: Arc<dyn FamilyPort>, clock: Clock) -> Writes {
         Writes {
-            log: LogPath::new(port, clock),
+            log: Log::new(port, "claims"),
+            clock,
+            hand: None,
+            lease_home: None,
+            draw: Arc::new(|| crate::handle::draw(KEY_LEN)),
+            after: Vec::new(),
         }
     }
 
     /// **Stamp with a clock a case moves.** The handle reads the clock from `hand` at each
     /// write, so a case that moves the hand between two writes has them stamped on two days.
     pub fn on_a_clock_that_moves(mut self, hand: Arc<std::sync::Mutex<Clock>>) -> Writes {
-        self.log.hand = Some(hand);
+        self.hand = Some(hand);
         self
     }
 
-    /// **Tell the log path where a role's renewals are kept** (HEARTBEAT, rule 743). A
+    /// **Tell the handle where a role's renewals are kept** (HEARTBEAT, rule 743). A
     /// handle with none writes a role's claim to the log and keeps no home.
     pub fn with_lease_home(mut self, home: Arc<dyn LeaseHome>) -> Writes {
-        self.log.lease_home = Some(home);
+        self.lease_home = Some(home);
         self
     }
 
-    /// **Tell the log path which layer follows the log**: it is told once for each write
+    /// **Tell the handle which layer follows the log**: it is told once for each write
     /// that landed, after the append, with the things the write touched. A handle may
     /// carry several.
     pub fn with_after_append(mut self, hook: Arc<dyn AfterAppend>) -> Writes {
-        self.log.after.push(hook);
+        self.after.push(hook);
         self
     }
 
     /// This handle with another source of keys for new things.
     pub fn drawing(mut self, draw: Arc<dyn Fn() -> String + Send + Sync>) -> Writes {
-        self.log.draw = draw;
+        self.draw = draw;
         self
     }
 
-    /// **Run every verb of the log path in `serial`**, the writer's queue, with an owned
-    /// copy of its call. A handle with none runs a verb in the task that called it.
+    /// **Run every verb in `serial`**, the writer's queue, with an owned copy of its call. A
+    /// handle with none runs a verb in the task that called it.
     pub fn serialised_by(mut self, serial: Serial) -> Writes {
-        self.log.serial = Some(serial);
+        self.log = self.log.serialised_by(serial);
         self
     }
+}
 
-    /// **Whether a verb of the log path enters the writer's queue**, and a refusal of a
-    /// handle that was built wrongly: a log whose port has to run in the writer's queue
-    /// and a handle that holds no runner. Such a verb would be refused from inside the
-    /// store, so it is refused here, before the port is asked anything.
-    fn runs_serially(&self) -> Result<bool, MemoryError> {
-        let log = &self.log;
-        if log.serial.is_none() && log.port.needs_the_writer() {
-            return Err(MemoryError::Store(
-                "this handle commits through the writer's log and holds no runner: build it \
-                 with serialised_by"
-                    .to_string(),
-            ));
-        }
-        Ok(log.serial.is_some())
-    }
-
-    /// **A call of a verb, counted by the layers that follow the log**: how long it took and how
-    /// it ended.
-    async fn counted<T: Answered>(
-        &self,
-        verb: &'static str,
-        work: impl std::future::Future<Output = T>,
-    ) -> T {
-        let began = std::time::Instant::now();
-        let answer = work.await;
-        self.finished(verb, answer.ended(), began.elapsed()).await;
-        answer
-    }
-
-    /// [`Self::counted`], with the work entered through the writer's queue.
-    async fn counted_serially<T: Answered + Send + 'static>(
-        &self,
-        verb: &'static str,
-        work: impl std::future::Future<Output = T> + Send + 'static,
-    ) -> T {
-        let began = std::time::Instant::now();
-        let answer = self.serially(work).await;
-        self.finished(verb, answer.ended(), began.elapsed()).await;
-        answer
-    }
-
-    async fn finished(
-        &self,
-        verb: &'static str,
-        outcome: CallOutcome,
-        elapsed: std::time::Duration,
-    ) {
-        let finished = Finished {
-            verb,
-            outcome,
-            elapsed,
-        };
-        for hook in &self.log.after {
-            hook.finished(&finished).await;
-        }
-    }
-
-    /// **The one place a log-path verb enters the writer's queue**, with the call it owns.
-    async fn serially<T: Send + 'static>(
-        &self,
-        work: impl std::future::Future<Output = T> + Send + 'static,
-    ) -> T {
-        crate::log::command::serially(self.log.serial.as_ref(), work).await
-    }
-
-    // ── entities ──────────────────────────────────────────────────────────
-
-    /// **add_entity, entered through the writer's queue when the handle holds one**; the body is
-    /// [`Self::add_entity_in`].
+/// The verbs on things.
+impl Writes {
+    /// **A creation.** The key is drawn free in the State.
     pub async fn add_entity(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
-        if self.runs_serially()? {
-            let me = self.clone();
-            return self
-                .counted_serially(
-                    "add_entity",
-                    Box::pin(async move { me.add_entity_in(new).await }),
-                )
-                .await;
-        }
-        self.counted("add_entity", Box::pin(self.add_entity_in(new)))
-            .await
-    }
-
-    /// **A creation decided over the claims State and committed as one append.** The
-    /// key is drawn free in the State; a name the guard blocks answers the block and
-    /// appends nothing.
-    async fn add_entity_in(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
-        let log = &self.log;
-        let call = log.entered("add_entity").await?;
-        let key = log.free_key()?;
-        let (events, entity) = match log.read(|state| prepare_add_entity(state, &new, &key))? {
-            Ok(decided) => decided,
-            Err(EntityRefusal::Blocked {
-                attempted,
-                candidates,
-            }) => {
-                return Ok(Guarded::Blocked {
-                    attempted: EntityId(attempted),
-                    candidates,
-                });
-            }
-            Err(refused) => return Err(refused.error()),
-        };
-        let landed = handle_landed(&entity.id);
-        log.commit(
-            &call,
-            events,
-            log.clock().now(),
-            new.session.as_deref(),
-            landed,
-        )
-        .await?;
-        Ok(Guarded::Written(entity))
-    }
-
-    /// **add_entity_with_first_claim, entered through the writer's queue when the handle
-    /// holds one**; the body is [`Self::add_entity_with_first_claim_in`].
-    pub async fn add_entity_with_first_claim(
-        &self,
-        new: NewEntity,
-        first: NewFact,
-    ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        if self.runs_serially()? {
-            let me = self.clone();
-            return self
-                .counted_serially(
-                    "add_entity_with_first_claim",
-                    Box::pin(async move { me.add_entity_with_first_claim_in(new, first).await }),
-                )
-                .await;
-        }
-        self.counted(
-            "add_entity_with_first_claim",
-            Box::pin(self.add_entity_with_first_claim_in(new, first)),
-        )
+        let me = self.clone();
+        self.guarded("add_entity", async move {
+            let call = me.entered("add_entity").await?;
+            let key = me.free_key()?;
+            let (events, entity) = me.read(|state| prepare_add_entity(state, &new, &key))??;
+            let at = me.clock().now();
+            let events = stamped(events, at, new.session.as_deref());
+            me.commit(&call, &events, at, handle_landed(&entity.id), None)
+                .await?;
+            Ok(entity)
+        })
         .await
     }
 
-    /// **A creation and its first claim, decided over the claims State and committed as
-    /// one append.** The claim is decided over the State the creation staged; a block of
-    /// either creates nothing. The engine's own records written beside it are decided
-    /// under the engine's job, after it.
-    async fn add_entity_with_first_claim_in(
+    /// **A creation and its first claim as one append.** A block of either creates nothing.
+    /// The engine's own records written beside the claim are decided under the engine's job,
+    /// after it.
+    pub async fn add_entity_with_first_claim(
         &self,
         new: NewEntity,
-        first: NewFact,
+        mut first: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        let log = &self.log;
-        Box::pin(async move {
+        let me = self.clone();
+        self.guarded("add_entity_with_first_claim", async move {
             memory::owned::refuse_overlay_keys(first.fields.keys())?;
-            if first.subject != new.id {
-                return Err(MemoryError::InvalidFact(format!(
-                    "the first claim is about {}, and the thing being made is {}",
-                    first.subject, new.id
-                )));
-            }
-            let mut first = first;
+            let about = |what: &str, claim: &NewFact| match claim.subject == new.id {
+                true => Ok(()),
+                false => Err(MemoryError::InvalidFact(format!(
+                    "{what} is about {}, and the thing being made is {}",
+                    claim.subject, new.id
+                ))),
+            };
+            about("the first claim", &first)?;
             let also = std::mem::take(&mut first.also_written);
-            let call = log.entered("add_entity_with_first_claim").await?;
-            let kinds = log.kinds()?;
+            let call = me.entered("add_entity_with_first_claim").await?;
+            let kinds = me.kinds()?;
             for record in &also {
-                if record.subject != new.id {
-                    return Err(MemoryError::InvalidFact(format!(
-                        "a record written with the first claim is about {}, and the thing being made is {}",
-                        record.subject, new.id
-                    )));
-                }
+                about("a record written with the first claim", record)?;
                 memory::validate_new_fact_in(&kinds, record)?;
             }
             memory::validate_new_fact_in(&kinds, &first)?;
-            let (first, _) = match Box::pin(mention::prepare_fact(log, first)).await? {
-                Guarded::Written(prepared) => prepared,
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-            };
-            let key = log.free_key()?;
-            let (events, entity) = match log.read(|state| prepare_add_entity(state, &new, &key))? {
-                Ok(decided) => decided,
-                Err(EntityRefusal::Blocked {
-                    attempted,
-                    candidates,
-                }) => {
-                    return Ok(Guarded::Blocked {
-                        attempted: EntityId(attempted),
-                        candidates,
-                    });
-                }
-                Err(refused) => return Err(refused.error()),
-            };
-            let at = log.clock().now();
-            let mut batch = log.begin(events, at, new.session.as_deref())?;
+            let (first, _) = unblocked(Box::pin(mention::prepare_fact(&me, first)).await?)?;
+            let key = me.free_key()?;
+            let (events, entity) = me.read(|state| prepare_add_entity(state, &new, &key))??;
+            let at = me.clock().now();
+            let mut batch = me.begin(events, at, new.session.as_deref())?;
             let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&first)));
+            let record = Box::pin(batch.admit(&first, &job)).await?;
             // **No run is read for a companion**, so its `door.runs` is empty and
             // the thought and room judgments (`written_by_another`, `is_a_thought`)
             // see no other bot. The one production companion draws no edge, so
             // none of them reads it today.
             let engine = jobless_job(&crate::actor::Actor::System("first_claim".into()))
                 .reading_no_run_bot();
-            let mut landed = None;
-            for (position, record) in std::iter::once(&first).chain(&also).enumerate() {
-                let under = if position == 0 { &job } else { &engine };
-                match Box::pin(batch.admit(record, under)).await? {
-                    Ok(made) if position == 0 => landed = Some(made),
-                    Ok(_) => {}
-                    Err(Declined::Blocked {
-                        attempted,
-                        candidates,
-                    }) => {
-                        return Ok(Guarded::Blocked {
-                            attempted,
-                            candidates,
-                        });
-                    }
-                    Err(Declined::Refused(error)) => return Err(error),
-                }
+            for record in &also {
+                Box::pin(batch.admit(record, &engine)).await?;
             }
-            let record = landed
-                .ok_or_else(|| MemoryError::Store("an admitted first claim is not held".into()))?;
             let mut fact = batch.fact(&record)?;
-            let landed = format!(
-                "{{\"handle\":{},\"address\":{}}}",
-                crate::request::json_text(entity.id.as_str()),
-                crate::request::json_text(&fact.address().to_string()),
-            );
-            log.finish(&call, &batch, landed).await?;
-            Box::pin(mention::rendered_fact_after(log, &mut fact)).await?;
-            Ok(Guarded::Written((entity, fact)))
+            let landed = made_landed(&entity.id, &fact);
+            me.commit(&call, &batch.events, at, landed, None).await?;
+            Box::pin(mention::rendered_fact_after(&me, &mut fact)).await?;
+            Ok((entity, fact))
         })
         .await
     }
 
-    /// **update_entity, entered through the writer's queue when the handle holds one**; the body is
-    /// [`Self::update_entity_in`].
+    /// **An edit of a thing.** A record the build supplies is edited as one claim's settings
+    /// (rule 508), which is a claim write.
     pub async fn update_entity(
         &self,
         handle: &EntityId,
         patch: EntityPatch,
     ) -> Result<Guarded<Entity>, MemoryError> {
-        if self.runs_serially()? {
-            let (me, handle) = (self.clone(), handle.clone());
-            return self
-                .counted_serially(
-                    "update_entity",
-                    Box::pin(async move { me.update_entity_in(&handle, patch).await }),
-                )
-                .await;
-        }
-        self.counted(
-            "update_entity",
-            Box::pin(self.update_entity_in(handle, patch)),
-        )
+        let (me, handle) = (self.clone(), handle.clone());
+        self.guarded("update_entity", async move {
+            let call = me.entered("update_entity").await?;
+            memory::validate_write_subject_in(&me.kinds()?, &handle)?;
+            if let Some((entity, _)) = me.overlay_write(&handle, &patch, None).await? {
+                return Ok(entity);
+            }
+            let at = me.clock().now();
+            let (events, entity) = me.read(|state| {
+                prepare_update_entity(state, handle.as_str(), &patch, &job::current_actor())
+            })??;
+            let events = stamped(events, at, patch.session.as_deref());
+            me.commit(&call, &events, at, handle_landed(&entity.id), None)
+                .await?;
+            Ok(entity)
+        })
         .await
     }
 
-    async fn update_entity_in(
-        &self,
-        handle: &EntityId,
-        patch: EntityPatch,
-    ) -> Result<Guarded<Entity>, MemoryError> {
-        let log = &self.log;
-        let call = log.entered("update_entity").await?;
-        memory::validate_write_subject_in(&log.kinds()?, handle)?;
-        // A record the build supplies is edited as one claim's settings (rule 508),
-        // which is a claim write decided over the State.
-        if let Some(done) = self.overlay_write(log, handle, &patch, None).await? {
-            return Ok(match done {
-                Guarded::Written((entity, _)) => Guarded::Written(entity),
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => Guarded::Blocked {
-                    attempted,
-                    candidates,
-                },
-            });
-        }
-        let at = log.clock().now();
-        let session = patch.session.clone();
-        let (events, entity) = match log.read(|state| {
-            prepare_update_entity(state, handle.as_str(), &patch, &job::current_actor())
-        })? {
-            Ok(decided) => decided,
-            Err(EntityRefusal::Blocked {
-                attempted,
-                candidates,
-            }) => {
-                return Ok(Guarded::Blocked {
-                    attempted: EntityId(attempted),
-                    candidates,
-                });
-            }
-            Err(refused) => return Err(refused.error()),
-        };
-        let landed = handle_landed(&entity.id);
-        log.commit(&call, events, at, session.as_deref(), landed)
-            .await?;
-        Ok(Guarded::Written(entity))
-    }
-
-    /// **update_entity_with_claim, entered through the writer's queue when the handle
-    /// holds one**; the body is [`Self::update_entity_with_claim_in`].
+    /// **An edit of a thing and a claim about it as one append.** The claim is decided over
+    /// the State the edit staged; a block of either writes neither. An edit of a record the
+    /// build supplies is a claim write of its own, decided on the overlay.
     pub async fn update_entity_with_claim(
         &self,
         handle: &EntityId,
         patch: EntityPatch,
         claim: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        if self.runs_serially()? {
-            let (me, handle) = (self.clone(), handle.clone());
-            return self
-                .counted_serially(
-                    "update_entity_with_claim",
-                    Box::pin(
-                        async move { me.update_entity_with_claim_in(&handle, patch, claim).await },
-                    ),
-                )
-                .await;
-        }
-        self.counted(
-            "update_entity_with_claim",
-            Box::pin(self.update_entity_with_claim_in(handle, patch, claim)),
-        )
-        .await
-    }
-
-    /// **An edit of a thing and a claim about it, decided over the claims State and
-    /// committed as one append.** The claim is decided over the State the edit staged; a
-    /// block of either writes neither. An edit of a record the build supplies is a claim
-    /// write of its own, decided on the overlay.
-    async fn update_entity_with_claim_in(
-        &self,
-        handle: &EntityId,
-        patch: EntityPatch,
-        claim: NewFact,
-    ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        let log = &self.log;
-        Box::pin(async move {
+        let (me, handle) = (self.clone(), handle.clone());
+        self.guarded("update_entity_with_claim", async move {
             memory::owned::refuse_overlay_keys(claim.fields.keys())?;
-            let call = log.entered("update_entity_with_claim").await?;
-            let kinds = log.kinds()?;
-            memory::validate_write_subject_in(&kinds, handle)?;
-            if claim.subject != *handle {
+            let call = me.entered("update_entity_with_claim").await?;
+            let kinds = me.kinds()?;
+            memory::validate_write_subject_in(&kinds, &handle)?;
+            if claim.subject != handle {
                 return Err(MemoryError::InvalidFact(format!(
                     "the claim is about {}, and the thing being edited is {handle}",
                     claim.subject
-                )));
+                ))
+                .into());
             }
             memory::validate_new_fact_in(&kinds, &claim)?;
-            if let Some(done) = self
-                .overlay_write(log, handle, &patch, Some(claim.clone()))
-                .await?
-            {
-                return Ok(match done {
-                    Guarded::Written((entity, Some(fact))) => Guarded::Written((entity, fact)),
-                    Guarded::Written((_, None)) => {
-                        return Err(MemoryError::Store(
-                            "the claim of a supplied edit was not written".to_string(),
-                        ));
-                    }
-                    Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    } => Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    },
-                });
+            let overlay = me.overlay_write(&handle, &patch, Some(claim.clone()));
+            if let Some((entity, fact)) = Box::pin(overlay).await? {
+                let fact = fact.ok_or_else(|| not_held("the claim of a supplied edit"))?;
+                return Ok((entity, fact));
             }
-            let (claim, _) = match Box::pin(mention::prepare_fact(log, claim)).await? {
-                Guarded::Written(prepared) => prepared,
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-            };
-            let session = patch.session.clone();
-            let (events, entity) = if patch == EntityPatch::default() {
+            let (claim, _) = unblocked(Box::pin(mention::prepare_fact(&me, claim)).await?)?;
+            let (events, entity) = me.read(|state| match patch == EntityPatch::default() {
                 // A call that names no change to the thing writes nothing of its own:
                 // the claim is the whole of it.
-                let entity = log
-                    .read(|state| entity_named(state, handle.as_str()))?
-                    .map_err(EntityRefusal::error)?;
-                (Vec::new(), entity)
-            } else {
-                match log.read(|state| {
+                true => entity_named(state, handle.as_str()).map(|entity| (Vec::new(), entity)),
+                false => {
                     prepare_update_entity(state, handle.as_str(), &patch, &job::current_actor())
-                })? {
-                    Ok(decided) => decided,
-                    Err(EntityRefusal::Blocked {
-                        attempted,
-                        candidates,
-                    }) => {
-                        return Ok(Guarded::Blocked {
-                            attempted: EntityId(attempted),
-                            candidates,
-                        });
-                    }
-                    Err(refused) => return Err(refused.error()),
                 }
-            };
-            let at = log.clock().now();
-            let mut batch = log.begin(events, at, session.as_deref())?;
+            })??;
+            let at = me.clock().now();
+            let mut batch = me.begin(events, at, patch.session.as_deref())?;
             let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&claim)));
-            let record = match Box::pin(batch.admit(&claim, &job)).await? {
-                Ok(record) => record,
-                Err(Declined::Blocked {
-                    attempted,
-                    candidates,
-                }) => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-                Err(Declined::Refused(error)) => return Err(error),
-            };
+            let record = Box::pin(batch.admit(&claim, &job)).await?;
             let mut fact = batch.fact(&record)?;
-            log.finish(
-                &call,
-                &batch,
-                crate::request::entity_claim_landed(&entity, &fact),
-            )
-            .await?;
-            Box::pin(mention::rendered_fact_after(log, &mut fact)).await?;
-            Ok(Guarded::Written((entity, fact)))
+            let landed = crate::request::entity_claim_landed(&entity, &fact);
+            me.commit(&call, &batch.events, at, landed, None).await?;
+            Box::pin(mention::rendered_fact_after(&me, &mut fact)).await?;
+            Ok((entity, fact))
         })
         .await
     }
 
-    /// **rename_entity, entered through the writer's queue when the handle holds one**; the body is
-    /// [`Self::rename_entity_in`].
+    /// **A thing given another handle.** The reason a rename was let through is kept as a
+    /// claim, decided over the State the rename staged: made from the thing as it stands and
+    /// the reasons it holds.
     pub async fn rename_entity(
         &self,
         from: &EntityId,
@@ -973,50 +700,8 @@ impl Writes {
         resemblance: memory::Override<'_>,
         session: Option<&str>,
     ) -> Result<Guarded<Entity>, MemoryError> {
-        if self.runs_serially()? {
-            let (me, from, to) = (self.clone(), from.clone(), to.clone());
-            let token = resemblance.token.map(str::to_string);
-            let reason = resemblance.reason.map(str::to_string);
-            let session = session.map(str::to_string);
-            return self
-                .counted_serially(
-                    "rename_entity",
-                    Box::pin(async move {
-                        let resemblance = memory::Override {
-                            token: token.as_deref(),
-                            reason: reason.as_deref(),
-                        };
-                        me.rename_entity_in(
-                            &from,
-                            &to,
-                            parent,
-                            date,
-                            resemblance,
-                            session.as_deref(),
-                        )
-                        .await
-                    }),
-                )
-                .await;
-        }
-        self.counted(
-            "rename_entity",
-            Box::pin(self.rename_entity_in(from, to, parent, date, resemblance, session)),
-        )
-        .await
-    }
-
-    async fn rename_entity_in(
-        &self,
-        from: &EntityId,
-        to: &EntityId,
-        parent: Option<EntityId>,
-        date: Date,
-        resemblance: memory::Override<'_>,
-        session: Option<&str>,
-    ) -> Result<Guarded<Entity>, MemoryError> {
-        let log = &self.log;
-        let call = log.entered("rename_entity").await?;
+        let (me, to, session) = (self.clone(), to.clone(), session.map(str::to_string));
+        let kept_reason = resemblance.kept_reason().map(str::to_string);
         let request = RenameRequest {
             inputs: RenameInputs::current(),
             from: from.clone(),
@@ -1026,218 +711,149 @@ impl Writes {
             token: resemblance.token.map(str::to_string),
             reason: resemblance.reason.map(str::to_string),
         };
-        let events =
-            match log.read(|state| prepare_rename(state, &state.declared_types(), &request))? {
-                Ok(events) => events,
-                Err(Declined::Blocked {
-                    attempted,
-                    candidates,
-                }) => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-                Err(Declined::Refused(error)) => return Err(error),
-            };
-        let object = events.iter().find_map(|event| match event {
-            ClaimEvent::ObjectRevised { object, .. } => Some(object.clone()),
-            _ => None,
-        });
-        let at = log.clock().now();
-        let mut batch = log.begin(events, at, session)?;
-        // The reason a rename was let through is kept as a claim, decided over the State
-        // the rename staged: made from the thing as it stands and the reasons it holds.
-        if let Some(reason) = resemblance.kept_reason() {
-            let object = object.ok_or_else(|| {
-                MemoryError::Store("a rename was admitted for a handle nothing holds".into())
-            })?;
-            let declared = batch.working.claims.declared_types();
-            let name = batch.working.claims.entity(to).map(|entity| entity.name);
-            let held = batch
-                .working
-                .claims
-                .fields_served(&object, &declared)
-                .get(memory::guard::TOLD_APART_BY)
-                .cloned();
-            let name = name.ok_or_else(|| {
-                MemoryError::Store("the renamed thing is not in the State".into())
-            })?;
-            let claim =
-                memory::rename_reason::claim(to, &name, held.as_deref(), reason, date, session);
-            let job = jobless_job(&jobless_actor(&claim));
-            match Box::pin(batch.admit(&claim, &job)).await? {
-                Ok(_) => {}
-                Err(Declined::Blocked { .. }) => {
-                    return Err(MemoryError::InvalidFact(
-                        "the claim that keeps the reason was blocked".into(),
-                    ));
-                }
-                Err(Declined::Refused(error)) => return Err(error),
+        self.guarded("rename_entity", async move {
+            let (call, session) = (me.entered("rename_entity").await?, session.as_deref());
+            let events =
+                me.read(|state| prepare_rename(state, &state.declared_types(), &request))??;
+            let object = events.iter().find_map(|event| match event {
+                ClaimEvent::ObjectRevised { object, .. } => Some(object.clone()),
+                _ => None,
+            });
+            let at = me.clock().now();
+            let mut batch = me.begin(events, at, session)?;
+            if let Some(reason) = &kept_reason {
+                let object = object.ok_or_else(|| {
+                    MemoryError::Store("a rename was admitted for a handle nothing holds".into())
+                })?;
+                let state = &batch.working.claims;
+                let declared = state.declared_types();
+                let held = state
+                    .fields_served(&object, &declared)
+                    .get(memory::guard::TOLD_APART_BY)
+                    .cloned();
+                let name = state.entity(&to).map(|entity| entity.name);
+                let name = name.ok_or_else(|| {
+                    MemoryError::Store("the renamed thing is not in the State".into())
+                })?;
+                let held = held.as_deref();
+                let claim = memory::rename_reason::claim(&to, &name, held, reason, date, session);
+                let job = jobless_job(&jobless_actor(&claim));
+                match Box::pin(batch.admit(&claim, &job)).await {
+                    Err(Declined::Blocked { .. }) => {
+                        return Err(MemoryError::InvalidFact(
+                            "the claim that keeps the reason was blocked".into(),
+                        )
+                        .into());
+                    }
+                    kept => kept?,
+                };
             }
-        }
-        log.finish(&call, &batch, handle_landed(to)).await?;
-        log.read(|state| entity_named(state, to.as_str()))?
-            .map(Guarded::Written)
-            .map_err(EntityRefusal::error)
+            me.commit(&call, &batch.events, at, handle_landed(&to), None)
+                .await?;
+            Ok(me.read(|state| entity_named(state, to.as_str()))??)
+        })
+        .await
     }
 
-    /// **archive_entity, entered through the writer's queue when the handle holds one**; the body is
-    /// [`Self::archive_entity_in`].
+    /// **A thing archived**, with the reason it was.
     pub async fn archive_entity(
         &self,
         id: &EntityId,
         reason: &str,
         session: Option<&str>,
     ) -> Result<Entity, MemoryError> {
-        if self.runs_serially()? {
-            let (me, id, reason) = (self.clone(), id.clone(), reason.to_string());
-            let session = session.map(str::to_string);
-            return self
-                .counted_serially("archive_entity", async move {
-                    me.archive_entity_in(&id, &reason, session.as_deref()).await
-                })
-                .await;
-        }
-        self.counted(
-            "archive_entity",
-            Box::pin(self.archive_entity_in(id, reason, session)),
-        )
+        let (me, id, reason) = (self.clone(), id.clone(), reason.to_string());
+        let session = session.map(str::to_string);
+        self.run("archive_entity", async move {
+            let call = me.entered("archive_entity").await?;
+            memory::validate_write_subject_in(&me.kinds()?, &id)?;
+            let (reason, _) = mention::prepared_reason(&me, Some(&reason), false).await?;
+            let at = me.clock().now();
+            let request = ArchiveRequest {
+                handle: id.to_string(),
+                reason: reason.unwrap_or_default(),
+                actor: job::current_actor(),
+            };
+            let (handle, events) = me.read(|state| {
+                let events = prepare_archive(state, &request, at)?;
+                Ok::<_, MemoryError>((handle_of_revision(state, &events)?, events))
+            })??;
+            let events = stamped(events, at, session.as_deref());
+            me.commit(&call, &events, at, handle_landed(&handle), None)
+                .await?;
+            let mut archived = me.read(|state| entity_named(state, handle.as_str()))??;
+            if let Some(held) = archived.archived.as_mut() {
+                held.reason = mention::rendered_reason_in(&me, &held.reason).await?;
+            }
+            Ok(archived)
+        })
         .await
     }
 
-    async fn archive_entity_in(
-        &self,
-        id: &EntityId,
-        reason: &str,
-        session: Option<&str>,
-    ) -> Result<Entity, MemoryError> {
-        let log = &self.log;
-        let call = log.entered("archive_entity").await?;
-        memory::validate_write_subject_in(&log.kinds()?, id)?;
-        let (reason, _) = mention::prepared_reason(log, Some(reason), false).await?;
-        let reason = reason.unwrap_or_default();
-        let at = log.clock().now();
-        let request = ArchiveRequest {
-            handle: id.to_string(),
-            reason,
-            actor: job::current_actor(),
-        };
-        let (handle, events) = log
-            .read(|state| {
-                prepare_archive(state, &request, at)
-                    .map(|events| (handle_of_revision(state, &events), events))
-            })?
-            .map_err(EntityRefusal::error)?;
-        let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
-        log.commit(&call, events, at, session, handle_landed(&handle))
-            .await?;
-        let mut archived = log
-            .read(|state| entity_named(state, handle.as_str()))?
-            .map_err(EntityRefusal::error)?;
-        if let Some(held) = archived.archived.as_mut() {
-            held.reason = mention::rendered_reason_in(log, &held.reason).await?;
-        }
-        Ok(archived)
-    }
-
-    /// **restore_entity, entered through the writer's queue when the handle holds one**; the body is
-    /// [`Self::restore_entity_in`].
+    /// **An archived thing restored**, with the claim that records it when one is kept. What
+    /// the restore cleared is part of what it returns, because the claim that records the
+    /// restore needs it and a repeat of the call is answered with it.
     pub async fn restore_entity(
         &self,
         id: &EntityId,
         history: Option<&memory::restore_history::RestoreHistory>,
         session: Option<&str>,
     ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
-        if self.runs_serially()? {
-            let (me, id, history) = (self.clone(), id.clone(), history.cloned());
-            let session = session.map(str::to_string);
-            return self
-                .counted_serially(
-                    "restore_entity",
-                    Box::pin(async move {
-                        me.restore_entity_in(&id, history.as_ref(), session.as_deref())
-                            .await
-                    }),
-                )
-                .await;
-        }
-        self.counted(
-            "restore_entity",
-            Box::pin(self.restore_entity_in(id, history, session)),
-        )
-        .await
-    }
-
-    async fn restore_entity_in(
-        &self,
-        id: &EntityId,
-        history: Option<&memory::restore_history::RestoreHistory>,
-        session: Option<&str>,
-    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
-        let log = &self.log;
-        let call = log.entered("restore_entity").await?;
-        let kinds = log.kinds()?;
-        memory::validate_write_subject_in(&kinds, id)?;
-        let ((events, was), handle) = log
-            .read(|state| {
-                prepare_restore(state, id.as_str(), &job::current_actor()).map(|decided| {
-                    let handle = handle_of_revision(state, &decided.0);
-                    (decided, handle)
-                })
-            })?
-            .map_err(EntityRefusal::error)?;
-        let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
-        let claim = history.map(|history| history.claim(&handle, &was, session));
-        if let Some(claim) = &claim {
-            memory::validate_new_fact_in(&kinds, claim)?;
-        }
-        let at = log.clock().now();
-        let mut batch = log.begin(events, at, session)?;
-        let made = match &claim {
-            None => None,
-            Some(claim) => {
+        let (me, id, history) = (self.clone(), id.clone(), history.cloned());
+        let session = session.map(str::to_string);
+        self.run("restore_entity", async move {
+            let (call, session) = (me.entered("restore_entity").await?, session.as_deref());
+            let kinds = me.kinds()?;
+            memory::validate_write_subject_in(&kinds, &id)?;
+            let (handle, events, was) = me.read(|state| {
+                let (events, was) = prepare_restore(state, id.as_str(), &job::current_actor())?;
+                Ok::<_, MemoryError>((handle_of_revision(state, &events)?, events, was))
+            })??;
+            let claim = history.map(|history| history.claim(&handle, &was, session));
+            if let Some(claim) = &claim {
+                memory::validate_new_fact_in(&kinds, claim)?;
+            }
+            let at = me.clock().now();
+            let mut batch = me.begin(events, at, session)?;
+            let mut landed = format!(
+                "{{\"handle\":{},\"archived_at\":{},\"archived_reason\":{}",
+                json_text(handle.as_str()),
+                json_text(&was.at.to_string()),
+                json_text(&was.reason),
+            );
+            let mut fact = None;
+            if let Some(claim) = &claim {
                 let job = jobless_job(&jobless_actor(claim));
-                match Box::pin(batch.admit(claim, &job)).await? {
-                    Ok(record) => Some(record),
+                let record = match Box::pin(batch.admit(claim, &job)).await {
+                    Ok(record) => record,
                     Err(Declined::Blocked { attempted, .. }) => {
                         return Err(MemoryError::InvalidFact(format!(
                             "the claim that records the restore of {attempted} was blocked"
                         )));
                     }
                     Err(Declined::Refused(error)) => return Err(error),
-                }
+                };
+                let made = batch.fact(&record)?;
+                let address = json_text(&made.address().to_string());
+                landed.push_str(&format!(",\"address\":{address}"));
+                fact = Some(made);
             }
-        };
-        let fact = made.as_ref().map(|record| batch.fact(record)).transpose()?;
-        // What the restore cleared is part of what it returned, because the claim that
-        // records the restore needs it and a repeat of the call is answered with it.
-        let mut landed = format!(
-            "{{\"handle\":{},\"archived_at\":{},\"archived_reason\":{}",
-            crate::request::json_text(handle.as_str()),
-            crate::request::json_text(&was.at.to_string()),
-            crate::request::json_text(&was.reason),
-        );
-        if let Some(fact) = &fact {
-            landed.push_str(&format!(
-                ",\"address\":{}",
-                crate::request::json_text(&fact.address().to_string())
-            ));
-        }
-        landed.push('}');
-        log.finish(&call, &batch, landed).await?;
-        let entity = log
-            .read(|state| entity_named(state, handle.as_str()))?
-            .map_err(EntityRefusal::error)?;
-        let was = Archived {
-            reason: mention::rendered_reason_in(log, &was.reason).await?,
-            ..was
-        };
-        Ok((entity, was, fact))
+            landed.push('}');
+            me.commit(&call, &batch.events, at, landed, None).await?;
+            let entity = me.read(|state| entity_named(state, handle.as_str()))??;
+            let was = Archived {
+                reason: mention::rendered_reason_in(&me, &was.reason).await?,
+                ..was
+            };
+            Ok((entity, was, fact))
+        })
+        .await
     }
 
-    /// **merge, entered through the writer's queue when the handle holds one**; the body is
-    /// [`Self::merge_in`].
+    /// **A merge.** The account of the fold, the places of what it moves and the event that
+    /// says who was folded into whom are one batch. The answer names the survivor and the
+    /// account as the State holds them after the commit, and how many claims the plan moved
+    /// from the duplicate.
     pub async fn merge(
         &self,
         folded: &EntityId,
@@ -1247,696 +863,282 @@ impl Writes {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Merge, MemoryError> {
-        if self.runs_serially()? {
-            let (me, folded, survivor, caller) = (
-                self.clone(),
-                folded.clone(),
-                survivor.clone(),
-                caller.clone(),
+        let me = self.clone();
+        let (folded, survivor, caller) = (folded.clone(), survivor.clone(), caller.clone());
+        let (reason, session) = (reason.map(str::to_string), session.map(str::to_string));
+        self.run("merge", async move {
+            let call = me.entered("merge").await?;
+            // The reason is text a reader meets: a mention in it is stored as a mark and one
+            // that names nothing is refused before anything is written, as a claim's words are.
+            let reason = reason.as_deref();
+            let (reason, _) = Box::pin(mention::prepared_reason(&me, reason, true)).await?;
+            // The runs behind the duplicate's claims, so a thought another bot's run wrote
+            // takes no seat in the survivor's room.
+            let runs = me.run_bots(folded.as_str(), None)?;
+            let landed = format!(
+                "{{\"folded\":{},\"survivor\":{}}}",
+                json_text(folded.as_str()),
+                json_text(survivor.as_str())
             );
-            let reason = reason.map(str::to_string);
-            let session = session.map(str::to_string);
-            return self
-                .counted_serially(
-                    "merge",
-                    Box::pin(async move {
-                        me.merge_in(
-                            &folded,
-                            &survivor,
-                            reason.as_deref(),
-                            date,
-                            &caller,
-                            session.as_deref(),
-                        )
-                        .await
-                    }),
-                )
-                .await;
-        }
-        self.counted(
-            "merge",
-            Box::pin(self.merge_in(folded, survivor, reason, date, caller, session)),
-        )
-        .await
-    }
-
-    /// **A merge decided over the claims State and committed as one append through
-    /// the log port.** The account of the fold, the places of what it moves and the
-    /// event that says who was folded into whom are one batch. The receipt names the
-    /// survivor and the account as the State holds them after the commit, and how many
-    /// claims the plan moved from the duplicate.
-    async fn merge_in(
-        &self,
-        folded: &EntityId,
-        survivor: &EntityId,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        session: Option<&str>,
-    ) -> Result<Merge, MemoryError> {
-        let log = &self.log;
-        let call = log.entered("merge").await?;
-        // The reason is text a reader meets: a mention in it is stored as a mark and one that
-        // names nothing is refused before anything is written, as a claim's words are.
-        let (reason, _) = Box::pin(mention::prepared_reason(log, reason, true)).await?;
-        // The runs behind the duplicate's claims, so a thought another bot's run wrote
-        // takes no seat in the survivor's room.
-        let runs = log.run_bots(folded.as_str(), None)?;
-        let request = MergeRequest {
-            folded: folded.clone(),
-            survivor: survivor.clone(),
-            reason,
-            day: date,
-            caller: caller.clone(),
-            runs,
-        };
-        let at = log.clock().now();
-        let (plan, events) = log.read(|state| {
-            let plan =
-                prepare_merge(state, &state.declared_types(), &request).map_err(|declined| {
-                    match declined {
-                        Declined::Refused(refused) => refused,
-                        blocked => MemoryError::Store(format!(
-                            "a merge was blocked, which no merge is: {blocked:?}"
-                        )),
-                    }
-                })?;
-            let staged = super::merge_staged_events(state, &plan, &request, at)?;
-            // The bot that made the fold is the event's actor, filed under the id it
-            // is stored by, as every claim write names its bot.
-            let actor = state.resolve(caller.as_str()).map_or_else(
-                || caller.clone(),
-                |object| EntityId(state.survivor(object).0.clone()),
-            );
-            let origin = super::emit::Origin {
-                actor: Some(crate::actor::Actor::Bot(actor)),
-                run: session.map(str::to_string),
-                written_at: Some(at),
+            let request = MergeRequest {
+                folded,
+                survivor,
+                reason,
+                day: date,
+                caller,
+                runs,
             };
-            let merged = super::emit::merge(
-                plan.folded.clone(),
-                plan.survivor.clone(),
-                plan.records.clone(),
-                plan.writes.clone(),
-                &origin,
-            );
-            let mut events: Vec<_> = staged
-                .into_iter()
-                .map(|payload| Event {
-                    actor: origin.actor.clone(),
-                    ..live(payload, at, origin.run.clone())
-                })
-                .collect();
-            events.push(merged);
-            Ok::<_, MemoryError>((plan, events))
-        })??;
-        // The id of the call is spent in the batch of the merge, as a merge's receipt
-        // always said who was folded into whom.
-        let receipt = crate::request::take().map(|reservation| {
-            (
-                reservation,
-                format!(
-                    "{{\"folded\":{},\"survivor\":{}}}",
-                    crate::request::json_text(&folded.to_string()),
-                    crate::request::json_text(&survivor.to_string())
-                ),
-            )
-        });
-        // The key the folded role is filed under is taken before the append: a read that
-        // fails after it would answer an error for a merge that landed.
-        let folded_key = match memory::role_named_by(folded).is_some() {
-            true => Some(log.read(|state| patch_write::storage_key_in(state, &plan.folded))?),
-            false => None,
-        };
-        // **The receipt is made before the append**, from a copy of the State with the merge
-        // applied, as a creation's is: a read that fails after the commit would answer an
-        // error for a merge that landed, and a retry would be refused as already merged.
-        let account = super::import::record_id(&plan.survivor, &plan.account.0);
-        let (mut survived, mut record) = {
-            let mut staged = log.read(Clone::clone)?;
+            let at = me.clock().now();
+            let (plan, events) = me.read(|state| merge_decided(state, &request, session, at))??;
+            let receipt = receipt(landed);
+            // The key the folded role is filed under is taken before the append: a read that
+            // fails after it would answer an error for a merge that landed.
+            let folded_key = match memory::role_named_by(&request.folded).is_some() {
+                true => Some(me.read(|state| patch_write::storage_key_in(state, &plan.folded))?),
+                false => None,
+            };
+            // **The answer is made before the append**, from a copy of the State with the merge
+            // applied, as a creation's is: a read that fails after the commit would answer an
+            // error for a merge that landed, and a retry would be refused as already merged.
+            let account = super::import::record_id(&plan.survivor, &plan.account.0);
+            let served = |state: &State| {
+                let handle = state.handle(&plan.survivor)?;
+                Some((state.entity(&handle)?, state.fact(&account)?))
+            };
+            let mut staged = me.read(Clone::clone)?;
             for event in &events {
                 let _ = staged.apply(event);
             }
-            let handle = staged.handle(&plan.survivor);
-            handle
-                .and_then(|handle| Some((staged.entity(&handle)?, staged.fact(&account)?)))
-                .ok_or_else(|| {
-                    MemoryError::Store("the merge's survivor and account are not held".to_string())
-                })?
-        };
-        log.append(receipt, &events, at).await?;
-        // The batch has landed. A claim of a seat it writes clears the home of that role,
-        // and so does the fold of a role, whose renewal the survivor does not keep.
-        log.kept(&events, None).await;
-        if let (Some(key), Some(home)) = (&folded_key, &log.lease_home) {
-            let _ = home.clear(key).await;
-        }
-        log.landed(&call, &events).await;
-        // **Best effort from here**: the State as it stands after the commit refines the
-        // receipt when it answers, and the receipt staged above stands when it does not.
-        if let Ok(Some((served, held))) = log.read(|state| {
-            let handle = state.handle(&plan.survivor)?;
-            Some((state.entity(&handle)?, state.fact(&account)?))
-        }) {
-            (survived, record) = (served, held);
-        }
-        let _ = Box::pin(mention::rendered_fact_after(log, &mut record)).await;
-        Ok(Merge {
-            survivor: survived,
-            folded: folded.clone(),
-            record,
-            rehomed: plan.moves.len(),
+            let (mut survivor, mut record) =
+                served(&staged).ok_or_else(|| not_held("the merge's survivor or account"))?;
+            me.append(receipt, &events, at).await?;
+            // The batch has landed. A claim of a seat it writes clears the home of that role,
+            // and so does the fold of a role, whose renewal the survivor does not keep.
+            me.kept(&events, None).await;
+            if let (Some(key), Some(home)) = (&folded_key, &me.lease_home) {
+                let _ = home.clear(key).await;
+            }
+            me.landed(&call, &events).await;
+            // **Best effort from here**: the State as it stands after the commit refines the
+            // answer, and the answer staged above stands when the State does not answer.
+            if let Ok(Some(held)) = me.read(served) {
+                (survivor, record) = held;
+            }
+            let _ = Box::pin(mention::rendered_fact_after(&me, &mut record)).await;
+            Ok(Merge {
+                survivor,
+                folded: request.folded,
+                record,
+                rehomed: plan.moves.len(),
+            })
         })
+        .await
     }
 
-    /// **set_prose, entered through the writer's queue when the handle holds one**; the body is
-    /// [`Self::set_prose_in`].
+    /// **A page replaced.** The answer is the page as a reader is served it.
     pub async fn set_prose(
         &self,
         entity: &EntityId,
         prose: &str,
         session: Option<&str>,
     ) -> Result<String, MemoryError> {
-        if self.runs_serially()? {
-            let (me, entity, prose) = (self.clone(), entity.clone(), prose.to_string());
-            let session = session.map(str::to_string);
-            return self
-                .counted_serially(
-                    "set_prose",
-                    Box::pin(
-                        async move { me.set_prose_in(&entity, &prose, session.as_deref()).await },
-                    ),
-                )
-                .await;
-        }
-        self.counted(
-            "set_prose",
-            Box::pin(self.set_prose_in(entity, prose, session)),
-        )
+        let (me, entity, prose) = (self.clone(), entity.clone(), prose.to_string());
+        let session = session.map(str::to_string);
+        self.run("set_prose", async move {
+            let call = me.entered("set_prose").await?;
+            memory::validate_write_subject_in(&me.kinds()?, &entity)?;
+            let (text, known) = Box::pin(mention::resolved_page(&me, &prose)).await?;
+            let request = ProseRequest {
+                handle: entity.to_string(),
+                prose: text,
+                actor: job::current_actor(),
+            };
+            let (handle, events, stored) = me.read(|state| {
+                let (events, stored) = prepare_set_prose(state, &request)?;
+                Ok::<_, MemoryError>((handle_of_revision(state, &events)?, events, stored))
+            })??;
+            let at = me.clock().now();
+            let events = stamped(events, at, session.as_deref());
+            me.commit(&call, &events, at, handle_landed(&handle), None)
+                .await?;
+            Ok(mention::rendered(&known.kinds, &stored, &known))
+        })
         .await
     }
+}
 
-    /// **A page replaced, decided over the claims State and committed as one append
-    /// through the log port.**
-    async fn set_prose_in(
-        &self,
-        entity: &EntityId,
-        prose: &str,
-        session: Option<&str>,
-    ) -> Result<String, MemoryError> {
-        let log = &self.log;
-        let call = log.entered("set_prose").await?;
-        memory::validate_write_subject_in(&log.kinds()?, entity)?;
-        let (text, known) = Box::pin(mention::resolved_page(log, prose)).await?;
-        let request = ProseRequest {
-            handle: entity.to_string(),
-            prose: text,
-            actor: job::current_actor(),
-        };
-        let (events, stored, handle) = log
-            .read(|state| {
-                prepare_set_prose(state, &request).map(|(events, stored)| {
-                    // The handle the page was written under: the receipt keeps it.
-                    let handle = events.iter().find_map(|event| match event {
-                        super::ClaimEvent::ObjectRevised { object, .. } => state.handle(object),
-                        _ => None,
-                    });
-                    (events, stored, handle)
-                })
-            })?
-            .map_err(EntityRefusal::error)?;
-        let handle = handle.ok_or_else(|| MemoryError::Store("no handle".to_string()))?;
-        let at = log.clock().now();
-        let events: Vec<Event<ClaimEvent>> = events
-            .into_iter()
-            .map(|payload| live(payload, at, session.map(str::to_string)))
-            .collect();
-        // The id of the call is spent in the batch of the write, once the write is
-        // decided: a refusal before this point leaves the id unspent.
-        let receipt = crate::request::take().map(|reservation| {
-            (
-                reservation,
-                format!(
-                    "{{\"handle\":{}}}",
-                    crate::request::json_text(handle.as_str())
-                ),
-            )
-        });
-        log.append(receipt, &events, at).await?;
-        log.after_the_append(&call, &events, None).await;
-        Ok(mention::rendered(&known.kinds, &stored, &known))
-    }
+/// **The plan of a merge and its events**, decided over `state`. The bot that made the fold
+/// is the event's actor, filed under the id it is stored by, as every claim write names its
+/// bot.
+fn merge_decided(
+    state: &State,
+    request: &MergeRequest,
+    session: Option<String>,
+    at: jiff::Timestamp,
+) -> Result<(super::MergePlan, Vec<Event<ClaimEvent>>), MemoryError> {
+    let plan =
+        prepare_merge(state, &state.declared_types(), request).map_err(
+            |declined| match declined {
+                Declined::Refused(refused) => refused,
+                blocked => MemoryError::Store(format!(
+                    "a merge was blocked, which no merge is: {blocked:?}"
+                )),
+            },
+        )?;
+    let staged = super::merge_staged_events(state, &plan, request, at)?;
+    let caller = state.resolve(request.caller.as_str());
+    let actor = caller.map_or_else(
+        || request.caller.clone(),
+        |object| EntityId(state.survivor(object).0.clone()),
+    );
+    let origin = super::emit::Origin {
+        actor: Some(crate::actor::Actor::Bot(actor)),
+        run: session,
+        written_at: Some(at),
+    };
+    let merged = super::emit::merge(
+        plan.folded.clone(),
+        plan.survivor.clone(),
+        plan.records.clone(),
+        plan.writes.clone(),
+        &origin,
+    );
+    let events = staged
+        .into_iter()
+        .map(|payload| Event {
+            actor: origin.actor.clone(),
+            ..live(payload, at, origin.run.clone())
+        })
+        .chain([merged])
+        .collect();
+    Ok((plan, events))
+}
 
-    // ── claims ────────────────────────────────────────────────────────────
-
-    /// **capture, entered through the writer's queue when the handle holds one**; the body is
-    /// [`Self::capture_in`].
+/// The verbs on claims.
+impl Writes {
+    /// **A claim captured.**
     pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        if self.runs_serially()? {
-            let me = self.clone();
-            return self
-                .counted_serially(
-                    "capture",
-                    Box::pin(async move { me.capture_in(fact).await }),
-                )
-                .await;
-        }
-        self.counted("capture", Box::pin(self.capture_in(fact)))
-            .await
-    }
-
-    /// **A claim captured, decided over the claims State and committed as one append
-    /// through the log port.** A call that carries no job is decided under the job of
-    /// its claim.
-    /// **An edit of a record the build supplies, decided over the State.** `None` when the
-    /// handle is no supplied record, and the caller edits it as any stored thing. The
-    /// operator's name and aliases are one claim's settings on the record (rule 508): the claim
-    /// is the edit's own, with the settings laid on it when the call carries one. An edit that
-    /// names no label is that claim alone, and the record is answered as the State lists it.
-    async fn overlay_write(
-        &self,
-        log: &LogPath,
-        handle: &EntityId,
-        patch: &EntityPatch,
-        claim: Option<NewFact>,
-    ) -> Result<Option<Guarded<(Entity, Option<Fact>)>>, MemoryError> {
-        // An edit that names no label of a supplied record is its claim alone.
-        if !patch.edits_a_label()
-            && let Some(claim) = claim.clone()
-            && log.read(|state| is_supplied_handle(state, handle.as_str()))?
-        {
-            let entity = log
-                .read(|state| entity_named(state, handle.as_str()))?
-                .map_err(EntityRefusal::error)?;
-            return Ok(Some(match self.capture_in_as(claim, true).await? {
-                Guarded::Written(fact) => Guarded::Written((entity, Some(fact))),
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => Guarded::Blocked {
-                    attempted,
-                    candidates,
-                },
-            }));
-        }
-        let edit = match log.read(|state| prepare_overlay_edit(state, handle.as_str(), patch))? {
-            Ok(None) => return Ok(None),
-            Ok(Some(edit)) => edit,
-            Err(EntityRefusal::Blocked {
-                attempted,
-                candidates,
-            }) => {
-                return Ok(Some(Guarded::Blocked {
-                    attempted: EntityId(attempted),
-                    candidates,
-                }));
-            }
-            Err(refused) => return Err(refused.error()),
-        };
-        let carried = claim.is_some();
-        let mut claim = claim.unwrap_or_else(|| {
-            let mut fact = NewFact::about(
-                handle.clone(),
-                format!("Set the {} of this record.", edit.what),
-                log.clock().today_in(&jiff::tz::TimeZone::UTC),
-            );
-            fact.session = patch.session.clone();
-            fact
-        });
-        claim.sets.extend(edit.fields.keys().cloned());
-        claim.fields.extend(edit.fields);
-        Ok(Some(match self.capture_in_as(claim, true).await? {
-            Guarded::Written(fact) => Guarded::Written((edit.after, carried.then_some(fact))),
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => Guarded::Blocked {
-                attempted,
-                candidates,
-            },
-        }))
-    }
-
-    /// Check a capture through the same admission as a write, without appending it.
-    pub async fn check_capture(&self, fact: NewFact) -> Result<Guarded<()>, MemoryError> {
-        let log = &self.log;
-        Ok(
-            match self
-                .admit_capture(log, fact, false, log.clock().now())
-                .await?
-            {
-                Guarded::Written(_) => Guarded::Written(()),
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => Guarded::Blocked {
-                    attempted,
-                    candidates,
-                },
-            },
-        )
-    }
-
-    async fn admit_capture(
-        &self,
-        log: &LogPath,
-        fact: NewFact,
-        overlay_allowed: bool,
-        at: jiff::Timestamp,
-    ) -> Result<Guarded<super::capture_write::Admission>, MemoryError> {
-        if !overlay_allowed {
+        let me = self.clone();
+        self.guarded("capture", async move {
             memory::owned::refuse_overlay_keys(fact.fields.keys())?;
-        }
-        memory::validate_new_fact_in(&log.kinds()?, &fact)?;
-        let (fact, _) = match Box::pin(mention::prepare_fact(log, fact)).await? {
-            Guarded::Written(prepared) => prepared,
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => {
-                return Ok(Guarded::Blocked {
-                    attempted,
-                    candidates,
-                });
-            }
-        };
-        let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&fact)));
-        let admitted = match admit_fact(&Lent(log.port.as_ref()), &fact, &job, at).await? {
-            Ok(admitted) => admitted,
-            Err(Declined::Blocked {
-                attempted,
-                candidates,
-            }) => {
-                return Ok(Guarded::Blocked {
-                    attempted,
-                    candidates,
-                });
-            }
-            Err(Declined::Refused(error)) => return Err(error),
-        };
-        // Ordered admission owns the source and reference refusals. A newer
-        // heartbeat can still refuse this candidate before anything commits.
-        if let Some(home) = &log.lease_home {
-            super::lease_home::check_claim(
-                home.as_ref(),
-                &Lent(log.port.as_ref()),
-                &fact.subject,
-                &fact.fields,
-            )
-            .await?;
-        }
-        Ok(Guarded::Written(admitted))
-    }
-
-    async fn capture_in(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        self.capture_in_as(fact, false).await
-    }
-
-    /// **The body of a capture.** The keys that carry the operator's name are refused to a
-    /// caller; the edit of a supplied record writes them, and says so.
-    async fn capture_in_as(
-        &self,
-        fact: NewFact,
-        overlay_allowed: bool,
-    ) -> Result<Guarded<Fact>, MemoryError> {
-        let log = &self.log;
-        // Boxed: the decision's future is large, and every caller of the verb holds it.
-        Box::pin(async move {
-            let call = log.entered("capture").await?;
-            let at = log.clock().now();
-            let admitted = match self.admit_capture(log, fact, overlay_allowed, at).await? {
-                Guarded::Written(admitted) => admitted,
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-            };
-            // The id of the call is spent in the batch of the write, once the write is
-            // decided: a refusal or a block before this point leaves the id unspent.
-            let address = log.read(|state| {
-                admitted
-                    .events
-                    .iter()
-                    .find_map(|event| match &event.payload {
-                        super::ClaimEvent::RecordCreated { claim, .. } => state
-                            .handle(&claim.home)
-                            .map(|home| format!("{home}#{}", claim.label)),
-                        _ => None,
-                    })
-            })?;
-            let receipt = crate::request::take().map(|reservation| {
-                let landed = address
-                    .as_deref()
-                    .map_or_else(|| "null".to_string(), crate::request::json_text);
-                (reservation, format!("{{\"address\":{landed}}}"))
-            });
-            log.append(receipt, &admitted.events, at).await?;
-            log.after_the_append(&call, &admitted.events, None).await;
-            let mut stored = log
-                .read(|state| state.fact(&admitted.record))?
-                .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))?;
-            mention::rendered_fact_after(log, &mut stored).await?;
-            Ok(Guarded::Written(stored))
+            me.captured(fact).await
         })
         .await
     }
 
-    /// **capture_many, entered through the writer's queue when the handle holds one**; the body is
-    /// [`Self::capture_many_in`].
-    pub async fn capture_many(
-        &self,
-        facts: Vec<NewFact>,
-        continuation_of: std::collections::BTreeMap<usize, usize>,
-    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
-        if self.runs_serially()? {
-            let me = self.clone();
-            return self
-                .counted_serially(
-                    "capture_many",
-                    Box::pin(async move { me.capture_many_in(facts, continuation_of).await }),
-                )
-                .await;
-        }
-        self.counted(
-            "capture_many",
-            Box::pin(self.capture_many_in(facts, continuation_of)),
-        )
-        .await
+    /// Check a capture through the same admission as a write, without appending it.
+    pub async fn check_capture(&self, fact: NewFact) -> Result<Guarded<()>, MemoryError> {
+        memory::owned::refuse_overlay_keys(fact.fields.keys())?;
+        let (kinds, at) = (self.kinds()?, self.clock().now());
+        let decided = self.decide_capture(&self.lent(), &kinds, fact, at).await;
+        answered(decided.map(|_| ()))
     }
 
     /// **A group of claims captured in one append.** Each is decided over the State
     /// with the events of the claims before it applied, so a continuation finds its
     /// heading and a size rule sees the claims already staged; a refusal or a block of
     /// any one commits none.
-    async fn capture_many_in(
+    pub async fn capture_many(
         &self,
         facts: Vec<NewFact>,
-        continuation_of: std::collections::BTreeMap<usize, usize>,
+        continuation_of: BTreeMap<usize, usize>,
     ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
-        let log = &self.log;
-        for fact in &facts {
-            memory::owned::refuse_overlay_keys(fact.fields.keys())?;
-        }
-        let job = job::current()
-            .ok_or_else(|| MemoryError::Store("a capture group has no admission job".into()))?;
-        let call = log.entered("capture_many").await?;
-        let kinds = log.kinds()?;
-        let at = log.clock().now();
-        let mut working = Lent(log.port.as_ref()).families(|view| view.to_owned())?;
-        let mut written: Vec<Fact> = Vec::with_capacity(facts.len());
-        let mut events = Vec::new();
-        for (index, mut fact) in facts.into_iter().enumerate() {
-            if let Some(heading) = continuation_of.get(&index) {
-                let heading = written.get(*heading).ok_or_else(|| {
-                    MemoryError::InvalidFact("a continuation must follow its heading".into())
-                })?;
-                fact.fields.insert(
-                    memory::document::CONTINUES.to_string(),
-                    heading.id.0.clone(),
+        let me = self.clone();
+        self.guarded("capture_many", async move {
+            for fact in &facts {
+                memory::owned::refuse_overlay_keys(fact.fields.keys())?;
+            }
+            if job::current().is_none() {
+                return Err(
+                    MemoryError::Store("a capture group has no admission job".into()).into(),
                 );
             }
-            memory::validate_new_fact_in(&kinds, &fact)?;
-            let (fact, _) = match Box::pin(mention::prepare_fact(log, fact)).await? {
-                Guarded::Written(prepared) => prepared,
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
+            let call = me.entered("capture_many").await?;
+            let (kinds, at) = (me.kinds()?, me.clock().now());
+            let mut batch = me.begin(Vec::new(), at, None)?;
+            let mut written: Vec<Fact> = Vec::with_capacity(facts.len());
+            for (index, mut fact) in facts.into_iter().enumerate() {
+                if let Some(heading) = continuation_of.get(&index) {
+                    let heading = written.get(*heading).ok_or_else(|| {
+                        MemoryError::InvalidFact("a continuation must follow its heading".into())
+                    })?;
+                    fact.fields.insert(
+                        memory::document::CONTINUES.to_string(),
+                        heading.id.0.clone(),
+                    );
                 }
-            };
-            let admitted = match Box::pin(admit_fact(&working, &fact, &job, at)).await? {
-                Ok(admitted) => admitted,
-                Err(Declined::Blocked {
-                    attempted,
-                    candidates,
-                }) => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-                Err(Declined::Refused(error)) => return Err(error),
-            };
-            if let Some(home) = &log.lease_home {
-                super::lease_home::check_claim(
-                    home.as_ref(),
-                    &working,
-                    &fact.subject,
-                    &fact.fields,
-                )
-                .await?;
+                let decided = me.decide_capture(&batch.working, &kinds, fact, at);
+                let admitted = Box::pin(decided).await?;
+                batch.stage(admitted.events);
+                written.push(batch.fact(&admitted.record)?);
             }
-            for event in &admitted.events {
-                let _ = working.claims.apply(event);
-            }
-            let stored = working
-                .claims
-                .fact(&admitted.record)
-                .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))?;
-            written.push(stored);
-            events.extend(admitted.events);
-        }
-        if !events.is_empty() {
-            let receipt = crate::request::take().map(|reservation| {
+            if !batch.events.is_empty() {
                 let addresses: Vec<String> = written
                     .iter()
-                    .map(|fact| crate::request::json_text(&fact.address().to_string()))
+                    .map(|fact| json_text(&fact.address().to_string()))
                     .collect();
-                (
-                    reservation,
-                    format!("{{\"addresses\":[{}]}}", addresses.join(",")),
-                )
-            });
-            log.append(receipt, &events, at).await?;
-            log.after_the_append(&call, &events, None).await;
-        }
-        Box::pin(mention::rendered_facts_in(log, &mut written)).await?;
-        Ok(Guarded::Written(written))
+                let landed = format!("{{\"addresses\":[{}]}}", addresses.join(","));
+                me.commit(&call, &batch.events, at, landed, None).await?;
+            }
+            Box::pin(mention::rendered_facts_in(&me, &mut written)).await?;
+            Ok(written)
+        })
+        .await
     }
 
-    /// **update_fact, entered through the writer's queue when the handle holds one**; the body is
-    /// [`Self::update_fact_in`].
+    /// **A claim edited.** The bot each run belongs to is read from the sessions State.
+    ///
+    /// **A role's lease** is read from the State, which lays the last renewal over the
+    /// claim; a renewal that appends nothing is kept in the heartbeat home in place, and
+    /// a write that landed and moved a lease tells the home afterwards ([`after_append`]).
     pub async fn update_fact(
         &self,
         address: &FactAddress,
         patch: FactPatch,
         caller: &EntityId,
     ) -> Result<Guarded<Fact>, MemoryError> {
-        if self.runs_serially()? {
-            let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
-            return self
-                .counted_serially(
-                    "update_fact",
-                    Box::pin(async move { me.update_fact_in(&address, patch, &caller).await }),
-                )
-                .await;
-        }
-        self.counted(
-            "update_fact",
-            Box::pin(self.update_fact_in(address, patch, caller)),
-        )
-        .await
-    }
-
-    /// **A claim edited, decided over the claims State and committed as one append
-    /// through the log port.** The bot each run belongs to is read from the sessions
-    /// State, and what the rules of the declared types found besides a refusal goes
-    /// to the reporter the handle holds.
-    ///
-    /// **A role's lease** is read from the State, which lays the last renewal over the
-    /// claim; a renewal that appends nothing is kept in the heartbeat home in place, and
-    /// a write that landed and moved a lease tells the home afterwards ([`after_append`]).
-    async fn update_fact_in(
-        &self,
-        address: &FactAddress,
-        patch: FactPatch,
-        caller: &EntityId,
-    ) -> Result<Guarded<Fact>, MemoryError> {
-        let log = &self.log;
-        memory::owned::refuse_overlay_keys_in_patch(&patch)?;
-        // Boxed: the decision's future is large, and every caller of the verb holds it.
-        Box::pin(async move {
-            let call = log.entered("update_fact").await?;
-            if let Some(home) = &log.lease_home
+        let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
+        self.guarded("update_fact", async move {
+            memory::owned::refuse_overlay_keys_in_patch(&patch)?;
+            let call = me.entered("update_fact").await?;
+            if let Some(home) = &me.lease_home
                 && let Some(renewed) =
-                    renew_in_place(home.as_ref(), &Lent(log.port.as_ref()), address, &patch).await?
+                    renew_in_place(home.as_ref(), &me.lent(), &address, &patch).await?
             {
                 // The renewal appended nothing: the batch has no events to read the thing
                 // from, so it names the role, which is what the layers re-read.
-                log.told(&call, vec![renewed.home.clone()], false).await;
-                return Ok(Guarded::Written(renewed));
+                me.told(&call, vec![renewed.home.clone()], false).await;
+                return Ok(renewed);
             }
-            let (patch, _) = match Box::pin(mention::prepare_edit(log, address, patch)).await? {
-                Guarded::Written(prepared) => prepared,
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-            };
+            let prepared = Box::pin(mention::prepare_edit(&me, &address, patch)).await?;
+            let (patch, _) = unblocked(prepared)?;
             let renewal = renewal_moment(&patch);
-            let at = log.clock().now();
-            let runs = log.run_bots(address.home.as_str(), patch.session.as_deref())?;
+            let at = me.clock().now();
+            let runs = me.run_bots(address.home.as_str(), patch.session.as_deref())?;
             let heartbeat_fields = (patch.role_move.is_none()
                 && memory::role_named_by(&address.home).is_some())
             .then(|| patch.fields.clone());
-            let request = patch_write::request_of(address, patch, caller, runs);
-            let patched = match patch_write::admit_patch(&Lent(log.port.as_ref()), request, at)? {
-                Ok(patched) => patched,
-                Err(Declined::Blocked {
-                    attempted,
-                    candidates,
-                }) => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-                Err(Declined::Refused(error)) => return Err(error),
-            };
-            if let (Some(home), Some(fields)) = (&log.lease_home, &heartbeat_fields) {
-                super::lease_home::check_claim(
-                    home.as_ref(),
-                    &Lent(log.port.as_ref()),
-                    &address.home,
-                    fields,
-                )
-                .await?;
+            let request = patch_write::request_of(&address, patch, &caller, runs);
+            let patched = patch_write::admit_patch(&me.lent(), request, at)??;
+            if let (Some(home), Some(fields)) = (&me.lease_home, &heartbeat_fields) {
+                check_claim(home.as_ref(), &me.lent(), &address.home, fields).await?;
             }
-            // The id of the call is spent in the batch of the write, once the write is
-            // decided: a refusal or a block before this point leaves the id unspent.
             let landed =
-                log.read(|state| patch_write::landed_of(state, address, &patched.edited))?;
-            let receipt = crate::request::take().map(|reservation| (reservation, landed));
-            log.append(receipt, &patched.staged.events, at).await?;
-            log.after_the_append(&call, &patched.staged.events, renewal.as_deref())
-                .await;
-            let mut stored = log
+                me.read(|state| patch_write::landed_of(state, &address, &patched.edited))?;
+            let events = &patched.staged.events;
+            me.commit(&call, events, at, landed, renewal.as_deref())
+                .await?;
+            let mut stored = me
                 .read(|state| state.fact(&patched.edited))?
-                .ok_or_else(|| {
-                    MemoryError::Store("the edit committed and its claim is not held".to_string())
-                })?;
-            Box::pin(mention::rendered_fact_after(log, &mut stored)).await?;
-            Ok(Guarded::Written(stored))
+                .ok_or_else(|| not_held("the edit committed and its claim"))?;
+            Box::pin(mention::rendered_fact_after(&me, &mut stored)).await?;
+            Ok(stored)
         })
         .await
     }
 
-    /// **retract, entered through the writer's queue when the handle holds one**; the body is
-    /// [`Self::retract_in`].
+    /// **A retraction**: the claim archived and a dated account written beside it, as one
+    /// append.
     pub async fn retract(
         &self,
         address: &FactAddress,
@@ -1945,57 +1147,25 @@ impl Writes {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Retraction, MemoryError> {
-        if self.runs_serially()? {
-            let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
-            let reason = reason.map(str::to_string);
-            let session = session.map(str::to_string);
-            return self
-                .counted_serially(
-                    "retract",
-                    Box::pin(async move {
-                        me.retract_in(
-                            &address,
-                            reason.as_deref(),
-                            date,
-                            &caller,
-                            session.as_deref(),
-                        )
-                        .await
-                    }),
-                )
-                .await;
-        }
-        self.counted(
-            "retract",
-            Box::pin(self.retract_in(address, reason, date, caller, session)),
-        )
+        let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
+        let (reason, session) = (reason.map(str::to_string), session.map(str::to_string));
+        self.run("retract", async move {
+            match answered(
+                me.retracted(address, reason, date, caller, session, None)
+                    .await,
+            )? {
+                Guarded::Written((taken_back, _)) => Ok(taken_back),
+                Guarded::Blocked { .. } => Err(MemoryError::Store(
+                    "a retraction with no companion claim was blocked".to_string(),
+                )),
+            }
+        })
         .await
     }
 
-    /// **A retraction**: the claim archived and a dated account written beside it, as
-    /// one append through the log port.
-    async fn retract_in(
-        &self,
-        address: &FactAddress,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        session: Option<&str>,
-    ) -> Result<Retraction, MemoryError> {
-        let log = &self.log;
-        match log
-            .retract(address, reason, date, caller, session, None)
-            .await?
-        {
-            Guarded::Written((taken_back, _)) => Ok(taken_back),
-            Guarded::Blocked { .. } => Err(MemoryError::Store(
-                "a retraction with no companion claim was blocked".to_string(),
-            )),
-        }
-    }
-
-    /// **retract_with_claim, entered through the writer's queue when the handle holds one**; the body is
-    /// [`Self::retract_with_claim_in`].
+    /// **The retraction and its companion claim as one append.** A refusal or a block
+    /// of the claim returns before the commit, so the retraction is never stored
+    /// without it.
     pub async fn retract_with_claim(
         &self,
         address: &FactAddress,
@@ -2005,144 +1175,142 @@ impl Writes {
         session: Option<&str>,
         claim: NewFact,
     ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
-        if self.runs_serially()? {
-            let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
-            let reason = reason.map(str::to_string);
-            let session = session.map(str::to_string);
-            return self
-                .counted_serially(
-                    "retract_with_claim",
-                    Box::pin(async move {
-                        me.retract_with_claim_in(
-                            &address,
-                            reason.as_deref(),
-                            date,
-                            &caller,
-                            session.as_deref(),
-                            claim,
-                        )
-                        .await
-                    }),
-                )
-                .await;
-        }
-        self.counted(
-            "retract_with_claim",
-            Box::pin(self.retract_with_claim_in(address, reason, date, caller, session, claim)),
-        )
+        let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
+        let (reason, session) = (reason.map(str::to_string), session.map(str::to_string));
+        self.guarded("retract_with_claim", async move {
+            let claim = Some(claim);
+            let (taken_back, claimed) = me
+                .retracted(address, reason, date, caller, session, claim)
+                .await?;
+            let claimed = claimed.ok_or_else(|| not_held("the act committed and its claim"))?;
+            Ok((taken_back, claimed))
+        })
         .await
     }
 
-    /// **The retraction and its companion claim as one append.** A refusal or a block
-    /// of the claim returns before the commit, so the retraction is never stored
-    /// without it.
-    async fn retract_with_claim_in(
+    /// **The body of a retraction**, with a companion claim when one is given. A call that
+    /// carries no job names no writer for the companion claim, measures no claim and weighs no
+    /// boot, as the writes without a job always did.
+    async fn retracted(
         &self,
-        address: &FactAddress,
-        reason: Option<&str>,
+        address: FactAddress,
+        reason: Option<String>,
         date: Date,
-        caller: &EntityId,
-        session: Option<&str>,
-        claim: NewFact,
-    ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
-        let log = &self.log;
-        Ok(
-            match log
-                .retract(address, reason, date, caller, session, Some(claim))
-                .await?
-            {
-                Guarded::Written((taken_back, Some(claimed))) => {
-                    Guarded::Written((taken_back, claimed))
-                }
-                Guarded::Written(_) => {
-                    return Err(MemoryError::Store(
-                        "the act committed and its claim is not held".to_string(),
-                    ));
-                }
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => Guarded::Blocked {
-                    attempted,
-                    candidates,
-                },
-            },
-        )
+        caller: EntityId,
+        session: Option<String>,
+        claim: Option<NewFact>,
+    ) -> Result<(Retraction, Option<Fact>), Declined> {
+        let archive = FactPatch {
+            status: Some(memory::FactStatus::Archived),
+            session,
+            ..FactPatch::default()
+        };
+        memory::owned::refuse_overlay_keys_in_patch(&archive)?;
+        if let Some(claim) = &claim {
+            memory::owned::refuse_overlay_keys(claim.fields.keys())?;
+        }
+        let call = self.entered("retract").await?;
+        // **The reason is text a reader meets**, so a mention in it is resolved to the
+        // mark of what it names and one that names nothing is refused, as the words of a
+        // claim are, before anything is written.
+        let reason = reason.as_deref();
+        let (reason, _) = Box::pin(mention::prepared_reason(self, reason, true)).await?;
+        // After the settle: a State the port withholds until it settles answers no read
+        // before it.
+        if let Some(claim) = &claim {
+            memory::validate_new_fact_in(&self.kinds()?, claim)?;
+        }
+        let job = job::current()
+            .unwrap_or_else(|| jobless_job(&crate::actor::Actor::System("retract".into())));
+        let runs = self.run_bots(address.home.as_str(), archive.session.as_deref())?;
+        let at = self.clock().now();
+        let request = patch_write::request_of(&address, archive, &caller, runs);
+        let retraction = Some((reason.as_deref(), date));
+        let (lent, claim) = (self.lent(), claim.as_ref());
+        let decided = patch_write::admit_act(&lent, request, retraction, claim, &job, at);
+        let landed = Box::pin(decided).await??;
+        let taken_back = format!("{{\"address\":{}}}", json_text(&address.to_string()));
+        self.commit(&call, &landed.staged.events, at, taken_back, None)
+            .await?;
+        let account = landed.account.as_ref();
+        let account = account.ok_or_else(|| not_held("the account of a committed retraction"))?;
+        // The facts the answer hands back are rendered as a reader is served them: a claim
+        // keeps the marks it was stored with, and the capture's answer renders them.
+        let mut facts = Vec::new();
+        for record in [&landed.edited, account].into_iter().chain(&landed.claimed) {
+            let fact = self.read(|state| state.fact(record))?;
+            facts.push(fact.ok_or_else(|| not_held("the act committed and its claim"))?);
+        }
+        Box::pin(mention::rendered_facts_in(self, &mut facts)).await?;
+        let mut facts = facts.into_iter();
+        let retracted = facts.next().expect("the edited claim");
+        let record = facts.next().expect("the account claim");
+        Ok((Retraction { retracted, record }, facts.next()))
     }
+}
 
-    // ── the app's events and the declarations ─────────────────────────────
-
-    /// **record_app_event, entered through the writer's queue when the handle holds one**; the
-    /// body is [`Self::record_app_event_in`].
+/// The app's events and the declarations.
+impl Writes {
+    /// **An app's event, its first claim and the spent attempt as one append.** A race for one
+    /// attempt is settled by the log: a write the log moved under answers a conflict and is
+    /// decided again over what the log holds now, and the winner's attempt is then answered as
+    /// a repeat. The server composed the words of the event from values that cannot spell a
+    /// handle, so nothing is resolved on the way in.
     pub async fn record_app_event(
         &self,
         event: crate::app::AppEvent,
     ) -> Result<crate::app::AppOutcome, MemoryError> {
-        if self.runs_serially()? {
-            let me = self.clone();
-            return self
-                .counted_serially(
-                    "record_app_event",
-                    Box::pin(async move { me.record_app_event_in(event).await }),
-                )
-                .await;
-        }
-        self.counted(
-            "record_app_event",
-            Box::pin(self.record_app_event_in(event)),
-        )
+        use crate::app::AppOutcome;
+        let me = self.clone();
+        self.run("record_app_event", async move {
+            memory::owned::refuse_overlay_keys(event.first.fields.keys())?;
+            if event.first.subject != event.entity.id {
+                return Err(MemoryError::InvalidFact(format!(
+                    "the first claim is about {}, and the thing being made is {}",
+                    event.first.subject, event.entity.id
+                )));
+            }
+            me.log.port.settle().await?;
+            memory::validate_new_fact_in(&me.kinds()?, &event.first)?;
+            for _ in 0..APP_ATTEMPTS {
+                return match answered(Box::pin(me.app_event_once(&event)).await) {
+                    Err(MemoryError::Conflict) => continue,
+                    Err(refused) => Err(refused),
+                    Ok(Guarded::Written(outcome)) => Ok(outcome),
+                    Ok(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    }) => Ok(AppOutcome::Landed(Box::new(Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    }))),
+                };
+            }
+            Err(MemoryError::Conflict)
+        })
         .await
     }
 
-    /// **An app's event, its first claim and the spent attempt, decided over the claims
-    /// State and the ledger and committed as one append.** A race for one attempt is
-    /// settled by the log: a write the log moved under answers a conflict and is decided
-    /// again over what the log holds now, and the winner's attempt is then answered as a
-    /// repeat. The server composed the words of the event from values that cannot spell a
-    /// handle, so nothing is resolved on the way in.
-    async fn record_app_event_in(
-        &self,
-        event: crate::app::AppEvent,
-    ) -> Result<crate::app::AppOutcome, MemoryError> {
-        let log = &self.log;
-        memory::owned::refuse_overlay_keys(event.first.fields.keys())?;
-        if event.first.subject != event.entity.id {
-            return Err(MemoryError::InvalidFact(format!(
-                "the first claim is about {}, and the thing being made is {}",
-                event.first.subject, event.entity.id
-            )));
-        }
-        log.port.settle().await?;
-        memory::validate_new_fact_in(&log.kinds()?, &event.first)?;
-        for _ in 0..APP_ATTEMPTS {
-            match Box::pin(self.record_app_event_once(log, &event)).await {
-                Err(MemoryError::Conflict) => continue,
-                landed => return landed,
-            }
-        }
-        Err(MemoryError::Conflict)
-    }
-
-    /// **One pass of [`Self::record_app_event_in`]**: the attempt's row decides before
+    /// **One pass of [`Self::record_app_event`]**: the attempt's row decides before
     /// anything is written, and is written in the batch of the event it records.
-    async fn record_app_event_once(
+    async fn app_event_once(
         &self,
-        log: &LogPath,
         event: &crate::app::AppEvent,
-    ) -> Result<crate::app::AppOutcome, MemoryError> {
-        use crate::app::{AppOutcome, AppReceipt};
+    ) -> Result<crate::app::AppOutcome, Declined> {
+        use crate::app::AppOutcome;
         use crate::request::events::{AppAttempt, AppKey, LedgerEvent};
-        let call = log.entered("record_app_event").await?;
+        let call = self.entered("record_app_event").await?;
         let key = AppKey {
             app_id: event.app.clone(),
             event_key: event.attempt.clone(),
         };
-        let spent = Lent(log.port.as_ref()).families(|view| view.ledger.app(&key).cloned())?;
+        let spent = self
+            .lent()
+            .families(|view| view.ledger.app(&key).cloned())?;
         if let Some(attempt) = spent {
-            return Ok(if attempt.digest != event.digest {
-                AppOutcome::Conflict
-            } else {
-                AppOutcome::Repeat(attempt.landed)
+            return Ok(match attempt.digest == event.digest {
+                true => AppOutcome::Repeat(attempt.landed),
+                false => AppOutcome::Conflict,
             });
         }
         let job = match job::current() {
@@ -2153,75 +1321,37 @@ impl Writes {
                 jobless_job(&crate::actor::Actor::App(app))
             }
         };
-        let new_key = log.free_key()?;
+        let new_key = self.free_key()?;
         let (events, entity) =
-            match log.read(|state| prepare_add_entity(state, &event.entity, &new_key))? {
-                Ok(decided) => decided,
-                Err(EntityRefusal::Blocked {
-                    attempted,
-                    candidates,
-                }) => {
-                    return Ok(AppOutcome::Landed(Box::new(Guarded::Blocked {
-                        attempted: EntityId(attempted),
-                        candidates,
-                    })));
-                }
-                Err(refused) => return Err(refused.error()),
-            };
-        let at = log.clock().now();
-        let mut batch = log.begin(events, at, event.entity.session.as_deref())?;
-        let record = match Box::pin(batch.admit(&event.first, &job)).await? {
-            Ok(record) => record,
-            Err(Declined::Blocked {
-                attempted,
-                candidates,
-            }) => {
-                return Ok(AppOutcome::Landed(Box::new(Guarded::Blocked {
-                    attempted,
-                    candidates,
-                })));
-            }
-            Err(Declined::Refused(error)) => return Err(error),
-        };
+            self.read(|state| prepare_add_entity(state, &event.entity, &new_key))??;
+        let at = self.clock().now();
+        let mut batch = self.begin(events, at, event.entity.session.as_deref())?;
+        let record = Box::pin(batch.admit(&event.first, &job)).await?;
         let mut fact = batch.fact(&record)?;
-        let receipt = AppReceipt {
-            handle: entity.id.to_string(),
-            address: fact.address().to_string(),
-        };
-        let landed = format!(
-            "{{\"handle\":{},\"address\":{}}}",
-            crate::request::json_text(&receipt.handle),
-            crate::request::json_text(&receipt.address),
-        );
         let attempt = LedgerEvent::AppAttemptCommitted(AppAttempt {
             key,
             digest: event.digest.clone(),
-            landed,
+            landed: made_landed(&entity.id, &fact),
             written_at: at,
         });
         let members = std::iter::once(Member::Ledger(attempt))
             .chain(batch.events.iter().cloned().map(Member::Claims))
             .collect();
-        log.port.submit(None, members, at).await?;
-        log.landed(&call, &batch.events).await;
-        Box::pin(mention::rendered_facts_in(
-            log,
-            std::slice::from_mut(&mut fact),
-        ))
-        .await?;
+        let submitted = self.log.port.submit(None, members, at).await;
+        submitted.map_err(MemoryError::from)?;
+        self.landed(&call, &batch.events).await;
+        Box::pin(mention::rendered_fact_after(self, &mut fact)).await?;
         Ok(AppOutcome::Landed(Box::new(Guarded::Written((
             entity, fact,
         )))))
     }
 
-    /// **declare_type, entered through the writer's queue when the handle holds one**; the
-    /// body is [`Self::declare_type_in`].
     pub async fn declare_type(
         &self,
         declared: types::DeclaredType,
         by_session: Option<&str>,
     ) -> Result<types::DeclaredType, MemoryError> {
-        self.declare_type_job(declared, by_session, None)
+        self.declare(declared, by_session, None)
             .await
             .map(|change| change.declared)
     }
@@ -2234,98 +1364,56 @@ impl Writes {
         token: Option<String>,
         reason: Option<String>,
     ) -> Result<TypeDeclaration, MemoryError> {
-        self.declare_type_job(declared, by_session, Some(FoldOverride { token, reason }))
+        self.declare(declared, by_session, Some(FoldOverride { token, reason }))
             .await
     }
 
-    async fn declare_type_job(
+    /// **A declaration as one append**, with the id of the call spent in the batch. A
+    /// declaration the State already holds appends nothing and answers as landed.
+    async fn declare(
         &self,
         declared: types::DeclaredType,
         by_session: Option<&str>,
         override_words: Option<FoldOverride>,
     ) -> Result<TypeDeclaration, MemoryError> {
-        if self.runs_serially()? {
-            let me = self.clone();
-            let session = by_session.map(str::to_string);
-            return self
-                .counted_serially(
-                    "declare_type",
-                    Box::pin(async move {
-                        me.declare_type_in(declared, session.as_deref(), override_words)
-                            .await
-                    }),
-                )
-                .await;
-        }
-        self.counted(
-            "declare_type",
-            Box::pin(self.declare_type_in(declared, by_session, override_words)),
-        )
-        .await
-    }
-
-    /// **A declaration decided over the claims State and committed as one append**: the
-    /// event that declares it, with the id of the call spent in the batch. A declaration
-    /// the State already holds appends nothing and answers as landed.
-    async fn declare_type_in(
-        &self,
-        declared: types::DeclaredType,
-        by_session: Option<&str>,
-        override_words: Option<FoldOverride>,
-    ) -> Result<TypeDeclaration, MemoryError> {
-        let log = &self.log;
-        let call = log.entered("declare_type").await?;
-        let at = log.clock().now();
-        let kinds = log.kinds()?;
-        // Validate before the override; shipped and numbering refusals follow it.
-        let declared = if override_words.is_some() {
-            types::validate_type_in(&kinds, &declared)?;
-            declared.normalized()
-        } else {
-            declared
-        };
-        let moved = if let Some(FoldOverride { token, reason }) = &override_words {
-            let moved =
-                log.read(|state| super::type_change::fold_moves_on_held_keys(state, &declared))?;
-            if !moved.is_empty() {
-                let expected = super::type_change::fold_move_token(&declared, &moved);
-                if token.as_deref() != Some(expected.as_str())
-                    || memory::guard::kept_override_reason(token.as_deref(), reason.as_deref())
-                        .is_none()
+        let (me, session) = (self.clone(), by_session.map(str::to_string));
+        self.run("declare_type", async move {
+            let call = me.entered("declare_type").await?;
+            let at = me.clock().now();
+            let kinds = me.kinds()?;
+            let (mut declared, mut moved) = (declared, Vec::new());
+            // Validate before the override; shipped and numbering refusals follow it.
+            if let Some(FoldOverride { token, reason }) = &override_words {
+                types::validate_type_in(&kinds, &declared)?;
+                declared = declared.normalized();
+                moved = me.read(|state| type_change::fold_moves_on_held_keys(state, &declared))?;
+                let expected = type_change::fold_move_token(&declared, &moved);
+                let (token, reason) = (token.as_deref(), reason.as_deref());
+                if !moved.is_empty()
+                    && (token != Some(expected.as_str())
+                        || memory::guard::kept_override_reason(token, reason).is_none())
                 {
                     return Err(MemoryError::RefusalForFoldMoves {
                         incoming: Box::new(declared),
                         moved,
                         token: expected,
                         reason_owed: token.is_some()
-                            && reason
-                                .as_deref()
-                                .is_none_or(|reason| reason.trim().is_empty()),
+                            && reason.is_none_or(|reason| reason.trim().is_empty()),
                     });
                 }
             }
-            moved
-        } else {
-            Vec::new()
-        };
-        let (declared, events) = log.read(|state| {
-            super::type_change::prepare_declare_type(
-                state,
-                &declared,
-                &kinds,
-                at,
-                by_session.map(str::to_string),
-            )
-        })??;
-        let landed = format!("{{\"name\":{}}}", crate::request::json_text(&declared.name));
-        let receipt = crate::request::take().map(|reservation| (reservation, landed));
-        // A declaration the State holds makes no event: with no id to spend there is
-        // nothing to append, and the call answers as landed.
-        if events.is_empty() && receipt.is_none() {
-            return Ok(TypeDeclaration { declared, moved });
-        }
-        log.append(receipt, &events, at).await?;
-        log.landed(&call, &events).await;
-        Ok(TypeDeclaration { declared, moved })
+            let (declared, events) = me.read(|state| {
+                type_change::prepare_declare_type(state, &declared, &kinds, at, session)
+            })??;
+            let receipt = receipt(format!("{{\"name\":{}}}", json_text(&declared.name)));
+            // A declaration the State holds makes no event: with no id to spend there is
+            // nothing to append, and the call answers as landed.
+            if !events.is_empty() || receipt.is_some() {
+                me.append(receipt, &events, at).await?;
+                me.landed(&call, &events).await;
+            }
+            Ok(TypeDeclaration { declared, moved })
+        })
+        .await
     }
 }

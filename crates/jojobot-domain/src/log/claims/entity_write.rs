@@ -97,6 +97,27 @@ impl EntityRefusal {
     }
 }
 
+impl From<EntityRefusal> for MemoryError {
+    fn from(refusal: EntityRefusal) -> Self {
+        refusal.error()
+    }
+}
+
+impl From<EntityRefusal> for super::Declined {
+    fn from(refusal: EntityRefusal) -> Self {
+        match refusal {
+            EntityRefusal::Blocked {
+                attempted,
+                candidates,
+            } => super::Declined::Blocked {
+                attempted: EntityId(attempted),
+                candidates,
+            },
+            refused => super::Declined::Refused(refused.error()),
+        }
+    }
+}
+
 /// **What a miss on a spelling offers**, by the State's own answer: the numbers a
 /// collection holds for a number nobody holds, and the near names of the listing
 /// for any other.

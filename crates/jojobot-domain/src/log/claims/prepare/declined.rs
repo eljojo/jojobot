@@ -22,6 +22,12 @@ pub enum Declined {
     Refused(MemoryError),
 }
 
+impl From<MemoryError> for Declined {
+    fn from(error: MemoryError) -> Self {
+        Declined::Refused(error)
+    }
+}
+
 impl Refusal {
     /// This refusal as the caller is answered, with the facts and names it
     /// carries read from `state`.

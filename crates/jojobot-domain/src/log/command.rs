@@ -122,7 +122,7 @@ pub fn enveloped<P>(
 /// that settles, decides over the State, and submits one batch in the writer's queue.
 #[derive(Clone)]
 pub struct Log {
-    port: Arc<dyn FamilyPort>,
+    pub(super) port: Arc<dyn FamilyPort>,
     serial: Option<Serial>,
     family: &'static str,
     watched: Watched,
@@ -197,6 +197,27 @@ impl Log {
         answer
     }
 
+    /// **Refuse a door that was built wrongly**: its port has to run in the writer's queue and
+    /// the door holds none. The store would refuse such a call from inside, so it is refused
+    /// here, before the port is asked anything.
+    pub(super) fn has_its_writer(&self) -> Result<(), LogError> {
+        if self.serial.is_none() && self.port.needs_the_writer() {
+            return Err(LogError::Store(format!(
+                "the {} handle has no writer: build it with serialised_by",
+                self.family
+            )));
+        }
+        Ok(())
+    }
+
+    /// Run `work` in this door's queue.
+    pub(super) async fn serially<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> T {
+        serially(self.serial.as_ref(), work).await
+    }
+
     /// Decide over the State and append what was decided. `prepare` answers with the events
     /// and, besides the call's answer, the receipt text the request ledger keeps. The watcher
     /// is told the whole time the caller waited, the wait for the writer's queue included.
@@ -237,10 +258,8 @@ impl Log {
             (End::of_log_error(&error), Err(error.into()))
         }
         let family = self.family;
-        if self.serial.is_none() && self.port.needs_the_writer() {
-            return failed(LogError::Store(format!(
-                "the {family} handle has no writer"
-            )));
+        if let Err(error) = self.has_its_writer() {
+            return failed(error);
         }
         let me = self.clone();
         let work = async move {
@@ -271,7 +290,7 @@ impl Log {
                 Err(error) => failed(error),
             }
         };
-        serially(self.serial.as_ref(), work).await
+        self.serially(work).await
     }
 }
 
