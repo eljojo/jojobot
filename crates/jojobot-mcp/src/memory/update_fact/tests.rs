@@ -23,7 +23,14 @@ async fn clearing_a_derivation_keeps_the_claim_and_removes_it_from_built_on() {
         ..Default::default()
     };
     let before = json_of(&jojobot.recall(Parameters(ask())).await.unwrap());
-    assert!(before.to_string().contains(&address), "{before}");
+    assert!(
+        before["built_on"]["claims"]
+            .as_array()
+            .expect("derived claims")
+            .iter()
+            .any(|claim| claim["address"] == address),
+        "{before}"
+    );
     let edited = updated_and_delivered(
         &jojobot,
         UpdateFactArgs {
@@ -34,7 +41,11 @@ async fn clearing_a_derivation_keeps_the_claim_and_removes_it_from_built_on() {
     .await;
     assert_ne!(edited["status"], "blocked", "{edited}");
     let after = json_of(&jojobot.recall(Parameters(ask())).await.unwrap());
-    assert!(!after.to_string().contains(&address), "{after}");
+    assert_eq!(
+        after["built_on"]["claims"],
+        serde_json::json!([]),
+        "{after}"
+    );
     let read = json_of(
         &jojobot
             .recall(Parameters(recall_args("person:alpha")))
