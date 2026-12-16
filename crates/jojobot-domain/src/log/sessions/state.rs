@@ -79,7 +79,7 @@ pub struct State {
     pub(super) verifiers: SharedMap<Verifier, RunId>,
     pub(super) agents: SharedMap<String, BTreeSet<RunId>>,
     pub(super) charters: SharedMap<ObjectId, (ObjectId, Timestamp)>,
-    #[serde(with = "usage_entries")]
+    #[serde(with = "crate::log::shared_map::entries")]
     #[schemars(with = "Vec<(UsageKey, u64)>")]
     pub(super) usage: SharedMap<UsageKey, u64>,
     pub(super) served: SharedMap<RunId, BTreeMap<Date, u64>>,
@@ -92,24 +92,6 @@ pub struct State {
     /// Replaced from the durable heartbeat home at boot, never emitted as an event.
     pub(super) leases: SharedMap<ObjectId, (RunId, Timestamp)>,
     pub(super) imported: bool,
-}
-
-// JSON object keys cannot hold a structured counter key. Serde still owns every value.
-mod usage_entries {
-    use super::*;
-    pub fn serialize<S: serde::Serializer>(
-        map: &SharedMap<UsageKey, u64>,
-        s: S,
-    ) -> Result<S::Ok, S::Error> {
-        map.iter().collect::<Vec<_>>().serialize(s)
-    }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
-        d: D,
-    ) -> Result<SharedMap<UsageKey, u64>, D::Error> {
-        Ok(Vec::<(UsageKey, u64)>::deserialize(d)?
-            .into_iter()
-            .collect())
-    }
 }
 
 impl State {

@@ -42,10 +42,7 @@ type Seat = (ObjectId, String, u64);
 )]
 pub(super) struct Indexes {
     /// The highest ordinal written in each stream.
-    #[serde(
-        serialize_with = "super::serialize_entries",
-        deserialize_with = "super::deserialize_entries"
-    )]
+    #[serde(with = "crate::log::shared_map::entries")]
     #[schemars(with = "Vec<((ObjectId, KeyId), u64)>")]
     top_ordinal: SharedMap<(ObjectId, KeyId), u64>,
     /// Per home, how many claims hold each claim number. A count, so a claim
@@ -53,20 +50,14 @@ pub(super) struct Indexes {
     claim_numbers: SharedMap<ObjectId, BTreeMap<u64, u32>>,
     merges: u64,
     /// (home, label) to the claim that holds it.
-    #[serde(
-        serialize_with = "super::serialize_entries",
-        deserialize_with = "super::deserialize_entries"
-    )]
+    #[serde(with = "crate::log::shared_map::entries")]
     #[schemars(with = "Vec<((ObjectId, String), RecordId)>")]
     labels: SharedMap<(ObjectId, String), RecordId>,
     /// (home, label) the claim was CREATED under to the claim. A merge changes the
     /// home and the label a claim is served under and never the pair it was filed
     /// under in the store's rows, so this is the key of a write that names the claim
     /// by its row.
-    #[serde(
-        serialize_with = "super::serialize_entries",
-        deserialize_with = "super::deserialize_entries"
-    )]
+    #[serde(with = "crate::log::shared_map::entries")]
     #[schemars(with = "Vec<((ObjectId, String), RecordId)>")]
     origins: SharedMap<(ObjectId, String), RecordId>,
     /// The claims homed on each object, whatever label they hold. A merge that
@@ -90,10 +81,7 @@ pub(super) struct Indexes {
     /// The streams each claim wrote to: a revision changes what they fold to.
     written_by: SharedMap<RecordId, BTreeSet<(ObjectId, KeyId)>>,
     /// Each seat to the members that hold it; two only if the writes disagree.
-    #[serde(
-        serialize_with = "super::serialize_entries",
-        deserialize_with = "super::deserialize_entries"
-    )]
+    #[serde(with = "crate::log::shared_map::entries")]
     #[schemars(with = "Vec<(Seat, BTreeSet<ObjectId>)>")]
     seats: SharedMap<Seat, BTreeSet<ObjectId>>,
     /// The seats each member holds, to take them back when the member changes.

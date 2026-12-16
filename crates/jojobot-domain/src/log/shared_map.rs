@@ -99,3 +99,63 @@ where
         BTreeMap::<K, V>::json_schema(generator)
     }
 }
+
+/// For `#[serde(with = ...)]`: the map as a sequence of its entries, because a JSON object
+/// key cannot hold a structured key.
+pub(crate) mod entries {
+    use super::SharedMap;
+
+    pub(crate) fn serialize<
+        K: serde::Serialize + Ord,
+        V: serde::Serialize,
+        S: serde::Serializer,
+    >(
+        map: &SharedMap<K, V>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(map.iter())
+    }
+
+    pub(crate) fn deserialize<
+        'de,
+        K: serde::Deserialize<'de> + Ord + Clone,
+        V: serde::Deserialize<'de> + Clone,
+        D: serde::Deserializer<'de>,
+    >(
+        deserializer: D,
+    ) -> Result<SharedMap<K, V>, D::Error> {
+        let entries: Vec<(K, V)> = serde::Deserialize::deserialize(deserializer)?;
+        let mut map = SharedMap::default();
+        for (key, value) in entries {
+            // A key twice would let the later entry replace the earlier without a word.
+            if map.contains_key(&key) {
+                return Err(serde::de::Error::custom(
+                    "an entry appears twice under one key",
+                ));
+            }
+            map.insert(key, value);
+        }
+        Ok(map)
+    }
+}
+
+/// For `#[serde(with = ...)]`: a map that holds keys alone, as the set of them.
+pub(crate) mod keys {
+    use super::SharedMap;
+
+    pub(crate) fn serialize<K: serde::Serialize + Ord, S: serde::Serializer>(
+        map: &SharedMap<K, ()>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(map.keys())
+    }
+
+    pub(crate) fn deserialize<'de, K, D>(deserializer: D) -> Result<SharedMap<K, ()>, D::Error>
+    where
+        K: serde::Deserialize<'de> + Ord + Clone,
+        D: serde::Deserializer<'de>,
+    {
+        let keys: Vec<K> = serde::Deserialize::deserialize(deserializer)?;
+        Ok(keys.into_iter().map(|key| (key, ())).collect())
+    }
+}

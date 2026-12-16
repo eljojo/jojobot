@@ -874,3 +874,23 @@ fn a_batch_that_commits_a_held_slot_is_refused_at_seal_time() {
         "another generation is another slot"
     );
 }
+
+/// **The stored form of the ledger is pinned**: a snapshot holds these bytes, so a State that
+/// wrote others would read no snapshot an earlier build kept.
+#[test]
+fn ledger_bytes_are_the_ones_a_stored_snapshot_holds() {
+    let events = [
+        LedgerEvent::RequestPartCommitted(part("entity")),
+        LedgerEvent::RequestCommitted(commit(2)),
+        LedgerEvent::AppAttemptCommitted(app()),
+    ];
+    let state = State::replay(&events).unwrap();
+    let stored = concat!(
+        r##"{"requests":[[["homer","alpha"],{"1":{"committed":null,"parts":{"entity":{"request":{"key":{"actor":"homer","id":"alpha","generation":1},"verb":"capture","digest":"digest-alpha"},"name":"entity","recorded":{"landed":"entity","note":"frozen-plan"},"written_at":"2023-11-14T22:13:20Z","expires_at":"2023-11-14T22:13:30Z"}}},"##,
+        r##""2":{"committed":{"request":{"key":{"actor":"homer","id":"alpha","generation":2},"verb":"capture","digest":"digest-alpha"},"landed":"{\"address\":\"topic:alpha#f1\"}","receipt":null,"written_at":"2023-11-14T22:13:20Z","expires_at":"2023-11-14T22:13:30Z"},"parts":{}}}]],"##,
+        r##""horizons":[["2023-11-14T22:13:30Z","homer","alpha",1],["2023-11-14T22:13:30Z","homer","alpha",2]],"##,
+        r##""apps":[[{"app_id":"homer","event_key":"alpha"},{"key":{"app_id":"homer","event_key":"alpha"},"digest":"app-digest","landed":"app-result","written_at":"2023-11-14T22:13:20Z"}]]}"##,
+    );
+    assert_eq!(serde_json::to_string(&state).unwrap(), stored);
+    assert_eq!(serde_json::from_str::<State>(stored).unwrap(), state);
+}

@@ -578,10 +578,7 @@ pub struct State {
     /// bound again answers to its new object.
     retired_addresses: SharedMap<String, ObjectId>,
     records: SharedMap<RecordId, Record>,
-    #[serde(
-        serialize_with = "serialize_entries",
-        deserialize_with = "deserialize_entries"
-    )]
+    #[serde(with = "crate::log::shared_map::entries")]
     #[schemars(with = "Vec<((ObjectId, KeyId), Vec<Write>)>")]
     streams: SharedMap<(ObjectId, KeyId), Vec<Write>>,
     /// Every declaration of each kind, oldest first.
@@ -651,38 +648,6 @@ pub struct State {
     #[serde(skip)]
     #[schemars(skip)]
     leases: lease::LeaseOverlay,
-}
-
-/// The inverse of [`serialize_entries`]: the entries read back into the map they came from, and a
-/// key that appears twice is refused.
-fn deserialize_entries<
-    'de,
-    K: serde::Deserialize<'de> + Ord + Clone,
-    V: serde::Deserialize<'de> + Clone,
-    D: serde::Deserializer<'de>,
->(
-    deserializer: D,
-) -> Result<SharedMap<K, V>, D::Error> {
-    let entries: Vec<(K, V)> = serde::Deserialize::deserialize(deserializer)?;
-    let mut map = SharedMap::default();
-    for (key, value) in entries {
-        // A key twice would let the later entry replace the earlier without a word.
-        if map.contains_key(&key) {
-            return Err(serde::de::Error::custom(
-                "an entry appears twice under one key",
-            ));
-        }
-        map.insert(key, value);
-    }
-    Ok(map)
-}
-
-// JSON object keys cannot hold tuples; entries preserve their structure.
-fn serialize_entries<K: serde::Serialize + Ord, V: serde::Serialize, S: serde::Serializer>(
-    entries: &SharedMap<K, V>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(entries.iter())
 }
 
 impl Revision {

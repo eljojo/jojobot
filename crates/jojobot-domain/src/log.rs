@@ -12,7 +12,7 @@ pub mod command;
 pub mod mail;
 pub mod projection;
 pub mod sessions;
-mod shared_map;
+pub(crate) mod shared_map;
 pub mod watch;
 
 #[cfg(any(test, feature = "testing"))]

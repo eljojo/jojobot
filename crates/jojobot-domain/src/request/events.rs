@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::log::shared_map::SharedMap;
 use crate::log::{ObjectId, RequestId};
 
 /// A generation is an identity within a reusable request key, not a count of
@@ -229,14 +230,18 @@ impl RequestProjection {
 /// restored from one goes on evicting what the live state would have.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct State {
-    requests: snapshot_map::SnapshotMap<(ObjectId, RequestId), BTreeMap<u64, RequestProjection>>,
+    #[serde(with = "crate::log::shared_map::entries")]
+    #[schemars(with = "Vec<((ObjectId, RequestId), BTreeMap<u64, RequestProjection>)>")]
+    requests: SharedMap<(ObjectId, RequestId), BTreeMap<u64, RequestProjection>>,
     /// Each held generation under the instant its last row expires, so eviction
     /// reads the oldest and stops at the first that is still kept.
-    horizons: BTreeSet<(Timestamp, ObjectId, RequestId, u64)>,
-    apps: snapshot_map::SnapshotMap<AppKey, AppAttempt>,
+    #[serde(with = "crate::log::shared_map::keys")]
+    #[schemars(with = "BTreeSet<(Timestamp, ObjectId, RequestId, u64)>")]
+    horizons: SharedMap<(Timestamp, ObjectId, RequestId, u64), ()>,
+    #[serde(with = "crate::log::shared_map::entries")]
+    #[schemars(with = "Vec<(AppKey, AppAttempt)>")]
+    apps: SharedMap<AppKey, AppAttempt>,
 }
-
-mod snapshot_map;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("a completed request names a part that has not committed")]
@@ -457,8 +462,8 @@ impl State {
                     .remove(&(at, key.actor.clone(), key.id.clone(), key.generation));
             }
             if let Some(at) = after {
-                self.horizons
-                    .insert((at, key.actor.clone(), key.id.clone(), key.generation));
+                let horizon = (at, key.actor.clone(), key.id.clone(), key.generation);
+                self.horizons.insert(horizon, ());
             }
         }
     }
@@ -481,7 +486,7 @@ impl State {
 
     /// Drop every generation whose last row expired before `instant`.
     fn evict_before(&mut self, instant: Timestamp) {
-        while let Some((at, actor, id, generation)) = self.horizons.first().cloned() {
+        while let Some(((at, actor, id, generation), ())) = self.horizons.get_min().cloned() {
             if at >= instant {
                 break;
             }
