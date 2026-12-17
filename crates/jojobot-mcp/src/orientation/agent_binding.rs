@@ -77,7 +77,13 @@ impl Jojobot {
         };
         let Some(live) = self
             .session_log
-            .read(|view| jojobot_domain::log::sessions::live_by_agent(view.sessions, agent))
+            .read(|view| {
+                jojobot_domain::log::sessions::live_by_agent(
+                    view.sessions,
+                    agent,
+                    self.clock().now(),
+                )
+            })
             .transpose()
             .map_err(session_error)?
             .flatten()

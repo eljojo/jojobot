@@ -1379,13 +1379,13 @@ fn read_subject(state: &State, subject: &EntityId) -> Result<(), MemoryError> {
 }
 
 impl State {
-    /// Compute the mask while a batch applies, using the same field, backing,
-    /// history and session rules the served read used.
-    pub(crate) fn computed_stale_working_on(
+    /// The session that wrote each bot's held `working_on`, read while a batch applies, by the
+    /// same field, backing and history rules the served read used. Whether that session is
+    /// still live is decided when the value is read, because it depends on the moment.
+    pub(crate) fn working_on_writers(
         &self,
-        sessions: &crate::log::sessions::State,
-    ) -> std::collections::BTreeSet<EntityId> {
-        let mut stale = std::collections::BTreeSet::new();
+    ) -> std::collections::BTreeMap<EntityId, Option<String>> {
+        let mut writers = std::collections::BTreeMap::new();
         for bot in self.listing_of_kind(memory::EntityKind::BOT) {
             if !Reads::fields_from(self, &bot.id)
                 .is_ok_and(|held| held.contains_key(memory::kinds::WORKING_ON))
@@ -1402,20 +1402,9 @@ impl State {
                     Reads::claim_history_from(self, &FactAddress::new(bot.id.clone(), held.fact))?;
                 Ok(chain.last().and_then(|write| write.session.clone()))
             })();
-            let live = run
-                .ok()
-                .flatten()
-                .and_then(|run| {
-                    crate::log::sessions::summary_named(sessions, &run)
-                        .ok()
-                        .flatten()
-                })
-                .is_some_and(|summary| summary.state == crate::session::SessionState::Active);
-            if !live {
-                stale.insert(bot.id);
-            }
+            writers.insert(bot.id, run.ok().flatten());
         }
-        stale
+        writers
     }
 }
 

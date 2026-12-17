@@ -144,7 +144,7 @@ impl Replica {
             }
         }
         if applied_claim {
-            self.projection.refresh_stale_working_on();
+            self.projection.refresh_working_on_writers();
         }
         self.claims_applied = batch.range.last;
         self.claims_import |= self.projection.claims.import_completed();

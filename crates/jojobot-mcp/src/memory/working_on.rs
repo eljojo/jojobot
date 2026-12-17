@@ -50,6 +50,7 @@ pub async fn working_on_of(
     reads: &Reads,
     sessions: &jojobot_domain::log::sessions::Sessions,
     bot: &EntityId,
+    now: jiff::Timestamp,
 ) -> Result<WorkingOn, MemoryError> {
     let Some(value) = reads.fields(bot).await?.remove(WORKING_ON) else {
         return Ok(WorkingOn::Unset);
@@ -58,7 +59,7 @@ pub async fn working_on_of(
         .resolve(bot)
         .await?
         .map_or_else(|| bot.clone(), |(_, handle)| handle);
-    match sessions.read(|view| view.stale_working_on.contains(&current)) {
+    match sessions.read(|view| view.stale_working_on(now).contains(&current)) {
         Some(false) => Ok(WorkingOn::Live(value)),
         Some(true) => Ok(WorkingOn::Stale),
         None => {
@@ -217,7 +218,7 @@ impl Jojobot {
     /// a bot whose session cannot be decided is counted as gone, so the stored
     /// value is never the fallback.
     pub(crate) async fn stale_working_on_bots(&self) -> BTreeSet<EntityId> {
-        stale_working_on_bots(&self.reads, &self.session_log).await
+        stale_working_on_bots(&self.reads, &self.session_log, self.clock().now()).await
     }
 }
 
@@ -244,12 +245,13 @@ pub use jojobot_query_api::{BotWrites, Declaration, declarations_from};
 pub async fn stale_working_on_bots(
     reads: &Reads,
     sessions: &jojobot_domain::log::sessions::Sessions,
+    now: jiff::Timestamp,
 ) -> BTreeSet<EntityId> {
     if let Err(e) = reads.at(|_| ()) {
         tracing::warn!(error = %e, "could not read the State to decide working_on");
         return BTreeSet::new();
     }
-    if let Some(stale) = sessions.read(|view| view.stale_working_on.clone()) {
+    if let Some(stale) = sessions.read(|view| view.stale_working_on(now)) {
         return stale;
     }
     // Without the sessions State every stored value is hidden, as before.

@@ -1,7 +1,7 @@
 use super::tests::{at, hash, issue, keep, ready, started};
 use super::*;
 use crate::log::RunId;
-use crate::session::{RetiredBy, SessionState};
+use crate::session::{EntryId, NewEntry, RetiredBy, SessionError, SessionState};
 
 fn keyed() -> (State, Vec<SessionEvent>, RunId) {
     let (mut state, mut events) = ready();
@@ -113,4 +113,31 @@ fn a_run_never_told_its_charter_writes_the_change_at_its_start() {
     assert_eq!(told.len(), 1);
     assert_eq!(told[0].written_at, Some(at(0)));
     assert_eq!(told[0].value.as_deref(), Some("1970-01-01T00:00:00Z"));
+}
+
+/// **A run that went quiet refuses a write on its old key, and a resume lets it write again.**
+/// The resume takes the run back at a moment, which is its newest beat.
+#[test]
+fn a_quiet_run_refuses_a_write_until_a_resume_takes_it_back() {
+    let (mut state, mut events, run) = keyed();
+    let day = jiff::SignedDuration::from_hours(25).as_secs();
+    let late = || NewEntry::manual("back again", at(day + 60), None);
+
+    let refused = prepare_append(&state, &run, EntryId("alpha".into()), late());
+    assert!(
+        matches!(
+            refused,
+            Err(SessionError::Closed {
+                state: SessionState::Abandoned,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+
+    let plan = prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(day + 30)).unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_append(&state, &run, EntryId("alpha".into()), late()).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(session(&state, &run).unwrap().entries.len(), 1);
 }

@@ -106,7 +106,9 @@ async fn agent_order_with_tied_times(wrapped: bool) {
     let actual = if wrapped {
         family::wrapped_by_agent(&state, "gamma").unwrap().unwrap()
     } else {
-        family::live_by_agent(&state, "gamma").unwrap().unwrap()
+        family::live_by_agent(&state, "gamma", jiff::Timestamp::UNIX_EPOCH)
+            .unwrap()
+            .unwrap()
     };
     // Start times tie; the run under the later card is the one named.
     assert_eq!(actual.id.0, "zzzzzz");

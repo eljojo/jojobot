@@ -98,7 +98,12 @@ pub fn handle(
                     ticks: Vec::new(),
                 });
             }
-            let stale = super::working_on::stale_working_on_bots(&self.reads, &self.sessions).await;
+            let stale = super::working_on::stale_working_on_bots(
+                &self.reads,
+                &self.sessions,
+                jiff::Timestamp::now(),
+            )
+            .await;
             question
                 .query
                 .masked

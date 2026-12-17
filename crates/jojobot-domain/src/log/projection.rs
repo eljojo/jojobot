@@ -24,10 +24,11 @@ pub struct State {
     /// read back from a snapshot carries it. Nothing reads it now that no import follows a
     /// boot; it stays because the snapshot shape holds it.
     pub ledger_seen: bool,
-    /// Derived across claims and sessions after apply, rebuilt on snapshot restore.
+    /// Derived from the claims after apply, rebuilt on snapshot restore: the session that wrote
+    /// each bot's held `working_on`.
     #[serde(skip)]
     #[schemars(skip)]
-    pub stale_working_on: std::collections::BTreeSet<crate::memory::EntityId>,
+    pub working_on_writers: std::collections::BTreeMap<crate::memory::EntityId, Option<String>>,
 }
 
 /// One event of one family, as a batch holds it.
@@ -73,7 +74,7 @@ pub struct FamilyView<'a> {
     pub claims: &'a crate::log::claims::State,
     pub mail: &'a crate::log::mail::State,
     pub sessions: &'a crate::log::sessions::State,
-    pub stale_working_on: &'a std::collections::BTreeSet<crate::memory::EntityId>,
+    pub working_on_writers: &'a std::collections::BTreeMap<crate::memory::EntityId, Option<String>>,
     pub position: super::Position,
 }
 
@@ -84,18 +85,35 @@ pub struct FamilyImage {
     pub claims: crate::log::claims::State,
     pub mail: crate::log::mail::State,
     pub sessions: crate::log::sessions::State,
-    pub stale_working_on: std::collections::BTreeSet<crate::memory::EntityId>,
+    pub working_on_writers: std::collections::BTreeMap<crate::memory::EntityId, Option<String>>,
     pub position: super::Position,
 }
 
 impl FamilyView<'_> {
+    /// **The bots whose held `working_on` is not shown at `now`**: the session that wrote it
+    /// is gone, wrapped, abandoned or quiet. A bot whose writer cannot be found counts as gone.
+    pub fn stale_working_on(
+        &self,
+        now: jiff::Timestamp,
+    ) -> std::collections::BTreeSet<crate::memory::EntityId> {
+        self.working_on_writers
+            .iter()
+            .filter(|(_, writer)| {
+                !writer
+                    .as_deref()
+                    .is_some_and(|run| crate::log::sessions::reads_active(self.sessions, run, now))
+            })
+            .map(|(bot, _)| bot.clone())
+            .collect()
+    }
+
     pub fn to_owned(&self) -> FamilyImage {
         FamilyImage {
             ledger: Arc::clone(self.ledger),
             claims: self.claims.clone(),
             mail: self.mail.clone(),
             sessions: self.sessions.clone(),
-            stale_working_on: self.stale_working_on.clone(),
+            working_on_writers: self.working_on_writers.clone(),
             position: self.position,
         }
     }
@@ -108,7 +126,7 @@ impl FamilyImage {
             claims: &self.claims,
             mail: &self.mail,
             sessions: &self.sessions,
-            stale_working_on: &self.stale_working_on,
+            working_on_writers: &self.working_on_writers,
             position: self.position,
         }
     }
@@ -165,7 +183,7 @@ impl State {
             claims: &self.claims,
             mail: &self.mail,
             sessions: &self.sessions,
-            stale_working_on: &self.stale_working_on,
+            working_on_writers: &self.working_on_writers,
             position,
         }
     }
@@ -218,17 +236,14 @@ impl State {
                 event.run.as_ref().map(|run| run.0.as_str()),
                 position,
             )?,
-            Member::Sessions(event) => {
-                self.sessions.apply(&event.payload)?;
-                self.refresh_stale_working_on();
-            }
+            Member::Sessions(event) => self.sessions.apply(&event.payload)?,
         }
         Ok(Default::default())
     }
 
     /// Finish the cross-family projection before a batch is lent to readers.
-    pub fn refresh_stale_working_on(&mut self) {
-        self.stale_working_on = self.claims.computed_stale_working_on(&self.sessions);
+    pub fn refresh_working_on_writers(&mut self) {
+        self.working_on_writers = self.claims.working_on_writers();
     }
 
     /// Apply one ledger event and note that the log holds one.
@@ -245,7 +260,7 @@ impl State {
     /// through: what each family leaves out of its serialized form is made again here.
     pub fn restored(mut self) -> Result<Self, String> {
         self.claims = self.claims.restored()?;
-        self.refresh_stale_working_on();
+        self.refresh_working_on_writers();
         Ok(self)
     }
 }

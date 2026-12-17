@@ -47,10 +47,15 @@ pub struct Run {
 }
 
 impl Run {
+    /// The newest moment the run has to show for itself: an entry, or the moment a resume took
+    /// the run back, which is a write.
     pub fn last_beat(&self) -> Timestamp {
         crate::session::history::last_beat(
             self.started_at,
-            self.entries.iter().map(|e| (e.at, e.touched)),
+            self.entries
+                .iter()
+                .map(|e| (e.at, e.touched))
+                .chain(self.key_trail.taken_at.map(|at| (at, None))),
         )
     }
     pub fn closing_entry(&self) -> Option<&JournalEntry> {
@@ -138,6 +143,20 @@ pub struct Summary {
     pub served_chars: u64,
     pub compactions: u64,
     pub served_set_back: u64,
+}
+
+/// The newest moment a stored run has to show for itself, as [`Run::last_beat`] reads it.
+fn last_beat_of(state: &State, run: &RunId, row: &super::state::Row) -> Timestamp {
+    crate::session::history::last_beat(
+        row.started.started_at,
+        row.entries.iter().map(|e| (e.at, e.touched)).chain(
+            state
+                .keys
+                .get(run)
+                .and_then(|k| k.taken_at)
+                .map(|at| (at, None)),
+        ),
+    )
 }
 
 /// The newest day a beat states, or the day the run says it began on.
@@ -412,10 +431,7 @@ fn summary_row(
         started_on: row.started.started_on,
         state: row.state,
         entry_count: row.entries.len(),
-        last_beat: crate::session::history::last_beat(
-            row.started.started_at,
-            row.entries.iter().map(|e| (e.at, e.touched)),
-        ),
+        last_beat: last_beat_of(state, run, row),
         last_beat_on: beat_day(&row.entries, row.started.started_on),
         served_chars: state.total(run).map_err(|e| SessionError::Unreadable {
             what: e.to_string(),
@@ -467,13 +483,10 @@ pub fn run_starts(state: &State, bot: Option<&ObjectId>) -> Vec<crate::session::
     ordered(state)
         .into_iter()
         .filter(|(_, row)| bot.is_none_or(|b| b == &row.started.bot))
-        .map(|(_, row)| crate::session::RunStart {
+        .map(|(run, row)| crate::session::RunStart {
             started_at: row.started.started_at,
             state: row.state,
-            last_beat: crate::session::history::last_beat(
-                row.started.started_at,
-                row.entries.iter().map(|e| (e.at, e.touched)),
-            ),
+            last_beat: last_beat_of(state, run, row),
             last_beat_on: beat_day(&row.entries, row.started.started_on),
             readable: true,
         })
@@ -564,14 +577,49 @@ pub fn wrapped_by_agent(state: &State, agent: &str) -> Result<Option<Run>, Sessi
     run.map(|(r, _)| session(state, r)).transpose()
 }
 
-pub fn live_by_agent(state: &State, agent: &str) -> Result<Option<Run>, SessionError> {
+/// Whether the run a name addresses reads active at `now`: a run that went quiet does not.
+pub fn reads_active(state: &State, name: &str, now: Timestamp) -> bool {
+    let run = state
+        .cards
+        .get(&SessionCardId(name.into()))
+        .cloned()
+        .unwrap_or_else(|| RunId(name.into()));
+    state
+        .runs
+        .get(&run)
+        .is_some_and(|row| read_state_of(state, &run, row, now) == SessionState::Active)
+}
+
+fn read_state_of(
+    state: &State,
+    run: &RunId,
+    row: &super::state::Row,
+    now: Timestamp,
+) -> SessionState {
+    crate::session::read_state(
+        row.state,
+        last_beat_of(state, run, row),
+        beat_day(&row.entries, row.started.started_on),
+        now,
+        None,
+    )
+}
+
+pub fn live_by_agent(
+    state: &State,
+    agent: &str,
+    now: Timestamp,
+) -> Result<Option<Run>, SessionError> {
     let run = state
         .agents
         .get(agent)
         .into_iter()
         .flatten()
         .filter_map(|r| state.runs.get(r).map(|row| (r, row)))
-        .filter(|(_, row)| row.state == SessionState::Active && row.agent.as_deref() == Some(agent))
+        .filter(|(r, row)| {
+            read_state_of(state, r, row, now) == SessionState::Active
+                && row.agent.as_deref() == Some(agent)
+        })
         .max_by_key(|(_, row)| (row.started.started_at, &row.started.card));
     run.map(|(r, _)| session(state, r)).transpose()
 }

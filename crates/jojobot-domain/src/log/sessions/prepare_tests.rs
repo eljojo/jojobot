@@ -479,8 +479,11 @@ fn sessions_family_agent_reassignment_keeps_only_the_current_host_live() {
         let plan = prepare_agent(&state, &run, agent, at(time)).unwrap();
         keep(&mut state, &mut events, plan);
     }
-    assert!(live_by_agent(&state, "alpha").unwrap().is_none());
-    assert_eq!(live_by_agent(&state, "beta").unwrap().unwrap().run, run);
+    assert!(live_by_agent(&state, "alpha", at(3)).unwrap().is_none());
+    assert_eq!(
+        live_by_agent(&state, "beta", at(3)).unwrap().unwrap().run,
+        run
+    );
     let plan = prepare_close(&state, &run, SessionState::Wrapped, None, at(3)).unwrap();
     keep(&mut state, &mut events, plan);
     assert_eq!(wrapped_by_agent(&state, "alpha").unwrap().unwrap().run, run);

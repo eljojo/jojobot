@@ -409,9 +409,14 @@ async fn a_list_delta_and_a_bots_working_on_resolve_names_without_listing() {
     assert_eq!(State::listings_examined(), 0, "the item adds no listing");
 
     let bot = EntityId("bot:beta".into());
-    let working = working_on_of(&handler.reads, &handler.session_log, &bot)
-        .await
-        .expect("the read answers");
+    let working = working_on_of(
+        &handler.reads,
+        &handler.session_log,
+        &bot,
+        jiff::Timestamp::now(),
+    )
+    .await
+    .expect("the read answers");
     assert_ne!(working, WorkingOn::Unset);
     assert_eq!(State::listings_examined(), 0, "the bot adds no listing");
 }

@@ -57,6 +57,15 @@ fn writable<'a>(
     ready(state)?;
     let row = held(state, run)?;
     let view = super::session(state, run)?;
+    // A run that went quiet is abandoned for a write as it is for a read: its old key is
+    // refused, and the way back is a resume, which is a write of its own.
+    if view.is_stale(now, None) {
+        return Err(SessionError::Closed {
+            attempted: run.0.clone(),
+            state: SessionState::Abandoned,
+            displaced_by: None,
+        });
+    }
     if !view.takes_writes() || view.window_lapsed_at(now) {
         return Err(closed(run, row));
     }
