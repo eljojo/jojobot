@@ -1746,6 +1746,95 @@ fn a_renewal_marked_as_computed_is_still_a_plain_renewal() {
     );
 }
 
+/// **The decision on a write to a role object, one row per case.** A renewal or a
+/// release applies only while its own sid holds the role; a claim is refused only
+/// while another sid's lease is fresh, and the lease ends exactly at the freshness
+/// window.
+#[test]
+fn a_write_to_a_role_object_is_refused_by_the_holder_and_the_lease() {
+    use crate::session::{
+        LEASE_FRESHNESS, ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind, RoleState,
+    };
+    let claimed = at("2026-07-01T00:00:00Z");
+    let held_by_delta = RoleState {
+        holder: Some("delta".into()),
+        claimed_at: Some(claimed),
+    };
+    let released = RoleState {
+        holder: None,
+        claimed_at: Some(at("1970-01-01T00:00:00Z")),
+    };
+    let claim = |claimant: &str, moment: jiff::Timestamp| {
+        BTreeMap::from([
+            (ROLE_HOLDER.to_string(), claimant.to_string()),
+            (ROLE_CLAIMED_AT.to_string(), moment.to_string()),
+        ])
+    };
+    let moving = |kind, claimant: &str| RoleMove {
+        kind,
+        role: "gamma".into(),
+        claimant: claimant.into(),
+    };
+    let refused_move = |kind, claimant: &str, state: &RoleState| {
+        refuses_role_write(
+            "gamma",
+            Some(&moving(kind, claimant)),
+            &BTreeMap::new(),
+            state,
+        )
+    };
+    let refused_claim = |claimant: &str, moment, state: &RoleState| {
+        refuses_role_write("gamma", None, &claim(claimant, moment), state)
+    };
+
+    for kind in [RoleMoveKind::Renew, RoleMoveKind::Release] {
+        assert!(
+            refused_move(kind, "delta", &held_by_delta).is_none(),
+            "the holder's own move: {kind:?}"
+        );
+        assert!(
+            matches!(
+                refused_move(kind, "epsilon", &held_by_delta),
+                Some(MemoryError::RoleNotHeld { role, claimant })
+                    if role == "gamma" && claimant == "epsilon"
+            ),
+            "a move by a sid that is not the holder: {kind:?}"
+        );
+        assert!(
+            matches!(
+                refused_move(kind, "delta", &released),
+                Some(MemoryError::RoleNotHeld { .. })
+            ),
+            "a move that arrives after the release: {kind:?}"
+        );
+    }
+
+    let inside = claimed + LEASE_FRESHNESS - jiff::SignedDuration::from_secs(1);
+    let ends = claimed + LEASE_FRESHNESS;
+    assert!(
+        matches!(
+            refused_claim("epsilon", inside, &held_by_delta),
+            Some(MemoryError::RoleTaken { role, holder, until })
+                if role == "gamma" && holder == "delta" && until == ends
+        ),
+        "a rival inside the lease is told who holds it and until when"
+    );
+    assert!(refused_claim("epsilon", ends, &held_by_delta).is_none());
+    assert!(refused_claim("delta", inside, &held_by_delta).is_none());
+    assert!(refused_claim("epsilon", inside, &released).is_none());
+    assert!(refused_claim("epsilon", inside, &RoleState::default()).is_none());
+    assert!(
+        refuses_role_write(
+            "gamma",
+            None,
+            &BTreeMap::from([("agent".to_string(), "x".to_string())]),
+            &held_by_delta
+        )
+        .is_none(),
+        "a write that names no claim is not a lease question"
+    );
+}
+
 /// **A bot is an entity like any other.** Its handle validates by the same
 /// grammar, so the codec, the guard, `search`, `recall` and `list_entities`
 /// need no per-kind branch to carry it.
