@@ -183,14 +183,6 @@ const STDERR_TAIL_LINES: usize = 40;
 const STDERR_LINE_BYTES: usize = 1024;
 
 impl StderrTail {
-    /// Start reading `stderr` in the background. The returned value stays
-    /// live and current for as long as the caller holds it; nothing needs to
-    /// be polled or awaited to keep it filling.
-    #[cfg(test)]
-    fn capture(stderr: tokio::process::ChildStderr) -> Self {
-        Self::capture_streams(stderr, None::<tokio::process::ChildStdout>)
-    }
-
     /// **The same, over a server's standard output as well.** The server names a
     /// port it cannot take on its standard output and leaves its standard error
     /// empty, so the words that say why a start failed sit in either stream. Both
@@ -922,19 +914,6 @@ impl Dolt {
         Self::brought_up(data_dir, port, None).await
     }
 
-    /// The same boot with its boundary marked somewhere else, **so a boot
-    /// whose mark cannot be written can be watched coming up anyway**. Every
-    /// boot marks now, so the mark sits on the steady-state path and a mark
-    /// that failed the boot would take the server down with it.
-    #[cfg(test)]
-    pub(crate) async fn ready_marking_over(
-        data_dir: &Path,
-        port: u16,
-        marks: MySqlPool,
-    ) -> Result<(Self, Vec<String>), migrate::MigrateError> {
-        Self::brought_up(data_dir, port, Some(marks)).await
-    }
-
     async fn brought_up(
         data_dir: &Path,
         port: u16,
@@ -1010,29 +989,6 @@ impl Dolt {
     /// an agent reads it.
     pub fn server_stderr(&self) -> String {
         self.stderr.snapshot()
-    }
-}
-
-/// **What a failing run should show of the server's own words**, or nothing when
-/// the run is not failing or the server said nothing. Separate from the drop so
-/// it can be read without a panic.
-#[cfg(any(test, feature = "testing"))]
-fn the_servers_words_for_a_failure(failing: bool, tail: &str) -> Option<String> {
-    (failing && !tail.is_empty()).then(|| format!("the store's own stderr, last lines:\n{tail}"))
-}
-
-/// **A test that fails with a store up shows what the store's server said.** The
-/// harness prints what a failed test wrote to stderr beside its panic, so a
-/// refused statement comes with the server's side of it, which the error a
-/// caller gets leaves out. A store dropped on the way to a pass says nothing.
-#[cfg(any(test, feature = "testing"))]
-impl Drop for Dolt {
-    fn drop(&mut self) {
-        if let Some(words) =
-            the_servers_words_for_a_failure(std::thread::panicking(), &self.stderr.snapshot())
-        {
-            eprintln!("{words}");
-        }
     }
 }
 
@@ -1257,11 +1213,17 @@ pub(crate) mod tests {
     /// quiet.** Either half alone passes on a helper that does the other.
     #[test]
     fn the_servers_words_are_shown_for_a_failure_and_for_nothing_else() {
-        let shown = the_servers_words_for_a_failure(true, "table already exists")
+        let shown = super::gated::the_servers_words_for_a_failure(true, "table already exists")
             .expect("a failing run with something to show says it");
         assert!(shown.contains("table already exists"), "{shown}");
-        assert_eq!(the_servers_words_for_a_failure(false, "a line"), None);
-        assert_eq!(the_servers_words_for_a_failure(true, ""), None);
+        assert_eq!(
+            super::gated::the_servers_words_for_a_failure(false, "a line"),
+            None
+        );
+        assert_eq!(
+            super::gated::the_servers_words_for_a_failure(true, ""),
+            None
+        );
     }
 
     /// **A store that has come up still holds what its server wrote to stderr.**
@@ -2519,3 +2481,9 @@ pub(crate) mod tests {
         );
     }
 }
+
+#[cfg(test)]
+pub(crate) mod test_only;
+
+#[cfg(any(test, feature = "testing"))]
+pub(crate) mod gated;

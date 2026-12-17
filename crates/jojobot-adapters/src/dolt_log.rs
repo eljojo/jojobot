@@ -145,29 +145,6 @@ fn checksum_of_text(text: &str) -> Result<[u8; 32], LogError> {
 }
 
 impl DoltLog {
-    /// **Open the log over a migrated store, served by `writer`.** The writer's ledgers open
-    /// with it. Their open takes the lock before it reads the head: a predecessor that can
-    /// still commit holds the lock, so a second owner is refused. A caller with no writer of
-    /// its own passes a new one.
-    #[cfg(any(test, feature = "testing"))]
-    pub async fn open(pool: MySqlPool, writer: Writer) -> Result<Self, LogError> {
-        writer.open_ledgers(&pool).await.map_err(failed)?;
-        Ok(Self {
-            owner: Some(writer.clone()),
-            ..writer.shared_log(&pool)
-        })
-    }
-
-    /// The log's table with no writer, its head read: for a case that stages its own batches.
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) async fn standalone(pool: MySqlPool) -> Result<Self, LogError> {
-        let log = Self::unread(pool);
-        log.create_validity().await?;
-        let mut connection = Self::fresh(&log.inner.pool).await?;
-        log.known_head(&mut connection).await?;
-        Ok(log)
-    }
-
     /// The last position the log holds, as its one writer knows it. None while a
     /// commit of unknown outcome has left the head unsettled.
     pub fn head(&self) -> Option<Position> {
@@ -788,3 +765,6 @@ mod form_tests;
 mod fault_tests;
 #[cfg(test)]
 mod owner_tests;
+
+#[cfg(any(test, feature = "testing"))]
+pub(crate) mod gated;

@@ -68,7 +68,7 @@ async fn opening_the_seam_replays_the_claims_members_of_the_log() {
     // well as the fixture's batch.
     let expected = {
         let log = DoltLog::open(store.clone(), seeding.clone()).await.unwrap();
-        crate::claims_log::replayed_from(&log).await
+        crate::claims_log::test_only::replayed_from(&log).await
     };
     seeding.drain().await;
     drop(seeding);
@@ -294,7 +294,7 @@ async fn a_warm_boot_loads_the_claims_from_the_snapshot_and_replays_only_the_tai
     let independent = {
         let reading = Writer::default();
         let log = DoltLog::open(store.clone(), reading.clone()).await.unwrap();
-        let state = crate::claims_log::replayed_from(&log).await;
+        let state = crate::claims_log::test_only::replayed_from(&log).await;
         drop(log);
         reading.drain().await;
         state

@@ -300,7 +300,7 @@ async fn a_restarted_seam_holds_the_state_the_first_one_held() {
     let reading = crate::dolt_log::DoltLog::open(store.clone(), oracle.clone())
         .await
         .unwrap();
-    let independent = crate::claims_log::replayed_from(&reading).await;
+    let independent = crate::claims_log::test_only::replayed_from(&reading).await;
     drop(reading);
     oracle.drain().await;
     drop(oracle);

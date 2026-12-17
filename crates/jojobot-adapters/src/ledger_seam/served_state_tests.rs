@@ -81,6 +81,8 @@ fn every_seam_acquisition_names_its_own_site() {
     let taken: Vec<(&str, &str)> = [
         include_str!("../ledger_seam.rs"),
         include_str!("write_port.rs"),
+        include_str!("gated.rs"),
+        include_str!("test_only.rs"),
     ]
     .into_iter()
     .flat_map(acquisitions)
@@ -109,16 +111,16 @@ fn every_seam_acquisition_names_its_own_site() {
             ("numbered", "number_claims"),
             ("settle", "settle"),
             ("behind", "behind"),
-            ("set_behind", "set_behind"),
-            ("claims_behind", "claims_behind"),
             ("settle_claims", "claims_settle"),
             ("settle_claims", "claims_settle_cursor"),
             ("settle_claims", "claims_settle_finish"),
             ("settle_claims", "claims_settle_apply"),
-            ("read", "ledger_read"),
             ("read_teaching", "teaching_read"),
             ("lend_families", "served_read"),
             ("read_claims", "import_plan"),
+            ("set_behind", "set_behind"),
+            ("claims_behind", "claims_behind"),
+            ("read", "ledger_read"),
         ]
     );
 }

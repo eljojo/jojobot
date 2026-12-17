@@ -12,7 +12,8 @@ use jojobot_domain::memory::search::{Hit, SearchQuery};
 use jojobot_domain::memory::{EntityId, NewEntity};
 
 use super::logstore_tests::booted;
-use crate::search::{IndexedMemory, SearchViaPort};
+use crate::search::IndexedMemory;
+use crate::search::test_only::SearchViaPort;
 use crate::served_state::ServedState;
 use crate::writer::Writer;
 use crate::writer::publish::{Change, Subscriber};

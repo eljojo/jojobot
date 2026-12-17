@@ -54,12 +54,6 @@ impl Gate {
             _permit: permit,
         }
     }
-
-    /// The most starts that were in flight together since the gate was made.
-    #[cfg(test)]
-    pub(super) fn peak(&self) -> usize {
-        self.peak.load(Ordering::SeqCst)
-    }
 }
 
 impl Drop for Place<'_> {
@@ -126,3 +120,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+pub(crate) mod test_only;

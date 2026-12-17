@@ -300,31 +300,6 @@ pub struct FullTextIndex {
 }
 
 impl FullTextIndex {
-    /// The handle this index reads the State through.
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn reads(&self) -> &Reads {
-        &self.reads
-    }
-
-    /// **An index over a State that holds nothing**, for a case about mail or runs. It holds
-    /// that State whole.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn open() -> Result<Self, MemoryError> {
-        let index = Self::over(
-            jojobot_domain::log::claims::Reads::new(
-                Arc::new(std::sync::Mutex::new(
-                    jojobot_domain::log::claims::State::default(),
-                )),
-                Arc::new(|| Ok(())),
-            ),
-            crate::writer::Writer::default(),
-        )?;
-        index
-            .memory_loaded
-            .store(true, std::sync::atomic::Ordering::Release);
-        Ok(index)
-    }
-
     /// An empty index whose hits are filled through `reads`, ready to be filled by a scan.
     pub(crate) fn over(
         reads: jojobot_domain::log::claims::Reads,
@@ -373,38 +348,6 @@ impl FullTextIndex {
             reading_words: std::sync::Mutex::new(()),
             write_fault: WriteFault::default(),
         })
-    }
-
-    /// **Fail the Nth call to `add_document` (0-indexed), instead of letting
-    /// it reach tantivy.** Test-only — reached only from a test or the
-    /// `testing` feature, never from production code. Checked from inside
-    /// [`Settling::put`], on the real write path, so a real caller's real
-    /// staging-then-commit order runs under the injected failure.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn fail_add_document_at(&self, n: usize) {
-        *self
-            .write_fault
-            .fail_add_document_at
-            .write()
-            .expect("write fault poisoned") = Some(n);
-    }
-
-    /// **Fail the next `commit`, once.** Test-only, see
-    /// [`fail_add_document_at`](Self::fail_add_document_at).
-    #[cfg(any(test, feature = "testing"))]
-    pub fn fail_next_commit(&self) {
-        self.write_fault
-            .fail_commit
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    /// **Fail the next `reload`, once.** Test-only, see
-    /// [`fail_add_document_at`](Self::fail_add_document_at).
-    #[cfg(any(test, feature = "testing"))]
-    pub fn fail_next_reload(&self) {
-        self.write_fault
-            .fail_reload
-            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Whether the memory half holds every document of the State: until it does, a
@@ -1464,41 +1407,6 @@ impl Search for Retrieval {
     }
 }
 
-/// **Search one store through the real port**, for tests that hold only the
-/// Memory decorator.
-///
-/// The decorator is not the port and must not become one: a search spans both
-/// halves of the index, and a port over the memory half alone would answer
-/// without ever refreshing mail. So a test that wants to search builds the
-/// [`Retrieval`] a caller builds, rather than calling a method the production
-/// path does not have.
-#[cfg(test)]
-#[async_trait]
-pub(crate) trait SearchViaPort {
-    async fn search_via_port(&self, query: &SearchQuery) -> Result<Vec<Hit>, MemoryError>;
-
-    /// **The coverage the port reports, not the coverage the projection holds.**
-    /// [`Retrieval`] is the object `main.rs` hands the MCP layer, so an
-    /// assertion that reads [`FullTextIndex::memory_coverage`] straight off the
-    /// projection holds identically on a port that answers something else
-    /// entirely. The word a caller acts on is this one.
-    fn memory_coverage_via_port(&self) -> Coverage;
-}
-
-#[cfg(test)]
-#[async_trait]
-impl SearchViaPort for Arc<IndexedMemory> {
-    async fn search_via_port(&self, query: &SearchQuery) -> Result<Vec<Hit>, MemoryError> {
-        Retrieval::new(self.index(), vec![self.clone()])
-            .search(query)
-            .await
-    }
-
-    fn memory_coverage_via_port(&self) -> Coverage {
-        Retrieval::new(self.index(), vec![self.clone()]).memory_coverage()
-    }
-}
-
 #[cfg(test)]
 mod mail_fixtures;
 #[cfg(test)]
@@ -1513,3 +1421,9 @@ mod scope_tests;
 mod subscription_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(any(test, feature = "testing"))]
+pub(crate) mod gated;
+
+#[cfg(test)]
+pub(crate) mod test_only;

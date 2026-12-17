@@ -278,40 +278,6 @@ impl Seam {
         writer.after_answer(async move { crate::dolt::snapshot(&pool.writer(), &boundary).await });
     }
 
-    /// **Commit a write as one append through the log port** (the way the teaching
-    /// family commits): the ledger and claims events are sealed as one batch at the head
-    /// the seam holds and appended. A committed append applies to the State; an append
-    /// whose outcome is not known leaves the seam behind, so the next write settles from
-    /// the log before it builds on the State; a head that has moved (a second writer
-    /// appended) is read up to, and the caller decides the write again.
-    ///
-    /// **The caller serializes writes on one seam.** `submit` is called inside the
-    /// writer's job, so no second write is decided or committed between this write's
-    /// decision and its append. The conflict check below sees a head that a catch-up
-    /// moved; a batch this seam committed itself (`applied_commit`) does not count as
-    /// one, because under that serialization it cannot happen between decide and append.
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) async fn submit(
-        &self,
-        events: Vec<LedgerEvent>,
-        claims: Vec<Event<ClaimEvent>>,
-        at: Timestamp,
-    ) -> Result<(), LedgerError> {
-        self.submit_members(None, Self::members(events, claims), at)
-            .await
-    }
-
-    /// The ledger events of a batch and its claims, in the order a batch holds them.
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn members(events: Vec<LedgerEvent>, claims: Vec<Event<ClaimEvent>>) -> Vec<Member> {
-        let claims = claims.into_iter().map(Member::Claims);
-        events
-            .into_iter()
-            .map(Member::Ledger)
-            .chain(claims)
-            .collect()
-    }
-
     /// **Commit a write that spends the id of its call**, in the same batch. The ledger
     /// event is built here, at seal time, by [`events::spend`](jojobot_domain::request::events::spend)
     /// over the State the batch is sealed on. A commit spends the id for the
@@ -462,16 +428,6 @@ impl Seam {
         Self::assembled(store, Some(log), Some(pool.clone())).await
     }
 
-    /// **The seam over a log that is only a [`LogStore`]**: no rows, no transaction. It
-    /// boots from the snapshot and the tail as the rows' seam does, and a write commits
-    /// through [`Seam::submit`].
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) async fn over(store: Arc<dyn LogStore>) -> Result<Arc<Self>, LedgerError> {
-        let seam = Box::pin(Self::assembled(store, None, None)).await?;
-        seam.catch_up().await?;
-        Ok(seam)
-    }
-
     async fn assembled(
         store: Arc<dyn LogStore>,
         rows: Option<DoltLog>,
@@ -558,12 +514,6 @@ impl Seam {
         &self.boot
     }
 
-    /// The batches `catch_up` has read since the seam opened.
-    #[cfg(test)]
-    pub(crate) fn batches_reread(&self) -> u64 {
-        self.reread.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
     /// Apply every committed batch after the position applied through.
     pub(crate) async fn catch_up(&self) -> Result<(), LedgerError> {
         {
@@ -618,45 +568,6 @@ impl Seam {
                 }
             }
         }
-    }
-
-    /// Stage `events` as one batch in `tx`, against the head the log holds.
-    #[cfg(test)]
-    pub(crate) async fn stage(
-        self: &Arc<Self>,
-        tx: &mut Transaction<'_, MySql>,
-        events: Vec<LedgerEvent>,
-        at: Timestamp,
-    ) -> Result<Pending, LedgerError> {
-        self.stage_members(tx, Self::members(events, Vec::new()), at)
-            .await
-    }
-
-    /// **Stage `members` as one batch in `tx`**: one batch per transaction, the ledger
-    /// members first and the claims members after them. What is staged passed
-    /// [`Seam::admit`], so a member the log could not read again, or a claims event while
-    /// the log holds no completed claims import (see [`CLAIMS_IMPORT_PREFIX`]), is refused
-    /// before the transaction commits and never after it.
-    #[cfg(test)]
-    pub(crate) async fn stage_members(
-        self: &Arc<Self>,
-        tx: &mut Transaction<'_, MySql>,
-        members: Vec<Member>,
-        at: Timestamp,
-    ) -> Result<Pending, LedgerError> {
-        let members = self.admit(members, at).await?;
-        let head = self.rows()?.head_in(tx).await.map_err(refused)?;
-        let batch = Self::seal(head, &members, at, None)?;
-        let staged = self
-            .rows()?
-            .stage(tx, Position(head), &batch)
-            .await
-            .map_err(refused)?;
-        Ok(Pending {
-            seam: Arc::clone(self),
-            staged,
-            batch: StoredBatch::committed(batch.range(), members, false),
-        })
     }
 
     /// **Stage the claims import as bounded batches in `tx`**. Every batch has
@@ -825,39 +736,6 @@ impl Seam {
         members
     }
 
-    /// Append `events` as a batch of their own, in a transaction of their own.
-    #[cfg(test)]
-    pub(crate) async fn append_event_batch(
-        self: &Arc<Self>,
-        pool: &sql::Pool,
-        events: Vec<LedgerEvent>,
-        at: Timestamp,
-    ) -> Result<(), LedgerError> {
-        // As [`sql::Pool::begin`] does: a settle takes the fence, which ends the connection
-        // that a transaction already open would be on.
-        self.settle().await?;
-        let mut tx = pool
-            .writer()
-            .begin()
-            .await
-            .map_err(|e| LedgerError::Store(sql::why(&e)))?;
-        let pending = self.stage(&mut tx, events, at).await?;
-        match sql::commit(tx).await {
-            Ok(()) => {
-                pending.committed();
-                Ok(())
-            }
-            Err(error) => {
-                pending.unknown();
-                // **The error goes through the writer's own classification**, which
-                // marks the native connection uncertain: the job then closes it at a
-                // terminal boundary before any read of the tail, as for every other
-                // commit of this writer.
-                Err(sql::store_error::<LedgerError>(error))
-            }
-        }
-    }
-
     /// Bring the held state up to the log when a commit's outcome was not known.
     pub(crate) async fn settle(&self) -> Result<(), LedgerError> {
         if self.lock("settle").0.behind {
@@ -868,18 +746,6 @@ impl Seam {
 
     pub(crate) fn behind(&self) -> bool {
         self.lock("behind").0.behind
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn set_behind(&self, behind: bool) {
-        self.lock_mut("set_behind").0.behind = behind;
-    }
-
-    /// **Whether the claims state is behind the log** because a claims member could
-    /// not be read. Only the cases ask.
-    #[cfg(test)]
-    pub(crate) fn claims_behind(&self) -> bool {
-        self.lock("claims_behind").0.claims_unreadable.is_some()
     }
 
     /// **Bring the claims state up to the log again** when it stopped behind it.
@@ -912,12 +778,6 @@ impl Seam {
                 }
             }
         }
-    }
-
-    /// Read the held ledgers. Only the cases ask.
-    #[cfg(test)]
-    pub(crate) fn read<T>(&self, read: impl FnOnce(&State) -> T) -> T {
-        read(&self.lock("ledger_read").0.projection.ledger)
     }
 
     /// **Read the held teaching State**, or `None` while the seam may be behind the log: a
@@ -958,3 +818,9 @@ impl Seam {
 pub(crate) fn is_claims_import(batch: &SealedBatch) -> bool {
     batch.header().batch_id.0.starts_with(CLAIMS_IMPORT_PREFIX)
 }
+
+#[cfg(test)]
+pub(crate) mod test_only;
+
+#[cfg(any(test, feature = "testing"))]
+pub(crate) mod gated;

@@ -951,7 +951,7 @@ pub async fn wait_for_serving_line(
 pub async fn ledger_events(
     pool: &sqlx::MySqlPool,
 ) -> Vec<jojobot_domain::request::events::LedgerEvent> {
-    crate::ledger_log::read_events(pool)
+    crate::ledger_log::gated::read_events(pool)
         .await
         .expect("the log is readable")
 }

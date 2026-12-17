@@ -11,7 +11,8 @@ use jojobot_domain::log::{Event, ObjectId, RecordId, RequestId, RunId, SessionCa
 use jojobot_domain::memory::types::{DeclaredType, Field, Fold, Kinds, Origin, ValueType};
 use jojobot_domain::memory::{EntityKind, FactStatus, Provenance, Receipt, Standing, WriteClass};
 
-use super::codec::{DecodeError, SHAPES, decode, decode_own, encode, shapes_of_the_enum};
+use super::codec::test_only::shapes_of_the_enum;
+use super::codec::{DecodeError, SHAPES, decode, decode_own, encode};
 
 fn object(key: &str) -> ObjectId {
     ObjectId(key.to_string())

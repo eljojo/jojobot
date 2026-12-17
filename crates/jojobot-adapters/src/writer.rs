@@ -83,24 +83,6 @@ impl Default for Writer {
 }
 
 impl Writer {
-    #[cfg(test)]
-    pub(crate) async fn fence_contended(&self) {
-        self.0.contended.notified().await;
-    }
-
-    /// A probe that does not keep the owner alive: it says whether some writer
-    /// clone, and so the queue, still exists.
-    #[cfg(test)]
-    pub(crate) fn alive_probe(&self) -> impl Fn() -> bool + use<> {
-        let weak = Arc::downgrade(&self.0);
-        move || weak.strong_count() > 0
-    }
-
-    #[cfg(test)]
-    pub(crate) fn has_native_connection(&self) -> bool {
-        self.0.sql.get().is_some()
-    }
-
     /// Read every change this writer publishes, after the State holds it, for as
     /// long as the caller keeps the subscriber alive. **The publication never
     /// owns a subscriber:** one that holds this writer would close a cycle back
@@ -113,11 +95,6 @@ impl Writer {
     /// when the write that made it has finished.
     pub(crate) fn publish(&self, change: publish::Change) {
         self.0.publication.record(change);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn hold_publication(&self) -> std::sync::MutexGuard<'_, Vec<publish::Change>> {
-        self.0.publication.pending.lock().expect("pending lock")
     }
 
     /// **End the native connection and hold its lock**, on a connection of its own: what the old
@@ -135,14 +112,6 @@ impl Writer {
         self.seam().is_some_and(|seam| seam.behind())
     }
 
-    /// Put the State in that condition, or out of it, for a case that reads in between.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn set_behind(&self, behind: bool) {
-        self.seam()
-            .expect("the ledgers are open")
-            .set_behind(behind);
-    }
-
     /// **The event log of this writer's store.** One head serves every family
     /// that appends: a second handle on the same table would hold a head the
     /// first one moved past, and refuse each of its own writes as a conflict.
@@ -156,25 +125,6 @@ impl Writer {
     /// The ledgers, when they are open. A covered commit that finds none fails.
     pub(crate) fn seam(&self) -> Option<Arc<crate::ledger_seam::Seam>> {
         self.0.seam.get().cloned()
-    }
-
-    /// A writer whose ledgers are `seam`, for a case that opens the seam itself.
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn holding(seam: Arc<crate::ledger_seam::Seam>) -> Self {
-        let writer = Self::default();
-        assert!(writer.0.seam.set(seam).is_ok(), "a new writer holds none");
-        writer
-    }
-
-    /// The write verbs over this writer's ledgers, run in its queue, with no home and no
-    /// layer after them.
-    #[cfg(test)]
-    pub(crate) fn writes(
-        &self,
-        clock: jojobot_domain::clock::Clock,
-    ) -> jojobot_domain::log::claims::Writes {
-        jojobot_domain::log::claims::Writes::over_log(self.family_port(), clock)
-            .serialised_by(self.serial())
     }
 
     /// **What a handle over the log runs its verbs in**: each verb enters this writer's
@@ -353,20 +303,10 @@ impl Writer {
     ) -> T {
         self.submit(Box::pin(work), true).await
     }
-
-    /// Run one operation as the writer's job, as the served surface runs a verb, for
-    /// a fixture that stands outside this crate.
-    #[cfg(any(test, feature = "testing"))]
-    pub async fn run_as_a_job<T: Send + 'static>(
-        &self,
-        work: impl Future<Output = T> + Send + 'static,
-    ) -> T {
-        self.run(work).await
-    }
-
-    /// Let a fixture observe queue admission without a timer.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn submitted_jobs(&self) -> u64 {
-        self.0.submitted.load(Ordering::SeqCst)
-    }
 }
+
+#[cfg(test)]
+pub(crate) mod test_only;
+
+#[cfg(any(test, feature = "testing"))]
+pub(crate) mod gated;
