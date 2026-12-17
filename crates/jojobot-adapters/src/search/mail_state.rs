@@ -365,6 +365,86 @@ async fn a_message_that_names_a_thing_follows_the_thing() {
     );
 }
 
+async fn renamed(board: &Board, from: &str, to: &str) {
+    board
+        .world
+        .writes
+        .rename_entity(
+            &EntityId(from.into()),
+            &EntityId(to.into()),
+            None,
+            jiff::civil::date(2026, 7, 2),
+            Override::none(),
+            None,
+        )
+        .await
+        .expect("the rename lands")
+        .written()
+        .expect("not blocked");
+}
+
+/// **A rename that gives a thing the handle a message named as unknown** serves the mention
+/// as known, with no write to mail.
+#[tokio::test]
+async fn a_rename_onto_a_handle_mail_names_as_unknown_serves_it_as_known() {
+    let board = Board::new().await;
+    added(&board.world, "person:wiggum", "Wiggum").await;
+    board.post("the kiln is for @person:edna-krabappel").await;
+    let premise = board.hits("kiln").await[0].body.clone();
+    assert!(premise.contains("no such handle"), "{premise}");
+    renamed(&board, "person:wiggum", "person:edna-krabappel").await;
+    let state = board.mail.scan_messages().await.unwrap();
+    assert_ne!(state[0].body, premise, "the rename moves the State");
+    assert_eq!(board.hits("kiln").await[0].body, state[0].body);
+}
+
+/// **A rename of a collection reaches mail that names it with a number it does not hold.**
+#[tokio::test]
+async fn a_rename_of_a_collection_rereads_mail_naming_a_number_it_lacks() {
+    let board = Board::new().await;
+    let collection = EntityId("topic:widgets".into());
+    let member = EntityId("thing:kettle".into());
+    for (handle, name, parent) in [
+        (&collection, "Widgets", None),
+        (&member, "Kettle", Some(collection.clone())),
+    ] {
+        board
+            .world
+            .writes
+            .add_entity(NewEntity {
+                parent,
+                ..NewEntity::new(handle.clone(), name, "fixture")
+            })
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    for (subject, key, value) in [
+        (&collection, "numbers_by", "number"),
+        (&member, "number", "32"),
+    ] {
+        let mut fact = NewFact::about(subject.clone(), "numbered", jiff::civil::date(2026, 7, 1));
+        fact.fields = [(key.to_string(), value.to_string())].into();
+        fact.sets = [key.to_string()].into();
+        board
+            .world
+            .writes
+            .capture(fact)
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    board.post("the lid is on @topic:widgets/7").await;
+    let premise = board.hits("lid").await[0].body.clone();
+    assert!(premise.contains("@topic:widgets/7"), "{premise}");
+    renamed(&board, "topic:widgets", "topic:gamma").await;
+    let state = board.mail.scan_messages().await.unwrap();
+    assert_ne!(state[0].body, premise, "the rename moves the State");
+    assert_eq!(board.hits("lid").await[0].body, state[0].body);
+}
+
 /// **A rename whose outcome the store could not say reaches the mail** once a later write has
 /// recovered it, though the rename itself was answered as an error.
 #[tokio::test]
