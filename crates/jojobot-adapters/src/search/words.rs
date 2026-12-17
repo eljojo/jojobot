@@ -273,8 +273,10 @@ impl FullTextIndex {
         let text = &run.entries.iter().find(|held| held.id == *entry)?.text;
         let roster = view.claims.roster_for(&[text, run.focus]);
         let render = |text: &str| mention::rendered(&roster.kinds, text, &roster);
+        let passage = render(text);
         Some(Hit::Session {
-            snippet: self.snippet(&render(text), terms),
+            snippet: self.snippet(&passage, terms),
+            passage,
             session: jojobot_domain::session::SessionId(run.card.0.clone()),
             bot: worn(view, run.bot),
             working_on: Some(render(run.focus)).filter(|focus| !focus.is_empty()),

@@ -156,18 +156,7 @@ impl FullTextIndex {
         };
         let (top, total) = if collapse_sessions && asked.asked_by.is_some() {
             searcher
-                .search(
-                    &query,
-                    &distinct::Page {
-                        limit,
-                        score,
-                        analyzer: self.index.tokenizers().get(ANALYZER),
-                        terms: asked
-                            .terms()
-                            .map(|text| self.terms_of(text))
-                            .unwrap_or_default(),
-                    },
-                )
+                .search(&query, &distinct::Page { limit, score })
                 .map_err(store_err)?
         } else {
             searcher

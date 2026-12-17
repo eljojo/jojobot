@@ -175,3 +175,32 @@ fn a_caller_with_no_identity_gets_no_session_hit() {
         "…and the same index does answer a caller that says who it is: {identified:?}"
     );
 }
+
+/// **A count cuts a snippet for the hits shown, not for every match.** Five hundred beats of
+/// one run match and a page holds ten: the total is the five hundred, and ten snippets are cut.
+#[test]
+fn a_search_cuts_a_snippet_only_for_the_hits_it_shows() {
+    let index = index_of(vec![]);
+    let beats: Vec<(String, String)> = (0..500)
+        .map(|at| (format!("e{at}"), format!("damper beat {at}")))
+        .collect();
+    let beats: Vec<_> = beats
+        .iter()
+        .map(|(id, t)| (id.as_str(), t.as_str()))
+        .collect();
+    index
+        .runs(&[run_of("s-gamma", "bot:gamma", &beats)])
+        .expect("sessions ingested");
+    passages::CUT.with(|cut| cut.set(0));
+    let page = index
+        .search_page(&SearchQuery {
+            text: Some("damper".into()),
+            asked_by: Some(EntityId("bot:gamma".into())),
+            limit: 10,
+            ..SearchQuery::default()
+        })
+        .expect("search ok");
+    assert_eq!(page.total, 500);
+    assert_eq!(page.hits.len(), 10);
+    assert_eq!(passages::CUT.with(|cut| cut.get()), 10);
+}

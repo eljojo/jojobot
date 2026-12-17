@@ -2187,6 +2187,7 @@ mod tests {
                 bot: EntityId("bot:gamma".into()),
                 working_on: Some("reading the kiln logs".into()),
                 snippet: "…the kiln…".into(),
+                passage: "the kiln".into(),
             }]
         };
 

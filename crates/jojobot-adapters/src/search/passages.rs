@@ -47,11 +47,19 @@ fn matches_with(
     found
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Snippets cut on this thread, so a test can count what a search cut.
+    pub(super) static CUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn snippet_with(
     analyzer: Option<&mut tantivy::tokenizer::TextAnalyzer>,
     text: &str,
     terms: &[String],
 ) -> String {
+    #[cfg(test)]
+    CUT.with(|cut| cut.set(cut.get() + 1));
     excerpt::snippet(
         text,
         &analyzer

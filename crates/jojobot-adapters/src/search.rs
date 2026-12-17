@@ -1397,9 +1397,9 @@ fn identity(hit: &Hit) -> (&'static str, String) {
         Hit::Session {
             session,
             bot,
-            snippet,
+            passage,
             ..
-        } => (CLASS_SESSION, format!("{bot}/{}/{snippet}", session.0)),
+        } => (CLASS_SESSION, format!("{bot}/{}/{passage}", session.0)),
     }
 }
 

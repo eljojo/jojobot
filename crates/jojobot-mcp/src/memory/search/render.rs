@@ -97,6 +97,7 @@ pub(super) fn hit_json(
             bot,
             working_on,
             snippet,
+            ..
         } => serde_json::json!({
             "hit": "session",
             "session": session.0,

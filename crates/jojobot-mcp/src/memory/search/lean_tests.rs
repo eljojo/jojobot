@@ -54,43 +54,63 @@ async fn search_lean_part2_counts_and_pages_distinct_session_passages() {
             .await;
     }
     let body = answer(&jojobot, "damper", Some(sid.clone())).await;
-    assert_eq!(body["results"].as_array().unwrap().len(), 1, "{body}");
-    assert_eq!(body["total"], 1, "two matching beats are one passage");
+    assert_eq!(body["results"].as_array().unwrap().len(), 2, "{body}");
+    assert_eq!(
+        body["total"], 2,
+        "two beats with different text are two passages, though one window shows both alike"
+    );
 
     for at in 2..42 {
         crate::session::testing::journal_entry(&jojobot, &sid, &format!("ending {at:02} {shared}"))
             .await;
     }
-    for at in 0..6 {
+    for at in (0..6).chain(0..1) {
         crate::session::testing::journal_entry(&jojobot, &sid, &format!("damper setting {at}"))
             .await;
     }
     let first = answer(&jojobot, "damper", Some(sid.clone())).await;
     assert_eq!(first["results"].as_array().unwrap().len(), 5, "{first}");
-    assert_eq!(first["total"], 7, "{first}");
-    assert_eq!(first["not_shown"]["count"], 2, "{first}");
-    let next = answer_args(
-        &jojobot,
-        SearchArgs {
-            query: Some("damper".into()),
-            sid: Some(sid),
-            offset: Some(5),
-            ..search_args()
-        },
-    )
-    .await;
-    assert_eq!(next["results"].as_array().unwrap().len(), 2, "{next}");
-    assert_eq!(next["total"], 7, "{next}");
-    let mut passages = std::collections::BTreeSet::new();
-    for result in first["results"]
+    assert_eq!(
+        first["total"], 48,
+        "beats with equal text count once: {first}"
+    );
+    assert_eq!(first["not_shown"]["count"], 43, "{first}");
+    let mut shown: Vec<String> = first["results"]
         .as_array()
         .unwrap()
         .iter()
-        .chain(next["results"].as_array().unwrap().iter())
-    {
-        assert!(passages.insert(result["snippet"].as_str().unwrap()));
+        .map(|result| result["snippet"].as_str().unwrap().to_string())
+        .collect();
+    for offset in (5..48).step_by(5) {
+        let page = answer_args(
+            &jojobot,
+            SearchArgs {
+                query: Some("damper".into()),
+                sid: Some(sid.clone()),
+                offset: Some(offset),
+                ..search_args()
+            },
+        )
+        .await;
+        assert_eq!(page["total"], 48, "{page}");
+        shown.extend(
+            page["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|result| result["snippet"].as_str().unwrap().to_string()),
+        );
     }
-    assert_eq!(passages.len(), 7);
+    assert_eq!(
+        shown.len(),
+        48,
+        "every passage is shown once across the pages"
+    );
+    let mut settings = std::collections::BTreeSet::new();
+    for snippet in shown.iter().filter(|s| s.starts_with("damper setting")) {
+        assert!(settings.insert(snippet), "a page repeated {snippet}");
+    }
+    assert_eq!(settings.len(), 6, "{shown:?}");
 }
 
 fn fact(content: &str, details: Option<String>) -> Fact {

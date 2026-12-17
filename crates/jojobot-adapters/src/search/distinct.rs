@@ -3,7 +3,6 @@
 use super::*;
 use tantivy::collector::{Collector, SegmentCollector};
 use tantivy::columnar::StrColumn;
-use tantivy::tokenizer::TextAnalyzer;
 use tantivy::{DocAddress, DocId, SegmentReader, TantivyError};
 
 type Rank = relevance::Rank;
@@ -12,8 +11,6 @@ type Winner = (Rank, DocAddress, Option<String>);
 pub(super) struct Page<F> {
     pub limit: usize,
     pub score: F,
-    pub analyzer: Option<TextAnalyzer>,
-    pub terms: Vec<String>,
 }
 
 #[derive(Default)]
@@ -51,8 +48,6 @@ pub(super) struct Segment<G> {
     ordinal: u32,
     score: G,
     passages: Option<StrColumn>,
-    analyzer: Option<TextAnalyzer>,
-    terms: Vec<String>,
     state: State,
     error: Option<TantivyError>,
 }
@@ -71,8 +66,6 @@ where
             ordinal,
             score: (self.score)(reader),
             passages: reader.fast_fields().str("session_passage")?,
-            analyzer: self.analyzer.clone(),
-            terms: self.terms.clone(),
             state: State::default(),
             error: None,
         })
@@ -120,8 +113,7 @@ impl<G: Fn(DocId, f32) -> Rank + 'static> Segment<G> {
         }
         let (bot, session, text): (String, String, String) = serde_json::from_str(&raw)
             .map_err(|e| TantivyError::InvalidArgument(format!("indexed session passage: {e}")))?;
-        let snippet = passages::snippet_with(self.analyzer.as_mut(), &text, &self.terms);
-        Ok(format!("{bot}/{session}/{snippet}"))
+        Ok(format!("{bot}/{session}/{text}"))
     }
 }
 

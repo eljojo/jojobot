@@ -587,6 +587,8 @@ pub enum Hit {
         working_on: Option<String>,
         /// The matching text with enough around it to read.
         snippet: String,
+        /// The beat's whole text. Two beats of one run with equal text are one passage.
+        passage: String,
     },
     /// Human prose matched inside a document body.
     Prose {
