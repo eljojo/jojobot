@@ -62,6 +62,25 @@ impl Owed {
         }
     }
 
+    /// What is owed, for a reading to bring; nothing is owed after it.
+    fn taken(&mut self) -> Self {
+        let read = self.read;
+        std::mem::replace(
+            self,
+            Owed {
+                read,
+                ..Owed::default()
+            },
+        )
+    }
+
+    /// Owe again what a reading took and did not bring.
+    fn put_back(&mut self, mut unread: Owed) {
+        self.every |= unread.every;
+        self.messages.append(&mut unread.messages);
+        self.runs.append(&mut unread.runs);
+    }
+
     /// The documents a reading of this replaces.
     fn scope(&self, f: &Fields) -> Vec<Term> {
         if self.every {
@@ -95,29 +114,35 @@ impl FullTextIndex {
     }
 
     /// **Bring the mail and the runs level with the State.** It reads nothing when no write
-    /// changed them. What is owed stays noted until it is in the index, and a second search
-    /// waits for the first, so each one finds the write its caller was answered for.
+    /// changed them. A second search waits for the first, so each one finds the write its
+    /// caller was answered for; a write waits for neither, and what it notes while this reads
+    /// is read by the next search. What a failed reading did not bring stays owed.
     pub fn read_words(&self) -> Result<(), MemoryError> {
-        let mut owed = self.owed.lock().expect("owed words poisoned");
+        let _one_at_a_time = self.reading_words.lock().expect("reading poisoned");
+        let owed = self.owed.lock().expect("owed words poisoned").taken();
         if !owed.every && owed.messages.is_empty() && owed.runs.is_empty() {
             return Ok(());
         }
-        let documents = self.reads.over(|view| {
-            let mut documents = self.mail_documents(view, &owed)?;
-            documents.extend(self.run_documents(view, &owed)?);
-            Ok::<_, MemoryError>(documents)
-        })??;
+        let level = self.bring_words_level(&owed);
+        self.owe(|now| match level {
+            Ok(()) => now.read = true,
+            Err(_) => now.put_back(owed),
+        });
+        level
+    }
+
+    /// The mail goes to the index before the runs are read, so the index works on the one
+    /// while the State is read for the other.
+    fn bring_words_level(&self, owed: &Owed) -> Result<(), MemoryError> {
         let mut writer = self.writer.write().expect("index writer poisoned");
         let mut settling = Settling::begin(self, &mut writer, owed.scope(&self.fields))?;
-        for document in documents {
+        for document in self.reads.over(|view| self.mail_documents(view, owed))?? {
             settling.put(document)?;
         }
-        settling.finish()?;
-        *owed = Owed {
-            read: true,
-            ..Owed::default()
-        };
-        Ok(())
+        for document in self.reads.over(|view| self.run_documents(view, owed))?? {
+            settling.put(document)?;
+        }
+        settling.finish()
     }
 
     /// **The owed messages on the board, less those in a box a person owns**: that mail is

@@ -143,6 +143,51 @@ async fn the_next_search_reads_a_post_once_and_a_hit_follows_the_state_of_its_me
     assert_eq!(board.world.log().reads(), reads, "no search reads the log");
 }
 
+/// **A post is answered while a search is still reading the mail into the index**, and the
+/// next search finds it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_post_does_not_wait_for_a_search_that_reads_the_mail() {
+    let board = Board::new().await;
+    board.post("the kiln is relined").await;
+
+    // The index writer is taken, so a reading stops where it would write.
+    let (index, (taken, is_taken), (release, released)) = (
+        board.memory.index(),
+        std::sync::mpsc::channel(),
+        std::sync::mpsc::channel::<()>(),
+    );
+    let holder = std::thread::spawn({
+        let index = index.clone();
+        move || {
+            let _writer = index.writer.write().unwrap();
+            taken.send(()).unwrap();
+            let _ = released.recv();
+        }
+    });
+    is_taken.recv().unwrap();
+    let reading = std::thread::spawn({
+        let index = index.clone();
+        move || index.read_words()
+    });
+    while index.reading_words.try_lock().is_ok() {
+        std::thread::yield_now();
+    }
+
+    let mail = board.mail.clone();
+    let post = tokio::spawn(async move {
+        mail.post_message(new_message("alpha", "the damper is hand-cut", None))
+            .await
+    });
+    let answered = tokio::time::timeout(std::time::Duration::from_secs(5), post).await;
+    release.send(()).unwrap();
+    holder.join().unwrap();
+    reading.join().unwrap().expect("the mail reads");
+
+    assert!(answered.is_ok(), "the post waited for the search");
+    assert_eq!(board.hits("kiln").await.len(), 1);
+    assert_eq!(board.hits("damper").await.len(), 1);
+}
+
 /// **A search whose index write fails refuses, and the next one makes it up.** The post it
 /// missed landed, and a later post does not hide it.
 #[tokio::test]

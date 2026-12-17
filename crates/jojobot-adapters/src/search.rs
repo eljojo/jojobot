@@ -293,6 +293,8 @@ pub struct FullTextIndex {
     reads: jojobot_domain::log::claims::Reads,
     /// The messages and runs whose words the index has still to read.
     owed: std::sync::Mutex<words::Owed>,
+    /// Held while a search reads what is owed.
+    reading_words: std::sync::Mutex<()>,
     /// See [`WriteFault`]. Inert in every production index.
     write_fault: WriteFault,
 }
@@ -368,6 +370,7 @@ impl FullTextIndex {
             owner,
             reads,
             owed: std::sync::Mutex::new(words::Owed::every()),
+            reading_words: std::sync::Mutex::new(()),
             write_fault: WriteFault::default(),
         })
     }
