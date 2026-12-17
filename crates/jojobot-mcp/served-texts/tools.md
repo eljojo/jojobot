@@ -1353,7 +1353,7 @@ Reads are attributed, never journalled.
 ```text
 See YOUR OWN bot's past runs — every one this identity has had, in whatever state it reached, what each was working on, and when.
 WHOSE RUNS IS NOT AN ARGUMENT: the `sid` you pass says which bot is asking, exactly as it does for journal, and there is no way to name a different identity's runs.
-It is a plain read: nothing here is begun, closed or swept.
+It is a plain read: nothing here is begun or closed.
 A bot with no runs comes back with an empty list.
 A run counted since the counts began carries `calls` and `refused`; recall of one run adds `calls_<verb>`, `refused_<verb>` and `refused_<verb>_<word>`.
 Each run carries its name (`run`, the name start_here takes to resume the run once it has gone quiet; a wrapped run reopens only through its wrap_code — never its key, which a list does not show), what it was working on last, its state (active · wrapped · abandoned), when it began, when it last had anything to show for itself, and how many beats its chronology holds — never the chronology itself.
@@ -3791,7 +3791,7 @@ Booting starts or resumes that bot's session — there is no separate start verb
 A bot with a run to pick up gets a resume-or-new choice and no sid until it answers with `resume`: the name of the run (its `run`), `new`, or the wrap_code a wrap handed back.
 CALLED THIS BEFORE? Pass brief: true to skip the essay; calling without brief reads the essay.
 `claim` holds a named role for 45 minutes so two sessions never work one role at once; a run that holds it keeps it until it wraps or its lease runs out, or the operator's code takes it, abandoning an active holder and leaving a wrapped one wrapped (taken, refused, conflict or unavailable; a claim is refused while its role object is archived, and archive_entity restores it); every write, and read_mailbox and read_message, renews the lease unless the last renewal is less than 4 minutes 30 seconds old, and wrapping releases it.
-A boot writes the sweep, a missing box's repair, a key note and, when asked, a claim, a pick-up, a code's spend or wrong try or a wrap window.
+A boot writes the release of a quiet run's roles, a missing box's repair, a key note and, when asked, a claim, a pick-up, a code's spend or wrong try or a wrap window.
 ```
 
 #### `start_here` — structure
@@ -3850,9 +3850,9 @@ handle. A handle of any other kind is refused — this door boots bots.
 Omit it for an anonymous orientation: you get the world and the
 snapshot, and no sid.
 
-Booting sweeps that bot's sessions that have gone a day without a beat to
-`abandoned` (a run that states its own day: once its stated day is two days
-past its last beat's); an abandoned run is offered back at a later boot for 7 days. It
+A run of that bot that has gone a day without a beat reads as `abandoned` (a run that
+states its own day: once its stated day is two days past its last beat's), and a boot
+releases the roles such a run held; an abandoned run is offered back at a later boot for 7 days. It
 does REPAIR one thing: a bot whose box is missing gets it opened here,
 because a box is part of what a bot is and its absence is damage rather than
 a setup step, and the answer says so plainly. A boot that starts a new run
@@ -3977,7 +3977,7 @@ there is nothing to answer yet.
 **Or the `wrap_code` a wrap handed back**, with `bot`: for 2 hours after
 the wrap it hands the wrapped run a new sid, and the run takes every
 write a live run takes, with no second wrap needed. No role is taken,
-nothing is swept and no lease renews.
+no run's roles are released and no lease renews.
 
 Answering the resume-or-new offer? Send the offer's `offer_code` beside
 it. With the code, the answer carries what is new (the run, its key, the
@@ -4068,10 +4068,9 @@ rather than moving it.
 **The day this run is in**, as `YYYY-MM-DD`, when it is not the day the
 server is having.
 
-**The sweep decides whether your other runs went quiet, and it decides in
-this frame.** Send it when a run is not happening now: a session catching
+**Whether your other runs went quiet is decided in this frame.** Send it when a run is not happening now: a session catching
 up on last week, an instance restored from a backup, a run acting out a
-stretch of time. Without it the sweep answers on the server's clock, so a
+stretch of time. Without it the server's clock decides, so a
 run that covers months in minutes leaves every one of its own sittings
 looking like it is still working, and each boot after the first meets a
 resume-or-new choice for runs that are long over.
@@ -4079,8 +4078,7 @@ resume-or-new choice for runs that are long over.
 **jojobot never derives it.** The zone beside it says how to name a day;
 this says which day you are in, and no zone can tell the server that.
 
-Send none and the sweep answers on the clock, which is what it always
-did.
+Send none and the clock decides, which is what it always did.
 ```
 
 ### Tool `update_entity`
@@ -4804,7 +4802,7 @@ End your session and tell its story.
 Two things happen together: the story is recorded in your chronology as its final entry, and the session moves to `wrapped` — terminal both ways: nothing appends to it or reopens it except through the wrap_code below, and a later journal, amend_journal or wrap_session on that id comes back blocked unless its wrap window is open.
 A retried wrap finishes the first one.
 The next boot of this identity is handed the story as the handover, so it is not private.
-A session that stops without wrapping is not lost: the next boot sweeps it to `abandoned` after a day (two stated days if it states them) and offers it back to resume for 7 days; its story was never told.
+A session that stops without wrapping is not lost: it reads as `abandoned` after a day (two stated days if it states them), and the next boot offers it back to resume for 7 days; its story was never told.
 Wrapping is also how you ROTATE a long run (wrap, then a NEW runtime agent boots fresh) and how work moves to another agent NOW: the wrap frees your role at once (a role still held is in the answer's `roles`, with `held_until` and the reason), and the next agent boots fresh and reads your story.
 A wrap ends every voucher your run holds, and so does picking a run up by name with start_here's resume; a session that needs one again asks for a code with start_here's ask_for_code.
 A resume note in `journal` is for a run that goes quiet; it is picked up by name once the lease has passed, and a key never travels.
