@@ -90,7 +90,9 @@ jobs:
           UPGRADE_FIXTURE_DIR: target/upgrade-fixture
           BOOT_STORE_DIR: target/boot-store
         run: |
-          if [ "$BRANCH" = yes ]; then nix develop -c make coverage; else nix develop -c make coverage COVERAGE_BRANCH=; fi
+          # An empty value is set in the environment, not on the make command line:
+          # there it lands after `--` in MAKEFLAGS and the sub-make reads `-j` as a target.
+          if [ "$BRANCH" = yes ]; then nix develop -c make coverage; else COVERAGE_BRANCH= nix develop -c make coverage; fi
       - name: Branch measure
         if: ${{ forgejo.event.inputs.job == 'coverage' && !cancelled() }}
         run: |
