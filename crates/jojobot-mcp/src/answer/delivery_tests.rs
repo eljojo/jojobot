@@ -32,7 +32,13 @@ pub(super) fn composed(answer: &crate::Answer) -> Value {
     crate::answer::compose::compose(answer, crate::settings::budget(), &Default::default()).served
 }
 
-pub(super) async fn served(handler: &crate::Jojobot, verb: &str, mut args: Value) -> Value {
+pub(super) async fn served(handler: &crate::Jojobot, verb: &str, args: Value) -> Value {
+    let body = served_either(handler, verb, args).await;
+    assert_ne!(body["status"], "blocked", "{body}");
+    body
+}
+
+pub(super) async fn served_either(handler: &crate::Jojobot, verb: &str, mut args: Value) -> Value {
     args.as_object_mut()
         .expect("tool arguments")
         .entry("sid")
@@ -63,7 +69,6 @@ pub(super) async fn served(handler: &crate::Jojobot, verb: &str, mut args: Value
             .unwrap_or_else(|| panic!("an answer: {reply}")),
     )
     .expect("an answer body");
-    assert_ne!(body["status"], "blocked", "{body}");
     body
 }
 

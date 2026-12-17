@@ -1320,15 +1320,17 @@ async fn perf1_unchanged_served_reads_run_no_writer_jobs_or_log_io() {
         let mut args = args;
         args["sid"] = json!(sid);
         // The priming call leaves a count pending: usage reads must not flush it.
-        served(&handler, verb, args.clone()).await;
+        super::delivery_tests::served_either(&handler, verb, args.clone()).await;
         let before = (world.writer().submitted_jobs(), log.reads());
         let refused = args["message_id"] == "alpha";
-        let answer = served(&handler, verb, args).await;
+        let answer = super::delivery_tests::served_either(&handler, verb, args).await;
         tokio::task::yield_now().await;
         if refused {
             assert_eq!(answer["status"], "blocked", "{answer}");
             assert_eq!(answer["refusal_code"], "UnknownMessage", "{answer}");
             assert_eq!(answer["attempted"], "alpha", "{answer}");
+        } else {
+            assert_ne!(answer["status"], "blocked", "{answer}");
         }
         assert!(answer.get("teaching").is_none(), "{verb}: {answer}");
         let after = (world.writer().submitted_jobs(), log.reads());
