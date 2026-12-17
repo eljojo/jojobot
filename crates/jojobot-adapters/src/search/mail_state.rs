@@ -736,3 +736,42 @@ async fn a_merge_serves_the_survivor_as_the_sender_of_mail_the_folded_bot_sent()
     assert_eq!(state[0].sender, "bot:alpha", "the State follows the merge");
     assert_eq!(board.hits("kiln")[0].sender, "bot:alpha");
 }
+
+/// **A rename that gives a thing a handle held mail names as unknown re-reads that
+/// mail**: the hit serves the handle as the mail State does, with no write to mail.
+#[tokio::test]
+async fn a_rename_onto_a_handle_mail_names_as_unknown_serves_it_as_known() {
+    async fn rename(board: &Board, from: &str, to: &str) {
+        board
+            ._world
+            .writes
+            .rename_entity(
+                &EntityId(from.into()),
+                &EntityId(to.into()),
+                None,
+                jiff::civil::date(2026, 7, 2),
+                jojobot_domain::memory::Override::none(),
+                None,
+            )
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let board = Board::new(true).await;
+    rename(&board, "person:milhouse", "person:nelson").await;
+    board.post("the kiln is for @person:milhouse").await;
+    assert!(
+        board.hits("kiln")[0].body.contains("(no such handle)"),
+        "the premise: a given-up handle is served as unknown"
+    );
+    rename(&board, "person:nelson", "person:milhouse").await;
+    board.projection.refresh().await;
+    let state = board.mail.scan_messages().await.unwrap();
+    assert!(
+        !state[0].body.contains("(no such handle)"),
+        "the State serves the handle as known: {}",
+        state[0].body
+    );
+    assert_eq!(board.hits("kiln")[0].body, state[0].body);
+}

@@ -523,10 +523,15 @@ impl IndexedMailboxes {
                     .wearer_of(handle)
                     .is_some_and(|object| wanted.contains(claims.survivor(object)))
             };
+            // A mention served as unknown is wanted too: a rename can give its
+            // handle to a touched thing, and the State then serves it as known.
             let names = |text: &str| {
-                jojobot_domain::memory::mention::followable(&kinds, text)
+                use jojobot_domain::memory::mention::{followable, named};
+                followable(&kinds, text)
                     .into_iter()
-                    .any(|(_, handle)| wanted_handle(&handle.0))
+                    .map(|(_, handle)| handle)
+                    .chain(named(&kinds, text))
+                    .any(|handle| wanted_handle(&handle.0))
             };
             found = held
                 .iter()
