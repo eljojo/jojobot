@@ -1,7 +1,7 @@
 //! **What a claim says of the run whose role it took.** The run was found in a
 //! state, and the sentence says what happened to it in that state: an active
 //! holder is abandoned, a holder that wrapped stays wrapped with only its role
-//! released, and a holder the sweep had already abandoned is not abandoned again.
+//! released, and a holder that already reads abandoned is not abandoned again.
 
 use jojobot_domain::session::SessionState;
 

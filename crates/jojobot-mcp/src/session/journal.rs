@@ -591,6 +591,8 @@ impl Jojobot {
         run: &str,
         displaced_by: &str,
         role: &str,
+        now: jiff::Timestamp,
+        stated: Option<jiff::civil::Date>,
     ) -> Result<Option<HolderTakenOver>, SessionError> {
         let mut runs = self.session_log.summaries_of(bot)?.into_iter();
         let Some(found) = runs.find(|held| held.sid.as_deref() == Some(run)) else {
@@ -622,9 +624,13 @@ impl Jojobot {
                 }
             )
         });
+        // **A holder stored active that already reads abandoned is not closed**: the
+        // close is refused for a quiet run, and the claimant is told what every
+        // reader reads.
+        let read = found.read_state(now, stated);
         let mut abandoned = false;
         let mut left_open = false;
-        if found.state == SessionState::Active && lost_a_role {
+        if found.state == SessionState::Active && read == SessionState::Active && lost_a_role {
             // **A close that fails after the release does not undo it**: the
             // role is free and stays free. The failure is returned, so the claim
             // goes on and tells the claimant which holder is still active.
@@ -642,7 +648,7 @@ impl Jojobot {
             }
         }
         Ok(Some(HolderTakenOver {
-            was: found.state,
+            was: read,
             left_open,
             released_roles,
             abandoned,

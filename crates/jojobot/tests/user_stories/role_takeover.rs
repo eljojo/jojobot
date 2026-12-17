@@ -160,9 +160,9 @@ async fn the_operators_code_takes_a_live_role_and_the_old_run_reads_abandoned_by
     s.wrap("took a role at the operator's word").await;
 }
 
-/// **A run the sweep abandons gives up its role.** The lease ran out long ago,
-/// so a claim would succeed either way; what the sweep changes is that the role
-/// no longer names a holder.
+/// **A run that reads abandoned gives up its role at the next boot.** The lease ran
+/// out long ago, so a claim would succeed either way; what the boot changes is that
+/// the role no longer names a holder.
 #[tokio::test]
 async fn a_swept_run_no_longer_holds_its_role() {
     let story = Story::begin_on_the_real_lease("bot:otto").await;
@@ -192,7 +192,7 @@ async fn a_swept_run_no_longer_holds_its_role() {
                 .to_string(),
         )
         .await;
-    // Booting gamma sweeps its quiet run.
+    // Booting gamma releases the role of its quiet run.
     let reader = later.as_bot("bot:gamma").await;
     assert_eq!(
         holder_of(&reader).await,

@@ -801,7 +801,7 @@ impl Jojobot {
                         role,
                         (&run, agent, runs_agent.as_deref()),
                         now,
-                        today_or_clock,
+                        (today_or_clock, today),
                         word,
                     )
                     .await
@@ -1271,13 +1271,12 @@ impl Jojobot {
         bot: &EntityId,
         holder: &str,
         now: jiff::Timestamp,
-        today: jiff::civil::Date,
+        stated: Option<jiff::civil::Date>,
     ) -> bool {
         match self.session_log.summaries_of(bot) {
             Ok(runs) => runs.iter().any(|run| {
                 run.sid.as_deref() == Some(holder)
-                    && run.read_state(now, Some(today))
-                        == jojobot_domain::session::SessionState::Active
+                    && run.read_state(now, stated) == jojobot_domain::session::SessionState::Active
             }),
             Err(_) => true,
         }
@@ -1289,9 +1288,12 @@ impl Jojobot {
         role: &str,
         binding: (&str, Option<&str>, Option<&str>),
         now: jiff::Timestamp,
-        today: jiff::civil::Date,
+        // The day the claim is written in, and the day the caller stated, if it did:
+        // the holder is judged in the second, as the boot judges the board.
+        days: (jiff::civil::Date, Option<jiff::civil::Date>),
         operator: Option<&crate::session::challenge::Verified>,
     ) -> Layer {
+        let (today, stated) = days;
         let body: serde_json::Value = async {
             let (claimant, agent, runs_agent) = binding;
             // **Ownership is decided before anything is written**, so a claim from
@@ -1374,10 +1376,10 @@ impl Jojobot {
             let mut took_over_from = None;
             let by_word = operator.filter(|word| word.bot == *bot);
             // **A holder that is no longer running keeps nothing live**: a run that
-            // wrapped with its release failing, or that was swept, loses the role to
+            // wrapped with its release failing, or that reads abandoned, loses the role to
             // the next claim as before. Only a holder still active is protected.
             let holder_runs = match &written {
-                Err(MemoryError::RoleTaken { holder, .. }) => self.holder_is_active(bot, holder, now, today).await,
+                Err(MemoryError::RoleTaken { holder, .. }) => self.holder_is_active(bot, holder, now, stated).await,
                 _ => false,
             };
             if let Err(MemoryError::RoleTaken { holder, .. }) = &written
@@ -1398,6 +1400,8 @@ impl Jojobot {
                             claimant.to_string()
                         },
                         role,
+                        now,
+                        stated,
                     )
                     .await
                 {

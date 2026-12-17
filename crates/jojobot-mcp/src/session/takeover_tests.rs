@@ -610,3 +610,104 @@ async fn s3_a_conflicted_takeover_reports_the_roles_and_run_it_changed() {
     );
     assert_eq!(claim["abandoned_run"], first_run, "{second}");
 }
+
+/// A boot of `bot` that claims `role`, in the day `today` when one is named, and as the
+/// run `sid` when one is named: the door a run already running claims by.
+fn claim_args(bot: &str, role: &str, sid: Option<String>, today: Option<&str>) -> OrientArgs {
+    OrientArgs {
+        agent: None,
+        request_id: None,
+        compacted: None,
+        claim: Some(role.into()),
+        timezone: None,
+        bot: Some(bot.into()),
+        brief: None,
+        skill: None,
+        section: None,
+        resume: sid.is_none().then(|| "new".into()),
+        sid,
+        today: today.map(Into::into),
+        ask_for_code: None,
+        challenge: None,
+        code: None,
+        offer_code: None,
+    }
+}
+
+/// **A run already running that claims a role over a quiet holder is told the holder is
+/// abandoned.** That door reads no board, so no boot has released the quiet run's roles
+/// first. The close of a quiet run is refused, and the answer used to call the holder
+/// still active.
+#[tokio::test]
+async fn a_running_run_that_claims_over_a_quiet_holder_is_not_told_it_is_still_active() {
+    let jojobot = with_sessions();
+    make_bot(&jojobot, "gamma").await;
+    let mine = booted(&jojobot, "gamma").await;
+    let quiet = crate::session::testing::seed_run(
+        &jojobot,
+        "gamma",
+        "t001",
+        "long over",
+        jiff::Timestamp::now() - jiff::SignedDuration::from_hours(30),
+    )
+    .await;
+    let bot = jojobot_domain::memory::EntityId("bot:gamma".into());
+    jojobot
+        .write_role_keys(
+            &bot,
+            "dev-dispatch",
+            crate::session::role_write::RoleWrite::Claim {
+                claimant: &quiet.0,
+                now: jojobot.clock().now(),
+                agent: None,
+                runs_agent: None,
+            },
+            jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
+        )
+        .await
+        .expect("the quiet run holds the role");
+
+    let answer = json_of(
+        &jojobot
+            .start_here(Parameters(claim_args(
+                "gamma",
+                "dev-dispatch",
+                Some(mine),
+                None,
+            )))
+            .await
+            .expect("start_here ok"),
+    );
+    let claim = &answer["session"]["claim"];
+    assert_eq!(claim["status"], "taken", "{answer}");
+    assert_eq!(claim["took_over_from"], quiet.0.as_str(), "{answer}");
+    assert!(
+        claim.get("holder_still_active").is_none_or(|v| v.is_null()),
+        "a quiet holder is not named as still active: {answer}"
+    );
+}
+
+/// **A claim by a caller that states no day judges the holder the way its own boot did:
+/// by the clock.** A holder that stated an old day and is writing now is live there, so
+/// the claim is refused; judged in the day the clock names, it read as quiet and lost
+/// the role to a claimant that never said which day it was in.
+#[tokio::test]
+async fn a_claim_that_states_no_day_does_not_take_a_role_from_a_live_holder_that_does() {
+    let jojobot = with_sessions();
+    make_bot(&jojobot, "gamma").await;
+    let held = json_of(
+        &jojobot
+            .start_here(Parameters(claim_args(
+                "gamma",
+                "dev-dispatch",
+                None,
+                Some("2026-03-01"),
+            )))
+            .await
+            .expect("start_here ok"),
+    );
+    assert_eq!(held["session"]["claim"]["status"], "taken", "{held}");
+
+    let second = claiming(&jojobot, "gamma", "dev-dispatch").await;
+    assert_eq!(second["session"]["claim"]["status"], "refused", "{second}");
+}
