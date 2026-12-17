@@ -795,3 +795,40 @@ async fn rename_inputs_cross_an_owned_context_and_end_with_its_scope() {
         super::RenameInputs::default()
     );
 }
+
+/// **A move is held to the numbers the thing carries.** A thing that holds a
+/// number the collection holds cannot move in, a member cannot move out and
+/// take its number with it, and a thing holding a free number moves in.
+#[test]
+fn a_move_is_held_to_the_numbers_of_the_collection() {
+    let mut state = numbered_source_world("person:bart", "Bart");
+    for (record, subject, number) in [("r-homer", "k-homer", "2"), ("r-lisa", "k-lisa", "9")] {
+        apply(
+            &mut state,
+            &created(record, claim("f1", subject, "number", 1)),
+        );
+        apply(&mut state, &write(record, subject, "number", 1, number));
+    }
+    let moving = |thing: &str, parent: &str| RenameRequest {
+        parent: Some(id(parent)),
+        ..rename(thing, thing)
+    };
+    assert!(
+        matches!(
+            refused(&state, &moving("person:homer", "bot:alpha")),
+            MemoryError::NumberTaken { number: 2, holder, .. } if holder == "person:bart"
+        ),
+        "a thing holding a number the collection holds cannot move in"
+    );
+    assert!(
+        matches!(
+            refused(&state, &moving("person:bart", "person:homer")),
+            MemoryError::NumberFreed { number: 2, holder, .. } if holder == "person:bart"
+        ),
+        "a member cannot take its number out of the collection"
+    );
+    assert!(
+        prepare_rename(&state, &[], &moving("person:lisa", "bot:alpha")).is_ok(),
+        "a thing holding a free number moves in"
+    );
+}

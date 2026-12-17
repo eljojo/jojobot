@@ -1090,6 +1090,7 @@ impl From<&Numbered> for Numbering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::Archived;
 
     fn handle(raw: &str) -> EntityId {
         EntityId(raw.to_string())
@@ -1190,5 +1191,390 @@ mod tests {
         ] {
             assert_eq!(numbered_handle(&handle(plain)), None, "{plain}");
         }
+    }
+
+    /// A numbered collection whose members hold `(handle, value, taken-back numbers)`.
+    fn scope(members: &[(&str, Option<&str>, &[u64])]) -> Numbered {
+        Numbered {
+            collection: handle("topic:alpha"),
+            key: "number".into(),
+            members: members
+                .iter()
+                .map(|(member, value, retired)| Member {
+                    handle: handle(member),
+                    value: value.map(str::to_string),
+                    retired: retired.iter().copied().collect(),
+                })
+                .collect(),
+        }
+    }
+
+    /// One thing as the roster lists it, under `parent`.
+    fn row(id: &str, parent: Option<&str>) -> Entity {
+        let id = handle(id);
+        Entity {
+            folded_names: Vec::new(),
+            kind: id.kind().expect("the fixtures use well-formed handles"),
+            id,
+            name: "Row".into(),
+            aliases: Vec::new(),
+            source: "user-named".into(),
+            crm: None,
+            parent: parent.map(handle),
+            boot: Default::default(),
+            merged_into: None,
+            badge: None,
+            archived: None,
+        }
+    }
+
+    /// A row the roster lists as archived: a repealed member still sits in its
+    /// collection.
+    fn repealed(row: Entity) -> Entity {
+        Entity {
+            archived: Some(Archived {
+                reason: "repealed".into(),
+                at: jiff::Timestamp::UNIX_EPOCH,
+            }),
+            ..row
+        }
+    }
+
+    fn fields_of(rows: &[(&str, &str, &str)]) -> BTreeMap<EntityId, BTreeMap<String, String>> {
+        let mut held: BTreeMap<EntityId, BTreeMap<String, String>> = BTreeMap::new();
+        for (id, key, value) in rows {
+            held.entry(handle(id))
+                .or_default()
+                .insert(key.to_string(), value.to_string());
+        }
+        held
+    }
+
+    /// **Where a thing sits decides which numbers hold it, and a number moves
+    /// with what carries it.** Alpha holds 2 in beta and 3 in a retired member,
+    /// and a retraction took 9 back. Each row is a write path's change: a move in
+    /// (a reparent), a move out, a fold out and a fold into a member that stays.
+    #[test]
+    fn a_write_that_moves_things_is_judged_by_the_numbers_it_carries() {
+        let numbers = |value: &str| BTreeMap::from([("number".to_string(), value.to_string())]);
+        let reach = |chain: &[&str]| Reach {
+            scopes: vec![scope(&[
+                ("thing:beta", Some("2"), &[]),
+                ("thing:gamma", Some("3"), &[]),
+                ("thing:delta", None, &[9]),
+                ("thing:epsilon", None, &[]),
+            ])],
+            chain: chain.iter().map(|c| handle(c)).collect(),
+            founded: Vec::new(),
+        };
+        let holds =
+            |id: &str, value: Option<&str>| (handle(id), value.map(numbers).unwrap_or_default());
+        // (row, chain the thing lands in, the change, the refusal's holder or None)
+        type Row<'a> = (&'a str, &'a [&'a str], Change, Option<(&'a str, u64)>);
+        let rows: Vec<Row> = vec![
+            (
+                "a move in of a thing holding a number the collection holds",
+                &["topic:alpha"],
+                Change {
+                    moved: vec![holds("thing:zeta", Some("2"))],
+                    ..Default::default()
+                },
+                Some(("thing:beta", 2)),
+            ),
+            (
+                "a move in of a thing holding a free number",
+                &["topic:alpha"],
+                Change {
+                    moved: vec![holds("thing:zeta", Some("12"))],
+                    ..Default::default()
+                },
+                None,
+            ),
+            (
+                "a move of a member out of the collection",
+                &[],
+                Change {
+                    moved: vec![holds("thing:beta", Some("2"))],
+                    ..Default::default()
+                },
+                Some(("thing:beta", 2)),
+            ),
+            (
+                "a move of a member inside the collection",
+                &["topic:alpha"],
+                Change {
+                    moved: vec![holds("thing:beta", Some("2"))],
+                    ..Default::default()
+                },
+                None,
+            ),
+            (
+                "a fold of a number's member into a thing outside",
+                &[],
+                Change {
+                    leaves: vec![handle("thing:beta")],
+                    holds: vec![holds("thing:eta", None)],
+                    ..Default::default()
+                },
+                Some(("thing:beta", 2)),
+            ),
+            (
+                "a fold of a number's member into a member that serves it",
+                &[],
+                Change {
+                    leaves: vec![handle("thing:beta")],
+                    holds: vec![holds("thing:epsilon", Some("2"))],
+                    ..Default::default()
+                },
+                None,
+            ),
+            (
+                "a fold of a member that holds none",
+                &[],
+                Change {
+                    leaves: vec![handle("thing:epsilon")],
+                    holds: vec![holds("thing:beta", Some("2"))],
+                    ..Default::default()
+                },
+                None,
+            ),
+            (
+                "a fold of a thing holding a held number into a member that holds none",
+                &[],
+                Change {
+                    leaves: vec![handle("thing:eta")],
+                    holds: vec![holds("thing:epsilon", Some("2"))],
+                    ..Default::default()
+                },
+                Some(("thing:beta", 2)),
+            ),
+        ];
+        for (rule, chain, change, expected) in rows {
+            let answer = reach(chain).refuses(&change);
+            match (expected, answer) {
+                (None, None) => {}
+                (
+                    Some((holder, number)),
+                    Some(
+                        MemoryError::NumberTaken {
+                            holder: named,
+                            number: n,
+                            ..
+                        }
+                        | MemoryError::NumberFreed {
+                            holder: named,
+                            number: n,
+                            ..
+                        },
+                    ),
+                ) => assert_eq!((named.as_str(), n), (holder, number), "{rule}"),
+                (expected, answer) => panic!("{rule}: expected {expected:?}, got {answer:?}"),
+            }
+        }
+    }
+
+    /// **A number a retraction took back leaves with the member that carries it,
+    /// unless a member that stays serves it.** Delta carries 9: folding it into a
+    /// thing outside, or moving it out, is refused for 9 and says so; folding it
+    /// into a sibling lands, and the sibling then holds the record, so 9 is
+    /// still refused as issued.
+    #[test]
+    fn a_member_carrying_a_taken_back_number_leaves_only_into_a_member_that_stays() {
+        let before = scope(&[("thing:delta", None, &[9]), ("thing:epsilon", None, &[])]);
+        let out = [Edit::Leave(handle("thing:delta"))];
+        match refuses_numbering(&before, &out) {
+            Some(MemoryError::NumberFreed {
+                number: 9,
+                holder,
+                taken_back: true,
+                ..
+            }) => {
+                assert_eq!(holder, "thing:delta");
+            }
+            other => panic!("a member leaves with an issued number: {other:?}"),
+        }
+        let folded = [
+            Edit::Leave(handle("thing:delta")),
+            Edit::Set {
+                handle: handle("thing:epsilon"),
+                value: None,
+            },
+        ];
+        assert_eq!(
+            refuses_numbering(&before, &folded),
+            None,
+            "a sibling serves it"
+        );
+        let after = scope(&[("thing:epsilon", None, &[9])]);
+        let again = [Edit::Set {
+            handle: handle("thing:epsilon"),
+            value: Some("9".into()),
+        }];
+        assert!(
+            matches!(
+                refuses_numbering(&after, &again),
+                Some(MemoryError::NumberRetired {
+                    number: 9,
+                    next: 10,
+                    ..
+                })
+            ),
+            "9 stays issued after the fold"
+        );
+    }
+
+    /// **A collection is founded only over members that already keep its
+    /// promise**, and a key change or removal frees the numbers held under the
+    /// old key. Each row is a founding: the collection as it numbers now, if it
+    /// does, and as the write would have it.
+    #[test]
+    fn a_founding_is_refused_for_what_the_members_hold_and_for_what_it_frees() {
+        let founded = |old: Option<Numbered>, new: Option<Numbered>| Founding { old, new };
+        let under_ordinal = |members: &[(&str, Option<&str>, &[u64])]| Numbered {
+            key: "ordinal".into(),
+            ..scope(members)
+        };
+        // (row, founding, expected members named by a MembersBreakNumbering, or the
+        // holder a NumberFreed names)
+        enum Said<'a> {
+            Lands,
+            Breaks(&'a [&'a str]),
+            Frees(&'a str),
+        }
+        let rows: Vec<(&str, Founding, Said)> = vec![
+            (
+                "two members hold one number: both are named",
+                founded(
+                    None,
+                    Some(scope(&[
+                        ("thing:beta", Some("5"), &[]),
+                        ("thing:gamma", Some("5"), &[]),
+                    ])),
+                ),
+                Said::Breaks(&["thing:beta", "thing:gamma"]),
+            ),
+            (
+                "a value that is no number: its holder is named",
+                founded(None, Some(scope(&[("thing:beta", Some("five"), &[])]))),
+                Said::Breaks(&["thing:beta"]),
+            ),
+            (
+                "distinct numbers and a member with none",
+                founded(
+                    None,
+                    Some(scope(&[
+                        ("thing:beta", Some("1"), &[]),
+                        ("thing:gamma", None, &[]),
+                        ("thing:delta", Some("3"), &[]),
+                    ])),
+                ),
+                Said::Lands,
+            ),
+            (
+                "another key frees what the old key held",
+                founded(
+                    Some(scope(&[("thing:beta", Some("1"), &[])])),
+                    Some(under_ordinal(&[("thing:beta", None, &[])])),
+                ),
+                Said::Frees("thing:beta"),
+            ),
+            (
+                "the key taken off frees what it held",
+                founded(Some(scope(&[("thing:beta", Some("1"), &[])])), None),
+                Said::Frees("thing:beta"),
+            ),
+            (
+                "another key over members that hold no number",
+                founded(
+                    Some(scope(&[("thing:beta", None, &[])])),
+                    Some(under_ordinal(&[("thing:beta", None, &[])])),
+                ),
+                Said::Lands,
+            ),
+            (
+                "the key taken off with no number held",
+                founded(Some(scope(&[("thing:beta", None, &[])])), None),
+                Said::Lands,
+            ),
+        ];
+        for (rule, founding, said) in rows {
+            match (said, founding.refuses()) {
+                (Said::Lands, None) => {}
+                (Said::Breaks(named), Some(MemoryError::MembersBreakNumbering { members, .. })) => {
+                    for member in named {
+                        assert!(
+                            members.iter().any(|m| m.starts_with(member)),
+                            "{rule}: {members:?}"
+                        );
+                    }
+                }
+                (Said::Frees(holder), Some(MemoryError::NumberFreed { holder: named, .. })) => {
+                    assert_eq!(named, holder, "{rule}");
+                }
+                (_, answer) => panic!("{rule}: {answer:?}"),
+            }
+        }
+    }
+
+    /// **The whole subtree is the scope, and a thing outside it is not.** A
+    /// grandchild's number belongs to the collection, an archived member's number
+    /// still counts toward the next, and a thing outside holds any number.
+    #[test]
+    fn a_collection_reads_its_whole_subtree_and_counts_what_was_issued() {
+        let rows = [
+            row("topic:alpha", None),
+            row("thing:beta", Some("topic:alpha")),
+            row("thing:gamma", Some("thing:beta")),
+            repealed(row("thing:delta", Some("topic:alpha"))),
+            row("thing:omega", None),
+        ];
+        let fields = fields_of(&[
+            ("topic:alpha", NUMBERS_BY, "number"),
+            ("thing:beta", "number", "1"),
+            ("thing:gamma", "number", "6"),
+            ("thing:delta", "number", "3"),
+            ("thing:omega", "number", "2"),
+        ]);
+        let retired = Retired::default();
+        let collection =
+            collection_of(&handle("topic:alpha"), &rows, &fields, &retired).expect("it numbers");
+        assert_eq!(
+            collection.holder_of(6).map(|m| m.handle.as_str()),
+            Some("thing:gamma"),
+            "a grandchild's number is held in the collection"
+        );
+        assert_eq!(
+            collection.holder_of(2),
+            None,
+            "a thing outside holds its own 2"
+        );
+        assert_eq!(
+            collection.next(),
+            7,
+            "the largest held, archived included, plus one"
+        );
+        assert_eq!(
+            collection.handles(),
+            ["topic:alpha/1", "topic:alpha/3", "topic:alpha/6"].map(handle),
+            "each held number is a handle, in number order"
+        );
+        assert!(
+            collection_of(&handle("thing:beta"), &rows, &fields, &retired).is_none(),
+            "a member that numbers nothing says nothing"
+        );
+        let taken_back = Retired {
+            taken_back: BTreeMap::from([(
+                handle("thing:delta"),
+                BTreeMap::from([("number".to_string(), vec![(9, None)])]),
+            )]),
+            ..Default::default()
+        };
+        assert_eq!(
+            collection_of(&handle("topic:alpha"), &rows, &fields, &taken_back)
+                .expect("it numbers")
+                .next(),
+            10,
+            "a number a retraction took back counts"
+        );
     }
 }

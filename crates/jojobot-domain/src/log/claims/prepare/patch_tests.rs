@@ -2542,3 +2542,188 @@ fn a_new_own_field_that_stays_on_its_claim_is_not_judged_as_a_write_to_the_thing
     let admitted = prepare_patch(&state, &[], &edit);
     assert!(admitted.is_ok(), "{admitted:?}");
 }
+
+/// **An edit is held to the numbers of the collection its thing sits under, as a
+/// capture is, and a retraction is held to none.** The same claim is edited five
+/// ways and each answer is read: a number a member holds is refused naming its
+/// holder, another number or none frees the one held, a blank is no number, and
+/// the key a collection numbers by cannot be changed or taken off while members
+/// hold numbers or be given to members that break it.
+#[test]
+fn an_edit_is_held_to_the_numbers_its_thing_sits_under() {
+    use super::super::tests::{Thing, state_of};
+    use crate::memory::numbered::NUMBERS_BY;
+    fn member<'a>(handle: &'a str, under: &'a str, sets: &'a [(&'a str, &'a str)]) -> Thing<'a> {
+        Thing {
+            handle,
+            under: Some(under),
+            sets,
+            ..Default::default()
+        }
+    }
+    let mut state = state_of(&[
+        Thing {
+            handle: "thing:alpha",
+            sets: &[(NUMBERS_BY, "number")],
+            ..Default::default()
+        },
+        member("thing:beta", "thing:alpha", &[("number", "1")]),
+        member("thing:gamma", "thing:alpha", &[("number", "2")]),
+        member("thing:delta", "thing:alpha", &[("title", "Delta")]),
+        Thing {
+            handle: "thing:rho",
+            sets: &[("title", "Rho")],
+            ..Default::default()
+        },
+        member("thing:sigma", "thing:rho", &[("number", "5")]),
+        member("thing:tau", "thing:rho", &[("number", "5")]),
+    ]);
+    // A claim somebody testified to is not rewritten by an edit, so the claims
+    // under test are an assistant's own.
+    for handle in [
+        "thing:alpha",
+        "thing:beta",
+        "thing:gamma",
+        "thing:delta",
+        "thing:rho",
+        "thing:sigma",
+        "thing:tau",
+    ] {
+        super::super::tests::apply(
+            &mut state,
+            &ClaimEvent::RecordRevised {
+                record: super::super::tests::record(&format!("{handle}#f1")),
+                claim: ClaimBody {
+                    provenance: Provenance::Inference,
+                    standing: Standing::Open,
+                    ..claim("f1", handle, "what it holds", 1)
+                },
+            },
+        );
+    }
+    let setting = |key: &str, value: &str| FactPatch {
+        fields: BTreeMap::from([(key.to_string(), value.to_string())]),
+        sets: BTreeSet::from([key.to_string()]),
+        ..FactPatch::default()
+    };
+    let clearing = |key: &str| FactPatch {
+        clear_fields: vec![key.to_string()],
+        ..FactPatch::default()
+    };
+    // What each answer says, as one line a row can be read against.
+    let said = |result: Result<_, Refusal>| match result {
+        Ok(_) => "lands".to_string(),
+        Err(Refusal::NumberHeld { holder, number, .. }) => format!("held {} {number}", holder.0),
+        Err(Refusal::Numbering(MemoryError::NumberFreed { holder, number, .. })) => {
+            format!("freed {holder} {number}")
+        }
+        Err(Refusal::Numbering(MemoryError::NotANumber { value, .. })) => {
+            format!("not a number {value:?}")
+        }
+        Err(Refusal::Numbering(MemoryError::MembersBreakNumbering { members, .. })) => {
+            format!("members break it {}", members.len())
+        }
+        Err(other) => panic!("{other:?}"),
+    };
+    type Row<'a> = (&'a str, &'a str, FactPatch, bool, &'a str);
+    let rows: Vec<Row> = vec![
+        (
+            "a free number on a member with none",
+            "thing:delta#f1",
+            setting("number", "3"),
+            false,
+            "lands",
+        ),
+        (
+            "a number another member holds",
+            "thing:delta#f1",
+            setting("number", "1"),
+            false,
+            "held thing:beta 1",
+        ),
+        (
+            "a member moved onto a held number",
+            "thing:gamma#f1",
+            setting("number", "1"),
+            false,
+            "held thing:beta 1",
+        ),
+        (
+            "another number frees the one held",
+            "thing:beta#f1",
+            setting("number", "7"),
+            false,
+            "freed thing:beta 1",
+        ),
+        (
+            "no number frees the one held",
+            "thing:beta#f1",
+            clearing("number"),
+            false,
+            "freed thing:beta 1",
+        ),
+        (
+            "the number it holds, sent again",
+            "thing:beta#f1",
+            setting("number", "1"),
+            false,
+            "lands",
+        ),
+        (
+            "a blank where a number goes",
+            "thing:delta#f1",
+            setting("number", ""),
+            false,
+            "not a number \"\"",
+        ),
+        (
+            "a blank of a key that is no number",
+            "thing:delta#f1",
+            setting("title", ""),
+            false,
+            "lands",
+        ),
+        (
+            "a retraction is never refused for what the claim gave",
+            "thing:beta#f1",
+            clearing("number"),
+            true,
+            "lands",
+        ),
+        (
+            "the key taken off a collection with numbers",
+            "thing:alpha#f1",
+            clearing(NUMBERS_BY),
+            false,
+            "freed thing:beta 1",
+        ),
+        (
+            "another key over a collection with numbers",
+            "thing:alpha#f1",
+            setting(NUMBERS_BY, "ordinal"),
+            false,
+            "freed thing:beta 1",
+        ),
+        (
+            "the key given over members that hold one number twice",
+            "thing:rho#f1",
+            setting(NUMBERS_BY, "number"),
+            false,
+            "members break it 2",
+        ),
+        (
+            "a retraction of the key",
+            "thing:alpha#f1",
+            clearing(NUMBERS_BY),
+            true,
+            "lands",
+        ),
+    ];
+    for (rule, address, patch, retraction, expected) in rows {
+        let asked = PatchRequest {
+            retraction,
+            ..request(address, patch)
+        };
+        assert_eq!(said(prepare_patch(&state, &[], &asked)), expected, "{rule}");
+    }
+}

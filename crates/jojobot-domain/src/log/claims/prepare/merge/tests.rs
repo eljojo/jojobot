@@ -1667,3 +1667,160 @@ fn a_session_handle_is_refused_on_either_side_of_a_merge() {
     }
     folding(&state, "thing:alpha", "thing:beta").expect("the control: two things merge");
 }
+
+/// **A merge of members is held to the numbers they carry.** Alpha numbers its
+/// members: beta holds 2, gamma holds none, delta holds none but has a child
+/// holding 11, and kappa carries 5, a number a retraction took back. Omega, outside,
+/// holds 2. Each row folds one thing into another and says what the collection
+/// says of it.
+#[test]
+fn a_merge_of_members_is_held_to_the_numbers_of_the_collection() {
+    let mut events = [
+        thing("alpha", None),
+        thing("beta", Some("alpha")),
+        thing("gamma", Some("alpha")),
+        thing("delta", Some("alpha")),
+        thing("eta", Some("delta")),
+        thing("kappa", Some("alpha")),
+        thing("omega", None),
+        thing("sigma", None),
+    ]
+    .concat();
+    events.extend(holds("alpha", NUMBERS_BY, "num", false));
+    events.extend(holds("beta", "num", "2", false));
+    events.extend(holds("eta", "num", "11", false));
+    events.extend(holds("kappa", "num", "5", true));
+    events.extend(holds("omega", "num", "2", false));
+    let state = replay(&events);
+    let rows = [
+        (
+            "a thing outside folded into a member, a number held twice",
+            "omega",
+            "gamma",
+            Some(("thing:beta", 2)),
+        ),
+        (
+            "a member folded out of the collection",
+            "beta",
+            "sigma",
+            Some(("thing:beta", 2)),
+        ),
+        (
+            "a member whose child holds a number folded out",
+            "delta",
+            "sigma",
+            Some(("thing:eta", 11)),
+        ),
+        (
+            "a member carrying a taken-back number folded out",
+            "kappa",
+            "sigma",
+            Some(("thing:kappa", 5)),
+        ),
+        (
+            "a member that holds none folded into a numbered one",
+            "gamma",
+            "beta",
+            None,
+        ),
+        (
+            "a numbered member folded into one that holds none",
+            "beta",
+            "gamma",
+            None,
+        ),
+        (
+            "a member carrying a taken-back number folded into a sibling",
+            "kappa",
+            "gamma",
+            None,
+        ),
+    ];
+    for (rule, folded, survivor, expected) in rows {
+        let answer = folding(
+            &state,
+            &format!("thing:{folded}"),
+            &format!("thing:{survivor}"),
+        );
+        match (expected, answer) {
+            (None, Ok(_)) => {}
+            (
+                Some((holder, number)),
+                Err(
+                    MemoryError::NumberTaken {
+                        holder: named,
+                        number: n,
+                        ..
+                    }
+                    | MemoryError::NumberFreed {
+                        holder: named,
+                        number: n,
+                        ..
+                    },
+                ),
+            ) => assert_eq!((named.as_str(), n), (holder, number), "{rule}"),
+            (expected, answer) => panic!("{rule}: expected {expected:?}, got {:?}", answer.err()),
+        }
+    }
+}
+
+/// **What a folded thing's child holds is held with the survivor's numbers.**
+/// Omega, outside the collection, has a child holding 12 and is folded into
+/// beta, a member holding 5. The child is then served under beta, so a number
+/// the collection holds is refused on it, the number it holds cannot be freed,
+/// and a write that keeps its number lands.
+#[test]
+fn a_folded_things_child_is_held_to_the_survivors_numbers() {
+    let mut events = [
+        thing("alpha", None),
+        thing("beta", Some("alpha")),
+        thing("omega", None),
+        thing("eta", Some("omega")),
+    ]
+    .concat();
+    events.extend(holds("alpha", NUMBERS_BY, "num", false));
+    events.extend(holds("beta", "num", "5", false));
+    events.extend(holds("eta", "num", "12", false));
+    let mut state = replay(&events);
+    let plan = folding(&state, "thing:omega", "thing:beta").expect("a thing outside folds in");
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectsMerged {
+            folded: plan.folded,
+            survivor: plan.survivor,
+            records: plan.records,
+            writes: plan.writes,
+        },
+    );
+    let writing = |fields: &[(&str, &str)]| CaptureRequest {
+        fields: fields
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect(),
+        sets: fields.iter().map(|(key, _)| key.to_string()).collect(),
+        ..super::super::tests::request("thing:eta")
+    };
+    assert!(
+        matches!(
+            prepare(&state, &[], &writing(&[("num", "5")])),
+            Err(Refusal::NumberHeld { number: 5, holder, .. }) if holder == object("thing:beta")
+        ),
+        "a number the collection holds is refused on the child"
+    );
+    assert!(
+        matches!(
+            prepare(&state, &[], &writing(&[("num", "13")])),
+            Err(Refusal::Numbering(MemoryError::NumberFreed {
+                number: 12,
+                ..
+            }))
+        ),
+        "the number the child holds cannot be freed"
+    );
+    for kept in [&[("num", "12")][..], &[("note", "no number here")][..]] {
+        assert!(
+            prepare(&state, &[], &writing(kept)).is_ok(),
+            "a write that keeps the numbers lands: {kept:?}"
+        );
+    }
+}

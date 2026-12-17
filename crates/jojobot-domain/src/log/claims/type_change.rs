@@ -361,4 +361,110 @@ mod tests {
         let [zebra, apple, _, mango] = sent;
         assert_eq!(state.declared_types(), vec![apple, mango, zebra]);
     }
+
+    /// **A declaration is held to the numbers it changes without a write.** A
+    /// counter reads as the total of its writes, so declaring or dropping one
+    /// changes what every member holds under the key. Each row is a declaration
+    /// asked of a collection and what it says: refused for the number two
+    /// members would share, for the number a member would no longer hold, or
+    /// landed when the totals and the newest writes agree.
+    #[test]
+    fn a_declaration_that_changes_what_members_hold_is_held_to_the_numbers() {
+        use super::super::tests::{Thing, apply, claim, created, state_of, write};
+        fn member<'a>(
+            handle: &'a str,
+            under: &'a str,
+            sets: &'a [(&'a str, &'a str)],
+        ) -> Thing<'a> {
+            Thing {
+                handle,
+                under: Some(under),
+                sets,
+                ..Default::default()
+            }
+        }
+        let mut state = state_of(&[
+            Thing {
+                handle: "thing:alpha",
+                sets: &[(crate::memory::numbered::NUMBERS_BY, "slot")],
+                ..Default::default()
+            },
+            member("thing:beta", "thing:alpha", &[("slot", "1")]),
+            member("thing:gamma", "thing:alpha", &[("slot", "2")]),
+            Thing {
+                handle: "thing:omega",
+                sets: &[(crate::memory::numbered::NUMBERS_BY, "rack")],
+                ..Default::default()
+            },
+            member("thing:chi", "thing:omega", &[("rack", "1")]),
+            member("thing:psi", "thing:omega", &[("rack", "2")]),
+            Thing {
+                handle: "thing:sigma",
+                sets: &[(crate::memory::numbered::NUMBERS_BY, "aisle")],
+                ..Default::default()
+            },
+            member("thing:tau", "thing:sigma", &[("aisle", "1")]),
+            member("thing:upsilon", "thing:sigma", &[("aisle", "2")]),
+        ]);
+        // Beta confirmed its slot once more: as a counter it holds 1 + 1.
+        apply(
+            &mut state,
+            &created("again", claim("f2", "thing:beta", "again", 1)),
+        );
+        apply(&mut state, &write("again", "thing:beta", "slot", 1, "1"));
+        // Tau and upsilon wrote 0 after their numbers: as counters they still hold them.
+        for (record, home) in [("zero-tau", "thing:tau"), ("zero-upsilon", "thing:upsilon")] {
+            apply(
+                &mut state,
+                &created(record, claim("f2", home, "cleared", 1)),
+            );
+            apply(&mut state, &write(record, home, "aisle", 1, "0"));
+        }
+        let declare = |state: &State, declared: DeclaredType| {
+            prepare_declare_type(
+                state,
+                &declared,
+                &KindSet::shipped(),
+                Timestamp::UNIX_EPOCH,
+                None,
+            )
+        };
+        let counter = |name: &str, key: &str| DeclaredType::new(name, vec![Field::summing(key)]);
+        assert!(
+            declare(&state, counter("visits", "visits")).is_ok(),
+            "a counter on a key nothing numbers by"
+        );
+        let refused =
+            declare(&state, counter("slots", "slot")).expect_err("two members would hold 2");
+        assert!(
+            matches!(refused, MemoryError::NumberTaken { number: 2, .. }),
+            "the counter is refused for the number two members would share: {refused:?}"
+        );
+        let (declared, events) =
+            declare(&state, counter("aisles", "aisle")).expect("totals of 1 and 2 are numbers");
+        assert_eq!(declared.name, "aisles");
+        for event in &events {
+            state.apply(event);
+        }
+        let (racks, events) =
+            declare(&state, counter("racks", "rack")).expect("single writes sum to themselves");
+        assert_eq!(racks.name, "racks");
+        for event in &events {
+            state.apply(event);
+        }
+        declare(
+            &state,
+            DeclaredType::new("racks", vec![Field::new("visits", ValueType::Number)]),
+        )
+        .expect("members whose totals and newest writes agree keep their numbers");
+        let dropped = declare(
+            &state,
+            DeclaredType::new("aisles", vec![Field::new("visits", ValueType::Number)]),
+        )
+        .expect_err("without the counter both would hold 0");
+        assert!(
+            matches!(&dropped, MemoryError::NotANumber { key, value, .. } if key == "aisle" && value == "0"),
+            "dropping the counter is refused for the number a member would hold: {dropped:?}"
+        );
+    }
 }
