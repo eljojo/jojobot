@@ -432,14 +432,15 @@ earlier_parent = subprocess.Popen([sys.executable, '-c', prior, str(root)],
 copy = shutil.copyfile
 def copying(source, target, *args, **kwargs):
     # The restore must find the leftover writer already stopped.
-    if pathlib.Path(target) == root/'alpha.rs' and (root/'escaped-writer').exists():
-        pid = (root/'escaped-writer').read_text()
-        try:
-            state = pathlib.Path('/proc', pid, 'stat').read_text().rsplit(')', 1)[1].split()[0]
-        except (FileNotFoundError, ProcessLookupError):
-            state = 'X'
-        if state not in ('Z', 'X'):
-            (root/'alive-at-restore').touch()
+    if pathlib.Path(target) == root/'alpha.rs':
+        for record in root.glob('escaped-*'):
+            pid = record.read_text()
+            try:
+                state = pathlib.Path('/proc', pid, 'stat').read_text().rsplit(')', 1)[1].split()[0]
+            except (FileNotFoundError, ProcessLookupError):
+                state = 'X'
+            if state not in ('Z', 'X'):
+                (root/'alive-at-restore').touch()
     return copy(source, target, *args, **kwargs)
 shutil.copyfile = copying
 sys.argv = sys.argv[2:]
@@ -485,7 +486,9 @@ elif case == 'exited_runner':
     rows = [('exits', None, False)]
 elif case == 'exited_probe_runner':
     rows = [('probe_exits', None, False)]
-for attempt, (phase, number, group) in enumerate(rows):
+victims = ('command', 'nearest', 'outermost') if case in ('escaped_runner', 'escaped_probe_runner') else ('command',)
+for attempt, (phase, number, group, victim) in enumerate(
+        (phase, number, group, victim) for phase, number, group in rows for victim in victims):
     with tempfile.TemporaryDirectory() as folder:
         root = pathlib.Path(folder)
         target, ready, state = root/'alpha.rs', root/'ready', root/'state'
@@ -503,7 +506,7 @@ for attempt, (phase, number, group) in enumerate(rows):
             command = ['timeout', '30'] + command
         elif case == 'repeat':
             command = [sys.executable, '-c', cleanup, folder] + command
-        elif case in ('exited_runner', 'exited_probe_runner'):
+        elif case in ('exited_runner', 'exited_probe_runner', 'escaped_runner', 'escaped_probe_runner'):
             command = [sys.executable, '-c', watching, folder] + command
         child = subprocess.Popen(
             command,
@@ -546,8 +549,24 @@ for attempt, (phase, number, group) in enumerate(rows):
                     # The runner ends by itself with a failure; nothing gets a signal.
                     (root/'exit-runner').touch()
                 elif case in ('escaped_runner', 'escaped_probe_runner'):
-                    # Only the runner dies; the tool and its caller get no signal.
-                    os.kill(int(ready.read_text()), number)
+                    # Read the actual ancestry; an owner can die independently of its command.
+                    command_pid = int(ready.read_text())
+                    owners, parent_pid = [], command_pid
+                    while True:
+                        parent_pid = int(pathlib.Path('/proc', str(parent_pid), 'stat').read_text()
+                            .rsplit(')', 1)[1].split()[1])
+                        if parent_pid == child.pid:
+                            break
+                        assert parent_pid > 1, 'the command escaped the tool ancestry'
+                        owners.append(parent_pid)
+                    assert owners, 'the ownership boundary was not exercised'
+                    if victim == 'outermost':
+                        assert owners[0] != owners[-1], 'the two owner targets must differ'
+                    groups.update(owners)
+                    killed = command_pid if victim == 'command' else owners[0 if victim == 'nearest' else -1]
+                    assert victim == 'command' or killed != command_pid
+                    print(f'kill {victim}: command={command_pid}, owners={owners}, target={killed}', flush=True)
+                    os.kill(killed, number)
                 elif case not in ('timeout', 'escaped_timeout'):
                     (os.killpg if group else os.kill)(child.pid, number)
                 if case == 'repeat':
@@ -570,6 +589,9 @@ for attempt, (phase, number, group) in enumerate(rows):
             assert target.read_bytes() == before, f'{case} {phase} attempt {attempt}: source stayed mutated\n{out}\n{err}'
             assert not list(state.glob('run-*')), f'own in-flight record survived\n{out}\n{err}'
             assert 'SABOTAGE RESTORED' in out, f'restore receipt missing\n{out}\n{err}'
+            if case in ('escaped_runner', 'escaped_probe_runner'):
+                assert not (root/'alive-at-restore').exists(), f'owned descendants outlived restoration after {victim}: {out!r} {err!r}'
+                assert not gone((root/'earlier').read_text()), 'an unrelated earlier child was stopped'
             for pid in escaped_pids:
                 try:
                     wait_for(lambda: gone(pid))
@@ -583,7 +605,7 @@ for attempt, (phase, number, group) in enumerate(rows):
             if case not in ('parent', 'pipe_parent', 'escaped_parent'):
                 assert child.returncode == expected, f'exit {child.returncode}, expected {expected}\n{out}\n{err}'
         finally:
-            if phase in ('exits', 'probe_exits'):
+            if phase in ('exits', 'probe_exits') or case in ('escaped_runner', 'escaped_probe_runner'):
                 groups.update(int(p.read_text()) for name in ('earlier', 'earlier-parent', 'earlier-descendant')
                               if (p := root/name).exists())
             for pgid in groups:

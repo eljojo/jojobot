@@ -435,10 +435,7 @@ class Stop:
 
     def start(self, command, **streams):
         if sys.platform == "linux" and not self.runner_owner:
-            command = [sys.executable, "-c",
-                       "import runpy, sys; module = runpy.run_path(sys.argv[1], "
-                       "run_name='sabotage_runner'); sys.exit(module['owned_runner'](sys.argv[2:]))",
-                       os.path.abspath(__file__), *command]
+            command = owned_command(command)
         # The runner's descendants own its pipes too. Give them a group that
         # can be stopped without signalling this tool or its caller.
         self.child = subprocess.Popen(command, start_new_session=True, **streams)
@@ -449,13 +446,41 @@ class Stop:
         return self.child
 
 
-def owned_runner(command):
+def owned_command(command, parent=0):
+    # Import without entering the mutation CLI; these arguments name a runner.
+    return [sys.executable, "-c",
+            "import runpy, sys; module = runpy.run_path(sys.argv[1], "
+            "run_name='sabotage_runner'); sys.exit(module['owned_runner'](sys.argv[3:], int(sys.argv[2])))",
+            os.path.abspath(__file__), str(parent), *command]
+
+
+def watch_parent(parent, finished):
+    while not finished.wait(0.05):
+        if os.getppid() != parent:
+            os.kill(os.getpid(), signal.SIGTERM)
+            return
+
+
+def owned_runner(command, parent=0):
     # This fresh subreaper has no caller-owned children. Finish its cleanup
     # before exiting, so the outer tool restores only after owned writers stop.
     stop = Stop(runner_owner=True)
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, stop.request)
-    code, _, _ = run_and_keep(command, stop)
+    finished = threading.Event()
+    try:
+        if parent:
+            threading.Thread(target=watch_parent, args=(parent, finished), daemon=True).start()
+            code, _, _ = run_and_keep(command, stop)
+        else:
+            # The outer owner inherits the pipes. If either owner dies alone,
+            # the other stops the writers before the tool can observe EOF.
+            child = stop.start(owned_command(command, os.getpid()))
+            code = child.wait()
+            stop.finish()
+    finally:
+        finished.set()
+        stop.kill_child()
     if stop.code:
         return stop.code
     if code < 0:
@@ -668,14 +693,8 @@ def main(argv):
 
     finished = threading.Event()
 
-    def watch_parent():
-        while not finished.wait(0.05):
-            if os.getppid() != parent:
-                os.kill(os.getpid(), signal.SIGTERM)
-                return
-
     try:
-        threading.Thread(target=watch_parent, daemon=True).start()
+        threading.Thread(target=watch_parent, args=(parent, finished), daemon=True).start()
         # **Written before the mutation below, on purpose.** A hard kill of this
         # process can land at any point after this line, and the one thing every
         # such ending has in common is that this record must already be true.
