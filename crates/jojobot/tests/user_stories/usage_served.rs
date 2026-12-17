@@ -51,11 +51,13 @@ async fn a_run_served_across_a_week_boundary_is_counted_exactly_on_each_day() {
     let bart = story.as_bot("bot:bart").await;
     is_served(&bart, 3).await;
     // ── Monday 2026-10-12, the first day of week 42: the same run goes on ───
+    story.settle_counts().await;
     let later = story.restarted_pretending_it_is("2026-10-12").await;
     let bart = later.session_carried_from(&bart).await;
     is_served(&bart, 2).await;
     // ── the head of the chart reads the weeks, then Bart says what it holds ─
     let assistant = later.as_bot("bot:assistant").await;
+    later.settle_counts().await;
     let sunday = week(&assistant, "usage:bart-2026-w41").await;
     let monday = week(&assistant, "usage:bart-2026-w42").await;
     let lifetime = held_by(&bart).await;
@@ -90,6 +92,7 @@ async fn a_bot_never_served_carries_no_day_its_served_count_starts_from() {
         .await;
 
     let assistant = story.as_bot("bot:assistant").await;
+    story.settle_counts().await;
     let marge_week = week(&assistant, "usage:marge-2026-w42").await;
     assert_eq!(
         field(&marge_week, "served_counted_from").as_deref(),

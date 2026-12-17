@@ -60,6 +60,7 @@ async fn each_bots_week_counts_its_calls_and_refusals_per_verb() {
 
     // ── the head of the chart reads Bart's week ─────────────────────────────
     let assistant = story.as_bot("bot:assistant").await;
+    story.settle_counts().await;
     let week = assistant
         .call("recall", json!({"subject": "usage:bart-2026-w40"}))
         .await
@@ -146,6 +147,7 @@ async fn each_bots_week_counts_its_calls_and_refusals_per_verb() {
         Some("1"),
         "Bart's week does not count the assistant's reads: {again}"
     );
+    story.settle_counts().await;
     let assistants = assistant
         .call("recall", json!({"subject": "usage:assistant-2026-w40"}))
         .await
@@ -193,6 +195,7 @@ async fn a_call_with_no_session_is_counted_under_no_bot() {
     // The run that booted afterwards holds its own boot and not the orientation
     // that came before it.
     s.add("person:lisa", "Lisa").await;
+    story.settle_counts().await;
     let week = s
         .call("recall", json!({"subject": "usage:otto-2026-w40"}))
         .await
@@ -212,6 +215,7 @@ async fn a_verb_nobody_serves_is_counted_under_one_name_and_not_the_name_sent() 
     s.refused("a_verb_nobody_serves", json!({})).await;
     s.refused("another_verb_nobody_serves", json!({})).await;
 
+    story.settle_counts().await;
     let week = s
         .call("recall", json!({"subject": "usage:otto-2026-w40"}))
         .await
@@ -235,7 +239,8 @@ async fn a_verb_nobody_serves_is_counted_under_one_name_and_not_the_name_sent() 
 
 /// The fields of the session's own bot's week of the story, read as the bot
 /// reads them.
-async fn own_week(who: &Session, handle: &str) -> Value {
+async fn own_week(story: &Story, who: &Session, handle: &str) -> Value {
+    story.settle_counts().await;
     who.call("recall", json!({"subject": handle})).await.json()["objects"][0].clone()
 }
 
@@ -251,20 +256,22 @@ async fn a_count_the_store_cannot_keep_never_fails_the_call() {
     s.add("person:lisa", "Lisa").await;
     // The first read of the bot's own week is counted after it is answered, so
     // it is not in the week it returned.
-    let before = own_week(&s, "usage:otto-2026-w40").await;
+    let before = own_week(&story, &s, "usage:otto-2026-w40").await;
     assert_eq!(field(&before, "calls_recall"), None, "{before}");
     assert_eq!(field(&before, "calls_capture"), None, "{before}");
 
+    story.settle_counts().await;
     story.refuse_counts(true);
     let answered = s.call("recall", json!({"subject": "person:lisa"})).await;
     answered.says("person:lisa");
     s.fact("person:lisa", "plays the saxophone").await;
 
+    story.settle_counts().await;
     story.refuse_counts(false);
     s.call("recall", json!({"subject": "person:lisa", "facts": true}))
         .await
         .says("plays the saxophone");
-    let after = own_week(&s, "usage:otto-2026-w40").await;
+    let after = own_week(&story, &s, "usage:otto-2026-w40").await;
     // The read before the refusal and the read after it; the read made during it
     // is not among them.
     assert_eq!(
@@ -288,6 +295,7 @@ async fn the_call_that_ends_a_run_is_counted_for_its_bot_on_its_stated_day() {
         .await;
 
     let assistant = story.as_bot("bot:assistant").await;
+    story.settle_counts().await;
     let stated_week = assistant
         .call("recall", json!({"subject": "usage:otto-2026-w41"}))
         .await
@@ -337,6 +345,7 @@ async fn a_refused_boot_is_counted_under_no_bot_an_offer_under_its_bot_and_a_res
     let bart = story.as_bot("bot:bart").await;
     let assistant = story.as_bot("bot:assistant").await;
     let week = || async {
+        story.settle_counts().await;
         assistant
             .call("recall", json!({"subject": "usage:bart-2026-w40"}))
             .await
@@ -421,6 +430,7 @@ async fn a_compaction_report_with_no_handle_is_counted_under_the_run_and_its_day
     reported.says("\"run\"");
 
     let assistant = story.as_bot("bot:assistant").await;
+    story.settle_counts().await;
     let week = assistant
         .call("recall", json!({"subject": "usage:otto-2026-w41"}))
         .await
@@ -445,6 +455,7 @@ async fn a_boot_that_is_offered_a_resume_is_counted_under_the_bot_it_named() {
     let story = Story::begin_pretending_it_is("bot:otto", "2026-09-30").await;
     let assistant = story.as_bot("bot:assistant").await;
     let boots = async || -> u64 {
+        story.settle_counts().await;
         let week = assistant
             .call("recall", json!({"subject": "usage:assistant-2026-w40"}))
             .await
@@ -487,6 +498,7 @@ async fn a_boot_that_sends_a_blank_handle_is_counted_under_the_run_it_opens() {
     );
 
     let assistant = story.as_bot("bot:assistant").await;
+    story.settle_counts().await;
     let week = assistant
         .call("recall", json!({"subject": "usage:bart-2026-w40"}))
         .await
@@ -513,6 +525,7 @@ async fn a_compaction_a_call_and_a_served_day_of_one_run_land_in_the_same_week()
     run.call("recall", json!({"subject": "bot:otto"})).await;
 
     let assistant = story.as_bot("bot:assistant").await;
+    story.settle_counts().await;
     let stated = assistant
         .call("recall", json!({"subject": "usage:otto-2026-w41"}))
         .await
@@ -550,6 +563,7 @@ async fn a_compaction_of_a_run_that_states_no_day_is_counted_on_the_day_it_was_r
         .await;
 
     let assistant = story.as_bot("bot:assistant").await;
+    story.settle_counts().await;
     let clock_week = assistant
         .call("recall", json!({"subject": "usage:otto-2026-w42"}))
         .await

@@ -72,6 +72,7 @@ async fn a_run_reads_what_it_was_served_over_its_life_and_since_its_compaction()
 
     // ── Monday: the same run goes on, is served, reports a second compaction
     // and is served again ────────────────────────────────────────────────────
+    story.settle_counts().await;
     let later = story.restarted_pretending_it_is("2026-10-12").await;
     let bart = later.session_carried_from(&bart).await;
     is_served(&bart, 2).await;
@@ -86,6 +87,7 @@ async fn a_run_reads_what_it_was_served_over_its_life_and_since_its_compaction()
     assert!(set_back.iter().all(|total| *total > 0), "{set_back:?}");
 
     // ── the run lists its own cost ───────────────────────────────────────────
+    later.settle_counts().await;
     let listed = bart.call("list_runs", json!({})).await.json();
     let run = listed["runs"]
         .as_array()
@@ -115,6 +117,7 @@ async fn a_run_reads_what_it_was_served_over_its_life_and_since_its_compaction()
     );
 
     // ── the one run, read, adds its days and they add up to its life ────────
+    later.settle_counts().await;
     let one = bart
         .call(
             "recall",

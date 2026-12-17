@@ -72,6 +72,7 @@ async fn the_assistant_reads_each_bots_weeks_and_a_bot_reads_only_the_weeks_it_m
     is_served(&milhouse, 2).await;
     compacts(&milhouse).await;
     // ── the second week: Monday 2026-10-12 to Sunday 2026-10-18 ─────────────
+    story.settle_counts().await;
     let later = story.restarted_pretending_it_is("2026-10-14").await;
     let bart_second = later.as_bot("bot:bart").await;
     is_served(&bart_second, 2).await;
@@ -95,6 +96,7 @@ async fn the_assistant_reads_each_bots_weeks_and_a_bot_reads_only_the_weeks_it_m
     assert!(runs["objects"].as_array().unwrap().is_empty(), "{runs}");
     assert!(runs["withheld"].as_u64().unwrap() >= 2, "{runs}");
 
+    later.settle_counts().await;
     let all = assistant
         .call("recall", json!({"view": "usage"}))
         .await
@@ -288,6 +290,7 @@ async fn the_history_of_a_key_on_a_usage_record_says_it_has_none() {
     let bart = story.as_bot("bot:bart").await;
     is_served(&bart, 1).await;
 
+    story.settle_counts().await;
     let read = bart
         .call(
             "recall",

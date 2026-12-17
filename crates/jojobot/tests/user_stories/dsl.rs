@@ -620,11 +620,16 @@ impl Story {
             .expect("the sweep closes the run");
     }
 
+    /// Flush pending accounting before a story reads the totals it is about.
+    pub async fn settle_counts(&self) {
+        jojobot_domain::usage::Counter::settle(self.counting.as_ref()).await;
+    }
+
     /// **Every count the server has kept**, by verb and how the call ended, for the calls of
     /// no bot. A usage week belongs to a bot, so no reader can see these; the log is the only
     /// place the count shows. The counting lane settles first.
     pub async fn counted_under_no_bot(&self) -> Vec<(String, bool, u64)> {
-        jojobot_domain::usage::Counter::settle(self.counting.as_ref()).await;
+        self.settle_counts().await;
         self.session_log
             .read(|view| jojobot_domain::log::sessions::call_counts(view.sessions))
             .expect("the log is lent")
