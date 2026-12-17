@@ -300,9 +300,19 @@ mod tests {
             "gamma",
             "t001",
             "the week-long piece of work",
-            now - jiff::SignedDuration::from_hours(96),
+            now - jiff::SignedDuration::from_hours(60),
         )
         .await;
+        // A day of quiet abandons a run for a write, so the week has a beat in every day.
+        for hours in [40, 20] {
+            seed_append(
+                &jojobot,
+                &long_running,
+                "still at it",
+                now - jiff::SignedDuration::from_hours(hours),
+            )
+            .await;
+        }
         seed_append(
             &jojobot,
             &long_running,
@@ -314,7 +324,7 @@ mod tests {
             &jojobot,
             &long_running,
             SessionState::Wrapped,
-            jiff::Timestamp::now(),
+            now - jiff::SignedDuration::from_hours(2),
         )
         .await;
 
@@ -339,7 +349,7 @@ mod tests {
             &jojobot,
             &short_run,
             SessionState::Wrapped,
-            jiff::Timestamp::now(),
+            now - jiff::SignedDuration::from_hours(46),
         )
         .await;
 

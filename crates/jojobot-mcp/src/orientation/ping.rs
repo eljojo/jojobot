@@ -344,7 +344,7 @@ mod tests {
             &jojobot,
             &stopped,
             SessionState::Abandoned,
-            jiff::Timestamp::now(),
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(29),
         )
         .await;
         let abandoned_sid = as_run(

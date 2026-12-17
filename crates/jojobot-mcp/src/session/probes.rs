@@ -46,6 +46,9 @@ pub(crate) async fn seeded_closed(
 ) -> SessionId {
     let began = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(hours_ago);
     let run = super::testing::seed_run(jojobot, bot, name, focus, began).await;
-    super::testing::close_seeded(jojobot, &run, to, jiff::Timestamp::now()).await;
+    // A run quiet for a day is abandoned for a write, a close included: close it inside
+    // the day its start left it.
+    let closed = (began + jiff::SignedDuration::from_hours(23)).min(jiff::Timestamp::now());
+    super::testing::close_seeded(jojobot, &run, to, closed).await;
     SessionId(name.to_string())
 }

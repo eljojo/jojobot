@@ -200,7 +200,7 @@ impl State {
                             verifier: Some(verifier.clone()),
                             minted_at: *minted_at,
                             retired: None,
-                            taken_at: None,
+                            taken_at: Some(*minted_at),
                             timezone: None,
                             day: None,
                         },

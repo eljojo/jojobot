@@ -321,7 +321,7 @@ mod tests {
             &jojobot,
             &wrapped,
             SessionState::Wrapped,
-            jiff::Timestamp::now(),
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(47),
         )
         .await;
         let abandoned = run(&jojobot, "gamma", 3, "reading the hand-off").await;
@@ -329,7 +329,7 @@ mod tests {
             &jojobot,
             &abandoned,
             SessionState::Abandoned,
-            jiff::Timestamp::now(),
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(47),
         )
         .await;
 
