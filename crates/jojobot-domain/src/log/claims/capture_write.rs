@@ -189,6 +189,11 @@ fn actor_of(state: &State, request: &CaptureRequest) -> crate::actor::Actor {
         object.map(|object| Actor::Bot(crate::memory::EntityId(object.0)))
     };
     match &request.door.actor {
+        // **A creation made in a run keeps its writer on the run alone.** The job's bot
+        // is the licence's caller, and filing it too would put the writer in two places.
+        Actor::Bot(_) if request.door.creating && request.door.run.is_some() => {
+            Actor::System(BOTLESS_ACTOR.into())
+        }
         Actor::Bot(bot) => filed(bot).unwrap_or_else(|| request.door.actor.clone()),
         Actor::App(_) => request.door.actor.clone(),
         // **Only the actor of a verb that names no bot takes the bot of its run.**
