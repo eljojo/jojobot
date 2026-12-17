@@ -41,7 +41,7 @@ impl Jojobot {
                        WHOSE RUNS IS NOT AN ARGUMENT: the `sid` you pass says which bot is \
                        asking, exactly as it does for journal, and there is no way to name a \
                        different identity's runs. \
-                       It is a plain read: nothing here is begun, closed or swept. A bot with no \
+                       It is a plain read: nothing here is begun or closed. A bot with no \
                        runs comes back with an empty list. A run counted since the counts began \
                        carries `calls` and `refused`; recall of one run adds \
                        `calls_<verb>`, `refused_<verb>` and `refused_<verb>_<word>`. Each run \

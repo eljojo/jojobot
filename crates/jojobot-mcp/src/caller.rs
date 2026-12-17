@@ -1267,7 +1267,7 @@ mod tests {
         let message = posted["id"].as_str().expect("an id").to_string();
 
         // Well-formed and never minted: the shape a handle takes after a
-        // restart, or after the run it named was swept.
+        // restart, or after the run it named was abandoned.
         let dead = "2gf7".to_string();
         assert!(sid::is_readable(&dead));
 

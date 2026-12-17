@@ -332,7 +332,7 @@ pub(crate) fn parse_day(raw: Option<&str>) -> Result<Option<jiff::civil::Date>, 
             rmcp::model::ErrorCode::INVALID_PARAMS,
             format!(
                 "`today` is {said:?}, which is no day — send a calendar day as YYYY-MM-DD, or \
-                 leave it off and the sweep answers on the clock"
+                 leave it off and the clock decides"
             ),
             None,
             "ProtocolError",

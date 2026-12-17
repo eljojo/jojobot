@@ -13,7 +13,7 @@ pub(crate) use codes::{SESSION_REFUSAL_CODES, session_refusal_code};
 /// first entry.
 pub(crate) fn session_nothing_to_amend() -> Answer {
     // True of both ways to get here: a bot with no session at all has
-    // nothing written yet; a bot whose last session was wrapped or swept
+    // nothing written yet; a bot whose last session was wrapped or abandoned
     // has a record that is closed and no longer amendable. Never say "not
     // even written to disk" — that sends a caller looking for entries
     // that are sitting right there, closed.

@@ -15,9 +15,9 @@ pub struct OrientArgs {
     /// Omit it for an anonymous orientation: you get the world and the
     /// snapshot, and no sid.
     ///
-    /// Booting sweeps that bot's sessions that have gone a day without a beat to
-    /// `abandoned` (a run that states its own day: once its stated day is two days
-    /// past its last beat's); an abandoned run is offered back at a later boot for {{offer}}. It
+    /// A run of that bot that has gone a day without a beat reads as `abandoned` (a run that
+    /// states its own day: once its stated day is two days past its last beat's), and a boot
+    /// releases the roles such a run held; an abandoned run is offered back at a later boot for {{offer}}. It
     /// does REPAIR one thing: a bot whose box is missing gets it opened here,
     /// because a box is part of what a bot is and its absence is damage rather than
     /// a setup step, and the answer says so plainly. A boot that starts a new run
@@ -47,7 +47,7 @@ pub struct OrientArgs {
     /// **Or the `wrap_code` a wrap handed back**, with `bot`: for {{wrap}} hours after
     /// the wrap it hands the wrapped run a new sid, and the run takes every
     /// write a live run takes, with no second wrap needed. No role is taken,
-    /// nothing is swept and no lease renews.
+    /// no run's roles are released and no lease renews.
     ///
     /// Answering the resume-or-new offer? Send the offer's `offer_code` beside
     /// it. With the code, the answer carries what is new (the run, its key, the
@@ -123,10 +123,9 @@ pub struct OrientArgs {
     /// **The day this run is in**, as `YYYY-MM-DD`, when it is not the day the
     /// server is having.
     ///
-    /// **The sweep decides whether your other runs went quiet, and it decides in
-    /// this frame.** Send it when a run is not happening now: a session catching
+    /// **Whether your other runs went quiet is decided in this frame.** Send it when a run is not happening now: a session catching
     /// up on last week, an instance restored from a backup, a run acting out a
-    /// stretch of time. Without it the sweep answers on the server's clock, so a
+    /// stretch of time. Without it the server's clock decides, so a
     /// run that covers months in minutes leaves every one of its own sittings
     /// looking like it is still working, and each boot after the first meets a
     /// resume-or-new choice for runs that are long over.
@@ -134,8 +133,7 @@ pub struct OrientArgs {
     /// **jojobot never derives it.** The zone beside it says how to name a day;
     /// this says which day you are in, and no zone can tell the server that.
     ///
-    /// Send none and the sweep answers on the clock, which is what it always
-    /// did.
+    /// Send none and the clock decides, which is what it always did.
     #[serde(default)]
     pub(crate) today: Option<String>,
     #[doc = descriptions::timezone_lesson!()]
