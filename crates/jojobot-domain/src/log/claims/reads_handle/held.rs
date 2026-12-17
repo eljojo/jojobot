@@ -11,7 +11,7 @@ pub struct EntityHeld {
     pub all_descendants: usize,
 }
 
-/// The claim's own version, source standing and rendered dependencies at one State position.
+/// The claim's own version, source standing and readable dependency versions.
 pub struct ClaimHeld {
     pub writes: usize,
     pub status: String,
@@ -24,7 +24,7 @@ impl Reads {
     pub async fn claim_held(&self, address: &FactAddress) -> Result<ClaimHeld, MemoryError> {
         self.named("claim_held")?;
         self.leased(&address.home).await?;
-        self.at(|state| {
+        let (mut version, sources) = self.at(|state| -> Result<_, MemoryError> {
             let id = record_in(state, address)?;
             let held = &state.records[&id];
             let source = held
@@ -47,17 +47,27 @@ impl Reads {
                     mention::followable_words(&kinds, &fact.content, fact.details.as_deref());
                 sources.extend(words.into_iter().chain(note).map(|(_, handle)| handle));
             }
-            let around = sources
-                .into_iter()
-                .filter_map(|source| state.newest_change(state.resolve(source.as_str())?))
-                .max();
-            Ok(ClaimHeld {
-                writes: held.history.len(),
-                status: held.claim.status.as_token().into(),
-                source,
-                around,
-            })
-        })?
+            Ok((
+                ClaimHeld {
+                    writes: held.history.len(),
+                    status: held.claim.status.as_token().into(),
+                    source,
+                    around: None,
+                },
+                sources,
+            ))
+        })??;
+        for source in sources {
+            if self.leased(&source).await.is_err() {
+                continue;
+            }
+            if let Ok(newest) =
+                self.served(&source, |state, object, _| Ok(state.newest_change(object)))
+            {
+                version.around = version.around.max(newest);
+            }
+        }
+        Ok(version)
     }
 }
 
@@ -207,5 +217,130 @@ impl State {
             children: self.child_counts(&entity.id, &HashMap::new()),
             all_descendants: below.len(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::log::claims::ClaimEvent;
+    use crate::log::claims::tests::{body, claim, shipped_state, stamped};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    fn at(day: u8) -> Timestamp {
+        format!("2026-04-{day:02}T00:00:00Z").parse().unwrap()
+    }
+
+    fn fixture() -> (Arc<Mutex<State>>, Reads, FactAddress) {
+        let mut state = shipped_state();
+        for (kind, name, day) in [
+            ("thing", "alpha", 1),
+            ("role", "beta", 2),
+            ("role", "gamma", 2),
+            ("thing", "delta", 3),
+        ] {
+            let handle = format!("{kind}:{name}");
+            for event in [
+                ClaimEvent::ObjectCreated {
+                    object: ObjectId(name.into()),
+                    body: body(kind, name),
+                },
+                ClaimEvent::AddressBound {
+                    object: ObjectId(name.into()),
+                    address: handle,
+                },
+            ] {
+                state.apply(&stamped(Some(at(day)), None, event));
+            }
+        }
+        let known = state.names_read(&memory::Wanted {
+            handles: [EntityId("role:beta".into())].into(),
+            ..Default::default()
+        });
+        let content = mention::resolved(&state.kind_set(), "see @role:beta", &known.known).unwrap();
+        let mut fact = claim("f1", "delta", &content, 3);
+        fact.refs = vec![ObjectId("alpha".into())];
+        state.apply(&stamped(
+            Some(at(3)),
+            None,
+            ClaimEvent::RecordCreated {
+                record: crate::log::RecordId("delta/f1".into()),
+                claim: fact,
+            },
+        ));
+        let held = Arc::new(Mutex::new(state));
+        let reads = Reads::new(held.clone(), Arc::new(|| Ok(())));
+        let address = FactAddress::parse("thing:delta#f1").unwrap();
+        (held, reads, address)
+    }
+
+    #[tokio::test]
+    async fn claim_held_skips_a_source_whose_lease_reload_fails() {
+        let (_, reads, address) = fixture();
+        let fails = Arc::new(AtomicBool::new(false));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let reads = reads.with_leases(LeaseGate::new(Arc::new(|| true), {
+            let fails = fails.clone();
+            let calls = calls.clone();
+            Arc::new(move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                let fails = fails.load(Ordering::SeqCst);
+                Box::pin(async move {
+                    if fails {
+                        Err(MemoryError::Store("the renewal cannot be loaded".into()))
+                    } else {
+                        Ok(())
+                    }
+                })
+            })
+        }));
+        assert_eq!(
+            reads.claim_held(&address).await.unwrap().around,
+            Some(at(2))
+        );
+        fails.store(true, Ordering::SeqCst);
+        assert_eq!(
+            reads.claim_held(&address).await.unwrap().around,
+            Some(at(1))
+        );
+        fails.store(false, Ordering::SeqCst);
+        assert_eq!(
+            reads.claim_held(&address).await.unwrap().around,
+            Some(at(2))
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn claim_held_skips_a_source_refused_as_stored_damage() {
+        let (held, reads, address) = fixture();
+        assert_eq!(
+            reads.claim_held(&address).await.unwrap().around,
+            Some(at(2))
+        );
+        {
+            let mut state = held.lock().unwrap();
+            for (folded, survivor) in [("beta", "gamma"), ("gamma", "beta")] {
+                state.apply(&stamped(
+                    Some(at(4)),
+                    None,
+                    ClaimEvent::ObjectsMerged {
+                        folded: ObjectId(folded.into()),
+                        survivor: ObjectId(survivor.into()),
+                        records: Vec::new(),
+                        writes: Vec::new(),
+                    },
+                ));
+            }
+        }
+        assert!(matches!(
+            reads.field_ages(&EntityId("role:beta".into())).await,
+            Err(MemoryError::StoredDamage { .. })
+        ));
+        assert_eq!(
+            reads.claim_held(&address).await.unwrap().around,
+            Some(at(1))
+        );
     }
 }
