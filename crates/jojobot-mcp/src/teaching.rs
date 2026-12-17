@@ -1114,7 +1114,7 @@ mod tests {
 
     #[tokio::test]
     async fn a7c_skill_layers_use_scope_and_skip_a_skill_the_session_read() {
-        use crate::orientation::skills::{Act, PROBES};
+        use crate::orientation::skills::{Act, testing::PROBES};
         let jojobot = handler().with_skills(PROBES);
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
@@ -1205,7 +1205,7 @@ mod tests {
     /// for `bot:gamma` and nothing for `bot:delta`.
     #[tokio::test]
     async fn an_act_offers_a_scoped_skill_to_its_bot_alone() {
-        use crate::orientation::skills::{PROBE_OFFER, PROBES};
+        use crate::orientation::skills::testing::{PROBE_OFFER, PROBES};
         let jojobot = handler().with_skills(PROBES);
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;

@@ -24,8 +24,6 @@ use jojobot_domain::challenge::{
     self, CODE_LEN, Challenge, ChallengeState, MAX_WRONG, Redemption, WINDOW, decide_redemption,
 };
 use jojobot_domain::mailbox::NewMessage;
-#[cfg(test)]
-use jojobot_domain::memory::NewFact;
 use jojobot_domain::memory::{EntityId, EntityKind, FactAddress, FactPatch, MemoryError};
 use jojobot_domain::voucher::{self, Voucher, VoucherState};
 use rmcp::ErrorData as McpError;
@@ -670,6 +668,7 @@ mod tests {
     use crate::harness::*;
     use crate::orientation::start_here::OrientArgs;
     use jojobot_adapters::testing::log_harness::LogHarness;
+    use jojobot_domain::memory::NewFact;
     use rmcp::handler::server::wrapper::Parameters;
     use std::sync::Arc;
     use std::time::Duration;

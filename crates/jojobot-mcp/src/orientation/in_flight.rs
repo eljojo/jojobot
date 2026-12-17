@@ -103,15 +103,6 @@ fn take_ended_key(result: &mut Answer) -> Option<String> {
     ended.and_then(|value| value.as_str().map(str::to_string))
 }
 
-/// **The refusal as the call owner leaves it when it has nothing to add**: the mark
-/// removed. The snapshot of every refusal shows this, because the mark is never
-/// shipped.
-#[cfg(test)]
-pub(crate) fn unmarked(mut result: Answer) -> Answer {
-    take_ended_key(&mut result);
-    result
-}
-
 impl Jojobot {
     /// **Say what is in flight on a refusal for a key that stopped opening its
     /// run**, and remove the mark that asked for it.
@@ -249,3 +240,6 @@ impl InFlight {
         ])
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;

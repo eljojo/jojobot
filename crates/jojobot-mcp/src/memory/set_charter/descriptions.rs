@@ -19,4 +19,4 @@ macro_rules! reporting_authority {
 pub(crate) use reporting_authority;
 
 #[cfg(test)]
-pub(crate) const REPORTING_AUTHORITY: &str = reporting_authority!();
+pub(crate) mod pins;

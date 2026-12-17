@@ -616,16 +616,6 @@ impl Answer {
         })
     }
 
-    /// The finish belongs to the complete selection, outside the layer ranking.
-    #[cfg(test)]
-    pub(crate) fn with_finish(
-        mut self,
-        finish: impl Fn(&mut Map<String, Value>) + Send + Sync + std::panic::RefUnwindSafe + 'static,
-    ) -> Self {
-        self.finish = Some(Finish::new(finish));
-        self
-    }
-
     pub(crate) fn with_finisher(mut self, finish: Option<&Finish>) -> Self {
         self.finish = finish.cloned();
         self
@@ -1450,3 +1440,6 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
     let (served, left_out, _, layers_cost, beyond) = attempt(0, Form::Floor);
     complete(served, left_out, Form::Floor, layers_cost, beyond)
 }
+
+#[cfg(test)]
+pub(crate) mod testing;

@@ -310,6 +310,3 @@ mod tests {
 mod surface_tests;
 
 mod descriptions;
-
-#[cfg(test)]
-pub(crate) use descriptions::REPORTING_AUTHORITY;

@@ -13,13 +13,7 @@ use jojobot_domain::memory::graph;
 
 use super::clauses::{happened_at_clause, stale_after_clause};
 use crate::answer::compose::TeachingNote;
-mod descriptions;
-
-#[cfg(test)]
-pub(crate) use descriptions::OTHER_THOUGHT_SEAT;
-
-#[cfg(test)]
-pub(crate) use descriptions::OTHER_BOT_THOUGHT;
+pub(crate) mod descriptions;
 
 use super::*;
 use crate::answer::compose::Tier;

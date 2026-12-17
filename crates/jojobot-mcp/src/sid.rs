@@ -185,21 +185,6 @@ pub struct Minted {
     pub key: String,
 }
 
-#[cfg(test)]
-impl Minted {
-    /// **The key**, for the tests that call a verb as the run they minted.
-    pub(crate) fn as_str(&self) -> &str {
-        &self.key
-    }
-}
-
-#[cfg(test)]
-impl std::fmt::Display for Minted {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.key)
-    }
-}
-
 /// The two maps the registry holds runs in. **One writer lock covers both**, so
 /// a name and the hash that finds it can never disagree.
 #[derive(Debug, Default)]
@@ -583,32 +568,6 @@ impl SessionRegistry {
             .shapes_by(name)
     }
 
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn note_values(
-        &self,
-        name: &str,
-        values: Vec<(crate::seen::Held, crate::seen::PartValues)>,
-    ) {
-        if values.is_empty() || !self.holds(name) {
-            return;
-        }
-        self.seen
-            .lock()
-            .expect("the seen ledger is poisoned")
-            .hold_values(name, values);
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn values_by(
-        &self,
-        name: &str,
-    ) -> std::collections::HashMap<crate::seen::Held, crate::seen::PartValues> {
-        self.seen
-            .lock()
-            .expect("the seen ledger is poisoned")
-            .values_by(name)
-    }
-
     /// Forget everything one run was shown and asked about.
     pub(crate) fn forget_shown(&self, name: &str) {
         self.seen
@@ -677,13 +636,6 @@ impl SessionRegistry {
         gate.lock_owned().await
     }
 
-    /// How many gate slots the registry holds. Test only: it is what shows that a
-    /// value which opens nothing leaves no slot behind.
-    #[cfg(test)]
-    pub(crate) fn gates_held(&self) -> usize {
-        self.gates.lock().expect("the gate map is poisoned").len()
-    }
-
     /// Whether the registry holds a run called `name`.
     pub fn holds(&self, name: &str) -> bool {
         self.held
@@ -742,15 +694,6 @@ impl SessionRegistry {
             return Ok(Minted { name, key });
         }
         Err(NoFreeHandle)
-    }
-
-    /// A run already on a card, for the tests that need to name one particular
-    /// run: what a restart rebuilds off the board.
-    #[cfg(test)]
-    pub fn mint_on_card(&self, bot: &EntityId, card: SessionId) -> Minted {
-        let run = self.mint(bot).expect("a free name");
-        self.attach_card(&run.name, card);
-        run
     }
 
     /// **The run a key opens**, or `None` for a key the registry is not holding.
@@ -1305,3 +1248,9 @@ mod tests {
         assert_eq!(minted.card, None, "no card holds it yet");
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;
+
+#[cfg(any(test, feature = "testing"))]
+pub(crate) mod held_values;

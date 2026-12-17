@@ -106,45 +106,6 @@ impl MailExcluded {
             }
         }
     }
-
-    /// The next reason, so the note gathering walks every one of them — see
-    /// [`walk`].
-    #[cfg(test)]
-    fn next(self) -> Option<Self> {
-        match self {
-            MailExcluded::NotAsked => Some(MailExcluded::FactScoped),
-            MailExcluded::FactScoped => Some(MailExcluded::TypeFiltered),
-            MailExcluded::TypeFiltered => Some(MailExcluded::KindFiltered),
-            MailExcluded::KindFiltered => None,
-        }
-    }
-
-    /// A query that this reason answers for, so the gathering below reaches
-    /// each note through [`mail_coverage`] rather than reading the string out
-    /// of [`note`](Self::note) and calling that the served text.
-    #[cfg(test)]
-    fn query(self) -> SearchQuery {
-        match self {
-            MailExcluded::NotAsked => SearchQuery {
-                include_mail: false,
-                ..SearchQuery::default()
-            },
-            // These two ask for mail, or they never reach their own reason:
-            // not-asked answers first, and it is the default.
-            MailExcluded::FactScoped => SearchQuery {
-                status: Some(FactStatus::Active),
-                ..asking_for_mail()
-            },
-            MailExcluded::TypeFiltered => SearchQuery {
-                answers_type: Some(DeclaredType::new("kiln-firing", Vec::new())),
-                ..asking_for_mail()
-            },
-            MailExcluded::KindFiltered => SearchQuery {
-                kind: Some(EntityKind::PERSON),
-                ..asking_for_mail()
-            },
-        }
-    }
 }
 
 /// **Whether this answer covered mail, and why not when it didn't.**
@@ -267,34 +228,6 @@ fn session_coverage(coverage: Coverage) -> serde_json::Value {
     }
 }
 
-/// **Every state of a kind, walked rather than listed.**
-///
-/// Each state names its successor in a `match`, so a state added to the enum
-/// fails to compile at that `match` and has to be placed in the walk. A list
-/// literal has no such relationship to its enum: it accepts a new state's
-/// absence silently, which for the gathering below means a note no check ever
-/// reads.
-#[cfg(test)]
-fn walk<T: Copy>(first: T, next: impl Fn(T) -> Option<T>) -> Vec<T> {
-    let mut walked = vec![first];
-    while let Some(state) = next(*walked.last().expect("the walk starts with one")) {
-        walked.push(state);
-    }
-    walked
-}
-
-/// A query that asks for mail and narrows nothing else — the one shape whose
-/// mail coverage is decided by the INDEX rather than by the query, so it is
-/// what the coverage notes below are gathered through. `SearchQuery::default()`
-/// leaves mail out, which would gather the not-asked note four times over.
-#[cfg(test)]
-fn asking_for_mail() -> SearchQuery {
-    SearchQuery {
-        include_mail: true,
-        ..SearchQuery::default()
-    }
-}
-
 /// The recency tie-break clock, moved ahead of BM25 when explicitly chosen.
 /// These are the two days the operator named; unlike recall's neighbourhood
 /// window, `taken_in` is refused: it names a real day on a claim, but neither
@@ -312,22 +245,6 @@ fn parse_rank_clock(raw: Option<&str>) -> Result<RankClock, McpError> {
         )),
     }
 }
-
-/// The next coverage state — [`MailExcluded::next`]'s job for the type this
-/// module does not own.
-#[cfg(test)]
-fn next_coverage(coverage: Coverage) -> Option<Coverage> {
-    match coverage {
-        Coverage::Unread => Some(Coverage::Partial(Behind::Unscanned)),
-        Coverage::Partial(Behind::Unscanned) => Some(Coverage::Partial(Behind::Stale)),
-        Coverage::Partial(Behind::Stale) => Some(Coverage::Partial(Behind::Unsettled)),
-        Coverage::Partial(Behind::Unsettled) => Some(Coverage::Loaded),
-        Coverage::Loaded => None,
-    }
-}
-
-#[cfg(test)]
-pub(crate) use notes::coverage_notes;
 
 /// The front door: one ranked list over entities, facts and prose.
 impl Jojobot {
@@ -1072,7 +989,7 @@ mod tests {
     /// drop another, and the entry count would look exactly the same.
     #[test]
     fn every_query_driven_exclusion_is_reached_by_its_own_query() {
-        for left_out in walk(MailExcluded::NotAsked, MailExcluded::next) {
+        for left_out in super::testing::walk(MailExcluded::NotAsked, MailExcluded::next) {
             assert_eq!(
                 MailExcluded::of(&left_out.query()),
                 Some(left_out),
@@ -1082,7 +999,7 @@ mod tests {
         // The positive half's pair: an unnarrowed query holds none of these
         // reasons, so the walk above is not simply matching everything.
         assert_eq!(
-            MailExcluded::of(&asking_for_mail()),
+            MailExcluded::of(&super::testing::asking_for_mail()),
             None,
             "a query that asks for mail and narrows nothing holds none of these reasons"
         );
@@ -1101,7 +1018,7 @@ mod tests {
         let served = mail_coverage(
             &SearchQuery {
                 status: Some(FactStatus::Archived),
-                ..asking_for_mail()
+                ..super::testing::asking_for_mail()
             },
             Coverage::Loaded,
         );
@@ -1120,7 +1037,7 @@ mod tests {
 
         let by_type = SearchQuery {
             answers_type: Some(DeclaredType::new("kiln-firing", Vec::new())),
-            ..asking_for_mail()
+            ..super::testing::asking_for_mail()
         };
         assert_eq!(
             MailExcluded::of(&by_type),
@@ -2732,7 +2649,7 @@ mod tests {
         // client loads before it calls anything — and fixing one leaves a
         // session reading either of the others exactly as misinformed as before.
         let instructions = handler().get_info().instructions.unwrap_or_default();
-        let essay = crate::orientation::essay::orientation();
+        let essay = crate::orientation::essay::testing::orientation();
         for (surface, text) in [
             (
                 "the search description",
@@ -3698,4 +3615,4 @@ mod surface_tests;
 mod descriptions;
 
 #[cfg(test)]
-pub(crate) use descriptions::MATCHING_THRESHOLD;
+pub(crate) mod testing;

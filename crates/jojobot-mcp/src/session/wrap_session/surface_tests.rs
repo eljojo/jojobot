@@ -4,7 +4,7 @@ use crate::served::teaches::{Pin, Place, check};
 
 const SECOND_WRAP_ANSWER: Pin = Pin::new(
     Place::Tool("wrap_session"),
-    &[super::descriptions::SECOND_WRAP_ANSWER, "wrap_code"],
+    &[super::descriptions::pins::SECOND_WRAP_ANSWER, "wrap_code"],
     "The second wrap ends the window and returns no code.",
 );
 

@@ -17,8 +17,6 @@ use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::graph::Object;
 use jojobot_domain::memory::kinds::WORKING_ON;
 use jojobot_domain::memory::{FactAddress, FactPatch, Guarded, NewFact};
-#[cfg(test)]
-use jojobot_domain::session::SessionState;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The words of the bot's one working-on record. The link is in its fields, so
@@ -317,6 +315,7 @@ mod tests {
     use super::*;
     use jojobot_domain::log::sessions::Summary;
     use jojobot_domain::memory::{ClaimWrite, FieldWrite};
+    use jojobot_domain::session::SessionState;
 
     /// A run of `bot` as the log reads it back: its card id and, when the card
     /// had one stored, its public name.

@@ -207,22 +207,6 @@ impl Jojobot {
         owned_box(&boxes, bot)
     }
 
-    /// How many messages are waiting for whoever is asking, when that is worth
-    /// saying.
-    ///
-    /// `None` covers every case where there is nothing to report, and they are
-    /// deliberately one answer: no session handle, a handle that addresses no
-    /// session, a caller whose box holds nothing new, and a board that could
-    /// not be read. **A caller cannot act differently on any of them**, and
-    /// spelling them apart here would be this block explaining jojobot to
-    /// somebody who asked about something else.
-    #[cfg(test)]
-    async fn mail_waiting(&self, sid: Option<&str>) -> Option<usize> {
-        let asking = self.caller(sid).ok()??;
-        let (waiting, _) = self.own_mail_counts(&asking).await?;
-        (waiting > 0).then_some(waiting)
-    }
-
     /// **How many messages in the caller's own box are new, and how many are read
     /// and not closed.** `None` is every case [`Jojobot::mail_waiting`] names.
     async fn own_mail_counts(&self, asking: &Caller) -> Option<(usize, usize)> {
@@ -351,3 +335,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;

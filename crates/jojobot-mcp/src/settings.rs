@@ -57,30 +57,6 @@ impl Jojobot {
 }
 
 impl TokenSaving {
-    #[cfg(test)]
-    pub(crate) fn with_composition_counter(
-        mut self,
-        counter: Option<&'static std::sync::atomic::AtomicUsize>,
-    ) -> Self {
-        self.compositions = counter;
-        self
-    }
-
-    /// The setting a caller who turned token saving on is served under.
-    #[cfg(test)]
-    pub(crate) fn on() -> Self {
-        Self::with_budget(crate::answer::compose::Budget::of_setting(true))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_budget(budget: crate::answer::compose::Budget) -> Self {
-        Self {
-            budget,
-            readable: true,
-            compositions: None,
-        }
-    }
-
     pub(crate) fn explain_layers(&self) -> Vec<crate::answer::compose::Layer> {
         if self.readable {
             return Vec::new();
@@ -95,3 +71,6 @@ impl TokenSaving {
         )]
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;

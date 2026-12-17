@@ -414,7 +414,7 @@ mod tests {
         let sid = sid_of(&body).unwrap_or_else(|| panic!("a boot with a handle: {body}"));
         assert_eq!(stamped_with_no_date(&jojobot, &sid).await, day_in("UTC"));
 
-        let essay = crate::orientation::essay::orientation();
+        let essay = crate::orientation::essay::testing::orientation();
         assert!(
             essay.contains(INSTANCE_RECORD) && essay.contains(INSTANCE_ZONE_KEY),
             "the essay names the record and the key that set a zone"

@@ -6,19 +6,19 @@ use crate::*;
 
 const CLAIM_LIFECYCLE: Pin = Pin::new(
     Place::Argument("start_here", "claim"),
-    &[super::CLAIM_LIFECYCLE, "45 minutes"],
+    &[super::descriptions::pins::CLAIM_LIFECYCLE, "45 minutes"],
     "Every write renews the claim; a wrap releases it and another identity sets its role.",
 );
 const TIMEZONE_LESSON: Pin = Pin::new(
     Place::Argument("start_here", "timezone"),
-    &[super::TIMEZONE_LESSON],
+    &[super::descriptions::pins::TIMEZONE_LESSON],
     "A boot omits the zone unless the run works elsewhere; the city-shape check stays separate.",
 );
 const SID_READS: Pin = Pin {
     absent: &["you booted as"],
     ..Pin::new(
         Place::Tool("start_here"),
-        &[super::SID_READS],
+        &[super::descriptions::pins::SID_READS],
         "The sid rides reads as well as writes.",
     )
 };
@@ -117,7 +117,7 @@ async fn no_served_text_says_a_boot_leaves_nothing_behind() {
         ("journal", tool_description("journal")),
         (
             "the essay",
-            crate::orientation::essay::orientation().to_string(),
+            crate::orientation::essay::testing::orientation().to_string(),
         ),
     ];
     for (what, text) in texts {

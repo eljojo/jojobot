@@ -7,10 +7,7 @@
 //! when a filter chose them. A verb whose answer changed shape with its
 //! arguments would make every caller branch on which question they had asked.
 
-mod descriptions;
-
-#[cfg(test)]
-pub(crate) use descriptions::{CLOSING_FOCUS, VIEW_NARROWING};
+pub(crate) mod descriptions;
 
 use jojobot_domain::attention;
 

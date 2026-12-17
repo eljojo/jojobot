@@ -913,7 +913,7 @@ mod tests {
 
     async fn compare_capture_boot_weight(move_charter_after_position: bool) {
         let jojobot = mailbox_handler()
-            .with_skills(crate::orientation::skills::PROBES)
+            .with_skills(crate::orientation::skills::testing::PROBES)
             .on_clock(jojobot_domain::clock::Clock::stating(
                 "2026-06-01".parse().expect("a day"),
             ));
@@ -1111,7 +1111,7 @@ mod tests {
     /// the ceiling is measured with the list its boot carries.
     #[tokio::test]
     async fn a_bots_floor_counts_the_skills_scoped_to_it() {
-        use crate::orientation::skills::PROBES;
+        use crate::orientation::skills::testing::PROBES;
         let jojobot = handler().with_skills(PROBES);
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;

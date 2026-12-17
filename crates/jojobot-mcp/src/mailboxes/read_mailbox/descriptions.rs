@@ -12,9 +12,6 @@ macro_rules! poll_owes_nothing {
 }
 pub(crate) use poll_owes_nothing;
 
-#[cfg(test)]
-pub(crate) const POLL_OWES_NOTHING: &str = poll_owes_nothing!();
-
 macro_rules! description {
     () => {
         concat!(
@@ -46,3 +43,6 @@ macro_rules! description {
     };
 }
 pub(crate) use description;
+
+#[cfg(test)]
+pub(crate) mod pins;

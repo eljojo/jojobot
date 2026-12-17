@@ -107,23 +107,6 @@ impl PossibleSubject {
         )
     }
 
-    /// A note of the given things, each with its ledger row, for a case that
-    /// hands the owner a note without writing a claim.
-    #[cfg(test)]
-    pub(crate) fn of(subject: &str, address: &str, things: &[(&str, &str)]) -> Self {
-        PossibleSubject {
-            subject: subject.to_string(),
-            address: address.to_string(),
-            things: things
-                .iter()
-                .map(|(handle, key)| NamedThing {
-                    handle: handle.to_string(),
-                    key: key.to_string(),
-                })
-                .collect(),
-        }
-    }
-
     /// The ledger rows the note spends when it ships.
     pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
         self.things.iter().map(|thing| thing.key.as_str())
@@ -685,3 +668,6 @@ mod tests {
         assert!(said, "no failed read reached the listing");
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;

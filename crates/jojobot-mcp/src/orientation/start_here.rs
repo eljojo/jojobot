@@ -3,10 +3,7 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
-mod descriptions;
-
-#[cfg(test)]
-pub(crate) use descriptions::ROLE_GATE;
+pub(crate) mod descriptions;
 
 use super::*;
 
@@ -2447,12 +2444,3 @@ mod tests {
 
 #[cfg(test)]
 mod surface_tests;
-
-#[cfg(test)]
-pub(crate) use descriptions::CLAIM_LIFECYCLE;
-
-#[cfg(test)]
-pub(crate) use descriptions::TIMEZONE_LESSON;
-
-#[cfg(test)]
-pub(crate) use descriptions::SID_READS;

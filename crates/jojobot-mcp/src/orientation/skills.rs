@@ -140,31 +140,6 @@ pub(crate) fn index(skills: &[Skill], bot: Option<&EntityId>) -> serde_json::Val
         .collect()
 }
 
-/// **Skills for the cases that watch a scope**, which no shipped skill has: one
-/// for every bot and one for `bot:gamma` alone, the second covering a project
-/// write so its offer can be watched.
-#[cfg(test)]
-pub(crate) const PROBES: &[Skill] = &[
-    Skill {
-        name: "probe-for-everyone",
-        when_to_use: "Probe line for every bot.",
-        body: "PROBE BODY FOR EVERYONE",
-        covers: &[],
-        for_bots: &[],
-    },
-    Skill {
-        name: "probe-for-gamma",
-        when_to_use: "Probe line for one bot.",
-        body: "PROBE BODY FOR GAMMA",
-        covers: &[(Act::ProjectWrite, PROBE_OFFER)],
-        for_bots: &["bot:gamma"],
-    },
-];
-
-/// The line the scoped probe skill's act offers.
-#[cfg(test)]
-pub(crate) const PROBE_OFFER: &str = "Probe offer: read the \"probe-for-gamma\" skill.";
-
 const ASKING: &str = r#"# asking
 
 **Getting something out of the graph, without working the shape out first.**
@@ -796,15 +771,15 @@ mod tests {
         let gamma = EntityId("bot:gamma".to_string());
         let delta = EntityId("bot:delta".to_string());
         assert_eq!(
-            listed_names(&super::index(super::PROBES, Some(&gamma))),
+            listed_names(&super::index(super::testing::PROBES, Some(&gamma))),
             ["probe-for-everyone", "probe-for-gamma"]
         );
         assert_eq!(
-            listed_names(&super::index(super::PROBES, Some(&delta))),
+            listed_names(&super::index(super::testing::PROBES, Some(&delta))),
             ["probe-for-everyone"]
         );
         assert_eq!(
-            listed_names(&super::index(super::PROBES, None)),
+            listed_names(&super::index(super::testing::PROBES, None)),
             ["probe-for-everyone"]
         );
     }
@@ -835,7 +810,7 @@ mod tests {
             "a shipped skill is scoped to a handle this build does not know"
         );
         assert_eq!(
-            scoped_to_unknown_bots(super::PROBES),
+            scoped_to_unknown_bots(super::testing::PROBES),
             [("probe-for-gamma", "bot:gamma")],
             "the check must flag a scope naming an unknown handle"
         );
@@ -1172,7 +1147,7 @@ mod tests {
     /// the section that introduces views.
     #[test]
     fn the_asking_procedure_names_the_call_that_lists_who_reports_to_a_bot() {
-        let published = crate::arguments::published_argument_names();
+        let published = crate::arguments::testing::published_argument_names();
         let text = body("asking");
         let section = text
             .split("\n## ")
@@ -1202,7 +1177,7 @@ mod tests {
     /// a renamed argument fails here rather than in a session's call.
     #[test]
     fn the_rhythms_procedure_says_who_picks_the_date_by_whose_loop_it_is() {
-        let published = crate::arguments::published_argument_names();
+        let published = crate::arguments::testing::published_argument_names();
         let text = body("rhythms");
         let section = text
             .split("\n## ")
@@ -1296,7 +1271,7 @@ mod tests {
     #[test]
     fn the_projects_procedure_still_teaches_the_routes_its_tips_rest_on() {
         let text = body("projects");
-        let published = crate::arguments::published_argument_names();
+        let published = crate::arguments::testing::published_argument_names();
         for argument in [
             "subject",
             "history",
@@ -1376,7 +1351,8 @@ mod tests {
     #[test]
     fn the_projects_procedure_names_no_argument_the_surface_does_not_take() {
         let excluded = |word: &str| {
-            NOT_ARGUMENTS.contains(&word) || crate::memory::ready::BLOCKER_WORDS.contains(&word)
+            NOT_ARGUMENTS.contains(&word)
+                || crate::memory::ready::testing::BLOCKER_WORDS.contains(&word)
         };
         assert_names_only_published_arguments("projects", excluded);
     }
@@ -1395,7 +1371,7 @@ mod tests {
     /// backticks. Each must be one the surface publishes, unless `excluded` says
     /// it is a key or a value.
     fn assert_names_only_published_arguments(skill: &str, excluded: impl Fn(&str) -> bool) {
-        let published = crate::arguments::published_argument_names();
+        let published = crate::arguments::testing::published_argument_names();
         let mut named: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
 
         // The pairs of the worked calls: indented lines, stripped of what is
@@ -1486,7 +1462,7 @@ mod tests {
     /// project, the two keys it carries and the one it does not.
     #[test]
     fn the_projects_procedure_files_an_open_question_as_work_under_its_project() {
-        let published = crate::arguments::published_argument_names();
+        let published = crate::arguments::testing::published_argument_names();
         let text = body("projects");
         let section = text
             .split("\n## ")
@@ -1669,7 +1645,7 @@ mod tests {
             section.contains("view: \"ready\"") && section.contains("subject"),
             "the status section does not show the view asked of one piece of work: {section}"
         );
-        for word in crate::memory::ready::BLOCKER_WORDS {
+        for word in crate::memory::ready::testing::BLOCKER_WORDS {
             assert!(
                 names(&section, word),
                 "the status section does not name the blocker word {word:?}: {section}"
@@ -1920,7 +1896,7 @@ mod tests {
     /// what the surface publishes.
     #[test]
     fn the_rhythms_procedure_names_sets_archive_entity_and_recorded_at() {
-        let published = crate::arguments::published_argument_names();
+        let published = crate::arguments::testing::published_argument_names();
         let text = body("rhythms");
         let writes = paragraph_naming(text, "`add_entity`");
         assert!(writes.contains("`sets`"), "{writes}");
@@ -1943,7 +1919,7 @@ mod tests {
     /// them, and the three that were missing are pinned by name.
     #[test]
     fn the_asking_procedure_names_no_argument_the_surface_does_not_take() {
-        let published = crate::arguments::published_argument_names();
+        let published = crate::arguments::testing::published_argument_names();
         let text = body("asking");
         let verbs: std::collections::BTreeSet<String> = crate::Jojobot::tool_router()
             .list_all()
@@ -2086,3 +2062,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;

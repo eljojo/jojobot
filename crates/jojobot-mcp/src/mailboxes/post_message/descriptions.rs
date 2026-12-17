@@ -18,18 +18,12 @@ macro_rules! central_operator_address {
 }
 pub(crate) use central_operator_address;
 
-#[cfg(test)]
-pub(crate) const OPERATOR_ADDRESS: &str = central_operator_address!();
-
 macro_rules! subject_contract {
     () => {
         "What this message is about, in one line — a title, not a summary.\nOptional, and worth giving: it is what a reader sees in a listing and on\na search hit before they open anything. Do NOT also repeat it as the\nbody's first line.\n\n**Validated, not styled: one plain line of unformatted text.** It is\nshown as a title rather than rendered, so a line break, a backtick or\nany other control character is refused and nothing is written — name a\ntool or a field in plain words, even though every other prose surface\nhere takes markdown. A title over 120 characters is refused rather than\ncut, because shortening your own title is yours to do. Carries\n`@kind:slug` mentions exactly as `body` does."
     };
 }
 pub(crate) use subject_contract;
-
-#[cfg(test)]
-pub(crate) const SUBJECT_CONTRACT: &str = subject_contract!();
 
 macro_rules! quote_operator {
     () => {
@@ -39,4 +33,4 @@ macro_rules! quote_operator {
 pub(crate) use quote_operator;
 
 #[cfg(test)]
-pub(crate) const QUOTE_OPERATOR: &str = quote_operator!();
+pub(crate) mod pins;

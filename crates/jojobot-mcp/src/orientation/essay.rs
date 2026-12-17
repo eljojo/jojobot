@@ -11,17 +11,11 @@ macro_rules! lesson_mention_example {
     };
 }
 
-#[cfg(test)]
-pub(crate) const MENTION_EXAMPLE: &str = lesson_mention_example!();
-
 macro_rules! lesson_claim_role {
     () => {
         "Claim a role"
     };
 }
-
-#[cfg(test)]
-pub(crate) const CLAIM_ROLE: &str = lesson_claim_role!();
 
 macro_rules! lesson_identity_lesson {
     () => {
@@ -29,17 +23,11 @@ macro_rules! lesson_identity_lesson {
     };
 }
 
-#[cfg(test)]
-pub(crate) const IDENTITY_LESSON: &str = lesson_identity_lesson!();
-
 macro_rules! lesson_continue_run {
     () => {
         "**CLEAR AND RESUME"
     };
 }
-
-#[cfg(test)]
-pub(crate) const CONTINUE_RUN: &str = lesson_continue_run!();
 
 macro_rules! lesson_record_beat {
     () => {
@@ -47,17 +35,11 @@ macro_rules! lesson_record_beat {
     };
 }
 
-#[cfg(test)]
-pub(crate) const RECORD_BEAT: &str = lesson_record_beat!();
-
 macro_rules! lesson_session_address {
     () => {
         "`sid` you carry"
     };
 }
-
-#[cfg(test)]
-pub(crate) const SESSION_ADDRESS: &str = lesson_session_address!();
 
 macro_rules! lesson_reads_untallied {
     () => {
@@ -65,17 +47,11 @@ macro_rules! lesson_reads_untallied {
     };
 }
 
-#[cfg(test)]
-pub(crate) const READS_UNTALLIED: &str = lesson_reads_untallied!();
-
 macro_rules! lesson_list_kind {
     () => {
         "A **list**"
     };
 }
-
-#[cfg(test)]
-pub(crate) const LIST_KIND: &str = lesson_list_kind!();
 
 macro_rules! lesson_sweep_anchor {
     () => {
@@ -83,17 +59,11 @@ macro_rules! lesson_sweep_anchor {
     };
 }
 
-#[cfg(test)]
-pub(crate) const SWEEP_ANCHOR: &str = lesson_sweep_anchor!();
-
 macro_rules! lesson_synthesis_recipe {
     () => {
         "- *\"These three claims are really saying one thing now — mark the newest as standing for the others\"* → `update_fact` the newest, with `stands_for` naming the older claims' addresses. This is a synthesis, not a citation: the named claims stay as they are, active and readable. `recall`'s facts listing hides them; `stood_for: true` returns them. Marking keeps provenance; a shape nobody said is inference. `clear_stands_for` takes the mark off. A mark naming an address that does not exist, the record's own address, one already a shape, or an empty set is refused."
     };
 }
-
-#[cfg(test)]
-pub(crate) const SYNTHESIS_RECIPE: &str = lesson_synthesis_recipe!();
 
 macro_rules! lesson_resume_exception {
     () => {
@@ -101,17 +71,11 @@ macro_rules! lesson_resume_exception {
     };
 }
 
-#[cfg(test)]
-pub(crate) const RESUME_EXCEPTION: &str = lesson_resume_exception!();
-
 macro_rules! lesson_stopped_session {
     () => {
         "`abandoned` is neither of these, and it is **not a failure**: it means the run was never wrapped up. A session stops without telling its story — a disconnect, a closed laptop, an agent that moved on — and the next boot marks it so. Its chronology survives and is worth reading; **resuming it is ordinary, not recovery**. The difference between `wrapped` and `abandoned` is whether a run ended or merely stopped."
     };
 }
-
-#[cfg(test)]
-pub(crate) const STOPPED_SESSION: &str = lesson_stopped_session!();
 
 macro_rules! lesson_own_mailbox {
     () => {
@@ -119,17 +83,11 @@ macro_rules! lesson_own_mailbox {
     };
 }
 
-#[cfg(test)]
-pub(crate) const OWN_MAILBOX: &str = lesson_own_mailbox!();
-
 macro_rules! lesson_box_affordance {
     () => {
         "The snapshot names up to twenty identities when you boot with no bot, and only yours when you boot as one: that is a fact about the board and **not an invitation**. Only your own comes back with counts — somebody else's queue is not yours to weigh. If you need something from a colleague, ask them — and know that `post_message` is not a pure write: it also takes delivery of YOUR box. Whatever was waiting rides back with the receipt under your_mail, out of `new` and yours to finish, because posting is the moment a reply is most likely to be waiting. A post lists only mail no read had handed you; mail you were already working is counted under `your_mail.leftovers`. Posting into your own box delivers nothing."
     };
 }
-
-#[cfg(test)]
-pub(crate) const BOX_AFFORDANCE: &str = lesson_box_affordance!();
 
 /// The core as written, with the kind sentence left as [`KINDS_MARK`].
 const CORE_TEMPLATE: &str = concat!(
@@ -347,19 +305,6 @@ jojobot also writes **its own beats** into your chronology: one per class of WRI
 pub(crate) static ORIENTATION_REMAINDER: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| crate::windows::fill(REMAINDER_TEMPLATE));
 
-/// **The whole essay, core and remainder joined** — test-only. Production
-/// never wants this: the floor always serves the core, and the remainder is
-/// ranked against what is left, so the two are never concatenated outside a
-/// test that means to check the text a session reads when nothing cut it.
-#[cfg(test)]
-pub(crate) fn orientation() -> String {
-    format!(
-        "{}{}",
-        ORIENTATION_CORE.as_str(),
-        ORIENTATION_REMAINDER.as_str()
-    )
-}
-
 /// One `##`-section of a markdown text: its heading line itself (e.g.
 /// `"## Bots"`) and everything from that line up to, but not including, the
 /// next `##` heading — including any `###` subheading nested inside it.
@@ -426,7 +371,7 @@ mod tests {
     /// around it are free to change.
     #[test]
     fn the_essay_names_every_bot_the_software_ships() {
-        let essay = super::orientation();
+        let essay = super::testing::orientation();
         for (handle, _) in crate::seed::SHIPPED_BOTS {
             let slug = handle.trim_start_matches("bot:");
             assert!(
@@ -454,7 +399,7 @@ mod tests {
             "the essay's core does not carry the sentence: {sentence}"
         );
         assert!(
-            !super::orientation().contains(super::KINDS_MARK),
+            !super::testing::orientation().contains(super::KINDS_MARK),
             "the mark for the kind sentence is still in the served text"
         );
         for example in super::KIND_EXAMPLES {
@@ -652,7 +597,7 @@ mod tests {
     /// to.
     #[test]
     fn every_type_filter_the_surface_publishes_is_taught_by_the_prose() {
-        let published: Vec<String> = crate::arguments::published_argument_names()
+        let published: Vec<String> = crate::arguments::testing::published_argument_names()
             .into_iter()
             .filter(|name| name.ends_with("_type"))
             .collect();
@@ -662,7 +607,8 @@ mod tests {
              type filters are not among them",
         );
 
-        let taught: [(&str, String); 1] = [("the orientation essay", super::orientation())];
+        let taught: [(&str, String); 1] =
+            [("the orientation essay", super::testing::orientation())];
         for (what, text) in &taught {
             let text = text.as_str();
             for filter in &published {
@@ -785,7 +731,7 @@ mod tests {
     #[test]
     fn stands_for_is_named_in_the_orientation_essay() {
         assert!(
-            names(&super::orientation(), "stands_for"),
+            names(&super::testing::orientation(), "stands_for"),
             "a session that reads only the essay has no way to find the synthesis mark"
         );
     }
@@ -796,7 +742,7 @@ mod tests {
     /// in the same sentence, or a reader takes the end for absolute.
     #[test]
     fn the_essay_names_the_wrap_code_where_it_calls_a_wrap_terminal() {
-        let essay = super::orientation();
+        let essay = super::testing::orientation();
         let at = essay
             .find("terminal both ways")
             .expect("the essay says a wrapped run is terminal");
@@ -856,7 +802,7 @@ mod tests {
     /// pinned by its structure, the same way the argument's own description is.
     #[test]
     fn the_essay_tells_a_boot_to_omit_its_timezone_and_names_no_zone() {
-        let essay = super::orientation();
+        let essay = super::testing::orientation();
         let taught = essay
             .lines()
             .find(|line| line.contains("carries its own timezone"))
@@ -883,3 +829,9 @@ mod tests {
         })
     }
 }
+
+#[cfg(test)]
+pub(crate) mod pins;
+
+#[cfg(test)]
+pub(crate) mod testing;

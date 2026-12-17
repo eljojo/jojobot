@@ -3,10 +3,7 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
-mod descriptions;
-
-#[cfg(test)]
-pub(crate) use descriptions::OPERATOR_ADDRESS;
+pub(crate) mod descriptions;
 
 use super::*;
 use crate::answer::compose::Answer;
@@ -2570,9 +2567,3 @@ mod tests {
 
 #[cfg(test)]
 mod surface_tests;
-
-#[cfg(test)]
-pub(crate) use descriptions::SUBJECT_CONTRACT;
-
-#[cfg(test)]
-pub(crate) use descriptions::QUOTE_OPERATOR;

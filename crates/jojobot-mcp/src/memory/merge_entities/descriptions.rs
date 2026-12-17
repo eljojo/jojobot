@@ -18,9 +18,6 @@ macro_rules! central_role_gate {
 }
 pub(crate) use central_role_gate;
 
-#[cfg(test)]
-pub(crate) const ROLE_GATE: &str = central_role_gate!();
-
 macro_rules! central_merge_own_thought {
     () => {
         "the survivor's own bot wrote"
@@ -28,18 +25,12 @@ macro_rules! central_merge_own_thought {
 }
 pub(crate) use central_merge_own_thought;
 
-#[cfg(test)]
-pub(crate) const MERGE_OWN_THOUGHT: &str = central_merge_own_thought!();
-
 macro_rules! central_merge_no_seat {
     () => {
         "takes no seat"
     };
 }
 pub(crate) use central_merge_no_seat;
-
-#[cfg(test)]
-pub(crate) const MERGE_NO_SEAT: &str = central_merge_no_seat!();
 
 macro_rules! duplicate {
     () => {
@@ -53,3 +44,6 @@ macro_rules! duplicate {
     };
 }
 pub(crate) use duplicate;
+
+#[cfg(test)]
+pub(crate) mod pins;

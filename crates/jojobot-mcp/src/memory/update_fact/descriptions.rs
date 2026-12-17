@@ -7,9 +7,6 @@ macro_rules! confirmation_is_trusted {
 }
 pub(crate) use confirmation_is_trusted;
 
-#[cfg(test)]
-pub(crate) const CONFIRMATION_IS_TRUSTED: &str = confirmation_is_trusted!();
-
 macro_rules! description {
     () => {
         concat!(
@@ -53,3 +50,6 @@ macro_rules! status {
     };
 }
 pub(crate) use status;
+
+#[cfg(test)]
+pub(crate) mod pins;

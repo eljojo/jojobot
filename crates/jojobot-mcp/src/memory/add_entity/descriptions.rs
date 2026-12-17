@@ -50,4 +50,4 @@ macro_rules! kind {
 pub(crate) use kind;
 
 #[cfg(test)]
-pub(crate) const VOUCHER_DOOR: &str = engine_issued_kinds!();
+pub(crate) mod pins;

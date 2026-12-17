@@ -12,7 +12,7 @@ const SNOOZE_ANSWER: Pin = Pin::new(
 
 const OVERDUE_WRITE_CONFIRMATION: Pin = Pin::new(
     Place::Argument("recall", "overdue"),
-    &[super::descriptions::OVERDUE_WRITE_CONFIRMATION],
+    &[super::descriptions::pins::OVERDUE_WRITE_CONFIRMATION],
     "Leaving an overdue list does not confirm that a write changed the target.",
 );
 
@@ -20,7 +20,7 @@ const RUNS_DAY: Pin = Pin {
     absent: &["the one clock read"],
     ..Pin::new(
         Place::Schema("recall"),
-        &[super::descriptions::RUNS_DAY],
+        &[super::descriptions::pins::RUNS_DAY],
         "The overdue question uses the day of the run.",
     )
 };
@@ -81,12 +81,12 @@ const FIELD_DATES: Pin = Pin::new(
 
 const SELECTOR_LIST: Pin = Pin::new(
     Place::Surface("recall"),
-    &[super::descriptions::SELECTOR_LIST],
+    &[super::descriptions::pins::SELECTOR_LIST],
     "The surface keeps the query-selector lesson; its identifiers are checked within the bounded clause.",
 );
 
 const CLAIM_STATUS_SCOPE: Pin = Pin {
-    near: Some((super::descriptions::CLAIM_STATUS_ANCHOR, 140)),
+    near: Some((super::descriptions::pins::CLAIM_STATUS_ANCHOR, 140)),
     ..Pin::new(
         Place::Tool("recall"),
         &["`status`"],
@@ -95,7 +95,7 @@ const CLAIM_STATUS_SCOPE: Pin = Pin {
 };
 
 const FOLLOW_FIELD_LINK: Pin = Pin {
-    near: Some((super::descriptions::FOLLOW_ANCHOR, 200)),
+    near: Some((super::descriptions::pins::FOLLOW_ANCHOR, 200)),
     ..Pin::new(
         Place::Schema("recall"),
         &["comma"],
@@ -104,7 +104,7 @@ const FOLLOW_FIELD_LINK: Pin = Pin {
 };
 
 const WALK_FIELD_LINK: Pin = Pin {
-    near: Some((super::descriptions::FOLLOW_ARGS_ANCHOR, 200)),
+    near: Some((super::descriptions::pins::FOLLOW_ARGS_ANCHOR, 200)),
     ..Pin::new(
         Place::Schema("recall"),
         &["comma"],
@@ -113,10 +113,10 @@ const WALK_FIELD_LINK: Pin = Pin {
 };
 
 const VIEW_KEYS_RECOVERY: Pin = Pin {
-    near: Some((super::descriptions::VIEW_KEYS_ANCHOR, 260)),
+    near: Some((super::descriptions::pins::VIEW_KEYS_ANCHOR, 260)),
     ..Pin::new(
         Place::Argument("recall", "keys"),
-        &[super::descriptions::VIEW_KEYS_KIND],
+        &[super::descriptions::pins::VIEW_KEYS_KIND],
         "The recovery lesson asks for the view's kind when its keys are left out.",
     )
 };
@@ -163,7 +163,7 @@ const DEPENDENCY_PICTURE: Pin = Pin::new(
 fn the_recall_description_names_every_way_a_call_narrows() {
     let described = tool_description("recall");
     let start = described
-        .find(super::descriptions::SELECTOR_ANCHOR)
+        .find(super::descriptions::pins::SELECTOR_ANCHOR)
         .expect("recall says what makes a call a question");
     let rest = &described[start..];
     let end = rest

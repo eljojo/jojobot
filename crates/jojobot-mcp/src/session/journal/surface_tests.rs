@@ -4,7 +4,7 @@ use crate::served::teaches::{Pin, Place, check};
 
 const JOURNAL_LESSON: Pin = Pin::new(
     Place::Tool("journal"),
-    &[super::descriptions::RENEW_ROLE],
+    &[super::descriptions::pins::RENEW_ROLE],
     "A journal beat renews a held role under the same rule as other writes.",
 );
 

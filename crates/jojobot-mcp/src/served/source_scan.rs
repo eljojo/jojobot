@@ -66,13 +66,16 @@ pub(crate) fn shipped_files() -> Vec<(String, String)> {
         }
     }
 
-    /// The files this one's `#[cfg(test)] mod NAME;` declarations gate, in both
+    /// The files this one's `#[cfg(test)]` or `testing`-feature `mod NAME;` declarations gate, in both
     /// spellings Rust resolves a module to.
     fn test_only_children(dir: &std::path::Path, text: &str) -> Vec<std::path::PathBuf> {
         let mut gated = Vec::new();
         let mut lines = text.lines().peekable();
         while let Some(line) = lines.next() {
-            if !line.trim_start().starts_with("#[cfg(test)]") {
+            let gate = line.trim_start();
+            if !(gate.starts_with("#[cfg(test)]")
+                || gate.starts_with("#[cfg(any(test, feature = \"testing\"))]"))
+            {
                 continue;
             }
             let Some(name) = lines.peek().and_then(|next| {

@@ -19,4 +19,4 @@ macro_rules! central_role_gate {
 pub(crate) use central_role_gate;
 
 #[cfg(test)]
-pub(crate) const ROLE_GATE: &str = central_role_gate!();
+pub(crate) mod pins;

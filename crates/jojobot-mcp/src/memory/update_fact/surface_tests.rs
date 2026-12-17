@@ -4,7 +4,7 @@ use crate::served::teaches::{Pin, Place, check};
 
 const CONFIRMATION_IS_TRUSTED: Pin = Pin::new(
     Place::Argument("update_fact", "confirmed_by_user"),
-    &[super::descriptions::CONFIRMATION_IS_TRUSTED],
+    &[super::descriptions::pins::CONFIRMATION_IS_TRUSTED],
     "A promotion flag reports the caller's confirmation, without verifying it.",
 );
 

@@ -3,13 +3,7 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
-mod descriptions;
-
-#[cfg(test)]
-pub(crate) use descriptions::RESUME_NOTE;
-
-#[cfg(test)]
-pub(crate) use descriptions::JOURNAL_TONE;
+pub(crate) mod descriptions;
 
 use super::*;
 use crate::memory::receipt::composed_receipt;

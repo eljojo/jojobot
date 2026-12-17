@@ -414,18 +414,6 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
     ),
 ];
 
-/// **Whether a folder name is one a release files its notes under**: `deploy-`
-/// and the release's number as its tag writes it, `9` or `9.2.4`, never an empty
-/// part. Only the case over the notes directory asks.
-#[cfg(test)]
-fn is_a_deploy_folder(name: &str) -> bool {
-    name.strip_prefix("deploy-").is_some_and(|number| {
-        number
-            .split('.')
-            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
-    })
-}
-
 /// The three parts every note holds, in the order it holds them.
 const SECTIONS: [&str; 3] = ["What you can now do", "Example", "What to do"];
 
@@ -1819,7 +1807,7 @@ mod tests {
             .map(|entry| entry.expect("an entry"))
             .filter(|entry| {
                 let name = entry.file_name().to_string_lossy().to_string();
-                !(entry.path().is_dir() && is_a_deploy_folder(&name))
+                !(entry.path().is_dir() && super::testing::is_a_deploy_folder(&name))
             })
             .map(|entry| entry.file_name().to_string_lossy().to_string())
             .collect();
@@ -1834,7 +1822,7 @@ mod tests {
     #[test]
     fn a_point_release_folder_is_accepted_and_a_stray_name_is_not() {
         for name in ["deploy-9", "deploy-9.2.4"] {
-            assert!(is_a_deploy_folder(name), "{name}");
+            assert!(super::testing::is_a_deploy_folder(name), "{name}");
         }
         for name in [
             "deploy-",
@@ -1844,7 +1832,7 @@ mod tests {
             "deploy-9-2-4",
             "9.2.4",
         ] {
-            assert!(!is_a_deploy_folder(name), "{name}");
+            assert!(!super::testing::is_a_deploy_folder(name), "{name}");
         }
     }
 
@@ -2157,3 +2145,6 @@ mod tests {
         assert!(parse(id, text).expect("it reads").narrows);
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;

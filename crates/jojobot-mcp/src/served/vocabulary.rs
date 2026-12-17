@@ -836,7 +836,7 @@ fn no_served_text_teaches_a_rewrite_to_state_the_negative_truth() {
             tool.name
         );
     }
-    let essay = crate::orientation::essay::orientation();
+    let essay = crate::orientation::essay::testing::orientation();
     assert!(!essay.contains("negative truth"), "the essay teaches it");
     let refusal = crate::memory::parse::parse_status("negated")
         .expect_err("negated is not a status")
@@ -870,7 +870,7 @@ fn no_served_text_teaches_a_rewrite_to_state_the_negative_truth() {
 #[test]
 fn no_agent_facing_text_asks_a_caller_to_declare_a_sender() {
     assert!(
-        !crate::orientation::essay::orientation().contains("`sender`"),
+        !crate::orientation::essay::testing::orientation().contains("`sender`"),
         "the essay still asks a caller for a sender it does not supply"
     );
     let tools = Jojobot::tool_router().list_all();
@@ -928,7 +928,7 @@ fn the_hypothesis_labelling_and_the_place_for_durable_things_are_still_taught() 
         "the instructions do not say what an unconfirmed claim is labelled: {instructions}"
     );
     assert!(
-        crate::orientation::essay::orientation().contains("hypothesis"),
+        crate::orientation::essay::testing::orientation().contains("hypothesis"),
         "the essay does not teach the hypothesis labelling"
     );
     assert!(
@@ -949,13 +949,13 @@ async fn no_served_text_carries_an_unfilled_window_token() {
     .await
     {
         assert!(
-            !crate::windows::unfilled(&text),
+            !crate::windows::testing::unfilled(&text),
             "{verb} serves a window token nobody filled: {text}"
         );
     }
-    let essay = crate::orientation::essay::orientation();
+    let essay = crate::orientation::essay::testing::orientation();
     assert!(
-        !crate::windows::unfilled(&essay),
+        !crate::windows::testing::unfilled(&essay),
         "the orientation essay serves a window token nobody filled"
     );
 }
@@ -1045,7 +1045,7 @@ fn the_orientation_says_a_kind_holds_a_thing_and_a_type_does_not() {
     // Scoped to the paragraph that teaches declaring: "refus" is a word the
     // essay spends elsewhere, on the gates, and a needle over the whole text
     // would find one of those and call it this rule.
-    let essay = crate::orientation::essay::orientation();
+    let essay = crate::orientation::essay::testing::orientation();
     let taught = essay
         .lines()
         .find(|line| line.contains("Declare a type"))
@@ -1353,7 +1353,8 @@ fn the_texts_that_say_what_narrows_a_view_name_every_key_of_the_one_list() {
         .expect("the asking skill ships")
         .body;
     let argument = argument_description("recall", "view");
-    let view_narrowing = crate::windows::fill(crate::memory::recall::VIEW_NARROWING);
+    let view_narrowing =
+        crate::windows::fill(crate::memory::recall::descriptions::pins::VIEW_NARROWING);
     for (text, opening) in [
         (skill, "A view that narrows nothing as it is asked"),
         (argument.as_str(), view_narrowing.as_str()),

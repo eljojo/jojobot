@@ -1793,7 +1793,7 @@ mod tests {
         let said = quiet["session"]["swept_in"].to_string();
         // **The argument name is read off the served schema**, so a rename
         // reaches this case and a name no verb publishes fails it.
-        let published = crate::arguments::published_argument_names();
+        let published = crate::arguments::testing::published_argument_names();
         assert!(
             published.contains("today"),
             "no verb publishes `today`, so this case is pinning an argument that does not \
@@ -2669,7 +2669,13 @@ mod tests {
             make_bot(&jojobot, "gamma").await;
             let at = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(minutes);
             let run = seed_run(&jojobot, "gamma", "bcd345", "the run that wrapped", at).await;
-            close_seeded(&jojobot, &run, jojobot_domain::session::SessionState::Wrapped, at).await;
+            close_seeded(
+                &jojobot,
+                &run,
+                jojobot_domain::session::SessionState::Wrapped,
+                at,
+            )
+            .await;
             let code = jojobot_domain::session::mint_wrap_code();
             seed_window(&jojobot, &run, &code, false, at).await;
             rebuild_into(&jojobot, &jojobot.registry);
@@ -2679,7 +2685,10 @@ mod tests {
             } else {
                 assert_eq!(answer["status"], "blocked", "{answer}");
             }
-            assert_eq!(run_named(&jojobot, &run.0).state, jojobot_domain::session::SessionState::Wrapped);
+            assert_eq!(
+                run_named(&jojobot, &run.0).state,
+                jojobot_domain::session::SessionState::Wrapped
+            );
         }
     }
 

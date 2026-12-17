@@ -36,14 +36,6 @@ macro_rules! happened_at_clause {
 }
 pub(crate) use happened_at_clause;
 
-/// [`stale_after_clause!`] as a value, for a test to name.
-#[cfg(test)]
-pub(crate) const STALE_AFTER_CLAUSE: &str = stale_after_clause!();
-
-/// [`happened_at_clause!`] as a value, for a test to name.
-#[cfg(test)]
-pub(crate) const HAPPENED_AT_CLAUSE: &str = happened_at_clause!();
-
 /// The one rule for changing or taking back a claim, at every decision point.
 macro_rules! claim_change_rule {
     () => {
@@ -62,9 +54,6 @@ macro_rules! claim_change_rule {
 }
 pub(crate) use claim_change_rule;
 
-#[cfg(test)]
-pub(crate) const CLAIM_CHANGE_RULE: &str = claim_change_rule!();
-
 /// A receipt reports the write returned by the store, not a verified world fact.
 macro_rules! receipt_read_back {
     () => {
@@ -72,3 +61,6 @@ macro_rules! receipt_read_back {
     };
 }
 pub(crate) use receipt_read_back;
+
+#[cfg(test)]
+pub(crate) mod pins;

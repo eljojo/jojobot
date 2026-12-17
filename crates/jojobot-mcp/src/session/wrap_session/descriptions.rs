@@ -7,9 +7,6 @@ macro_rules! second_wrap_answer {
 }
 pub(crate) use second_wrap_answer;
 
-#[cfg(test)]
-pub(crate) const SECOND_WRAP_ANSWER: &str = second_wrap_answer!();
-
 macro_rules! description {
     () => {
         concat!(
@@ -32,9 +29,6 @@ macro_rules! central_resume_note {
 }
 pub(crate) use central_resume_note;
 
-#[cfg(test)]
-pub(crate) const RESUME_NOTE: &str = central_resume_note!();
-
 macro_rules! central_rotate_anchor {
     () => {
         "ROTATE"
@@ -43,4 +37,4 @@ macro_rules! central_rotate_anchor {
 pub(crate) use central_rotate_anchor;
 
 #[cfg(test)]
-pub(crate) const ROTATE_ANCHOR: &str = central_rotate_anchor!();
+pub(crate) mod pins;

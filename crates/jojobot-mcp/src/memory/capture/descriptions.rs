@@ -7,9 +7,6 @@ macro_rules! field_link_anchor {
 }
 pub(crate) use field_link_anchor;
 
-#[cfg(test)]
-pub(crate) const FIELD_LINK_ANCHOR: &str = field_link_anchor!();
-
 macro_rules! description {
     () => {
         concat!(
@@ -57,9 +54,6 @@ macro_rules! fields {
 }
 pub(crate) use fields;
 
-#[cfg(test)]
-pub(crate) const PASS_ON_HOLDER: &str = pass_on_holder!();
-
 macro_rules! check_in_outcomes {
     () => {
         concat!(
@@ -72,9 +66,6 @@ macro_rules! check_in_outcomes {
     };
 }
 pub(crate) use check_in_outcomes;
-
-#[cfg(test)]
-pub(crate) const CHECK_IN_OUTCOMES: &str = check_in_outcomes!();
 
 macro_rules! check_in {
     () => {
@@ -102,9 +93,6 @@ macro_rules! thought_shape {
 }
 pub(crate) use thought_shape;
 
-#[cfg(test)]
-pub(crate) const THOUGHT_SHAPE: &str = thought_shape!();
-
 macro_rules! thought_drop_because {
     () => {
         concat!(
@@ -115,9 +103,6 @@ macro_rules! thought_drop_because {
     };
 }
 pub(crate) use thought_drop_because;
-
-#[cfg(test)]
-pub(crate) const THOUGHT_DROP_BECAUSE: &str = thought_drop_because!();
 
 macro_rules! thought_borrow {
     () => {
@@ -144,18 +129,12 @@ macro_rules! thought_borrow {
 }
 pub(crate) use thought_borrow;
 
-#[cfg(test)]
-pub(crate) const THOUGHT_BORROW: &str = thought_borrow!();
-
 macro_rules! central_other_bot_thought {
     () => {
         "Another bot's such claim is ordinary and takes no seat."
     };
 }
 pub(crate) use central_other_bot_thought;
-
-#[cfg(test)]
-pub(crate) const OTHER_BOT_THOUGHT: &str = central_other_bot_thought!();
 
 macro_rules! other_thought_seat {
     () => {
@@ -165,4 +144,4 @@ macro_rules! other_thought_seat {
 pub(crate) use other_thought_seat;
 
 #[cfg(test)]
-pub(crate) const OTHER_THOUGHT_SEAT: &str = other_thought_seat!();
+pub(crate) mod pins;

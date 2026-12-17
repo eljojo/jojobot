@@ -2349,7 +2349,7 @@ mod tests {
             .expect("an anonymous boot ships the essay: {booted}");
         assert_eq!(
             orientation,
-            crate::orientation::essay::orientation(),
+            crate::orientation::essay::testing::orientation(),
             "an anonymous boot that fits must ship the essay whole, core and remainder joined",
         );
         assert_eq!(booted["orientation_elided"], false, "{booted}");
@@ -3696,7 +3696,7 @@ mod tests {
             .expect("a named boot ships the core: {identified}");
         assert_eq!(
             anonymous_orientation,
-            crate::orientation::essay::orientation(),
+            crate::orientation::essay::testing::orientation(),
             "the anonymous boot carries the core and the remainder, joined: {anonymous}",
         );
         assert_eq!(
@@ -3930,7 +3930,7 @@ mod skills_are_indexed_not_shipped {
     /// makes the absences mean something.
     #[tokio::test]
     async fn a_boot_lists_a_scoped_skill_for_its_bot_alone() {
-        let jojobot = handler().with_skills(skills::PROBES);
+        let jojobot = handler().with_skills(skills::testing::PROBES);
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
         let listed = |booted: serde_json::Value| -> Vec<String> {
@@ -4244,7 +4244,7 @@ mod essay_for_boot_budget {
         let served = essay_for_boot(false, &serde_json::Value::Null, whole_remainder_len);
         assert_eq!(
             served.text.as_deref(),
-            Some(essay::orientation()).as_deref()
+            Some(essay::testing::orientation()).as_deref()
         );
         assert!(!served.elided, "{:?}", served.note);
         assert!(served.note.is_none(), "{:?}", served.note);

@@ -33,7 +33,7 @@ fn the_check_in_argument_names_the_day_it_is_dated_by_and_the_snooze_day() {
 const THOUGHT_SHAPE: Pin = Pin::new(
     Place::Argument("capture", "shape"),
     &[
-        super::descriptions::THOUGHT_SHAPE,
+        super::descriptions::pins::THOUGHT_SHAPE,
         "thought_capacity",
         "drop",
     ],
@@ -42,13 +42,13 @@ const THOUGHT_SHAPE: Pin = Pin::new(
 
 const THOUGHT_DROP_REASON: Pin = Pin::new(
     Place::Argument("capture", "drop_because"),
-    &[super::descriptions::THOUGHT_DROP_BECAUSE],
+    &[super::descriptions::pins::THOUGHT_DROP_BECAUSE],
     "Dropping a thought requires the reason on the same write.",
 );
 
 const THOUGHT_BORROW: Pin = Pin::new(
     Place::Argument("capture", "borrow"),
-    &[super::descriptions::THOUGHT_BORROW],
+    &[super::descriptions::pins::THOUGHT_BORROW],
     "Borrow names the emergency seat and the write refusal while over capacity.",
 );
 
@@ -59,7 +59,11 @@ const ENTITLEMENT_KEYS: Pin = Pin::new(
 );
 
 const PASS_DAY: Pin = Pin::new(
-    Place::ArgumentClause("capture", "fields", super::descriptions::PASS_ON_HOLDER),
+    Place::ArgumentClause(
+        "capture",
+        "fields",
+        super::descriptions::pins::PASS_ON_HOLDER,
+    ),
     &["admits", "held", "as_of"],
     "The holder's pass clause names the day on which the read judges liveness.",
 );
@@ -77,12 +81,12 @@ const CHECK_IN_OUTCOMES: Pin = Pin::new(
     Place::ArgumentClause(
         "capture",
         "check_in",
-        super::descriptions::CHECK_IN_OUTCOMES,
+        super::descriptions::pins::CHECK_IN_OUTCOMES,
     ),
     &[
         "snoozed_until",
         "recorded_at",
-        super::descriptions::CHECK_IN_OUTCOMES,
+        super::descriptions::pins::CHECK_IN_OUTCOMES,
     ],
     "The outcome paragraph names the snooze day and whether the cycle advances.",
 );
@@ -152,7 +156,7 @@ const BOT_REPORT_SOURCE: Pin = Pin::new(
 );
 
 const FIELD_LINK_SCOPE: Pin = Pin {
-    near: Some((super::descriptions::FIELD_LINK_ANCHOR, 300)),
+    near: Some((super::descriptions::pins::FIELD_LINK_ANCHOR, 300)),
     ..Pin::new(
         Place::Tool("capture"),
         &["comma", "exist", "claim"],

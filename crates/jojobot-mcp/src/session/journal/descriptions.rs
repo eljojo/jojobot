@@ -10,9 +10,6 @@ macro_rules! renew_role {
 }
 pub(crate) use renew_role;
 
-#[cfg(test)]
-pub(crate) const RENEW_ROLE: &str = renew_role!();
-
 macro_rules! description {
     () => {
         concat!(
@@ -33,9 +30,6 @@ macro_rules! central_journal_tone {
 }
 pub(crate) use central_journal_tone;
 
-#[cfg(test)]
-pub(crate) const JOURNAL_TONE: &str = central_journal_tone!();
-
 macro_rules! central_resume_note {
     () => {
         " High-level: what you did, what you found, what went wrong — except a resume note, left in case this run goes quiet without wrapping, which is dense and specific."
@@ -44,4 +38,4 @@ macro_rules! central_resume_note {
 pub(crate) use central_resume_note;
 
 #[cfg(test)]
-pub(crate) const RESUME_NOTE: &str = central_resume_note!();
+pub(crate) mod pins;

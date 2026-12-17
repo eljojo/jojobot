@@ -69,7 +69,7 @@ const WRAP_CLOSING_FOCUS: Pin = Pin::new(
 const RECALL_CLOSING_FOCUS: Pin = Pin::new(
     Place::Argument("recall", "kind"),
     &[
-        crate::memory::recall::CLOSING_FOCUS,
+        crate::memory::recall::descriptions::pins::CLOSING_FOCUS,
         "wrap_session",
         "closing_focus",
     ],
@@ -169,7 +169,7 @@ fn the_reporting_read_uses_a_published_follow_argument() {
 #[test]
 fn the_windows_are_stated_where_a_caller_acts_on_them() {
     use crate::windows::{code, lease, offer, renewal};
-    let essay = crate::orientation::essay::orientation();
+    let essay = crate::orientation::essay::testing::orientation();
     for (what, text, number) in [
         ("start_here", tool_description("start_here"), lease()),
         (
@@ -235,10 +235,10 @@ const UPDATE_LIST_ADDITIONS: Pin = Pin::new(
 /// would keep a stated-day run alive a day too long.
 #[test]
 fn the_sweep_sentences_name_the_stated_day_threshold() {
-    let essay = crate::orientation::essay::orientation();
+    let essay = crate::orientation::essay::testing::orientation();
     let paragraph = essay
         .lines()
-        .find(|line| line.contains(crate::orientation::essay::SWEEP_ANCHOR))
+        .find(|line| line.contains(crate::orientation::essay::pins::SWEEP_ANCHOR))
         .expect("the essay has the sessions paragraph");
     let bot = argument_description("start_here", "bot");
     let wrap = tool_description("wrap_session");
@@ -332,7 +332,7 @@ const MENTION_MARK_PROCESSED_NOTES: Pin = Pin::new(
 const MENTION_EXAMPLE: Pin = Pin::new(
     Place::Essay,
     &[
-        crate::orientation::essay::MENTION_EXAMPLE,
+        crate::orientation::essay::pins::MENTION_EXAMPLE,
         "@person:milhouse",
         "@person:nelson",
     ],
@@ -341,67 +341,76 @@ const MENTION_EXAMPLE: Pin = Pin::new(
 
 const ROLE_GATE_START_HERE: Pin = Pin::new(
     Place::Tool("start_here"),
-    &[crate::orientation::start_here::ROLE_GATE, "archive_entity"],
+    &[
+        crate::orientation::start_here::descriptions::pins::ROLE_GATE,
+        "archive_entity",
+    ],
     "The role-object gate explains who may act or restore the object.",
 );
 
 const ROLE_GATE_ARCHIVE_ENTITY: Pin = Pin::new(
     Place::Tool("archive_entity"),
-    &[crate::memory::archive_entity::ROLE_GATE],
+    &[crate::memory::archive_entity::descriptions::pins::ROLE_GATE],
     "The role-object gate explains who may act or restore the object.",
 );
 
 const ROLE_GATE_RENAME_ENTITY: Pin = Pin::new(
     Place::Tool("rename_entity"),
-    &[crate::memory::rename_entity::ROLE_GATE],
+    &[crate::memory::rename_entity::descriptions::pins::ROLE_GATE],
     "The role-object gate explains who may act or restore the object.",
 );
 
 const ROLE_GATE_MERGE_ENTITIES: Pin = Pin::new(
     Place::Tool("merge_entities"),
-    &[crate::memory::merge_entities::ROLE_GATE],
+    &[crate::memory::merge_entities::descriptions::pins::ROLE_GATE],
     "The role-object gate explains who may act or restore the object.",
 );
 
 const CAPTURE_STALE_AFTER: Pin = Pin::new(
     Place::Argument("capture", "stale_after"),
-    &[crate::memory::clauses::STALE_AFTER_CLAUSE],
+    &[crate::memory::clauses::pins::STALE_AFTER_CLAUSE],
     "Both writes serve the shared day definition.",
 );
 
 const CAPTURE_HAPPENED_AT: Pin = Pin::new(
     Place::Argument("capture", "happened_at"),
-    &[crate::memory::clauses::HAPPENED_AT_CLAUSE],
+    &[crate::memory::clauses::pins::HAPPENED_AT_CLAUSE],
     "Both writes serve the shared day definition.",
 );
 
 const UPDATE_FACT_STALE_AFTER: Pin = Pin::new(
     Place::Argument("update_fact", "stale_after"),
-    &[crate::memory::clauses::STALE_AFTER_CLAUSE],
+    &[crate::memory::clauses::pins::STALE_AFTER_CLAUSE],
     "Both writes serve the shared day definition.",
 );
 
 const UPDATE_FACT_HAPPENED_AT: Pin = Pin::new(
     Place::Argument("update_fact", "happened_at"),
-    &[crate::memory::clauses::HAPPENED_AT_CLAUSE],
+    &[crate::memory::clauses::pins::HAPPENED_AT_CLAUSE],
     "Both writes serve the shared day definition.",
 );
 
 const WRAP_RESUME_NOTE: Pin = Pin::new(
-    Place::ToolAfter("wrap_session", crate::session::wrap_session::ROTATE_ANCHOR),
-    &[crate::session::wrap_session::RESUME_NOTE, "lease"],
+    Place::ToolAfter(
+        "wrap_session",
+        crate::session::wrap_session::descriptions::pins::ROTATE_ANCHOR,
+    ),
+    &[
+        crate::session::wrap_session::descriptions::pins::RESUME_NOTE,
+        "lease",
+    ],
     "The rotation explains when a quiet run is picked up.",
 );
 
 const JOURNAL_RESUME_NOTE: Pin = Pin::new(
     Place::Tool("journal"),
-    &[crate::session::journal::RESUME_NOTE],
+    &[crate::session::journal::descriptions::pins::RESUME_NOTE],
     "A journal names the resume note exception.",
 );
 
 const ESSAY_ROLE_LEASE: Pin = Pin::new(
     Place::Essay,
-    &[crate::orientation::essay::CLAIM_ROLE, "45 minutes"],
+    &[crate::orientation::essay::pins::CLAIM_ROLE, "45 minutes"],
     "The role claim states its lease length.",
 );
 
@@ -409,7 +418,7 @@ const ESSAY_IDENTITY: Pin = Pin {
     absent: &["is built into jojobot"],
     ..Pin::new(
         Place::Essay,
-        &[crate::orientation::essay::IDENTITY_LESSON],
+        &[crate::orientation::essay::pins::IDENTITY_LESSON],
         "An identity may be shipped as data.",
     )
 };
@@ -418,7 +427,10 @@ const ESSAY_COMPACTION: Pin = Pin {
     absent: &["context reset"],
     ..Pin::new(
         Place::Essay,
-        &[crate::orientation::essay::CONTINUE_RUN, "compacted: true"],
+        &[
+            crate::orientation::essay::pins::CONTINUE_RUN,
+            "compacted: true",
+        ],
         "Compaction is reported on the same run.",
     )
 };
@@ -427,7 +439,7 @@ const ESSAY_BEAT: Pin = Pin {
     absent: &["what you decided"],
     ..Pin::new(
         Place::Essay,
-        &[crate::orientation::essay::RECORD_BEAT],
+        &[crate::orientation::essay::pins::RECORD_BEAT],
         "A beat records what happened.",
     )
 };
@@ -436,7 +448,7 @@ const JOURNAL_BEAT: Pin = Pin {
     absent: &["what you decided"],
     ..Pin::new(
         Place::Tool("journal"),
-        &[crate::session::journal::JOURNAL_TONE],
+        &[crate::session::journal::descriptions::pins::JOURNAL_TONE],
         "The journal records a beat rather than a decision.",
     )
 };
@@ -444,8 +456,8 @@ const JOURNAL_BEAT: Pin = Pin {
 const CAPTURE_OTHER_THOUGHT: Pin = Pin::new(
     Place::Surface("capture"),
     &[
-        crate::memory::capture::OTHER_BOT_THOUGHT,
-        crate::memory::capture::OTHER_THOUGHT_SEAT,
+        crate::memory::capture::descriptions::pins::OTHER_BOT_THOUGHT,
+        crate::memory::capture::descriptions::pins::OTHER_THOUGHT_SEAT,
     ],
     "Another writer creates an ordinary claim without spending the subject bot seat.",
 );
@@ -453,8 +465,8 @@ const CAPTURE_OTHER_THOUGHT: Pin = Pin::new(
 const MERGE_OTHER_THOUGHT: Pin = Pin::new(
     Place::Surface("merge_entities"),
     &[
-        crate::memory::merge_entities::MERGE_OWN_THOUGHT,
-        crate::memory::merge_entities::MERGE_NO_SEAT,
+        crate::memory::merge_entities::descriptions::pins::MERGE_OWN_THOUGHT,
+        crate::memory::merge_entities::descriptions::pins::MERGE_NO_SEAT,
     ],
     "A merge counts only the survivor bot own connection claims as thoughts.",
 );
@@ -568,7 +580,7 @@ const BLOCKED_START_HERE: Pin = Pin {
 };
 
 const SYNTHESIS_PROVENANCE: Pin = Pin::new(
-    Place::EssayLine(crate::orientation::essay::SYNTHESIS_RECIPE),
+    Place::EssayLine(crate::orientation::essay::pins::SYNTHESIS_RECIPE),
     &["inference"],
     "The synthesis recipe names its provenance within that same line.",
 );
@@ -576,7 +588,7 @@ const SYNTHESIS_PROVENANCE: Pin = Pin::new(
 const POST_OPERATOR_ADDRESS: Pin = Pin::new(
     Place::Tool("post_message"),
     &[
-        crate::mailboxes::post_message::OPERATOR_ADDRESS,
+        crate::mailboxes::post_message::descriptions::pins::OPERATOR_ADDRESS,
         "operator",
         "person:",
         "handle",
@@ -673,15 +685,15 @@ const ESSAY_SESSION_ADDRESS: Pin = Pin {
     absent: &["the identity that booted them"],
     ..Pin::new(
         Place::Essay,
-        &[crate::orientation::essay::SESSION_ADDRESS],
+        &[crate::orientation::essay::pins::SESSION_ADDRESS],
         "The carried sid joins connections into one run.",
     )
 };
 
 const ESSAY_SESSION_ARGUMENT_VALUE: Pin = Pin {
     near: Some((
-        crate::orientation::essay::SESSION_ADDRESS,
-        crate::orientation::essay::SESSION_ADDRESS.len(),
+        crate::orientation::essay::pins::SESSION_ADDRESS,
+        crate::orientation::essay::pins::SESSION_ADDRESS.len(),
     )),
     ..Pin::new(
         Place::Essay,
@@ -694,20 +706,20 @@ const ESSAY_WRITE_BEATS: Pin = Pin {
     absent: &["one per verb class you use"],
     ..Pin::new(
         Place::Essay,
-        &[crate::orientation::essay::READS_UNTALLIED],
+        &[crate::orientation::essay::pins::READS_UNTALLIED],
         "Only writes add the server own beats.",
     )
 };
 
 const ESSAY_HANDOVER: Pin = Pin::new(
-    Place::EssayBefore(crate::orientation::essay::CONTINUE_RUN),
+    Place::EssayBefore(crate::orientation::essay::pins::CONTINUE_RUN),
     &["wrap", "`sid`"],
     "The live handover before the quiet-run alternative uses a wrap.",
 );
 
 const ESSAY_RESUME_EXCEPTION: Pin = Pin::new(
     Place::Essay,
-    &[crate::orientation::essay::RESUME_EXCEPTION],
+    &[crate::orientation::essay::pins::RESUME_EXCEPTION],
     "A resume note is the journal density exception.",
 );
 
@@ -715,7 +727,7 @@ const ESSAY_STOPPED_RUN: Pin = Pin {
     absent: &["failure path"],
     ..Pin::new(
         Place::Essay,
-        &[crate::orientation::essay::STOPPED_SESSION],
+        &[crate::orientation::essay::pins::STOPPED_SESSION],
         "An abandoned run stopped without ending and may resume normally.",
     )
 };
@@ -723,8 +735,8 @@ const ESSAY_STOPPED_RUN: Pin = Pin {
 const ESSAY_OWN_BOX: Pin = Pin::new(
     Place::Essay,
     &[
-        crate::orientation::essay::OWN_MAILBOX,
-        crate::orientation::essay::BOX_AFFORDANCE,
+        crate::orientation::essay::pins::OWN_MAILBOX,
+        crate::orientation::essay::pins::BOX_AFFORDANCE,
         "post_message",
     ],
     "The reader opens only its own box and writes to another.",
@@ -736,7 +748,7 @@ const CORE_HELD_AND_LIST: Pin = Pin::new(
         "`held_changed`",
         "`expected_revision`",
         "`claims_edited`",
-        crate::orientation::essay::LIST_KIND,
+        crate::orientation::essay::pins::LIST_KIND,
     ],
     "The core names changed held claims and the list kind.",
 );
@@ -761,13 +773,13 @@ impl Place {
     fn text(self) -> String {
         match self {
             Self::Surface(verb) => crate::served::corpus::served_for(verb),
-            Self::Essay => crate::orientation::essay::orientation(),
-            Self::EssayBefore(anchor) => crate::orientation::essay::orientation()
+            Self::Essay => crate::orientation::essay::testing::orientation(),
+            Self::EssayBefore(anchor) => crate::orientation::essay::testing::orientation()
                 .split_once(anchor)
                 .unwrap_or_else(|| panic!("the essay has no boundary {anchor:?}"))
                 .0
                 .to_string(),
-            Self::EssayLine(anchor) => crate::orientation::essay::orientation()
+            Self::EssayLine(anchor) => crate::orientation::essay::testing::orientation()
                 .lines()
                 .find(|line| line.contains(anchor))
                 .unwrap_or_else(|| panic!("the essay has no line {anchor:?}"))
@@ -1037,17 +1049,17 @@ fn teaching_pins() {
 
 const CLAIM_RULE_UPDATE: Pin = Pin::new(
     Place::Tool("update_fact"),
-    &[crate::memory::clauses::CLAIM_CHANGE_RULE],
+    &[crate::memory::clauses::pins::CLAIM_CHANGE_RULE],
     "An edit teaches the common rule for archive, retract and rewrite.",
 );
 const CLAIM_RULE_STATUS: Pin = Pin::new(
     Place::Argument("update_fact", "status"),
-    &[crate::memory::clauses::CLAIM_CHANGE_RULE],
+    &[crate::memory::clauses::pins::CLAIM_CHANGE_RULE],
     "Choosing a status teaches the same claim-change rule.",
 );
 const CLAIM_RULE_RETRACT: Pin = Pin::new(
     Place::Tool("retract"),
-    &[crate::memory::clauses::CLAIM_CHANGE_RULE],
+    &[crate::memory::clauses::pins::CLAIM_CHANGE_RULE],
     "Taking a claim back teaches the same claim-change rule.",
 );
 

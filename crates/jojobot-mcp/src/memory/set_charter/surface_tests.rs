@@ -36,7 +36,11 @@ const REPORTING_KEY: Pin = Pin::new(
 );
 const REPORTING_AUTHORITY: Pin = Pin::new(
     Place::Surface("set_charter"),
-    &["above", "adopts", super::REPORTING_AUTHORITY],
+    &[
+        "above",
+        "adopts",
+        super::descriptions::pins::REPORTING_AUTHORITY,
+    ],
     "A bot above another adopts it; a bot does not place itself.",
 );
 #[test]

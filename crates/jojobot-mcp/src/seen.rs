@@ -141,12 +141,6 @@ pub(crate) struct Ledger {
 }
 
 impl Ledger {
-    /// Whether the ledger holds anything for this session.
-    #[cfg(test)]
-    pub(crate) fn knows(&self, sid: &str) -> bool {
-        self.sessions.contains_key(sid)
-    }
-
     /// Count one call this session made.
     pub(crate) fn tick(&mut self, sid: &str) {
         if let Some(session) = self.sessions.get_mut(sid) {
@@ -235,26 +229,6 @@ impl Ledger {
         self.sessions
             .get(sid)
             .map(|session| session.shapes.clone())
-            .unwrap_or_default()
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn hold_values(&mut self, sid: &str, values: Vec<(Held, PartValues)>) {
-        let Some(session) = self.sessions.get_mut(sid) else {
-            return;
-        };
-        for (what, values) in values {
-            if session.held.iter().any(|(held, _)| *held == what) {
-                session.values.insert(what, values);
-            }
-        }
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn values_by(&self, sid: &str) -> HashMap<Held, PartValues> {
-        self.sessions
-            .get(sid)
-            .map(|session| session.values.clone())
             .unwrap_or_default()
     }
 
@@ -958,3 +932,9 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;
+
+#[cfg(any(test, feature = "testing"))]
+pub(crate) mod held_values;

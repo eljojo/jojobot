@@ -59,7 +59,7 @@ fn add_entity_names_the_argument_that_gives_a_new_thing_its_first_fields() {
 const VOUCHER_DOOR: Pin = Pin::new(
     Place::Argument("add_entity", "kind"),
     &[
-        super::descriptions::VOUCHER_DOOR,
+        super::descriptions::pins::VOUCHER_DOOR,
         "start_here",
         "ask_for_code",
     ],

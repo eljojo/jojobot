@@ -46,26 +46,6 @@ impl RoleRenewals {
             claimant: claimant.to_string(),
         })
     }
-
-    /// Wait until no renewal is running. For cases that read the lease after a
-    /// poll.
-    #[cfg(test)]
-    pub(crate) async fn settled(&self) {
-        loop {
-            let ended = self.ended.notified();
-            tokio::pin!(ended);
-            ended.as_mut().enable();
-            if self
-                .running
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_empty()
-            {
-                return;
-            }
-            ended.await;
-        }
-    }
 }
 
 impl Drop for Running {
@@ -78,3 +58,6 @@ impl Drop for Running {
         self.renewals.ended.notify_waiters();
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;

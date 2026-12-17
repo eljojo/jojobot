@@ -3,13 +3,7 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
-mod descriptions;
-
-#[cfg(test)]
-pub(crate) use descriptions::ROTATE_ANCHOR;
-
-#[cfg(test)]
-pub(crate) use descriptions::RESUME_NOTE;
+pub(crate) mod descriptions;
 
 use super::*;
 use crate::answer::compose::Layer;

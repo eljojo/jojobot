@@ -19,4 +19,4 @@ macro_rules! matching_threshold {
 pub(crate) use matching_threshold;
 
 #[cfg(test)]
-pub(crate) const MATCHING_THRESHOLD: &str = matching_threshold!();
+pub(crate) mod pins;

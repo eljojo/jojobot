@@ -102,12 +102,12 @@ async fn the_subject_constraint_is_refused_by_the_verb_and_stated_on_the_paramet
 
 const SUBJECT_CONTRACT: Pin = Pin::new(
     Place::Argument("post_message", "subject"),
-    &[super::SUBJECT_CONTRACT, "backtick"],
+    &[super::descriptions::pins::SUBJECT_CONTRACT, "backtick"],
     "The subject parameter states the validated refusal that the live case checks.",
 );
 const QUOTE_OPERATOR: Pin = Pin::new(
     Place::Argument("post_message", "body"),
-    &[super::QUOTE_OPERATOR, "@kind:slug#fN"],
+    &[super::descriptions::pins::QUOTE_OPERATOR, "@kind:slug#fN"],
     "A message cites recorded operator words by claim address.",
 );
 #[test]

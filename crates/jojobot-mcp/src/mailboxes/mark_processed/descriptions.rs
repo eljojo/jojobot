@@ -12,9 +12,6 @@ macro_rules! crash_contract {
 }
 pub(crate) use crash_contract;
 
-#[cfg(test)]
-pub(crate) const CRASH_CONTRACT: &str = crash_contract!();
-
 macro_rules! reading_is_acting {
     () => {
         concat!(
@@ -24,9 +21,6 @@ macro_rules! reading_is_acting {
     };
 }
 pub(crate) use reading_is_acting;
-
-#[cfg(test)]
-pub(crate) const READING_IS_ACTING: &str = reading_is_acting!();
 
 macro_rules! description {
     () => {
@@ -58,3 +52,6 @@ macro_rules! description {
     };
 }
 pub(crate) use description;
+
+#[cfg(test)]
+pub(crate) mod pins;

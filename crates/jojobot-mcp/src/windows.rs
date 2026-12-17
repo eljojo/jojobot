@@ -76,17 +76,6 @@ pub(crate) fn fill(text: &str) -> String {
         .replace(WRAP, &WRAP_WINDOW_HOURS.to_string())
 }
 
-/// Whether any token is still in `text`: a token that reached a reader is a
-/// number that was never filled.
-#[cfg(test)]
-pub(crate) fn unfilled(text: &str) -> bool {
-    text.contains("{{lease}}")
-        || text.contains("{{renewal}}")
-        || text.contains("{{offer}}")
-        || text.contains("{{code}}")
-        || text.contains("{{wrap}}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,13 +100,13 @@ mod tests {
             fill(text),
             "held 45 minutes, offered 7 days, good 10 minutes, and 45 minutes again; {not a token}",
         );
-        assert!(!unfilled(&fill(text)));
-        assert!(unfilled(text));
+        assert!(!super::testing::unfilled(&fill(text)));
+        assert!(super::testing::unfilled(text));
         assert_eq!(fill("no token here"), "no token here");
         let wrap = "{{wrap}} hours; {{wrap}}-hour";
-        assert!(unfilled(wrap));
+        assert!(super::testing::unfilled(wrap));
         assert_eq!(fill(wrap), "2 hours; 2-hour");
-        assert!(!unfilled(&fill(wrap)));
+        assert!(!super::testing::unfilled(&fill(wrap)));
     }
 
     #[test]
@@ -126,3 +115,6 @@ mod tests {
         assert_eq!(counted(0, "day"), "0 days");
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;

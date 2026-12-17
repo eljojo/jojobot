@@ -234,22 +234,6 @@ fn fit_objects(body: &mut serde_json::Value, measure: &dyn Fn(&serde_json::Value
     body["objects"] = objects.into();
 }
 
-/// **The words a blocker and its reason are written in**, as an answer carries
-/// them. The skills teach these by name, so the case below holds the list to
-/// what an answer really says, and the skills' case holds the teaching to the
-/// list.
-#[cfg(test)]
-pub(crate) const BLOCKER_WORDS: &[&str] = &[
-    "dependency",
-    "waiting_on",
-    "finished",
-    "archived",
-    "unfinished",
-    "dangling",
-    "unmapped_status",
-    "never",
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,8 +277,10 @@ mod tests {
                 }
             }
         }
-        let listed: std::collections::BTreeSet<String> =
-            BLOCKER_WORDS.iter().map(|word| word.to_string()).collect();
+        let listed: std::collections::BTreeSet<String> = super::testing::BLOCKER_WORDS
+            .iter()
+            .map(|word| word.to_string())
+            .collect();
         assert_eq!(written, listed);
     }
     /// **The room the cut keeps for its marker is the marker as it rides the
@@ -360,3 +346,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;

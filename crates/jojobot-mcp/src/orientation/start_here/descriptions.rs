@@ -20,9 +20,6 @@ macro_rules! central_role_gate {
 }
 pub(crate) use central_role_gate;
 
-#[cfg(test)]
-pub(crate) const ROLE_GATE: &str = central_role_gate!();
-
 macro_rules! claim_lifecycle {
     () => {
         "**A role to claim, by a name you choose.** Boot names this when you\nwant jojobot to refuse a second claimant while your claim is fresh —\n**`taken` means your claim succeeded and YOU hold the role; it never\nmeans somebody else has it, which is `refused`.** **A fresh lease held\nby another run, of your own bot or any other, refuses you, naming the run, when its\nlease was last renewed and when it runs out: the role changes hands when that run\nwraps, when the lease runs out, or at the operator's word. A claim that\npresents the operator's code (`ask_for_code`, then `challenge` and `code`)\ntakes it, and the answer says `took_over_from` that run and\n`abandoned_by` the operator's word, and `holder_still_active` when\nthat run lost the role but could not be closed.** The answer is one of\n`taken`, `refused` naming who holds it and until\nwhen — or, when the role belongs to another bot, naming that `owner`, or,\nwhen its role object is archived, saying who may restore it, and writing\nnothing — `conflict` when the claim collided with another write\nlanding the same instant, or `unavailable` when the store could not\ndecide it. **A conflict is the store working correctly** —\nretry the same call. **An unavailable\nclaim holds nothing**, and its answer says what to do next.\n**A boot that names no claim claims the role the bot carries in\n`claims_role`, if it carries one**, and is otherwise unchanged.\n`claims_role` is written about a bot by\na different identity, never by the bot itself.\n**A bot that carries `requires_agent: true`, written the same way, needs\nan agent on every boot, with or without a claim**: send `agent` as your\nruntime's own agent ID (for example, `$PASEO_AGENT_ID` in Paseo).\nThe operator's code takes a role without one.\n\n**Every write you make while holding it renews the lease**, not\nonly a journal beat — capture, add_entity, post_message and the\nrest all count, declare_type and amend_journal too, and so does a\nread_mailbox of your own box — and the lease is {{lease}}. A write less than {{renewal}}\nafter the last renewal renews nothing, so a lapse can come up to that\nmuch sooner than {{lease}} after your last write. **Wrapping releases\nwhatever you held**, so a fresh session may claim the same role at\nonce."
@@ -30,18 +27,12 @@ macro_rules! claim_lifecycle {
 }
 pub(crate) use claim_lifecycle;
 
-#[cfg(test)]
-pub(crate) const CLAIM_LIFECYCLE: &str = claim_lifecycle!();
-
 macro_rules! timezone_lesson {
     () => {
         "**Omit this on a boot.** The instance holds the operator's zone and\nanswers every run that sends none in it; the boot says which zone it\nused and where it came from. Send an IANA name only when this run really\nworks in another zone, and send it again when you resume from somewhere\nelse. A zone you invent moves the day for everything this run writes.\n\nIt is what *today* means for everything day-grained: the date a `capture`\ngets when you name none, and whether a rhythm has fallen due.\nA zone you send wins over the instance's, and the boot tells you when the\none you sent differs from it.\n\n⚠️ **Two sessions in different zones will disagree about what today is\nfor the same stored claim, and that is correct.** A claim captured at\nnine in the evening is already the next day in a zone further east; both\nruns are reading the same claim and answering in their own frame. It is\nnot a fault and there is nothing to work around.\n\nSend none and the instance's zone answers, or UTC when its operator set\nnone. On a resume, sending none keeps the zone the run already had\nrather than moving it."
     };
 }
 pub(crate) use timezone_lesson;
-
-#[cfg(test)]
-pub(crate) const TIMEZONE_LESSON: &str = timezone_lesson!();
 
 macro_rules! sid_reads {
     () => {
@@ -51,4 +42,4 @@ macro_rules! sid_reads {
 pub(crate) use sid_reads;
 
 #[cfg(test)]
-pub(crate) const SID_READS: &str = sid_reads!();
+pub(crate) mod pins;

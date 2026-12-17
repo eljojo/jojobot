@@ -329,7 +329,7 @@ impl HeldProjection {
         } = self;
         let shapes_before_collapse = collapse::shapes_in(body);
         #[cfg(any(test, feature = "testing"))]
-        let values_before_collapse = collapse::values_in(body);
+        let values_before_collapse = collapse::oracle::values_in(body);
         let results = if search_claims.is_some() {
             &body["results"]
         } else {
@@ -362,7 +362,7 @@ impl HeldProjection {
         if !*reship && *collapsible {
             let unchanged = collapse::unchanged(held_before, &served_now);
             #[cfg(any(test, feature = "testing"))]
-            collapse::assert_received(body, &unchanged, held_shapes, held_values, verb);
+            collapse::oracle::assert_received(body, &unchanged, held_shapes, held_values, verb);
             collapse::collapse(body, &unchanged, held_shapes);
         }
         let received = collapse::received(
@@ -383,7 +383,7 @@ impl HeldProjection {
         let values = moved
             .iter()
             .map(|(what, _)| (what.clone(), crate::seen::PartValues::new()))
-            .chain(collapse::received_values(
+            .chain(collapse::oracle::received_values(
                 &collapse::unchanged(held_before, &served_now),
                 held_values,
                 values_before_collapse,

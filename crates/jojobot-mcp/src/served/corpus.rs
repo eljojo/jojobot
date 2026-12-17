@@ -577,7 +577,7 @@ async fn refusals(doc: &mut Doc) {
         let reads = error.to_string();
         let said = answered(
             crate::session::declined::session_declined(error, "a1b2")
-                .map(crate::orientation::in_flight::unmarked),
+                .map(crate::orientation::in_flight::testing::unmarked),
         );
         doc.text(
             3,
@@ -696,9 +696,9 @@ pub(crate) async fn entries() -> Vec<Entry> {
         source: "the orientation essay".into(),
         level: 0,
         language: "markdown".into(),
-        text: crate::orientation::essay::orientation(),
+        text: crate::orientation::essay::testing::orientation(),
     });
-    for (source, text) in crate::memory::search::coverage_notes() {
+    for (source, text) in crate::memory::search::testing::coverage_notes() {
         entries.push(Entry {
             origin: Origin::Coverage,
             source,
@@ -923,7 +923,7 @@ async fn wrap_window_is_filled_at_every_served_origin() {
             .filter(|entry| entry.origin == origin && entry.source == source)
             .collect();
         assert_eq!(at.len(), 1, "{source}");
-        assert!(!crate::windows::unfilled(&at[0].text), "{source}");
+        assert!(!crate::windows::testing::unfilled(&at[0].text), "{source}");
         let words = at[0].text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
             words.contains(&format!("{hours}{unit}")),
@@ -1027,7 +1027,7 @@ pub(crate) fn assert_description_names(verb: &str, names: &[&str]) {
 #[tokio::test]
 async fn the_gathered_text_holds_every_coverage_note() {
     let gathered = crate::served::corpus::texts(crate::served::corpus::PROSE).await;
-    let notes = crate::memory::search::coverage_notes();
+    let notes = crate::memory::search::testing::coverage_notes();
     assert!(
         !notes.is_empty(),
         "the gathering has notes to reach, or the loop below asserts nothing"

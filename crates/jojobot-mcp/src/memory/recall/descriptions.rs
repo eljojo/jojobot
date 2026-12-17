@@ -11,9 +11,6 @@ macro_rules! overdue_write_confirmation {
 }
 pub(crate) use overdue_write_confirmation;
 
-#[cfg(test)]
-pub(crate) const OVERDUE_WRITE_CONFIRMATION: &str = overdue_write_confirmation!();
-
 macro_rules! overdue {
     () => {
         concat!(
@@ -50,9 +47,6 @@ macro_rules! view_narrowing {
     };
 }
 pub(crate) use view_narrowing;
-
-#[cfg(test)]
-pub(crate) const VIEW_NARROWING: &str = view_narrowing!();
 
 macro_rules! dependency_picture {
     () => {
@@ -111,9 +105,6 @@ macro_rules! closing_focus {
     };
 }
 pub(crate) use closing_focus;
-
-#[cfg(test)]
-pub(crate) const CLOSING_FOCUS: &str = closing_focus!();
 
 macro_rules! kind {
     () => {
@@ -211,9 +202,6 @@ macro_rules! follow_args_anchor {
 }
 pub(crate) use follow_args_anchor;
 
-#[cfg(test)]
-pub(crate) const FOLLOW_ARGS_ANCHOR: &str = follow_args_anchor!();
-
 macro_rules! follow_args {
     () => {
         concat!(
@@ -238,9 +226,6 @@ macro_rules! follow_anchor {
     };
 }
 pub(crate) use follow_anchor;
-
-#[cfg(test)]
-pub(crate) const FOLLOW_ANCHOR: &str = follow_anchor!();
 
 macro_rules! follow {
     () => {
@@ -279,9 +264,6 @@ macro_rules! claim_status_anchor {
 }
 pub(crate) use claim_status_anchor;
 
-#[cfg(test)]
-pub(crate) const CLAIM_STATUS_ANCHOR: &str = claim_status_anchor!();
-
 macro_rules! description {
     () => {
         concat!(
@@ -304,18 +286,12 @@ macro_rules! view_keys_anchor {
 }
 pub(crate) use view_keys_anchor;
 
-#[cfg(test)]
-pub(crate) const VIEW_KEYS_ANCHOR: &str = view_keys_anchor!();
-
 macro_rules! view_keys_kind {
     () => {
         "its kind"
     };
 }
 pub(crate) use view_keys_kind;
-
-#[cfg(test)]
-pub(crate) const VIEW_KEYS_KIND: &str = view_keys_kind!();
 
 macro_rules! keys {
     () => {
@@ -355,9 +331,6 @@ macro_rules! runs_day {
 }
 pub(crate) use runs_day;
 
-#[cfg(test)]
-pub(crate) const RUNS_DAY: &str = runs_day!();
-
 macro_rules! selector_anchor {
     () => {
         "A call that narrows nothing is refused"
@@ -365,13 +338,10 @@ macro_rules! selector_anchor {
 }
 pub(crate) use selector_anchor;
 
-#[cfg(test)]
-pub(crate) const SELECTOR_ANCHOR: &str = selector_anchor!();
-
 macro_rules! selector_list {
     () => { "subject, kind, parent, roots (the things under nothing standing), answers_type, fields, where, view, unreviewed or near" };
 }
 pub(crate) use selector_list;
 
 #[cfg(test)]
-pub(crate) const SELECTOR_LIST: &str = selector_list!();
+pub(crate) mod pins;
