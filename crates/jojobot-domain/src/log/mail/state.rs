@@ -576,6 +576,10 @@ impl State {
         self.boxes.get(id).map(|row| row.counts)
     }
 
+    pub(super) fn oldest_new_sent_at(&self, id: &BoxId) -> Option<Timestamp> {
+        self.waiting.get(id)?.first().map(|(at, ..)| *at)
+    }
+
     /// The messages a box owes, oldest first by the instant the sender declared, filing
     /// order breaking a tie: `new` (not superseded) and `read` together.
     pub fn unprocessed(&self, id: &BoxId) -> impl Iterator<Item = &MessageId> {

@@ -339,9 +339,46 @@ mod tests {
     /// follows still finds fresh mail".
     #[tokio::test]
     async fn counting_takes_no_delivery_and_leaves_nothing_owed() {
-        let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "dev").await;
-        send(&jojobot, "dev", "epsilon", "the shipment landed").await;
+        let (jojobot, faults) = counting_handler();
+        let reader = owning(&jojobot, "gamma").await;
+        let sent = send(&jojobot, "gamma", "epsilon", "the shipment landed").await;
+
+        let spec = serde_json::from_value(serde_json::json!({
+            "name": "alpha", "operations": [{"operation": "mailbox_counts"}]
+        }))
+        .unwrap();
+        let app = jojobot_domain::app::AppPrincipal::from_spec(&spec, &"a".repeat(64)).unwrap();
+        let reads = faults.reads();
+        let answer = crate::app_ops::Registry::shipped()
+            .get("mailbox_counts")
+            .unwrap()
+            .run(crate::app_ops::Call {
+                handler: jojobot.clone(),
+                app,
+                stamp: jojobot_domain::app::AppStamp {
+                    app: "alpha".into(),
+                    grant: "mailbox_counts".into(),
+                    received_at: "2026-09-01T00:00:00Z".into(),
+                },
+                body: serde_json::json!({}),
+            })
+            .await;
+        let crate::app_ops::Answer::Done(answer) = answer else {
+            panic!("counts were not served: {answer:?}");
+        };
+        let row = answer["boxes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["bot"] == "bot:gamma")
+            .unwrap();
+        assert_eq!(row["new"], 1);
+        assert_eq!(row["oldest_new_sent_at"], sent["sent_at"]);
+        assert_eq!(
+            faults.reads() - reads,
+            1,
+            "counts and oldest time use one State read without a separate message scan"
+        );
 
         let counted = json_of(
             &jojobot
@@ -353,7 +390,7 @@ mod tests {
                 .await
                 .expect("counting ok"),
         );
-        assert_eq!(counted["mailbox"], "dev");
+        assert_eq!(counted["mailbox"], "gamma");
         assert_eq!(counted["counts"]["new"], 1, "it counted: {counted}");
         assert_eq!(counted["counts"]["read"], 0);
         assert_eq!(counted["counts"]["total"], 1);

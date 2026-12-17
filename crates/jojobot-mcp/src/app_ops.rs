@@ -541,11 +541,8 @@ pub struct BoxesWaiting {
 }
 
 /// **`mailbox_counts`: what is waiting in each bot's box, read and nothing moved.**
-/// The numbers are read out of `wire::mailbox_json`, the rendering `read_mailbox`
-/// with `counts_only` answers with, so the two cannot disagree about a box. The
-/// age is read off the messages without a delivery, which is a scan of every
-/// message that `counts_only` does not make. A person's box is not listed. It
-/// reads current state and is not a feed (rule 724).
+/// Counts and age read the State's envelope index without rendering messages.
+/// A person's box is not listed. It reads current state (rule 724).
 async fn mailbox_counts(call: Call) -> Answer {
     let operation = Operation {
         name: "mailbox_counts".into(),
@@ -555,35 +552,18 @@ async fn mailbox_counts(call: Call) -> Answer {
     if let Err(answer) = call.permit(&operation) {
         return answer;
     }
-    let boxes = match call.handler.mailboxes.list_mailboxes().await {
+    let boxes = match call.handler.mailboxes.mailbox_counts().await {
         Ok(boxes) => boxes,
-        Err(e) => return unavailable(e),
-    };
-    let messages = match call.handler.mailboxes.scan_messages().await {
-        Ok(messages) => messages,
         Err(e) => return unavailable(e),
     };
     let mut rows: Vec<BoxWaiting> = boxes
         .iter()
-        .filter(|held| !held.is_private())
-        .map(|held| {
-            let counted = crate::mailboxes::wire::mailbox_json(held);
-            let number = |at: &serde_json::Value| at.as_u64().unwrap_or_default() as usize;
-            BoxWaiting {
-                bot: held.owner.as_str().to_string(),
-                new: number(&counted["counts"]["new"]),
-                quarantined: number(&counted["quarantined"]["count"]),
-                oldest_new_sent_at: messages
-                    .iter()
-                    .filter(|m| {
-                        m.mailbox == held.name
-                            && m.state == jojobot_domain::mailbox::MessageState::New
-                            && m.superseded_by.is_none()
-                    })
-                    .map(|m| m.sent_at)
-                    .min()
-                    .map(|at| at.to_string()),
-            }
+        .filter(|(held, _)| !held.is_private())
+        .map(|(held, oldest)| BoxWaiting {
+            bot: held.owner.as_str().to_string(),
+            new: held.counts.new,
+            quarantined: held.quarantined.len(),
+            oldest_new_sent_at: oldest.map(|at| at.to_string()),
         })
         .collect();
     rows.sort_by(|a, b| a.bot.cmp(&b.bot));

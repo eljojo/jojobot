@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use jiff::Timestamp;
+
 use crate::clock::Clock;
 use crate::log::LogError;
 use crate::log::claims::{Serial, State as Claims};
@@ -104,6 +106,20 @@ impl Mail {
 
     pub async fn list_mailboxes(&self) -> Result<Vec<Mailbox>, MailboxError> {
         self.read(|view| Ok(super::list_mailboxes(view.mail, view.claims)))
+    }
+
+    /// Counts and age come from one State view; message bodies are not needed.
+    pub async fn mailbox_counts(&self) -> Result<Vec<(Mailbox, Option<Timestamp>)>, MailboxError> {
+        self.read(|view| {
+            Ok(view
+                .mail
+                .boxes()
+                .filter_map(|(id, ..)| {
+                    super::mailbox_view(view.mail, view.claims, id)
+                        .map(|mailbox| (mailbox, view.mail.oldest_new_sent_at(id)))
+                })
+                .collect())
+        })
     }
 
     pub async fn scan_messages(&self) -> Result<Vec<Message>, MailboxError> {
