@@ -44,7 +44,15 @@ async fn a_message_the_board_took_is_answered_as_done_when_the_index_cannot_take
         .await;
     assert!(!id.is_empty(), "the post hands back its id");
 
-    // ── mail search finds it, once ───────────────────────────────────────────
+    // ── the search that cannot read the mail refuses and does not say less ──
+    s.refused(
+        "search",
+        serde_json::json!({ "query": "glaze", "include_mail": true }),
+    )
+    .await
+    .says("\"fix_by\":\"retry\"");
+
+    // ── and the next one finds the message, once ─────────────────────────────
     let found = s.find_including_mail("glaze").await;
     found
         .says("\"hit\":\"message\"")
