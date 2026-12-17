@@ -32,7 +32,8 @@ fn state_of(docs: &[DocScan]) -> State {
                 .map_or_else(|| handle.to_string(), |doc| doc.doc_id.clone()),
         )
     };
-    let record = |claim: &FactAddress| RecordId(claim.to_string());
+    // The id the import files a claim under, so a source no document holds is still an address.
+    let record = |claim: &FactAddress| RecordId(format!("{}/{}", claim.home, claim.local));
     let mut events = Vec::new();
     let mut create = |thing: &Entity, prose: &str| {
         let mut metadata: std::collections::BTreeMap<String, String> =

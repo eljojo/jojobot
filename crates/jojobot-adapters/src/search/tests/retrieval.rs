@@ -1238,6 +1238,12 @@ fn a_derivation_says_whether_the_claim_under_it_still_stands() {
         derived_from: Some(at("person:milhouse", "f2")),
         ..fact("person:milhouse", "f4", "the committee is over", day)
     };
+    // **A source the State does not hold**, which an imported claim can name. Nobody can
+    // vouch for it.
+    let pointing_nowhere = Fact {
+        derived_from: Some(at("person:ralph", "f9")),
+        ..fact("person:milhouse", "f5", "the committee moved rooms", day)
+    };
     // **Archived by replacement, not by being taken back.** A later
     // claim named this one as its source, so the source did not stand —
     // reaching `Archived` the other road from `withdrawn` above.
@@ -1259,6 +1265,7 @@ fn a_derivation_says_whether_the_claim_under_it_still_stands() {
             withdrawn,
             on_solid_ground,
             left_hanging,
+            pointing_nowhere,
             replaced,
             read_off_it,
             plain,
@@ -1290,6 +1297,11 @@ fn a_derivation_says_whether_the_claim_under_it_still_stands() {
         standing_of("f4"),
         Some(SourceStanding::Archived),
         "a derivation outlived the claim it was worked out from and said nothing",
+    );
+    assert_eq!(
+        standing_of("f5"),
+        Some(SourceStanding::Unreadable),
+        "a source nobody has read was vouched for by silence",
     );
     assert_eq!(
         standing_of("f8"),
