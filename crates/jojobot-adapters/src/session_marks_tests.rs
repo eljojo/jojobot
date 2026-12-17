@@ -167,6 +167,58 @@ async fn two_ends_that_wait_in_the_queue_together_are_both_marked() {
     }
 }
 
+/// **One batch is one change to the store, so one mark names every end in it.** Two runs that
+/// end in the same batch are joined in the single mark of that batch.
+#[tokio::test]
+async fn one_batch_that_ends_two_runs_names_both_in_one_mark() {
+    use jojobot_domain::log::sessions::{Change, SessionEvent};
+    let (pool, store) = world("session-marks-one-batch").await;
+    let writer = store.writer();
+    start_run(&writer, "run-delta", "bot:marge").await;
+    start_run(&writer, "run-epsilon", "bot:marge").await;
+
+    let ends = ["run-delta", "run-epsilon"].map(|run| SessionEvent::SessionChanged {
+        run: RunId(run.into()),
+        change: Change::State {
+            state: SessionState::Abandoned,
+            by: None,
+            displaced_by: None,
+        },
+        at: Timestamp::now(),
+    });
+    let sessions = sessions(&writer);
+    writer
+        .run_as_a_job(async move {
+            sessions
+                .log()
+                .execute(
+                    None,
+                    Timestamp::now(),
+                    jojobot_domain::log::projection::Member::Sessions,
+                    move |_| {
+                        Ok::<_, SessionError>(jojobot_domain::log::command::Prepared {
+                            events: ends.to_vec(),
+                            answer: ((), String::new()),
+                        })
+                    },
+                )
+                .await
+                .expect("both ends land in one batch");
+        })
+        .await;
+    writer.drain().await;
+
+    let marks = marks(&pool).await;
+    let one = marks
+        .iter()
+        .find(|mark| mark.contains("session run-delta (bot:marge) ended abandoned"))
+        .unwrap_or_else(|| panic!("no mark of the batch: {marks:?}"));
+    assert!(
+        one.contains("; ") && one.contains("session run-epsilon (bot:marge) ended abandoned"),
+        "{one}"
+    );
+}
+
 #[tokio::test]
 async fn an_end_accepted_before_the_writer_finishes_is_marked() {
     let (pool, store) = world("session-marks-finish").await;
