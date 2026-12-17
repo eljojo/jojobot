@@ -4043,4 +4043,33 @@ mod tests {
         let said = crate::harness::json_of(&refusal);
         assert_eq!(said["status"], "blocked", "{said}");
     }
+
+    /// **A board that cannot be read answers as an outage, never as a boot.** A boot
+    /// that cannot read the runs of the bot cannot say whether one is running, so it
+    /// hands out no handle and says the session world is not reachable.
+    #[tokio::test]
+    async fn a_board_that_cannot_be_read_answers_as_an_outage_and_hands_out_no_handle() {
+        let mut served = crate::harness::Served::bare();
+        served.sessions = jojobot_domain::log::testing::unlent_sessions();
+        let jojobot = connection(served);
+        make_bot(&jojobot, "gamma").await;
+
+        let bot = EntityId("bot:gamma".into());
+        let at = jojobot.clock().now();
+        let layers = jojobot
+            .attach_layers(&bot, None, Answering::Nothing, None, None, at)
+            .await
+            .expect("an outage is an answer");
+        assert_eq!(layers[0].body["available"], false, "{:?}", layers[0].body);
+        assert!(
+            layers[0].body.get("sid").is_none_or(|sid| sid.is_null()),
+            "no handle is minted: {:?}",
+            layers[0].body
+        );
+        // The note is the boot's own, not the wrap's: a boot that cannot read its board says
+        // it cannot say whether a run is running.
+        let note = layers[0].body["note"].as_str().unwrap_or_default();
+        assert!(!note.is_empty(), "{:?}", layers[0].body);
+        assert_ne!(note, boot_block::WRAP_BOARD_UNREACHABLE, "{:?}", layers[0].body);
+    }
 }
