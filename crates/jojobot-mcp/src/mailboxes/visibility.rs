@@ -1,8 +1,6 @@
 //! Gather the current fold and board for the domain's one mail visibility rule.
 
 use super::*;
-#[cfg(feature = "room-harness")]
-use jojobot_domain::mailbox::visibility::every_bot_box;
 use jojobot_domain::mailbox::visibility::{VisibleBoxes, visible_boxes};
 use jojobot_domain::memory::REPORTS_TO;
 use std::collections::BTreeMap;
@@ -26,9 +24,9 @@ impl Jojobot {
         board: &[mailbox::Mailbox],
     ) -> Result<VisibleBoxes, McpError> {
         // A grading handler is built only by the room harness and has no caller.
-        #[cfg(feature = "room-harness")]
+        #[cfg(any(test, feature = "testing"))]
         if self.grading {
-            return Ok(every_bot_box(board));
+            return Ok(jojobot_domain::mailbox::visibility::every_bot_box(board));
         }
         let Some(caller) = caller else {
             return Ok(visible_boxes(None, &BTreeMap::new(), board));

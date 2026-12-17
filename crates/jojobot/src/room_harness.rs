@@ -36,7 +36,7 @@ struct Door {
     refused: AtomicU64,
 }
 
-pub(super) fn router(state: crate::AppState) -> Router<crate::AppState> {
+pub fn router(state: crate::AppState) -> Router<crate::AppState> {
     let handler = jojobot_mcp::Jojobot::new(
         jojobot_mcp::MemoryPorts {
             reads: state.reads.clone(),

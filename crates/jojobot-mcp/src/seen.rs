@@ -45,7 +45,10 @@ pub(crate) struct Shown {
 /// **What a session holds, by what names it.** An entity by its handle, a claim
 /// by its address, a message by its id.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "room-harness", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    any(test, feature = "testing"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub(crate) enum Held {
     Entity(String),
     Claim(String),
@@ -55,7 +58,10 @@ pub(crate) enum Held {
 /// **How a held thing stood when it was served**, to be compared with how it
 /// stands now. Each is the one value that moves when the thing is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "room-harness", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    any(test, feature = "testing"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub(crate) enum Version {
     /// A document was served, but a concurrent write prevented proving its version.
     /// It remains tracked and cannot collapse.

@@ -49,7 +49,7 @@ pub mod orientation;
 mod refusal_statistics_tests;
 pub mod release_notes;
 mod request;
-#[cfg(feature = "room-harness")]
+#[cfg(any(test, feature = "testing"))]
 pub mod room_harness;
 mod stopped;
 #[cfg(test)]
@@ -172,7 +172,7 @@ use session::wire::*;
 pub struct Jojobot {
     #[cfg(test)]
     compositions: Option<&'static std::sync::atomic::AtomicUsize>,
-    #[cfg(feature = "room-harness")]
+    #[cfg(any(test, feature = "testing"))]
     grading: bool,
     /// The verb table this handler dispatches through, and the source the
     /// argument gate reads a verb's published arguments from.
@@ -420,7 +420,7 @@ impl Jojobot {
         Self {
             #[cfg(test)]
             compositions: None,
-            #[cfg(feature = "room-harness")]
+            #[cfg(any(test, feature = "testing"))]
             grading: false,
             tool_router: Self::tool_router(),
             reads: memory.reads,

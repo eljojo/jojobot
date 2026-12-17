@@ -26,7 +26,7 @@
 use super::*;
 
 mod collapse;
-#[cfg(feature = "room-harness")]
+#[cfg(any(test, feature = "testing"))]
 mod room_harness;
 
 use crate::seen::{Held, Version};

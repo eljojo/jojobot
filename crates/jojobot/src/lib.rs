@@ -10,8 +10,8 @@ pub mod logging;
 pub mod metrics;
 pub mod push;
 pub mod request_log;
-#[cfg(feature = "room-harness")]
-mod room_harness;
+#[cfg(any(test, feature = "testing"))]
+pub mod room_harness;
 pub mod routes;
 pub mod ui;
 pub mod wiring;

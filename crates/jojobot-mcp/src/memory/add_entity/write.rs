@@ -23,11 +23,6 @@ impl Added {
             first_claim: self.first_claim.as_ref().map(|f| f.address().to_string()),
         }
     }
-
-    #[cfg(feature = "room-harness")]
-    pub(crate) fn complete(&self) -> bool {
-        !self.opened.failed
-    }
 }
 
 impl Jojobot {
@@ -485,3 +480,6 @@ impl Jojobot {
         refused.map(Err)
     }
 }
+
+#[cfg(any(test, feature = "testing"))]
+mod gated;
