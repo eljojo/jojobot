@@ -35,6 +35,15 @@ fn serialized_len(text: &str) -> usize {
         .unwrap_or_else(|_| text.chars().count())
 }
 
+/// **An identity with every rule's `details` elided**, as the floor counts it.
+/// `get_mut`, not an index: an identity with no `rules` key adds none.
+pub(super) fn elided_rules(mut identity: serde_json::Value) -> serde_json::Value {
+    if let Some(rules) = identity.get_mut("rules").and_then(|r| r.as_array_mut()) {
+        rules.iter_mut().for_each(elide_rule_details);
+    }
+    identity
+}
+
 /// **Null out one rule's `details`, marked** — the same shape whichever
 /// caller reaches for it: a ranked cut, or the floor measurement below that
 /// has to know the answer's size with every rule's reasoning already gone.
@@ -889,15 +898,7 @@ impl Jojobot {
         // after that floor is what the rules' `details` compete for, and —
         // for an anonymous boot only — what the remainder's own units are
         // ranked against; see `essay_for_boot`.
-        let mut floor_identity = identity.clone();
-        if let Some(rules) = floor_identity
-            .get_mut("rules")
-            .and_then(|r| r.as_array_mut())
-        {
-            for rule in rules.iter_mut() {
-                elide_rule_details(rule);
-            }
-        }
+        let floor_identity = elided_rules(identity.clone());
         // **The essay's core rides in the floor for every boot, named or
         // anonymous, exactly like the charter — it always ships and is
         // never ranked, so its true cost is counted here, once, rather than

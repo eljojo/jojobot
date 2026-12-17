@@ -14,7 +14,7 @@
 use super::*;
 use crate::memory::reads_left::{BOOT_FLOOR, ReadsLeft};
 use crate::orientation::instance_zone::{ZoneFrom, zone_layers};
-use crate::orientation::orient::{InstanceLines, elide_rule_details, entity_summary, floor_len};
+use crate::orientation::orient::{InstanceLines, elided_rules, entity_summary, floor_len};
 use jojobot_domain::memory::seats::{is_starred, seat_count_written};
 use jojobot_domain::memory::{FactStatus, RULE_SEATS, rule_seats_of, rules_in_force};
 
@@ -356,7 +356,7 @@ impl BootMeasure<'_> {
         {
             *name = entity.id.slug().into();
         }
-        let mut identity = serde_json::Value::Object(
+        let identity = elided_rules(serde_json::Value::Object(
             Jojobot::identity_layers(
                 crate::orientation::identity::IdentityParts {
                     entity: &entity,
@@ -386,12 +386,7 @@ impl BootMeasure<'_> {
             .into_iter()
             .map(|layer| (layer.name.into(), layer.body))
             .collect(),
-        );
-        if let Some(rules) = identity.get_mut("rules").and_then(|r| r.as_array_mut()) {
-            for rule in rules.iter_mut() {
-                elide_rule_details(rule);
-            }
-        }
+        ));
         // The stored handle finds its box and counts; the proposed floor uses
         // the handle and box name the rename leaves behind.
         let mut snapshot = Jojobot::snapshot_from(
@@ -610,7 +605,7 @@ impl Jojobot {
     /// and cannot be refused. A bot whose floor a store cannot measure is left
     /// out: an unmeasured bot is not a bot known to be over.
     pub(crate) async fn boot_floors_of_bots(&self, reads: &ReadsLeft) -> Vec<(EntityId, usize)> {
-        let index = match self.reads.list_entities(None).await {
+        let index = match self.reads.list_entities(Some(EntityKind::BOT)).await {
             Ok(index) => index,
             Err(e) => {
                 reads.left(BOOT_FLOOR, "the list of bots", &e);
@@ -618,10 +613,7 @@ impl Jojobot {
             }
         };
         let mut floors = Vec::new();
-        for bot in index
-            .iter()
-            .filter(|e| e.kind == EntityKind::BOT && e.browsable())
-        {
+        for bot in index.iter().filter(|e| e.browsable()) {
             let Some(held) = self.held_for_the_floor(&bot.id, reads).await else {
                 continue;
             };
