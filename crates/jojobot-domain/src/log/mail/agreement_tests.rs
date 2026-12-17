@@ -70,6 +70,17 @@ impl Scene {
             assert_eq!(held.counts.processed, count(MessageState::Processed));
             assert_eq!(held.counts.superseded, count(MessageState::Superseded));
             let box_id = self.state.box_named(&held.name).expect("a box");
+            let oldest_new = board
+                .iter()
+                .filter(|m| m.mailbox == held.name && m.state == MessageState::New)
+                .map(|m| m.sent_at)
+                .min();
+            assert_eq!(
+                self.state.oldest_new_sent_at(box_id),
+                oldest_new,
+                "the waiting index names the board's oldest new message: {}",
+                held.name
+            );
             let owed: Vec<MessageId> = self.state.unprocessed(box_id).cloned().collect();
             let by_board: Vec<MessageId> = board
                 .iter()

@@ -1448,8 +1448,7 @@ async fn unstable_mailbox_counts_reads_a_replacing_message_and_not_the_one_it_re
 }
 
 /// **A box whose only mail is quarantined reads the way `counts_only` reads it**:
-/// nothing in `new`, and the quarantined card counted beside it. The row comes out
-/// of the rendering `read_mailbox` uses, so the two cannot disagree.
+/// nothing in `new`, and the quarantined card counted beside it.
 #[tokio::test]
 async fn unstable_mailbox_counts_says_how_many_cards_of_a_box_were_quarantined() {
     let (app, token) = enrolled("springfield-watch", vec![op("mailbox_counts", &[], &[])]);
@@ -1476,4 +1475,65 @@ async fn unstable_mailbox_counts_says_how_many_cards_of_a_box_were_quarantined()
     assert_eq!(row["new"], 0, "{counted}");
     assert_eq!(row["quarantined"], 1, "{counted}");
     assert!(row["oldest_new_sent_at"].is_null(), "{counted}");
+}
+
+/// **The row agrees with the board it no longer renders**, over processed, read and
+/// new mail and a quarantined replacement: the older mail leaves the age alone, and
+/// the replacement hands its original back as new with the original's own age.
+/// Unreadable cards and read-then-resent leftovers are not covered here.
+#[tokio::test]
+async fn unstable_mailbox_counts_agrees_with_the_board_over_processed_read_new_and_replaced() {
+    use jojobot_domain::mailbox::{Acting, MailboxName, MessageState};
+    let (app, token) = enrolled("springfield-watch", vec![op("mailbox_counts", &[], &[])]);
+    let served = serve(vec![app], Registry::shipped()).await;
+    open_box(&served, "alpha", "bot:alpha").await;
+    let acting = Acting::unnamed(jiff::Timestamp::UNIX_EPOCH);
+    let alpha = MailboxName("alpha".into());
+    let processed = leave_replacing(&served, "alpha", "2026-03-05T08:00:00Z", None).await;
+    let read = leave_replacing(&served, "alpha", "2026-03-05T09:00:00Z", None).await;
+    let original = leave_replacing(&served, "alpha", "2026-03-05T10:00:00Z", None).await;
+    let replacement =
+        leave_replacing(&served, "alpha", "2026-03-05T11:00:00Z", Some(original)).await;
+    leave_replacing(&served, "alpha", "2026-03-05T12:00:00Z", None).await;
+    served
+        .mailboxes
+        .mark_processed(&processed, &alpha, None, acting)
+        .await
+        .expect("closed");
+    served
+        .mailboxes
+        .read_message(&read, acting)
+        .await
+        .expect("read");
+    served
+        .mailboxes
+        .quarantine(&replacement, &alpha, "a fixture's reason", acting)
+        .await
+        .expect("quarantined");
+
+    let (status, counted) = call(&served, &token, "mailbox_counts", json!({})).await;
+    assert_eq!(status, 200, "{counted}");
+    let row = counted["boxes"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["bot"] == "bot:alpha"))
+        .unwrap_or_else(|| panic!("a row for the box: {counted}"));
+    let board = served.mailboxes.scan_messages().await.expect("the board");
+    let waiting = || {
+        board
+            .iter()
+            .filter(|m| m.mailbox == alpha && m.state == MessageState::New)
+    };
+    let oldest = waiting().map(|m| m.sent_at.to_string()).min();
+    assert_eq!(row["new"], waiting().count(), "{counted}");
+    assert_eq!(
+        oldest.as_deref(),
+        Some("2026-03-05T10:00:00Z"),
+        "the board's own age"
+    );
+    assert_eq!(row["oldest_new_sent_at"], json!(oldest), "{counted}");
+    assert_eq!(
+        (row["new"].as_u64(), row["quarantined"].as_u64()),
+        (Some(2), Some(1)),
+        "{counted}"
+    );
 }
