@@ -182,11 +182,6 @@ pub(crate) async fn refusing_close_on_the_log() -> (
     (jojobot, faults, served, sid)
 }
 
-/// `SessionState::Abandoned`, spelled once so the assertion above reads.
-pub(crate) fn mailbox_state_abandoned() -> SessionState {
-    SessionState::Abandoned
-}
-
 impl NoAffinity {
     pub(crate) fn new() -> Self {
         let served = crate::harness::Served::bare();

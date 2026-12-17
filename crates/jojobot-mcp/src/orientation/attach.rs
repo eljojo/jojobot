@@ -13,16 +13,15 @@ impl Jojobot {
     ///
     /// **Booting an identity IS starting its session** — there is no separate
     /// verb, because there is no moment between "I am gamma" and "gamma is
-    /// working" for one to sit in. The sweep runs first either way: any `active`
-    /// session of THIS bot whose last beat is older than [`ABANDONED_AFTER`] is
-    /// closed as `abandoned` — lazily, at boot, because there is no background
-    /// runtime until M8 and a session left open forever would make "resume where
-    /// you left off" resume something from last month.
+    /// working" for one to sit in. The board is read first either way: any `active`
+    /// session of THIS bot whose last beat is older than [`ABANDONED_AFTER`] reads
+    /// as `abandoned`. Nothing is written for it, so a session left open forever
+    /// never makes "resume where you left off" resume something from last month.
     ///
     /// **Then the boot has two branches, and which one you get is not a
     /// preference.**
     ///
-    /// * **Nothing survives the sweep** → the handle comes back immediately.
+    /// * **Nothing survives the read** → the handle comes back immediately.
     ///   There is nothing to decide, and making the caller ask twice for an
     ///   address would invent the moment this verb exists to deny.
     /// * **Something does** → the CHOICE comes back and no handle: every
@@ -75,33 +74,27 @@ impl Jojobot {
         }
         // **A boot is a read-the-board → decide → write-the-registry span like
         // the write verbs, so it takes the same gate, on the same key.** Its
-        // board read is full of awaits — sweeping a stale card is one — and a
+        // span is full of awaits — releasing a quiet run's roles is one — and a
         // first write running inside them commits a card the boot then sees
         // with no handle against it yet, which is a second handle minted for a
         // run that already has one. See [`Jojobot::gate_key`] for why the key
         // is the identity: it is the only name a boot and a write share.
-        //
-        // Taken here rather than inside `sweep_and_find`, which runs under it —
-        // the mutex is not reentrant.
         let gate = self.registry.gate(bot.as_str());
         let _serialized = gate.lock().await;
-        // The clock is read HERE and handed down: the sweep is domain policy
+        // The clock is read HERE and handed down: the judgement is domain policy
         // and the domain is clock-free, so the instant it decides against is
         // stamped at the edge exactly as a capture's date is.
         // **The SERVER's now, which is not always the real one.** A server
         // acting out a day decides against that day, so this comparison and
         // the moments the runs it is judging were stamped with are on one
         // clock. The day itself arrives from the door.
-        let (
-            Board {
-                live,
-                offerable,
-                handover,
-                windows_open,
-                ..
-            },
-            swept,
-        ) = match self.session_log.sweep(bot, self.clock().now(), today).await {
+        let Board {
+            live,
+            offerable,
+            handover,
+            windows_open,
+            abandoned,
+        } = match self.session_log.board(bot, self.clock().now(), today) {
             Ok(found) => found,
             // **No handle is minted.** One handed out here would address
             // either a fresh session or one already running, and jojobot
@@ -124,10 +117,10 @@ impl Jojobot {
                 });
             }
         };
-        // **An abandoned run holds no lease**, so each run the sweep closed
+        // **An abandoned run holds no lease**, so each run that reads abandoned
         // gives up the roles it held.
-        for closed in &swept {
-            self.release_role_claims(bot, closed).await;
+        for quiet in &abandoned {
+            self.release_role_claims(bot, quiet).await;
         }
 
         let mut block = match resume {
@@ -292,23 +285,16 @@ impl Jojobot {
             }
         };
         // **The frame is said only to a run that may be in another one.** A
-        // boot on the real clock that sent its own zone and swept nothing has
-        // judged every run in the frame it is itself in, so there is nothing to
-        // tell it. A stated day, a swept run, a server acting out a day and a
-        // zone the caller did not send (the instance's decided the day) each
-        // keep the answer.
+        // boot on the real clock that sent its own zone and found no quiet run
+        // has judged every run in the frame it is itself in, so there is
+        // nothing to tell it. A stated day, a run read as abandoned, a server
+        // acting out a day and a zone the caller did not send (the instance's
+        // decided the day) each keep the answer.
         let frame_is_news = today.is_some()
             || self.clock().stated().is_some()
-            || !swept.is_empty()
+            || !abandoned.is_empty()
             || timezone.is_none();
         if let Some(obj) = block.as_object_mut() {
-            obj.insert("swept".into(), swept.into());
-            // 🚨 **A sweep that closed nothing is not a sweep that could not
-            // run.** Both leave `swept` empty, and only one of them means a
-            // stale run is still standing. Said only in the log, the surface
-            // reads the same for both and the caller meets that run again on
-            // every boot with nothing saying why.
-            obj.insert("unswept".into(), Vec::<String>::new().into());
             if frame_is_news {
                 obj.insert("swept_in".into(), Self::frame(today, self.clock().stated()));
             }

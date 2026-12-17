@@ -67,22 +67,21 @@ impl Run {
     }
     /// The newest day a beat states, or the day the run says it began on.
     pub fn last_beat_on(&self) -> Option<jiff::civil::Date> {
-        self.entries
-            .iter()
-            .filter_map(|e| e.on)
-            .max()
-            .or(self.started_on)
+        beat_day(&self.entries, self.started_on)
     }
-    /// Whether the run is far enough past its last beat to sweep. Only an active run is.
-    /// The day the caller states wins when both sides have one.
+    /// The state this run reads in: a run stored active that went quiet reads abandoned.
+    pub fn read_state(&self, now: Timestamp, today: Option<jiff::civil::Date>) -> SessionState {
+        crate::session::read_state(
+            self.state,
+            self.last_beat(),
+            self.last_beat_on(),
+            now,
+            today,
+        )
+    }
+    /// Whether the run is stored active and has gone quiet.
     pub fn is_stale(&self, now: Timestamp, today: Option<jiff::civil::Date>) -> bool {
-        if self.state != SessionState::Active {
-            return false;
-        }
-        match (today, self.last_beat_on()) {
-            (Some(today), Some(last)) => today > crate::session::keeps_working_until(last),
-            _ => now.duration_since(self.last_beat()) >= crate::session::ABANDONED_AFTER,
-        }
+        self.read_state(now, today) != self.state
     }
     /// Whether a boot should offer this run back: an abandoned one that stopped recently.
     pub fn is_offerable(&self, now: Timestamp, today: Option<jiff::civil::Date>) -> bool {
@@ -135,12 +134,26 @@ pub struct Summary {
     pub state: SessionState,
     pub entry_count: usize,
     pub last_beat: Timestamp,
+    pub last_beat_on: Option<jiff::civil::Date>,
     pub served_chars: u64,
     pub compactions: u64,
     pub served_set_back: u64,
 }
 
+/// The newest day a beat states, or the day the run says it began on.
+fn beat_day(
+    entries: &[JournalEntry],
+    started_on: Option<jiff::civil::Date>,
+) -> Option<jiff::civil::Date> {
+    entries.iter().filter_map(|e| e.on).max().or(started_on)
+}
+
 impl Summary {
+    /// The state this run reads in: a run stored active that went quiet reads abandoned.
+    pub fn read_state(&self, now: Timestamp, today: Option<jiff::civil::Date>) -> SessionState {
+        crate::session::read_state(self.state, self.last_beat, self.last_beat_on, now, today)
+    }
+
     /// The name the run answers to: its public name, else its card id. Its calls are counted under it.
     pub fn run_name(&self) -> &str {
         self.sid.as_deref().unwrap_or(self.id.0.as_str())
@@ -403,6 +416,7 @@ fn summary_row(
             row.started.started_at,
             row.entries.iter().map(|e| (e.at, e.touched)),
         ),
+        last_beat_on: beat_day(&row.entries, row.started.started_on),
         served_chars: state.total(run).map_err(|e| SessionError::Unreadable {
             what: e.to_string(),
         })?,
@@ -456,6 +470,11 @@ pub fn run_starts(state: &State, bot: Option<&ObjectId>) -> Vec<crate::session::
         .map(|(_, row)| crate::session::RunStart {
             started_at: row.started.started_at,
             state: row.state,
+            last_beat: crate::session::history::last_beat(
+                row.started.started_at,
+                row.entries.iter().map(|e| (e.at, e.touched)),
+            ),
+            last_beat_on: beat_day(&row.entries, row.started.started_on),
             readable: true,
         })
         .collect()

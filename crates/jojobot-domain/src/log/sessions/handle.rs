@@ -136,7 +136,8 @@ impl Sessions {
         })
     }
 
-    /// The board of a bot as a boot would find it, with nothing swept.
+    /// The board of a bot as a boot finds it: no run is closed, and each run quiet past the
+    /// limit reads as abandoned.
     pub fn board(
         &self,
         bot: &EntityId,
@@ -145,7 +146,16 @@ impl Sessions {
     ) -> Result<Board, SessionError> {
         self.ask(|view| {
             let owner = owner_of(view.claims, bot)?;
-            super::find_without_sweeping(view.sessions, owner, now, today)
+            let mut board = super::find(view.sessions, owner, now, today)?;
+            for run in board
+                .live
+                .iter_mut()
+                .chain(board.offerable.iter_mut())
+                .chain(board.handover.iter_mut())
+            {
+                rendered_run(view.claims, run);
+            }
+            Ok(board)
         })
     }
 
@@ -216,45 +226,6 @@ impl Sessions {
         self.to_run(run, at, move |view, run| {
             super::prepare_rekey(view.sessions, run, by, verifier(key_hash)?, at)
         })
-        .await
-    }
-
-    /// Close each run of a bot that went quiet, and answer with the board as it then reads and
-    /// the names of the runs closed.
-    pub async fn sweep(
-        &self,
-        bot: &EntityId,
-        at: Timestamp,
-        today: Option<Date>,
-    ) -> Result<(Board, Vec<String>), SessionError> {
-        let bot = bot.clone();
-        self.write(
-            None,
-            at,
-            |_| "board swept".into(),
-            move |view| {
-                let owner = owner_of(view.claims, &bot)?;
-                let mut decided = super::sweep_and_find(view.sessions, owner, at, today)?;
-                let board = &mut decided.answer;
-                for run in board
-                    .live
-                    .iter_mut()
-                    .chain(board.offerable.iter_mut())
-                    .chain(board.handover.iter_mut())
-                {
-                    rendered_run(view.claims, run);
-                }
-                let names = board
-                    .swept
-                    .iter()
-                    .map(|run| name_of(view.sessions, run))
-                    .collect();
-                Ok(Prepared {
-                    events: decided.events,
-                    answer: (decided.answer, names),
-                })
-            },
-        )
         .await
     }
 
@@ -601,11 +572,6 @@ fn handle_of(claims: &Claims, bot: &ObjectId) -> EntityId {
     claims
         .handle(bot)
         .unwrap_or_else(|| EntityId(bot.0.clone()))
-}
-
-/// The name a run answers to: its public name, or its card id when it has none.
-fn name_of(state: &State, run: &RunId) -> String {
-    super::public_name(state, run).map_or_else(|| run.0.clone(), str::to_string)
 }
 
 fn verifier(hash: String) -> Result<Verifier, SessionError> {

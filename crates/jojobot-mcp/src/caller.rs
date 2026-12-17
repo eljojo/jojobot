@@ -598,7 +598,10 @@ impl Jojobot {
             // not invent an opinion about — falling back to `held` is the
             // existing, conservative answer rather than a new failure mode.
             match self.run_of_card(&card) {
-                Ok(session) if session.state.is_terminal() => session.state.as_token().into(),
+                Ok(session) => match session.read_state(self.clock().now(), None) {
+                    state if state.is_terminal() => state.as_token().into(),
+                    _ => "held".into(),
+                },
                 _ => "held".into(),
             }
         }

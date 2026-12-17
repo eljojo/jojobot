@@ -2,7 +2,7 @@
 
 use jiff::{Timestamp, civil::Date};
 
-use super::{Prepared, Run, State, prepare_close, summaries_of};
+use super::{Run, State, summaries_of};
 use crate::log::{ObjectId, RunId};
 use crate::session::{SessionError, SessionState};
 
@@ -15,16 +15,22 @@ pub struct Board {
     pub offerable: Option<Run>,
     /// **The newest run that was wrapped up.** Not a resume candidate: it is the handover.
     pub handover: Option<Run>,
-    /// The runs the sweep closes.
-    pub swept: Vec<RunId>,
+    /// The names of the runs stored active that read as abandoned: quiet past the limit, never
+    /// closed.
+    pub abandoned: Vec<String>,
     /// Every run of the bot that carries a wrap window, as the read saw it.
     pub windows_open: Vec<RunId>,
 }
 
 impl Board {
-    /// What is on a bot's board, given its runs newest first and the ones swept. Pure, so a
-    /// boot that sweeps and a read that does not decide on one definition.
-    pub fn of(existing: Vec<Run>, swept: Vec<RunId>, now: Timestamp, today: Option<Date>) -> Board {
+    /// What is on a bot's board, given its runs newest first. A run's abandonment is judged
+    /// from its last beat here and written nowhere.
+    pub fn of(existing: Vec<Run>, now: Timestamp, today: Option<Date>) -> Board {
+        let abandoned: Vec<String> = existing
+            .iter()
+            .filter(|run| run.is_stale(now, today))
+            .map(|run| run.sid.clone().unwrap_or_else(|| run.id.0.clone()))
+            .collect();
         let live: Vec<Run> = existing
             .iter()
             .filter(|run| run.state == SessionState::Active && !run.is_stale(now, today))
@@ -40,11 +46,11 @@ impl Board {
             .filter(|run| run.window != super::Window::Closed)
             .map(|run| run.run.clone())
             .collect();
-        // **The run this boot just marked abandoned is the archetypal "resume last
-        // session"**, so it is a candidate here although the list still says active.
+        // **A run that went quiet is the archetypal "resume last session"**, so it is a
+        // candidate here although its record still says active.
         let offerable = existing
             .into_iter()
-            .map(|run| match swept.contains(&run.run) {
+            .map(|run| match run.is_stale(now, today) {
                 true => Run {
                     state: SessionState::Abandoned,
                     ..run
@@ -56,7 +62,7 @@ impl Board {
             live,
             offerable,
             handover,
-            swept,
+            abandoned,
             windows_open,
         }
     }
@@ -69,42 +75,15 @@ fn runs_of(state: &State, bot: &ObjectId) -> Result<Vec<Run>, SessionError> {
         .collect()
 }
 
-/// **The board as a boot finds it, with the sweep decided**: the events that close each
-/// stale run and the board as it reads afterwards.
-pub fn sweep_and_find(
-    state: &State,
-    bot: &ObjectId,
-    now: Timestamp,
-    today: Option<Date>,
-) -> Result<Prepared<Board>, SessionError> {
-    let existing = runs_of(state, bot)?;
-    let mut events = Vec::new();
-    let mut swept = Vec::new();
-    for stale in existing.iter().filter(|run| run.is_stale(now, today)) {
-        events.extend(prepare_close(state, &stale.run, SessionState::Abandoned, None, now)?.events);
-        swept.push(stale.run.clone());
-    }
-    Ok(Prepared {
-        events,
-        answer: Board::of(existing, swept, now, today),
-    })
-}
-
-/// **The board as a boot would find it, with nothing written**: every run a sweep would
-/// close reads as already closed.
-pub fn find_without_sweeping(
+/// **The board of a bot as a boot finds it**, decided over the State and written nowhere:
+/// every run quiet past the limit reads as abandoned.
+pub fn find(
     state: &State,
     bot: &ObjectId,
     now: Timestamp,
     today: Option<Date>,
 ) -> Result<Board, SessionError> {
-    let existing = runs_of(state, bot)?;
-    let would_sweep = existing
-        .iter()
-        .filter(|run| run.is_stale(now, today))
-        .map(|run| run.run.clone())
-        .collect();
-    Ok(Board::of(existing, would_sweep, now, today))
+    Ok(Board::of(runs_of(state, bot)?, now, today))
 }
 
 #[cfg(test)]

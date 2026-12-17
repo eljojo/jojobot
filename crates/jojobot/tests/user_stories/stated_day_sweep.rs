@@ -20,7 +20,7 @@ async fn a_run_stating_its_days_is_swept_two_stated_days_after_its_last_beat() {
         )
         .await;
 
-    // ── the next stated day: nothing is swept, and the live run is offered ───
+    // ── the next stated day: the run still works, and it is offered ──────────
     let (next_day, handle) = story
         .call(
             "start_here",
@@ -29,13 +29,13 @@ async fn a_run_stating_its_days_is_swept_two_stated_days_after_its_last_beat() {
         .await;
     assert!(handle.is_none(), "the offer hands back no handle");
     let body = next_day.json();
-    assert_eq!(body["session"]["swept"], json!([]), "{body}");
+    assert_eq!(body["session"]["choices"][0]["state"], "active", "{body}");
     assert_eq!(
         body["session"]["choices"][0]["working_on"], "the shelves",
         "{body}"
     );
 
-    // ── two stated days on: the run is swept, and still offered back ─────────
+    // ── two stated days on: the run reads abandoned, and is still offered ────
     let (two_days, handle) = story
         .call(
             "start_here",
@@ -45,8 +45,7 @@ async fn a_run_stating_its_days_is_swept_two_stated_days_after_its_last_beat() {
     assert!(handle.is_none(), "the offer hands back no handle");
     let body = two_days.json();
     assert_eq!(
-        body["session"]["swept"].as_array().map(Vec::len),
-        Some(1),
+        body["session"]["choices"][0]["state"], "abandoned",
         "{body}"
     );
     assert_eq!(

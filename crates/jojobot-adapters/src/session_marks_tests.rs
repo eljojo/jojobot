@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use jojobot_domain::log::RunId;
 use jojobot_domain::log::sessions::Sessions;
 use jojobot_domain::memory::{Entity, EntityId, NewEntity};
@@ -188,31 +188,6 @@ async fn an_end_accepted_before_the_writer_finishes_is_marked() {
     assert!(
         marked(&marks, "session run-gamma (bot:marge) ended wrapped"),
         "{marks:?}"
-    );
-}
-
-#[tokio::test]
-async fn one_sweep_of_two_runs_names_both_in_one_mark() {
-    let (pool, store) = world("session-marks-sweep").await;
-    let writer = store.writer();
-    start_run(&writer, "run-delta", "bot:marge").await;
-    start_run(&writer, "run-epsilon", "bot:marge").await;
-
-    let later = Timestamp::now() + SignedDuration::from_hours(48);
-    sessions(&writer)
-        .sweep(&EntityId("bot:marge".into()), later, None)
-        .await
-        .expect("the sweep lands");
-    writer.drain().await;
-
-    let marks = marks(&pool).await;
-    let one = marks
-        .iter()
-        .find(|mark| mark.contains("session run-delta (bot:marge) ended abandoned"))
-        .unwrap_or_else(|| panic!("no mark of the sweep: {marks:?}"));
-    assert!(
-        one.contains("; ") && one.contains("session run-epsilon (bot:marge) ended abandoned"),
-        "{one}"
     );
 }
 

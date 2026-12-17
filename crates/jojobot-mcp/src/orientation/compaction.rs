@@ -34,7 +34,9 @@ impl Jojobot {
                     .named(card.as_str())
                     .ok()
                     .flatten()
-                    .map(|(summary, _)| summary.state == SessionState::Active)
+                    .map(|(summary, _)| {
+                        summary.read_state(self.clock().now(), None) == SessionState::Active
+                    })
                     // A card the store cannot read is not proof that the run ended.
                     .unwrap_or(true),
                 None => true,

@@ -17,36 +17,68 @@ fn start(
     keep(state, events, plan)
 }
 
-/// **A boot closes the stale run and offers it back, and a read that writes nothing says the
-/// same.** The paired half: a run begun a moment ago stays live and is not swept.
+/// **A run quiet past the limit reads as abandoned and is offered back, and nothing is written
+/// for it.** The paired half: a run begun a moment ago stays live.
 #[test]
-fn a_boot_closes_the_stale_run_and_offers_it_and_a_read_decides_the_same() {
+fn a_quiet_run_reads_as_abandoned_and_is_offered_with_nothing_written() {
     let (mut state, mut events) = ready();
     let stale = start(&mut state, &mut events, "abc123", 0);
     let day = jiff::SignedDuration::from_hours(25).as_secs();
     let fresh = start(&mut state, &mut events, "abc124", day);
     let bot = ObjectId("alpha".into());
     let now = at(day + 60);
+    let written = events.len();
 
-    let looked = find_without_sweeping(&state, &bot, now, None).unwrap();
-    assert_eq!(looked.swept, vec![stale.clone()], "{looked:?}");
-
-    let plan = sweep_and_find(&state, &bot, now, None).unwrap();
-    assert_eq!(plan.events.len(), 1, "one run is closed");
-    let board = keep(&mut state, &mut events, plan);
-    assert_eq!(
-        board.swept, looked.swept,
-        "the read decided what the sweep did"
-    );
+    let board = find(&state, &bot, now, None).unwrap();
+    assert_eq!(board.abandoned, vec![stale.0.clone()], "{board:?}");
     assert_eq!(
         board.live.iter().map(|run| &run.run).collect::<Vec<_>>(),
         vec![&fresh]
     );
-    assert_eq!(board.offerable.map(|run| run.run), Some(stale.clone()));
+    let offered = board.offerable.expect("the quiet run is offered back");
+    assert_eq!(offered.run, stale);
+    assert_eq!(offered.state, SessionState::Abandoned);
+    assert_eq!(events.len(), written, "reading the board wrote nothing");
     assert_eq!(
         crate::log::sessions::session(&state, &stale).unwrap().state,
-        SessionState::Abandoned,
-        "the sweep closed it"
+        SessionState::Active,
+        "the record is as the run left it"
     );
     let _ = hash('a');
+}
+
+/// **Every reader of a run's state answers from one function.** A full run, a summary and a
+/// run start of the same quiet run read the same state, and a run that began a moment ago reads
+/// active.
+#[test]
+fn a_run_reads_one_state_whichever_shape_reads_it() {
+    let (mut state, mut events) = ready();
+    let quiet = start(&mut state, &mut events, "abc123", 0);
+    let day = jiff::SignedDuration::from_hours(25).as_secs();
+    let fresh = start(&mut state, &mut events, "abc124", day);
+    let now = at(day + 60);
+    let bot = ObjectId("alpha".into());
+
+    let read = |run: &RunId| {
+        let full = crate::log::sessions::session(&state, run).unwrap();
+        let summary = crate::log::sessions::summaries_of(&state, &bot)
+            .unwrap()
+            .into_iter()
+            .find(|summary| &summary.run == run)
+            .unwrap();
+        let starts = crate::log::sessions::run_starts(&state, Some(&bot));
+        let start = starts
+            .iter()
+            .find(|start| start.started_at == full.started_at)
+            .unwrap();
+        (
+            full.read_state(now, None),
+            summary.read_state(now, None),
+            start.read_state(now),
+        )
+    };
+    let abandoned = SessionState::Abandoned;
+    assert_eq!(read(&quiet), (abandoned, abandoned, abandoned));
+    let active = SessionState::Active;
+    assert_eq!(read(&fresh), (active, active, active));
 }

@@ -1247,7 +1247,7 @@ mod tests {
     /// **Through the door**, because the domain's own case proves the rule and
     /// not that the day a caller states reaches it.
     #[tokio::test]
-    async fn a_boot_months_later_sweeps_the_run_an_earlier_day_left() {
+    async fn a_boot_months_later_reads_the_run_an_earlier_day_left_as_abandoned() {
         let jojobot = handler();
         // **A bot with no run of its own yet**, so every session here is one
         // this case made: the fixture's identity already carries one, and a
@@ -1263,12 +1263,6 @@ mod tests {
         // beat in the frame this caller states.
         let june = boot_on(&jojobot, "gamma", "2026-06-01").await;
         assert!(
-            june["session"]["swept"]
-                .as_array()
-                .is_some_and(|swept| !swept.is_empty()),
-            "the run January left was not swept, so a sitting months later meets it live: {june}"
-        );
-        assert!(
             sid_of(&june).is_some(),
             "the boot handed back no handle, so this sitting spends its turn on a choice: {june}"
         );
@@ -1279,11 +1273,6 @@ mod tests {
             .expect("a boot with nothing live hands back a handle");
         journal_entry(&jojobot, &yesterday, "working late").await;
         let tomorrow = boot_on(&jojobot, "gamma", "2026-06-11").await;
-        assert_eq!(
-            tomorrow["session"]["swept"].as_array().map(Vec::len),
-            Some(0),
-            "a run that went quiet overnight was closed on somebody: {tomorrow}"
-        );
         assert!(
             sid_of(&tomorrow).is_none(),
             "the run from yesterday was not offered back, which is what resume is for: {tomorrow}"

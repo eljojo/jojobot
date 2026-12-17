@@ -136,6 +136,7 @@ impl Jojobot {
             .concat();
 
         // **Rendered first, so the page can be filled against the ceiling.**
+        let now = self.clock().now();
         let rendered: Vec<PageItem> = page
             .iter()
             .map(|listed| {
@@ -150,7 +151,7 @@ impl Jojobot {
                     // by its own id.
                     "run": session.run_name(),
                     "working_on": session.focus,
-                    "state": session.state.as_token(),
+                    "state": session.read_state(now, None).as_token(),
                     "started_at": session.started_at.to_string(),
                     "last_beat": session.last_beat.to_string(),
                     "entry_count": session.entry_count,
@@ -397,6 +398,7 @@ mod tests {
             state: SessionState::Abandoned,
             entry_count: 0,
             last_beat: jiff::Timestamp::UNIX_EPOCH,
+            last_beat_on: None,
             served_chars: 0,
             compactions: 0,
             served_set_back: 0,
@@ -436,16 +438,16 @@ mod tests {
         );
     }
 
-    /// **A read that sweeps nothing.** A run stale enough for the sweep to
-    /// close it stays exactly as it was — `active`, on the record and in the
-    /// answer — because reading a bot's runs is not booting it.
+    /// **A read that closes nothing, and answers as a boot does.** A run quiet
+    /// past the limit reads `abandoned` in the answer, and its record stays
+    /// exactly as it was — `active` — because reading a bot's runs writes
+    /// nothing.
     #[tokio::test]
-    async fn list_runs_does_not_sweep_a_stale_active_run() {
+    async fn list_runs_reads_a_quiet_active_run_as_abandoned_and_writes_nothing() {
         let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
-        // Past ABANDONED_AFTER, and never closed — what `start_here`'s own
-        // sweep would mark abandoned on the next boot.
+        // Past ABANDONED_AFTER, and never closed.
         let stale = seed_run(
             &jojobot,
             "gamma",
@@ -469,8 +471,8 @@ mod tests {
                 .expect("list_runs ok"),
         );
         assert_eq!(
-            body["runs"][0]["state"], "active",
-            "the answer must not report a sweep this call never ran: {body}"
+            body["runs"][0]["state"], "abandoned",
+            "a quiet run reads as the boot reads it: {body}"
         );
         assert_eq!(
             jojobot

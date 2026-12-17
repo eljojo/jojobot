@@ -1632,10 +1632,6 @@ mod tests {
             opened["session"].get("claim").is_none(),
             "a claim sent beside a wrap code is not decided: {opened}"
         );
-        assert!(
-            opened["session"].get("swept").is_none(),
-            "a wrap code sweeps nothing: {opened}"
-        );
         let fields = jojobot
             .reads
             .fields(&EntityId("bot:gamma".into()))
@@ -1657,12 +1653,11 @@ mod tests {
             "the window is open: {after:?}"
         );
 
-        // The paired boot, with no code: the sweep takes the stale run.
+        // The paired boot, with no code: the stale run reads as abandoned.
         let ordinary = boot(&jojobot, "gamma").await;
         assert_eq!(
-            ordinary["session"]["swept"],
-            serde_json::json!([stale.0.as_str()]),
-            "without the code the same boot sweeps the stale run: {ordinary}"
+            ordinary["session"]["choices"][0]["state"], "abandoned",
+            "without the code the same boot offers the stale run as abandoned: {ordinary}"
         );
     }
 
@@ -1698,17 +1693,16 @@ mod tests {
         );
     }
 
-    /// **The sweep, and what it is measured from.** A session that has gone a
-    /// day without a beat is closed as `abandoned` at the next boot of its bot —
-    /// never deleted, never wrapped, because its story was never told.
+    /// **Abandonment, and what it is measured from.** A session that has gone a
+    /// day without a beat reads as `abandoned` at the next boot of its bot —
+    /// never deleted, never wrapped, because its story was never told, and
+    /// nothing is written for it: its record stays as the run left it.
     ///
-    /// **And the same boot offers it straight back**, which is not a
-    /// contradiction: sweeping records that the run stopped, and the offer is
-    /// how "resume last session" reaches it. A run that stopped yesterday is the
-    /// archetypal thing a returning agent means, so closing it and then hiding
-    /// it would make the sweep a way of losing work rather than of marking it.
+    /// **And the same boot offers it straight back**: a run that stopped
+    /// yesterday is the archetypal thing a returning agent means by "resume
+    /// last session", so marking it and then hiding it would lose work.
     #[tokio::test]
-    async fn a_stale_session_is_swept_to_abandoned_at_the_next_boot() {
+    async fn a_stale_session_reads_as_abandoned_at_the_next_boot_and_nothing_is_written() {
         let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
@@ -1725,23 +1719,22 @@ mod tests {
 
         let booted = boot(&jojobot, "gamma").await;
         assert_eq!(
-            booted["session"]["swept"],
-            serde_json::json!([stale.0.as_str()]),
-            "the boot says what it closed: {booted}"
-        );
-        assert_eq!(
             booted["session"]["resumed"], false,
-            "sweeping resumes nothing by itself — the caller still chooses"
+            "reading the board resumes nothing by itself — the caller still chooses"
         );
 
         let read = run_named(&jojobot, &stale.0);
-        assert_eq!(read.state, mailbox_state_abandoned(), "closed, not deleted");
+        assert_eq!(
+            read.state,
+            SessionState::Active,
+            "the boot wrote no close for it"
+        );
         assert_eq!(
             read.focus, "something from the day before yesterday",
             "…and its record is untouched"
         );
 
-        // **The run this very boot swept is the one it offers back.** It
+        // **The run that went quiet is the one the boot offers back.** It
         // stopped the day before yesterday, which is exactly the run a
         // returning agent means by "resume last session".
         let choice = &booted["session"]["choices"][0];
@@ -1851,9 +1844,9 @@ mod tests {
             "{no_zone}"
         );
 
-        // A run was swept.
+        // A run read as abandoned.
         make_bot(&jojobot, "delta").await;
-        let stale = seed_run(
+        seed_run(
             &jojobot,
             "delta",
             "t002",
@@ -1861,13 +1854,9 @@ mod tests {
             jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
         )
         .await;
-        let swept = boot_in_zone(&jojobot, "delta", zone, None).await;
-        assert_eq!(
-            swept["session"]["swept"],
-            serde_json::json!([stale.0.as_str()]),
-            "{swept}"
-        );
-        assert!(swept["session"]["swept_in"]["note"].is_string(), "{swept}");
+        let quiet = boot_in_zone(&jojobot, "delta", zone, None).await;
+        assert_eq!(quiet["session"]["choices"][0]["state"], "abandoned", "{quiet}");
+        assert!(quiet["session"]["swept_in"]["note"].is_string(), "{quiet}");
 
         // A server acting out a day.
         let day: jiff::civil::Date = "2026-06-01".parse().expect("a day");
@@ -1922,55 +1911,6 @@ mod tests {
         );
     }
 
-    /// 🚨 **A sweep that closed nothing does not read like a sweep that could
-    /// not run.**
-    ///
-    /// Both leave `swept` empty. One means every run is still working; the
-    /// other means a stale run is still standing because the store refused to
-    /// retire it — and the second is the one a reader has to act on. Told apart
-    /// only by a log line, the surface says the same thing for both, and the
-    /// caller is looking at a run it will be offered again on every boot with
-    /// nothing saying why.
-    ///
-    /// **Both halves, because either alone passes on a build that reports
-    /// neither.**
-    #[tokio::test]
-    async fn a_sweep_that_closed_nothing_is_not_a_sweep_that_could_not_run() {
-        let (jojobot, faults, _served, _sid) =
-            crate::session::testing::refusing_close_on_the_log().await;
-        // The wrapper refuses closes until it is told not to, so the half that must find
-        // nothing to sweep is taken with it agreeing.
-        faults.lift();
-
-        // Nothing stale: one run, an hour old, which is quiet rather than over.
-        let quiet = boot(&jojobot, "gamma").await;
-        assert_eq!(quiet["session"]["swept"], serde_json::json!([]));
-
-        // Now a run that is plainly over, and a log that will not retire it: a close the log
-        // refuses fails the boot, so the board is reported as unreadable, never as swept.
-        seed_run(
-            &jojobot,
-            "gamma",
-            "t001",
-            "long over",
-            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
-        )
-        .await;
-        rebuild_into(&jojobot, &jojobot.registry);
-        faults.refuse(crate::session::faults::closes);
-        let refused = boot(&jojobot, "gamma").await;
-        assert_ne!(
-            refused["session"]["swept"].as_array().map(Vec::len),
-            Some(1),
-            "the log refused the close, so nothing was closed: {refused}"
-        );
-        assert_eq!(
-            run_named(&jojobot, "t001").state,
-            SessionState::Active,
-            "the stale run was left standing"
-        );
-    }
-
     /// A session that is merely quiet — an hour, not a day — is still yours, and
     /// being offered it back is the point.
     #[tokio::test]
@@ -1989,7 +1929,7 @@ mod tests {
 
         let booted = boot(&jojobot, "gamma").await;
         assert_eq!(booted["session"]["choices"][0]["working_on"], "still going");
-        assert_eq!(booted["session"]["swept"], serde_json::json!([]));
+        assert_eq!(booted["session"]["choices"][0]["state"], "active");
 
         let resumed = boot_answering(
             &jojobot,
@@ -2515,9 +2455,8 @@ mod tests {
             let before = faults.reads();
             let booted = boot(&jojobot, "gamma").await;
             assert_eq!(
-                booted["session"]["swept"].as_array().map(Vec::len),
-                Some(stale),
-                "every stale run was swept: {booted}"
+                booted["session"]["choices"][0]["state"], "abandoned",
+                "the stale runs read as abandoned ({stale} of them): {booted}"
             );
             faults.reads() - before
         }

@@ -554,6 +554,7 @@ impl Metrics {
     async fn read_gauges(&self, ports: &Ports) {
         self.sessions_live.clear();
         // The runs the sessions State holds; a State the writer cannot lend gives no sample.
+        let now = jiff::Timestamp::now();
         let read = match ports
             .sessions
             .read(|view| jojobot_domain::log::sessions::run_starts(view.sessions, None))
@@ -561,7 +562,7 @@ impl Metrics {
             Some(runs) => {
                 let live = runs
                     .iter()
-                    .filter(|run| run.state == SessionState::Active)
+                    .filter(|run| run.read_state(now) == SessionState::Active)
                     .count();
                 self.sessions_live
                     .get_or_create(&[])

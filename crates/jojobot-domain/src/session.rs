@@ -443,6 +443,28 @@ pub(crate) fn keeps_working_until(last: Date) -> Date {
         .unwrap_or(Date::MAX)
 }
 
+/// **The one answer to "is this run abandoned", from its last beat.** A run stored active
+/// that has gone quiet reads as abandoned; every other state reads as it is stored, so a run
+/// that a takeover displaced stays abandoned. Nothing is written when a run goes quiet.
+///
+/// The day the caller states wins when both sides have one.
+pub fn read_state(
+    stored: SessionState,
+    last_beat: Timestamp,
+    last_beat_on: Option<Date>,
+    now: Timestamp,
+    today: Option<Date>,
+) -> SessionState {
+    let quiet = match (today, last_beat_on) {
+        (Some(today), Some(last)) => today > keeps_working_until(last),
+        _ => now.duration_since(last_beat) >= ABANDONED_AFTER,
+    };
+    match stored == SessionState::Active && quiet {
+        true => SessionState::Abandoned,
+        false => stored,
+    }
+}
+
 /// **The last day a stopped run is still offered back**, on the same rule.
 pub(crate) fn still_offered_until(last: Date) -> Date {
     last.checked_add(jiff::Span::new().hours(OFFER_ABANDONED_WITHIN.as_hours()))
@@ -914,11 +936,22 @@ pub fn told_in_words(stored: &str) -> String {
 pub struct RunStart {
     /// When it began.
     pub started_at: Timestamp,
-    /// Which column it sits in.
+    /// Which column it is stored in.
     pub state: SessionState,
+    /// The newest moment the run has to show for itself.
+    pub last_beat: Timestamp,
+    /// The newest day a beat states, or the day the run began on.
+    pub last_beat_on: Option<Date>,
     /// Whether the row could be read whole; a run that could not has no moment to
     /// count.
     pub readable: bool,
+}
+
+impl RunStart {
+    /// The state this run reads in, at `now`.
+    pub fn read_state(&self, now: Timestamp) -> SessionState {
+        read_state(self.state, self.last_beat, self.last_beat_on, now, None)
+    }
 }
 
 /// **The compactions a run reported, oldest first**, read off the changes kept

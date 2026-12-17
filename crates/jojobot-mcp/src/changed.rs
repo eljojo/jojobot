@@ -643,8 +643,7 @@ mod tests {
         "read_message",
         "recall",
         "search",
-        // Boot: `session.swept` lists the abandoned runs it closed,
-        // `identity.owned_mailbox.healed` says a missing box was opened, and
+        // Boot: `identity.owned_mailbox.healed` says a missing box was opened, and
         // `session.claim.status` says whether the role was taken.
         "start_here",
     ];

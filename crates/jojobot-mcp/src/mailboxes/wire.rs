@@ -340,7 +340,7 @@ impl Jojobot {
         let ended = self
             .run_of_card(&SessionId(posted.to_string()))
             .ok()
-            .map(|run| run.state.is_terminal());
+            .map(|run| run.read_state(self.clock().now(), None).is_terminal());
         Some((posted.to_string(), ended))
     }
 
