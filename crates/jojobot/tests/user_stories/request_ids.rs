@@ -435,33 +435,95 @@ async fn a_message_posted_and_retired_twice_under_one_id_is_posted_and_retired_o
         .never_says("done another way");
 }
 
-/// Read the chronology through the same surface as the run.
-async fn chronology(s: &Session) -> String {
+/// What the run has been charged and told so far, **read the way a caller reads
+/// it**: the characters from `list_runs`, and the chronology jojobot wrote of the
+/// run from `recall` of the run with its prose. jojobot's own beat counts what it
+/// saw, so a repeat that replayed a beat would move the count in the text. Both
+/// reads are charged to the run, which is why the case below measures what a
+/// pair of them costs on its own.
+async fn bookkeeping(story: &Story, s: &Session) -> (u64, String) {
+    story.settle_counts().await;
+    let runs = s.call("list_runs", json!({})).await.json();
+    let served = runs["runs"]
+        .as_array()
+        .and_then(|all| all.iter().find(|run| run["run"] == s.run()))
+        .and_then(|run| run["served_since_compaction"]["characters"].as_u64())
+        .unwrap_or_else(|| panic!("list_runs does not say what the run was handed: {runs}"));
     let run = s
         .call("recall", json!({"kind": "session", "prose": true}))
         .await
         .json();
-    run["objects"]
+    let chronology = run["objects"]
         .as_array()
         .and_then(|all| all.iter().find(|o| o["fields"]["sid"] == s.run()))
         .and_then(|o| o["prose"].as_str())
         .unwrap_or_else(|| panic!("recall of the run serves its chronology: {run}"))
-        .to_string()
+        .to_string();
+    (served, chronology)
 }
 
-/// A repeat replays no beat; a fresh capture moves the chronology.
+/// **How far one read of the bookkeeping can differ from the one before it with
+/// nothing between them**: a moment prints without its trailing zeros, so a
+/// timestamp in an answer is up to nine characters longer or shorter, and the
+/// count of characters can gain a digit.
+const A_READ_VARIES_BY: u64 = 24;
+
+/// **A repeat is answered and charges the run nothing, and replays no beat.**
+/// Both reads are charged, so the case first measures what a read of the
+/// bookkeeping costs with nothing between two of them. A repeat between two reads
+/// adds no more than that and a read's own variation, however small a part of its
+/// answer it would have charged; a capture that is not a repeat adds at least
+/// half its answer more, and moves the beat. The second half is the positive the
+/// first rests on.
 #[tokio::test]
-async fn a_repeat_replays_no_beat() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
+async fn a_repeat_replays_no_beat_and_no_accounting() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:milhouse", "Milhouse").await;
     s.call("capture", capture("wears glasses", "r1")).await;
-    let first = chronology(&s).await;
-    assert!(first.contains("person:milhouse"), "{first}");
-    let still = chronology(&s).await;
-    assert_eq!(still, first, "reading moved no beat");
+    // The first read of a session also carries what is taught once.
+    bookkeeping(&story, &s).await;
+    let (first, chronology) = bookkeeping(&story, &s).await;
+    assert!(
+        chronology.contains("person:milhouse"),
+        "the first capture left its beat, which names the thing: {chronology}"
+    );
+
+    // What a pair of reads costs, with nothing between them, and again.
+    let (second, still) = bookkeeping(&story, &s).await;
+    let (third, _) = bookkeeping(&story, &s).await;
+    let reading = (second - first).max(third - second);
+    assert!(reading > 0, "a read is charged: {first} then {second}");
+    assert_eq!(still, chronology, "reading moved no beat");
+    assert!(
+        (second - first).abs_diff(third - second) <= A_READ_VARIES_BY,
+        "two pairs of reads cost {} and {}",
+        second - first,
+        third - second
+    );
+
     let repeat = s.call("capture", capture("wears glasses", "r1")).await;
     is_a_repeat(&repeat.json());
-    assert_eq!(chronology(&s).await, still, "a repeat replays no beat");
-    s.call("capture", capture("owns a radio", "r2")).await;
-    assert_ne!(chronology(&s).await, still, "a new write moves the beat");
+    let answered = repeat.raw().chars().count() as u64;
+    let (fourth, after_repeat) = bookkeeping(&story, &s).await;
+    assert!(
+        answered > 4 * A_READ_VARIES_BY,
+        "a repeat's answer is long enough to be told from a read: {answered}"
+    );
+    assert!(
+        fourth - third <= reading + A_READ_VARIES_BY,
+        "a repeat of {answered} characters was charged: a pair of reads costs {reading}, then {}",
+        fourth - third
+    );
+    assert_eq!(after_repeat, still, "a repeat replays no beat");
+
+    // The positive: a capture that is not a repeat is charged and moves the beat.
+    let fresh = s.call("capture", capture("owns a radio", "r2")).await;
+    let charged = fresh.raw().chars().count() as u64;
+    let (fifth, after_fresh) = bookkeeping(&story, &s).await;
+    assert!(
+        fifth - fourth > reading + charged / 2,
+        "a new write of {charged} characters is charged: a pair of reads costs {reading}, then {}",
+        fifth - fourth
+    );
+    assert_ne!(after_fresh, still, "a new write moves the beat's count");
 }
