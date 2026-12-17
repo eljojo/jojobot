@@ -210,8 +210,8 @@ pub fn production_lines(path: &str, text: &str) -> usize {
 }
 
 /// The last line of the test module whose `#[cfg(test)]` is at `from`, or none
-/// when the attribute is on something else. A module closes on the line that is
-/// a `}` at the indent of its own line, as `rustfmt` writes it.
+/// when the attribute is on something else. Only code braces delimit the module;
+/// a brace inside a literal or comment belongs to that token.
 fn test_module_end(lines: &[&str], from: usize) -> Option<usize> {
     let head = (from + 1..lines.len()).find(|&i| !lines[i].trim_start().starts_with("#["))?;
     let line = lines[head];
@@ -231,9 +231,107 @@ fn test_module_end(lines: &[&str], from: usize) -> Option<usize> {
     if line.trim_end().ends_with(';') {
         return Some(head);
     }
-    let indent = &line[..line.len() - line.trim_start().len()];
-    let close = format!("{indent}}}");
-    (head + 1..lines.len()).find(|&i| lines[i] == close)
+    let mut text = RustText::Code;
+    let mut depth = 0;
+    (head..lines.len()).find(|&i| module_closes(lines[i], &mut text, &mut depth))
+}
+
+enum RustText {
+    Code,
+    String,
+    Raw(usize),
+    Comment(usize),
+}
+
+/// Keep lexical state across lines: quoted strings may contain newlines, raw
+/// strings match their opening hashes, and block comments may nest.
+fn module_closes(line: &str, text: &mut RustText, depth: &mut usize) -> bool {
+    let bytes = line.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        match text {
+            RustText::Code => match bytes[at] {
+                b'/' if bytes.get(at + 1) == Some(&b'/') => break,
+                b'/' if bytes.get(at + 1) == Some(&b'*') => {
+                    *text = RustText::Comment(1);
+                    at += 2;
+                }
+                b'r' => {
+                    let mut quote = at + 1;
+                    while bytes.get(quote) == Some(&b'#') {
+                        quote += 1;
+                    }
+                    if bytes.get(quote) == Some(&b'"') {
+                        *text = RustText::Raw(quote - at - 1);
+                        at = quote + 1;
+                    } else {
+                        at += 1;
+                    }
+                }
+                b'"' => {
+                    *text = RustText::String;
+                    at += 1;
+                }
+                b'\'' => {
+                    // A quote character is not a string; a lifetime is not a char.
+                    let end = if bytes.get(at + 1) == Some(&b'\\') {
+                        bytes.get(at + 3..).and_then(|tail| {
+                            tail.iter().position(|&b| b == b'\'').map(|n| at + 3 + n)
+                        })
+                    } else {
+                        line[at + 1..].chars().next().map(|c| at + 1 + c.len_utf8())
+                    };
+                    at = match end {
+                        Some(end) if bytes.get(end) == Some(&b'\'') => end + 1,
+                        _ => at + 1,
+                    };
+                }
+                b'{' => {
+                    *depth += 1;
+                    at += 1;
+                }
+                b'}' if *depth > 0 => {
+                    *depth -= 1;
+                    if *depth == 0 {
+                        return true;
+                    }
+                    at += 1;
+                }
+                _ => at += 1,
+            },
+            RustText::String => match bytes[at] {
+                b'\\' => at += 2,
+                b'"' => {
+                    *text = RustText::Code;
+                    at += 1;
+                }
+                _ => at += 1,
+            },
+            RustText::Raw(hashes) => {
+                if bytes[at] == b'"' && (0..*hashes).all(|n| bytes.get(at + 1 + n) == Some(&b'#')) {
+                    at += 1 + *hashes;
+                    *text = RustText::Code;
+                } else {
+                    at += 1;
+                }
+            }
+            RustText::Comment(nesting) => {
+                if bytes[at..].starts_with(b"/*") {
+                    *nesting += 1;
+                    at += 2;
+                } else if bytes[at..].starts_with(b"*/") {
+                    *nesting -= 1;
+                    if *nesting == 0 {
+                        *text = RustText::Code;
+                    }
+                    at += 2;
+                } else {
+                    at += 1;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// The production lines of each path that holds any.
@@ -711,6 +809,40 @@ fn b() {}
 ";
         // `fn a`, `fn b` and the two blank lines around the module.
         assert_eq!(production_lines("crates/a/src/x.rs", text), 4);
+    }
+
+    #[test]
+    fn a_multiline_string_brace_does_not_end_the_test_module() {
+        let literals = [
+            "\"before\n}\nafter\"",
+            "\"before \\\"quoted\\\"\n}\nafter\"",
+            "r\"before\n}\nafter\\\"",
+            "r#\"before\n}\nafter\"#",
+            "r##\"before \"#\n}\nafter\"##",
+            "b\"before\n}\nafter\"",
+            "br#\"before\n}\nafter\"#",
+        ];
+        let counted: Vec<_> = literals
+            .iter()
+            .map(|literal| {
+                let text = format!(
+                    r###"fn alpha() {{}}
+#[cfg(test)]
+mod tests {{
+    fn beta<'a>(_: &'a str) {{
+        let _ = '"';
+        // An unmatched " in a comment is not a string.
+        /* A nested /* " */ comment. */
+        let _ = {literal};
+    }}
+}}
+fn gamma() {{}}
+"###
+                );
+                production_lines("crates/jojobot-domain/src/lib.rs", &text)
+            })
+            .collect();
+        assert_eq!(counted, vec![2; literals.len()]);
     }
 
     #[test]
