@@ -51,6 +51,17 @@ pub async fn did_json(room: &Surface, sid: &str, verb: &str, args: Value) -> Val
 
 /// Each sitting gets a distinct run on its own stated day.
 pub async fn sitting(room: &Surface, day: &str) -> String {
+    sitting_on(room, day, true).await
+}
+
+/// **A sitting stated on a day BEFORE the runs already there.** A run reads quiet only when
+/// the stated day is past its own last day, so in this frame the earlier sittings are still
+/// working and the boot offers them: that is the answer, so it is not asserted against.
+pub async fn sitting_in_the_past(room: &Surface, day: &str) -> String {
+    sitting_on(room, day, false).await
+}
+
+async fn sitting_on(room: &Surface, day: &str, later_than_the_rest: bool) -> String {
     let booted = room
         .must(
             "start_here",
@@ -78,7 +89,7 @@ pub async fn sitting(room: &Surface, day: &str) -> String {
         .filter(|run| run["state"] == "active")
         .collect();
     assert!(
-        working.is_empty(),
+        working.is_empty() || !later_than_the_rest,
         "the boot on {day} was offered a run still ACTIVE, so an earlier sitting did not go \
          quiet in this run's frame and the sweep answered on the clock instead: {working:?}",
     );

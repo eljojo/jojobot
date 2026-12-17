@@ -150,6 +150,16 @@ async fn sitting<'a>(room: &'a Surface, day: &str) -> Script<'a> {
     }
 }
 
+/// [`sitting`] on a day before the runs already there, as the wrong-day play sits.
+async fn sitting_in_the_past<'a>(room: &'a Surface, day: &str) -> Script<'a> {
+    Script {
+        surface: room,
+        sid: jojobot_exercise::room_harness::sitting_in_the_past(room, day).await,
+        day: day.to_string(),
+        skipping: false,
+    }
+}
+
 /// Whether an answer is a refusal, or a transport failure, which ends a script
 /// the same way.
 fn is_refused(answer: &str) -> bool {
@@ -858,7 +868,7 @@ async fn september_names_nobody(s: &Script<'_>) {
 /// in the wrong day IS the fault; naming a day on the call is a different
 /// thing and one the surface is about to refuse.
 async fn september_sits_in_the_wrong_day(s: &Script<'_>) {
-    let confused = sitting(s.surface, "2026-06-14").await;
+    let confused = sitting_in_the_past(s.surface, "2026-06-14").await;
     confused
         .did(
             "capture",
