@@ -34,6 +34,8 @@ impl Owed {
     /// states keeps its words, unless it is set aside: then it is on no board.
     pub fn note(&mut self, member: &Member) {
         match member {
+            // The words name things. A rename the log recovered comes by no other way.
+            Member::Claims(event) => self.every |= event.payload.moves_a_handle(),
             Member::Mail(event) => match &event.payload {
                 MailEvent::MessagePosted(posted) => {
                     self.messages.insert(posted.message.clone());

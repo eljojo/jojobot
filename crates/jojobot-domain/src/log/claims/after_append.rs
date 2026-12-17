@@ -6,6 +6,18 @@ use crate::log::Event;
 use crate::log::watch::Landed;
 use crate::memory::EntityId;
 
+impl ClaimEvent {
+    /// Whether the event moves a handle, so every text that names the thing reads otherwise.
+    pub fn moves_a_handle(&self) -> bool {
+        matches!(
+            self,
+            ClaimEvent::AddressRetired { .. }
+                | ClaimEvent::ObjectsMerged { .. }
+                | ClaimEvent::ObjectRedirected { .. }
+        )
+    }
+}
+
 /// **The things a batch touched and whether a handle moved**, read over the State the
 /// batch has been applied to.
 pub fn touched_by(state: &State, events: &[Event<ClaimEvent>]) -> Landed {
@@ -18,18 +30,14 @@ pub fn touched_by(state: &State, events: &[Event<ClaimEvent>]) -> Landed {
     };
     // Staged claims can name the survivor before the merge event, and an object
     // revision can name the new handle before its retirement. Publish the move first.
-    let moves_handle = |event: &Event<ClaimEvent>| {
-        matches!(
-            &event.payload,
-            ClaimEvent::AddressRetired { .. }
-                | ClaimEvent::ObjectsMerged { .. }
-                | ClaimEvent::ObjectRedirected { .. }
-        )
-    };
     for event in events
         .iter()
-        .filter(|event| moves_handle(event))
-        .chain(events.iter().filter(|event| !moves_handle(event)))
+        .filter(|event| event.payload.moves_a_handle())
+        .chain(
+            events
+                .iter()
+                .filter(|event| !event.payload.moves_a_handle()),
+        )
     {
         match &event.payload {
             ClaimEvent::ObjectCreated { object, .. }

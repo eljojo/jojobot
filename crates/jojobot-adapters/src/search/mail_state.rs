@@ -365,6 +365,38 @@ async fn a_message_that_names_a_thing_follows_the_thing() {
     );
 }
 
+/// **A rename whose outcome the store could not say reaches the mail** once a later write has
+/// recovered it, though the rename itself was answered as an error.
+#[tokio::test]
+async fn a_recovered_rename_reaches_the_message_that_names_the_thing() {
+    use jojobot_domain::log::testing::{Fault, FaultLog};
+    let board = Board::new().await;
+    added(&board.world, "thing:kettle", "Kettle").await;
+    board.post("the glaze is for @thing:kettle").await;
+    assert_eq!(board.hits("kettle").await.len(), 1);
+
+    board.world.log().inject(Fault::LandedWithNoFence).await;
+    board
+        .world
+        .writes
+        .rename_entity(
+            &EntityId("thing:kettle".into()),
+            &EntityId("thing:teapot".into()),
+            None,
+            jiff::civil::date(2026, 7, 2),
+            Override::none(),
+            None,
+        )
+        .await
+        .expect_err("the store cannot say what became of the rename");
+    board.post("the damper is hand-cut").await;
+
+    assert_eq!(
+        board.hits("teapot").await[0].body,
+        "the glaze is for @thing:teapot"
+    );
+}
+
 /// **A capture leaves the mail alone**: one document is written, for the claim.
 #[tokio::test]
 async fn a_capture_reads_no_mail() {
