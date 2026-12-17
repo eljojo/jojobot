@@ -708,18 +708,45 @@ pub fn render_messages<'a>(claims: &Claims, messages: impl Iterator<Item = &'a m
                     .chain(message.notes.as_deref())
             })
             .collect();
-        claims.roster_for(&texts)
+        let mut roster = write_names(claims, &texts);
+        let merged_markers: Vec<_> = roster
+            .known
+            .iter()
+            .filter(|entity| entity.merged_into.is_some())
+            .map(|entity| format!("{}/#", entity.id))
+            .collect();
+        // Renamed collections need their former marker. Merged collections keep
+        // their typed numbered spelling, as other readers do.
+        roster.known.retain(|entity| {
+            crate::memory::numbered::numbered_handle(&entity.id).is_none()
+                && !merged_markers.contains(&entity.id.0)
+        });
+        roster
+    };
+    let render = |text: &str| {
+        let (mut served, pieces) = mention::rendered_mapped(&roster.kinds, text, &roster);
+        // Missing members have no badge. Follow the collection's rename without
+        // writing the reader's unresolved marker into the stored message.
+        for piece in pieces.into_iter().rev() {
+            let handle = EntityId(text[piece.stored.start + 1..piece.stored.end].into());
+            let Some((collection, number)) = crate::memory::numbered::numbered_handle(&handle)
+            else {
+                continue;
+            };
+            if let Some(current) = claims.own_handle_named(&collection) {
+                let current = format!("@{current}/{number}");
+                served.replace_range(
+                    piece.served,
+                    &mention::rendered(&roster.kinds, &current, &roster),
+                );
+            }
+        }
+        served
     };
     for message in &mut messages {
-        message.body = mention::rendered(&roster.kinds, &message.body, &roster);
-        message.subject = message
-            .subject
-            .as_deref()
-            .map(|text| mention::rendered(&roster.kinds, text, &roster));
-        message.notes = message
-            .notes
-            .as_deref()
-            .map(|text| mention::rendered(&roster.kinds, text, &roster));
+        message.body = render(&message.body);
+        message.subject = message.subject.as_deref().map(render);
+        message.notes = message.notes.as_deref().map(render);
     }
 }
 

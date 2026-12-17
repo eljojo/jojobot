@@ -398,19 +398,38 @@ async fn a_rename_onto_a_handle_mail_names_as_unknown_serves_it_as_known() {
     assert_eq!(board.hits("kiln").await[0].body, state[0].body);
 }
 
-/// **A rename of a collection reaches mail that names it with a number it does not hold.**
+/// A collection rename rereads missing numbered mentions in both State and search.
+/// Found members use their own handles; missing numbers keep one unresolved marker.
 #[tokio::test]
 async fn a_rename_of_a_collection_rereads_mail_naming_a_number_it_lacks() {
+    let board = numbered_mail_board().await;
+    board
+        .post("the lid is on @topic:widgets/7 and @topic:widgets/32")
+        .await;
+    for (from, to) in [
+        ("topic:widgets", "topic:gamma"),
+        ("topic:gamma", "topic:delta"),
+    ] {
+        renamed(&board, from, to).await;
+        for _ in 0..3 {
+            let state = board.mail.scan_messages().await.unwrap();
+            let expected = format!("the lid is on @{to}/7 (no such handle) and @thing:kettle");
+            assert_eq!(state[0].body, expected);
+            assert_eq!(board.hits("lid").await[0].body, state[0].body);
+        }
+    }
+}
+
+async fn numbered_mail_board() -> Board {
     let board = Board::new().await;
     let collection = EntityId("topic:widgets".into());
     let member = EntityId("thing:kettle".into());
+    let writes = &board.world.writes;
     for (handle, name, parent) in [
         (&collection, "Widgets", None),
         (&member, "Kettle", Some(collection.clone())),
     ] {
-        board
-            .world
-            .writes
+        writes
             .add_entity(NewEntity {
                 parent,
                 ..NewEntity::new(handle.clone(), name, "fixture")
@@ -424,25 +443,93 @@ async fn a_rename_of_a_collection_rereads_mail_naming_a_number_it_lacks() {
         (&collection, "numbers_by", "number"),
         (&member, "number", "32"),
     ] {
-        let mut fact = NewFact::about(subject.clone(), "numbered", jiff::civil::date(2026, 7, 1));
+        let mut fact = jojobot_domain::memory::NewFact::about(
+            subject.clone(),
+            "numbered",
+            jiff::civil::date(2026, 7, 1),
+        );
         fact.fields = [(key.to_string(), value.to_string())].into();
         fact.sets = [key.to_string()].into();
-        board
-            .world
-            .writes
-            .capture(fact)
+        writes.capture(fact).await.unwrap().written().unwrap();
+    }
+    board
+}
+
+#[tokio::test]
+async fn mail_numbered_reader_keeps_one_marker_after_two_renames() {
+    let board = numbered_mail_board().await;
+    let posted = board
+        .post("see @topic:widgets/32 and @topic:widgets/7")
+        .await;
+    for (from, to) in [
+        ("topic:widgets", "topic:gamma"),
+        ("topic:gamma", "topic:delta"),
+    ] {
+        renamed(&board, from, to).await;
+        for _ in 0..3 {
+            let read = board.mail.message_by_id(&posted.id).await.unwrap().unwrap();
+            assert_eq!(
+                read.body,
+                format!("see @thing:kettle and @{to}/7 (no such handle)")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn mail_numbered_reader_keeps_a_merged_collection_spelling() {
+    let board = Board::new().await;
+    let writes = &board.world.writes;
+    for (handle, name, parent) in [
+        ("topic:gamma", "Gamma", None),
+        ("topic:epsilon", "Epsilon", None),
+        (
+            "thing:kettle",
+            "Kettle",
+            Some(EntityId("topic:epsilon".into())),
+        ),
+    ] {
+        writes
+            .add_entity(NewEntity {
+                parent,
+                ..NewEntity::new(EntityId(handle.into()), name, "fixture")
+            })
             .await
             .unwrap()
             .written()
             .unwrap();
     }
-    board.post("the lid is on @topic:widgets/7").await;
-    let premise = board.hits("lid").await[0].body.clone();
-    assert!(premise.contains("@topic:widgets/7"), "{premise}");
-    renamed(&board, "topic:widgets", "topic:gamma").await;
-    let state = board.mail.scan_messages().await.unwrap();
-    assert_ne!(state[0].body, premise, "the rename moves the State");
-    assert_eq!(board.hits("lid").await[0].body, state[0].body);
+    for (handle, key, value) in [
+        ("topic:gamma", "numbers_by", "number"),
+        ("topic:epsilon", "numbers_by", "number"),
+        ("thing:kettle", "number", "1"),
+    ] {
+        let mut fact = jojobot_domain::memory::NewFact::about(
+            EntityId(handle.into()),
+            "numbered",
+            jiff::civil::date(2026, 7, 1),
+        );
+        fact.fields = [(key.to_string(), value.to_string())].into();
+        fact.sets = [key.to_string()].into();
+        writes.capture(fact).await.unwrap().written().unwrap();
+    }
+    let posted = board.post("see @topic:gamma/1 and @topic:gamma/99").await;
+    writes
+        .merge(
+            &EntityId("topic:gamma".into()),
+            &EntityId("topic:epsilon".into()),
+            None,
+            jiff::civil::date(2026, 7, 2),
+            &EntityId("bot:alpha".into()),
+            None,
+        )
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        let read = board.mail.message_by_id(&posted.id).await.unwrap().unwrap();
+        assert_eq!(read.body, "see @topic:gamma/1 and @topic:gamma/99");
+        assert_eq!(board.hits("see").await[0].body, read.body);
+    }
 }
 
 /// **A rename whose outcome the store could not say reaches the mail** once a later write has
