@@ -1841,21 +1841,32 @@ fn entity_hit(
     handle: &EntityId,
     typed: Option<(&DeclaredType, bool)>,
 ) -> Result<Option<Hit>, MemoryError> {
-    let Some(page) = Reads::page_from(state, handle)? else {
-        return Ok(None);
+    // A thing is read from its row and what it holds, so its claims are not walked. A
+    // handle a merge took is served as the forwarding page it keeps.
+    let (entity, doc_id, fields) = match state.entity(handle).zip(state.resolve(&handle.0)) {
+        Some((entity, object)) => (entity, object.0.clone(), Reads::fields_from(state, handle)?),
+        None => {
+            let Some(page) = Reads::page_from(state, handle)? else {
+                return Ok(None);
+            };
+            let Some(entity) = page.entity else {
+                return Ok(None);
+            };
+            (entity, page.doc_id, page.fields)
+        }
     };
     let answers = typed.map(|(declared, strictly)| {
         declared
-            .matched_by(&page.fields)
+            .matched_by(&fields)
             .filter(|found| !strictly || found.complete())
     });
     if matches!(answers, Some(None)) {
         return Ok(None);
     }
-    Ok(page.entity.map(|entity| Hit::Entity {
+    Ok(Some(Hit::Entity {
         edges: state.edges_drawn_by(handle),
         entity,
-        doc_id: page.doc_id,
+        doc_id,
         answers: answers.flatten().map(Box::new),
     }))
 }
