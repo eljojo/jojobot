@@ -2,6 +2,16 @@ use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
 
+/// What `recall` serves for one subject's claims.
+async fn recall_of(jojobot: &Jojobot, subject: &str) -> serde_json::Value {
+    json_of(
+        &jojobot
+            .recall(Parameters(recall_args(subject)))
+            .await
+            .expect("recall ok"),
+    )
+}
+
 /// Copying a served place does not move the new entry or refuse its words.
 #[tokio::test]
 async fn read_keys_written_back_placement() {
@@ -18,12 +28,7 @@ async fn read_keys_written_back_placement() {
             .expect("move answers"),
     );
     assert_ne!(moved["status"], "blocked", "{moved}");
-    let read = json_of(
-        &jojobot
-            .recall(Parameters(recall_args("list:packing")))
-            .await
-            .expect("read"),
-    );
+    let read = recall_of(&jojobot, "list:packing").await;
     let fields: std::collections::BTreeMap<String, String> =
         serde_json::from_value(read["objects"][0]["facts"][0]["fields"].clone())
             .expect("served fields");
@@ -54,12 +59,7 @@ async fn read_keys_written_back_placement() {
             .contains("server"),
         "{landed}"
     );
-    let read = json_of(
-        &jojobot
-            .recall(Parameters(recall_args("list:packing")))
-            .await
-            .expect("read"),
-    );
+    let read = recall_of(&jojobot, "list:packing").await;
     let copied = read["objects"][0]["facts"]
         .as_array()
         .expect("claims")
@@ -958,14 +958,7 @@ async fn a_recall_says_whether_the_snooze_day_is_in_force() {
     let jojobot = handler();
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
     let snooze_of = |body: &serde_json::Value| body["objects"][0]["snooze"].clone();
-    let recalled = || async {
-        json_of(
-            &jojobot
-                .recall(Parameters(recall_args("rhythm:descale")))
-                .await
-                .expect("recall ok"),
-        )
-    };
+    let recalled = || async { recall_of(&jojobot, "rhythm:descale").await };
 
     assert_eq!(
         snooze_of(&recalled().await),
@@ -1662,12 +1655,7 @@ async fn a_backdated_claim_is_receipted_as_of_today() {
 
     // The same record, read back in the same run: a caller meeting two
     // answers has no way to tell which one this session believes.
-    let read = json_of(
-        &jojobot
-            .recall(Parameters(recall_args("person:alpha")))
-            .await
-            .expect("recall ok"),
-    );
+    let read = recall_of(&jojobot, "person:alpha").await;
     assert_eq!(
         read["objects"][0]["facts"][0]["stale"], receipt["stale"],
         "the receipt and the read disagree about the same record in one run: {read}",
@@ -1873,12 +1861,7 @@ async fn a_capture_carries_fields_with_no_label_and_reads_its_keys_back() {
 
     // …and they are on the record a later reader takes, not only in the
     // answer to the write.
-    let recalled = json_of(
-        &jojobot
-            .recall(Parameters(recall_args("person:alpha")))
-            .await
-            .expect("recall ok"),
-    );
+    let recalled = recall_of(&jojobot, "person:alpha").await;
     assert_eq!(
         recalled["objects"][0]["facts"][0]["sets"]["mood"], "delighted",
         "{recalled}"
@@ -1936,12 +1919,7 @@ async fn a_ref_to_an_entity_nobody_created_is_blocked_and_writes_nothing() {
 
     // …and the fact did not land either: a record is one write, so a ref it
     // could not resolve takes the whole thing with it.
-    let recalled = json_of(
-        &jojobot
-            .recall(Parameters(recall_args("person:alpha")))
-            .await
-            .expect("recall ok"),
-    );
+    let recalled = recall_of(&jojobot, "person:alpha").await;
     assert!(
         recalled["objects"][0]["facts"]
             .as_array()
@@ -2154,12 +2132,7 @@ async fn capture_draws_an_edge_and_renders_its_writable_shape() {
     assert_eq!(captured["edge"]["type"], "membership");
     assert_eq!(captured["edge"]["object"], "org:springfield-town-council");
 
-    let recalled = json_of(
-        &jojobot
-            .recall(Parameters(recall_args("alpha")))
-            .await
-            .expect("recall ok"),
-    );
+    let recalled = recall_of(&jojobot, "alpha").await;
     assert_eq!(
         recalled["objects"][0]["facts"][0]["edge"]["type"],
         "membership"
@@ -2235,12 +2208,7 @@ async fn a_blocked_edge_object_returns_candidates() {
     assert_eq!(body["candidates"][0]["handle"], "place:shelbyville");
     assert_eq!(body["candidates"][0]["type"], "Place");
 
-    let recalled = json_of(
-        &jojobot
-            .recall(Parameters(recall_args("alpha")))
-            .await
-            .expect("recall ok"),
-    );
+    let recalled = recall_of(&jojobot, "alpha").await;
     assert!(
         recalled["objects"][0]["facts"]
             .as_array()
@@ -2258,12 +2226,7 @@ async fn capture_then_recall_through_the_handler() {
     let captured = capture_ok(&jojobot, capture_args("alpha", "drinks oat milk")).await;
     assert_eq!(captured["subject"], "person:alpha");
 
-    let body = json_of(
-        &jojobot
-            .recall(Parameters(recall_args("alpha")))
-            .await
-            .expect("recall ok"),
-    );
+    let body = recall_of(&jojobot, "alpha").await;
     assert_eq!(body["objects"][0]["id"], "person:alpha");
     let facts = body["objects"][0]["facts"]
         .as_array()
@@ -2327,12 +2290,7 @@ async fn a_derived_from_must_name_a_claim_that_exists() {
         "the addresses that DO exist are what makes it repairable: {refused}"
     );
 
-    let recalled = json_of(
-        &jojobot
-            .recall(Parameters(recall_args("person:alpha")))
-            .await
-            .expect("recall answers"),
-    );
+    let recalled = recall_of(&jojobot, "person:alpha").await;
     assert_eq!(
         recalled["objects"][0]["facts"]
             .as_array()
@@ -2421,12 +2379,7 @@ async fn the_standing_argument_travels_and_reads_back() {
     assert_eq!(captured["standing"], "open");
 
     // …and it is on the page, not just in the answer.
-    let recalled = json_of(
-        &jojobot
-            .recall(Parameters(recall_args("person:alpha")))
-            .await
-            .expect("recall answers"),
-    );
+    let recalled = recall_of(&jojobot, "person:alpha").await;
     assert_eq!(
         recalled["objects"][0]["facts"][0]["standing"], "open",
         "{recalled}"
@@ -4698,12 +4651,7 @@ async fn a_stored_link_pasted_into_words_follows_the_target_of_its_handle() {
         jojobot_domain::memory::marked_stored_handle(&world.key_of("thing:handcart"))
     );
     let landed = capture_ok(&jojobot, capture_args("thing:kettle", &words)).await;
-    let read = json_of(
-        &jojobot
-            .recall(Parameters(recall_args("thing:kettle")))
-            .await
-            .expect("read"),
-    );
+    let read = recall_of(&jojobot, "thing:kettle").await;
     assert!(
         read["objects"][0]["facts"]
             .as_array()
