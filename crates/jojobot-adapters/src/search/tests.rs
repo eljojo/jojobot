@@ -588,6 +588,31 @@ async fn a_folded_page_found_by_its_prose_carries_no_edges_of_the_survivor() {
     assert!(edges.is_empty(), "the folded page draws none: {edges:?}");
 }
 
+/// **One delivery that names a thing twice writes it once.** The thing has not changed, so
+/// nothing is written at all.
+#[tokio::test]
+async fn a_thing_named_by_two_changes_of_one_delivery_is_taken_once() {
+    use crate::writer::publish::{Change, Subscriber};
+    let (world, store, _retrieval) = an_index_over_the_log().await;
+    let (pet, _) = a_pet_and_the_person_who_keeps_it(&store).await;
+    let index = world.indexed.index();
+    let written = || {
+        index
+            .documents_written
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let before = written();
+    let change = || Change::Things {
+        touched: vec![pet.clone()],
+        names_changed: false,
+        generation: None,
+    };
+
+    world.indexed.changed(&[change(), change()]).await;
+
+    assert_eq!(written(), before, "the index held the thing as it stands");
+}
+
 /// **An archive and a restore each reach the index with nothing refreshed, and
 /// each answers as a real scan would.** The oracle is a scan forced by a row
 /// staged past the writes.

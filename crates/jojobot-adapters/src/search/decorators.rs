@@ -236,6 +236,8 @@ impl crate::writer::publish::Subscriber for IndexedMemory {
     async fn changed(&self, changes: &[crate::writer::publish::Change]) {
         use crate::writer::publish::Change;
         let mut things: Vec<EntityId> = Vec::new();
+        // A thing two changes name is read and written once.
+        let mut named = HashSet::new();
         let mut whole = false;
         for change in changes {
             let Change::Things {
@@ -253,7 +255,7 @@ impl crate::writer::publish::Subscriber for IndexedMemory {
             // **A change that names nothing and moved names is a change of unknown
             // reach**, so a filled index reads the whole corpus again.
             whole |= *names_changed && touched.is_empty();
-            things.extend(touched.iter().cloned());
+            things.extend(touched.iter().filter(|thing| named.insert(*thing)).cloned());
         }
         let level = if whole && self.index.memory_is_loaded() {
             self.fill().await.map(drop)
