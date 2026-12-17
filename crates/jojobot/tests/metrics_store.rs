@@ -665,7 +665,8 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
         ))
         .await
         .expect("the bot is added");
-    let at: jiff::Timestamp = "2026-10-24T12:00:00Z".parse().unwrap();
+    // A run that began long ago and never wrote reads as abandoned, so it began now.
+    let at = jiff::Timestamp::now();
     world
         .sessions
         .begin(

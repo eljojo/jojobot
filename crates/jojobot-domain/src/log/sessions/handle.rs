@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use jiff::{Timestamp, civil::Date};
 
-use super::{Board, IssueKey, Prepared, Run, Started, State, Summary, UsageKey, Verifier, Window};
+use super::{Board, IssueKey, Prepared, Run, Started, Summary, UsageKey, Verifier, Window};
 use crate::log::claims::{Serial, State as Claims};
 use crate::log::command::Log;
 use crate::log::projection::{FamilyPort, FamilyView, Member};
@@ -144,7 +144,9 @@ impl Sessions {
         now: Timestamp,
         today: Option<Date>,
     ) -> Result<Board, SessionError> {
-        self.ask(|view| {
+        // A State that is not lent is a store that could not be reached, which a retry can
+        // outlast; a run that does not read is damage, and comes back as such.
+        self.read(|view| {
             let owner = owner_of(view.claims, bot)?;
             let mut board = super::find(view.sessions, owner, now, today)?;
             for run in board
@@ -156,6 +158,11 @@ impl Sessions {
                 rendered_run(view.claims, run);
             }
             Ok(board)
+        })
+        .unwrap_or_else(|| {
+            Err(SessionError::Store(
+                "the sessions State is not available".into(),
+            ))
         })
     }
 

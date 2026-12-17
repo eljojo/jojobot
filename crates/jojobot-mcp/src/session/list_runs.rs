@@ -308,7 +308,14 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
 
-        let active = run(&jojobot, "gamma", 1, "chasing the flaky test").await;
+        let active = seed_run(
+            &jojobot,
+            "gamma",
+            fixture_sid(1).as_str(),
+            "chasing the flaky test",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1),
+        )
+        .await;
         let wrapped = run(&jojobot, "gamma", 2, "a finished piece of work").await;
         close_seeded(
             &jojobot,

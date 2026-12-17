@@ -2106,9 +2106,10 @@ mod tests {
             // The next write must continue that session rather than mint a second.
             journal_entry(&jojobot, &sid, "the second beat").await;
 
+            let now = jiff::Timestamp::now();
             let live: Vec<jojobot_domain::log::sessions::Run> = runs_of(&jojobot, "gamma")
                 .into_iter()
-                .filter(|s| !s.state.is_terminal())
+                .filter(|s| !s.read_state(now, None).is_terminal())
                 .collect();
             assert_eq!(
                 live.len(),
