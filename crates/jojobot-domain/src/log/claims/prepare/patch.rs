@@ -86,11 +86,7 @@ fn served(state: &State, fold: &BTreeMap<String, String>) -> BTreeMap<String, St
 fn held_classes(state: &State, record: &RecordId) -> BTreeMap<String, WriteClass> {
     let mut held = BTreeMap::new();
     for (object, key) in state.streams_written_by(record) {
-        let Some(write) = state
-            .streams
-            .get(&(object, key.clone()))
-            .and_then(|stream| stream.iter().rev().find(|write| &write.record == record))
-        else {
+        let Some(write) = state.newest_write(record, &object, &key) else {
             continue;
         };
         if matches!(write.write, FieldValue::Set(_)) {

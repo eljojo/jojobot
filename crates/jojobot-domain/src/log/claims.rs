@@ -731,6 +731,7 @@ impl State {
             .map(|(object, _)| object.clone())
             .collect();
         self.rebuild_kind_snapshot();
+        self.rebuild_write_selectors();
         self.rebuild_derived();
         Ok(self)
     }
@@ -1490,9 +1491,9 @@ impl State {
             // own stream too, so every writer of the joined stream names again.
             moved_writers.extend(target.iter().map(|write| write.record.clone()));
             self.payload.bytes = self.payload.bytes - before + stream_bytes(&key, target);
-            let highest = target.iter().map(|write| write.ordinal).max();
             self.indexes
-                .moved_stream(&folded_key, &survivor_key, highest, &writers);
+                .moved_stream(&folded_key, &survivor_key, target);
+            self.refresh_holding(survivor, &key);
             moved_writers.extend(writers);
         }
         // Interleaving the writes can change which write of a key is a record's

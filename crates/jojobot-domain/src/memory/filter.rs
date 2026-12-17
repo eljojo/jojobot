@@ -782,12 +782,55 @@ enum ReadAs {
 }
 
 /// A value, read.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, PartialOrd)]
 enum Sortable {
     Text(String),
     Number(f64),
     Date(jiff::civil::Date),
 }
+
+/// A parsed ordering value. Missing values follow held values in either direction.
+#[derive(Debug, Clone)]
+pub(crate) struct OrderKey {
+    value: Option<Sortable>,
+    descending: bool,
+}
+
+impl Ord for OrderKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match self.descending.cmp(&other.descending) {
+            Ordering::Equal => {}
+            direction => return direction,
+        }
+        match (&self.value, &other.value) {
+            (Some(a), Some(b)) => {
+                // One key is read one way, so a pair never mixes.
+                let ascending = a.partial_cmp(b).expect("finite ordering values");
+                if self.descending {
+                    ascending.reverse()
+                } else {
+                    ascending
+                }
+            }
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
+    }
+}
+
+impl PartialOrd for OrderKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl PartialEq for OrderKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+impl Eq for OrderKey {}
 
 impl Order {
     /// An ordering by this key in this direction.
@@ -856,8 +899,7 @@ impl Order {
     }
 
     /// **The type this ordering reads its key as when it is a date or a number**,
-    /// and `None` when it reads it as text. A window over an ordering is served
-    /// only for these two.
+    /// and `None` when it reads it as text. Only these two can order index shells.
     pub fn reads_as(
         &self,
         kinds: &super::kinds::KindSet,
@@ -886,6 +928,47 @@ impl Order {
         }
     }
 
+    pub(crate) fn key(
+        &self,
+        value: Option<&str>,
+        kinds: &super::kinds::KindSet,
+        declared: &[DeclaredType],
+        kind: Option<&str>,
+    ) -> OrderKey {
+        OrderKey {
+            value: value.and_then(|value| Self::read(value, self.read_as(kinds, declared, kind))),
+            descending: self.direction == Direction::Descending,
+        }
+    }
+
+    /// Whether text ordering needs to disclose values that look like dates or numbers.
+    pub(crate) fn describe<T>(
+        &self,
+        items: &[T],
+        fields_of: impl Fn(&T) -> Option<&BTreeMap<String, String>>,
+        kinds: &super::kinds::KindSet,
+        declared: &[DeclaredType],
+        kind: Option<&str>,
+    ) -> Ordered {
+        let read_as = self.read_as(kinds, declared, kind);
+        let said_text = declares(kinds, declared, kind, &self.key, |field| {
+            field.holds == ValueType::Text
+        });
+        let looks_otherwise = read_as == ReadAs::Text
+            && !said_text
+            && items.iter().any(|item| {
+                fields_of(item)
+                    .and_then(|fields| fields.get(&self.key))
+                    .is_some_and(|held| {
+                        Order::read(held, ReadAs::Number).is_some()
+                            || Order::read(held, ReadAs::Date).is_some()
+                    })
+            });
+        Ordered {
+            read_as_text_though_it_looks_otherwise: looks_otherwise,
+        }
+    }
+
     /// **Put the items in order.** `fields_of` gives the bag an item is ordered
     /// by, or nothing for an item with no fields. `kind` is the kind the
     /// selection names, as for [`Filter::validate`].
@@ -897,53 +980,19 @@ impl Order {
         declared: &[DeclaredType],
         kind: Option<&str>,
     ) -> Ordered {
-        use std::cmp::Ordering;
+        let ordered = self.describe(items, &fields_of, kinds, declared, kind);
         let read_as = self.read_as(kinds, declared, kind);
-        fn held<'a, T>(
-            fields_of: &impl Fn(&T) -> Option<&BTreeMap<String, String>>,
-            item: &'a T,
-            key: &str,
-        ) -> Option<&'a String> {
-            fields_of(item).and_then(|fields| fields.get(key))
-        }
-        let value = |item: &T| {
-            held(&fields_of, item, &self.key).and_then(|held| Order::read(held, read_as))
-        };
-        let said_text = declares(kinds, declared, kind, &self.key, |field| {
-            field.holds == ValueType::Text
-        });
-        let looks_otherwise = read_as == ReadAs::Text
-            && !said_text
-            && items.iter().any(|item| {
-                held(&fields_of, item, &self.key).is_some_and(|held| {
-                    Order::read(held, ReadAs::Number).is_some()
-                        || Order::read(held, ReadAs::Date).is_some()
-                })
-            });
         // A stable sort, so ties keep the order the items came in.
-        items.sort_by(|a, b| match (value(a), value(b)) {
-            (Some(a), Some(b)) => {
-                let ascending = match (&a, &b) {
-                    (Sortable::Number(a), Sortable::Number(b)) => {
-                        a.partial_cmp(b).unwrap_or(Ordering::Equal)
-                    }
-                    (Sortable::Date(a), Sortable::Date(b)) => a.cmp(b),
-                    (Sortable::Text(a), Sortable::Text(b)) => a.cmp(b),
-                    // One key is read one way, so a pair never mixes.
-                    _ => Ordering::Equal,
-                };
-                match self.direction {
-                    Direction::Ascending => ascending,
-                    Direction::Descending => ascending.reverse(),
-                }
-            }
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => Ordering::Equal,
-        });
-        Ordered {
-            read_as_text_though_it_looks_otherwise: looks_otherwise,
-        }
+        #[cfg(test)]
+        crate::log::claims::State::note_recall_sort(items.len());
+        let rank = |item: &T| OrderKey {
+            value: fields_of(item)
+                .and_then(|fields| fields.get(&self.key))
+                .and_then(|held| Self::read(held, read_as)),
+            descending: self.direction == Direction::Descending,
+        };
+        items.sort_by_key(rank);
+        ordered
     }
 }
 

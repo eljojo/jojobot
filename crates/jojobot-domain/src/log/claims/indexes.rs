@@ -35,6 +35,36 @@ pub struct Located {
 
 /// A numbered member: the container, the key it numbers by, and the number.
 type Seat = (ObjectId, String, u64);
+type RecordStreams = SharedMap<RecordId, BTreeMap<(ObjectId, KeyId), usize>>;
+
+// Snapshots keep stream membership in the shape older readers use. Positions
+// are rebuilt before a restored State serves a read.
+fn write_memberships<S: serde::Serializer>(
+    written_by: &RecordStreams,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(
+        written_by
+            .iter()
+            .map(|(record, streams)| (record, streams.keys().collect::<Vec<_>>())),
+    )
+}
+
+fn read_memberships<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<RecordStreams, D::Error> {
+    let members: BTreeMap<RecordId, BTreeSet<(ObjectId, KeyId)>> =
+        serde::Deserialize::deserialize(deserializer)?;
+    Ok(members
+        .into_iter()
+        .map(|(record, streams)| {
+            (
+                record,
+                streams.into_iter().map(|stream| (stream, 0)).collect(),
+            )
+        })
+        .collect())
+}
 
 /// **The maps [`State::apply`] keeps.** A merge moves the folded object's
 /// projections to its survivor; spellings retain the object that bound them.
@@ -79,8 +109,17 @@ pub(super) struct Indexes {
     built_on: SharedMap<RecordId, BTreeSet<RecordId>>,
     /// The objects whose parent is the key.
     children: SharedMap<ObjectId, BTreeSet<ObjectId>>,
-    /// The streams each claim wrote to: a revision changes what they fold to.
-    written_by: SharedMap<RecordId, BTreeSet<(ObjectId, KeyId)>>,
+    /// The streams each claim wrote to and its newest write's position. Rebuilt
+    /// from the streams at restore, so old snapshots need no selector encoding.
+    #[serde(
+        serialize_with = "write_memberships",
+        deserialize_with = "read_memberships"
+    )]
+    #[schemars(with = "BTreeMap<RecordId, BTreeSet<(ObjectId, KeyId)>>")]
+    written_by: RecordStreams,
+    #[serde(skip)]
+    #[schemars(skip)]
+    holding: SharedMap<(ObjectId, KeyId), usize>,
     /// Each seat to the members that hold it; two only if the writes disagree.
     #[serde(with = "crate::log::shared_map::entries")]
     #[schemars(with = "Vec<(Seat, BTreeSet<ObjectId>)>")]
@@ -99,23 +138,22 @@ pub(super) struct Indexes {
 }
 
 impl Indexes {
-    /// A merge moved a stream: `highest` is the top ordinal it has now.
+    /// A merge moved a stream and changed each writer's newest position.
     pub(super) fn moved_stream(
         &mut self,
         folded: &(ObjectId, KeyId),
         survivor: &(ObjectId, KeyId),
-        highest: Option<u64>,
-        writers: &BTreeSet<RecordId>,
+        writes: &[super::Write],
     ) {
         // The claims that wrote the stream wrote it under its new place.
-        for record in writers {
-            if let Some(streams) = self.written_by.get_mut(record) {
-                streams.remove(folded);
-                streams.insert(survivor.clone());
-            }
+        for (at, write) in writes.iter().enumerate() {
+            let streams = self.written_by.entry(write.record.clone()).or_default();
+            streams.remove(folded);
+            streams.insert(survivor.clone(), at);
         }
         self.top_ordinal.remove(folded);
-        match highest {
+        self.holding.remove(folded);
+        match writes.iter().map(|write| write.ordinal).max() {
             Some(top) => self.top_ordinal.insert(survivor.clone(), top),
             None => self.top_ordinal.remove(survivor),
         };
@@ -163,8 +201,50 @@ impl State {
         self.indexes
             .written_by
             .get(record)
-            .map(|streams| streams.iter().cloned().collect())
+            .map(|streams| streams.keys().cloned().collect())
             .unwrap_or_default()
+    }
+
+    pub(super) fn newest_write(
+        &self,
+        record: &RecordId,
+        subject: &ObjectId,
+        key: &KeyId,
+    ) -> Option<&super::Write> {
+        let stream = (subject.clone(), key.clone());
+        self.streams
+            .get(&stream)?
+            .get(*self.indexes.written_by.get(record)?.get(&stream)?)
+    }
+
+    pub(super) fn refresh_holding(&mut self, subject: &ObjectId, key: &KeyId) {
+        let stream = (subject.clone(), key.clone());
+        match self
+            .streams
+            .get(&stream)
+            .and_then(|writes| self.holding_index(writes))
+        {
+            Some(at) => self.indexes.holding.insert(stream, at),
+            None => self.indexes.holding.remove(&stream),
+        };
+    }
+
+    pub(super) fn rebuild_write_selectors(&mut self) {
+        self.indexes.written_by.clear();
+        self.indexes.holding.clear();
+        for (stream, writes) in &self.streams {
+            for (at, write) in writes.iter().enumerate() {
+                self.indexes
+                    .written_by
+                    .entry(write.record.clone())
+                    .or_default()
+                    .insert(stream.clone(), at);
+            }
+        }
+        let streams: Vec<_> = self.streams.keys().cloned().collect();
+        for (subject, key) in streams {
+            self.refresh_holding(&subject, &key);
+        }
     }
 
     /// **The survivor's own current handle.** Numbered aliases and spellings
@@ -472,14 +552,7 @@ impl State {
         }
         self.index_claim(record, claim, false);
         // The claim's status or standing decides what its writes fold to.
-        let wrote: Vec<(ObjectId, KeyId)> = self
-            .indexes
-            .written_by
-            .get(record)
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect();
+        let wrote = self.streams_written_by(record);
         let subjects: BTreeSet<ObjectId> =
             wrote.iter().map(|(subject, _)| subject.clone()).collect();
         for (subject, key) in wrote {
@@ -578,7 +651,12 @@ impl State {
             .written_by
             .entry(record.clone())
             .or_default()
-            .insert(stream);
+            .insert(
+                stream.clone(),
+                self.streams
+                    .get(&stream)
+                    .map_or(0, |writes| writes.len() - 1),
+            );
         self.refresh_written(subject, key);
         // Only the write just applied issues a number, and only while the
         // container numbers by the key; a revision later reads no stream's last.
@@ -594,10 +672,7 @@ impl State {
     pub(super) fn refresh_naming(&mut self, record: &RecordId) {
         let mut now: BTreeSet<ObjectId> = BTreeSet::new();
         for (subject, key) in self.streams_written_by(record) {
-            let newest = self
-                .streams
-                .get(&(subject, key))
-                .and_then(|stream| stream.iter().rev().find(|write| write.record == *record));
+            let newest = self.newest_write(record, &subject, &key);
             if let Some(write) = newest
                 && matches!(write.write, super::FieldValue::Set(_))
             {
@@ -799,8 +874,8 @@ impl State {
     /// Read from the streams of the thing alone.
     fn links_computed(&self, subject: &ObjectId) -> BTreeSet<ObjectId> {
         let mut out = BTreeSet::new();
-        for (_, stream) in self.streams_of(subject) {
-            if let Some(write) = self.holding_write(stream) {
+        for (key, _) in self.streams_of(subject) {
+            if let Some(write) = self.holding_write(subject, key) {
                 out.extend(self.survivors_of(&write.targets));
             }
         }
@@ -815,15 +890,15 @@ impl State {
     /// thing holds. A key a clear holds points at none, so no clear is returned,
     /// and an older write does not return. The one owner of that choice, for the
     /// link maps and for the scan.
-    pub(super) fn holding_write<'a>(
-        &'a self,
-        stream: &'a [super::Write],
-    ) -> Option<&'a super::Write> {
+    fn holding_index(&self, stream: &[super::Write]) -> Option<usize> {
         // A write joins the end of its stream, and a merge sorts the streams it joins
         // by ordinal; the ordinal says which write is newest.
-        let mut reaching: Vec<&super::Write> = stream
+        let mut reaching: Vec<_> = stream
             .iter()
-            .filter(|write| {
+            .enumerate()
+            .filter(|(_, write)| {
+                #[cfg(test)]
+                super::reads::apply_cost_tests::note(1);
                 memory::reaches_the_thing(write.class)
                     && self
                         .records
@@ -831,22 +906,29 @@ impl State {
                         .is_some_and(|record| record.claim.status == FactStatus::Active)
             })
             .collect();
-        reaching.sort_by_key(|write| write.ordinal);
-        let mut holder: Option<&super::Write> = None;
-        for write in reaching {
+        reaching.sort_by_key(|(_, write)| write.ordinal);
+        let mut holder: Option<usize> = None;
+        for (at, write) in reaching {
             let effect = match write.write {
                 FieldValue::Set(_) => memory::KeyEffect::Sets,
                 FieldValue::Clear => memory::KeyEffect::Clears,
                 FieldValue::Removed => memory::KeyEffect::Removes,
             };
-            let held = holder.map(|held| &held.record);
+            let held = holder.map(|held| &stream[held].record);
             holder = match memory::holder_after(held, &write.record, effect) {
-                Some(_) if effect == memory::KeyEffect::Sets => Some(write),
+                Some(_) if effect == memory::KeyEffect::Sets => Some(at),
                 Some(_) => holder,
                 None => None,
             };
         }
         holder
+    }
+
+    pub(super) fn holding_write(&self, subject: &ObjectId, key: &KeyId) -> Option<&super::Write> {
+        let stream = (subject.clone(), key.clone());
+        self.streams
+            .get(&stream)?
+            .get(*self.indexes.holding.get(&stream)?)
     }
 
     /// The merge survivors of some objects, each once, in the order first met.
@@ -931,10 +1013,7 @@ impl State {
     /// **The objects a thing points at under one key now**, as merge survivors.
     /// Read from the one stream the key names, so it costs one lookup and no walk.
     pub fn links_from_key(&self, subject: &ObjectId, key: &KeyId) -> BTreeSet<ObjectId> {
-        let subject = self.survivor(subject).clone();
-        self.streams
-            .get(&(subject, key.clone()))
-            .and_then(|stream| self.holding_write(stream))
+        self.holding_write(self.survivor(subject), key)
             .map(|write| self.survivors_of(&write.targets).into_iter().collect())
             .unwrap_or_default()
     }
@@ -1105,6 +1184,7 @@ impl State {
     /// nothing: a number is issued by the write that makes it and by no later
     /// revision ([`Self::issue_written`]).
     fn refresh_written(&mut self, subject: &ObjectId, key: &KeyId) {
+        self.refresh_holding(subject, key);
         // What the thing holds is folded again, so a read takes the held fold.
         self.refold(subject);
         if key.0 == NUMBERS_BY {

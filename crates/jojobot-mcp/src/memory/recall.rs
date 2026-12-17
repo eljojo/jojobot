@@ -2445,7 +2445,9 @@ impl Jojobot {
         let board_requested = view_named
             .as_deref()
             .is_some_and(|name| view_handle(name).as_str() == "view:board");
-        let window = (as_of.is_none()
+        // A named read pages records; its offset never cuts an object window.
+        let window = (query.select.subject.is_none()
+            && as_of.is_none()
             && args.values.is_none()
             && !args.backing.unwrap_or(false)
             && wanted_status.is_none()

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use super::{ObjectBody, ObjectVersion, Revision, State};
 use crate::actor::Actor;
-use crate::log::claims::{ClaimBody, ObjectSnapshot};
+use crate::log::claims::{ClaimBody, FieldValue, KeyId, ObjectSnapshot};
 use crate::log::{ObjectId, RecordId};
 use crate::memory::{
     ClaimWrite, Edge, EdgeShape, EntityId, EntitySnapshot, EntityVersion, FactAddress, FactId,
@@ -226,15 +226,30 @@ impl State {
         if self.redirects.contains_key(object) {
             return Vec::new();
         }
-        let mut writes = self
-            .trails_of(object, Some(key))
-            .history
-            .remove(key)
-            .unwrap_or_default();
-        for write in &mut writes {
-            write.fact.home = served(self, &ObjectId(write.fact.home.0.clone()));
+        let stream = self.streams.get(&(object.clone(), KeyId(key.to_string())));
+        #[cfg(test)]
+        if stream.is_some() {
+            super::apply_cost_tests::note(2);
         }
+        let mut writes: Vec<_> = stream
+            .into_iter()
+            .flatten()
+            .filter(|write| crate::memory::reaches_the_thing(write.class))
+            .collect();
+        writes.sort_by_key(|write| write.ordinal);
         writes
+            .into_iter()
+            .filter_map(|write| {
+                let record = self.records.get(&write.record)?;
+                let value = match &write.write {
+                    FieldValue::Set(value) => Some(self.forwarded_value(value)),
+                    FieldValue::Clear | FieldValue::Removed => None,
+                };
+                let mut write = self.history_write(write, record, value);
+                write.fact.home = served(self, &ObjectId(write.fact.home.0.clone()));
+                Some(write)
+            })
+            .collect()
     }
 
     /// **The keys the claim at `label` keeps off its thing**: its newest write of
@@ -258,22 +273,14 @@ impl State {
         };
         let mut kept = std::collections::BTreeSet::new();
         for (subject, key) in self.streams_written_by(record) {
-            let Some(stream) = self.streams.get(&(subject, key.clone())) else {
+            let Some(write) = self.newest_write(record, &subject, &key) else {
                 continue;
             };
-            let mut mine: Vec<&super::super::Write> = stream
-                .iter()
-                .filter(|write| &write.record == record)
-                .collect();
-            mine.sort_by_key(|write| write.ordinal);
-            let mut held = None;
-            for write in mine {
-                held = match write.write {
-                    super::super::FieldValue::Set(_) => Some(write.class),
-                    _ => None,
-                };
-            }
-            if held.is_some_and(|class| !crate::memory::reaches_the_thing(class)) {
+            #[cfg(test)]
+            super::apply_cost_tests::note(0);
+            if matches!(write.write, FieldValue::Set(_))
+                && !crate::memory::reaches_the_thing(write.class)
+            {
                 kept.insert(key.0.clone());
             }
         }

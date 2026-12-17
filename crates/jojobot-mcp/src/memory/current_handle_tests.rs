@@ -236,6 +236,107 @@ async fn a_read_of_a_named_thing_lists_no_second_time_to_find_it() {
     }
 }
 
+#[tokio::test]
+async fn fields_from_apply_named_offsets_page_records_and_browse_offsets_page_objects() {
+    let handler = handler();
+    for handle in ["work:alpha", "work:beta", "work:gamma"] {
+        ensure(&handler, handle).await;
+    }
+    let declaration = json_of(
+        &handler
+            .declare_type(args(
+                &handler,
+                json!({
+                    "name": "alpha", "fields": [{"key": "mood", "holds": "number"}]
+                }),
+            ))
+            .await
+            .expect("the type is declared"),
+    );
+    assert_ne!(declaration["status"], "blocked", "{declaration}");
+    for mood in ["1", "2", "3", "4"] {
+        set(&handler, "work:alpha", "mood", mood).await;
+    }
+    set(&handler, "work:beta", "mood", "1").await;
+    set(&handler, "work:gamma", "mood", "2").await;
+    let sid = writing_as(&handler);
+    let mut pages = Vec::new();
+    for sent in [
+        json!({"subject": "work:alpha", "facts": true, "reship": true,
+               "order": {"key": "mood"}}),
+        json!({"subject": "work:alpha", "facts": true, "reship": true,
+               "order": {"key": "mood"}, "offset": 1}),
+        json!({"kind": "work", "facts": true, "reship": true,
+               "order": {"key": "mood"}, "offset": 1}),
+    ] {
+        let answer = handler
+            .recall(args(&handler, sent))
+            .await
+            .expect("recall answers");
+        pages.push(delivered(&handler, answer, Some(&sid), "recall").await);
+    }
+    let all = pages[0]["objects"][0]["facts"].as_array().expect("facts");
+    assert_eq!(all.len(), 4, "{}", pages[0]);
+    assert_eq!(pages[1]["count"], 1, "{}", pages[1]);
+    assert_eq!(
+        pages[1]["objects"][0]["facts"]
+            .as_array()
+            .expect("remaining facts")
+            .iter()
+            .map(|fact| &fact["address"])
+            .collect::<Vec<_>>(),
+        all[1..]
+            .iter()
+            .map(|fact| &fact["address"])
+            .collect::<Vec<_>>()
+    );
+    let browsed: Vec<_> = pages[2]["objects"]
+        .as_array()
+        .expect("objects")
+        .iter()
+        .map(|object| object["id"].as_str().expect("a handle"))
+        .collect();
+    assert_eq!(browsed, ["work:gamma", "work:alpha"], "{}", pages[2]);
+}
+
+#[tokio::test]
+async fn fields_from_apply_named_view_offsets_keep_the_deferred_object_window() {
+    let handler = handler_shipped();
+    for sent in [
+        json!({"kind": "project", "handle": "sigma", "name": "sigma",
+               "source": "test-fixture"}),
+        json!({"kind": "work", "handle": "kappa", "name": "kappa",
+               "source": "test-fixture", "parent": "project:sigma"}),
+    ] {
+        let answer = json_of(
+            &handler
+                .add_entity(args(&handler, sent))
+                .await
+                .expect("add answers"),
+        );
+        assert_ne!(answer["status"], "blocked", "{answer}");
+    }
+    set(&handler, "work:kappa", "status", "next").await;
+    for view in ["board", "ready"] {
+        let mut pages = Vec::new();
+        for offset in [0, 1] {
+            let answer = handler
+                .recall(args(
+                    &handler,
+                    json!({"subject": "work:kappa", "view": view,
+                           "inputs": {"project": "project:sigma"},
+                           "offset": offset, "reship": true}),
+                ))
+                .await
+                .expect("recall answers");
+            pages.push(json_of(&answer));
+        }
+        assert_eq!(pages[0]["count"], 1, "{view}: {}", pages[0]);
+        assert_eq!(pages[0]["objects"][0]["id"], "work:kappa");
+        assert_eq!(pages[1]["count"], 0, "{view}: {}", pages[1]);
+    }
+}
+
 /// **A view binds the thing its input names without listing every thing**, here by a
 /// handle the thing wore. The recall through the view lists as often as the recall
 /// that names the same parent itself. An input that names nothing is refused.

@@ -16,7 +16,8 @@
 //! own documents and returns objects; nothing here does I/O, so the walk is
 //! testable without a store and identical whichever store answers.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 
 mod addresses;
 mod relations;
@@ -2380,7 +2381,7 @@ impl<'a> Ctx<'a> {
             }
             return Ok(vec![subject.clone()]);
         }
-        let mut found: Vec<EntityId> = self
+        let found: Vec<EntityId> = self
             .entities
             .values()
             .filter(|e| self.admits(&e.id, select))
@@ -2391,7 +2392,6 @@ impl<'a> Ctx<'a> {
             })
             .map(|e| e.id.clone())
             .collect();
-        found.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         Ok(found)
     }
 
@@ -3318,9 +3318,9 @@ async fn replacement_chain(
 ///
 /// **A browse by kind or parent that filters on nothing a thing holds** is
 /// decided by the entities alone, so the objects are selected from the index and
-/// read afterwards, in answer order, until the window's room is spent. Any other
-/// question reads what it always read and answers in full: `skipped` and
-/// `left_over` are then zero, and the caller finds the objects it expects.
+/// read afterwards, in answer order, until the window's room is spent. Other
+/// ordered questions read their documents before the same selector cuts the
+/// window. A caller paging one subject's records passes no object window.
 pub async fn walk_in_window(
     store: &Reads,
     sessions: &[DocScan],
@@ -3391,7 +3391,41 @@ async fn walk_past(
         }
         _ => None,
     };
-    let mut entities = store.list_entities(listed).await?;
+    // **Read only for the questions that need it.** A declaration is what makes
+    // a key a relation and what licenses an ordering, and a query asking for
+    // neither is answered without it.
+    let declarations = if query.needs_declarations() {
+        store.declared_types_shared().await?
+    } else {
+        std::sync::Arc::new(Vec::new())
+    };
+    let can_use_shells = |select: &Selection| {
+        sessions.is_empty()
+            && select.subject.is_none()
+            && query.follow.is_none()
+            && query.history.is_none()
+            && (select.decided_by_candidates()
+                || (select.candidates.is_none() && !select.filters_facts()))
+            && !select.kind.is_some_and(super::EntityKind::is_projected)
+            // An ordering by a date or a number is placed by the values the State keeps.
+            // Any other is text, and text may order a key that only a full read works out.
+            && select.order.as_ref().is_none_or(|order| {
+                order.reads_as(kinds, &declarations, select.kind.map(|kind| kind.as_token())).is_some()
+            })
+    };
+    let select = &query.select;
+    // Exact, plain key candidates need their own rows and the rows counted as
+    // excluded. Resolution, parent checks and expression-key advice use the full inventory.
+    let restricted = (window.is_some()
+        && can_use_shells(select)
+        && select.decided_by_candidates()
+        && select.parent.is_none()
+        && !select.roots
+        && !query.include.counted
+        && select.fields.iter().all(|field| field.tree.is_none()))
+    .then_some(select.candidates.as_deref())
+    .flatten();
+    let mut entities = store.list_entities_among(listed, restricted).await?;
     // **Sessions join the same index they are selected and resolved from.**
     // A subject naming one has to find it here to resolve at all, and a kind
     // filter has to see it to select it — both read `entities`, below.
@@ -3458,14 +3492,6 @@ async fn walk_past(
     }
     let query = &query;
     let select = &query.select;
-    // **Read only for the questions that need it.** A declaration is what makes
-    // a key a relation and what licenses an ordering, and a query asking for
-    // neither is answered without it.
-    let declarations = if query.needs_declarations() {
-        store.declared_types_shared().await?
-    } else {
-        std::sync::Arc::new(Vec::new())
-    };
     // **Candidates leave the rest of the selection unread**, so the keys an
     // expression names are judged here, over all of it, and not by the scan.
     let keys_here = select.candidates.is_none();
@@ -3478,27 +3504,15 @@ async fn walk_past(
     let mut facts_held = BTreeMap::new();
     let mut read_revisions = BTreeMap::new();
 
-    // **A browse that asks nothing of what a thing holds is decided by the
-    // entities alone**, so its objects are selected from the index and read
-    // afterwards, in answer order, until the window's room is spent. A question
-    // that reads fields or records to choose, that follows links, that names a
-    // handle or a candidate set, or that joins runs reads what it always read.
-    if let Some(window) = &window
-        && sessions.is_empty()
-        && resolved_subject.is_none()
-        && query.follow.is_none()
-        && query.history.is_none()
-        && (query.select.decided_by_candidates()
-            || (query.select.candidates.is_none() && !query.select.filters_facts()))
-        && !query.select.kind.is_some_and(super::EntityKind::is_projected)
-        // An ordering by a date or a number is placed by the values the State keeps.
-        // Any other is text, and text may order a key that only a full read works out.
-        && query.select.order.as_ref().is_none_or(|order| {
-            order
-                .reads_as(kinds, &declarations, query.select.kind.map(|kind| kind.as_token()))
-                .is_some()
-        })
-    {
+    let shells_only = window.is_some() && can_use_shells(select);
+    let mut selection_question = query.clone();
+    if window.is_some() {
+        selection_question.select.order = None;
+    }
+    let mut dropped_ids = HashSet::new();
+    // Shells and full documents supply the same selector. Only a question
+    // decided by the index can defer reading its objects until the head is cut.
+    let mut found = if shells_only {
         // **Candidates the caller decided the filters from are the selection.**
         // The shells are theirs alone, and the filters the index decided are
         // left off the question the shells answer, because a shell holds none of
@@ -3534,7 +3548,7 @@ async fn walk_past(
                     kinds,
                     std::slice::from_ref(&doc),
                     &declarations,
-                    query,
+                    &selection_question,
                     keys_here,
                     standing,
                 )?
@@ -3547,7 +3561,7 @@ async fn walk_past(
         }
         // **A shell holds the value it is ordered by, and nothing else.**
         let mut ordered_by = match &query.select.order {
-            Some(order) => store.held_under(&order.key, query.select.kind).await?,
+            Some(order) => store.held_among(&order.key, &entities)?,
             None => HashMap::new(),
         };
         let shells: Vec<DocScan> = entities
@@ -3574,29 +3588,27 @@ async fn walk_past(
                 unmapped: Vec::new(),
             })
             .collect();
-        let shell_question;
-        let mut selected = if decided {
+        let mut shell_question = query.clone();
+        shell_question.select.order = None;
+        if decided {
             // **The filters the index decided are still the caller's to have
             // licensed**: the shells below are asked none of them, so the
             // declarations an ordering or a `contains` needs are checked here.
             check_declared(kinds, query, &declarations)?;
-            shell_question = {
-                let mut asked = query.clone();
-                asked.select.fields.retain(|f| f.scope == Scope::Record);
-                asked.select.answers_type = None;
-                asked
-            };
-            resolve_keys(
-                kinds,
-                &shells,
-                &declarations,
-                &shell_question,
-                keys_here,
-                standing,
-            )?
-        } else {
-            resolve_keys(kinds, &shells, &declarations, query, keys_here, standing)?
-        };
+            shell_question
+                .select
+                .fields
+                .retain(|f| f.scope == Scope::Record);
+            shell_question.select.answers_type = None;
+        }
+        let mut selected = resolve_keys(
+            kinds,
+            &shells,
+            &declarations,
+            &shell_question,
+            keys_here,
+            standing,
+        )?;
         // **What the browse left out is counted by reading it.** The candidates
         // are the things the index found, and it finds none that is archived or
         // folded; the ones the selection would have counted are read in full and
@@ -3626,176 +3638,135 @@ async fn walk_past(
                 selected.merged_excluded = counted.merged_excluded;
             }
         }
-        let total = selected.objects.len();
-        let skipped = window.offset.min(total);
-        let mut objects: Vec<Object> = Vec::new();
-        let mut room = Room::new(window.budget);
-        let mut passed = skipped;
-        for shell in selected.objects.iter().skip(skipped) {
-            passed += 1;
-            let doc = read_doc(
-                store,
-                &shell.entity,
-                query,
-                &mut unreadable_scans,
-                &mut facts_held,
-                &mut read_revisions,
-            )
-            .await?;
-            let Some(mut object) = resolve_keys(
-                kinds,
-                std::slice::from_ref(&doc),
-                &declarations,
-                query,
-                keys_here,
-                standing,
-            )?
-            .objects
-            .pop() else {
+        selected
+    } else {
+        // **Whose records are needed.** A walk cannot know where it will go, and a
+        // filter over records cannot choose objects without reading theirs — both
+        // need all of them. Everything else needs only what it named.
+        //
+        // **`candidates`, when the caller already resolved one, is the whole of
+        // this answer** — it does not merely add to `everyones`, it replaces the
+        // question. A caller handing in a candidate set already paid the cost
+        // `everyones` exists to avoid asking again; reopening the full list here
+        // would spend it a second time.
+        let everyones = query.follow.is_some() || select.filters_facts();
+        // **A decision read by itself needs the keys and words of the decision that
+        // replaced it**, because the read says what replaced it. `replaces` accepts any
+        // decision, so the replacement need not sit beside it: it is found by the key
+        // that names the subject, wherever it lives, in one lookup.
+        let replacers: Vec<EntityId> = match resolved_subject
+            .as_ref()
+            .and_then(|subject| entities.iter().find(|e| &e.id == subject))
+            .filter(|e| e.kind == super::EntityKind::DECISION)
+        {
+            Some(decision) => replacement_chain(store, &entities, decision).await?,
+            None => Vec::new(),
+        };
+        let wanted: HashSet<&EntityId> = entities
+            .iter()
+            .filter(|e| match &select.candidates {
+                Some(candidates) => candidates.contains(&e.id) || select.counts_as_left_out(e),
+                None => {
+                    everyones
+                        || resolved_subject.as_ref() == Some(&e.id)
+                        || (e.kind == super::EntityKind::DECISION
+                            && resolved_subject.is_some()
+                            && e.parent == resolved_subject)
+                        || replacers.contains(&e.id)
+                        || (resolved_subject.is_none()
+                            && select.kind.is_none_or(|k| e.kind == k)
+                            && select
+                                .parent
+                                .as_ref()
+                                .is_none_or(|p| e.parent.as_ref() == Some(p)))
+                }
+            })
+            .map(|entity| &entity.id)
+            .collect();
+
+        let mut dropped = match drops {
+            Some(drops) => fields_of_the_dropped(store, &entities, &wanted, query, drops)?,
+            None => HashMap::new(),
+        };
+        dropped_ids = dropped.keys().cloned().collect();
+
+        // A document per entity, so a kind selection and a near-miss screen see
+        // everything that exists — with records and prose filled in only for the
+        // entities this query actually reads.
+        let mut scanned: Vec<DocScan> = Vec::with_capacity(entities.len());
+        for entity in &entities {
+            if let Some(fields) = dropped.remove(&entity.id) {
+                scanned.push(DocScan {
+                    doc_id: entity.id.to_string(),
+                    title: entity.name.clone(),
+                    prose: String::new(),
+                    facts: Vec::new(),
+                    fields,
+                    entity: Some(entity.clone()),
+                    owner: None,
+                    field_links: BTreeMap::new(),
+                    unmapped: Vec::new(),
+                });
                 continue;
-            };
-            if let Some(count) = facts_held.get(&object.entity.id) {
-                object.facts_held = *count;
             }
-            fill_revision_counts(store, &mut object).await;
-            fill_ages(store, &mut object).await;
-            let last = room.takes((window.size_of)(&object));
-            objects.push(object);
-            // The object that takes the total past the room is read and kept: it
-            // is the first the caller will find does not fit, and the ones behind
-            // it cannot.
-            if last {
-                break;
+            // **A session is projected whole, never scanned.** It carries no row
+            // any of the calls below could read; the caller already built its
+            // document, and this only has to find the one that matches.
+            if entity.kind.is_projected() {
+                if let Some(doc) = sessions
+                    .iter()
+                    .find(|doc| doc.entity.as_ref().map(|e| &e.id) == Some(&entity.id))
+                {
+                    scanned.push(doc.clone());
+                }
+                continue;
+            }
+            if wanted.contains(&entity.id) {
+                scanned.push(
+                    read_doc(
+                        store,
+                        entity,
+                        query,
+                        &mut unreadable_scans,
+                        &mut facts_held,
+                        &mut read_revisions,
+                    )
+                    .await?,
+                );
+            } else {
+                scanned.push(DocScan {
+                    doc_id: entity.id.to_string(),
+                    title: entity.name.clone(),
+                    prose: String::new(),
+                    facts: Vec::new(),
+                    fields: BTreeMap::new(),
+                    entity: Some(entity.clone()),
+                    owner: None,
+                    field_links: BTreeMap::new(),
+                    unmapped: Vec::new(),
+                });
             }
         }
-        for object in &mut objects {
-            fill_read_revisions(object, &read_revisions);
-        }
-        let subject_children = fill_children(
-            store,
-            &mut objects,
-            &entities,
-            resolved_subject.as_ref(),
-            query,
-        )?;
-        return Ok(Selected {
-            objects,
-            unreadable_scans,
-            skipped,
-            left_over: total - passed,
-            subject_children,
-            ..selected
+        resolve_keys(
+            kinds,
+            &scanned,
+            &declarations,
+            &selection_question,
+            keys_here,
+            standing,
+        )?
+    };
+    if window.is_some() {
+        found.ordered = query.select.order.as_ref().map(|order| {
+            order.describe(
+                &found.objects,
+                |object| Some(&object.fields),
+                kinds,
+                &declarations,
+                query.select.kind.map(|kind| kind.as_token()),
+            )
         });
     }
-
-    // **Whose records are needed.** A walk cannot know where it will go, and a
-    // filter over records cannot choose objects without reading theirs — both
-    // need all of them. Everything else needs only what it named.
-    //
-    // **`candidates`, when the caller already resolved one, is the whole of
-    // this answer** — it does not merely add to `everyones`, it replaces the
-    // question. A caller handing in a candidate set already paid the cost
-    // `everyones` exists to avoid asking again; reopening the full list here
-    // would spend it a second time.
-    let everyones = query.follow.is_some() || select.filters_facts();
-    // **A decision read by itself needs the keys and words of the decision that
-    // replaced it**, because the read says what replaced it. `replaces` accepts any
-    // decision, so the replacement need not sit beside it: it is found by the key
-    // that names the subject, wherever it lives, in one lookup.
-    let replacers: Vec<EntityId> = match resolved_subject
-        .as_ref()
-        .and_then(|subject| entities.iter().find(|e| &e.id == subject))
-        .filter(|e| e.kind == super::EntityKind::DECISION)
-    {
-        Some(decision) => replacement_chain(store, &entities, decision).await?,
-        None => Vec::new(),
-    };
-    let wanted: HashSet<&EntityId> = entities
-        .iter()
-        .filter(|e| match &select.candidates {
-            Some(candidates) => candidates.contains(&e.id) || select.counts_as_left_out(e),
-            None => {
-                everyones
-                    || resolved_subject.as_ref() == Some(&e.id)
-                    || (e.kind == super::EntityKind::DECISION
-                        && resolved_subject.is_some()
-                        && e.parent == resolved_subject)
-                    || replacers.contains(&e.id)
-                    || (resolved_subject.is_none()
-                        && select.kind.is_none_or(|k| e.kind == k)
-                        && select
-                            .parent
-                            .as_ref()
-                            .is_none_or(|p| e.parent.as_ref() == Some(p)))
-            }
-        })
-        .map(|entity| &entity.id)
-        .collect();
-
-    let mut dropped = match drops {
-        Some(drops) => fields_of_the_dropped(store, &entities, &wanted, query, drops)?,
-        None => HashMap::new(),
-    };
-    let dropped_ids: HashSet<EntityId> = dropped.keys().cloned().collect();
-
-    // A document per entity, so a kind selection and a near-miss screen see
-    // everything that exists — with records and prose filled in only for the
-    // entities this query actually reads.
-    let mut scanned: Vec<DocScan> = Vec::with_capacity(entities.len());
-    for entity in &entities {
-        if let Some(fields) = dropped.remove(&entity.id) {
-            scanned.push(DocScan {
-                doc_id: entity.id.to_string(),
-                title: entity.name.clone(),
-                prose: String::new(),
-                facts: Vec::new(),
-                fields,
-                entity: Some(entity.clone()),
-                owner: None,
-                field_links: BTreeMap::new(),
-                unmapped: Vec::new(),
-            });
-            continue;
-        }
-        // **A session is projected whole, never scanned.** It carries no row
-        // any of the calls below could read; the caller already built its
-        // document, and this only has to find the one that matches.
-        if entity.kind.is_projected() {
-            if let Some(doc) = sessions
-                .iter()
-                .find(|doc| doc.entity.as_ref().map(|e| &e.id) == Some(&entity.id))
-            {
-                scanned.push(doc.clone());
-            }
-            continue;
-        }
-        if wanted.contains(&entity.id) {
-            scanned.push(
-                read_doc(
-                    store,
-                    entity,
-                    query,
-                    &mut unreadable_scans,
-                    &mut facts_held,
-                    &mut read_revisions,
-                )
-                .await?,
-            );
-        } else {
-            scanned.push(DocScan {
-                doc_id: entity.id.to_string(),
-                title: entity.name.clone(),
-                prose: String::new(),
-                facts: Vec::new(),
-                fields: BTreeMap::new(),
-                entity: Some(entity.clone()),
-                owner: None,
-                field_links: BTreeMap::new(),
-                unmapped: Vec::new(),
-            });
-        }
-    }
-    let mut found = resolve_keys(kinds, &scanned, &declarations, query, keys_here, standing)?;
     for object in &mut found.objects {
         fill_read_revisions(object, &read_revisions);
         if let Some(count) = facts_held.get(&object.entity.id) {
@@ -3817,7 +3788,7 @@ async fn walk_past(
     for object in found
         .objects
         .iter_mut()
-        .filter(|object| !dropped_ids.contains(&object.entity.id))
+        .filter(|object| !shells_only && !dropped_ids.contains(&object.entity.id))
     {
         fill_revision_counts(store, object).await;
     }
@@ -3829,9 +3800,82 @@ async fn walk_past(
     for object in found
         .objects
         .iter_mut()
-        .filter(|object| !dropped_ids.contains(&object.entity.id))
+        .filter(|object| !shells_only && !dropped_ids.contains(&object.entity.id))
     {
         fill_ages(store, object).await;
+    }
+    if let Some(window) = &window
+        && (shells_only || query.select.order.is_some())
+    {
+        let candidates = std::mem::take(&mut found.objects);
+        let total = candidates.len();
+        let skipped = window.offset.min(total);
+        let mut head: BinaryHeap<_> = candidates
+            .iter()
+            .enumerate()
+            .map(|(at, object)| {
+                let key = query.select.order.as_ref().map(|order| {
+                    order.key(
+                        object.fields.get(&order.key).map(String::as_str),
+                        kinds,
+                        &declarations,
+                        query.select.kind.map(|kind| kind.as_token()),
+                    )
+                });
+                // The input is in handle order; equal keys retain that order.
+                (Reverse((key, at)), at)
+            })
+            .collect();
+        for _ in 0..skipped {
+            head.pop();
+        }
+        let mut room = Room::new(window.budget);
+        let mut passed = skipped;
+        while let Some((_, at)) = head.pop() {
+            passed += 1;
+            let mut object = if shells_only {
+                let doc = read_doc(
+                    store,
+                    &candidates[at].entity,
+                    query,
+                    &mut unreadable_scans,
+                    &mut facts_held,
+                    &mut read_revisions,
+                )
+                .await?;
+                let Some(mut object) = resolve_keys(
+                    kinds,
+                    std::slice::from_ref(&doc),
+                    &declarations,
+                    query,
+                    keys_here,
+                    standing,
+                )?
+                .objects
+                .pop() else {
+                    continue;
+                };
+                if let Some(count) = facts_held.get(&object.entity.id) {
+                    object.facts_held = *count;
+                }
+                fill_revision_counts(store, &mut object).await;
+                fill_ages(store, &mut object).await;
+                object
+            } else {
+                candidates[at].clone()
+            };
+            fill_read_revisions(&mut object, &read_revisions);
+            let last = room.takes((window.size_of)(&object));
+            found.objects.push(object);
+            // The object that takes the total past the room is read and kept: it
+            // is the first the caller will find does not fit, and the ones behind
+            // it cannot.
+            if last {
+                break;
+            }
+        }
+        found.skipped = skipped;
+        found.left_over = total - passed;
     }
     found.subject_children = fill_children(
         store,
@@ -3840,7 +3884,9 @@ async fn walk_past(
         resolved_subject.as_ref(),
         query,
     )?;
-    found.unreadable_parents = parents_of(&unreadable_scans, &entities);
+    if !shells_only {
+        found.unreadable_parents = parents_of(&unreadable_scans, &entities);
+    }
     found.unreadable_scans = unreadable_scans;
     Ok(found)
 }

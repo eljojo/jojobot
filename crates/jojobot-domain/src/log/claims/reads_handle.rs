@@ -122,12 +122,9 @@ impl Reads {
         entity: &EntityId,
         read: impl FnOnce(&State, &ObjectId, &[DeclaredType]) -> Result<T, MemoryError>,
     ) -> Result<T, MemoryError> {
-        let found = state
-            .resolved_entity(entity)
-            .ok_or_else(|| state.unknown_entity(entity))?;
         let object = state
-            .resolve(&found.id.0)
-            .ok_or_else(|| contradicted(entity))?;
+            .resolved_object(entity)
+            .ok_or_else(|| state.unknown_entity(entity))?;
         served_object(state, object, entity)?;
         read(state, object, &state.declared_types_shared())
     }
@@ -302,6 +299,14 @@ impl Reads {
         self.at(|state| state.held_under(key, kind))
     }
 
+    pub(crate) fn held_among(
+        &self,
+        key: &str,
+        entities: &[Entity],
+    ) -> Result<HashMap<EntityId, String>, MemoryError> {
+        self.at(|state| state.held_among(key, entities))
+    }
+
     pub async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
         self.named_of("built_on", source.home.as_str())?;
         self.at(|state| {
@@ -375,12 +380,8 @@ impl Reads {
     }
 
     pub fn recall_from(state: &State, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        Self::served_from(state, subject, |state, object, declared| {
-            let facts = state
-                .document_scan(object, declared)
-                .ok_or_else(|| contradicted(subject))?
-                .facts;
-            rendered_facts(state, facts)
+        Self::served_from(state, subject, |state, object, _| {
+            rendered_facts(state, state.facts_homed_on(object))
         })
     }
 
@@ -784,9 +785,20 @@ impl Reads {
         &self,
         kind: Option<crate::memory::EntityKind>,
     ) -> Result<Vec<Entity>, MemoryError> {
+        self.list_entities_among(kind, None).await
+    }
+
+    pub(crate) async fn list_entities_among(
+        &self,
+        kind: Option<memory::EntityKind>,
+        handles: Option<&[EntityId]>,
+    ) -> Result<Vec<Entity>, MemoryError> {
         self.named("list_entities")?;
         self.named_of("list_entities", kind.map_or("", |kind| kind.as_token()))?;
-        let answered = self.at(|state| Self::list_entities_from(state, kind))?;
+        let answered = self.at(|state| match handles {
+            Some(handles) => Self::render_listing(state, state.listing_among(handles, kind)),
+            None => Self::list_entities_from(state, kind),
+        })?;
         self.followed("list_entities").await;
         answered
     }
@@ -795,10 +807,14 @@ impl Reads {
         state: &State,
         kind: Option<memory::EntityKind>,
     ) -> Result<Vec<Entity>, MemoryError> {
-        let mut listed = match kind {
+        let listed = match kind {
             Some(kind) => state.listing_of_kind(kind),
             None => state.listing(),
         };
+        Self::render_listing(state, listed)
+    }
+
+    fn render_listing(state: &State, mut listed: Vec<Entity>) -> Result<Vec<Entity>, MemoryError> {
         let marked = |e: &Entity| {
             e.archived
                 .as_ref()

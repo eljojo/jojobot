@@ -444,12 +444,7 @@ impl State {
         self.streams_written_by(&record)
             .into_iter()
             .filter_map(|(object, key)| {
-                let write = self
-                    .streams
-                    .get(&(object, key.clone()))?
-                    .iter()
-                    .rev()
-                    .find(|write| write.record == record)?;
+                let write = self.newest_write(&record, &object, &key)?;
                 match &write.write {
                     FieldValue::Set(value) => Some((key.0, value.clone())),
                     _ => None,
@@ -464,12 +459,7 @@ impl State {
     pub(super) fn supplied_value(&self, subject: &ObjectId, key: &str) -> Option<String> {
         let supplier = self.supplier(subject)?;
         let record = defaults_record(&supplier);
-        let write = self
-            .streams
-            .get(&(supplier, KeyId(key.to_string())))?
-            .iter()
-            .rev()
-            .find(|write| write.record == record)?;
+        let write = self.newest_write(&record, &supplier, &KeyId(key.to_string()))?;
         match &write.write {
             FieldValue::Set(value) => Some(value.clone()),
             _ => None,
@@ -483,9 +473,8 @@ impl State {
             .take_while(|(object, _)| object.0.starts_with(import::SUPPLY_PREFIX))
             .any(|(object, _)| {
                 let record = defaults_record(object);
-                self.streams
-                    .get(&(object.clone(), KeyId(key.to_string())))
-                    .is_some_and(|writes| writes.iter().any(|write| write.record == record))
+                self.newest_write(&record, object, &KeyId(key.to_string()))
+                    .is_some()
             })
     }
 

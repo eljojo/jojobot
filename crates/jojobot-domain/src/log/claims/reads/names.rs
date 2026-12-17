@@ -77,7 +77,8 @@ impl State {
                 .cloned()
                 .collect();
             names.known = self.listing();
-            for entity in names.known.clone() {
+            let mut numbered = Vec::new();
+            for entity in &names.known {
                 if entity.archived.is_none()
                     && entity.merged_into.is_none()
                     && self
@@ -85,16 +86,11 @@ impl State {
                         .and_then(|object| self.numbers_by(object))
                         .is_some()
                 {
-                    names.known.push(Entity {
+                    numbered.push(Entity {
                         id: EntityId(format!("{}/#", entity.id)),
                         badge: None,
-                        ..entity
+                        ..entity.clone()
                     });
-                }
-            }
-            for marker in markers {
-                if !names.known.iter().any(|e| e.id == marker.id) {
-                    names.known.push(marker);
                 }
             }
             for missed in &names.missed {
@@ -108,11 +104,7 @@ impl State {
                     ))
                 });
                 let asked = numbered.as_ref().map_or(missed, |(_, canonical)| canonical);
-                let crate::memory::MemoryError::UnknownEntity { mut nearest, .. } =
-                    self.unknown_entity(asked)
-                else {
-                    unreachable!()
-                };
+                let mut nearest = self.nearest_in(asked, &names.known);
                 if let Some((collection, _)) = numbered {
                     for offer in &mut nearest {
                         if let Some((_, number)) = numbered_handle(&offer.handle) {
@@ -121,6 +113,11 @@ impl State {
                     }
                 }
                 names.offers.push((missed.clone(), nearest));
+            }
+            for marker in numbered.into_iter().chain(markers) {
+                if !names.known.iter().any(|e| e.id == marker.id) {
+                    names.known.push(marker);
+                }
             }
         }
         names

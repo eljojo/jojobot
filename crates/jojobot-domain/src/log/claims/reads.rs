@@ -63,6 +63,8 @@ impl State {
         let mut rows: Vec<_> = objects
             .into_iter()
             .filter_map(|(object, body)| {
+                #[cfg(test)]
+                State::note_recall_visit(object);
                 let mut row = self.entity_row(body, self.own_handle_of(object)?)?;
                 row = self.overlaid_row(object, row);
                 row.merged_into = self
@@ -179,6 +181,39 @@ impl State {
         )
         .into_iter()
         .filter(|entity| entity.kind == kind)
+        .collect()
+    }
+
+    pub(super) fn listing_among(
+        &self,
+        handles: &[EntityId],
+        kind: Option<memory::EntityKind>,
+    ) -> Vec<memory::Entity> {
+        let mut needed: std::collections::BTreeSet<_> = handles
+            .iter()
+            .filter_map(|handle| {
+                let object = self.addresses.get(&handle.0)?;
+                (self.own_handle_str(object) == Some(handle.as_str())).then_some(object)
+            })
+            .chain(self.derived.excluded.iter())
+            .filter(|object| {
+                kind.is_none_or(|kind| {
+                    self.own_handle_str(object)
+                        .and_then(|handle| handle.split_once(':'))
+                        .is_some_and(|(token, _)| token == kind.as_token())
+                })
+            })
+            .collect();
+        for object in needed.clone() {
+            needed.extend(self.folded_under.get(object).into_iter().flatten());
+        }
+        self.named_rows(
+            needed
+                .into_iter()
+                .filter_map(|object| self.objects.get(object).map(|body| (object, body))),
+        )
+        .into_iter()
+        .filter(|entity| kind.is_none_or(|kind| entity.kind == kind))
         .collect()
     }
 
@@ -322,8 +357,8 @@ impl State {
     /// an active claim, a cleared key pointing at none.
     fn held_targets(&self, subject: &ObjectId) -> BTreeMap<String, Vec<ObjectId>> {
         let mut out = BTreeMap::new();
-        for (key, stream) in self.streams_of(subject) {
-            if let Some(write) = self.holding_write(stream)
+        for (key, _) in self.streams_of(subject) {
+            if let Some(write) = self.holding_write(subject, key)
                 && !write.targets.is_empty()
             {
                 out.insert(key.0.clone(), self.targets_in_value_order(write));
@@ -441,13 +476,11 @@ impl State {
         let mut reaching = std::collections::BTreeSet::new();
         let mut field_links = BTreeMap::new();
         for (object, key) in self.streams_written_by(record) {
-            let Some(write) = self
-                .streams
-                .get(&(object, key.clone()))
-                .and_then(|stream| stream.iter().rev().find(|write| &write.record == record))
-            else {
+            let Some(write) = self.newest_write(record, &object, &key) else {
                 continue;
             };
+            #[cfg(test)]
+            apply_cost_tests::note(0);
             // A clear takes the key out of both bags.
             if matches!(write.write, FieldValue::Set(_)) {
                 if memory::reaches_the_thing(write.class) {
@@ -538,17 +571,10 @@ impl State {
         State::note_scan();
         let subject = self.survivor(subject);
         let body = self.objects.get(subject)?;
-        let (mut claims, mut unmapped): (Vec<_>, Vec<_>) = self
-            .records_homed_on(subject)
+        let (claims, unmapped) = self
+            .ordered_claims(self.records_homed_on(subject))
             .into_iter()
-            .filter_map(|id| self.records.get(id).map(|held| (id, held)))
             .partition(|(_, held)| held.claim.home == *subject);
-        for list in [&mut claims, &mut unmapped] {
-            list.sort_by(|a, b| {
-                memory::claim_label_order(&a.1.claim.label, &b.1.claim.label)
-                    .then_with(|| a.0.cmp(b.0))
-            });
-        }
         Some(ThingScan {
             object: subject.clone(),
             body,
@@ -557,6 +583,32 @@ impl State {
             fields: self.fields_served(subject, declared),
             field_links: self.held_targets(subject),
         })
+    }
+
+    fn ordered_claims<'a>(
+        &'a self,
+        records: impl IntoIterator<Item = &'a RecordId>,
+    ) -> Vec<(&'a RecordId, &'a Record)> {
+        let mut claims: Vec<_> = records
+            .into_iter()
+            .filter_map(|id| self.records.get(id).map(|held| (id, held)))
+            .collect();
+        claims.sort_by(|a, b| {
+            memory::claim_label_order(&a.1.claim.label, &b.1.claim.label).then_with(|| a.0.cmp(b.0))
+        });
+        claims
+    }
+
+    pub(super) fn facts_homed_on(&self, subject: &ObjectId) -> Vec<memory::Fact> {
+        let records = self.records_homed_on(subject).into_iter().filter(|id| {
+            self.records
+                .get(*id)
+                .is_some_and(|held| held.claim.home == *subject)
+        });
+        self.ordered_claims(records)
+            .into_iter()
+            .filter_map(|(id, _)| self.fact(id))
+            .collect()
     }
 
     /// **The handle an object wore itself**, folded or not, else the id.
@@ -759,16 +811,9 @@ impl State {
     /// that does not reach it. A write whose claim the State does not hold is
     /// left out. The home of an address is the thing's permanent key.
     pub fn key_trails(&self, subject: &ObjectId) -> KeyTrails {
-        self.trails_of(subject, None)
-    }
-
-    /// **[`key_trails`](State::key_trails), for one key when `only` names it**: the
-    /// writes of the other keys are not read or built.
-    pub(super) fn trails_of(&self, subject: &ObjectId, only: Option<&str>) -> KeyTrails {
         let subject = self.survivor(subject);
         let mut writes: Vec<(&KeyId, &Write)> = self
             .streams_of(subject)
-            .filter(|(key, _)| only.is_none_or(|wanted| key.0 == wanted))
             .flat_map(|(key, stream)| stream.iter().map(move |write| (key, write)))
             .collect();
         writes.sort_by_key(|(_, write)| write.ordinal);
@@ -792,6 +837,8 @@ impl State {
                 }
             }
             if !memory::reaches_the_thing(write.class) {
+                #[cfg(test)]
+                apply_cost_tests::note(3);
                 trails.record_writes.push(RecordFieldWrite {
                     fact: carried,
                     key: key.0.clone(),
@@ -801,34 +848,11 @@ impl State {
                 });
                 continue;
             }
-            #[cfg(test)]
-            State::note_trail_write();
             trails
                 .history
                 .entry(key.0.clone())
                 .or_default()
-                .push(FieldWrite {
-                    written_at: write.written_at,
-                    recorded_by: record.claim.app.clone(),
-                    // **The writer is kept as the id its bot is filed under**; the
-                    // port serves the handle the bot answers to now, which follows
-                    // a merge to the survivor, as `ClaimWrite.bot` does.
-                    writer: write.writer.as_ref().map(|actor| match actor {
-                        crate::actor::Actor::Bot(bot) => {
-                            let id = ObjectId(bot.0.clone());
-                            crate::actor::Actor::Bot(self.handle_of(&id).unwrap_or(EntityId(id.0)))
-                        }
-                        other => other.clone(),
-                    }),
-                    run: write.run.as_ref().map(|run| run.0.clone()),
-                    value,
-                    fact: FactAddress::new(EntityId(record.claim.home.0.clone()), carried),
-                    recorded_at: record.claim.recorded_at,
-                    status: record.claim.status,
-                    provenance: record.claim.provenance,
-                    standing: record.claim.standing,
-                    note: record.claim.details.clone(),
-                });
+                .push(self.history_write(write, record, value));
         }
         for ((fact, key), class) in held {
             if !memory::reaches_the_thing(class) {
@@ -840,8 +864,40 @@ impl State {
             .sort_by(|a, b| (&a.key, a.ordinal).cmp(&(&b.key, b.ordinal)));
         trails
     }
+
+    fn history_write(&self, write: &Write, record: &Record, value: Option<String>) -> FieldWrite {
+        #[cfg(test)]
+        State::note_trail_write();
+        FieldWrite {
+            written_at: write.written_at,
+            recorded_by: record.claim.app.clone(),
+            // **The writer is kept as the id its bot is filed under**; the
+            // port serves the handle the bot answers to now, which follows
+            // a merge to the survivor, as `ClaimWrite.bot` does.
+            writer: write.writer.as_ref().map(|actor| match actor {
+                crate::actor::Actor::Bot(bot) => {
+                    let id = ObjectId(bot.0.clone());
+                    crate::actor::Actor::Bot(self.handle_of(&id).unwrap_or(EntityId(id.0)))
+                }
+                other => other.clone(),
+            }),
+            run: write.run.as_ref().map(|run| run.0.clone()),
+            value,
+            fact: FactAddress::new(
+                EntityId(record.claim.home.0.clone()),
+                FactId(record.claim.label.clone()),
+            ),
+            recorded_at: record.claim.recorded_at,
+            status: record.claim.status,
+            provenance: record.claim.provenance,
+            standing: record.claim.standing,
+            note: record.claim.details.clone(),
+        }
+    }
 }
 
+#[cfg(test)]
+pub(super) mod apply_cost_tests;
 #[cfg(test)]
 mod built_on_tests;
 #[cfg(test)]

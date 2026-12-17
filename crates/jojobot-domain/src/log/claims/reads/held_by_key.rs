@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use super::super::{ObjectBody, State};
 use crate::log::ObjectId;
 use crate::memory::filter::{Filter, Leaf, Test};
-use crate::memory::{EntityId, EntityKind};
+use crate::memory::{Entity, EntityId, EntityKind};
 
 impl State {
     /// **The things a browse offers, borrowed**: every thing that is not archived and
@@ -35,6 +35,8 @@ impl State {
     ) -> Option<(&'a ObjectId, &'a str)> {
         #[cfg(test)]
         State::note_visit();
+        #[cfg(test)]
+        State::note_recall_visit(object);
         if body.archived || self.redirects.contains_key(object) {
             return None;
         }
@@ -130,6 +132,9 @@ impl State {
     /// thing a merge loop damaged, which only the store answers. A holder query
     /// leaves them to the store.
     pub fn declined_among(&self, kind: Option<EntityKind>) -> Vec<EntityId> {
+        if self.merge_damage.is_empty() {
+            return Vec::new();
+        }
         self.browse(kind)
             .filter(|(object, _)| self.reads_from_the_store(object))
             .map(|(_, handle)| EntityId(handle.to_string()))
@@ -195,6 +200,27 @@ impl State {
             .filter_map(|(object, handle)| {
                 let held = self.served_value(object, key)?;
                 Some((EntityId(handle.to_string()), held.into_owned()))
+            })
+            .collect()
+    }
+
+    pub(in crate::log::claims) fn held_among(
+        &self,
+        key: &str,
+        entities: &[Entity],
+    ) -> HashMap<EntityId, String> {
+        entities
+            .iter()
+            .filter_map(|entity| {
+                let object = self.addresses.get(entity.id.as_str())?;
+                let (_, handle) = self.offered(object, self.objects.get(object)?, None)?;
+                if handle != entity.id.as_str() {
+                    return None;
+                }
+                Some((
+                    entity.id.clone(),
+                    self.served_value(object, key)?.into_owned(),
+                ))
             })
             .collect()
     }

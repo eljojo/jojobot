@@ -16,11 +16,18 @@ impl State {
     /// `None` for a spelling nothing answers to, and for a thing folded into
     /// another, which its survivor serves.
     pub fn resolved_entity(&self, spelling: &EntityId) -> Option<Entity> {
-        if let Some(handle) = self.canonical_handle(&spelling.0) {
-            return self.entity(&handle);
-        }
-        let member = self.member_numbered(spelling)?;
-        self.entity(&self.handle_of(member)?)
+        self.entity(&self.handle_of(self.resolved_object(spelling)?)?)
+    }
+
+    pub(in crate::log::claims) fn resolved_object(&self, spelling: &EntityId) -> Option<&ObjectId> {
+        let object = self
+            .canonical_handle(&spelling.0)
+            .and_then(|handle| self.resolve(&handle.0))
+            .or_else(|| self.member_numbered(spelling))?;
+        let object = self.survivor(object);
+        self.objects.get(object)?;
+        self.own_handle_of(object)?.kind()?;
+        Some(object)
     }
 
     /// **The member a number under a collection names**, the collection read by the
@@ -89,8 +96,18 @@ impl State {
     /// of no other thing; any other offers the near-miss screen over every thing
     /// listed.
     pub fn unknown_entity(&self, asked: &EntityId) -> MemoryError {
-        let entities = self.listing();
-        let nearest = numbered_handle(asked)
+        MemoryError::UnknownEntity {
+            attempted: asked.to_string(),
+            nearest: self.nearest_in(asked, &self.listing()),
+        }
+    }
+
+    pub(super) fn nearest_in(
+        &self,
+        asked: &EntityId,
+        entities: &[Entity],
+    ) -> Vec<guard::EntityMatch> {
+        numbered_handle(asked)
             .and_then(|(collection, number)| {
                 let root = self.resolve(&self.resolved_entity(&collection)?.id.0)?;
                 let declared = self.declared_types_shared();
@@ -102,16 +119,12 @@ impl State {
                     .collect();
                 nearest_numbers(
                     &EntityId(format!("{}/{number}", self.own_handle_of(root)?)),
-                    &entities,
+                    entities,
                     &fields,
                 )
             })
             .filter(|held| !held.is_empty())
-            .unwrap_or_else(|| guard::screen(asked, &[], &entities));
-        MemoryError::UnknownEntity {
-            attempted: asked.to_string(),
-            nearest,
-        }
+            .unwrap_or_else(|| guard::screen(asked, &[], entities))
     }
 
     /// Recall's numbered-card offers and their rows, at this State position.
