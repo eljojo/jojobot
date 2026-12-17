@@ -986,7 +986,21 @@ fn record_in(state: &State, address: &FactAddress) -> Result<crate::log::RecordI
                 _ => state
                     .claim_at(&address.to_string())
                     .map(|at| at.record)
-                    .filter(|id| state.records[id].claim.home == *object),
+                    .filter(|id| state.records[id].claim.home == *object)
+                    // `labels` keeps one slot per label: a folded thing's claim of the same
+                    // label can hold it, so the survivor's own claim is found by its home.
+                    .or_else(|| {
+                        state
+                            .records_homed_on(object)
+                            .into_iter()
+                            .find(|id| {
+                                state.records.get(*id).is_some_and(|held| {
+                                    held.claim.home == *object
+                                        && held.claim.label == address.local.0
+                                })
+                            })
+                            .cloned()
+                    }),
             });
         if let Some(record) = record.filter(|id| !state.claim_history(id).is_empty()) {
             return Ok(record);
