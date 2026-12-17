@@ -382,7 +382,10 @@ async fn entity_hits_carry_the_edges_of_their_own_facts_only() {
 
     let edges_for = |handle: &EntityId| -> Vec<Edge> {
         index
-            .search(&SearchQuery::text(handle.as_str()))
+            .search(&SearchQuery {
+                include_links: true,
+                ..SearchQuery::text(handle.as_str())
+            })
             .expect("search ok")
             .iter()
             .find_map(|h| match h {
@@ -423,7 +426,10 @@ async fn prose_hits_carry_the_edges_of_their_docs_entity() {
     )]);
 
     let hits = index
-        .search(&SearchQuery::text("flowerpot"))
+        .search(&SearchQuery {
+            include_links: true,
+            ..SearchQuery::text("flowerpot")
+        })
         .expect("search ok");
     let Some(Hit::Prose {
         entity: owner,

@@ -160,3 +160,48 @@ async fn a_replaced_claim_names_the_claim_that_replaced_it() {
     s.wrap("replaced a claim and read it back through the search")
         .await;
 }
+
+/// What a person belongs to comes back with the person when the search asks for links, and
+/// a search that does not ask leaves it out.
+#[tokio::test]
+async fn a_search_that_asks_for_links_shows_what_a_person_belongs_to() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+
+    s.add("person:maude", "Maude").await;
+    s.add("org:contract-guild", "Contract Guild").await;
+    s.call(
+        "capture",
+        json!({
+            "subject": "person:maude", "content": "joined in the spring",
+            "provenance": "testimony", "shape": "membership", "object": "org:contract-guild",
+        }),
+    )
+    .await;
+
+    let person = |body: &Value| {
+        body["results"]
+            .as_array()
+            .and_then(|hits| hits.iter().find(|hit| hit["id"] == "person:maude"))
+            .cloned()
+            .unwrap_or_else(|| panic!("the person is a hit: {body}"))
+    };
+    let linked = s
+        .call("search", json!({"query": "maude", "include_links": true}))
+        .await
+        .json();
+    assert_eq!(
+        person(&linked)["edges"],
+        json!([{"type": "membership", "object": "org:contract-guild"}]),
+        "the person carries the link: {linked}"
+    );
+    let plain = s
+        .call("search", json!({"query": "maude", "reship": true}))
+        .await
+        .json();
+    assert!(
+        person(&plain).get("edges").is_none(),
+        "a search that asks for no links serves none: {plain}"
+    );
+
+    s.wrap("looked up who belongs to the guild").await;
+}

@@ -969,6 +969,7 @@ pub(crate) fn prepared_query(
         include_mail: args.include_mail.unwrap_or(false),
         include_history: args.include_history.unwrap_or(false),
         include_review_marks: args.review_marks.unwrap_or(false),
+        include_links: args.include_links.unwrap_or(false),
         // **The index is asked for everything up to the end of the page.** A
         // page that starts at `offset` and holds `limit` needs the best
         // `offset + limit` from the ranking; the first `offset` of them are

@@ -1839,7 +1839,7 @@ fn stamp_of(document: &TantivyDocument) -> u64 {
 fn entity_hit(
     state: &State,
     handle: &EntityId,
-    typed: Option<(&DeclaredType, bool)>,
+    query: &SearchQuery,
 ) -> Result<Option<Hit>, MemoryError> {
     // A thing is read from its row and what it holds, so its claims are not walked. A
     // handle a merge took is served as the forwarding page it keeps.
@@ -1855,7 +1855,7 @@ fn entity_hit(
             (entity, page.doc_id, page.fields)
         }
     };
-    let answers = typed.map(|(declared, strictly)| {
+    let answers = query.typed().map(|(declared, strictly)| {
         declared
             .matched_by(&fields)
             .filter(|found| !strictly || found.complete())
@@ -1864,11 +1864,20 @@ fn entity_hit(
         return Ok(None);
     }
     Ok(Some(Hit::Entity {
-        edges: state.edges_drawn_by(handle),
+        edges: links(state, handle, query),
         entity,
         doc_id,
         answers: answers.flatten().map(Box::new),
     }))
+}
+
+/// The edges the claims of a thing draw, for a query that asked for them.
+fn links(state: &State, handle: &EntityId, query: &SearchQuery) -> Vec<Edge> {
+    if query.include_links {
+        state.edges_drawn_by(handle)
+    } else {
+        Vec::new()
+    }
 }
 
 /// **A claim hit, as the State holds the claim now**, with what became of the claim it was
@@ -1978,14 +1987,13 @@ impl FullTextIndex {
         query: &SearchQuery,
         terms: &[String],
     ) -> Result<Option<Hit>, MemoryError> {
-        let typed = query.typed();
         Ok(match payload {
-            Payload::Entity(handle) => entity_hit(state, &handle, typed)?,
+            Payload::Entity(handle) => entity_hit(state, &handle, query)?,
             // A claim, a page, a message and a beat are not things and answer no type.
-            _ if typed.is_some() => None,
+            _ if query.typed().is_some() => None,
             Payload::Fact(address) => fact_hit(state, &address)?,
             Payload::Prose(handle) => Reads::page_from(state, &handle)?.map(|page| Hit::Prose {
-                edges: state.edges_drawn_by(&handle),
+                edges: links(state, &handle, query),
                 snippet: self.snippet(&page.prose, terms),
                 entity: page.entity,
                 doc_id: page.doc_id,

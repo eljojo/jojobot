@@ -242,7 +242,7 @@ impl FullTextIndex {
         let (mut hits, pins) = self.reads.at(|state| -> Result<_, MemoryError> {
             let mut hits = Vec::new();
             for handle in named_outright(state, query, &bearers) {
-                hits.extend(entity_hit(state, &handle, query.typed())?);
+                hits.extend(entity_hit(state, &handle, query)?);
             }
             let pins = hits.len();
             let mut seen: HashSet<_> = hits.iter().map(identity).collect();

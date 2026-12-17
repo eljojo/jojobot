@@ -227,6 +227,9 @@ pub struct SearchQuery {
     /// from the ranking itself, so a page is cut after the mark is gone and the
     /// pages still tile.
     pub include_review_marks: bool,
+    /// **Whether a thing's hit carries the edges its claims draw.** False by default, and
+    /// then they are empty: reading them walks every claim of the thing.
+    pub include_links: bool,
     /// **Who is asking, when anybody is** — the bot the caller booted as.
     ///
     /// It is what scopes session hits: a bot finds its own runs and nobody
@@ -271,6 +274,7 @@ impl Default for SearchQuery {
             include_mail: false,
             include_history: false,
             include_review_marks: false,
+            include_links: false,
             limit: DEFAULT_LIMIT,
             rank_clock: RankClock::default(),
             rank_clock_chosen: false,
@@ -504,7 +508,7 @@ pub enum Hit {
         /// The doc that carries it.
         doc_id: String,
         /// The edges its facts draw — where this entity sits in the graph,
-        /// deduped and in first-seen order.
+        /// deduped and in first-seen order. Empty unless the query asked for links.
         edges: Vec<Edge>,
         /// **How this THING answers the type the query named**, when it named
         /// one: the keys its records carry between them, the keys they lack by
@@ -593,7 +597,8 @@ pub enum Hit {
         /// The entity whose doc this is, when it is an entity doc at all —
         /// whole, not a bare handle.
         entity: Option<Entity>,
-        /// The edges that entity's facts draw; empty for a doc that is nobody's.
+        /// The edges that entity's facts draw; empty for a doc that is nobody's, and unless
+        /// the query asked for links.
         edges: Vec<Edge>,
         /// The matching text with enough around it to read.
         snippet: String,
