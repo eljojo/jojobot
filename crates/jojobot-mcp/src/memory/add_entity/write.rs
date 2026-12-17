@@ -237,33 +237,9 @@ impl Jojobot {
                 }
             }
             (None, Some(mut fields)) => {
-                // **The checks a capture makes before it writes**, on what the
-                // caller sent: a role's own two fields are the boot door's, and
-                // the stored due moment is jojobot's own.
-                if let Some(refused) =
-                    jojobot_domain::memory::refuses_role_fields(&creating, fields.keys())
-                {
-                    return memory_declined("add_entity", refused).map(Err);
-                }
-                // **A guarded key is licensed here as on a capture**, through
-                // the same call: the store's combined write takes no caller, so
-                // this is the only place a creation's `sets` is judged.
-                // An app's keys were judged by `permit` before this write ran.
-                if let Some(author) = actor.bot()
-                    && let Some(refused) = self
-                        .refuses_an_unlicensed_key("add_entity", &creating, false, author, &fields)
-                        .await?
-                {
-                    return Ok(Err(refused));
-                }
                 if let Some(refused) = self
-                    .refuses_a_hand_written_due_moment(&creating, &fields, &[])
-                    .await
-                {
-                    return Ok(Err(refused));
-                }
-                if let Some(refused) =
-                    self.refuses_a_hand_written_review_stamp(&creating, &fields, &[])
+                    .refuses_sets("add_entity", &creating, false, actor.bot(), &fields)
+                    .await?
                 {
                     return Ok(Err(refused));
                 }
@@ -290,26 +266,20 @@ impl Jojobot {
                 // **Worked out here too**: a loop made with its cadence is whole
                 // from the moment it is made, with the day it falls due beside
                 // the keys that set it.
-                let (due_on, _) = self
-                    .moved_due_moment(&creating, &fields, &[], day, &floor_reads)
-                    .await;
-                due_moved = due_on;
-                // **The due moment reaches the new thing**: it is jojobot's own
-                // arithmetic, not a setting the caller sent.
                 let mut derived: std::collections::BTreeSet<String> = Default::default();
-                if let jojobot_domain::attention::DueMove::Set(due_on) = due_on {
-                    fields.insert(
-                        jojobot_domain::attention::DUE_ON.to_string(),
-                        due_on.to_string(),
-                    );
-                    derived.insert(jojobot_domain::attention::DUE_ON.to_string());
-                }
-                // **The stamp of a write by defrag**, a key on the new thing riding
-                // its first claim, as it rides every other write by defrag.
-                if let Some((key, moment)) = actor.bot().and_then(|a| self.review_stamp(a)) {
-                    fields.insert(key.clone(), moment);
-                    derived.insert(key);
-                }
+                let stamp = actor.bot().and_then(|a| self.review_stamp(a));
+                (due_moved, _) = self
+                    .derive_keys(
+                        &creating,
+                        &mut fields,
+                        &mut derived,
+                        &set_keys,
+                        &[],
+                        day,
+                        &floor_reads,
+                        stamp,
+                    )
+                    .await;
                 // **Work created at `now` by the bot that owns it points the bot at
                 // it**, as a capture or an edit of work does.
                 moves_to_now = self.moves_to_now(&fields, &set_keys).await;

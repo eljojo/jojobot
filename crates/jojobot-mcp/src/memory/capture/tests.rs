@@ -3345,6 +3345,62 @@ async fn a_role_holder_field_cannot_be_set_through_an_ordinary_capture() {
     assert_ne!(landed["status"], "blocked", "{landed}");
 }
 
+/// **Every verb that writes `sets` judges them in one order, capture's**: the
+/// licence first, then a role's own fields. A call with both faults is refused
+/// for the licence by `add_entity` and `update_entity` exactly as by `capture`.
+#[tokio::test]
+async fn a_role_field_beside_an_unlicensed_key_is_refused_for_the_licence_by_every_verb() {
+    let jojobot = handler();
+    crate::session::testing::stand_up_the_bot_of(&jojobot, TEST_SID).await;
+    ensure(&jojobot, "bot:otto").await;
+    ensure(&jojobot, "bot:gamma").await;
+    ensure(&jojobot, "role:dev-dispatch").await;
+    // The manager is not the caller: a creation may name its own caller.
+    let both = || -> std::collections::BTreeMap<String, String> {
+        [
+            ("holder".to_string(), "bot:otto".to_string()),
+            ("reports_to".to_string(), "bot:gamma".to_string()),
+        ]
+        .into()
+    };
+    let captured = blocked(
+        &jojobot
+            .capture(Parameters(CaptureArgs {
+                sets: Some(both()),
+                ..capture_args("role:dev-dispatch", "two faults at once")
+            }))
+            .await
+            .expect("a refusal is an answer"),
+    );
+    let updated = blocked(
+        &jojobot
+            .update_entity(Parameters(
+                serde_json::from_value(serde_json::json!({
+                    "handle": "role:dev-dispatch", "sets": both(), "sid": TEST_SID,
+                }))
+                .expect("update arguments"),
+            ))
+            .await
+            .expect("a refusal is an answer"),
+    );
+    let added = blocked(
+        &jojobot
+            .add_entity(Parameters(AddEntityArgs {
+                sets: Some(both()),
+                ..add_args("role", "kappa", "kappa")
+            }))
+            .await
+            .expect("a refusal is an answer"),
+    );
+    for (verb, refused) in [
+        ("capture", &captured),
+        ("update_entity", &updated),
+        ("add_entity", &added),
+    ] {
+        assert_eq!(refused["refusal_code"], "KeyNotYours", "{verb}: {refused}");
+    }
+}
+
 /// **The emergency reserve, spent through the served verb — and the
 /// receipt says so.** A refusal at exactly capacity offers `borrow`; a
 /// refusal once the debt is outstanding does not offer it again — two

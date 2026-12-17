@@ -223,6 +223,52 @@ impl Jojobot {
             .collect())
     }
 
+    /// **The keys jojobot computes on a write and adds to it**, the one step
+    /// every write of `sets` takes after its guards: the moved due moment and
+    /// the stamp of a write by defrag. They reach the thing: they are its own
+    /// arithmetic on the thing, not words a caller wrote on a record, so each
+    /// joins `derived` as well as `fields`.
+    ///
+    /// **Only what reaches the thing moves the due moment**: a key in
+    /// `set_keys` or already in `derived`. A key the caller sent as the claim's
+    /// own field stays on the claim. `leaving` is the clears that take a key
+    /// off the thing.
+    ///
+    /// The answer is the move, which the caller still acts on when it is a
+    /// clear, and whether a set day is jojobot's arithmetic rather than a copy
+    /// of a date the caller wrote.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn derive_keys(
+        &self,
+        subject: &EntityId,
+        fields: &mut BTreeMap<String, String>,
+        derived: &mut std::collections::BTreeSet<String>,
+        set_keys: &std::collections::BTreeSet<String>,
+        leaving: &[String],
+        today: jiff::civil::Date,
+        reads: &super::reads_left::ReadsLeft,
+        stamp: Option<(String, String)>,
+    ) -> (attention::DueMove, bool) {
+        let reaching: BTreeMap<String, String> = fields
+            .iter()
+            .filter(|(key, _)| set_keys.contains(*key) || derived.contains(*key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let (moved, computed) = self
+            .moved_due_moment(subject, &reaching, leaving, today, reads)
+            .await;
+        if let attention::DueMove::Set(due_on) = moved {
+            fields.insert(attention::DUE_ON.to_string(), due_on.to_string());
+            derived.insert(attention::DUE_ON.to_string());
+        }
+        if let Some((key, moment)) = stamp {
+            fields.insert(key.clone(), moment);
+            derived.insert(key);
+        }
+        let set = matches!(moved, attention::DueMove::Set(_)) && computed;
+        (moved, set)
+    }
+
     /// **What this write should do to the stored due moment.**
     /// [`attention::DueMove::Unchanged`] covers both "this write cannot move
     /// anything" (skipped before any read) and "it would not move it",

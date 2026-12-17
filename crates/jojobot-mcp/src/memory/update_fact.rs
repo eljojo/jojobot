@@ -564,11 +564,8 @@ impl Jojobot {
         // **What remains of the caller's own fields**, apart from the setting
         // bag for the receipt's hint; copied server keys are not caller fields.
         let own_sent: Vec<String> = fields.keys().cloned().collect();
-        if let Some(key) = sets_sent.keys().find(|key| fields.contains_key(*key)) {
-            return Err(call.declined(MemoryError::InvalidFact(format!(
-                "'{key}' is named in both `fields` and `sets`. A key is one of the claim's \
-                     own fields or a setting on its thing, never both: send it in one"
-            ))));
+        if let Some(refused) = super::capture::named_in_both(&sets_sent, &fields) {
+            return Err(call.declined(refused));
         }
         let set_keys: std::collections::BTreeSet<String> = sets_sent.keys().cloned().collect();
         let sets_named: Vec<String> = set_keys.iter().cloned().collect();
@@ -637,53 +634,31 @@ impl Jojobot {
         // moment — the mechanism does not care that this one is a patch
         // rather than a fresh capture.
         //
-        // **Only what reaches the thing counts.** A key sent as the claim's own
-        // field stays on the claim, so it moves no due moment.
-        let reaching: std::collections::BTreeMap<String, String> = fields
-            .iter()
-            .filter(|(key, _)| set_keys.contains(*key))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
         // **A clear sent to a claim that does not hold the key leaves the thing as
         // it is**, so it moves no due moment either.
         let leaving = self
             .clears_that_leave_the_thing(&address, &cleared)
             .await
             .map_err(|e| call.declined(e))?;
-        let (due_on_computed, due_on_derived) = self
-            .moved_due_moment(
+        let mut derived: std::collections::BTreeSet<String> = Default::default();
+        let (due_on_computed, due_on_set) = self
+            .derive_keys(
                 &address.home,
-                &reaching,
+                &mut fields,
+                &mut derived,
+                &set_keys,
                 &leaving,
                 call.day(None).await?,
                 &call.reads,
+                self.review_stamp(&call.caller.bot),
             )
             .await;
-        let due_on_set = matches!(due_on_computed, attention::DueMove::Set(_)) && due_on_derived;
-        let mut clears_due_on = false;
-        // **The moved due moment reaches the thing**: it is jojobot's own
-        // arithmetic on the thing, not words a caller wrote on a record.
-        let mut derived: std::collections::BTreeSet<String> = Default::default();
-        match due_on_computed {
-            attention::DueMove::Set(due_on) => {
-                fields.insert(attention::DUE_ON.to_string(), due_on.to_string());
-                derived.insert(attention::DUE_ON.to_string());
-            }
-            // **The clearing path calls the mover too, and acts on what it
-            // says.** The stored moment sits on the record that carried the key
-            // it came from, which is not always the claim being edited, and a
-            // clear is scoped to the record it addresses. So it is taken off
-            // once this edit has landed, on the active record that carries it:
-            // see `clear_stored_due_moment`.
-            attention::DueMove::Cleared => clears_due_on = true,
-            attention::DueMove::Unchanged => {}
-        }
-        // **A write by defrag stamps the thing in the same act**, as a key on the
-        // thing riding this record.
-        if let Some((key, moment)) = self.review_stamp(&call.caller.bot) {
-            fields.insert(key.clone(), moment);
-            derived.insert(key);
-        }
+        // **The clearing path acts on what the mover says too.** The stored
+        // moment sits on the record that carried the key it came from, which is
+        // not always the claim being edited, and a clear is scoped to the record
+        // it addresses. So it is taken off once this edit has landed, on the
+        // active record that carries it: see `clear_stored_due_moment`.
+        let clears_due_on = matches!(due_on_computed, attention::DueMove::Cleared);
         let content_sent = args.content.is_some();
         let patch = FactPatch {
             content: args.content,

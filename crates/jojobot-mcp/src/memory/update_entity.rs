@@ -360,31 +360,9 @@ impl Jojobot {
                 Err(e) => return memory_declined("update_entity", e),
             },
             Some(mut fields) => {
-                // **The checks a capture makes before it writes**, on what the
-                // caller sent: a role's own two fields are the boot door's, and
-                // the stored due moment is jojobot's own.
-                if let Some(refused) =
-                    jojobot_domain::memory::refuses_role_fields(&handle, fields.keys())
-                {
-                    return memory_declined("update_entity", refused);
-                }
-                // **A guarded key is licensed here as on a capture**, through
-                // the same call: the store's combined write takes no caller, so
-                // this is the only place an update's `sets` is judged.
                 if let Some(refused) = self
-                    .refuses_an_unlicensed_key("update_entity", &handle, true, &caller.bot, &fields)
+                    .refuses_sets("update_entity", &handle, true, Some(&caller.bot), &fields)
                     .await?
-                {
-                    return Ok(refused);
-                }
-                if let Some(refused) = self
-                    .refuses_a_hand_written_due_moment(&handle, &fields, &[])
-                    .await
-                {
-                    return Ok(refused);
-                }
-                if let Some(refused) =
-                    self.refuses_a_hand_written_review_stamp(&handle, &fields, &[])
                 {
                     return Ok(refused);
                 }
@@ -392,30 +370,19 @@ impl Jojobot {
                 // out below is jojobot's own arithmetic beside them, kept as one of
                 // the claim's own fields.
                 let set_keys: std::collections::BTreeSet<String> = fields.keys().cloned().collect();
-                let (due_on, _) = self
-                    .moved_due_moment(
+                let mut derived: std::collections::BTreeSet<String> = Default::default();
+                (due_moved, _) = self
+                    .derive_keys(
                         &handle,
-                        &fields,
+                        &mut fields,
+                        &mut derived,
+                        &set_keys,
                         &[],
                         self.dated(None, args.sid.as_deref()).await?,
                         &floor_reads,
+                        stamp,
                     )
                     .await;
-                due_moved = due_on;
-                // **The due moment reaches the thing**: it is jojobot's own
-                // arithmetic, not a setting the caller sent.
-                let mut derived: std::collections::BTreeSet<String> = Default::default();
-                if let jojobot_domain::attention::DueMove::Set(due_on) = due_on {
-                    fields.insert(
-                        jojobot_domain::attention::DUE_ON.to_string(),
-                        due_on.to_string(),
-                    );
-                    derived.insert(jojobot_domain::attention::DUE_ON.to_string());
-                }
-                if let Some((key, moment)) = stamp {
-                    fields.insert(key.clone(), moment);
-                    derived.insert(key);
-                }
                 // **The label stays on the record** (it is neither a setting nor
                 // derived), so it never reaches the thing.
                 if marks_only {

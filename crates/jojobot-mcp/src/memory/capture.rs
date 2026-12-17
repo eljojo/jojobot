@@ -79,6 +79,19 @@ pub(crate) enum EntryItem {
 /// receipt of about four kilobytes, far inside the answer ceiling.
 pub(crate) const BATCH_CAP: usize = 50;
 
+/// **The refusal for a key sent in both bags.** A key is one of the claim's own
+/// fields or a setting on its thing, never both.
+pub(crate) fn named_in_both(
+    sets: &BTreeMap<String, String>,
+    fields: &BTreeMap<String, String>,
+) -> Option<MemoryError> {
+    let key = sets.keys().find(|key| fields.contains_key(*key))?;
+    Some(MemoryError::InvalidFact(format!(
+        "'{key}' is named in both `fields` and `sets`. A key is one of the claim's \
+         own fields or a setting on its thing, never both: send it in one"
+    )))
+}
+
 /// Arguments to `capture`.
 #[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
 pub struct CaptureArgs {
@@ -1253,15 +1266,8 @@ impl Jojobot {
         {
             return memory_declined("capture", refused).map(Err);
         }
-        if let Some(key) = sets_sent.keys().find(|key| fields.contains_key(*key)) {
-            return memory_declined(
-                "capture",
-                MemoryError::InvalidFact(format!(
-                    "'{key}' is named in both `fields` and `sets`. A key is one of the claim's \
-                     own fields or a setting on its thing, never both: send it in one"
-                )),
-            )
-            .map(Err);
+        if let Some(refused) = named_in_both(&sets_sent, &fields) {
+            return memory_declined("capture", refused).map(Err);
         }
         let set_keys: std::collections::BTreeSet<String> = sets_sent.keys().cloned().collect();
         let sets_named: Vec<String> = set_keys.iter().cloned().collect();
@@ -1270,42 +1276,12 @@ impl Jojobot {
         // and a moved due moment both add keys below, and this is about what
         // the CALLER sent, never what jojobot added on its own.
         let sent_field_keys: Vec<String> = fields.keys().cloned().collect();
-        // **A guarded key is written only by whom its declaration licenses.**
-        // Checked before anything else about this write, on the caller's own
-        // identity against the subject it is about to write.
-        // An app's keys were judged by `permit` before this write ran.
-        if let Some(author) = actor.bot()
-            && let Some(refused) = self
-                .refuses_an_unlicensed_key("capture", &subject, true, author, &fields)
-                .await?
-        {
-            return Ok(Err(refused));
-        }
-        // **A role's own two fields are the boot door's, whoever is asking.**
-        // This call reaches the Memory trait directly from the claim path
-        // and the renewal path, never through this verb — so a write that
-        // reaches here naming either field is, by construction, not one of
-        // those two. See `refuses_role_fields`.
-        if let Some(refused) = jojobot_domain::memory::refuses_role_fields(&subject, fields.keys())
-        {
-            return memory_declined("capture", refused).map(Err);
-        }
-        // **The stored due moment is jojobot's, so a caller's own copy of it is
-        // refused before anything is written** — see
-        // `refuses_a_hand_written_due_moment`. Checked on what the caller sent,
-        // ahead of the check-in and the mover, which add their own.
         if let Some(refused) = self
-            .refuses_a_hand_written_due_moment(&subject, &fields, &[])
-            .await
+            .refuses_sets("capture", &subject, true, actor.bot(), &fields)
+            .await?
         {
             return Ok(Err(refused));
         }
-        // **The review stamp is jojobot's too**, set when the writer is defrag.
-        if let Some(refused) = self.refuses_a_hand_written_review_stamp(&subject, &fields, &[]) {
-            return Ok(Err(refused));
-        }
-        // **The keys jojobot computes below reach the thing**: they are its own
-        // arithmetic on the thing, not words a caller wrote on a record.
         let mut derived: std::collections::BTreeSet<String> = Default::default();
         let mut opened_the_loop = false;
         if let Some(outcome) = args.check_in.as_deref() {
@@ -1325,30 +1301,19 @@ impl Jojobot {
         // by a plain capture is a write like any other, and the due moment it
         // carries is jojobot's own arithmetic riding along in the same
         // record — exactly as a check-in's own computed keys already do.
-        //
-        // **Only what reaches the thing counts.** A key the caller sent as the
-        // claim's own field stays on the claim, so it moves no due moment: the
-        // arithmetic reads the settings and what jojobot computed, never the
-        // merged map the guards above read.
-        let reaching: std::collections::BTreeMap<String, String> = fields
-            .iter()
-            .filter(|(key, _)| set_keys.contains(*key) || derived.contains(*key))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        let (due_on_computed, due_on_derived) = self
-            .moved_due_moment(&subject, &reaching, &[], day, &reads)
+        let stamp = actor.bot().and_then(|author| self.review_stamp(author));
+        let (due_on_computed, due_on_set) = self
+            .derive_keys(
+                &subject,
+                &mut fields,
+                &mut derived,
+                &set_keys,
+                &[],
+                day,
+                &reads,
+                stamp,
+            )
             .await;
-        let due_on_set = matches!(due_on_computed, attention::DueMove::Set(_)) && due_on_derived;
-        if let attention::DueMove::Set(due_on) = due_on_computed {
-            fields.insert(attention::DUE_ON.to_string(), due_on.to_string());
-            derived.insert(attention::DUE_ON.to_string());
-        }
-        // **A write by defrag stamps the thing in the same act.** One computed
-        // key on the thing, riding this record, so no record is added for it.
-        if let Some((key, moment)) = actor.bot().and_then(|author| self.review_stamp(author)) {
-            fields.insert(key.clone(), moment);
-            derived.insert(key);
-        }
         // **A capture can only ADD fields to a record**: `NewFact` has no
         // clear_fields of its own. So when the write moves the thing out of owing
         // anything, the stored moment is taken off by the same `clear_fields` an
@@ -1889,6 +1854,46 @@ impl Jojobot {
             body,
             layers,
         ))
+    }
+
+    /// **The guards every write of `sets` passes, in one order**, on what the
+    /// caller sent and before anything jojobot computes joins it. So a call with
+    /// two faults is refused for the same one by every verb.
+    ///
+    /// 1. A guarded key is written only by whom its declaration licenses. An
+    ///    app's keys were judged by `permit` before the write ran, so `author`
+    ///    is `None` for an app.
+    /// 2. A role's own two fields are the boot door's, whoever is asking: the
+    ///    claim path and the renewal path reach the Memory trait directly, never
+    ///    through a verb. See `refuses_role_fields`.
+    /// 3. The stored due moment is jojobot's. See
+    ///    `refuses_a_hand_written_due_moment`.
+    /// 4. The review stamp is jojobot's too, set when the writer is defrag.
+    pub(crate) async fn refuses_sets(
+        &self,
+        verb: &'static str,
+        subject: &EntityId,
+        exists: bool,
+        author: Option<&EntityId>,
+        fields: &BTreeMap<String, String>,
+    ) -> Result<Option<Answer>, McpError> {
+        if let Some(author) = author
+            && let Some(refused) = self
+                .refuses_an_unlicensed_key(verb, subject, exists, author, fields)
+                .await?
+        {
+            return Ok(Some(refused));
+        }
+        if let Some(refused) = jojobot_domain::memory::refuses_role_fields(subject, fields.keys()) {
+            return memory_declined(verb, refused).map(Some);
+        }
+        if let Some(refused) = self
+            .refuses_a_hand_written_due_moment(subject, fields, &[])
+            .await
+        {
+            return Ok(Some(refused));
+        }
+        Ok(self.refuses_a_hand_written_review_stamp(subject, fields, &[]))
     }
 
     /// **The licence check every write that sets fields makes, in one place.**
