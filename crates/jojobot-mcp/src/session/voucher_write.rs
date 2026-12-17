@@ -12,7 +12,7 @@
 
 use jiff::civil::Date;
 use jojobot_domain::memory::{
-    EntityId, EntityKind, Guarded, Landed, MemoryError, NewEntity, NewFact, guard,
+    EntityId, EntityKind, Guarded, MemoryError, NewEntity, NewFact, guard,
 };
 use jojobot_domain::voucher::{Voucher, refuses_unknown_right};
 
@@ -79,19 +79,10 @@ impl Jojobot {
                         fields: fields.clone(),
                         ..NewFact::about(id.clone(), content.clone(), today)
                     };
-                    // **A creation that landed behind the fold is a creation.** The error
-                    // carries what was written, so it is read as the write it reports.
-                    let attempt = match self
+                    let attempt = self
                         .writes
                         .add_entity_with_first_claim(new.clone(), first.clone())
-                        .await
-                    {
-                        Err(MemoryError::FoldBehind {
-                            landed: Landed::Creation(_),
-                            ..
-                        }) => return Ok(id),
-                        other => other?,
-                    };
+                        .await?;
                     match attempt {
                         Guarded::Written(_) => return Ok(id),
                         Guarded::Blocked {
@@ -116,11 +107,7 @@ impl Jojobot {
                                 ..new
                             };
                             match self.writes.add_entity_with_first_claim(new, first).await {
-                                Ok(Guarded::Written(_))
-                                | Err(MemoryError::FoldBehind {
-                                    landed: Landed::Creation(_),
-                                    ..
-                                }) => return Ok(id),
+                                Ok(Guarded::Written(_)) => return Ok(id),
                                 Ok(Guarded::Blocked { .. }) => {}
                                 Err(e) => return Err(e),
                             }

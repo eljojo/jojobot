@@ -30,7 +30,7 @@ use jojobot_domain::app::{
     AppError, AppOutcome, AppPrincipal, AppReceipt, DeployEvent, RECORD_DEPLOY_EVENT, authorize,
     hash_token, is_token,
 };
-use jojobot_domain::memory::{Entity, Fact, Guarded, Landed, MemoryError};
+use jojobot_domain::memory::{Entity, Fact, Guarded, MemoryError};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -242,22 +242,6 @@ pub async fn deploy_event(
             json!({ "error": "another write landed at the same moment; send the same call again" }),
         ),
         Err(MemoryError::Store(_)) => store_down(),
-        // **A write that landed is never reported as failed** (rule 130): the event
-        // is stored and only the fold's refresh failed, so the app is told it
-        // landed. Its retry answers the same receipt as a repeat.
-        Err(MemoryError::FoldBehind {
-            landed: Landed::Creation(created),
-            source,
-            ..
-        }) => {
-            tracing::warn!(
-                app = %app.id,
-                error = %source,
-                "app write landed and the fold could not be refreshed"
-            );
-            let (entity, fact) = *created;
-            recorded(&entity, &fact)
-        }
         Err(other) => {
             tracing::warn!(app = %app.id, error = %other, "app write refused by the store");
             answer(

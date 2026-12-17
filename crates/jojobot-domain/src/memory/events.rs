@@ -336,29 +336,6 @@ impl<T> Guarded<T> {
     }
 }
 
-/// **What a write already produced, when [`MemoryError::FoldBehind`] carries
-/// it instead of returning it directly.**
-///
-/// The refresh that runs after a write can fail without the write itself
-/// having failed — the row already landed in the store before the refresh
-/// is attempted. `Landed` is what lets [`MemoryError::FoldBehind`] hand that
-/// row back instead of discarding it: one variant per write this can happen
-/// to, holding exactly what that write would otherwise have returned.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Landed {
-    /// What [`Memory::capture`] or [`Memory::update_fact`] wrote.
-    Fact(Box<Fact>),
-    /// The captures of one call, committed together.
-    Facts(Vec<Fact>),
-    /// What [`Memory::add_entity_with_first_claim`] or
-    /// [`Memory::update_entity_with_claim`] wrote: the thing and its claim.
-    Creation(Box<(Entity, Fact)>),
-    /// What [`Memory::retract`] wrote.
-    Retraction(Box<Retraction>),
-    /// What [`Memory::merge`] did.
-    Merge(Box<Merge>),
-}
-
 /// **What a set of texts asks to know about**: the badges of the stored marks they hold
 /// and the handles they name, typed or bare. The one question a mention layer puts to the
 /// store before it renders or resolves, in place of the whole roster.

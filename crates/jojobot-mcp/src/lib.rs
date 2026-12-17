@@ -122,7 +122,7 @@ use jojobot_domain::mailbox::{
 };
 use jojobot_domain::memory::{
     Edge, EdgeShape, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress, FactPatch,
-    FactStatus, Guarded, Landed, MemoryError, NewEntity, NewFact, Provenance, Standing,
+    FactStatus, Guarded, MemoryError, NewEntity, NewFact, Provenance, Standing,
     graph::Direction,
     guard::{self, EntityMatch},
     search::{

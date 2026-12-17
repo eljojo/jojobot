@@ -6,7 +6,6 @@ use jojobot_domain::actor::{Actor, Attribution};
 pub(crate) struct Added {
     pub(super) entity: Entity,
     pub(super) first_claim: Option<Fact>,
-    pub(super) fold_behind: Option<jojobot_domain::memory::search::Behind>,
     pub(super) before: Result<Option<jojobot_domain::memory::search::DocScan>, ()>,
     pub(super) moves_to_now: Result<bool, MemoryError>,
     pub(super) floor_reads: super::super::reads_left::ReadsLeft,
@@ -22,7 +21,6 @@ impl Added {
         crate::app_ops::AddedView {
             handle: self.entity.id.to_string(),
             first_claim: self.first_claim.as_ref().map(|f| f.address().to_string()),
-            fold_behind: self.fold_behind.is_some(),
         }
     }
 
@@ -138,7 +136,6 @@ impl Jojobot {
                 dropped,
             )
         };
-        let mut fold_behind = None;
         let mut due_moved = jojobot_domain::attention::DueMove::Unchanged;
         let mut moves_to_now = Ok(false);
         // **The thing as it stands before the write** (none, for a creation),
@@ -230,14 +227,6 @@ impl Jojobot {
                             },
                             None,
                         ),
-                        Err(MemoryError::FoldBehind {
-                            landed: Landed::Creation(created),
-                            behind,
-                            ..
-                        }) => {
-                            fold_behind = Some(behind);
-                            (Guarded::Written(created.0), None)
-                        }
                         Err(e) => return memory_declined("add_entity", e).map(Err),
                     }
                 } else {
@@ -405,17 +394,6 @@ impl Jojobot {
                         },
                         None,
                     ),
-                    // **A write that landed is never reported as failed**
-                    // (rule 130), the same as on a capture.
-                    Err(MemoryError::FoldBehind {
-                        landed: Landed::Creation(created),
-                        behind,
-                        ..
-                    }) => {
-                        let (entity, fact) = *created;
-                        fold_behind = Some(behind);
-                        (Guarded::Written(entity), Some(fact))
-                    }
                     Err(e) => return memory_declined("add_entity", e).map(Err),
                 }
             }
@@ -444,7 +422,6 @@ impl Jojobot {
                 return Ok(Ok(Added {
                     entity,
                     first_claim,
-                    fold_behind,
                     before,
                     moves_to_now,
                     floor_reads,

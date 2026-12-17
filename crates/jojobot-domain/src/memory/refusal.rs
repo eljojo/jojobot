@@ -1055,34 +1055,6 @@ pub enum MemoryError {
          transient conflict rather than a mistake in what was sent"
     )]
     Conflict,
-    /// **The write landed. Only the in-process fold that mirrors it could not
-    /// be refreshed afterward.**
-    ///
-    /// An adapter that keeps a RAM projection of every thing's fields
-    /// re-reads the one thing a write just touched, to keep that projection
-    /// current (decision log 292). The write itself already committed
-    /// before that re-read runs — there is no undo the store gives back —
-    /// so a re-read that fails here must never be reported as the write
-    /// having failed. `landed` carries what the write actually produced;
-    /// `source` is why the re-read itself could not run.
-    ///
-    /// **Never [`search::Behind::Unscanned`].** That state means a half was
-    /// never read at all; this is reached only after a write landed, which
-    /// is the write-path route into [`search::Behind::Stale`] that type's
-    /// own doc already names — a committed write whose re-read failed.
-    #[error("wrote {landed:?}, but the fold could not be refreshed afterward: {source}")]
-    FoldBehind {
-        /// What the write produced — never discarded even though this is an
-        /// error.
-        landed: Landed,
-        /// Always [`search::Behind::Stale`]; carried rather than hard-coded
-        /// at every call site so a caller reads one value instead of
-        /// assuming it.
-        behind: search::Behind,
-        /// Why the fold's re-read failed.
-        #[source]
-        source: Box<MemoryError>,
-    },
 }
 
 /// Render the addresses that do exist. An entity that simply holds nothing says

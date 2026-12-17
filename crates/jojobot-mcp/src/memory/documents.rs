@@ -135,21 +135,12 @@ fn continues_none(new: &NewFact) -> bool {
 }
 
 /// **A write's outcome as the fact it landed**, or the answer the caller gives
-/// for it. A fold that could not refresh after a landed write still landed.
+/// for it.
 fn landed_fact(
     outcome: Result<Guarded<Fact>, MemoryError>,
-    fold_behind: &mut Option<jojobot_domain::memory::search::Behind>,
 ) -> Result<Fact, Result<Answer, McpError>> {
     match outcome {
         Ok(Guarded::Written(fact)) => Ok(fact),
-        Err(MemoryError::FoldBehind {
-            landed: Landed::Fact(fact),
-            behind,
-            ..
-        }) => {
-            *fold_behind = Some(behind);
-            Ok(*fact)
-        }
         Ok(Guarded::Blocked {
             attempted,
             candidates,
@@ -581,13 +572,11 @@ impl Jojobot {
         let mut recreated: Vec<serde_json::Value> = Vec::new();
         let mut archived: Vec<String> = Vec::new();
         let mut heading_record: Option<String> = None;
-        let mut fold_behind = None;
         for step in plan.steps {
             let written = match step {
                 Step::Rewrite { address, patch } => {
                     let outcome = self.writes.update_fact(&address, *patch, &caller.bot).await;
-                    landed_fact(outcome, &mut fold_behind)
-                        .map(|_| rewritten.push(address.to_string()))
+                    landed_fact(outcome).map(|_| rewritten.push(address.to_string()))
                 }
                 Step::Archive { address } => {
                     let patch = FactPatch {
@@ -596,8 +585,7 @@ impl Jojobot {
                         ..Default::default()
                     };
                     let outcome = self.writes.update_fact(&address, patch, &caller.bot).await;
-                    landed_fact(outcome, &mut fold_behind)
-                        .map(|_| archived.push(address.to_string()))
+                    landed_fact(outcome).map(|_| archived.push(address.to_string()))
                 }
                 Step::Recreate {
                     old,
@@ -612,7 +600,7 @@ impl Jojobot {
                     }
                     let is_heading = continues_none(&new);
                     let outcome = self.writes.capture(*new).await;
-                    landed_fact(outcome, &mut fold_behind).map(|fact| {
+                    landed_fact(outcome).map(|fact| {
                         if is_heading {
                             heading_record = Some(fact.id.0.clone());
                         }
@@ -658,16 +646,8 @@ impl Jojobot {
                 "archived": archived,
             },
         });
-        let changed = match fold_behind {
-            Some(_) => crate::changed::Changed::not_read(),
-            None => self.changed_on(&before, subject).await,
-        };
+        let changed = self.changed_on(&before, subject).await;
         layers.extend(changed.layers());
-        layers.extend(
-            fold_behind
-                .into_iter()
-                .flat_map(crate::answer::fold_behind_layers),
-        );
         layers.extend(crate::answer::postcondition_layers(format!(
             "{subject} was put back as it stood at {moment}: {}. read_document returns it, \
              and the history of every section still holds every version.",

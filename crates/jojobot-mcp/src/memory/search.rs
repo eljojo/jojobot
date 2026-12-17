@@ -2552,22 +2552,6 @@ mod tests {
                 "list_runs",
             ),
             ("the search description", Some(served), "recall"),
-            (
-                "the note on a write receipt whose fold is behind",
-                {
-                    let receipt = crate::answer::compose::compose(
-                        &crate::Answer::new(
-                            serde_json::json!({}),
-                            crate::answer::fold_behind_layers(Behind::Stale),
-                        ),
-                        crate::settings::budget(),
-                        &Default::default(),
-                    )
-                    .served;
-                    receipt["fold"]["note"].as_str().map(str::to_string)
-                },
-                "recall",
-            ),
         ];
         for (surface, text, verb) in surfaces {
             let text = text.unwrap_or_else(|| panic!("{surface} carries no note"));

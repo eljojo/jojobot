@@ -734,7 +734,7 @@ impl Jojobot {
                             }
                             Err(e) => {
                                 tracing::warn!(
-                                    error = %crate::session::challenge::loggable(&e), run,
+                                    error = %e, run,
                                     "a verified code could not be spent"
                                 );
                                 serde_json::json!({
@@ -814,7 +814,7 @@ impl Jojobot {
                     Ok(granted) => granted,
                     Err(e) => {
                         tracing::warn!(
-                            error = %crate::session::challenge::loggable(&e), run,
+                            error = %e, run,
                             "a verified code could not be spent"
                         );
                         serde_json::json!({

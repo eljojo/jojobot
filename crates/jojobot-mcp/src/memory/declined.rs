@@ -2151,18 +2151,6 @@ pub(crate) fn memory_error(e: MemoryError) -> McpError {
         // whatever the underlying cause), but the sentence itself says the
         // opposite of `store_failed`'s: retry, not escalate.
         MemoryError::Conflict => crate::boundary::conflict("this call", &e.to_string()),
-        // **Reaching this arm is itself the bug.** `FoldBehind` says the write
-        // landed — every verb that can raise it (`capture`, `update_fact`,
-        // `retract`, `merge`) catches it before its error ever reaches this
-        // mapper, and answers with the record it carries plus a fold-behind
-        // note (rule 130). An `McpError` here would tell the caller the write
-        // failed, which is exactly false; there is no channel through this
-        // function that says otherwise, so a call site missing that handling
-        // is what needs fixing, not this arm.
-        MemoryError::FoldBehind { .. } => format!(
-            "{e}. This is not a failed write — the record landed. The verb that raised this \
-             is missing its fold-behind handling; that is the defect to fix."
-        ),
         // **Backstops, not the intended answer.** Nearly every other kind is a
         // caller mistake and `memory_declined` answers all of them as blocked
         // results with a way forward (rule 68). They are reached only by a verb
@@ -3417,9 +3405,7 @@ pub(crate) mod tests {
             ),
             // A held role frees when its lease ends; a collision clears on the
             // next try; a storage failure is a retry while the store-failure
-            // switch is on. `FoldBehind` is not in the table: the write LANDED,
-            // so it has no refusal word (`memory_fix_by` says `None`), and
-            // building its landed record here would test the fixture.
+            // switch is on.
             (
                 "RoleTaken",
                 MemoryError::RoleTaken {

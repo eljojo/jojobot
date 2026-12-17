@@ -344,7 +344,6 @@ impl Jojobot {
                 .then_some(sets)
         };
         let mut claim = None;
-        let mut fold_behind = None;
         let mut due_moved = jojobot_domain::attention::DueMove::Unchanged;
         let mut moves_to_now = Ok(false);
         let written = match sets {
@@ -497,18 +496,6 @@ impl Jojobot {
                         attempted,
                         candidates,
                     },
-                    // **A write that landed is never reported as failed**
-                    // (rule 130), the same as on a capture.
-                    Err(MemoryError::FoldBehind {
-                        landed: Landed::Creation(created),
-                        behind,
-                        ..
-                    }) => {
-                        let (entity, fact) = *created;
-                        fold_behind = Some(behind);
-                        claim = Some(fact);
-                        Guarded::Written(entity)
-                    }
                     Err(e) => return memory_declined("update_entity", e),
                 }
             }
@@ -552,10 +539,7 @@ impl Jojobot {
                     self.add_depends_on_read(fact, &caller, &mut body, &mut layers)
                         .await;
                 }
-                let changed = match fold_behind {
-                    Some(_) => crate::changed::Changed::not_read(),
-                    None => self.changed_on(&before, &entity.id).await,
-                };
+                let changed = self.changed_on(&before, &entity.id).await;
                 super::receipt_core::changes(
                     &mut body,
                     &mut layers,
@@ -564,11 +548,6 @@ impl Jojobot {
                 );
                 floor_reads.note(&mut body);
                 layers.extend(self.view_narrows_nothing_layers(&entity.id).await);
-                layers.extend(
-                    fold_behind
-                        .into_iter()
-                        .flat_map(crate::answer::fold_behind_layers),
-                );
                 // **The line a write ends with, when it gave the thing a day to
                 // fall due on.** Absent otherwise: a quiet answer says only what
                 // changed.

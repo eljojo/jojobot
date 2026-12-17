@@ -426,12 +426,7 @@ pub(crate) struct Captured<T = Fact> {
 }
 
 impl<T> Captured<T> {
-    pub(super) fn with_record(
-        mut self,
-        captured: Fact,
-        behind: Option<jojobot_domain::memory::search::Behind>,
-    ) -> Captured {
-        self.context.fold_behind = self.context.fold_behind.or(behind);
+    pub(super) fn with_record(self, captured: Fact) -> Captured {
         Captured {
             captured,
             context: self.context,
@@ -440,7 +435,6 @@ impl<T> Captured<T> {
 }
 
 struct CaptureContext {
-    fold_behind: Option<jojobot_domain::memory::search::Behind>,
     before: Result<Option<jojobot_domain::memory::search::DocScan>, ()>,
     reads: std::sync::Arc<super::reads_left::ReadsLeft>,
     checked_in: bool,
@@ -463,7 +457,6 @@ impl Captured {
             address: self.captured.address().to_string(),
             subject: self.captured.subject.to_string(),
             recorded_at: self.captured.recorded_at.to_string(),
-            fold_behind: self.context.fold_behind.is_some(),
         }
     }
 }
@@ -791,7 +784,6 @@ impl Jojobot {
             captured,
             context:
                 CaptureContext {
-                    fold_behind,
                     before,
                     reads,
                     checked_in,
@@ -827,10 +819,7 @@ impl Jojobot {
             &mut layers,
         );
         dropped_keys.write_into(&mut body);
-        let changed = match fold_behind {
-            Some(_) => crate::changed::Changed::not_read(),
-            None => self.changed_on(&before, &fact.subject).await,
-        };
+        let changed = self.changed_on(&before, &fact.subject).await;
         if placing_held {
             layers.extend(changed.layers());
         } else {
@@ -867,11 +856,6 @@ impl Jojobot {
             }
             body["ticked"] = block;
         }
-        layers.extend(
-            fold_behind
-                .into_iter()
-                .flat_map(crate::answer::fold_behind_layers),
-        );
         layers.extend(crate::answer::echoes_defaults_layers(&echoed_defaults));
         // **Only when the caller named a day AND their run has one of
         // its own AND the two disagree.** `recorded_at` above is
@@ -1650,11 +1634,6 @@ impl Jojobot {
         // Routed through the declined path rather than straight to the mapper:
         // a fact the validators refuse is a caller mistake, and it comes back
         // as an answer with a way forward (rule 68).
-        // **A write that landed is never reported as failed** (rule 130): the
-        // fold's own refresh can fail after the inner write already
-        // succeeded, and that failure must not read as this capture having
-        // failed. `fold_behind` carries what to note on the receipt; the
-        // written record itself is unpacked exactly as an ordinary success.
         // **A check uses the writer's admission without appending its events.**
         if mode.check_only {
             let job = self.capture_job(actor, std::sync::Arc::clone(&reads));
@@ -1688,8 +1667,7 @@ impl Jojobot {
         }
         let before = self.as_it_stands(&new.subject).await;
         let moves_to_now = self.moves_to_now(&new.fields, &new.sets).await;
-        let mut context = CaptureContext {
-            fold_behind: None,
+        let context = CaptureContext {
             before,
             reads,
             checked_in,
@@ -1744,32 +1722,24 @@ impl Jojobot {
             }
             None => write.await,
         };
-        let (captured, fold_behind) = match writing {
-            Ok(captured) => (captured, None),
-            Err(MemoryError::FoldBehind {
-                landed: Landed::Fact(fact),
-                behind,
-                ..
-            }) => (Guarded::Written(*fact), Some(behind)),
-            Err(e) => {
-                return super::needs_override::declined_or_lifted("capture", e, &slot).map(Err);
-            }
-        };
-        let captured = match captured {
-            Guarded::Written(fact) => fact,
-            Guarded::Blocked {
+        let captured = match writing {
+            Ok(Guarded::Written(fact)) => fact,
+            Ok(Guarded::Blocked {
                 attempted,
                 candidates,
-            } => {
+            }) => {
                 return Ok(Err(blocked_result(
                     &attempted,
                     &candidates,
                     Blocked::MustExist("capture"),
                 )));
             }
+            Err(e) => {
+                return super::needs_override::declined_or_lifted("capture", e, &slot).map(Err);
+            }
         };
-        let schedule_behind = if let (Some(schedule), Some(author)) = (&schedule, actor.bot()) {
-            match self
+        if let (Some(schedule), Some(author)) = (&schedule, actor.bot())
+            && let Err(error) = self
                 .write_check_in_schedule(
                     &captured,
                     schedule,
@@ -1778,24 +1748,12 @@ impl Jojobot {
                     std::sync::Arc::clone(&context.reads),
                 )
                 .await
-            {
-                Ok(behind) => behind,
-                Err(error) => {
-                    return self
-                        .check_in_schedule_not_written(
-                            &captured,
-                            day,
-                            error,
-                            args.receipt_input.as_ref(),
-                        )
-                        .await
-                        .map(Err);
-                }
-            }
-        } else {
-            None
-        };
-        let fold_behind = fold_behind.or(schedule_behind);
+        {
+            return self
+                .check_in_schedule_not_written(&captured, day, error, args.receipt_input.as_ref())
+                .await
+                .map(Err);
+        }
         // **Before the clear below, which can end the call for a resend to
         // finish.** The finishing path rebuilds the receipt from the claim
         // and does not point the bot at its work again. A seeded write names
@@ -1815,7 +1773,6 @@ impl Jojobot {
         if checked_in {
             jojobot_domain::request::finished();
         }
-        context.fold_behind = fold_behind;
         Ok(Ok(Captured { captured, context }))
     }
 }
@@ -1873,8 +1830,8 @@ impl Jojobot {
             }
             _ => None,
         };
-        let schedule_behind = if let Some(schedule) = &schedule {
-            match self
+        if let Some(schedule) = &schedule
+            && let Err(error) = self
                 .write_check_in_schedule(
                     &fact,
                     schedule,
@@ -1883,22 +1840,16 @@ impl Jojobot {
                     std::sync::Arc::default(),
                 )
                 .await
-            {
-                Ok(behind) => behind,
-                Err(error) => {
-                    return self
-                        .check_in_schedule_not_written(
-                            &fact,
-                            self.dated(None, args.sid.as_deref()).await?,
-                            error,
-                            args.receipt_input.as_ref(),
-                        )
-                        .await;
-                }
-            }
-        } else {
-            None
-        };
+        {
+            return self
+                .check_in_schedule_not_written(
+                    &fact,
+                    self.dated(None, args.sid.as_deref()).await?,
+                    error,
+                    args.receipt_input.as_ref(),
+                )
+                .await;
+        }
         if recorded.note.as_deref() == Some(super::due::CLEARS_DUE_ON)
             || schedule
                 .as_ref()
@@ -1925,11 +1876,6 @@ impl Jojobot {
             &mut layers,
         );
         reads.note(&mut body);
-        layers.extend(
-            schedule_behind
-                .into_iter()
-                .flat_map(crate::answer::fold_behind_layers),
-        );
         layers.extend(crate::request::resumed_layers());
         super::receipt_core::changes(
             &mut body,

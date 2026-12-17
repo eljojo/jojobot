@@ -52,7 +52,7 @@ impl Jojobot {
         author: &EntityId,
         by_session: Option<&str>,
         reads: std::sync::Arc<super::reads_left::ReadsLeft>,
-    ) -> Result<Option<jojobot_domain::memory::search::Behind>, MemoryError> {
+    ) -> Result<(), MemoryError> {
         let mut fields = schedule.fields.clone();
         fields.insert(
             jojobot_domain::memory::capacity::ENGINE_RECORD.to_string(),
@@ -80,12 +80,7 @@ impl Jojobot {
         });
         let write = jojobot_domain::log::claims::job::within(job, write);
         match request::part("check_in_schedule", None, write).await {
-            request::Part::Ran(Ok(Guarded::Written(_))) | request::Part::Recorded(_) => Ok(None),
-            request::Part::Ran(Err(MemoryError::FoldBehind {
-                landed: Landed::Fact(_),
-                behind,
-                ..
-            })) => Ok(Some(behind)),
+            request::Part::Ran(Ok(Guarded::Written(_))) | request::Part::Recorded(_) => Ok(()),
             request::Part::Ran(Err(error)) => Err(error),
             request::Part::Ran(Ok(Guarded::Blocked { attempted, .. })) => {
                 Err(MemoryError::InvalidFact(format!(

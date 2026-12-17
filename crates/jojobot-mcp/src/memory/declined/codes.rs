@@ -112,5 +112,4 @@ memory_refusal_code, MEMORY_REFUSAL_CODES, memory_lane, MemoryError;
     Refused(..) => CHANGE, SERVER;
     // A collision clears on the next try.
     Conflict => RETRY, SERVER;
-    FoldBehind { .. } => LANDED_OR_UNKNOWN, SERVER;
 }

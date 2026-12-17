@@ -567,7 +567,7 @@ impl Jojobot {
         let labels: Vec<String> = items.iter().map(|(_, label)| label.clone()).collect();
         let before = self.as_it_stands(&subject).await;
         let mut written: Vec<(usize, String)> = Vec::with_capacity(count);
-        let (facts, plans, fold_behind, already_written) = match resuming {
+        let (facts, plans, already_written) = match resuming {
             Some(recorded) => {
                 let unreadable = || {
                     Ok(crate::caller::handle_declined(
@@ -603,7 +603,7 @@ impl Jojobot {
                     };
                     facts.push(fact);
                 }
-                (facts, Vec::new(), None, count)
+                (facts, Vec::new(), count)
             }
             None => {
                 let plans: Vec<super::capture::Captured<NewFact>> = std::mem::take(
@@ -637,12 +637,7 @@ impl Jojobot {
                     jojobot_domain::request::armed(work).await
                 };
                 match result {
-                    Ok(Guarded::Written(facts)) => (facts, plans, None, 0),
-                    Err(MemoryError::FoldBehind {
-                        landed: Landed::Facts(facts),
-                        behind,
-                        ..
-                    }) => (facts, plans, Some(behind), 0),
+                    Ok(Guarded::Written(facts)) => (facts, plans, 0),
                     Ok(Guarded::Blocked {
                         attempted,
                         candidates,
@@ -664,13 +659,8 @@ impl Jojobot {
             written.push((at, fact.address().to_string()));
             let answer = match plans.next() {
                 Some(plan) => {
-                    self.capture_receipt(
-                        one,
-                        true,
-                        caller.clone(),
-                        plan.with_record(fact, fold_behind),
-                    )
-                    .await?
+                    self.capture_receipt(one, true, caller.clone(), plan.with_record(fact))
+                        .await?
                 }
                 None => {
                     let reads = super::reads_left::ReadsLeft::default();

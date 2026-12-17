@@ -422,13 +422,8 @@ impl Jojobot {
             self.writes.capture_many(facts, continuation_of),
         ))
         .await;
-        let (facts, fold_behind) = match written {
-            Ok(Guarded::Written(facts)) => (facts, None),
-            Err(MemoryError::FoldBehind {
-                landed: Landed::Facts(facts),
-                behind,
-                ..
-            }) => (facts, Some(behind)),
+        let facts = match written {
+            Ok(Guarded::Written(facts)) => facts,
             Ok(Guarded::Blocked {
                 attempted,
                 candidates,
@@ -457,16 +452,8 @@ impl Jojobot {
         if cut_for_size > 0 {
             body["cut_for_size"] = cut_for_size.into();
         }
-        let changed = match fold_behind {
-            None => self.changed_on(&before, &subject).await,
-            Some(_) => crate::changed::Changed::not_read(),
-        };
+        let changed = self.changed_on(&before, &subject).await;
         layers.extend(changed.layers());
-        layers.extend(
-            fold_behind
-                .into_iter()
-                .flat_map(crate::answer::fold_behind_layers),
-        );
         layers.extend(crate::answer::postcondition_layers(format!(
             "{} written on {}, in order, at the `addresses` listed. read_document returns the \
                  file; update_fact on a section's address edits that section alone, and with \

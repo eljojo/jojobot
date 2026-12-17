@@ -233,8 +233,6 @@ pub struct CapturedView {
     pub subject: String,
     /// The day the claim is filed under.
     pub recorded_at: String,
-    /// Whether the claim landed and the search fold could not be refreshed.
-    pub fold_behind: bool,
 }
 
 /// **What `add_entity` served.**
@@ -244,8 +242,6 @@ pub struct AddedView {
     pub handle: String,
     /// The address of the claim made with it, when one was.
     pub first_claim: Option<String>,
-    /// Whether the thing landed and the search fold could not be refreshed.
-    pub fold_behind: bool,
 }
 
 /// **What `post_message` served.**

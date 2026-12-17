@@ -965,13 +965,8 @@ impl Jojobot {
                 None => jojobot_domain::request::armed(writing).await,
             },
         };
-        let (written, fold_behind) = match writing {
-            Ok(written) => (written, None),
-            Err(MemoryError::FoldBehind {
-                landed: Landed::Fact(fact),
-                behind,
-                ..
-            }) => (Guarded::Written(*fact), Some(behind)),
+        let written = match writing {
+            Ok(written) => written,
             // **A find/replace whose caller sent no revision was refused on the
             // revision this call read**, so the refusal says the text changed
             // under the edit and does not talk about a revision the caller
@@ -1051,20 +1046,12 @@ impl Jojobot {
                 );
                 dropped_keys.write_into(&mut body);
                 layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
-                let changed = match fold_behind {
-                    Some(_) => crate::changed::Changed::not_read(),
-                    None => call.changed(&[&fact.subject]).await,
-                };
+                let changed = call.changed(&[&fact.subject]).await;
                 super::receipt_core::changes(
                     &mut body,
                     &mut layers,
                     changed,
                     args.receipt_input.as_ref(),
-                );
-                layers.extend(
-                    fold_behind
-                        .into_iter()
-                        .flat_map(crate::answer::fold_behind_layers),
                 );
                 let echoed_defaults = match self
                     .reads
@@ -1664,9 +1651,7 @@ impl Jojobot {
             )
             .await
             {
-                Part::Ran(Ok(_))
-                | Part::Ran(Err(MemoryError::FoldBehind { .. }))
-                | Part::Recorded(_) => moved.push(chunk.to_string()),
+                Part::Ran(Ok(_)) | Part::Recorded(_) => moved.push(chunk.to_string()),
                 Part::Ran(Err(e)) => {
                     let still = rest.len() + 1 - moved.len();
                     let to_finish = format!(

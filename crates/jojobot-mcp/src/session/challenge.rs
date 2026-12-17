@@ -49,18 +49,6 @@ pub(crate) struct Verified {
     pub(crate) bot: EntityId,
 }
 
-/// **An error as a log line may carry it.** A write that landed behind the fold
-/// reports the fact it wrote, and that fact holds the code's hash, so the
-/// error's own text is never logged.
-pub(crate) fn loggable(e: &MemoryError) -> String {
-    match e {
-        MemoryError::FoldBehind { source, .. } => {
-            format!("the write landed but the fold could not be refreshed afterward: {source}")
-        }
-        other => other.to_string(),
-    }
-}
-
 /// Lower-case hex of the bytes.
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -144,13 +132,7 @@ impl Jojobot {
             ),
         ))
         .await;
-        match written {
-            Ok(_) => Ok(()),
-            // **A write that landed is a write**, whatever the fold says: the
-            // claim is read back from the claim, so the next read sees it.
-            Err(MemoryError::FoldBehind { .. }) => Ok(()),
-            Err(e) => Err(e),
-        }
+        written.map(|_| ())
     }
 
     /// **Ask for a code for `bot`.** The code goes into the operator's box and
@@ -291,7 +273,7 @@ impl Jojobot {
                     {
                         Ok(()) => ("Nothing was sent, so the challenge was voided.", false),
                         Err(error) => {
-                            tracing::warn!(error = %loggable(&error), %handle, "the undelivered challenge could not be voided");
+                            tracing::warn!(%error, %handle, "the undelivered challenge could not be voided");
                             (
                                 "Nothing was sent. The challenge could not be voided and may still be issued.",
                                 true,
@@ -304,7 +286,7 @@ impl Jojobot {
                     false,
                 ),
                 Err(error) => {
-                    tracing::warn!(error = %loggable(&error), %handle, "the undelivered challenge could not be read");
+                    tracing::warn!(%error, %handle, "the undelivered challenge could not be read");
                     (
                         "Nothing was sent. The challenge could not be read, so its state is unknown.",
                         true,
@@ -360,7 +342,7 @@ impl Jojobot {
 
     /// The refusal for a store that could not be read while a code was asked for.
     fn ask_failed(&self, bot: &EntityId, e: &MemoryError) -> Answer {
-        tracing::warn!(error = %loggable(e), %bot, "a code could not be asked for");
+        tracing::warn!(error = %e, %bot, "a code could not be asked for");
         handle_declined(
             bot.as_str(),
             WayForward::memory_store_failure(
@@ -571,7 +553,7 @@ impl Jojobot {
                          redeemed for the assistant turns the gate on.",
             }),
             Err(e) => {
-                tracing::warn!(error = %loggable(&e), "the gate could not be read at a boot");
+                tracing::warn!(error = %e, "the gate could not be read at a boot");
                 serde_json::json!({
                     "gate": "unreadable",
                     "note": "The vouchers could not be read just now.",
@@ -619,7 +601,7 @@ impl Jojobot {
     ) -> Result<usize, RevocationFailed> {
         let failed = |step: &'static str, voided: usize, e: &MemoryError| {
             tracing::warn!(
-                error = %loggable(e), sid, step, "a run's vouchers could not be revoked"
+                error = %e, sid, step, "a run's vouchers could not be revoked"
             );
             RevocationFailed { step, voided }
         };
@@ -664,7 +646,7 @@ impl Jojobot {
             ))
             .await;
             match written {
-                Ok(_) | Err(MemoryError::FoldBehind { .. }) => voided += 1,
+                Ok(_) => voided += 1,
                 Err(e) => return Err(failed("write", voided, &e)),
             }
         }
@@ -1256,33 +1238,6 @@ mod tests {
             .at(|state| state.fields(&object, &state.declared_types()))
             .expect("the stored fields can be inspected");
         assert_eq!(fields["state"], "issued", "{fields:?}");
-    }
-
-    /// **P3: no log line carries the hash.** An error that reports a landed fact
-    /// would print its fields, the code's hash among them.
-    #[test]
-    fn the_logged_form_of_an_error_leaves_the_hash_out() {
-        let fact = crate::orientation::floor::prospective_fact(
-            &NewFact {
-                fields: [("code_hash".to_string(), "deadbeef".repeat(8))].into(),
-                ..NewFact::about(EntityId("challenge:abcd".into()), "a code", day())
-            },
-            1,
-            None,
-        );
-        let behind = MemoryError::FoldBehind {
-            landed: jojobot_domain::memory::Landed::Fact(Box::new(fact)),
-            behind: jojobot_domain::memory::search::Behind::Stale,
-            source: Box::new(MemoryError::Store("the fold's re-read failed".into())),
-        };
-        assert!(behind.to_string().contains("deadbeef"), "the premise holds");
-        assert!(
-            !loggable(&behind).contains("deadbeef"),
-            "{}",
-            loggable(&behind)
-        );
-        let plain = MemoryError::Store("the store is down".into());
-        assert_eq!(loggable(&plain), plain.to_string());
     }
 
     /// **A wrap voids every voucher its run holds, and only those.** A root and

@@ -406,7 +406,6 @@ impl Jojobot {
         let write::Added {
             entity,
             first_claim,
-            fold_behind,
             before,
             moves_to_now,
             floor_reads,
@@ -481,10 +480,7 @@ impl Jojobot {
         });
         let needs_join = self.needs_join_layers(&entity.id, names_a_need).await;
         layers.extend(self.teaching_candidates(Some(&caller), needs_join).await);
-        let changed = match fold_behind {
-            Some(_) => crate::changed::Changed::not_read(),
-            None => self.changed_on(&before, &entity.id).await,
-        };
+        let changed = self.changed_on(&before, &entity.id).await;
         // **A bot's box opens in the same call**, so the receipt names it
         // beside the bot. A box that could not be opened is said by its
         // own note and is not listed as made.
@@ -528,11 +524,6 @@ impl Jojobot {
         layers.extend(resumed);
         super::receipt_core::changes(&mut body, &mut layers, changed, args.receipt_input.as_ref());
         layers.extend(self.view_narrows_nothing_layers(&entity.id).await);
-        layers.extend(
-            fold_behind
-                .into_iter()
-                .flat_map(crate::answer::fold_behind_layers),
-        );
         if let Some(obj) = body.as_object_mut() {
             for (key, value) in opened {
                 obj.insert(key.into(), value);

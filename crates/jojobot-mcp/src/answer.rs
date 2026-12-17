@@ -954,34 +954,6 @@ pub(crate) fn hint_layers(
     )]
 }
 
-/// **State that a write landed even though the in-process fold behind it
-/// could not confirm it** (rule 130) — the write-path sibling of memory's own
-/// coverage note: one vocabulary for "an in-process projection is behind the
-/// store it mirrors", reused rather than reinvented (rule 51).
-///
-/// **Never [`Behind::Unscanned`].** [`jojobot_domain::memory::MemoryError::FoldBehind`]
-/// is raised only after a write already landed, which is the write-path
-/// route into [`Behind::Stale`] alone — that type's own doc names it. A write that landed
-/// is not [`Behind::Unsettled`] either.
-pub(crate) fn fold_behind_layers(behind: Behind) -> Vec<compose::Layer> {
-    let note = match behind {
-        Behind::Stale => {
-            "This write landed and is in the store. The in-process fold that backs \
-                          a candidate-picking read of this entity could not be refreshed \
-                          afterward, so such a read may still answer with what stood before this \
-                          write until the entity is next touched. recall and history are \
-                          complete and already reflect it."
-        }
-        Behind::Unscanned | Behind::Unsettled => {
-            "unreachable: a write-path fold gap is always reported as stale"
-        }
-    };
-    vec![compose::Layer::core(
-        "fold",
-        serde_json::json!({ "behind": behind.as_token(), "note": note }),
-    )]
-}
-
 /// **Say what day a resumed run is in, when the resuming call named none of
 /// its own.** A call that states its own day answers in that frame and needs
 /// no note — this is for the caller who sent nothing and would otherwise
