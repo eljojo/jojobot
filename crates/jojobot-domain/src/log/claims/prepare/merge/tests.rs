@@ -1824,3 +1824,37 @@ fn a_folded_things_child_is_held_to_the_survivors_numbers() {
         );
     }
 }
+
+/// **A merge may not leave the survivor without a key its kind requires.** The
+/// promise holds its day; the duplicate wrote a day and later took it off, so
+/// its newest write of the key is the removal and the survivor would serve it.
+/// The merge is refused naming the key, and a duplicate that never wrote the key
+/// folds in.
+#[test]
+fn a_merge_that_removes_the_day_a_promise_requires_is_refused() {
+    use crate::log::claims::tests::clear;
+    let mut events = [of_kind("promise", "alpha"), of_kind("thing", "omega")].concat();
+    events.extend([
+        created("r-alpha", claim("f1", "promise:alpha", "owed", 1)),
+        write("r-alpha", "promise:alpha", "promised_by", 1, "2026-12-01"),
+        created("r-omega", claim("f1", "thing:omega", "had a day", 1)),
+        write("r-omega", "thing:omega", "promised_by", 1, "2026-12-02"),
+        clear("r-omega", "thing:omega", "promised_by", 2),
+    ]);
+    events.extend(of_kind("thing", "sigma"));
+    let mut state = crate::log::claims::tests::shipped_state();
+    apply_stamped(&mut state, &events, 0);
+    match folding(&state, "thing:omega", "promise:alpha") {
+        Err(MemoryError::BreaksFit { name, keys }) => {
+            assert_eq!(
+                (name.as_str(), keys.as_slice()),
+                ("promise", ["promised_by".to_string()].as_slice())
+            );
+        }
+        other => panic!("the day is removed: {:?}", other.err()),
+    }
+    assert!(
+        folding(&state, "thing:sigma", "promise:alpha").is_ok(),
+        "a duplicate that never wrote the key leaves the day alone"
+    );
+}
