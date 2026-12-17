@@ -212,6 +212,7 @@ async fn the_assistant_reads_each_bots_weeks_and_a_bot_reads_only_the_weeks_it_m
 
     // ── a bot on nobody's chart reads only its own, and is told of the rest ─
     let milhouse_later = later.as_bot("bot:milhouse").await;
+    later.settle_counts().await;
     let alone = milhouse_later
         .call("recall", json!({"view": "usage"}))
         .await
