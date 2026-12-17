@@ -439,24 +439,8 @@ mod tests {
     // case the parts of the contract stop short of is still run over the write handle and the
     // reads of a log.
     family_over_the_log!(
-        a_bot_requests_spec_is_judged_by_the_chain_above_its_target_over_the_log =
-            jojobot_domain::memory::testing::contract::bot_request::a_bot_requests_spec_is_judged_by_the_chain_above_its_target,
-        a_bot_request_is_not_folded_into_another_thing_over_the_log =
-            jojobot_domain::memory::testing::contract::bot_request::a_bot_request_is_not_folded_into_another_thing,
-        a_first_target_is_judged_by_the_target_and_not_a_held_manager_over_the_log =
-            jojobot_domain::memory::testing::contract::bot_request::a_first_target_is_judged_by_the_target_and_not_a_held_manager,
         a_retraction_under_a_former_handle_carries_its_generation_claim_over_the_log =
             jojobot_domain::memory::testing::contract::bot_request::a_retraction_under_a_former_handle_carries_its_generation_claim,
-        a_retracted_generation_is_still_the_highest_ever_written_over_the_log =
-            jojobot_domain::memory::testing::contract::bot_request::a_retracted_generation_is_still_the_highest_ever_written,
-        a_merge_into_a_request_carries_its_generation_over_the_log =
-            jojobot_domain::memory::testing::contract::bot_request::a_merge_into_a_request_carries_its_generation,
-        a_retraction_and_its_generation_claim_land_as_one_act_over_the_log =
-            jojobot_domain::memory::testing::contract::bot_request::a_retraction_and_its_generation_claim_land_as_one_act,
-        a_claim_that_sets_only_the_generation_is_not_taken_back_over_the_log =
-            jojobot_domain::memory::testing::contract::bot_request::a_claim_that_sets_only_the_generation_is_not_taken_back,
-        a_merge_judges_a_guarded_key_its_duplicate_set_and_cleared_over_the_log =
-            jojobot_domain::memory::testing::contract::bot_request::a_merge_judges_a_guarded_key_its_duplicate_set_and_cleared,
         keys_holding_finds_the_decisions_that_name_a_handle_over_the_log =
             jojobot_domain::memory::testing::contract::holders::keys_holding_finds_the_decisions_that_name_a_handle,
         a_retired_chain_of_decisions_reads_on_to_the_one_that_stands_over_the_log =

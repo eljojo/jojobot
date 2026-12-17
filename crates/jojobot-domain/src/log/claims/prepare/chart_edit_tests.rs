@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::tests::{apply, body, claim, created, object, write};
+use super::super::tests::{apply, archived, body, claim, clear, created, object, write};
 use super::super::{ClaimBody, ClaimEvent, State};
 use super::merge::{MergeRequest, prepare_merge};
 use super::{Door, PatchRequest, Refusal, prepare_patch};
@@ -263,4 +263,388 @@ fn a_merge_is_judged_against_the_chart() {
         Err(MemoryError::MergeCarriesGuardedKeys { .. })
     ));
     merge(&state, "tau", "rho", ASSISTANT).expect("the assistant adopts by merging");
+}
+
+use crate::memory::bot_request::{DESIRED, GENERATION, OBSERVED_STATE, TARGET_BOT};
+
+/// A request `slug` holding one claim `f1` with `pairs` as its writes, and a link
+/// value stored as the permanent id of the bot it names, as a store keeps it.
+fn with_request(state: &mut State, slug: &str, pairs: &[(&str, &str)]) {
+    let (home, handle) = (format!("q-{slug}"), format!("bot-request:{slug}"));
+    apply(
+        state,
+        &ClaimEvent::ObjectCreated {
+            object: object(&home),
+            body: body("bot-request", slug),
+        },
+    );
+    apply(
+        state,
+        &ClaimEvent::AddressBound {
+            object: object(&home),
+            address: handle,
+        },
+    );
+    apply(state, &created("r-f1", inferred("f1", &home, "a request")));
+    for (ordinal, (key, value)) in (1..).zip(pairs) {
+        let stored = match *key {
+            TARGET_BOT | REPORTS_TO => format!("{}o-{value}", crate::memory::mention::MARK),
+            _ => value.to_string(),
+        };
+        apply(state, &write("r-f1", &home, key, ordinal, &stored));
+    }
+}
+
+/// A claim an AI inferred, which a bot may rewrite as it may a chart's.
+fn inferred(label: &str, home: &str, content: &str) -> ClaimBody {
+    ClaimBody {
+        provenance: Provenance::Inference,
+        standing: Standing::Open,
+        ..claim(label, home, content, 1)
+    }
+}
+
+fn setting(key: &str, value: &str) -> FactPatch {
+    FactPatch {
+        fields: [(key.to_string(), value.to_string())].into(),
+        sets: [key.to_string()].into(),
+        ..FactPatch::default()
+    }
+}
+
+/// **A request's spec is judged by the chain above its target.** `alpha` manages
+/// the target `beta`; `gamma` is outside that chain. The manager writes the spec, an
+/// outsider and the target do not, the target never moves, the status is no bot's,
+/// and the same keys on an ordinary record are nobody's business.
+#[test]
+fn a_request_spec_is_judged_by_the_chain_above_its_target() {
+    use Verdict::{Lands, NotYours};
+
+    let mut state = chart(
+        &["alpha", "beta", "gamma"],
+        &[("beta", "f1", Some("alpha"))],
+    );
+    with_request(
+        &mut state,
+        "alpha",
+        &[(TARGET_BOT, "beta"), (DESIRED, "running")],
+    );
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectCreated {
+            object: object("o-scrapbook"),
+            body: body("topic", "scrapbook"),
+        },
+    );
+    apply(
+        &mut state,
+        &ClaimEvent::AddressBound {
+            object: object("o-scrapbook"),
+            address: "topic:scrapbook".into(),
+        },
+    );
+    apply(
+        &mut state,
+        &created("r-p1", inferred("f1", "o-scrapbook", "a note")),
+    );
+    let both = FactPatch {
+        fields: [
+            (DESIRED.to_string(), "x".to_string()),
+            (OBSERVED_STATE.to_string(), "y".to_string()),
+        ]
+        .into(),
+        sets: [DESIRED.to_string(), OBSERVED_STATE.to_string()].into(),
+        ..FactPatch::default()
+    };
+    for (address, caller, patch, expected) in [
+        (
+            "bot-request:alpha#f1",
+            "bot:gamma",
+            setting(DESIRED, "stopped"),
+            NotYours,
+        ),
+        (
+            "bot-request:alpha#f1",
+            "bot:beta",
+            setting(DESIRED, "stopped"),
+            NotYours,
+        ),
+        (
+            "bot-request:alpha#f1",
+            "bot:alpha",
+            setting(DESIRED, "stopped"),
+            Lands,
+        ),
+        (
+            "bot-request:alpha#f1",
+            "bot:alpha",
+            setting(TARGET_BOT, "bot:gamma"),
+            NotYours,
+        ),
+        (
+            "bot-request:alpha#f1",
+            "bot:gamma",
+            setting(TARGET_BOT, "bot:gamma"),
+            NotYours,
+        ),
+        (
+            "bot-request:alpha#f1",
+            "bot:alpha",
+            setting(OBSERVED_STATE, "running"),
+            NotYours,
+        ),
+        ("topic:scrapbook#f1", "bot:gamma", both, Lands),
+    ] {
+        let request = asked(address, caller, patch, false);
+        assert_eq!(
+            judged(&state, &request),
+            expected,
+            "{address} by {caller}: {:?}",
+            request.patch
+        );
+    }
+    let outsider = asked(
+        "bot-request:alpha#f1",
+        "bot:gamma",
+        setting(DESIRED, "stopped"),
+        false,
+    );
+    match prepare_patch(&state, &[], &outsider) {
+        Err(Refusal::Unlicensed(MemoryError::KeyNotYours { allowed, .. })) => {
+            assert_eq!(
+                allowed,
+                vec![bot("alpha").to_string()],
+                "the refusal names the manager"
+            );
+        }
+        other => panic!("the outsider's edit: {other:?}"),
+    }
+}
+
+/// **The first target of a request is judged by the target's chain, not by a
+/// manager the request already holds.** The request holds a `reports_to` under
+/// `epsilon` and no target; `delta`, above `epsilon`, is not above the target `zeta`,
+/// whose manager `eta` is.
+#[test]
+fn a_first_target_is_judged_by_the_target_and_not_a_held_manager() {
+    use Verdict::{Lands, NotYours};
+
+    let mut state = chart(
+        &["delta", "epsilon", "eta", "zeta"],
+        &[
+            ("epsilon", "f1", Some("delta")),
+            ("zeta", "f1", Some("eta")),
+        ],
+    );
+    with_request(&mut state, "sigma", &[(REPORTS_TO, "epsilon")]);
+    for (caller, expected) in [("bot:delta", NotYours), ("bot:eta", Lands)] {
+        let request = asked(
+            "bot-request:sigma#f1",
+            caller,
+            setting(TARGET_BOT, "bot:zeta"),
+            false,
+        );
+        assert_eq!(judged(&state, &request), expected, "{caller}");
+    }
+}
+
+/// **Nobody takes back a claim that sets only the generation of a request**, by
+/// retraction or by archive, for the manager and the target alike. A claim that holds
+/// a spec key beside the number is still the manager's to take back.
+#[test]
+fn a_claim_that_sets_only_the_generation_is_not_taken_back() {
+    let mut state = chart(&["alpha", "beta"], &[("beta", "f1", Some("alpha"))]);
+    with_request(
+        &mut state,
+        "omega",
+        &[
+            (TARGET_BOT, "beta"),
+            (DESIRED, "running"),
+            (GENERATION, "1"),
+        ],
+    );
+    for (record, label, pairs) in [
+        ("r-number", "f2", vec![(GENERATION, "3")]),
+        (
+            "r-spec",
+            "f3",
+            vec![(DESIRED, "stopped"), (GENERATION, "2")],
+        ),
+    ] {
+        apply(
+            &mut state,
+            &created(record, inferred(label, "q-omega", "a spec")),
+        );
+        for (ordinal, (key, value)) in (1..).zip(pairs) {
+            apply(&mut state, &write(record, "q-omega", key, ordinal, value));
+        }
+    }
+    for caller in ["bot:alpha", "bot:beta"] {
+        for retraction in [true, false] {
+            let request = asked("bot-request:omega#f2", caller, archive(), retraction);
+            assert!(
+                matches!(
+                    prepare_patch(&state, &[], &request),
+                    Err(Refusal::Invalid(MemoryError::KeyNotYours { ref key, .. })) if key == GENERATION
+                ),
+                "{caller}, retraction {retraction}"
+            );
+        }
+    }
+    let request = asked("bot-request:omega#f3", "bot:alpha", archive(), true);
+    assert_eq!(
+        judged(&state, &request),
+        Verdict::Lands,
+        "a claim that carries a spec key is taken back"
+    );
+}
+
+/// A topic `slug` whose one claim writes each of `writes` in order, a `None` being
+/// a clear of the key.
+fn with_topic(state: &mut State, slug: &str, writes: &[(&str, Option<&str>)]) {
+    let (home, record) = (format!("t-{slug}"), format!("r-t-{slug}"));
+    apply(
+        state,
+        &ClaimEvent::ObjectCreated {
+            object: object(&home),
+            body: body("topic", slug),
+        },
+    );
+    apply(
+        state,
+        &ClaimEvent::AddressBound {
+            object: object(&home),
+            address: format!("topic:{slug}"),
+        },
+    );
+    apply(state, &created(&record, inferred("f1", &home, "a note")));
+    for (ordinal, (key, value)) in (1..).zip(writes) {
+        let event = match value {
+            Some(value) => write(&record, &home, key, ordinal, value),
+            None => clear(&record, &home, key, ordinal),
+        };
+        apply(state, &event);
+    }
+}
+
+fn fold(
+    state: &State,
+    folded: &str,
+    survivor: &str,
+    caller: &str,
+) -> Result<super::merge::MergePlan, MemoryError> {
+    prepare_merge(
+        state,
+        &[],
+        &MergeRequest {
+            folded: EntityId(folded.to_string()),
+            survivor: EntityId(survivor.to_string()),
+            reason: None,
+            day: jiff::civil::date(2026, 10, 4),
+            caller: EntityId(caller.to_string()),
+            runs: Default::default(),
+        },
+    )
+}
+
+/// **A request's spec does not move onto another thing by a merge.** The survivor
+/// of the merge is no request, so the keys of the spec would land unjudged: the
+/// merge is refused for every caller, the manager included. **Paired**: an
+/// ordinary record folds into the same survivor.
+#[test]
+fn a_bot_request_is_not_folded_into_another_thing() {
+    let mut state = chart(
+        &["alpha", "beta", "gamma"],
+        &[("beta", "f1", Some("alpha"))],
+    );
+    with_request(
+        &mut state,
+        "alpha",
+        &[(TARGET_BOT, "beta"), (DESIRED, "running")],
+    );
+    with_topic(&mut state, "alpha", &[]);
+    with_topic(
+        &mut state,
+        "beta",
+        &[(DESIRED, Some("x")), (OBSERVED_STATE, Some("y"))],
+    );
+    for caller in ["bot:gamma", "bot:alpha"] {
+        assert!(
+            matches!(
+                fold(&state, "bot-request:alpha", "topic:alpha", caller),
+                Err(MemoryError::MergeCarriesGuardedKeys { .. })
+            ),
+            "{caller}"
+        );
+    }
+    fold(&state, "topic:beta", "topic:alpha", "bot:gamma")
+        .expect("an ordinary record folds with the same words");
+}
+
+/// **A merge judges the keys a duplicate wrote, not only the keys it holds.** A
+/// duplicate that set a guarded key and then cleared it holds nothing under it, but
+/// the fold interleaves its whole history, so the clear would land on the survivor
+/// and take the key off it. The merge is refused as if the duplicate still held the
+/// key, for a spec key and a status key of a request and for a ceiling alike. It
+/// lands once the claim that set the key is archived. **Paired**: a duplicate that
+/// never wrote a guarded key folds into the same request.
+#[test]
+fn a_merge_judges_a_guarded_key_its_duplicate_set_and_cleared() {
+    use crate::memory::THOUGHT_CAPACITY;
+
+    let mut state = chart(
+        &["alpha", "beta", "gamma", "delta"],
+        &[("beta", "f1", Some("alpha"))],
+    );
+    with_request(
+        &mut state,
+        "alpha",
+        &[(TARGET_BOT, "beta"), (DESIRED, "running")],
+    );
+    // (duplicate, key, value written then cleared, survivor, the caller who merges)
+    for (duplicate, key, value, survivor, caller) in [
+        (
+            "alpha",
+            DESIRED,
+            "stopped",
+            "bot-request:alpha",
+            "bot:gamma",
+        ),
+        (
+            "beta",
+            OBSERVED_STATE,
+            "bound",
+            "bot-request:alpha",
+            "bot:alpha",
+        ),
+        ("gamma", THOUGHT_CAPACITY, "9", "bot:delta", "bot:delta"),
+    ] {
+        with_topic(&mut state, duplicate, &[(key, Some(value)), (key, None)]);
+        let folded = format!("topic:{duplicate}");
+        match fold(&state, &folded, survivor, caller) {
+            Err(MemoryError::MergeCarriesGuardedKeys { keys, .. }) => {
+                assert!(keys.to_string().contains(key), "{key}: {keys}");
+            }
+            other => panic!("{key}: a clear of a guarded key landed unjudged: {other:?}"),
+        }
+        // The route the refusal names: archiving the claim that set the key takes
+        // its writes out of the history.
+        apply(
+            &mut state,
+            &archived(&format!("r-t-{duplicate}"), "f1", &format!("t-{duplicate}")),
+        );
+        fold(&state, &folded, survivor, caller).unwrap_or_else(|err| {
+            panic!("{key}: an archived claim wrote nothing that counts: {err:?}")
+        });
+    }
+    with_topic(&mut state, "delta", &[]);
+    fold(&state, "topic:delta", "bot-request:alpha", "bot:gamma")
+        .expect("a duplicate that never wrote a guarded key folds into the same request");
+    // The number is read from the request alone, so a duplicate holding one of its
+    // own is not folded in, whoever asks.
+    with_topic(&mut state, "epsilon", &[(GENERATION, Some("9"))]);
+    assert!(matches!(
+        fold(&state, "topic:epsilon", "bot-request:alpha", "bot:alpha"),
+        Err(MemoryError::MergeCarriesGuardedKeys { .. })
+    ));
 }
