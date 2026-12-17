@@ -39,34 +39,11 @@ pub(crate) struct GraphDocument {
 /// What a read asks first: whether the rail the State follows can be read now.
 pub type ReadGate = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
 
-/// **What a read of a role asks beside the gate**: whether the State still lacks the
-/// renewals the heartbeat home holds, and the load that lays them over it. Only a
-/// read of a role, or of roles by kind, asks it; every other read ignores it.
-#[derive(Clone)]
-pub struct LeaseGate {
-    stale: Arc<dyn Fn() -> bool + Send + Sync>,
-    reload: LeaseReload,
-}
-
-/// The load of the renewals the State lacks, as a future one read awaits.
-pub type LeaseReload = Arc<
-    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), MemoryError>> + Send>>
-        + Send
-        + Sync,
->;
-
-impl LeaseGate {
-    pub fn new(stale: Arc<dyn Fn() -> bool + Send + Sync>, reload: LeaseReload) -> LeaseGate {
-        LeaseGate { stale, reload }
-    }
-}
-
 /// **A cheap handle on the claims State for reads.**
 #[derive(Clone)]
 pub struct Reads {
     lender: Arc<dyn FamilyLender>,
     gate: ReadGate,
-    leases: Option<LeaseGate>,
     /// What a case puts into a read. Compiled with the `testing` feature alone, so a
     /// served build has neither the field nor the check.
     #[cfg(feature = "testing")]
@@ -78,7 +55,6 @@ impl Reads {
         Reads {
             lender,
             gate,
-            leases: None,
             #[cfg(feature = "testing")]
             faults: Default::default(),
         }
@@ -105,57 +81,6 @@ impl Reads {
         #[cfg(feature = "testing")]
         self.faults.named(_read)?;
         Ok(())
-    }
-
-    /// **The lease gate a read of a role asks**, for a State that is filled
-    /// without the renewals of the heartbeat home.
-    pub fn with_leases(mut self, leases: LeaseGate) -> Reads {
-        self.leases = Some(leases);
-        self
-    }
-
-    /// **A read of a role while the State lacks its renewals retries the load**; the
-    /// read answers once it succeeds, with no write between, and is an error while it
-    /// fails (rule 130). A read of anything else is not asked.
-    pub async fn leased(&self, entity: &EntityId) -> Result<(), MemoryError> {
-        self.leased_kind(entity.kind()).await
-    }
-
-    /// A listing of roles by kind.
-    async fn leased_kind(&self, kind: Option<memory::EntityKind>) -> Result<(), MemoryError> {
-        if kind != Some(memory::EntityKind::ROLE) {
-            return Ok(());
-        }
-        self.reload_if_stale().await
-    }
-
-    /// **A read whose answer is decided by the values things hold**, held by what
-    /// the answer can contain and not by the kind the call names: a call over every
-    /// kind, over roles, or over a list that names a role can serve a role at the
-    /// moment of its claim.
-    async fn leased_values(
-        &self,
-        kind: Option<memory::EntityKind>,
-        among: Option<&[EntityId]>,
-    ) -> Result<(), MemoryError> {
-        let roles = |id: &EntityId| id.kind() == Some(memory::EntityKind::ROLE);
-        if kind.is_none_or(|kind| kind == memory::EntityKind::ROLE)
-            || among.is_some_and(|among| among.iter().any(roles))
-        {
-            return self.reload_if_stale().await;
-        }
-        Ok(())
-    }
-
-    /// **The renewals every role is read with**, asked before a read over every thing.
-    pub async fn reload_if_stale(&self) -> Result<(), MemoryError> {
-        let Some(leases) = &self.leases else {
-            return Ok(());
-        };
-        if !(leases.stale)() {
-            return Ok(());
-        }
-        (leases.reload)().await
     }
 
     /// **One lend of the State, for a read that needs one position.** The gate
@@ -267,14 +192,6 @@ impl Reads {
 
     pub fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
         self.named("image_field").ok()?;
-        // A role read while the renewals are missing is no answer; this read is
-        // sync, so it does not retry the load.
-        if let Some(leases) = &self.leases
-            && entity.kind() == Some(memory::EntityKind::ROLE)
-            && (leases.stale)()
-        {
-            return None;
-        }
         self.at(|state| {
             let found = state.resolved_entity(entity)?;
             let object = state.resolve(&found.id.0)?;
@@ -312,8 +229,6 @@ impl Reads {
     }
 
     pub async fn scan(&self) -> Result<Vec<DocScan>, MemoryError> {
-        // Every document is read, the roles among them.
-        self.reload_if_stale().await?;
         self.at(Self::scan_from)?
     }
 
@@ -352,7 +267,6 @@ impl Reads {
     ) -> Result<std::collections::BTreeMap<String, memory::FieldBacking>, MemoryError> {
         self.named("backing")?;
         self.named_of("backing", entity.as_str())?;
-        self.leased(entity).await?;
         self.at(|state| Self::backing_from(state, entity))?
     }
 
@@ -385,7 +299,6 @@ impl Reads {
         key: &str,
         kind: Option<memory::EntityKind>,
     ) -> Result<HashMap<EntityId, String>, MemoryError> {
-        self.leased_values(kind, None).await?;
         self.at(|state| state.held_under(key, kind))
     }
 
@@ -429,7 +342,6 @@ impl Reads {
         test: &memory::filter::Test,
         kind: Option<memory::EntityKind>,
     ) -> Result<Vec<EntityId>, MemoryError> {
-        self.leased_values(kind, None).await?;
         self.at(|state| {
             let damaged = state.declined_among(kind);
             if !damaged.is_empty() {
@@ -449,14 +361,12 @@ impl Reads {
         if tree.decided_by(&|_| None, &|_, _| true) != Some(false) {
             return Ok(None);
         }
-        self.leased_values(kind, None).await?;
         self.at(|state| Some(state.kept_by(tree, kind)))
     }
 
     /// **The claims on a thing, as a reader is served them.**
     pub async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.named_of("recall", subject.as_str())?;
-        self.leased(subject).await?;
         let answered = self
             .at(|state| Self::recall_from(state, subject))
             .and_then(std::convert::identity);
@@ -482,7 +392,6 @@ impl Reads {
         facts: bool,
     ) -> Result<GraphDocument, MemoryError> {
         self.named_of("recall", entity.as_str())?;
-        self.leased(entity).await?;
         let answered = self.served(entity, |state, object, declared| {
             // Damaged pointers must still report their refusal even when claims
             // are omitted. Sound images need no claim projection for that check.
@@ -531,7 +440,6 @@ impl Reads {
     pub async fn scan_entity(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
         self.named("scan_entity")?;
         self.named_of("scan_entity", entity.as_str())?;
-        self.leased(entity).await?;
         self.at(|state| Self::scan_entity_from(state, entity))?
     }
 
@@ -591,7 +499,6 @@ impl Reads {
     ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
         self.named("fields")?;
         self.named_of("fields", entity.as_str())?;
-        self.leased(entity).await?;
         self.at(|state| Self::fields_from(state, entity))?
     }
 
@@ -671,7 +578,6 @@ impl Reads {
         entity: &EntityId,
         revision: u64,
     ) -> Result<Option<EntityHeld>, MemoryError> {
-        self.leased(entity).await?;
         self.at(|state| {
             if state.read_revision == revision {
                 state.entity_held(entity).map(Some)
@@ -683,13 +589,11 @@ impl Reads {
 
     /// The complete entity version, from one State position.
     pub async fn entity_held(&self, entity: &EntityId) -> Result<EntityHeld, MemoryError> {
-        self.leased(entity).await?;
         self.at(|state| state.entity_held(entity))?
     }
 
     /// **When each key of a thing was last written.**
     pub async fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
-        self.leased(entity).await?;
         self.served(entity, |state, object, declared| {
             Ok(state.field_ages_of(object, declared))
         })
@@ -707,13 +611,6 @@ impl Reads {
         HashMap<EntityId, (Option<jiff::Timestamp>, Option<memory::graph::ChildCounts>)>,
         MemoryError,
     > {
-        // A role's newest write is its lease renewal, which a stale State lacks.
-        if things
-            .iter()
-            .any(|thing| thing.kind() == Some(memory::EntityKind::ROLE))
-        {
-            self.reload_if_stale().await?;
-        }
         self.at(|state| {
             things
                 .iter()
@@ -768,7 +665,6 @@ impl Reads {
         address: &FactAddress,
     ) -> Result<std::collections::BTreeSet<String>, MemoryError> {
         self.named_of("keys_kept_off_the_thing", address.home.as_str())?;
-        self.leased(&address.home).await?;
         self.served(&address.home, |state, object, declared| {
             if state
                 .claim_chain_of(object, &address.local)
@@ -890,7 +786,6 @@ impl Reads {
     ) -> Result<Vec<Entity>, MemoryError> {
         self.named("list_entities")?;
         self.named_of("list_entities", kind.map_or("", |kind| kind.as_token()))?;
-        self.leased_kind(kind).await?;
         let answered = self.at(|state| Self::list_entities_from(state, kind))?;
         self.followed("list_entities").await;
         answered
@@ -928,7 +823,6 @@ impl Reads {
         entity: &EntityId,
         key: &str,
     ) -> Result<Vec<FieldWrite>, MemoryError> {
-        self.leased(entity).await?;
         self.served(entity, |state, object, _| {
             let mut writes = state.key_history(object, key);
             if writes.iter().all(|w| w.note.is_none()) {
@@ -945,7 +839,6 @@ impl Reads {
 
     /// **The trails of every key a thing holds**, each note served rendered.
     pub async fn key_trails(&self, entity: &EntityId) -> Result<KeyTrails, MemoryError> {
-        self.leased(entity).await?;
         self.served(entity, |state, object, _| {
             let mut trails = state.key_trails_served(object);
             // **The notes and the values a reader is served**: a value holding a stored mark
@@ -988,7 +881,6 @@ impl Reads {
         entity: &EntityId,
     ) -> Result<HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
         self.named("claim_histories")?;
-        self.leased(entity).await?;
         self.at(|state| Self::claim_histories_from(state, entity))?
     }
 
@@ -1018,7 +910,6 @@ impl Reads {
         address: &FactAddress,
     ) -> Result<Vec<ClaimWrite>, MemoryError> {
         self.named("claim_history")?;
-        self.leased(&address.home).await?;
         let answered = self.at(|state| Self::claim_history_from(state, address));
         self.followed("claim_history").await;
         answered?
@@ -1046,7 +937,6 @@ impl Reads {
         entity: &EntityId,
     ) -> Result<Vec<EntityVersion>, MemoryError> {
         self.named("entity_history")?;
-        self.leased(entity).await?;
         self.served(entity, |state, object, _| {
             let mut versions = state.entity_versions_of(object);
             let prose: Vec<&str> = versions

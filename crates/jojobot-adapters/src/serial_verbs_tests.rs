@@ -91,8 +91,11 @@ impl World {
         &self,
         only: Option<&EntityId>,
     ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
-        use crate::served_state::LeaseSource;
-        let mut renewals = self.home.renewals().await?;
+        let mut renewals = self
+            .home
+            .renewals()
+            .await
+            .map_err(crate::dolt::memory_boot::store)?;
         if let Some(handle) = only {
             let key = self
                 .reads()

@@ -990,11 +990,6 @@ async fn an_id_is_a_repeat_only_while_it_is_kept() {
         (true, true),
         "a different write under an id past the window stores and spends it again"
     );
-    later
-        .folded
-        .rebuild()
-        .await
-        .expect("the image is published");
     assert_eq!(
         later.reads.recall(&milhouse).await.expect("recall").len(),
         2

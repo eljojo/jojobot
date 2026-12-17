@@ -581,12 +581,10 @@ impl TestStore {
             pool.clone(),
             jojobot_domain::clock::Clock::Real,
         );
-        let folded = std::sync::Arc::new(
-            crate::served_state::ServedState::over(crate::writer::Writer::default())
-                .with_leases(std::sync::Arc::new(home.clone())),
-        );
+        let folded = std::sync::Arc::new(crate::served_state::ServedState::over(
+            crate::writer::Writer::default(),
+        ));
         open_seam(&folded.writer(), pool).await;
-        folded.rebuild().await.expect("the image fills");
         // **The publication gate is open from the first read.** The boot's gate starts
         // closed and opens when the image is published, so a case here never meets
         // the closed gate; a case about that window builds its own `Reads`.

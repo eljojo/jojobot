@@ -204,20 +204,11 @@ async fn a_refresh_marked_failed_still_gets_a_real_read_on_recovery() {
     let (_harness, store) = an_index_over_one_page().await;
 
     store.blind_reads(true);
-    crate::writer::publish::Subscriber::changed(
-        store.as_ref(),
-        &[crate::writer::publish::Change::Things {
-            touched: Vec::new(),
-            names_changed: true,
-        }],
-    )
-    .await;
     store
         .search_via_port(&SearchQuery::text("Alpha"))
         .await
         .expect_err("a search the State cannot answer is refused");
 
-    store.blind_reads(false);
     State::reset_listings_examined();
     store
         .search_via_port(&SearchQuery::text("Alpha"))

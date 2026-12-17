@@ -527,31 +527,17 @@ fn pair_over(
     (on(first), on(second))
 }
 
-/// **Two handlers over one store, the second unable to read a role**: the heartbeat
-/// home that lays the renewals over the State cannot be loaded, so every read of a
-/// role answers an error and every other read answers as usual. The one read fault a
-/// `Reads` handle holds for a kind (the lease gate), as the boot's handle does while
-/// the home is down.
+/// **Two handlers over one store, the second unable to read a role**: every read of a role,
+/// and the listing of roles, answers an error, and every other read answers as usual.
 pub(crate) fn healthy_and_blind_to_roles() -> (Jojobot, Jojobot) {
     let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let gated = jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        Arc::new(|| Ok(())),
-    )
-    .with_leases(jojobot_domain::log::claims::LeaseGate::new(
-        Arc::new(|| true),
-        Arc::new(|| {
-            Box::pin(async {
-                Err(MemoryError::Store(
-                    "the heartbeat home cannot be read".into(),
-                ))
-            })
-        }),
-    ));
-    (healthy, blind.with_reads(gated))
+    let reads = healthy.reads.clone().with_subject_fault(|read, subject| {
+        if subject.starts_with("role:") || (read, subject) == ("list_entities", "role") {
+            return Err(MemoryError::Store("the role cannot be read".into()));
+        }
+        Ok(())
+    });
+    (healthy, blind.with_reads(reads))
 }
 
 /// **The reads of `jojobot` with its read number `reads` failing and every other

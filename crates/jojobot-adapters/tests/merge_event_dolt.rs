@@ -113,7 +113,6 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     let folded = jojobot_adapters::testing::TestStore::over_begun_log(&pool)
         .await
         .into_folded();
-    folded.rebuild().await.expect("the fold loads");
     // The account on the survivor keeps the handle it folded, under the key
     // every stored account spells.
     let account = folded

@@ -95,9 +95,8 @@ async fn writer_recovery_a_capture_whose_receipt_was_lost_is_answered_and_served
         .connect_lazy_with((*pool.connect_options()).clone().port(port));
     let home = HeartbeatHome::open(source.clone(), jojobot_domain::clock::Clock::Real);
     let writer = crate::writer::Writer::default();
-    let image = ServedState::over(writer.clone()).with_leases(Arc::new(home.clone()));
+    let image = ServedState::over(writer.clone());
     crate::testing::open_seam(&writer, &source).await;
-    image.rebuild().await.expect("published rail");
     let reads = image.reads();
     let writes = crate::served_state::ServedState::over(writer.clone())
         .writes(jojobot_domain::clock::Clock::Real, &home);
@@ -141,7 +140,7 @@ async fn writer_recovery_a_capture_whose_receipt_was_lost_is_answered_and_served
 /// process could not write.
 #[tokio::test]
 async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writer() {
-    use crate::{dolt::lease_note::HeartbeatHome, served_state::ServedState};
+    use crate::served_state::ServedState;
     use jojobot_domain::memory::testing::contract::state;
     use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
@@ -152,15 +151,13 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
     let pool = migrated_database(&server, "fence_drop")
         .await
         .expect("schema");
-    let home = HeartbeatHome::open(pool.clone(), jojobot_domain::clock::Clock::Real);
     crate::testing::TestStore::open(&pool).await;
     let date = jiff::civil::date(2026, 9, 1);
     let id = EntityId("topic:alpha".into());
 
     let first = crate::writer::Writer::default();
     crate::testing::open_seam(&first, &pool).await;
-    let image = ServedState::over(first.clone()).with_leases(Arc::new(home.clone()));
-    image.rebuild().await.expect("published rail");
+    let image = ServedState::over(first.clone());
     let indexed = crate::search::IndexedMemory::over_reads(image.reads(), first.clone())
         .expect("the production search decorator");
     drop(image);
@@ -200,8 +197,6 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
 
     let second = crate::writer::Writer::default();
     crate::testing::open_seam(&second, &pool).await;
-    let fresh = ServedState::over(second.clone()).with_leases(Arc::new(home.clone()));
-    fresh.rebuild().await.expect("published rail");
     let writes = jojobot_domain::log::claims::Writes::over_log(
         second.family_port(),
         jojobot_domain::clock::Clock::Real,

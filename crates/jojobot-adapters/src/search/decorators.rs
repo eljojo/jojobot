@@ -141,8 +141,6 @@ impl IndexedMemory {
         if jojobot_domain::memory::kinds::all().is_empty() {
             return Err(MemoryError::KindsNeverLoaded { attempted: None });
         }
-        // Every document is read, the roles among them.
-        self.reads.reload_if_stale().await?;
         let started = std::time::Instant::now();
         let taken = self.index.take(true, || {
             let taken = self.reads.at(taken_whole)??;
@@ -162,9 +160,6 @@ impl IndexedMemory {
     /// through Reads. A handle a thing gave up names no document of its own, so it is left
     /// out: the thing that wore it is read under the handle it wears now.
     pub(crate) async fn reindex(&self, touched: &[EntityId]) -> Result<(), MemoryError> {
-        for entity in touched {
-            self.reads.leased(entity).await?;
-        }
         self.index
             .take(false, || self.reads.at(|state| taken_of(state, touched))?)?;
         Ok(())
@@ -236,7 +231,6 @@ impl crate::writer::publish::Subscriber for IndexedMemory {
         let mut things: Vec<EntityId> = Vec::new();
         // A thing two changes name is read and written once.
         let mut named = HashSet::new();
-        let mut whole = false;
         for change in changes {
             let (touched, names_changed) = match change {
                 Change::Appended(batch) => {
@@ -258,20 +252,12 @@ impl crate::writer::publish::Subscriber for IndexedMemory {
                 // Their words name things, so they are read again under the new names.
                 self.index.owe(|owed| owed.every = true);
             }
-            // **A change that names nothing and moved names is a change of unknown
-            // reach**, so a filled index reads the whole corpus again.
-            whole |= *names_changed && touched.is_empty();
             things.extend(touched.iter().filter(|thing| named.insert(*thing)).cloned());
         }
-        if things.is_empty() && !whole {
+        if things.is_empty() {
             return;
         }
-        let level = if whole && self.index.memory_is_loaded() {
-            self.fill().await.map(drop)
-        } else {
-            self.reindex(&things).await
-        };
-        if let Err(e) = level {
+        if let Err(e) = self.reindex(&things).await {
             self.index.memory_is_short();
             tracing::warn!(
                 error = %e,

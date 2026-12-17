@@ -5,8 +5,6 @@
 //! asked of the fold and of the store, and the reads the image serves must have
 //! made no call to the store.
 
-use std::sync::Arc;
-
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
@@ -76,12 +74,11 @@ async fn a_merge_and_a_rename_among_holders_leave_the_image_as_the_real_store_an
 async fn loaded(pool: sqlx::MySqlPool) -> (HeartbeatHome, ServedState) {
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
     let home = world.home.clone();
-    let folded = ServedState::over(world.writer()).with_leases(Arc::new(home.clone()));
+    let folded = ServedState::over(world.writer());
     folded
-        .load_leases()
+        .load_leases(&home)
         .await
         .expect("the heartbeat home loads");
-    folded.rebuild().await.expect("the fold loads");
     // **The shipped declarations the store holds are declared in the log**, as the
     // boot's reconcile makes them before anything is served, so the State holds the
     // declarations the store answers with.

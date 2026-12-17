@@ -528,7 +528,6 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         .open_ledgers(&pool)
         .await
         .expect("the ledgers open");
-    folded.rebuild().await.expect("the fold loads");
     indexed.rebuild().await.expect("the boot scan reads");
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 

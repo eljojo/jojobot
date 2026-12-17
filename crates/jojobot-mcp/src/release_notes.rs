@@ -77,6 +77,12 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         ),
     ),
     (
+        "a-start-stops-when-it-cannot-read-the-role-renewals",
+        include_str!(
+            "../release-notes/deploy-9.3.6/a-start-stops-when-it-cannot-read-the-role-renewals.md"
+        ),
+    ),
+    (
         "search-says-when-recall-may-miss-a-write-too",
         include_str!(
             "../release-notes/deploy-9.3.6/search-says-when-recall-may-miss-a-write-too.md"

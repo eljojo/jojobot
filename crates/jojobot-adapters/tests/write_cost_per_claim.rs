@@ -214,7 +214,6 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
             .await
             .into_folded(),
     );
-    folded.rebuild().await.expect("the image fills");
     let indexed = Arc::new(
         IndexedMemory::over_reads(folded.reads(), folded.writer()).expect("the search index opens"),
     );
@@ -326,7 +325,6 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     let first = put_log(&writes, claim(&subject, &owner, 1, None)).await;
 
     let folded = Arc::new(bare);
-    folded.rebuild().await.expect("the image fills");
 
     // **The full ask is a scan of every thing's claims**, each read through the
     // Reads handle and kept when it names the owner by its `owner` key, whatever its

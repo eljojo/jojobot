@@ -103,7 +103,6 @@ async fn the_race() {
         peak: AtomicUsize::new(0),
     });
     jojobot_adapters::testing::open_seam(&writer, &pool).await;
-    served.rebuild().await.expect("the image fills");
 
     let writes = jojobot_domain::log::claims::Writes::over_log(
         door.clone(),

@@ -23,7 +23,6 @@ impl Reads {
     /// A keyed version read does not build a claim's history or its home.
     pub async fn claim_held(&self, address: &FactAddress) -> Result<ClaimHeld, MemoryError> {
         self.named("claim_held")?;
-        self.leased(&address.home).await?;
         let (mut version, sources) = self.at(|state| -> Result<_, MemoryError> {
             let id = record_in(state, address)?;
             let held = &state.records[&id];
@@ -58,9 +57,6 @@ impl Reads {
             ))
         })??;
         for source in sources {
-            if self.leased(&source).await.is_err() {
-                continue;
-            }
             if let Ok(newest) =
                 self.served(&source, |state, object, _| Ok(state.newest_change(object)))
             {
@@ -226,7 +222,6 @@ mod tests {
     use crate::log::claims::ClaimEvent;
     use crate::log::claims::tests::{body, claim, shipped_state, stamped};
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     fn at(day: u8) -> Timestamp {
         format!("2026-04-{day:02}T00:00:00Z").parse().unwrap()
@@ -273,43 +268,6 @@ mod tests {
         let reads = Reads::new(held.clone(), Arc::new(|| Ok(())));
         let address = FactAddress::parse("thing:delta#f1").unwrap();
         (held, reads, address)
-    }
-
-    #[tokio::test]
-    async fn claim_held_skips_a_source_whose_lease_reload_fails() {
-        let (_, reads, address) = fixture();
-        let fails = Arc::new(AtomicBool::new(false));
-        let calls = Arc::new(AtomicUsize::new(0));
-        let reads = reads.with_leases(LeaseGate::new(Arc::new(|| true), {
-            let fails = fails.clone();
-            let calls = calls.clone();
-            Arc::new(move || {
-                calls.fetch_add(1, Ordering::SeqCst);
-                let fails = fails.load(Ordering::SeqCst);
-                Box::pin(async move {
-                    if fails {
-                        Err(MemoryError::Store("the renewal cannot be loaded".into()))
-                    } else {
-                        Ok(())
-                    }
-                })
-            })
-        }));
-        assert_eq!(
-            reads.claim_held(&address).await.unwrap().around,
-            Some(at(2))
-        );
-        fails.store(true, Ordering::SeqCst);
-        assert_eq!(
-            reads.claim_held(&address).await.unwrap().around,
-            Some(at(1))
-        );
-        fails.store(false, Ordering::SeqCst);
-        assert_eq!(
-            reads.claim_held(&address).await.unwrap().around,
-            Some(at(2))
-        );
-        assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test]

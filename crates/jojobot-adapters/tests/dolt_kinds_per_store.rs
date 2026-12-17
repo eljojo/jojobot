@@ -153,7 +153,6 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
     let writer = jojobot_adapters::testing::TestStore::open(&cold)
         .await
         .into_folded();
-    writer.rebuild().await.expect("the image fills");
     let writes = jojobot_domain::log::claims::Writes::over_log(
         writer.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
@@ -219,7 +218,6 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
     let writer = jojobot_adapters::testing::TestStore::open(&cold)
         .await
         .into_folded();
-    writer.rebuild().await.expect("the image fills");
     let writes = jojobot_domain::log::claims::Writes::over_log(
         writer.writer().family_port(),
         jojobot_domain::clock::Clock::Real,

@@ -1996,7 +1996,7 @@ mod reads;
 mod reads_handle;
 mod writes_handle;
 pub(crate) use reads_handle::stored_chain_in;
-pub use reads_handle::{ClaimHeld, EntityHeld, LeaseGate, ReadGate, Reads};
+pub use reads_handle::{ClaimHeld, EntityHeld, ReadGate, Reads};
 pub use writes_handle::{Serial, Writes};
 mod rules;
 pub mod supplied;

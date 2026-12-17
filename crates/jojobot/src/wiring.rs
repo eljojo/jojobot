@@ -195,30 +195,14 @@ pub struct Booted {
     pub snapshots: Arc<jojobot_adapters::snapshot_keeper::ServingSnapshots>,
 }
 
-/// **The fold's fill**: the read of the kinds the store declares.
-/// **The served boot's fill**: the renewals the heartbeat home holds are laid over the State,
-/// then the subscribers are told that every name may have moved.
-async fn fill_served(served: &ServedState) {
-    let filling = std::time::Instant::now();
-    // **The renewals the heartbeat home holds are laid over the State first**: a renewal is
-    // no event, and a fill reads nothing from the store.
-    if let Err(e) = served.load_leases().await {
-        tracing::warn!(
-            error = %e,
-            "the heartbeat home could not be read, so a read of a role fails until a read of \
-             one retries the load or a write through this process fills the State again"
-        );
-    }
-    match served.rebuild().await {
-        Ok(()) => tracing::info!(
-            elapsed_ms = filling.elapsed().as_millis() as u64,
-            "fold: the claims State answers every memory read"
-        ),
-        Err(e) => tracing::warn!(
-            error = %e,
-            "the renewals are still not over the claims State; a read of a role retries the load"
-        ),
-    }
+/// **What the boot says when it cannot load the role renewals**, for the log and for the
+/// error, so the two cannot differ.
+fn renewals_failure(why: &jojobot_domain::memory::MemoryError) -> String {
+    format!(
+        "ROLE RENEWALS UNAVAILABLE: {why}. The boot stops before any startup pass writes: \
+         without the renewals a live role reads as lapsed, and another session could take it. \
+         Start again once the table can be read."
+    )
 }
 
 /// **The search index's fill**: a full scan of the memory the fold serves. It reads
@@ -512,13 +496,22 @@ pub async fn boot_store_observed(
     // scan is not fatal: the store is the truth, and refusing to start
     // because a projection couldn't be built is worse than a thin `search`.
     // It says so loudly instead.
-    let served = ServedState::over(writer).with_leases(Arc::new(heartbeat.clone()));
+    let served = ServedState::over(writer);
+    // **The renewals are laid over the State before anything reads a role or appends**: a
+    // renewal is no event, so the State of the log alone serves a role at its claim.
+    Box::pin(timed("load-renewals", served.load_leases(&heartbeat)))
+        .await
+        .map_err(|why| {
+            let line = renewals_failure(&why);
+            tracing::error!("{line}");
+            anyhow::anyhow!("{line}")
+        })?;
     let indexed = assemble_index(&served)?;
     // **The kinds are declared in the log before any pass reads the State for them**: the
     // permanent-id pass parses the mentions of old mail against the kinds the State holds, and
     // a log written before the State held kind objects holds none until this runs.
     declare_the_kinds(&served, &clock).await?;
-    fill_served(&served).await;
+    tracing::info!("fold: the claims State answers every memory read");
     open_provisioned(&served.reads(), supplied.clone())?;
     // Activate mail and sessions before serving their shared State. The SQL-backed sessions
     // port still answers callers until each moves onto the log.

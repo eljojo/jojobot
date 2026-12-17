@@ -110,7 +110,6 @@ async fn statements_of_a_full_read(store: &Dolt, name: &str, things: usize, clai
     }
     fill_the_pool(&pool).await;
     let before = answered(&pool).await;
-    folded.rebuild().await.expect("the populated image fills");
     let documents = folded.reads().scan().await.expect("the full image reads");
     let after = answered(&pool).await;
     for id in &ids {
