@@ -5,7 +5,7 @@ use std::process::Command;
 
 mod support;
 
-const NEEDS_FIXTURE: &str = "the_current_binary_boots_on_the_last_deployed_store";
+const NEEDS_FIXTURE: &str = "fixture::the_current_binary_boots_on_the_last_deployed_store";
 const LOCAL: &str = "the_statement_splitter_keeps_a_semicolon_inside_a_value";
 
 fn narrow(krate: &str, names: &[&str], fixture: bool) -> (Option<i32>, String, String) {

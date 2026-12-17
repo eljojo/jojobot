@@ -958,13 +958,16 @@ fn targeted_dispatch_plan_prepares_only_selected_deployed_store_cases() {
     let gate = dir.join("crates/jojobot/tests/upgrade_gate");
     fs::create_dir_all(&gate).unwrap();
     let pure = "only_the_recorded_r1_values_are_expected_warnings";
-    let stored = "the_current_binary_boots_on_the_last_deployed_store";
-    let snapshot = "the_current_binary_boots_quiet_over_the_recording_with_its_log_and_snapshot";
-    let sessions = "session_import_rows::session_import_matches_the_last_deployed_store_copy_without_rewriting_rows";
+    let stored_name = "the_current_binary_boots_on_the_last_deployed_store";
+    let stored = "fixture::the_current_binary_boots_on_the_last_deployed_store";
+    let snapshot =
+        "fixture::the_current_binary_boots_quiet_over_the_recording_with_its_log_and_snapshot";
+    let sessions = "fixture::session_import_rows::session_import_matches_the_last_deployed_store_copy_without_rewriting_rows";
+    let mail = "fixture::mail_import_rows::mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows";
     let death = "deaths::the_marker_stands_and_the_change_has_not_landed";
     fs::write(
         gate.join("recorded_r1.rs"),
-        format!("fn {pure}() {{}}\nfn {stored}() {{}}\n"),
+        format!("fn {pure}() {{}}\nfn {stored_name}() {{}}\n"),
     )
     .unwrap();
     let fixture = |krate: &str, filter: &str| {
@@ -974,7 +977,7 @@ fn targeted_dispatch_plan_prepares_only_selected_deployed_store_cases() {
         support::write_loop_cargo(
             &dir.join("cargo"),
             &format!(
-                "#!/bin/sh\nprintf '%s\\n' '{pure}: test' '{stored}: test' '{snapshot}: test' '{sessions}: test' '{death}: test'\n"
+                "#!/bin/sh\nprintf '%s\\n' '{pure}: test' '{stored}: test' '{snapshot}: test' '{sessions}: test' '{mail}: test' '{death}: test'\n"
             ),
         );
         command.env("GITHUB_ENV", &env);
@@ -990,6 +993,7 @@ fn targeted_dispatch_plan_prepares_only_selected_deployed_store_cases() {
         ("jojobot", stored.to_string(), true),
         ("jojobot", snapshot.to_string(), true),
         ("jojobot", "session_import_matches".to_string(), true),
+        ("jojobot", "mail_import_matches".to_string(), true),
         ("jojobot", format!("{pure} {stored}"), true),
         ("jojobot", "the_current_binary".to_string(), true),
         ("jojobot", death.to_string(), true),

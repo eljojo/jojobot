@@ -349,7 +349,7 @@ fn filter_inventory_does_not_count_ci_only_skips_as_filtered_out() {
         "jojobot",
         "inventory-ci-only",
         &format!(
-            "alpha::first: test\nroot_level: test\nbeta::slow: test\n{upgrade}\nthe_current_binary_boots_on_the_last_deployed_store: test"
+            "alpha::first: test\nroot_level: test\nbeta::slow: test\n{upgrade}\nfixture::the_current_binary_boots_on_the_last_deployed_store: test"
         ),
         "beta::slow: test",
         false,
