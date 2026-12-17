@@ -8,6 +8,17 @@ use std::time::{Duration, Instant};
 
 mod support;
 
+// A runner's parent can be a cleanup owner; the record names the tool to crash.
+const KILL_TOOL: &str = r#"
+import os, pathlib, signal
+checkout = pathlib.Path.cwd()
+state = pathlib.Path(os.environ.get('SABOTAGE_STATE_DIR', checkout/'.sabotage'))
+records = [path.read_text().split('\t') for path in state.glob('run-*')]
+owners = {int(row[1]) for row in records if row[0] == str(checkout)}
+assert len(owners) == 1, f'expected one mutation owner, got {owners}'
+os.kill(owners.pop(), signal.SIGKILL)
+"#;
+
 /// A checkout with its own copy of the tool, which names the checkout it lives
 /// in. Every line shares the state directory `root/state`.
 struct Line(PathBuf);
@@ -46,9 +57,16 @@ impl Line {
     /// The tool, hard-killed after it mutated the file: a real crash's record,
     /// which is then rewritten field by field by `edit`.
     fn crash(&self, edit: impl FnOnce(&mut Vec<String>)) {
-        let then = ["sh", "-c", "kill -KILL $PPID"];
+        let then = ["python3", "-c", KILL_TOOL];
         let head = ["scripts/sabotage", "t.txt", "before", "after", "--"];
-        support::output_fenced(&mut self.run("python3", &[&head[..], &then].concat())).unwrap();
+        let ran =
+            support::output_fenced(&mut self.run("python3", &[&head[..], &then].concat())).unwrap();
+        assert_eq!(
+            ran.status.code(),
+            None,
+            "the tool itself must be killed: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
         assert_eq!(self.text(), "after\n");
         let state = self.0.parent().unwrap().join("state");
         let mine = |p: &PathBuf| {
@@ -778,13 +796,19 @@ fn the_default_record_directory_survives_a_change_of_temporary_directory() {
             "before",
             "after",
             "--",
-            "sh",
+            "python3",
             "-c",
-            "kill -KILL $PPID",
+            KILL_TOOL,
         ],
     );
     crash.env_remove("SABOTAGE_STATE_DIR").env("TMPDIR", &first);
-    support::output_fenced(&mut crash).unwrap();
+    let ran = support::output_fenced(&mut crash).unwrap();
+    assert_eq!(
+        ran.status.code(),
+        None,
+        "the tool itself must be killed: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
     assert_eq!(line.text(), "after\n");
     fs::remove_dir_all(&first).unwrap();
     let mut gate = line.run("python3", &["scripts/sabotage", "--gate"]);
