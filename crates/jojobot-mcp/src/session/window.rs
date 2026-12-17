@@ -10,6 +10,12 @@ use jojobot_domain::session::{SessionError, SessionId};
 
 use crate::*;
 
+/// What a write finds when it reads its run: a run that reads quiet, or the run it is judged on.
+pub(crate) enum ForWrite {
+    Quiet,
+    Run(Option<(Box<Run>, bool)>),
+}
+
 /// **The refusal of a write over a run the store cannot read**: `person`. The
 /// store answered and what it holds does not parse, so the same call meets the
 /// same damage. The field is named; the damaged cell is not.
@@ -113,23 +119,48 @@ impl Jojobot {
         &self,
         card: &SessionId,
     ) -> Result<Option<(Run, bool)>, Answer> {
+        match self.run_for_write(card, None).await? {
+            ForWrite::Run(run) => Ok(run.map(|(run, lapsed)| (*run, lapsed))),
+            ForWrite::Quiet => Ok(None),
+        }
+    }
+
+    /// [`Self::wrapped_run_for_write`], which also says when the run reads quiet in the day
+    /// `quiet_in` names (`None` judges nothing; `Some(None)` judges by the clock). The same one
+    /// read answers both, so a write reads its run once.
+    pub(crate) async fn run_for_write(
+        &self,
+        card: &SessionId,
+        quiet_in: Option<Option<jiff::civil::Date>>,
+    ) -> Result<ForWrite, Answer> {
         let named = jojobot_domain::log::SessionCardId(card.as_str().to_string());
+        let now = self.clock().now();
         let read = self.session_log.read(|view| {
             // A run that is not wrapped is judged by its state alone, so a write on a live run
             // reads no chronology.
             let summary = jojobot_domain::log::sessions::summary_named(view.sessions, &named.0)?;
             match summary {
                 Some(summary)
+                    if quiet_in
+                        .is_some_and(|day| summary.read_state(now, day) != summary.state) =>
+                {
+                    Ok(None)
+                }
+                Some(summary)
                     if summary.state == jojobot_domain::session::SessionState::Wrapped =>
                 {
-                    jojobot_domain::log::sessions::session_by_card(view.sessions, &named).map(Some)
+                    jojobot_domain::log::sessions::session_by_card(view.sessions, &named)
+                        .map(|run| Some(Some(run)))
                 }
-                _ => Ok(None),
+                _ => Ok(Some(None)),
             }
         });
         let session = match read {
-            Some(Ok(Some(session))) => session,
-            Some(Ok(None)) | Some(Err(SessionError::UnknownSession { .. })) => return Ok(None),
+            Some(Ok(None)) => return Ok(ForWrite::Quiet),
+            Some(Ok(Some(Some(session)))) => session,
+            Some(Ok(Some(None))) | Some(Err(SessionError::UnknownSession { .. })) => {
+                return Ok(ForWrite::Run(None));
+            }
             // **Damage the store names as a typed error is a person's** whichever
             // read met it; only a read that failed is retried.
             Some(Err(SessionError::Unreadable { what })) => {
@@ -142,7 +173,7 @@ impl Jojobot {
             None => return Err(window_unjudged(card, "read this run")),
         };
         let lapsed = self.end_the_window_if_lapsed(card, &session).await?;
-        Ok(Some((session, lapsed)))
+        Ok(ForWrite::Run(Some((Box::new(session), lapsed))))
     }
 
     /// [`Self::end_a_lapsed_window`] over a run the caller has already read, so a

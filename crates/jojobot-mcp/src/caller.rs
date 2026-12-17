@@ -486,40 +486,31 @@ impl Jojobot {
     async fn write_refused_if_wrapped(&self, caller: &Caller) -> Option<Answer> {
         let card = caller.card.as_ref()?;
         // **A run that went quiet is abandoned for this write as for a read**, so its old key
-        // is refused as the session verbs refuse it; the way back is a resume.
-        let now = self.clock().now();
-        let quiet = self
-            .session_log
-            .read(|view| {
-                jojobot_domain::log::sessions::summary_named(view.sessions, card.as_str())
-                    .ok()
-                    .flatten()
-                    .is_some_and(|s| s.read_state(now, caller.day) != s.state)
-            })
-            .unwrap_or(false);
-        if quiet {
-            return Some(
-                session_declined(
-                    SessionError::Closed {
-                        attempted: caller.sid.as_str().to_string(),
-                        state: SessionState::Abandoned,
-                        displaced_by: None,
-                    },
-                    caller.sid.as_str(),
-                )
-                .expect("SessionError::Closed always answers blocked, never McpError"),
-            );
-        }
+        // is refused as the session verbs refuse it; the way back is a resume. The one read of
+        // the run answers that and the wrap window both.
+        let (session, lapsed) = match self.run_for_write(card, Some(caller.day)).await {
+            Ok(crate::session::window::ForWrite::Run(Some(wrapped))) => wrapped,
+            Ok(crate::session::window::ForWrite::Run(None)) => return None,
+            Ok(crate::session::window::ForWrite::Quiet) => {
+                return Some(
+                    session_declined(
+                        SessionError::Closed {
+                            attempted: caller.sid.as_str().to_string(),
+                            state: SessionState::Abandoned,
+                            displaced_by: None,
+                        },
+                        caller.sid.as_str(),
+                    )
+                    .expect("SessionError::Closed always answers blocked, never McpError"),
+                );
+            }
+            Err(refused) => return Some(refused),
+        };
         // **A wrapped run whose wrap window is open takes writes**, exactly as
         // the session store's own check says, until the clock ends the window:
         // it is still `wrapped`, and a wrap code reopens it as a normal session.
         // A run that cannot be read, or a lapsed window that cannot be ended,
         // refuses the write rather than letting it land after the window.
-        let (session, lapsed) = match self.wrapped_run_for_write(card).await {
-            Ok(Some(wrapped)) => wrapped,
-            Ok(None) => return None,
-            Err(refused) => return Some(refused),
-        };
         if session.takes_writes() && !lapsed {
             return None;
         }
