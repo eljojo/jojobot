@@ -109,10 +109,8 @@ enum Projection {
     MemorySearch,
     /// Activate mail in the shared State, importing legacy rows when needed.
     MailImport,
-    /// The search index over mail.
-    MailSearch,
-    /// The search index over runs.
-    RunSearch,
+    /// The words of the mail and the runs, read into the search index.
+    WordsSearch,
     /// The teaching ledger, opened over the event log.
     Teaching,
     /// Today's claims, fields and identities, put into the event log and the claims
@@ -123,12 +121,11 @@ enum Projection {
 }
 
 impl Projection {
-    const ALL: [Projection; 8] = [
+    const ALL: [Projection; 7] = [
         Projection::StartUpAndState,
         Projection::MemorySearch,
         Projection::MailImport,
-        Projection::MailSearch,
-        Projection::RunSearch,
+        Projection::WordsSearch,
         Projection::Teaching,
         Projection::ClaimsImport,
         Projection::FirstSnapshot,
@@ -142,8 +139,7 @@ impl Projection {
             Projection::StartUpAndState => "the start-up and the claims State",
             Projection::MemorySearch => "the search index over memory",
             Projection::MailImport => "the mail import",
-            Projection::MailSearch => "the search index over mail",
-            Projection::RunSearch => "the search index over runs",
+            Projection::WordsSearch => "the search index over mail and runs",
             Projection::Teaching => "the teaching ledger",
             Projection::ClaimsImport => "the claims import and its State",
             Projection::FirstSnapshot => "the first snapshot",
@@ -154,7 +150,7 @@ impl Projection {
 /// **The words each ending line holds**, as the server logs them
 /// (`crates/jojobot/src/wiring.rs` and the snapshot keeper). A changed line stops the
 /// report here, because the case asserts every projection was seen.
-const ENDINGS: [(&str, Projection); 8] = [
+const ENDINGS: [(&str, Projection); 7] = [
     (
         "fold: the claims State answers every memory read",
         Projection::StartUpAndState,
@@ -168,12 +164,8 @@ const ENDINGS: [(&str, Projection); 8] = [
         Projection::MailImport,
     ),
     (
-        "search: mail indexed from a full board read",
-        Projection::MailSearch,
-    ),
-    (
-        "search: sessions indexed from a full read",
-        Projection::RunSearch,
+        "boot step finished step=\"search-mail-and-runs\"",
+        Projection::WordsSearch,
     ),
     (
         "teaching ledger: open over the event log",
@@ -1657,7 +1649,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
 
     /// The lines the real server logs when each fill ends, as its own source words
     /// them (crates/jojobot/src/wiring.rs), behind the prefix the log writes.
-    const LINES: [(&str, Option<Projection>); 10] = [
+    const LINES: [(&str, Option<Projection>); 9] = [
         (
             "2026-11-10T20:00:01.100Z  INFO jojobot::wiring: fold: the claims State answers every \
              memory read things=3208 elapsed_ms=900",
@@ -1674,14 +1666,9 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             Some(Projection::MailImport),
         ),
         (
-            "2026-11-10T20:00:05.100Z  INFO jojobot::wiring: search: mail indexed from a full \
-             board read messages=24134",
-            Some(Projection::MailSearch),
-        ),
-        (
-            "2026-11-10T20:00:06.100Z  INFO jojobot::wiring: search: sessions indexed from a full \
-             read sessions=1560",
-            Some(Projection::RunSearch),
+            "2026-11-10T20:00:05.100Z  INFO jojobot::wiring: boot step finished \
+             step=\"search-mail-and-runs\" elapsed_ms=3469",
+            Some(Projection::WordsSearch),
         ),
         (
             "2026-11-10T20:00:07.100Z  INFO jojobot::wiring: teaching ledger: open over the event \
@@ -1729,12 +1716,12 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         }
     }
 
-    /// **A boot over a store that holds the import builds seven projections, and the
+    /// **A boot over a store that holds the import builds five projections, and the
     /// report does not ask for the other two.** The server logs the import and the
     /// snapshot after it only when the log holds no claims event; the next recording
     /// of the boot store is made by a build that has the import, so its boot says
     /// `already done` instead. A boot that imported, and a boot that said nothing of
-    /// the import, are still asked for all eight.
+    /// the import, are still asked for all seven.
     #[test]
     fn memory_report_asks_for_the_import_only_when_the_boot_imported() {
         let said = |line: &str| format!("2026-11-10T20:00:00.100Z  INFO jojobot::wiring: {line}");
@@ -1748,8 +1735,8 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         ];
         let silent = vec![said("teaching ledger: open over the event log")];
         let asked = |seen: &[String]| projections_a_boot_builds(seen).len();
-        assert_eq!(asked(&imported), 8, "a boot that imported builds all eight");
-        assert_eq!(asked(&silent), 8, "no word of the import is no excuse");
+        assert_eq!(asked(&imported), 7, "a boot that imported builds all seven");
+        assert_eq!(asked(&silent), 7, "no word of the import is no excuse");
         let skipped: Vec<Projection> = Projection::ALL
             .into_iter()
             .filter(|projection| !projections_a_boot_builds(&already).contains(projection))
