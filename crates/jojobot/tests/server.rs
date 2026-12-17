@@ -1204,6 +1204,22 @@ impl LogBuffer {
     }
 }
 
+/// **Make `subscriber` this thread's own for the rest of the case**, whatever
+/// the other cases of the process do.
+///
+/// `tracing` decides once, for the whole process, whether a log site is
+/// listened to. While at most one subscriber is alive it asks only the thread
+/// that reaches the site: a case with no subscriber then turns the site off for
+/// every case, and a case that reads the log finds it empty. A second one,
+/// alive for the process and made first, has `tracing` ask them all.
+fn log_on_this_thread(
+    subscriber: impl Into<tracing::Dispatch>,
+) -> tracing::subscriber::DefaultGuard {
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
+    tracing::dispatcher::set_default(&subscriber.into())
+}
+
 /// **Capture what the server logs at WARN for the rest of the case.** The case
 /// runs on the test's own single thread, and so does the server it spawns, so
 /// a subscriber set for this thread sees the server's events.
@@ -1215,7 +1231,7 @@ fn capture_warnings() -> (LogBuffer, tracing::subscriber::DefaultGuard) {
         .with_ansi(false)
         .with_max_level(tracing::Level::WARN)
         .finish();
-    (buffer, tracing::subscriber::set_default(subscriber))
+    (buffer, log_on_this_thread(subscriber))
 }
 
 /// **The next JSON-RPC message on an open event stream**, or `None` when the
@@ -1283,12 +1299,26 @@ fn live_tasks() -> usize {
 fn capture_process_log() -> (LogBuffer, tracing::subscriber::DefaultGuard) {
     let buffer = LogBuffer::default();
     let writer = buffer.clone();
-    let guard = tracing::subscriber::set_default(jojobot::logging::logging(
+    let guard = log_on_this_thread(jojobot::logging::logging(
         move || writer.clone(),
         false,
         tracing_subscriber::EnvFilter::new("info"),
     ));
     (buffer, guard)
+}
+
+/// **A case keeps its log when a thread with no subscriber is the first to
+/// reach a log site.** Run alone, this case holds the one subscriber that reads
+/// a log, which is when the other thread could turn the site off for it.
+#[test]
+fn a_log_site_first_reached_with_no_subscriber_still_reaches_a_cases_log() {
+    fn site() {
+        tracing::info!("quahog");
+    }
+    let (log, _log) = capture_process_log();
+    std::thread::spawn(site).join().unwrap();
+    site();
+    assert!(log.warnings().contains("quahog"), "{:?}", log.warnings());
 }
 
 /// Wait, up to three seconds, for `needle` to reach the log. A log that never
@@ -1559,34 +1589,8 @@ async fn a_ping_through_the_served_app_logs_one_line_naming_the_tool() {
     use rmcp::ServiceExt;
     use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientInfo, Implementation};
     use rmcp::transport::StreamableHttpClientTransport;
-    use std::sync::Mutex;
 
-    #[derive(Clone, Default)]
-    struct Kept(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Kept {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Kept {
-        type Writer = Kept;
-        fn make_writer(&'a self) -> Kept {
-            self.clone()
-        }
-    }
-    let kept = Kept::default();
-    let _guard = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_writer(kept.clone())
-            .with_ansi(false)
-            .with_max_level(tracing::Level::INFO)
-            .finish(),
-    );
-
+    let (log, _log) = capture_process_log();
     let (addr, ct) = spawn_server(no_auth_state).await;
     let transport = StreamableHttpClientTransport::from_uri(format!("http://{addr}/mcp"));
     let client_info = ClientInfo::new(
@@ -1599,9 +1603,12 @@ async fn a_ping_through_the_served_app_logs_one_line_naming_the_tool() {
         .await
         .unwrap();
     client.cancel().await.unwrap();
+    // The server ends the request on its own schedule, after the client has its
+    // answer.
+    wait_for_the_log(&log, "tool=\"ping\"").await;
     ct.cancel();
 
-    let text = String::from_utf8(kept.0.lock().unwrap().clone()).unwrap();
+    let text = log.warnings();
     let ended: Vec<&str> = text
         .lines()
         .filter(|l| l.contains("mcp request ended") && l.contains("tool=\"ping\""))
@@ -1619,7 +1626,7 @@ async fn a_ping_through_the_served_app_logs_one_line_naming_the_tool() {
 async fn a_listen_dropped_by_the_client_logs_one_info_line_naming_it() {
     let buffer = LogBuffer::default();
     let writer = buffer.clone();
-    let _log = tracing::subscriber::set_default(
+    let _log = log_on_this_thread(
         tracing_subscriber::fmt()
             .with_writer(move || writer.clone())
             .with_ansi(false)
@@ -1731,7 +1738,7 @@ async fn a_closed_connection_leaves_only_the_request_logs_error_in_the_process_l
 
     let buffer = LogBuffer::default();
     let writer = buffer.clone();
-    let _log = tracing::subscriber::set_default(jojobot::logging::logging(
+    let _log = log_on_this_thread(jojobot::logging::logging(
         move || writer.clone(),
         false,
         tracing_subscriber::EnvFilter::new("info"),
