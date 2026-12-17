@@ -842,7 +842,20 @@ fn gamma() {{}}
                 production_lines("crates/jojobot-domain/src/lib.rs", &text)
             })
             .collect();
-        assert_eq!(counted, vec![2; literals.len()]);
+        let mut counted = counted;
+        for decoy in [
+            r#"let _ = '}';"#,
+            "'a: loop { break 'a; }",
+            "// }",
+            "/* /* */ } */",
+            r#"let _ = "a\"} b";"#,
+        ] {
+            let text = format!(
+                "fn alpha() {{}}\n#[cfg(test)]\nmod tests {{\n    fn beta() {{ {decoy}\n    }}\n}}\nfn gamma() {{}}\n"
+            );
+            counted.push(production_lines("crates/jojobot-domain/src/lib.rs", &text));
+        }
+        assert_eq!(counted, vec![2; literals.len() + 5]);
     }
 
     #[test]
