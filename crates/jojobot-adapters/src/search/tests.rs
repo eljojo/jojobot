@@ -536,6 +536,58 @@ async fn a_prose_write_is_found_without_a_scan_of_the_store() {
     );
 }
 
+/// **The page a fold leaves behind draws no edges.** Its claims moved to the thing that took
+/// it, so an edge on the survivor is the survivor's and not the page's.
+#[tokio::test]
+async fn a_folded_page_found_by_its_prose_carries_no_edges_of_the_survivor() {
+    let (_world, store, retrieval) = an_index_over_the_log().await;
+    let (pet, holder) = a_pet_and_the_person_who_keeps_it(&store).await;
+    let spare = EntityId("pet:contract-wombat-spare".into());
+    store
+        .add_entity(NewEntity::new(spare.clone(), "Spare Pet", "user-named"))
+        .await
+        .expect("adds")
+        .written()
+        .expect("lands");
+    store
+        .set_prose(&spare, "sleeps under the marmalade tree", None)
+        .await
+        .expect("prose lands");
+    store
+        .capture(NewFact {
+            edge: Some(Edge::new(EdgeShape::About, holder.clone())),
+            ..NewFact::about(pet.clone(), "walks with the ringer", date(2026, 7, 1))
+        })
+        .await
+        .expect("captures")
+        .written()
+        .expect("lands");
+    store
+        .merge(&spare, &pet, None, date(2026, 7, 2), &holder, None)
+        .await
+        .expect("the fold lands");
+
+    let hits = retrieval
+        .search(&SearchQuery {
+            include_links: true,
+            ..SearchQuery::text("marmalade")
+        })
+        .await
+        .expect("search answers");
+    let edges = hits
+        .iter()
+        .find_map(|hit| match hit {
+            Hit::Prose {
+                entity: Some(page),
+                edges,
+                ..
+            } if page.id == spare => Some(edges),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the folded page keeps its prose: {hits:?}"));
+    assert!(edges.is_empty(), "the folded page draws none: {edges:?}");
+}
+
 /// **An archive and a restore each reach the index with nothing refreshed, and
 /// each answers as a real scan would.** The oracle is a scan forced by a row
 /// staged past the writes.

@@ -108,9 +108,11 @@ impl State {
     }
 
     /// **The edges the claims homed on a thing draw**, each once, in the order the thing
-    /// serves its claims.
+    /// serves its claims. A handle the thing is no longer served under draws none: the page
+    /// a merge left behind holds no claims.
     pub fn edges_drawn_by(&self, handle: &EntityId) -> Vec<Edge> {
-        let Some(home) = self.resolve(&handle.0) else {
+        let served = self.entity(handle).is_some();
+        let Some(home) = self.resolve(&handle.0).filter(|_| served) else {
             return Vec::new();
         };
         let mut claims: Vec<_> = self
