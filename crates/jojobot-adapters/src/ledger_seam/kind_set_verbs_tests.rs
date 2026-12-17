@@ -22,7 +22,8 @@ use crate::ledger_seam::fixtures::at;
 
 /// A handle over a seam whose State declares `sloth` and no other kind.
 async fn a_state_of_sloths() -> Writes {
-    let handle = |seam: &Arc<Seam>| Writes::over_log(seam.clone(), Clock::Real);
+    let handle =
+        |seam: &Arc<Seam>| crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     let sloths = booted_declaring(&InMemoryLog::default(), &[]).await;
     let declared = sloths.read_claims(|state| {
         reconcile_kinds(state, &[], &[("sloth".to_string(), Origin::Declared)])
@@ -87,7 +88,7 @@ async fn a_state_with_no_kind_refuses_a_claim_and_an_archive_as_unseeded() {
         seam.read_claims(|state| state.declared_kinds().is_empty()),
         "the State holds no kind"
     );
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     let unseeded = |what: &str, answer: Result<(), MemoryError>| {
         assert!(
             matches!(answer, Err(MemoryError::KindsNeverLoaded { .. })),

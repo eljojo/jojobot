@@ -517,7 +517,7 @@ pub async fn boot_store_observed(
     // **The kinds are declared in the log before any pass reads the State for them**: the
     // permanent-id pass parses the mentions of old mail against the kinds the State holds, and
     // a log written before the State held kind objects holds none until this runs.
-    declare_the_kinds(&served, &store, &clock).await?;
+    declare_the_kinds(&served, &clock).await?;
     fill_served(&served).await;
     open_provisioned(&served.reads(), supplied.clone())?;
     // Activate mail and sessions before serving their shared State. The SQL-backed sessions
@@ -794,11 +794,7 @@ pub async fn run_startup_passes(
 /// **The kinds are declared in the log once per boot, before any pass that reads them.** The
 /// passes create things over the State, and a thing is admitted against the kinds that State
 /// declares. Caller kinds must already be in the log before this release starts.
-async fn declare_the_kinds(
-    served: &ServedState,
-    store: &Dolt,
-    clock: &Clock,
-) -> anyhow::Result<()> {
+async fn declare_the_kinds(served: &ServedState, clock: &Clock) -> anyhow::Result<()> {
     jojobot_adapters::claims_import::declare_the_kinds_once(&served.writer(), clock.now())
         .await
         .map_err(|why| {

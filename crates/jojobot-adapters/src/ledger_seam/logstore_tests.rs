@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use jojobot_domain::log::claims::import::{live, reconcile_kinds};
 use jojobot_domain::log::claims::{CaptureRequest, ClaimEvent, Reads, Route, job, prepare};
-use jojobot_domain::log::projection::FamilyLender;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{BatchId, LogStore, ObjectId, Position, SealedBatch};
 use jojobot_domain::memory::kinds::{self, KindSet};
@@ -73,7 +72,7 @@ pub(super) async fn booted_declaring(log: &InMemoryLog, shipped: &[&str]) -> Arc
 
 pub(super) fn reads_of(seam: &Arc<Seam>) -> Reads {
     Reads::new(
-        seam.clone() as Arc<dyn FamilyLender>,
+        Arc::new(crate::writer::Writer::holding(seam.clone())),
         Arc::new(|| Ok::<(), MemoryError>(())),
     )
 }
@@ -393,7 +392,6 @@ async fn a_head_moved_by_an_unreadable_claims_member_is_a_conflict() {
 #[tokio::test]
 async fn set_prose_through_the_writes_handle_commits_one_append_and_reads_back() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
 
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
@@ -402,7 +400,7 @@ async fn set_prose_through_the_writes_handle_commits_one_append_and_reads_back()
     seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(1))
         .await
         .expect("the thing commits");
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
 
     let stored = writes
         .set_prose(&homer, "Homer keeps bees.", None)
@@ -426,11 +424,10 @@ async fn set_prose_through_the_writes_handle_commits_one_append_and_reads_back()
 #[tokio::test]
 async fn set_prose_through_the_writes_handle_refuses_an_unknown_thing_and_appends_nothing() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
 
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
 
     let refused = writes
         .set_prose(&EntityId("person:marge".into()), "A page.", None)
@@ -457,7 +454,6 @@ pub(super) fn a_call(id: &str) -> Arc<jojobot_domain::request::Scope> {
 #[tokio::test]
 async fn set_prose_spends_the_id_of_its_call_in_the_batch_of_the_write() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
     use jojobot_domain::request;
 
     let log = InMemoryLog::default();
@@ -468,7 +464,7 @@ async fn set_prose_spends_the_id_of_its_call_in_the_batch_of_the_write() {
     seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(2))
         .await
         .expect("the thing commits");
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     let homer = EntityId("person:homer".into());
 
     let scope = a_call("alpha");
@@ -520,7 +516,6 @@ async fn set_prose_spends_the_id_of_its_call_in_the_batch_of_the_write() {
 #[tokio::test]
 async fn a_write_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
     use jojobot_domain::request;
 
     let log = InMemoryLog::default();
@@ -531,7 +526,7 @@ async fn a_write_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(2))
         .await
         .expect("the thing commits");
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     let homer = EntityId("person:homer".into());
 
     log.inject(Fault::LandedWithNoFence).await;
@@ -580,7 +575,6 @@ async fn writes_over_a_log_holding_homer() -> (
     EntityId,
 ) {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
 
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
@@ -588,7 +582,7 @@ async fn writes_over_a_log_holding_homer() -> (
     seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(1))
         .await
         .expect("the thing commits");
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     (writes, reads_of(&seam), log, homer)
 }
 
@@ -1132,7 +1126,6 @@ async fn update_fact_through_the_writes_handle_refuses_an_unknown_claim_and_appe
 #[tokio::test]
 async fn update_fact_spends_the_id_of_its_call_in_the_batch_of_the_edit() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
     use jojobot_domain::request;
 
     let log = InMemoryLog::default();
@@ -1143,7 +1136,7 @@ async fn update_fact_spends_the_id_of_its_call_in_the_batch_of_the_edit() {
     seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(2))
         .await
         .expect("the thing commits");
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     let homer = EntityId("person:homer".into());
     let claim = writes
         .capture(NewFact::about(
@@ -1198,7 +1191,6 @@ async fn update_fact_spends_the_id_of_its_call_in_the_batch_of_the_edit() {
 #[tokio::test]
 async fn capture_spends_the_id_of_its_call_in_the_batch_of_the_claim() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
     use jojobot_domain::request;
 
     let log = InMemoryLog::default();
@@ -1209,7 +1201,7 @@ async fn capture_spends_the_id_of_its_call_in_the_batch_of_the_claim() {
     seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(2))
         .await
         .expect("the thing commits");
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     let homer = EntityId("person:homer".into());
     let day = jiff::civil::date(2026, 11, 1);
 
@@ -1271,7 +1263,6 @@ pub(super) async fn writes_with_a_bot_and_homer() -> (
     EntityId,
 ) {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
 
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
@@ -1281,7 +1272,7 @@ pub(super) async fn writes_with_a_bot_and_homer() -> (
     seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(2))
         .await
         .expect("the thing commits");
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     (writes, seam, log, EntityId("person:homer".into()))
 }
 
@@ -1614,7 +1605,6 @@ pub(super) async fn writes_over_a_role() -> (
     Arc<HomeDouble>,
 ) {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
 
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
@@ -1643,7 +1633,9 @@ pub(super) async fn writes_over_a_role() -> (
     .await
     .expect("the role commits");
     let home = Arc::new(HomeDouble::default());
-    let writes = Writes::over_log(seam.clone(), Clock::Real).with_lease_home(home.clone());
+    let writes = crate::writer::Writer::holding(seam.clone())
+        .writes(Clock::Real)
+        .with_lease_home(home.clone());
     (writes, reads_of(&seam), seam, log, home)
 }
 
@@ -1830,7 +1822,6 @@ fn capturing(
 #[tokio::test]
 async fn merge_through_the_writes_handle_folds_one_thing_into_another_and_reads_back() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
 
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
@@ -1848,7 +1839,7 @@ async fn merge_through_the_writes_handle_folds_one_thing_into_another_and_reads_
     seam.submit(vec![], capturing(&seam, &marge, "likes jazz"), at(2))
         .await
         .expect("the claim commits");
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
 
     let merged = writes
         .merge(
@@ -1885,7 +1876,6 @@ async fn merge_through_the_writes_handle_folds_one_thing_into_another_and_reads_
 #[tokio::test]
 async fn merge_spends_the_id_of_its_call_in_the_batch_of_the_write() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
     use jojobot_domain::request;
 
     let log = InMemoryLog::default();
@@ -1900,7 +1890,7 @@ async fn merge_spends_the_id_of_its_call_in_the_batch_of_the_write() {
             .await
             .expect("the thing commits");
     }
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     let (lisa, marge, milhouse) = (
         EntityId("person:lisa".into()),
         EntityId("person:marge".into()),
@@ -2053,7 +2043,7 @@ async fn a_retraction_with_a_companion_claim_settles_the_state_before_it_reads_t
         .await
         .expect("the thing commits");
     let port = Arc::new(WithholdsUntilSettled {
-        port: seam.clone(),
+        port: Arc::new(crate::writer::Writer::holding(seam.clone())),
         withheld: std::sync::atomic::AtomicBool::new(false),
     });
     let writes = Writes::over_log(port.clone(), Clock::Real);
@@ -2115,7 +2105,7 @@ async fn retract_through_the_writes_handle_refuses_an_unknown_claim_and_appends_
 /// A handle over the seam's port alone: no `Memory` stands behind it, so a verb that
 /// has not moved answers a store error and one that has moved reaches the log.
 fn writes_over(seam: &Arc<Seam>) -> jojobot_domain::log::claims::Writes {
-    jojobot_domain::log::claims::Writes::over_log(seam.clone(), jojobot_domain::clock::Clock::Real)
+    crate::writer::Writer::holding(seam.clone()).writes(jojobot_domain::clock::Clock::Real)
 }
 
 async fn batches_in(log: &InMemoryLog) -> usize {
@@ -2440,7 +2430,6 @@ async fn rename_entity_through_the_writes_handle_blocks_a_near_name_and_appends_
 #[tokio::test]
 async fn merge_into_a_bot_request_numbers_the_generation_in_its_own_batch() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
     use jojobot_domain::memory::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
 
     let log = InMemoryLog::default();
@@ -2456,7 +2445,7 @@ async fn merge_into_a_bot_request_numbers_the_generation_in_its_own_batch() {
             .await
             .expect("the thing commits");
     }
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     let (request, note, manager) = (
         EntityId("bot-request:contract-request-ask".into()),
         EntityId("topic:contract-docket".into()),
@@ -2548,7 +2537,6 @@ async fn merge_into_a_bot_request_numbers_the_generation_in_its_own_batch() {
 #[tokio::test]
 async fn merge_of_two_lists_keeps_each_order_through_the_writes_handle() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
     use jojobot_domain::memory::{Provenance, document, entries};
 
     let log = InMemoryLog::default();
@@ -2563,7 +2551,7 @@ async fn merge_of_two_lists_keeps_each_order_through_the_writes_handle() {
             .await
             .expect("the list commits");
     }
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     let day = jiff::civil::date(2026, 10, 16);
     for (list, texts) in [
         (&into, ["tent", "stove", "lantern"]),
@@ -2614,7 +2602,6 @@ async fn merge_of_two_lists_keeps_each_order_through_the_writes_handle() {
 #[tokio::test]
 async fn merge_reads_the_bots_of_the_runs_behind_the_duplicate() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
     use jojobot_domain::log::sessions::Sessions;
     use jojobot_domain::memory::{Edge, EdgeShape};
 
@@ -2629,8 +2616,8 @@ async fn merge_reads_the_bots_of_the_runs_behind_the_duplicate() {
             .await
             .expect("the thing commits");
     }
-    let port = seam.clone();
-    let writes = Writes::over_log(port.clone(), Clock::Real);
+    let writer = crate::writer::Writer::holding(seam.clone());
+    let writes = writer.writes(Clock::Real);
     let (lisa, marge) = (EntityId("bot:lisa".into()), EntityId("bot:marge".into()));
     let day = jiff::civil::date(2026, 11, 1);
     let mut ceiling = NewFact::about(lisa.clone(), "room for none", day);
@@ -2649,7 +2636,12 @@ async fn merge_reads_the_bots_of_the_runs_behind_the_duplicate() {
     }
     // The run starts after the claim was written, so the claim's first writer names no
     // bot and only the sessions State can.
-    crate::testing::start_run_over(Sessions::over_log(port), "run-one", "bot:otto").await;
+    crate::testing::start_run_over(
+        Sessions::over_log(writer.family_port()).serialised_by(writer.serial()),
+        "run-one",
+        "bot:otto",
+    )
+    .await;
 
     writes
         .merge(
@@ -2670,7 +2662,6 @@ async fn merge_reads_the_bots_of_the_runs_behind_the_duplicate() {
 #[tokio::test]
 async fn merge_of_a_role_clears_the_heartbeat_home_of_the_folded_role() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
 
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
@@ -2684,7 +2675,9 @@ async fn merge_of_a_role_clears_the_heartbeat_home_of_the_folded_role() {
             .expect("the thing commits");
     }
     let home = Arc::new(HomeDouble::default());
-    let writes = Writes::over_log(seam.clone(), Clock::Real).with_lease_home(home.clone());
+    let writes = crate::writer::Writer::holding(seam.clone())
+        .writes(Clock::Real)
+        .with_lease_home(home.clone());
 
     writes
         .merge(
@@ -2706,7 +2699,6 @@ async fn merge_of_a_role_clears_the_heartbeat_home_of_the_folded_role() {
 #[tokio::test]
 async fn a_refused_merge_of_a_role_tells_the_heartbeat_home_nothing() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
 
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
@@ -2714,7 +2706,9 @@ async fn a_refused_merge_of_a_role_tells_the_heartbeat_home_nothing() {
         .await
         .expect("the thing commits");
     let home = Arc::new(HomeDouble::default());
-    let writes = Writes::over_log(seam.clone(), Clock::Real).with_lease_home(home.clone());
+    let writes = crate::writer::Writer::holding(seam.clone())
+        .writes(Clock::Real)
+        .with_lease_home(home.clone());
     let alpha = EntityId("role:alpha".into());
 
     let refused = writes
@@ -2786,7 +2780,6 @@ async fn a_row_of_a_folded_role_is_not_served_as_the_survivors_renewal_after_a_r
 #[tokio::test]
 async fn a_merge_numbers_the_generation_on_its_account_dated_by_the_callers_day() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
     use jojobot_domain::memory::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
 
     let log = InMemoryLog::default();
@@ -2810,7 +2803,7 @@ async fn a_merge_numbers_the_generation_on_its_account_dated_by_the_callers_day(
     // The caller's evening is the 4th in its zone; the batch's moment is the 5th in UTC.
     let callers_day = jiff::civil::date(2026, 10, 4);
     let batch_day = jiff::civil::date(2026, 10, 5);
-    let writes = Writes::over_log(seam.clone(), Clock::stating(batch_day));
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::stating(batch_day));
     let stating = |subject: &EntityId, pairs: &[(&str, &str)], words: &str| {
         let mut fact = NewFact::about(subject.clone(), words, callers_day);
         fact.fields = pairs
@@ -2996,9 +2989,14 @@ async fn two_claims_of_one_role_made_at_once_are_decided_one_after_the_other() {
     use jojobot_domain::log::claims::Writes;
 
     let (_plain, _reads, seam, _log, home) = writes_over_a_role().await;
-    let writes = Writes::over_log(Arc::new(GivesWay(seam.clone())), Clock::Real)
-        .with_lease_home(home)
-        .serialised_by(crate::writer::Writer::default().serial());
+    let writes = Writes::over_log(
+        Arc::new(GivesWay(Arc::new(crate::writer::Writer::holding(
+            seam.clone(),
+        )))),
+        Clock::Real,
+    )
+    .with_lease_home(home)
+    .serialised_by(crate::writer::Writer::default().serial());
     // Both claims carry the moment of now, so the first one's lease is live when the
     // second is decided.
     let now = jiff::Timestamp::now().to_string();
@@ -3024,12 +3022,10 @@ async fn two_claims_of_one_role_made_at_once_are_decided_one_after_the_other() {
 #[tokio::test]
 async fn a_verb_run_in_the_writers_queue_spends_the_id_of_its_call() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
     use jojobot_domain::request;
 
     let (_plain, seam, log, homer) = writes_with_a_bot_and_homer().await;
-    let writes = Writes::over_log(seam.clone(), Clock::Real)
-        .serialised_by(crate::writer::Writer::default().serial());
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     let day = jiff::civil::date(2026, 11, 1);
 
     let scope = a_call("alpha");
@@ -3080,10 +3076,10 @@ async fn rebooted(log: &InMemoryLog, home: &HomeDouble) -> Arc<Seam> {
         .expect("the seam opens over the log again");
     let rows = home.rows();
     assert!(
-        seam.lend_claims(&mut |state| {
+        seam.lend_families(&mut |view| {
             // The rows are filed under the key of the thing; the State binds a renewal
             // to the spelling the thing answers to, so a row is loaded under its handle.
-            state.load_leases(
+            view.claims.load_leases(
                 rows.iter()
                     .map(|(key, moment, kept_at)| (key.as_str(), moment.as_str(), *kept_at, None)),
             )
@@ -3316,7 +3312,7 @@ async fn a_handle_that_needs_the_writer_and_has_no_runner_refuses_its_first_verb
 
     let (_plain, seam, log, homer) = writes_with_a_bot_and_homer().await;
     let port = Arc::new(NeedsTheWriter {
-        inner: seam.clone(),
+        inner: Arc::new(crate::writer::Writer::holding(seam.clone())),
         asked: Default::default(),
     });
     let day = jiff::civil::date(2026, 11, 1);
@@ -3434,8 +3430,13 @@ async fn two_merges_into_one_survivor_made_at_once_are_decided_one_after_the_oth
             .await
             .expect("the thing commits");
     }
-    let writes = Writes::over_log(Arc::new(GivesWay(seam.clone())), Clock::Real)
-        .serialised_by(crate::writer::Writer::default().serial());
+    let writes = Writes::over_log(
+        Arc::new(GivesWay(Arc::new(crate::writer::Writer::holding(
+            seam.clone(),
+        )))),
+        Clock::Real,
+    )
+    .serialised_by(crate::writer::Writer::default().serial());
     let caller = EntityId("bot:homer".into());
     let day = jiff::civil::date(2026, 11, 25);
 

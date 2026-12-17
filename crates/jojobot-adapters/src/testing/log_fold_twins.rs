@@ -500,32 +500,19 @@ fn things_delivered(seen: &Delivered) -> Vec<(Vec<EntityId>, bool)> {
 #[tokio::test]
 async fn a_failed_holder_scan_still_publishes_the_rename() {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct Declines(AtomicUsize);
-    impl jojobot_domain::log::projection::FamilyLender for Declines {
-        fn lend(
-            &self,
-            _read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
-        ) -> bool {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            false
-        }
-    }
 
     let (world, port) = world().await;
     let (old, new) = (person("alpha"), person("beta"));
     add(&port, &old, "Alpha").await;
-    let declines = Arc::new(Declines(AtomicUsize::new(0)));
-    let follower = crate::served_state::ServedState::over_lender(world.writer(), declines.clone());
+    // No seam is open on this writer, so its scan for the holders finds no State.
+    let writer = crate::writer::Writer::default();
+    let follower = crate::served_state::ServedState::over(writer.clone());
     // Use only this follower: the harness's usual follower would mask a lost publish.
     let writes = Writes::over_log(world.port(), jojobot_domain::clock::Clock::Real)
-        .serialised_by(world.writer().serial())
+        .serialised_by(writer.serial())
         .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(follower)));
     let seen = Arc::new(Delivered::default());
-    world
-        .writer()
-        .subscribe_borrowed(Arc::downgrade(&seen) as _);
+    writer.subscribe_borrowed(Arc::downgrade(&seen) as _);
 
     writes
         .rename_entity(
@@ -541,11 +528,6 @@ async fn a_failed_holder_scan_still_publishes_the_rename() {
         .written()
         .expect("not blocked");
 
-    assert_eq!(
-        declines.0.load(Ordering::SeqCst),
-        2,
-        "both holder scans failed"
-    );
     assert!(
         world
             .reads

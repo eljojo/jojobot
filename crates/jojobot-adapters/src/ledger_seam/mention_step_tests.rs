@@ -27,7 +27,7 @@ pub(super) async fn two_people() -> (Arc<Seam>, Writes, EntityId, EntityId) {
             .await
             .expect("the thing commits");
     }
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     (
         seam,
         writes,

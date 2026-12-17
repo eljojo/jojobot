@@ -410,7 +410,7 @@ impl LogBoard {
             port: writer.family_port(),
             down: self.state_down.clone(),
         };
-        jojobot_adapters::served_state::ServedState::over_lender(writer, Arc::new(lender)).reads()
+        jojobot_domain::log::claims::Reads::new(Arc::new(lender), Arc::new(|| Ok(())))
     }
 }
 

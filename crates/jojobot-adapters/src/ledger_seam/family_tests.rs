@@ -45,7 +45,7 @@ fn mail() -> Vec<Member> {
 
 fn assert_applied(seam: &Seam) {
     assert!(seam.read(|state| state.lookup(&actor(), &request_id(), at(1)).is_some()));
-    assert!(seam.lend_families(&mut |state, _| {
+    assert!(seam.lend_families(&mut |state| {
         assert_eq!(state.claims.resolve("person:homer"), Some(&homer()));
         assert!(state.mail.import_completed());
         assert_eq!(
@@ -89,7 +89,7 @@ async fn a_mail_batch_that_does_not_commit_moves_no_family() {
         .is_err()
     );
     assert!(seam.read(|state| state.lookup(&actor(), &request_id(), at(1)).is_none()));
-    assert!(seam.lend_families(&mut |state, _| {
+    assert!(seam.lend_families(&mut |state| {
         assert!(state.claims.resolve("person:homer").is_none());
         assert!(state.mail.boxes().next().is_none());
         assert!(!state.mail.import_completed());
@@ -268,10 +268,12 @@ async fn mail_handle(log: &InMemoryLog) -> (Arc<Seam>, jojobot_domain::log::mail
     seam.submit_members(None, vec![completion], at(1))
         .await
         .unwrap();
-    let writer = crate::writer::Writer::default();
-    let handle =
-        jojobot_domain::log::mail::Mail::over_log(seam.clone(), jojobot_domain::clock::Clock::Real)
-            .serialised_by(writer.serial());
+    let writer = crate::writer::Writer::holding(seam.clone());
+    let handle = jojobot_domain::log::mail::Mail::over_log(
+        writer.family_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
     for name in ["alpha", "beta"] {
         assert!(matches!(
             handle
@@ -546,8 +548,10 @@ async fn the_mail_handle_commits_post_closure_delivery_and_request_as_one_batch(
             .is_some()
     }));
     let replay = Seam::over(Arc::new(log.clone())).await.unwrap();
-    let replayed =
-        jojobot_domain::log::mail::Mail::over_log(replay, jojobot_domain::clock::Clock::Real);
+    let replayed = jojobot_domain::log::mail::Mail::over_log(
+        Arc::new(crate::writer::Writer::holding(replay)),
+        jojobot_domain::clock::Clock::Real,
+    );
     assert_eq!(
         handle.scan_messages().await.unwrap(),
         replayed.scan_messages().await.unwrap()
@@ -687,7 +691,7 @@ async fn mail_history_positions_follow_members_through_live_replay_and_snapshot(
 
         // An import carries the history the live writer emitted, in one log member.
         let mut imported = None;
-        seam.lend_families(&mut |view, _| {
+        seam.lend_families(&mut |view| {
             let history: Vec<ImportedStep> = serde_json::from_value(
                 serde_json::to_value(view.mail.history(&posted.id)).unwrap(),
             )
@@ -751,7 +755,7 @@ async fn mail_history_positions_follow_members_through_live_replay_and_snapshot(
         assert_eq!(expected.len(), 2);
         assert!(expected[0] > 2, "physical positions differ from ordinals");
         let check = |image: &Seam| {
-            assert!(image.lend_families(&mut |view, _| {
+            assert!(image.lend_families(&mut |view| {
                 for (id, positions) in [
                     (&posted.id, expected.clone()),
                     (&imported_id, vec![import_position.unwrap(); 2]),
@@ -1219,7 +1223,7 @@ async fn mail_mentions_use_the_shared_claims_state_before_and_after_a_rename() {
 async fn a_mail_commit_apply_failure_withholds_the_image_until_replay() {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
-    let before = seam.lock("repair").0.replica.applied;
+    let before = seam.lock("repair").0.applied;
     let members = mail();
     seam.submit_members(
         None,
@@ -1238,21 +1242,18 @@ async fn a_mail_commit_apply_failure_withholds_the_image_until_replay() {
     // The log itself remains the valid batch the writer emitted.
     {
         let (mut held, _hold) = seam.lock_mut("repair");
-        held.replica.applied = before;
-        held.replica.projection.mail = Default::default();
-        held.replica
-            .projection
-            .apply(&members[0], range.first)
-            .unwrap();
+        held.applied = before;
+        held.projection.mail = Default::default();
+        held.projection.apply(&members[0], range.first).unwrap();
     }
     seam.applied_commit(StoredBatch::committed(range, members, false));
-    assert_eq!(seam.lock("repair").0.replica.applied, before);
+    assert_eq!(seam.lock("repair").0.applied, before);
     assert!(seam.behind(), "a failed apply must require recovery");
-    assert!(!seam.lend_families(&mut |_, _| panic!("partial image was lent")));
+    assert!(!seam.lend_families(&mut |_| panic!("partial image was lent")));
     seam.settle().await.unwrap();
     assert!(!seam.behind());
     assert_applied(&seam);
-    assert_eq!(seam.lock("repair").0.replica.applied, range.last);
+    assert_eq!(seam.lock("repair").0.applied, range.last);
 }
 
 #[tokio::test]
@@ -1272,7 +1273,7 @@ async fn a_mail_commit_with_an_unappliable_prepared_event_appends_nothing() {
         .unwrap_err();
     assert!(matches!(error, LedgerError::Refused(_)), "{error:?}");
     assert_eq!(log.read_from(Position(0), 16).await.unwrap(), before);
-    assert!(seam.lend_families(&mut |state, _| {
+    assert!(seam.lend_families(&mut |state| {
         assert!(state.mail.boxes().next().is_none());
         assert!(state.claims.resolve("person:homer").is_none());
     }));

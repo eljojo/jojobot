@@ -1,6 +1,6 @@
-//! **The seam as the one port a write commits through.** A write borrows the State the seam
-//! holds, settles it when an earlier commit's outcome was not known, and submits its batch;
-//! this is the one place that turns the seam's answers into the log's errors.
+//! **The writer as the one port a write commits through**, and as the one lender of the
+//! State: both reach the seam the writer holds, found at the call. This is the one place that
+//! turns the seam's answers into the log's errors.
 
 use std::sync::Arc;
 
@@ -23,34 +23,8 @@ fn log_error(error: LedgerError) -> LogError {
     }
 }
 
-impl FamilyLender for Seam {
-    fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        self.lend_families(&mut |state, position| read(state.family_view(position)))
-    }
-}
-
-#[async_trait]
-impl FamilyPort for Seam {
-    async fn settle(&self) -> Result<(), LogError> {
-        self.settle().await.map_err(log_error)?;
-        self.settle_claims().await.map_err(log_error)
-    }
-
-    async fn submit(
-        &self,
-        receipt: Option<(Reservation, String)>,
-        members: Vec<Member>,
-        at: Timestamp,
-    ) -> Result<(), LogError> {
-        self.submit_members(receipt, members, at)
-            .await
-            .map_err(log_error)
-    }
-}
-
-/// **The port of a writer is the seam it holds, found at the call.** The writer opens its
-/// seam on its first job, so a handle built at assembly cannot hold the seam. A write that
-/// finds none fails and never falls back to the old tables.
+/// The writer opens its seam on its first job, so a handle built at assembly cannot hold the
+/// seam. A write that finds none fails.
 fn opened(writer: &Writer) -> Result<Arc<Seam>, LogError> {
     writer
         .seam()
@@ -59,14 +33,16 @@ fn opened(writer: &Writer) -> Result<Arc<Seam>, LogError> {
 
 impl FamilyLender for Writer {
     fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        self.seam().is_some_and(|seam| seam.lend(read))
+        self.seam().is_some_and(|seam| seam.lend_families(read))
     }
 }
 
 #[async_trait]
 impl FamilyPort for Writer {
     async fn settle(&self) -> Result<(), LogError> {
-        FamilyPort::settle(&*opened(self)?).await
+        let seam = opened(self)?;
+        seam.settle().await.map_err(log_error)?;
+        seam.settle_claims().await.map_err(log_error)
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -79,6 +55,9 @@ impl FamilyPort for Writer {
         members: Vec<Member>,
         at: Timestamp,
     ) -> Result<(), LogError> {
-        FamilyPort::submit(&*opened(self)?, receipt, members, at).await
+        opened(self)?
+            .submit_members(receipt, members, at)
+            .await
+            .map_err(log_error)
     }
 }

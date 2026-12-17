@@ -1672,11 +1672,10 @@ fn claims_counts(batches: &[SealedBatch]) -> (usize, usize) {
 /// import. The lend answers only when the import is in the log and no member is unread, so the
 /// State this returns is the State a read would be answered from, not one a test rebuilt.
 pub(crate) fn claims_state_from(writer: &Writer) -> jojobot_domain::log::claims::State {
-    let lender = writer
-        .claims_lender()
-        .expect("opening the log opened the seam");
     let mut taken = None;
-    let answered = lender.lend_claims(&mut |state| taken = Some(state.clone()));
+    let answered = writer
+        .family_port()
+        .lend_claims(&mut |state| taken = Some(state.clone()));
     assert!(
         answered,
         "the seam's claims State could not answer: the import is not in the log, or a member is unread"

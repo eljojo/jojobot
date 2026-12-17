@@ -539,7 +539,7 @@ async fn a_claims_import_uses_bounded_batches_in_one_transaction() {
             .await
             .unwrap();
             assert_eq!(visible, 0, "uncommitted import batches are not visible");
-            assert!(!staging.lock("repair").0.replica.claims_import);
+            assert!(!staging.lock("repair").0.claims_import);
             assert!(staging.read_claims(|state| state.resolve("person:homer").is_none()));
             sql::commit(tx).await.unwrap();
             pending.committed();
@@ -592,7 +592,7 @@ async fn a_claims_import_uses_bounded_batches_in_one_transaction() {
     drop(writer);
     let reopened = Writer::default();
     let seam = opened(&reopened, &pool).await;
-    assert!(seam.lock("repair").0.replica.claims_import);
+    assert!(seam.lock("repair").0.claims_import);
     assert!(seam.read_claims(|state| state.resolve("person:homer").is_some()));
     reopened.drain().await;
     server.stop().await;
@@ -641,7 +641,7 @@ async fn a_claims_import_fault_between_batches_leaves_no_claims_event() {
             .unwrap()
             .is_empty()
     );
-    assert!(!seam.lock("repair").0.replica.claims_import);
+    assert!(!seam.lock("repair").0.claims_import);
     assert!(seam.read_claims(|state| state.resolve("person:homer").is_none()));
     sqlx::query("DELETE FROM event_log WHERE slot = ?")
         .bind(&blocked)

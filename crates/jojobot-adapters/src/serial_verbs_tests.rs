@@ -10,7 +10,6 @@ use jiff::civil::date;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RequestId as LogRequestId;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::log::projection::FamilyLender;
 use jojobot_domain::memory::{EntityId, FactPatch, MemoryError, NewEntity, NewFact};
 use jojobot_domain::request::{self, Scope};
 use jojobot_domain::session::role_write::RoleWrite;
@@ -104,9 +103,8 @@ impl World {
     }
 
     fn reads(&self) -> Reads {
-        let seam = self.writer.seam().expect("the ledgers are open");
         Reads::new(
-            seam as Arc<dyn FamilyLender>,
+            Arc::new(self.writer.clone()),
             Arc::new(|| Ok::<(), MemoryError>(())),
         )
     }

@@ -8,7 +8,6 @@ use std::sync::Arc;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::Position;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::log::projection::FamilyLender;
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 
 use crate::dolt::Dolt;
@@ -43,9 +42,8 @@ async fn world(name: &str) -> (Scratch, Dolt, Writer, sqlx::MySqlPool, Writes, E
 }
 
 fn reads_of(writer: &Writer) -> Reads {
-    let seam = writer.seam().expect("the ledgers are open");
     Reads::new(
-        seam as Arc<dyn FamilyLender>,
+        Arc::new(writer.clone()),
         Arc::new(|| Ok::<(), MemoryError>(())),
     )
 }

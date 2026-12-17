@@ -1352,7 +1352,8 @@ mod tests {
                 calls: calls.clone(),
             }),
             Clock::default(),
-        );
+        )
+        .serialised_by(harness.writer().serial());
         let boxes = harness.mail.clone();
         let seeded =
             ensure_shipped_identities(&writes, &harness.reads, &boxes, &Clock::default()).await;

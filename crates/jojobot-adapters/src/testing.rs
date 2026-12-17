@@ -587,14 +587,13 @@ impl TestStore {
         );
         open_seam(&folded.writer(), pool).await;
         folded.rebuild().await.expect("the image fills");
-        let lender = folded
-            .writer()
-            .claims_lender()
-            .expect("the opened ledgers hold a claims State");
         // **The publication gate is open from the first read.** The boot's gate starts
         // closed and opens when the image is published, so a case here never meets
         // the closed gate; a case about that window builds its own `Reads`.
-        let reads = jojobot_domain::log::claims::Reads::new(lender, std::sync::Arc::new(|| Ok(())));
+        let reads = jojobot_domain::log::claims::Reads::new(
+            std::sync::Arc::new(folded.writer()),
+            std::sync::Arc::new(|| Ok(())),
+        );
         let writes = folded.writes(jojobot_domain::clock::Clock::Real, &home);
         let known = reads
             .list_entities(None)

@@ -37,7 +37,7 @@ async fn admit(
     measure: ClaimsMeasure<'_>,
     at: Timestamp,
 ) -> Result<Admission, MemoryError> {
-    let port: Arc<dyn FamilyPort> = seam.clone();
+    let port: Arc<dyn FamilyPort> = Arc::new(crate::writer::Writer::holding(seam.clone()));
     port.settle().await?;
     let request = capture_write::request_of(
         &Lent(&*port),

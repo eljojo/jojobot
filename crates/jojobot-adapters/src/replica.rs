@@ -85,6 +85,10 @@ pub struct Replica {
     /// **The log holds a completed claims import.** A claims event staged before it would
     /// make the import skip the history it covers, so none is staged until this is set.
     pub claims_import: bool,
+    /// A commit's outcome was not known: the log may hold a batch this State has not applied.
+    pub(crate) behind: bool,
+    /// A committed apply failed: no read may use the partial State before a replay.
+    pub(crate) replay_required: bool,
 }
 
 impl Replica {
@@ -97,6 +101,8 @@ impl Replica {
             applied: position,
             claims_applied: position,
             claims_unreadable: None,
+            behind: false,
+            replay_required: false,
         }
     }
 

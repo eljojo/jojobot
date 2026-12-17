@@ -360,14 +360,13 @@ async fn while_the_claims_are_behind_ledger_writes_land_and_claims_writes_are_re
 /// while a claims member cannot be read, which leaves the State short.
 #[tokio::test]
 async fn the_seam_lends_a_served_read_the_state_while_it_is_behind() {
-    use jojobot_domain::log::projection::FamilyLender;
     let _kinds = KINDS.lock().await;
     let opened = open_over(vec![vec![declaration_member()]])
         .await
         .expect("a declaration of kinds the process holds opens");
     let lend = |seam: &Seam| {
         let mut ran = false;
-        let lent = seam.lend(&mut |_| ran = true);
+        let lent = seam.lend_families(&mut |_| ran = true);
         (lent, ran)
     };
     assert_eq!(
@@ -375,7 +374,7 @@ async fn the_seam_lends_a_served_read_the_state_while_it_is_behind() {
         (false, false),
         "no import is in the log"
     );
-    opened.seam.lock_mut("repair").0.replica.claims_import = true;
+    opened.seam.lock_mut("repair").0.claims_import = true;
     opened.seam.lock_mut("repair").0.behind = true;
     assert_eq!(
         lend(&opened.seam),

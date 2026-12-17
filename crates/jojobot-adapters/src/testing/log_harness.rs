@@ -19,7 +19,7 @@ use jojobot_domain::log::claims::import::{
     import_completed, reconcile_kinds, reconcile_shipped_declarations,
 };
 use jojobot_domain::log::claims::{ClaimEvent, Reads, State, Writes, supplied};
-use jojobot_domain::log::projection::{FamilyLender, FamilyPort};
+use jojobot_domain::log::projection::FamilyPort;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{BatchId, Event, LogStore, Position, SealedBatch};
 use jojobot_domain::memory::kinds;
@@ -271,10 +271,9 @@ impl LogHarness {
         let records = seam.read_claims(|state| supplied::reconcile(state, supplied, day));
         commit(&seam, records, at).await;
 
-        let writer = Writer::default();
-        writer.hold_seam(seam.clone());
+        let writer = Writer::holding(seam.clone());
         let mut imported = false;
-        assert!(seam.lend_families(&mut |state, _| imported = state.mail.import_completed()));
+        assert!(seam.lend_families(&mut |state| imported = state.mail.import_completed()));
         if !imported {
             let marker = jojobot_domain::log::projection::Member::Mail(Event {
                 event_kind: String::new(),
@@ -295,7 +294,7 @@ impl LogHarness {
         }
         let mut sessions_ready = false;
         assert!(
-            seam.lend_families(&mut |state, _| sessions_ready = state.sessions.import_completed())
+            seam.lend_families(&mut |state| sessions_ready = state.sessions.import_completed())
         );
         if !sessions_ready && complete_sessions_import {
             let marker = jojobot_domain::log::projection::Member::Sessions(Event {
@@ -320,10 +319,9 @@ impl LogHarness {
         );
         // **The layer that follows the log is the one the served stack uses**: a landed write
         // is published to the writer the index subscribes to.
-        let follower =
-            ServedState::over_lender(writer.clone(), seam.clone() as Arc<dyn FamilyLender>);
+        let follower = ServedState::over(writer.clone());
         let lease_home = Arc::new(MapLeaseHome::default());
-        let writes = Writes::over_log(seam.clone(), clock)
+        let writes = Writes::over_log(writer.family_port(), clock)
             .serialised_by(writer.serial())
             .with_lease_home(lease_home.clone())
             .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
@@ -591,7 +589,7 @@ impl LogHarness {
     /// gives way or fails is, and build its own `Writes::over_log(wrapper(port), clock)`
     /// over the State this harness's `reads` answer from.
     pub fn port(&self) -> Arc<dyn FamilyPort> {
-        self.seam.clone()
+        self.writer.family_port()
     }
 
     /// **The write verbs of this harness at another clock**: the same seam, writer, lease home

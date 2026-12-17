@@ -208,7 +208,7 @@ async fn main() -> anyhow::Result<()> {
     );
     // **The claims State this process serves from**: the ledgers of the shared writer,
     // which is where the writes land.
-    let claims = booted.writer.claims_lender();
+    let claims = booted.writer.family_port();
     if let Some(metrics) = &metrics {
         metrics.watch_reads(booted.reads.clone());
     }
@@ -295,10 +295,7 @@ async fn main() -> anyhow::Result<()> {
     // **What the process holds beside what the State must hold, stated at the ready
     // line** so a boot's log carries the measure the scrape serves. A separate line,
     // before the serving line, which callers read for its address.
-    if let Some(overhead) = claims
-        .as_ref()
-        .and_then(|lender| jojobot::metrics::overhead(lender.as_ref()))
-    {
+    if let Some(overhead) = jojobot::metrics::overhead(&*claims) {
         tracing::info!(
             payload_bytes = overhead.payload.bytes,
             payload_records = overhead.payload.records,

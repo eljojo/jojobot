@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Writes;
-use jojobot_domain::log::projection::FamilyLender;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::search::{Hit, SearchQuery};
 use jojobot_domain::memory::{EntityId, NewEntity};
@@ -45,13 +44,13 @@ impl Subscriber for Told {
 async fn stack(follow: bool) -> (Writes, Arc<IndexedMemory>, Arc<Told>) {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
-    let writer = Writer::default();
-    let follower = ServedState::over_lender(writer.clone(), seam.clone() as Arc<dyn FamilyLender>);
+    let writer = Writer::holding(seam);
+    let follower = ServedState::over(writer.clone());
     let indexed = Arc::new(
         IndexedMemory::over_reads(follower.reads(), writer.clone()).expect("the index opens"),
     );
     indexed.rebuild().await.expect("the index fills");
-    let mut writes = Writes::over_log(seam, Clock::Real).serialised_by(writer.serial());
+    let mut writes = writer.writes(Clock::Real);
     if follow {
         writes = writes.watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(follower)));
     }

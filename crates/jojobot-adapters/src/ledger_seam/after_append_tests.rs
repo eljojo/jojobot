@@ -366,7 +366,9 @@ async fn a_call_that_fails_in_the_store_is_counted_as_a_store_error() {
     let counted = Arc::new(Counted::default());
     let landed = Arc::new(Recorder::default());
     let writes = Writes::over_log(
-        Arc::new(FailsToAppend(seam)),
+        Arc::new(FailsToAppend(Arc::new(crate::writer::Writer::holding(
+            seam,
+        )))),
         jojobot_domain::clock::Clock::Real,
     )
     .watched_by(Watched::by(counted.clone()))

@@ -153,7 +153,6 @@ async fn a_submitted_commit_whose_answer_is_lost_is_answered_as_a_commit() {
 #[tokio::test]
 async fn set_prose_through_the_writes_handle_commits_through_the_rows_log() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
     use jojobot_domain::memory::{EntityId, NewEntity};
 
     let scratch = Scratch::new("writes-port-set-prose");
@@ -162,15 +161,13 @@ async fn set_prose_through_the_writes_handle_commits_through_the_rows_log() {
     let store = crate::testing::TestStore::open(&pool).await;
     let homer = EntityId("person:homer".into());
     let writer = store.folded.writer();
-    let adding = Writes::over_log(writer.family_port(), Clock::Real).serialised_by(writer.serial());
-    adding
+    let writes = writer.writes(Clock::Real);
+    writes
         .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
         .await
         .expect("add ok")
         .written()
         .expect("not blocked");
-    let seam = writer.seam().expect("the ledgers are open");
-    let writes = Writes::over_log(seam, Clock::Real);
 
     let stored = {
         let (writes, homer) = (writes.clone(), homer.clone());

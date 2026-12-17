@@ -158,9 +158,23 @@ impl Writer {
         self.0.seam.get().cloned()
     }
 
+    /// A writer whose ledgers are `seam`, for a case that opens the seam itself.
     #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn hold_seam(&self, seam: Arc<crate::ledger_seam::Seam>) {
-        assert!(self.0.seam.set(seam).is_ok(), "the writer holds one seam");
+    pub(crate) fn holding(seam: Arc<crate::ledger_seam::Seam>) -> Self {
+        let writer = Self::default();
+        assert!(writer.0.seam.set(seam).is_ok(), "a new writer holds none");
+        writer
+    }
+
+    /// The write verbs over this writer's ledgers, run in its queue, with no home and no
+    /// layer after them.
+    #[cfg(test)]
+    pub(crate) fn writes(
+        &self,
+        clock: jojobot_domain::clock::Clock,
+    ) -> jojobot_domain::log::claims::Writes {
+        jojobot_domain::log::claims::Writes::over_log(self.family_port(), clock)
+            .serialised_by(self.serial())
     }
 
     /// **What a handle over the log runs its verbs in**: each verb enters this writer's
@@ -185,16 +199,6 @@ impl Writer {
     pub fn requests(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::request::Ledger {
         jojobot_domain::request::Ledger::over_log(self.family_port(), clock)
             .serialised_by(self.serial())
-    }
-
-    /// **The claims State the ledgers hold, lent to a reader**, once they are open.
-    /// A store that serves through this writer lends no State of its own.
-    ///
-    /// ⚠️ **A lend holds the ledgers' lock for as long as the reader runs**, which is
-    /// the time every write waits. A reader must be short.
-    pub fn claims_lender(&self) -> Option<Arc<dyn jojobot_domain::log::projection::FamilyLender>> {
-        self.seam()
-            .map(|seam| seam as Arc<dyn jojobot_domain::log::projection::FamilyLender>)
     }
 
     /// **Open the ledgers over the store on the first call and hand them back.**

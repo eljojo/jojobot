@@ -1041,11 +1041,7 @@ async fn reads_over(
     pool: &sqlx::MySqlPool,
 ) -> jojobot_domain::log::claims::Reads {
     jojobot_adapters::testing::open_seam(&folded.writer(), pool).await;
-    let lender = folded
-        .writer()
-        .claims_lender()
-        .expect("the opened ledgers hold a claims State");
-    jojobot_domain::log::claims::Reads::new(lender, Arc::new(|| Ok(())))
+    jojobot_domain::log::claims::Reads::new(Arc::new(folded.writer()), Arc::new(|| Ok(())))
 }
 
 /// **A write made as the engine**, the door a role's lease is renewed through: a

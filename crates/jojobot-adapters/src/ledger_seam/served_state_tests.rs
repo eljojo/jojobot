@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use jojobot_domain::log::projection::FamilyLender;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::filter::Test;
@@ -31,7 +30,7 @@ async fn seam_readers_overlap_while_apply_waits() {
     let (applied, apply_done) = mpsc::channel();
     let a = seam.clone();
     let reader_a = std::thread::spawn(move || {
-        a.lend_claims(&mut |_| {
+        a.lend_families(&mut |_| {
             started.send(Instant::now()).unwrap();
             std::thread::sleep(Duration::from_millis(200));
         })
@@ -41,7 +40,7 @@ async fn seam_readers_overlap_while_apply_waits() {
     let b = seam.clone();
     let reader_b = std::thread::spawn(move || {
         let began = Instant::now();
-        b.lend_claims(&mut |_| finished.send(began.elapsed()).unwrap())
+        b.lend_families(&mut |_| finished.send(began.elapsed()).unwrap())
     });
     // Queue apply only after B has had its chance: Linux blocks new readers behind a writer.
     let elapsed = finish.recv_timeout(Duration::from_millis(50));
@@ -165,7 +164,7 @@ fn acquisitions(source: &str) -> Vec<(&str, &str)> {
 async fn seam_hold_histogram_measures_the_callback() {
     let seam = booted(&InMemoryLog::default()).await;
     let before = seam_histogram(1, "served_read", "sum");
-    assert!(seam.lend_claims(&mut |_| {
+    assert!(seam.lend_families(&mut |_| {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }));
     assert!(seam_histogram(1, "served_read", "sum") - before >= 0.020);
@@ -228,11 +227,10 @@ async fn served() -> (ServedState, Arc<AtomicBool>, Arc<AtomicUsize>) {
     let seam = booted(&log).await;
     let down = Arc::new(AtomicBool::new(false));
     let calls = Arc::new(AtomicUsize::new(0));
-    let state = ServedState::over_lender(Writer::default(), seam as Arc<dyn FamilyLender>)
-        .with_leases(Arc::new(Home {
-            down: down.clone(),
-            calls: calls.clone(),
-        }));
+    let state = ServedState::over(Writer::holding(seam)).with_leases(Arc::new(Home {
+        down: down.clone(),
+        calls: calls.clone(),
+    }));
     (state, down, calls)
 }
 
@@ -332,11 +330,10 @@ async fn served_with_a_role() -> (
     let (_writes, _reads, seam, _log, _home) = super::logstore_tests::writes_over_a_role().await;
     let down = Arc::new(AtomicBool::new(false));
     let calls = Arc::new(AtomicUsize::new(0));
-    let state = ServedState::over_lender(Writer::default(), seam as Arc<dyn FamilyLender>)
-        .with_leases(Arc::new(Home {
-            down: down.clone(),
-            calls: calls.clone(),
-        }));
+    let state = ServedState::over(Writer::holding(seam)).with_leases(Arc::new(Home {
+        down: down.clone(),
+        calls: calls.clone(),
+    }));
     state.rebuild().await.expect("the fill reads nothing");
     (
         state,
@@ -608,11 +605,10 @@ async fn the_served_state_says_whole_what_a_merge_left() {
         .await
         .expect("the merge lands");
 
-    let state = ServedState::over_lender(Writer::default(), seam as Arc<dyn FamilyLender>)
-        .with_leases(Arc::new(Home {
-            down: Arc::default(),
-            calls: Arc::default(),
-        }));
+    let state = ServedState::over(Writer::holding(seam)).with_leases(Arc::new(Home {
+        down: Arc::default(),
+        calls: Arc::default(),
+    }));
     state.rebuild().await.expect("the fill reads nothing");
     let reads = state.reads();
 
@@ -650,21 +646,11 @@ async fn the_served_state_says_whole_what_a_merge_left() {
 async fn an_address_the_state_cannot_follow_is_refused() {
     use jojobot_domain::memory::{EntityId, FactAddress, FactId};
 
-    struct Untrusted;
-    impl jojobot_domain::log::projection::FamilyLender for Untrusted {
-        fn lend(
-            &self,
-            _read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
-        ) -> bool {
-            false
-        }
-    }
-    let state = ServedState::over_lender(Writer::default(), Arc::new(Untrusted)).with_leases(
-        Arc::new(Home {
-            down: Arc::default(),
-            calls: Arc::default(),
-        }),
-    );
+    // No seam is open on this writer, so it lends nothing.
+    let state = ServedState::over(Writer::default()).with_leases(Arc::new(Home {
+        down: Arc::default(),
+        calls: Arc::default(),
+    }));
     state.rebuild().await.expect("the fill reads nothing");
     let asked = FactAddress::new(EntityId("person:alpha".into()), FactId("f1".into()));
     state

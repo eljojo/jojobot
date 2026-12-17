@@ -7,7 +7,7 @@ use std::sync::{
 
 use async_trait::async_trait;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::claims::{ClaimEvent, State, Writes};
+use jojobot_domain::log::claims::{ClaimEvent, State};
 use jojobot_domain::log::{
     Append, BatchId, LogError, LogStore, Position, SealedBatch, ValidatedSnapshot, Validity,
 };
@@ -113,7 +113,9 @@ async fn a_capture_after_boot_calls_only_the_real_logs_append() {
     log.append(Position(0), &import).await.unwrap();
     let seam = Seam::over(log.clone()).await.unwrap();
     let reads = super::logstore_tests::reads_of(&seam);
-    let writes = Writes::over_log(seam.clone(), Clock::Real).serialised_by(writer.serial());
+    // The log's own writer already holds a seam over the log without the counts, so the verbs
+    // run through a writer over this one.
+    let writes = Writer::holding(seam.clone()).writes(Clock::Real);
     let plain = EntityId("person:homer".into());
     let collection = EntityId("topic:alpha".into());
     let member = EntityId("decision:beta".into());

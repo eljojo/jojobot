@@ -1,7 +1,7 @@
 //! **What a served process holds over the claims State**: the reads of it, the load of the
 //! renewals the heartbeat home holds, the gate that holds a read of a role until that load
-//! succeeds, the fill, and the layer that follows a landed write. It holds a [`Writer`], a
-//! lender of the State and a source of renewals, and no store and no image of one.
+//! succeeds, the fill, and the layer that follows a landed write. It holds a [`Writer`],
+//! which lends the State, and a source of renewals, and no store and no image of one.
 //!
 //! **A write of the log path commits to the State and tells this type once, after the append**
 //! ([`Watch::landed`]). It publishes what the write touched, so the search index reads those
@@ -47,7 +47,6 @@ struct Leases {
 #[derive(Clone)]
 pub struct ServedState {
     writer: Writer,
-    lender: Arc<dyn FamilyLender>,
     /// The heartbeat home's renewals. With none, no read of a role is held.
     leases: Option<Arc<Leases>>,
 }
@@ -55,14 +54,8 @@ pub struct ServedState {
 impl ServedState {
     /// The state of `writer`'s own State, whichever ledgers it opens.
     pub fn over(writer: Writer) -> ServedState {
-        ServedState::over_lender(writer.clone(), Arc::new(writer))
-    }
-
-    /// The state over a State `lender` lends, for a case that holds its own seam.
-    pub fn over_lender(writer: Writer, lender: Arc<dyn FamilyLender>) -> ServedState {
         ServedState {
             writer,
-            lender,
             leases: None,
         }
     }
@@ -117,7 +110,7 @@ impl ServedState {
 
     /// **The reads of the State**, behind the lease gate when this state holds renewals.
     pub fn reads(&self) -> Reads {
-        let reads = Reads::new(self.lender.clone(), Arc::new(|| Ok(())));
+        let reads = Reads::new(Arc::new(self.writer.clone()), Arc::new(|| Ok(())));
         let Some(leases) = self.leases.clone() else {
             return reads;
         };
@@ -166,7 +159,7 @@ impl ServedState {
         };
         match crate::writer::sql::reading(Box::pin(leases.source.renewals())).await {
             Ok(renewals) => {
-                self.lender.lend_claims(&mut |state| {
+                self.writer.lend_claims(&mut |state| {
                     state.load_leases(
                         renewals
                             .iter()
@@ -225,7 +218,7 @@ impl Watch for ServedState {
         if landed.names_changed {
             for id in &landed.touched {
                 let mut held = Vec::new();
-                self.lender
+                self.writer
                     .lend_claims(&mut |state| held = state.holders_of(id));
                 for holder in held {
                     if !touched.contains(&holder) {

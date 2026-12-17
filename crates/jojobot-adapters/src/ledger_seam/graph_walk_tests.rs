@@ -26,7 +26,7 @@ use crate::testing::log_harness::LogHarness;
 async fn an_empty_seam() -> (Arc<Seam>, Writes) {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
-    let writes = Writes::over_log(seam.clone(), Clock::Real);
+    let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     (seam, writes)
 }
 

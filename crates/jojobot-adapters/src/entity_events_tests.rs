@@ -248,7 +248,7 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
         .await
         .drawing(std::sync::Arc::new(|| "alpha001".to_string()));
     let reads = jojobot_domain::log::claims::Reads::new(
-        world.writer.seam().expect("the ledgers are open"),
+        std::sync::Arc::new(world.writer.clone()),
         std::sync::Arc::new(|| Ok::<(), jojobot_domain::memory::MemoryError>(())),
     );
     let homer = id("person:homer");

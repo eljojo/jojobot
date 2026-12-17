@@ -213,9 +213,9 @@ async fn two_writers(
     let other = super::Seam::over(std::sync::Arc::new(log.clone()))
         .await
         .expect("the second seam opens");
-    let rival = Writes::over_log(other, Clock::Real);
+    let rival = crate::writer::Writer::holding(other).writes(Clock::Real);
     let port = std::sync::Arc::new(Beaten {
-        own: own.clone(),
+        own: std::sync::Arc::new(crate::writer::Writer::holding(own.clone())),
         foreign: std::sync::Mutex::new(Some(foreign(rival))),
     });
     (Writes::over_log(port, Clock::Real), log, own)
