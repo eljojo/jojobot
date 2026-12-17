@@ -788,6 +788,12 @@ def boundary_tokens(body):
 
 def probe_text(old, before):
     """A panic at a complete statement, block, or match-arm body boundary."""
+    text = panic_at(old, before)
+    # The needle's own trailing whitespace separates it from the next line.
+    return None if text is None else text + old[len(old.rstrip()):]
+
+
+def panic_at(old, before):
     body = old.rstrip()
     if not body.strip():
         return None

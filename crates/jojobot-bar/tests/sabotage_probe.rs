@@ -97,6 +97,12 @@ fn sabotage_probe_keeps_qualified_statements_and_skips_type_positions() {
             "SABOTAGE PROBE: BLIND",
         ),
         (
+            "#[test]\nfn alpha() {\n    let alpha = 41;\n    std::mem::drop(alpha);\n}\n",
+            "let alpha = 41;\n",
+            "let alpha = 42;\n",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
             "#[test]\nfn alpha() {\n    let alpha /* = */ = 41;\n    std::mem::drop(alpha);\n}\n",
             "let alpha /* = */ = 41;",
             "let alpha /* = */ = 42;",
