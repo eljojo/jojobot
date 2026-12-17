@@ -4,13 +4,13 @@
 //! before it.
 //!
 //! Both go on one ordered lane instead, and the call is answered at once. The lane writes
-//! what is queued as one batch. The reads that show a count (and the verb that resets a
-//! total) wait for the lane to run dry first, so a count is never read before it lands and
-//! an answer counted before a reset never lands after it. A read a caller waits on for its
-//! answer does not wait: that is the whole point.
+//! a batch on its timer, at its size limit, or when settled. Reads show the last flush.
+//! Resetting a total and shutdown settle the lane, so an answer counted before a reset
+//! never lands after it. A read a caller waits on for its answer does not wait.
 
 use std::panic::AssertUnwindSafe;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use futures_util::FutureExt;
 use jiff::civil::Date;
@@ -50,10 +50,12 @@ impl Counting {
             tokio::spawn(async move {
                 while let Some(first) = queued.recv().await {
                     let mut batch = vec![first];
-                    while batch.len() < BATCH
-                        && let Ok(next) = queued.try_recv()
-                    {
-                        batch.push(next);
+                    let due = tokio::time::Instant::now() + Duration::from_secs(1);
+                    while batch.len() < BATCH && !matches!(batch.last(), Some(Work::Settle(_))) {
+                        match tokio::time::timeout_at(due, queued.recv()).await {
+                            Ok(Some(next)) => batch.push(next),
+                            _ => break,
+                        }
                     }
                     // One batch that panics must not stop the lane for every later one.
                     let ran = AssertUnwindSafe(flush(&log, clock, batch))
@@ -124,7 +126,6 @@ mod tests {
     use crate::testing::log_harness::LogHarness;
     use jojobot_domain::log::sessions::call_counts;
     use jojobot_domain::usage::CallOutcome;
-    use std::time::Duration;
 
     fn a_call() -> CallKey {
         CallKey {
