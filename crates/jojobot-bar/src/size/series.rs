@@ -386,17 +386,19 @@ pub fn held_by_entry(series: &Series, now: &Held) -> Vec<usize> {
 /// The printed block.
 pub fn render(series: &Series, now: &Held, then: &Held) -> Vec<String> {
     let net = net_by_area(now, then);
-    let running: i64 = net.values().sum();
+    let running = product_total(now) as i64 - product_total(then) as i64;
+    let support = net.values().sum::<i64>() - running;
     let mut rows: Vec<(&String, &i64)> = net.iter().collect();
     rows.sort_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0)));
     let mut lines = vec![format!(
-        "series net since {}, production only (inline test modules and test-only files left out), by area:",
+        "series net since {}, product code {running} (inline test modules and test-only files left out)",
         series.base
     )];
+    lines.push("all production crates, by area:".into());
     for (area, lines_net) in rows {
         lines.push(format!("  {lines_net:>8}  {area}"));
     }
-    lines.push(format!("  {running:>8}  total"));
+    lines.push(format!("  {support:>8}  support crates"));
     let held = held_by_entry(series, now);
     lines.push("retirements still in the tree, on the same measure:".into());
     for (entry, lines_held) in series.retirements.iter().zip(&held) {
@@ -1206,17 +1208,33 @@ mod real;
 
     #[test]
     fn the_block_names_the_base_the_measure_both_projections_and_each_entry() {
-        let series = parse(SHIPPED).unwrap().unwrap();
+        let series = parse(&SHIPPED.replace("crates/a/", "crates/jojobot-domain/"))
+            .unwrap()
+            .unwrap();
         let now = held(&[
-            ("crates/a/src/dolt/memory.rs", 110),
-            ("crates/a/src/fold.rs", 25),
+            ("crates/jojobot-domain/src/dolt/memory.rs", 110),
+            ("crates/jojobot-domain/src/fold.rs", 25),
+            ("crates/jojobot-bar/src/lib.rs", 70),
         ]);
-        let then = held(&[("crates/a/src/dolt/memory.rs", 10)]);
-        let block = render(&series, &now, &then).join("\n");
+        let then = held(&[
+            ("crates/jojobot-domain/src/dolt/memory.rs", 10),
+            ("crates/jojobot-bar/src/lib.rs", 20),
+        ]);
+        let lines = render(&series, &now, &then);
+        assert!(
+            lines[0].split_whitespace().any(|word| word == "125"),
+            "the product delta must lead: {lines:?}"
+        );
+        let support = lines
+            .iter()
+            .find(|line| line.split_whitespace().any(|word| word == "support"))
+            .expect("support delta");
+        assert_eq!(support.split_whitespace().next(), Some("50"), "{support}");
+        let block = lines.join("\n");
         for needle in [
             "deploy-9.2.4",
-            "production",
-            "crates/a/dolt",
+            "product",
+            "crates/jojobot-domain/dolt",
             "9.3.5",
             "9.3.8",
             "plan 15",
@@ -1247,8 +1265,8 @@ mod real;
     fn the_report_reads_the_base_from_git() {
         let root = std::env::temp_dir().join(format!("series-report-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("crates/a/src")).unwrap();
-        std::fs::create_dir_all(root.join("crates/a/tests")).unwrap();
+        std::fs::create_dir_all(root.join("crates/jojobot-domain/src")).unwrap();
+        std::fs::create_dir_all(root.join("crates/jojobot-domain/tests")).unwrap();
         let git = |args: &[&str]| {
             let out = Command::new("git")
                 .arg("-C")
@@ -1261,54 +1279,68 @@ mod real;
         };
         let write = |path: &str, text: &str| std::fs::write(root.join(path), text).unwrap();
         git(&["init", "-q"]);
-        write("crates/a/src/x.rs", "fn a() {}\n");
-        write("crates/a/tests/t.rs", "fn t() {}\n");
-        write("crates/a/src/lib.rs", "#[cfg(test)]\nmod helper;\n");
-        write("crates/a/src/helper.rs", "fn h() {}\n");
+        write("crates/jojobot-domain/src/x.rs", "fn a() {}\n");
+        write("crates/jojobot-domain/tests/t.rs", "fn t() {}\n");
+        write(
+            "crates/jojobot-domain/src/lib.rs",
+            "#[cfg(test)]\nmod helper;\n",
+        );
+        write("crates/jojobot-domain/src/helper.rs", "fn h() {}\n");
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "base"]);
         git(&["tag", "base-tag"]);
         write(
-            "crates/a/src/x.rs",
+            "crates/jojobot-domain/src/x.rs",
             "fn a() {}\nfn b() {}\nfn c() {}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n",
         );
-        write("crates/a/tests/t.rs", "fn t() {}\nfn u() {}\nfn v() {}\n");
         write(
-            "crates/a/src/helper.rs",
+            "crates/jojobot-domain/tests/t.rs",
+            "fn t() {}\nfn u() {}\nfn v() {}\n",
+        );
+        write(
+            "crates/jojobot-domain/src/helper.rs",
             "fn h() {}\nfn i() {}\nfn j() {}\n",
         );
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "head"]);
         let files = vec![
             Measured {
-                path: "crates/a/src/lib.rs".into(),
+                path: "crates/jojobot-domain/src/lib.rs".into(),
                 lines: 2,
             },
             Measured {
-                path: "crates/a/src/helper.rs".into(),
+                path: "crates/jojobot-domain/src/helper.rs".into(),
                 lines: 3,
             },
             Measured {
-                path: "crates/a/src/x.rs".into(),
+                path: "crates/jojobot-domain/src/x.rs".into(),
                 lines: 7,
             },
             Measured {
-                path: "crates/a/tests/t.rs".into(),
+                path: "crates/jojobot-domain/tests/t.rs".into(),
                 lines: 3,
             },
         ];
         let series = Series {
             base: "base-tag".into(),
             retirements: vec![Retirement {
-                paths: vec!["crates/a/src/x.rs".into()],
+                paths: vec!["crates/jojobot-domain/src/x.rs".into()],
                 step: "9.3.5".into(),
                 fate: Fate::Delete,
             }],
         };
         let block = report(&root, &files, &series).unwrap().join("\n");
         // Production went from 1 line to 3: +2. The entry holds 3, so the plan reads -1.
-        assert!(block.contains("crates/a/x"), "{block}");
-        assert!(block.contains("2  total"), "{block}");
+        assert!(block.contains("crates/jojobot-domain/x"), "{block}");
+        assert!(
+            block
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .any(|word| word == "2"),
+            "{block}"
+        );
         assert!(block.contains("plan -1"), "{block}");
         // The phase's entry reads the ratchet file in the repository and prints the
         // same block, with no release set.
@@ -1317,7 +1349,15 @@ mod real;
             "cap = 5000\n[series]\nbase = \"base-tag\"\n",
         );
         let printed = notes(&root, "size-ratchet.toml", &files).join("\n");
-        assert!(printed.contains("2  total"), "{printed}");
+        assert!(
+            printed
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .any(|word| word == "2"),
+            "{printed}"
+        );
         write("size-ratchet.toml", "cap = 5000\n[series]\n[oops]\n");
         let bad = notes(&root, "size-ratchet.toml", &files);
         assert!(bad[0].starts_with("series net not read"), "{bad:?}");
