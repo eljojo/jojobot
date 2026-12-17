@@ -415,28 +415,9 @@ impl Mail {
         taker: TakenBy,
         acting: Acting<'_>,
     ) -> Result<Guarded<Delivery>, MailboxError> {
-        if let Some(answer) = self.log.read_or_write(|view| {
-            if !view.mail.import_completed() {
-                return None;
-            }
-            let mut prepared =
-                super::prepare_read_box(view.mail, view.claims, name, taker, acting.at).ok()?;
-            if !prepared.events.is_empty() {
-                return None;
-            }
-            if let Guarded::Written(delivery) = &mut prepared.answer {
-                render_messages(
-                    view.claims,
-                    delivery.messages.iter_mut().map(|taken| &mut taken.message),
-                );
-            }
-            Some(prepared.answer)
-        }) {
-            return Ok(answer);
-        }
         let name = name.clone();
         let at = acting.at;
-        self.execute(acting.session.map(str::to_string), at, move |view| {
+        self.deliver(acting.session.map(str::to_string), at, move |view| {
             let mut prepared = super::prepare_read_box(view.mail, view.claims, &name, taker, at)?;
             let landed = match &mut prepared.answer {
                 Guarded::Written(delivery) => {
@@ -469,7 +450,7 @@ impl Mail {
     ) -> Result<Delivered, MailboxError> {
         let id = id.clone();
         let at = acting.at;
-        self.execute(acting.session.map(str::to_string), at, move |view| {
+        self.deliver(acting.session.map(str::to_string), at, move |view| {
             let mut prepared = super::prepare_read_message(view.mail, view.claims, &id, at)?;
             render_messages(view.claims, std::iter::once(&mut prepared.answer.message));
             Ok(with_landed(
@@ -641,6 +622,25 @@ impl Mail {
             )
         })
         .await
+    }
+
+    /// A delivery without events can borrow State before entering the writer.
+    async fn deliver<T: Send + 'static>(
+        &self,
+        run: Option<String>,
+        at: jiff::Timestamp,
+        prepare: impl Fn(FamilyView<'_>) -> Result<Prepared<(T, String)>, MailboxError> + Send + 'static,
+    ) -> Result<T, MailboxError> {
+        if let Some(answer) = self.log.read_or_write(|view| {
+            if !view.mail.import_completed() {
+                return None;
+            }
+            let prepared = prepare(view).ok()?;
+            prepared.events.is_empty().then_some(prepared.answer.0)
+        }) {
+            return Ok(answer);
+        }
+        self.execute(run, at, prepare).await
     }
 
     async fn execute<T: Send + 'static>(

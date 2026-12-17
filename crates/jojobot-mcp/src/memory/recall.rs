@@ -2269,8 +2269,7 @@ impl Jojobot {
                     jojobot_domain::actor::Actor::System("recall without a run".into()),
                     |caller| jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
                 );
-                // A read that shows a count waits for the counts queued before it.
-                self.counting.settle().await;
+                // Run counts reflect the last count flush.
                 let read = match view_run::read_runs(&self.session_log, &asker, &ask).await {
                     Ok(read) => read,
                     Err(jojobot_query_api::RunsFailed::Unreadable(e)) => return Err(e),

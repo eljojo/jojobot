@@ -126,6 +126,7 @@ mod tests {
     use crate::testing::log_harness::LogHarness;
     use jojobot_domain::log::sessions::call_counts;
     use jojobot_domain::usage::CallOutcome;
+    use std::sync::Arc;
 
     fn a_call() -> CallKey {
         CallKey {
@@ -135,6 +136,29 @@ mod tests {
             outcome: CallOutcome::Landed,
             run: None,
         }
+    }
+
+    /// The counting lane over a world, and that world's writer with a write held in it
+    /// until `release` is notified.
+    async fn behind_a_held_write() -> (
+        Counting,
+        LogHarness,
+        tokio::task::JoinHandle<()>,
+        Arc<tokio::sync::Notify>,
+    ) {
+        let world = LogHarness::boot(&Default::default(), &[]).await;
+        let counting = Counting::new(world.sessions.clone(), Clock::Real);
+        let writer = world.writer();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let before = writer.submitted_jobs();
+        let held = tokio::spawn({
+            let (writer, release) = (writer.clone(), release.clone());
+            async move { writer.run(async move { release.notified().await }).await }
+        });
+        while writer.submitted_jobs() == before {
+            tokio::task::yield_now().await;
+        }
+        (counting, world, held, release)
     }
 
     /// Counts remain off the writer until the timer, a barrier, a full batch or shutdown.
@@ -200,5 +224,27 @@ mod tests {
             .into_iter()
             .map(|count| count.count)
             .collect()
+    }
+
+    /// **A counted call is answered while a slow write holds the writer, and it is counted
+    /// exactly once when the write ends.**
+    #[tokio::test]
+    async fn a_counted_call_does_not_wait_behind_a_slow_write_and_is_counted_exactly() {
+        let (counting, world, held, release) = behind_a_held_write().await;
+        tokio::time::timeout(Duration::from_secs(1), async {
+            counting.count_call(a_call())
+        })
+        .await
+        .expect("counting a call waited for the writer");
+        assert_eq!(
+            counted(&world),
+            Vec::<u64>::new(),
+            "it landed behind the hold"
+        );
+
+        release.notify_one();
+        held.await.expect("the slow write ends");
+        counting.settle().await;
+        assert_eq!(counted(&world), vec![1]);
     }
 }

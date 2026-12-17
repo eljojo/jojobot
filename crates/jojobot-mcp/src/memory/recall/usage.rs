@@ -70,8 +70,7 @@ impl Jojobot {
         frame: DayFrame<'_>,
         today: Date,
     ) -> Result<(Vec<DocScan>, UsageReach), Unread> {
-        // A read that shows a count waits for the counts queued before it.
-        self.counting.settle().await;
+        // Usage reads reflect the last count flush.
         let (runs, calls, served) = self
             .session_log
             .read(|view| {
