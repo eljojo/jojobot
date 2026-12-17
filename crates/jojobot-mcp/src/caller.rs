@@ -494,7 +494,7 @@ impl Jojobot {
                 jojobot_domain::log::sessions::summary_named(view.sessions, card.as_str())
                     .ok()
                     .flatten()
-                    .is_some_and(|s| s.read_state(now, None) != s.state)
+                    .is_some_and(|s| s.read_state(now, caller.day) != s.state)
             })
             .unwrap_or(false);
         if quiet {

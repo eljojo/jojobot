@@ -1171,6 +1171,40 @@ mod tests {
         assert_eq!(all.len(), 1, "continued, not forked beside: {all:?}");
     }
 
+    /// **A run stored active that went quiet is resumed like a stopped one.** It is offered as
+    /// abandoned, the resume takes it back, and the write that its old key was refused lands.
+    #[tokio::test]
+    async fn resuming_a_quiet_run_takes_it_back_and_continues_the_record() {
+        let jojobot = with_sessions();
+        make_bot(&jojobot, "gamma").await;
+        let quiet = seed_run(
+            &jojobot,
+            "gamma",
+            "t030",
+            "reading the hand-off",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(30),
+        )
+        .await;
+        rebuild_into(&jojobot, &jojobot.registry);
+
+        let offered = boot(&jojobot, "gamma").await;
+        let choice = &offered["session"]["choices"][0];
+        assert_eq!(choice["state"], "abandoned", "{offered}");
+
+        let resumed = boot_answering(
+            &jojobot,
+            "gamma",
+            choice["run"].as_str().expect("an addressable option"),
+        )
+        .await;
+        assert_eq!(resumed["session"]["resumed"], true, "{resumed}");
+        let sid = sid_of(&resumed).expect("the resumed handle");
+        journal_entry(&jojobot, &sid, "picked it back up").await;
+        let read = run_named(&jojobot, &quiet.0);
+        assert_eq!(read.state, SessionState::Active);
+        assert_eq!(runs_of(&jojobot, "gamma").len(), 1, "continued, not forked");
+    }
+
     /// **Bounded attention, unbounded reachability.** A run nobody has touched
     /// in months is not something to bring up — but a handle its caller still
     /// holds still addresses it, and resuming it still works.

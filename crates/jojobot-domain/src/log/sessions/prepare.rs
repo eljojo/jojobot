@@ -58,8 +58,9 @@ fn writable<'a>(
     let row = held(state, run)?;
     let view = super::session(state, run)?;
     // A run that went quiet is abandoned for a write as it is for a read: its old key is
-    // refused, and the way back is a resume, which is a write of its own.
-    if view.is_stale(now, None) {
+    // refused, and the way back is a resume, which is a write of its own. The run judges
+    // itself on the day it was told it is in, as the boot judges it on the day it states.
+    if view.is_stale(now, view.stated_day) {
         return Err(SessionError::Closed {
             attempted: run.0.clone(),
             state: SessionState::Abandoned,

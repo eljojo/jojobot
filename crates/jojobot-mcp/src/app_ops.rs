@@ -324,10 +324,11 @@ async fn recall(call: Call) -> Answer {
         Ok(Err(refused)) => return refusal(&refused),
         Err(e) => return mistaken(e),
     };
-    let queries = crate::memory::view_run::handle(
+    let queries = crate::memory::view_run::handle_on(
         handler.reads.clone(),
         handler.session_log.clone(),
         handler.search.clone(),
+        *handler.clock(),
     );
     let answered = match queries.ask(&call.actor(), question).await {
         Ok(answered) => answered,
