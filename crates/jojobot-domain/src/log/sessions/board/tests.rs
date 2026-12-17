@@ -74,7 +74,7 @@ fn a_run_reads_one_state_whichever_shape_reads_it() {
         (
             full.read_state(now, None),
             summary.read_state(now, None),
-            start.read_state(now),
+            crate::session::read_state(start.state, start.last_beat, start.last_beat_on, now, None),
         )
     };
     let abandoned = SessionState::Abandoned;

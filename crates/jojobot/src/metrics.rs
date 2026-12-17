@@ -562,7 +562,15 @@ impl Metrics {
             Some(runs) => {
                 let live = runs
                     .iter()
-                    .filter(|run| run.read_state(now) == SessionState::Active)
+                    .filter(|run| {
+                        jojobot_domain::session::read_state(
+                            run.state,
+                            run.last_beat,
+                            run.last_beat_on,
+                            now,
+                            None,
+                        ) == SessionState::Active
+                    })
                     .count();
                 self.sessions_live
                     .get_or_create(&[])

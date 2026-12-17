@@ -947,13 +947,6 @@ pub struct RunStart {
     pub readable: bool,
 }
 
-impl RunStart {
-    /// The state this run reads in, at `now`.
-    pub fn read_state(&self, now: Timestamp) -> SessionState {
-        read_state(self.state, self.last_beat, self.last_beat_on, now, None)
-    }
-}
-
 /// **The compactions a run reported, oldest first**, read off the changes kept
 /// beside it: a `served_reset` change holding the total it set back and the
 /// moment it was recorded. A change with neither is not a compaction this
