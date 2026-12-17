@@ -3,6 +3,9 @@
 use super::delivery_tests::{composed, finished, served};
 use crate::harness::TEST_SID;
 use crate::memory::testing::{capture_args, capture_ok, ensure};
+use jojobot_domain::log::{
+    Append, LogError, LogStore, Position, SealedBatch, ValidatedSnapshot, Validity,
+};
 use rmcp::model::{
     CallToolRequestParams, ClientCapabilities, ClientInfo, Implementation, ProtocolVersion,
 };
@@ -1174,8 +1177,7 @@ async fn a6c_a_served_recall_selects_primary_and_alias_teachings_once() {
     assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 1);
 }
 
-/// A log that counts every read of its tail, so a case can say how many reads
-/// one answered call made.
+/// A log that counts every store call, the boundary where the real log runs SQL.
 #[derive(Default)]
 struct ReadCountingLog {
     log: jojobot_domain::log::testing::InMemoryLog,
@@ -1189,40 +1191,33 @@ impl ReadCountingLog {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::LogStore for ReadCountingLog {
-    async fn validity(
-        &self,
-    ) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
+impl LogStore for ReadCountingLog {
+    async fn validity(&self) -> Result<Validity, LogError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.log.validity().await
     }
 
-    async fn append(
-        &self,
-        head: jojobot_domain::log::Position,
-        batch: &jojobot_domain::log::SealedBatch,
-    ) -> Result<jojobot_domain::log::Append, jojobot_domain::log::LogError> {
+    async fn append(&self, head: Position, batch: &SealedBatch) -> Result<Append, LogError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.log.append(head, batch).await
     }
 
     async fn read_from(
         &self,
-        position: jojobot_domain::log::Position,
+        position: Position,
         bound: usize,
-    ) -> Result<Vec<jojobot_domain::log::SealedBatch>, jojobot_domain::log::LogError> {
+    ) -> Result<Vec<SealedBatch>, LogError> {
         self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.log.read_from(position, bound).await
     }
 
-    async fn load_snapshot(
-        &self,
-    ) -> Result<Option<jojobot_domain::log::ValidatedSnapshot>, jojobot_domain::log::LogError> {
+    async fn load_snapshot(&self) -> Result<Option<ValidatedSnapshot>, LogError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.log.load_snapshot().await
     }
 
-    async fn store_snapshot(
-        &self,
-        snapshot: &jojobot_domain::log::ValidatedSnapshot,
-    ) -> Result<(), jojobot_domain::log::LogError> {
+    async fn store_snapshot(&self, snapshot: &ValidatedSnapshot) -> Result<(), LogError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.log.store_snapshot(snapshot).await
     }
 }
@@ -1272,6 +1267,71 @@ async fn h1_an_answer_that_teaches_nothing_new_runs_no_writer_job_and_reads_no_l
         (writer.submitted_jobs() - jobs, log.reads() - reads),
         (0, 0),
         "(writer jobs, log reads) of an answer that teaches nothing new"
+    );
+}
+
+/// Unchanged served reads share the real counting and teaching writer. A separate
+/// teaching writer hid count flushes in the original H1 case (Perf 1).
+#[tokio::test]
+async fn perf1_unchanged_served_reads_run_no_writer_jobs_or_log_io() {
+    use jojobot_adapters::testing::log_harness::LogHarness;
+    use jojobot_domain::clock::Clock;
+    let log = Arc::new(ReadCountingLog::default());
+    let shipped = jojobot_domain::memory::kinds::shipped_declarations()
+        .into_iter()
+        .chain(crate::seed::shipped_types())
+        .collect::<Vec<_>>();
+    let world = crate::harness::Served::of(
+        LogHarness::boot_over_store_at(Clock::Real, log.clone(), &Default::default(), &shipped)
+            .await,
+    );
+    let mut handler = crate::harness::handler_on(&world);
+    let sid = crate::mailboxes::testing::owning(&handler, "otto").await;
+    capture_ok(&handler, capture_args("person:alpha", "plays chess")).await;
+    ensure(&handler, "document:beta").await;
+    served(
+        &handler,
+        "put_document",
+        json!({"document":"document:beta", "markdown":"Beta."}),
+    )
+    .await;
+    let sent = crate::mailboxes::testing::send(&handler, "otto", "gamma", "Alpha.").await;
+    let id = sent["id"].as_str().unwrap();
+    handler.teachings = Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(
+        world.writer(),
+    ));
+    tokio::time::pause();
+    let mut jobs = Vec::new();
+    for (verb, args) in [
+        ("ping", json!({})),
+        ("recall", json!({"subject":"person:alpha", "facts":true})),
+        ("recall", json!({"kind":"session"})),
+        ("recall", json!({"kind":"usage"})),
+        ("list_runs", json!({})),
+        ("list_entities", json!({"kind":"person"})),
+        ("search", json!({"query":"chess"})),
+        ("read_document", json!({"document":"document:beta"})),
+        ("list_sent", json!({})),
+        ("read_mailbox", json!({"counts_only":true})),
+        ("read_mailbox", json!({})),
+        ("read_message", json!({"message_id":id})),
+    ] {
+        let mut args = args;
+        args["sid"] = json!(sid);
+        // The priming call leaves a count pending: usage reads must not flush it.
+        served(&handler, verb, args.clone()).await;
+        let before = (world.writer().submitted_jobs(), log.reads());
+        let answer = served(&handler, verb, args).await;
+        tokio::task::yield_now().await;
+        assert!(answer.get("teaching").is_none(), "{verb}: {answer}");
+        let after = (world.writer().submitted_jobs(), log.reads());
+        if after != before {
+            jobs.push((verb, before, after));
+        }
+    }
+    assert!(
+        jobs.is_empty(),
+        "writer jobs and log IO (before, after): {jobs:?}"
     );
 }
 

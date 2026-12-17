@@ -117,6 +117,13 @@ fn refused(error: LedgerError) -> TeachingError {
 }
 
 impl LoggedTeachings {
+    /// The same State and queue as the case's other handles, as in production.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn on_writer(writer: Writer) -> Self {
+        let seam = writer.seam().expect("the writer's log is open");
+        Self { writer, seam }
+    }
+
     /// **Open over a log of its own**, for a case that has no writer's seam.
     #[cfg(any(test, feature = "testing"))]
     pub async fn open(

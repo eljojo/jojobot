@@ -38,7 +38,7 @@ sha2 = "0.10"
 
 
 [dev-dependencies]
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 # The log world behind the domain's `testing` feature backs the MCP verb tests, so
 # capture/recall are exercised through the handler with no network.
 jojobot-domain = { workspace = true, features = ["testing"] }
