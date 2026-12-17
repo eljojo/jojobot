@@ -205,8 +205,8 @@ async fn a_bot_page_shows_its_runs_and_what_each_one_recorded() {
         "the focus says what the run is for: {body}"
     );
     assert!(
-        runs.contains("active"),
-        "whether a run is still going is on it: {body}"
+        runs.contains("abandoned"),
+        "the run's last beat is months old, so the page reads it as stopped: {body}"
     );
     assert!(
         body.contains("Set out to read the survey end to end."),

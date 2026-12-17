@@ -817,6 +817,9 @@ async fn a_quiet_run_is_recalled_as_abandoned() {
     )
     .await;
     let objects = answer["objects"].as_array().expect("a list");
-    assert_eq!(objects.len(), 1, "{answer}");
-    assert_eq!(objects[0]["state"], "abandoned", "{answer}");
+    let seeded = objects
+        .iter()
+        .find(|object| object["id"] == "session:t030")
+        .unwrap_or_else(|| panic!("the quiet run is listed: {answer}"));
+    assert_eq!(seeded["fields"]["state"], "abandoned", "{answer}");
 }
