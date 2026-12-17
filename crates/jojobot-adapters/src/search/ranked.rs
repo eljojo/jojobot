@@ -239,7 +239,8 @@ impl FullTextIndex {
         // the answer when it survives the question. A pin is selected by the text alone,
         // so a type filter has to reach it too.
         let bearers = self.bearing_the_name(query)?;
-        let (mut hits, pins) = self.reads.at(|state| -> Result<_, MemoryError> {
+        let (mut hits, pins) = self.reads.over(|view| -> Result<_, MemoryError> {
+            let state = view.claims;
             let mut hits = Vec::new();
             for handle in named_outright(state, query, &bearers) {
                 hits.extend(entity_hit(state, &handle, query)?);
@@ -251,7 +252,7 @@ impl FullTextIndex {
                 if query.fits_type.is_none() && hits.len() >= query.limit {
                     break;
                 }
-                if let Some(hit) = self.hit(state, payload, query, &terms)?
+                if let Some(hit) = self.hit(view, payload, query, &terms)?
                     && seen.insert(identity(&hit))
                 {
                     hits.push(hit);

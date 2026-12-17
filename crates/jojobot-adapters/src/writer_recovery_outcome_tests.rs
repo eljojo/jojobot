@@ -164,8 +164,8 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
     let indexed = crate::search::IndexedMemory::over_reads(image.reads(), first.clone())
         .expect("the production search decorator");
     drop(image);
-    // **The mail index and the push nudge are subscribed as the binary does.**
-    // Each holds the writer, so a strong subscription from the publication would
+    // **The push nudge is subscribed as the binary does.**
+    // It holds the writer, so a strong subscription from the publication would
     // keep the connection open after every owner had gone.
     struct Quiet;
     impl jojobot_domain::push::Nudge for Quiet {
@@ -178,11 +178,6 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
         )
         .serialised_by(first.serial()),
     );
-    let mail_index = Arc::new(crate::search::IndexedMailboxes::new(
-        mail.clone(),
-        indexed.index(),
-    ));
-    mail_index.subscribe();
     let nudge = crate::nudge::NudgeOnPost::subscribe(&first, Arc::new(Quiet));
     let writes = jojobot_domain::log::claims::Writes::over_log(
         first.family_port(),
@@ -200,7 +195,7 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
         "the first writer took the fence"
     );
     // The handle over the first writer's port holds that writer too, so it goes with the rest.
-    drop((indexed, mail_index, nudge, mail, writes));
+    drop((indexed, nudge, mail, writes));
     drop(first);
 
     let second = crate::writer::Writer::default();

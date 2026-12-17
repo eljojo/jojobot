@@ -2,113 +2,6 @@
 
 use super::*;
 
-/// **What a search names, of the one kind `class` picks out, is exactly one.** The
-/// five cases below each scan one thing in two docs or writes and ask the same
-/// question of the answer; only the kind, the index and the words differ.
-fn answers_once(
-    index: &FullTextIndex,
-    query: &SearchQuery,
-    class: impl Fn(&Hit) -> Option<String>,
-    why: &str,
-) {
-    let found: Vec<String> = index
-        .search(query)
-        .expect("search ok")
-        .iter()
-        .filter_map(class)
-        .collect();
-    assert_eq!(found.len(), 1, "{why}: {found:?}");
-}
-
-/// **The same shape, for mail.** `identity` keys a message hit on its
-/// mailbox and id, never its body — a message a board read handed over
-/// twice, once before and once after an edit, is one message and must be
-/// one hit.
-#[tokio::test]
-async fn one_message_scanned_into_two_writes_answers_once() {
-    let index = FullTextIndex::open().expect("index opens");
-    index
-        .ingest_mail(&[
-            message(
-                "42",
-                "inbox",
-                "milhouse",
-                None,
-                "the shipment is short a crate, quimby-forty",
-                MessageState::New,
-            ),
-            message(
-                "42",
-                "inbox",
-                "milhouse",
-                None,
-                "the shipment arrived complete after all, quimby-forty",
-                MessageState::Read,
-            ),
-        ])
-        .expect("ingest mail");
-
-    answers_once(
-        &index,
-        &asking_for_mail("quimby-forty"),
-        |hit| match hit {
-            Hit::Message { message, .. } => Some(format!("{}/{}", message.mailbox, message.id)),
-            _ => None,
-        },
-        "one message written twice must answer once, not once per write",
-    );
-}
-
-/// **The same shape, for a session's own beat.** A run's entries are
-/// diffed against the mirror per beat id, one run at a time — so two
-/// overlapping reads of ONE run in a single ingest each diff against the
-/// same empty mirror and each re-add every beat they hold, including one
-/// the other write already added. This is the real shape an append-only
-/// chronology takes: the run gains a beat, and a catching-up reindex
-/// writes the new beat while the old one's own text is untouched, so its
-/// snippet is identical in both writes — `identity` keys a session hit on
-/// (bot, run, snippet), and the older beat is one hit, however many
-/// writes it survived unchanged through.
-#[tokio::test]
-async fn one_beat_scanned_into_two_writes_of_a_run_answers_once() {
-    let stale = run(
-        "run-1",
-        "bot:milhouse",
-        "chasing a bug",
-        "the couch needs a leg fixed, quimby-forty",
-    );
-    let mut fresh = stale.clone();
-    // **`focus` moves on; the old beat's own text does not.** Giving the
-    // two writes a different focus is what makes the identity arm worth
-    // sabotaging: swap it for `working_on` (which carries `focus`) and
-    // the two writes of the SAME beat stop matching, because that field
-    // is the one thing that genuinely differs between them.
-    fresh.focus = "found it, wrapping up".into();
-    fresh.entries.push(super::RunEntry {
-        id: jojobot_domain::session::EntryId("e2".into()),
-        text: "found it".into(),
-    });
-
-    let index = FullTextIndex::open().expect("index opens");
-    index
-        .ingest_sessions(&[stale, fresh])
-        .expect("sessions ingested");
-
-    answers_once(
-        &index,
-        &SearchQuery {
-            text: Some("quimby-forty".into()),
-            asked_by: Some(EntityId("bot:milhouse".into())),
-            ..SearchQuery::default()
-        },
-        |hit| match hit {
-            Hit::Session { session, .. } => Some(session.0.clone()),
-            _ => None,
-        },
-        "one beat written twice by two overlapping reads of one run must answer once",
-    );
-}
-
 /// The limit is honoured, and defaults to twenty.
 #[tokio::test]
 async fn the_limit_caps_the_list_and_defaults_to_twenty() {
@@ -180,235 +73,6 @@ async fn a_rebuild_drops_what_the_store_no_longer_says() {
     );
 }
 
-/// **A refresh that finds the runs unchanged rewrites nothing.**
-///
-/// The session half is refreshed before every answer, so an ingest that
-/// rewrote the whole half regardless would take the writer lock, commit the
-/// shared index and reload the reader once per search — work that grows
-/// with every run every bot has ever had rather than with what changed.
-/// It is the rule the memory half states forty lines away and applies.
-///
-/// Paired with the positives it rests on: the first ingest writes, a
-/// changed run writes again, and a run the store no longer holds is
-/// evicted. Without those, a build that ingested nothing at all would
-/// satisfy the zero.
-#[test]
-fn a_session_ingest_that_changes_nothing_writes_nothing() {
-    let index = FullTextIndex::open().expect("index opens");
-    let corpus = |beat: &str| {
-        vec![
-            run("s-gamma", "bot:gamma", "the kiln slice", beat),
-            run(
-                "s-otto",
-                "bot:otto",
-                "the kiln slice",
-                "the damper is hand-cut",
-            ),
-        ]
-    };
-
-    assert_eq!(
-        index
-            .ingest_sessions(&corpus("the damper is hand-cut"))
-            .expect("sessions ingested"),
-        2,
-        "the first reading has both runs to write",
-    );
-    assert_eq!(
-        index
-            .ingest_sessions(&corpus("the damper is hand-cut"))
-            .expect("sessions ingested"),
-        0,
-        "the same runs again are already held, so nothing is rewritten",
-    );
-    assert_eq!(
-        index
-            .ingest_sessions(&corpus("the damper is cut by hand"))
-            .expect("sessions ingested"),
-        1,
-        "the run whose beat moved is rewritten, and only it",
-    );
-
-    // …and the run the store no longer holds goes with it, or a session
-    // deleted anywhere would be served from this index for ever.
-    let remaining = vec![run(
-        "s-otto",
-        "bot:otto",
-        "the kiln slice",
-        "the damper is hand-cut",
-    )];
-    assert_eq!(
-        index
-            .ingest_sessions(&remaining)
-            .expect("sessions ingested"),
-        1,
-        "the run that left the store is evicted",
-    );
-    let gone = index
-        .search(&SearchQuery {
-            text: Some("damper".into()),
-            asked_by: Some(EntityId("bot:gamma".into())),
-            ..SearchQuery::default()
-        })
-        .expect("search ok");
-    assert!(
-        !gone.iter().any(|h| matches!(h, Hit::Session { .. })),
-        "an evicted run is no longer served: {gone:?}",
-    );
-}
-
-/// **A new beat writes one document and touches none of its siblings.**
-///
-/// Paired with a positive control: the same instrument, run over a run
-/// evicted outright, moves by that run's whole entry count rather than by
-/// one — proving the counter distinguishes the two rather than reading the
-/// same number regardless of what happened.
-#[test]
-fn appending_one_beat_writes_only_that_beat_and_leaves_its_siblings_alone() {
-    let index = FullTextIndex::open().expect("index opens");
-    index
-        .ingest_sessions(&[run_of(
-            "s-gamma",
-            "bot:gamma",
-            &[
-                ("e1", "the damper is hand-cut"),
-                ("e2", "the flue draws clean"),
-            ],
-        )])
-        .expect("sessions ingested");
-    let written_before = index.session_entries_written();
-    let deleted_before = index.session_entries_deleted();
-
-    assert_eq!(
-        index
-            .ingest_sessions(&[run_of(
-                "s-gamma",
-                "bot:gamma",
-                &[
-                    ("e1", "the damper is hand-cut"),
-                    ("e2", "the flue draws clean"),
-                    ("e3", "the glaze is mixed"),
-                ],
-            )])
-            .expect("sessions ingested"),
-        1,
-        "one run changed, so one run is reported rewritten",
-    );
-
-    assert_eq!(
-        index.session_entries_written() - written_before,
-        1,
-        "only the new beat's own document should be written"
-    );
-    assert_eq!(
-        index.session_entries_deleted() - deleted_before,
-        0,
-        "nothing existing changed or left, so nothing should be deleted"
-    );
-    assert!(
-        finds(&index, "bot:gamma", "damper") && finds(&index, "bot:gamma", "flue"),
-        "the untouched siblings must still be findable"
-    );
-    assert!(
-        finds(&index, "bot:gamma", "glaze"),
-        "the new beat must be findable"
-    );
-}
-
-/// **Amending the newest beat replaces only its own document.**
-///
-/// The deleted count is the assertion that matters: two, not one, would
-/// mean a sibling was rewritten it did not have to be; three would mean
-/// the old whole-run wipe survived under a different name.
-#[test]
-fn amending_a_beat_replaces_only_its_own_document_and_leaves_its_siblings_alone() {
-    let index = FullTextIndex::open().expect("index opens");
-    index
-        .ingest_sessions(&[run_of(
-            "s-gamma",
-            "bot:gamma",
-            &[
-                ("e1", "the damper is hand-cut"),
-                ("e2", "the flue draws clean"),
-                ("e3", "the glaze is mixed"),
-            ],
-        )])
-        .expect("sessions ingested");
-    let written_before = index.session_entries_written();
-    let deleted_before = index.session_entries_deleted();
-
-    assert_eq!(
-        index
-            .ingest_sessions(&[run_of(
-                "s-gamma",
-                "bot:gamma",
-                &[
-                    ("e1", "the damper is hand-cut"),
-                    ("e2", "the flue draws hot"),
-                    ("e3", "the glaze is mixed"),
-                ],
-            )])
-            .expect("sessions ingested"),
-        1,
-        "one run changed, so one run is reported rewritten",
-    );
-
-    assert_eq!(
-        index.session_entries_written() - written_before,
-        1,
-        "only the amended beat's replacement document should be written"
-    );
-    assert_eq!(
-        index.session_entries_deleted() - deleted_before,
-        1,
-        "only the amended beat's stale document should be deleted"
-    );
-    assert!(
-        !finds(&index, "bot:gamma", "clean"),
-        "the beat's superseded wording must not still be found"
-    );
-    assert!(
-        finds(&index, "bot:gamma", "hot"),
-        "the beat's new wording must be found"
-    );
-    assert!(
-        finds(&index, "bot:gamma", "damper") && finds(&index, "bot:gamma", "glaze"),
-        "the untouched siblings must still be findable"
-    );
-}
-
-/// **The positive control: a run evicted outright deletes every entry it
-/// had**, moving the same counter the two cases above move by exactly one.
-/// A counter that never moved would have passed both cases above for the
-/// wrong reason.
-#[test]
-fn evicting_a_run_deletes_every_entry_it_held() {
-    let index = FullTextIndex::open().expect("index opens");
-    index
-        .ingest_sessions(&[run_of(
-            "s-gamma",
-            "bot:gamma",
-            &[
-                ("e1", "the damper is hand-cut"),
-                ("e2", "the flue draws clean"),
-                ("e3", "the glaze is mixed"),
-            ],
-        )])
-        .expect("sessions ingested");
-    let deleted_before = index.session_entries_deleted();
-
-    assert_eq!(
-        index.ingest_sessions(&[]).expect("sessions ingested"),
-        1,
-        "the one run the store no longer holds is evicted",
-    );
-    assert_eq!(
-        index.session_entries_deleted() - deleted_before,
-        3,
-        "an evicted run must account for every entry it held, not just one"
-    );
-}
-
 /// The fault a write is made to hit, once it has staged the delete of the document it rewrites.
 #[derive(Clone, Copy, Debug)]
 enum Fault {
@@ -463,7 +127,7 @@ fn mail_shown(index: &IndexOver) -> String {
     )
 }
 
-fn gamma_run(beat: &str) -> super::RunDoc {
+fn gamma_run(beat: &str) -> Told {
     run_of(
         "s-gamma",
         "bot:gamma",
@@ -506,17 +170,13 @@ fn write_paths() -> Vec<WritePath> {
             write_at: Some(1),
             seed: |index| {
                 index
-                    .ingest_mail(&[mail_message("1", "original quokka")])
+                    .mail(&[mail_message("1", "original quokka")])
                     .expect("the first ingest lands")
             },
-            rewrite: |index| {
-                index
-                    .ingest_mail(&[mail_message("1", "rewritten pangolin")])
-                    .map(|_| ())
-            },
+            rewrite: |index| index.mail(&[mail_message("1", "rewritten pangolin")]),
             unrelated: |index| {
                 index
-                    .ingest_mail(&[
+                    .mail(&[
                         mail_message("1", "original quokka"),
                         mail_message("2", "unrelated axolotl"),
                     ])
@@ -530,18 +190,22 @@ fn write_paths() -> Vec<WritePath> {
             name: "a single message",
             write_at: Some(1),
             seed: |index| {
+                let original = [mail_message("1", "original quokka")];
                 index
-                    .ingest_message(&mail_message("1", "original quokka"))
+                    .post(&original, &original)
                     .expect("the first write lands")
             },
             rewrite: |index| {
-                index
-                    .ingest_message(&mail_message("1", "rewritten pangolin"))
-                    .map(|_| ())
+                let rewritten = [mail_message("1", "rewritten pangolin")];
+                index.post(&rewritten, &rewritten)
             },
             unrelated: |index| {
+                let board = [
+                    mail_message("1", "original quokka"),
+                    mail_message("2", "unrelated axolotl"),
+                ];
                 index
-                    .ingest_message(&mail_message("2", "unrelated axolotl"))
+                    .post(&board, &board[1..])
                     .expect("the unrelated write lands")
             },
             found: mail_found,
@@ -553,20 +217,17 @@ fn write_paths() -> Vec<WritePath> {
             write_at: Some(3),
             seed: |index| {
                 index
-                    .ingest_sessions(&[gamma_run("original quokka")])
+                    .runs(&[gamma_run("original quokka")])
                     .expect("the first ingest lands");
             },
             rewrite: |index| {
-                index
-                    .ingest_sessions(&[gamma_run("rewritten pangolin")])
-                    .map(|_| ())
+                let rewritten = gamma_run("rewritten pangolin");
+                index.beat(std::slice::from_ref(&rewritten), &rewritten)
             },
             unrelated: |index| {
+                let other = run_of("s-other", "bot:otto", &[("f1", "unrelated axolotl")]);
                 index
-                    .ingest_sessions(&[
-                        gamma_run("original quokka"),
-                        run_of("s-other", "bot:otto", &[("f1", "unrelated axolotl")]),
-                    ])
+                    .beat(&[gamma_run("original quokka"), other.clone()], &other)
                     .expect("the unrelated ingest lands");
             },
             found: |index| {
@@ -677,14 +338,13 @@ async fn a_failed_write_leaves_nothing_for_a_later_commit() {
 
 /// **The paired proof that commit and reload failures surface, rather
 /// than being reported as a success.** Each is a stated failure the
-/// caller can see — `ingest_mail_changes` returns `Err`, never `Ok` with
+/// caller can see — the reading returns `Err`, never `Ok` with
 /// silently mangled state.
 #[tokio::test]
 async fn a_commit_failure_and_a_reload_failure_each_surface_as_an_error() {
     let index = index_of(vec![]);
     index.fail_next_commit();
-    let commit_failed =
-        index.ingest_mail(&[message("1", "pm", "dev", None, "body", MessageState::New)]);
+    let commit_failed = index.mail(&[message("1", "pm", "dev", None, "body", MessageState::New)]);
     assert!(
         commit_failed.is_err(),
         "a commit failure must not read as success: {commit_failed:?}"
@@ -692,11 +352,11 @@ async fn a_commit_failure_and_a_reload_failure_each_surface_as_an_error() {
 
     // The negative it rests on: with no fault armed, the same call lands.
     index
-        .ingest_mail(&[message("1", "pm", "dev", None, "body", MessageState::New)])
+        .mail(&[message("1", "pm", "dev", None, "body", MessageState::New)])
         .expect("an ordinary ingest still lands");
 
     index.fail_next_reload();
-    let reload_failed = index.ingest_mail(&[message(
+    let reload_failed = index.mail(&[message(
         "2",
         "pm",
         "dev",
@@ -757,14 +417,14 @@ async fn a_failed_reload_after_a_catch_up_is_made_up_by_the_retry() {
 }
 
 /// **A reload that failed after a mail ingest is made up by the next one.** The
-/// mail mirror takes the board's messages before the reader reloads, so a retry
-/// of the same reading sees no change to commit. It must still reload, or the
-/// message the first call committed stays out of every search. Paired with the
+/// index commits the board's messages before the reader reloads, and the reading
+/// stays owed when the reload fails, or the message the first call committed
+/// stays out of every search. Paired with the
 /// reading before the fault: the first message is found, and after the retry the
 /// new one is found and the old one is not.
 #[tokio::test]
 async fn a_failed_reload_after_a_mail_ingest_is_made_up_by_the_retry() {
-    let index = FullTextIndex::open().expect("index opens");
+    let index = index_of(vec![]);
     let found = |needle: &str| {
         index
             .search(&asking_for_mail(needle))
@@ -775,43 +435,33 @@ async fn a_failed_reload_after_a_mail_ingest_is_made_up_by_the_retry() {
     let board =
         |id: &str, body: &str| vec![message(id, "pm", "dev", None, body, MessageState::New)];
     index
-        .ingest_mail_changes(
-            &board("1", "the damper is hand cut ferretonly"),
-            index.reading_begins(),
-        )
+        .mail(&board("1", "the damper is hand cut ferretonly"))
         .expect("the first ingest lands");
     assert!(found("ferretonly"), "findable before anything goes wrong");
 
     index.fail_next_reload();
-    let failed = index.ingest_mail_changes(
-        &board("2", "the kiln is relined tortoiseonly"),
-        index.reading_begins(),
-    );
+    let failed = index.mail(&board("2", "the kiln is relined tortoiseonly"));
     assert!(failed.is_err(), "the reload fault must surface: {failed:?}");
 
     index
-        .ingest_mail_changes(
-            &board("2", "the kiln is relined tortoiseonly"),
-            index.reading_begins(),
-        )
+        .mail(&board("2", "the kiln is relined tortoiseonly"))
         .expect("the retry lands");
     assert!(
         found("tortoiseonly"),
-        "the retry saw no change and left the reader behind the commit",
+        "the retry left the reader behind the commit",
     );
     assert!(!found("ferretonly"), "the old message is still served");
 }
 
 /// **A reload that failed after a session ingest is made up by the next one.**
-/// The session mirror takes the board's runs before the reader reloads, so a
-/// retry of the same reading finds no change to commit. It must still reload,
-/// the rule the memory and mail halves already keep, or the beat the first call
-/// committed stays out of every search. Paired with the reading before the
+/// The index commits the runs before the reader reloads, and the reading stays
+/// owed when the reload fails, the rule the mail keeps too, or the beat the first
+/// call committed stays out of every search. Paired with the reading before the
 /// fault: the first beat is found, and after the retry the new one is found and
 /// the old one is not.
 #[tokio::test]
 async fn a_failed_reload_after_a_session_ingest_is_made_up_by_the_retry() {
-    let index = FullTextIndex::open().expect("index opens");
+    let index = index_of(vec![]);
     let found = |needle: &str| {
         !index
             .search(&SearchQuery {
@@ -824,29 +474,20 @@ async fn a_failed_reload_after_a_session_ingest_is_made_up_by_the_retry() {
     };
     let board = |beat: &str| vec![run("s-gamma", "bot:gamma", "the kiln slice", beat)];
     index
-        .ingest_sessions_changes(
-            &board("the damper is hand cut ferretonly"),
-            index.reading_begins(),
-        )
+        .runs(&board("the damper is hand cut ferretonly"))
         .expect("the first ingest lands");
     assert!(found("ferretonly"), "findable before anything goes wrong");
 
     index.fail_next_reload();
-    let failed = index.ingest_sessions_changes(
-        &board("the kiln is relined tortoiseonly"),
-        index.reading_begins(),
-    );
+    let failed = index.runs(&board("the kiln is relined tortoiseonly"));
     assert!(failed.is_err(), "the reload fault must surface: {failed:?}");
 
     index
-        .ingest_sessions_changes(
-            &board("the kiln is relined tortoiseonly"),
-            index.reading_begins(),
-        )
+        .runs(&board("the kiln is relined tortoiseonly"))
         .expect("the retry lands");
     assert!(
         found("tortoiseonly"),
-        "the retry saw no change and left the reader behind the commit",
+        "the retry left the reader behind the commit",
     );
     assert!(!found("ferretonly"), "the old beat is still served");
 }
@@ -875,7 +516,7 @@ fn a_merge_that_loses_its_source_segment_logs_a_warning_and_loses_no_document() 
     const BATCH: usize = 1000;
     let logged = log_sink();
     let before = logged.text().matches(RACE).count();
-    let index = FullTextIndex::open().expect("index opens");
+    let index = index_of(vec![]);
 
     let mut live: Vec<Message> = Vec::new();
     let mut deleted: Vec<Message> = Vec::new();
@@ -885,7 +526,8 @@ fn a_merge_that_loses_its_source_segment_logs_a_warning_and_loses_no_document() 
             rounds < 30,
             "no merge lost its source segment in {rounds} rounds, so nothing was reproduced"
         );
-        live.clear();
+        let last: Vec<Message> = std::mem::take(&mut live);
+        index.post(&[], &last).expect("ingest");
         for batch in 0..8 {
             for n in 0..BATCH {
                 live.push(message(
@@ -898,14 +540,12 @@ fn a_merge_that_loses_its_source_segment_logs_a_warning_and_loses_no_document() 
                 ));
             }
             index
-                .ingest_mail_changes(&live, index.reading_begins())
+                .post(&live, &live[live.len() - BATCH..])
                 .expect("ingest");
         }
         // The first batch goes, so its segment has no live document left.
         deleted = live.drain(0..BATCH).collect();
-        index
-            .ingest_mail_changes(&live, index.reading_begins())
-            .expect("ingest");
+        index.post(&live, &deleted).expect("ingest");
         rounds += 1;
     }
 

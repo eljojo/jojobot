@@ -13,9 +13,9 @@ use super::*;
 /// against.
 #[test]
 fn a_bot_finds_its_own_run_and_not_another_bots() {
-    let index = FullTextIndex::open().expect("index opens");
+    let index = index_of(vec![]);
     index
-        .ingest_sessions(&[
+        .runs(&[
             run(
                 "s-gamma",
                 "bot:gamma",
@@ -91,7 +91,7 @@ fn a_session_is_reachable_and_ranks_below_what_it_shares_an_answer_with() {
         vec![],
     )]);
     index
-        .ingest_sessions(&[run(
+        .runs(&[run(
             "s-gamma",
             "bot:gamma",
             "the kiln slice",
@@ -142,9 +142,9 @@ fn a_session_is_reachable_and_ranks_below_what_it_shares_an_answer_with() {
 /// index.
 #[test]
 fn a_caller_with_no_identity_gets_no_session_hit() {
-    let index = FullTextIndex::open().expect("index opens");
+    let index = index_of(vec![]);
     index
-        .ingest_sessions(&[run(
+        .runs(&[run(
             "s-gamma",
             "bot:gamma",
             "the kiln slice",

@@ -3109,7 +3109,7 @@ mod tests {
 
     /// **Search's session route, travelling the caller's own path.**
     /// `jojobot_adapters::search::Retrieval` wired in for real, over a real
-    /// `FullTextIndex` and a real `IndexedRuns` half, rather than the
+    /// index of the State, rather than the
     /// `SpySearch` fake every other case in this file uses — the adapter
     /// already proves its owner term correct in isolation
     /// (`a_bot_finds_its_own_run_and_not_another_bots`); this proves the
@@ -3126,14 +3126,10 @@ mod tests {
     #[tokio::test]
     async fn search_finds_a_bots_own_run_never_anothers_and_never_anonymously() {
         let mail_world = crate::harness::Served::bare();
-        let index = Arc::new(jojobot_adapters::search::FullTextIndex::open().expect("index opens"));
-        let indexed_sessions = Arc::new(jojobot_adapters::search::IndexedRuns::new(
-            mail_world.sessions.clone(),
-            index.clone(),
-        ));
+        let indexed = mail_world.indexed().await;
         let retrieval: Arc<dyn Search> = Arc::new(jojobot_adapters::search::Retrieval::new(
-            index,
-            vec![indexed_sessions as Arc<dyn jojobot_adapters::search::Refresh>],
+            indexed.index(),
+            vec![indexed],
         ));
 
         let jojobot = Jojobot::new(

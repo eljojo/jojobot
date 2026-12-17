@@ -39,6 +39,13 @@ async fn append(world: &LogHarness, events: Vec<SessionEvent>) {
         .expect("the events land");
 }
 
+/// The index of a world and the port over it, wired as the binary wires them.
+async fn searching(world: &LogHarness) -> (Arc<IndexedMemory>, Retrieval) {
+    let memory = Arc::new(world.indexed().await);
+    let search = Retrieval::new(memory.index(), vec![memory.clone()]);
+    (memory, search)
+}
+
 fn owner_of(world: &LogHarness, handle: &str) -> ObjectId {
     world
         .sessions
@@ -73,32 +80,114 @@ fn beat(id: &str, ordinal: u64, text: &str) -> SessionEvent {
     }
 }
 
-/// **A beat written to the log is held under the handle its bot wears.** A second refresh over
-/// the same State changes nothing, and a new beat is one change.
+/// The passages a bot finds of its own runs.
+async fn passages(search: &Retrieval, bot: &str, word: &str) -> Vec<String> {
+    search
+        .search(&SearchQuery {
+            asked_by: Some(EntityId(bot.into())),
+            ..SearchQuery::text(word)
+        })
+        .await
+        .expect("the search answers")
+        .into_iter()
+        .filter_map(|hit| match hit {
+            Hit::Session { bot, snippet, .. } => Some(format!("{bot}: {snippet}")),
+            _ => None,
+        })
+        .collect()
+}
+
+/// **The next search finds a beat, a correction of it and a new focus**, under the handle the
+/// run's bot wears, and writes what is new of it. Paired: the corrected words are gone.
 #[tokio::test]
-async fn a_beat_in_the_sessions_state_is_held_under_its_bots_handle_and_a_new_beat_is_one_change() {
+async fn the_next_search_finds_what_a_run_says_now_and_writes_only_what_is_new() {
+    use jojobot_domain::log::sessions::Change;
+    use std::sync::atomic::Ordering;
+
     let world = a_world_with_a_bot("bot:milhouse").await;
     let bot = owner_of(&world, "bot:milhouse");
-    let index = Arc::new(FullTextIndex::open().expect("index opens"));
-    let runs = IndexedRuns::new(world.sessions.clone(), index.clone());
-
+    let (memory, search) = searching(&world).await;
     append(
         &world,
         vec![started(&bot), beat("e1", 1, "a beat with runword")],
     )
     .await;
-    assert_eq!(runs.rebuild().expect("the runs land"), 1);
-    assert_eq!(runs.rebuild().expect("nothing moved"), 0);
-    let held = index.sessions.read().expect("the mirror").clone();
-    assert_eq!(held.len(), 1);
-    assert_eq!(held[0].bot, EntityId("bot:milhouse".into()));
-    assert_eq!(held[0].entries[0].text, "a beat with runword");
-
-    append(&world, vec![beat("e2", 2, "a second beat with runword")]).await;
-    assert_eq!(runs.rebuild().expect("the new beat lands"), 1);
     assert_eq!(
-        index.sessions.read().expect("the mirror")[0].entries.len(),
-        2
+        passages(&search, "bot:milhouse", "runword").await,
+        ["bot:milhouse: a beat with runword"]
+    );
+    append(
+        &world,
+        vec![
+            SessionEvent::SessionStarted(Started {
+                run: RunId("r2".into()),
+                card: SessionCardId("card-2".into()),
+                bot: bot.clone(),
+                focus: "another focus".into(),
+                started_at: at(0),
+                timezone: None,
+                started_on: None,
+            }),
+            SessionEvent::JournalEntryWritten {
+                run: RunId("r2".into()),
+                entry: EntryId("f1".into()),
+                ordinal: 1,
+                at: at(1),
+                on: None,
+                text: "the second run".into(),
+                beat: None,
+                closing: false,
+                closing_focus: None,
+            },
+        ],
+    )
+    .await;
+
+    let written = || memory.index().documents_written.load(Ordering::SeqCst);
+    let before = written();
+    assert_eq!(
+        passages(&search, "bot:milhouse", "second").await,
+        ["bot:milhouse: the second run"]
+    );
+    append(&world, vec![beat("e2", 2, "a beat with glazeword")]).await;
+    assert_eq!(
+        passages(&search, "bot:milhouse", "glazeword").await.len(),
+        1
+    );
+    assert_eq!(
+        written() - before,
+        2,
+        "one document for each new beat, and none for the beats beside it"
+    );
+
+    append(
+        &world,
+        vec![
+            SessionEvent::JournalEntryRevised {
+                run: RunId("r1".into()),
+                entry: EntryId("e1".into()),
+                wording_ordinal: 2,
+                text: "a beat with fixword".into(),
+                touched: None,
+                at: at(2),
+            },
+            SessionEvent::SessionChanged {
+                run: RunId("r1".into()),
+                change: Change::Focus("the kilnword".into()),
+                at: at(2),
+            },
+        ],
+    )
+    .await;
+    assert_eq!(
+        passages(&search, "bot:milhouse", "fixword").await,
+        ["bot:milhouse: a beat with fixword"]
+    );
+    assert_eq!(passages(&search, "bot:milhouse", "kilnword").await.len(), 2);
+    assert!(
+        passages(&search, "bot:milhouse", "runword")
+            .await
+            .is_empty()
     );
 }
 
@@ -129,26 +218,23 @@ async fn a_capture_on_a_thing_with_a_thousand_claims_writes_one_document() {
     }
     let bot = owner_of(&world, "bot:milhouse");
     append(&world, vec![started(&bot), beat("e1", 1, "runword")]).await;
-    let memory = world.indexed().await;
+    let (memory, search) = searching(&world).await;
     let index = memory.index();
-    let runs = IndexedRuns::new(world.sessions.clone(), index.clone());
-    runs.rebuild().expect("the runs read");
+    assert_eq!(passages(&search, "bot:milhouse", "runword").await.len(), 1);
 
     let before = index.documents_written.load(Ordering::SeqCst);
-    let beats_before = index.session_entries_written();
     capture("zeppelins".into()).await;
     memory.writer().drain().await;
-    runs.rebuild().expect("the runs read again");
 
     assert_eq!(
-        index
+        search
             .search(&SearchQuery::text("zeppelins"))
+            .await
             .expect("the search answers")
             .len(),
         1,
         "the new claim is found"
     );
-    assert_eq!(index.session_entries_written(), beats_before);
     assert_eq!(
         index.documents_written.load(Ordering::SeqCst) - before,
         1,

@@ -1169,7 +1169,7 @@ fn a_derivation_ranks_below_the_testimony_about_the_same_subject() {
     // everything would pass the assertion above and quietly turn a ranking
     // rule into a filter.
     index
-        .ingest_sessions(&[run(
+        .runs(&[run(
             "s-gamma",
             "bot:gamma",
             "the committee slice",

@@ -1,25 +1,16 @@
 //! The search projection — jojobot's front door, kept current by the log's publication.
 //!
-//! Four pieces, deliberately separable:
+//! Three pieces, deliberately separable:
 //!
-//! * [`FullTextIndex`] — an in-RAM tantivy index over **entities, facts, prose
-//!   and messages at once**. Truth stays in the store; this is a projection, and
-//!   it is allowed to be one only because it is rebuilt from a full re-scan and
-//!   never written to directly. It is **not** the domain's [`Search`] port: it
-//!   holds no store, so it cannot take the reading the port promises an answer
-//!   is backed by.
-//! * [`Retrieval`] — the [`Search`] port itself, over that index plus one
-//!   [`Refresh`] half per store. It refreshes every half before it answers, so
-//!   an answer is backed by a reading taken for it. A half whose store has not
-//!   changed since the index last held it reads nothing: every write passes
-//!   through jojobot, and the verbs that re-index their own change say so.
-//! * [`IndexedMemory`] — the memory projection, built from Reads and the writer.
-//!   A successful write publishes its touched documents, which are read through
-//!   Reads and re-indexed so a fact captured a moment ago is findable. It is also
-//!   the memory [`Refresh`] half, so the same scan runs before every answer.
-//! * [`IndexedMailboxes`] — the mail half, and the same two jobs: every verb
-//!   that changes a message re-indexes it, and a board read runs before every
-//!   answer.
+//! * [`FullTextIndex`] — an in-RAM tantivy index over **entities, facts, prose,
+//!   messages and runs at once**. It holds terms and ids: a hit is filled from the State
+//!   when a search answers. It is **not** the domain's [`Search`] port, which promises
+//!   an answer level with the State.
+//! * [`Retrieval`] — the [`Search`] port itself: it brings the index level through its
+//!   [`Refresh`] halves before it answers.
+//! * [`IndexedMemory`] — the index's one subscriber and its [`Refresh`]. A write that
+//!   touched a thing re-indexes it at once; one that touched the mail or a run is noted, and
+//!   the next search reads it.
 //!
 //! Ranking uses query-term coverage, proximity, text score and recency ties,
 //! with an entity whose handle or name the query matches pinned to the top
@@ -34,10 +25,10 @@ use tantivy::schema::{FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, S
 use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument, Term, doc};
 
 use jojobot_domain::mailbox::visibility::MailScope;
-use jojobot_domain::mailbox::{MailboxError, Message};
 use std::collections::HashSet;
 
 use jojobot_domain::log::claims::{Reads, State};
+use jojobot_domain::log::projection::FamilyView;
 use jojobot_domain::memory::{
     Edge, EdgeShape, Entity, EntityId, Fact, FactAddress, FactId, FactStatus, MemoryError,
     guard::{self, MatchReason},
@@ -55,27 +46,10 @@ mod decorators;
 mod distinct;
 mod passages;
 mod ranked;
-pub use decorators::{IndexedMailboxes, IndexedMemory, IndexedRuns, Refresh};
+mod words;
+pub use decorators::{IndexedMemory, Refresh};
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use decorators::{taken_of, taken_whole};
-
-/// **A run as the index holds it**: what it ranks and shows of a run, and nothing else. Built
-/// from the log's run in the refresh that feeds the index, and private to this module's
-/// own halves.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RunDoc {
-    pub id: jojobot_domain::session::SessionId,
-    pub bot: jojobot_domain::memory::EntityId,
-    pub focus: String,
-    pub entries: Vec<RunEntry>,
-}
-
-/// One journal beat of a [`RunDoc`]: its id, and the words that are searched.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RunEntry {
-    pub id: jojobot_domain::session::EntryId,
-    pub text: String,
-}
 
 /// The bounded candidate page per class, before pins and type annotations combine.
 fn candidate_depth(limit: usize) -> usize {
@@ -99,18 +73,11 @@ enum Payload {
     Entity(EntityId),
     Fact(FactAddress),
     Prose(EntityId),
-    Message {
-        message: Message,
-    },
-    /// One beat of a session's chronology, with the run it belongs to and the
-    /// bot that owns it. **The owner rides the payload as well as the index
-    /// field**, because a hit has to say whose it is to a reader, not only to
-    /// the query that found it.
-    Session {
-        session: jojobot_domain::session::SessionId,
-        bot: EntityId,
-        working_on: Option<String>,
-        text: String,
+    Message(jojobot_domain::mailbox::MessageId),
+    /// One beat of a run's chronology.
+    Beat {
+        run: jojobot_domain::log::RunId,
+        entry: jojobot_domain::session::EntryId,
     },
 }
 
@@ -145,7 +112,7 @@ struct Fields {
     history_text: Field,
     /// The store's doc id — the unit of incremental re-indexing.
     doc_id: Field,
-    /// A message's id — the mail half's unit of incremental re-indexing. Its own
+    /// A message's id — the mail's unit of incremental re-indexing. Its own
     /// field rather than `doc_id`: an entity's badge and a message's own id come
     /// from different tables and share no namespace, so one field would make
     /// them capable of evicting each other.
@@ -194,12 +161,6 @@ struct Fields {
     session_id: Field,
     /// Raw beat identity and text for query-specific passage grouping before the cut.
     session_passage: Field,
-    /// **One journal entry's own id** — its own namespace again, for the same
-    /// reason `session_id` is not `doc_id`. This is what lets an eviction
-    /// target one beat instead of a whole run: without it, the only term a
-    /// beat's document could be deleted by was the run it belonged to, so
-    /// clearing one beat meant clearing all of them.
-    entry_id: Field,
     /// **The bot a session belongs to**, and the only field any query scopes an
     /// answer by. Entities, facts and prose are the operator's and carry none.
     owner: Field,
@@ -259,7 +220,6 @@ impl Fields {
                 "session_passage",
                 tantivy::schema::TextOptions::default().set_fast(None),
             ),
-            entry_id: b.add_text_field("entry_id", STRING),
             owner: b.add_text_field("owner", STRING),
             payload: b.add_text_field("payload", STORED),
             name: b.add_text_field("name", STRING),
@@ -268,60 +228,6 @@ impl Fields {
         (b.build(), fields)
     }
 }
-
-/// **The comparison both halves of the index make before they write anything.**
-///
-/// Given what a scan holds and what the index holds, both keyed by the id their
-/// postings were written under: the records to rewrite, and the keys to evict.
-/// A record is rewritten when the scan and the index disagree about it, and
-/// evicted when the scan no longer carries it at all — which is the same answer
-/// for a record deleted by hand, one that became unreadable, and one that left
-/// any other way. Nothing here asks which happened, so nothing has to be taught
-/// a new way for a record to go missing.
-///
-/// One definition, two callers: the mail half keys on the message id and the
-/// session half on the run id, and that is the whole of the difference
-/// between them.
-/// The rewrites come back **owned**, because the comparison reads the mirror
-/// under its lock and the writing happens after that lock is dropped. The set
-/// is empty on the ordinary read, so the clone is paid only when the store has
-/// actually moved.
-fn changed_and_gone<R: PartialEq + Clone>(
-    arriving: &[(&str, &R)],
-    held: &[(&str, &R)],
-) -> (Vec<R>, Vec<String>) {
-    use std::collections::{HashMap, HashSet};
-    let held_by_key: HashMap<&str, &R> = held.iter().copied().collect();
-    let arriving_keys: HashSet<&str> = arriving.iter().map(|(k, _)| *k).collect();
-    (
-        arriving
-            .iter()
-            .filter(|(k, r)| held_by_key.get(k) != Some(r))
-            .map(|(_, r)| (*r).clone())
-            .collect(),
-        held.iter()
-            .filter(|(k, _)| !arriving_keys.contains(k))
-            .map(|(k, _)| (*k).to_string())
-            .collect(),
-    )
-}
-
-/// **When a reading of the store began**, as a position in the sequence of
-/// behind marks.
-///
-/// A whole-corpus reading ends by saying "nothing is behind any more". That is
-/// only ever true of the store **as the reading found it**, and a reading is
-/// I/O: a write can commit, fail its own re-read and mark the index behind while
-/// the reading is still in flight. Clearing every mark on arrival then vouches
-/// for a write the reading never saw.
-///
-/// So the point is taken **before** the read and handed to the ingest after it,
-/// which clears only the marks that were already there. A mark made in between
-/// survives — the reading cannot speak for it either way, and over-reporting
-/// `Stale` costs an answer that hedges, while under-reporting it is the answer
-/// that vouches for a document the index does not hold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReadingPoint(u64);
 
 /// **Test-only fault injection for the write path.** Every knob defaults to
 /// inert, and a production `FullTextIndex` never arms one — nothing outside
@@ -375,29 +281,9 @@ pub struct FullTextIndex {
     /// The writer is single-instance per index in tantivy, so it is held and
     /// shared rather than reopened per write.
     writer: RwLock<IndexWriter>,
-    /// Whether the mail half was ever loaded from a **board read**.
-    ///
-    /// **Not "are there messages in it".** An empty board that was read and a
-    /// mailbox world that never answered look identical in the postings and are
-    /// opposite answers to the caller — see [`Coverage`].
-    mail_loaded: std::sync::atomic::AtomicBool,
-    /// Whether any single message has been indexed since this index opened.
-    ///
-    /// Tracked apart from the board read because the two disagree exactly where
-    /// it matters: after a failed boot scan, every message this process posts or
-    /// delivers still lands in the index and still comes back as a hit, while
-    /// no board was ever read. Reporting that as "no mail is searchable" made an
-    /// answer carry message hits and deny having searched any.
-    mail_touched: std::sync::atomic::AtomicBool,
     /// Whether the memory half holds every document of the State. A reading of one that
     /// failed takes it away, and the next whole reading gives it back.
     memory_loaded: std::sync::atomic::AtomicBool,
-    /// **How many times something outside the sessions store changed what its
-    /// runs read as** — an owner's rename or merge. A run's owner is rendered
-    /// from the entity tree at read, so such a change moves the answer without
-    /// moving the sessions store's own write signal. The session half compares
-    /// this beside that signal, and a rename reaches it without a session write.
-    names_epoch: std::sync::atomic::AtomicU64,
     /// **Whether a commit's reload failed**, so the reader does not show it yet. Every commit
     /// and its reload run under the writer's lock, so the next reload covers it.
     owes_a_reload: std::sync::atomic::AtomicBool,
@@ -405,50 +291,8 @@ pub struct FullTextIndex {
     owner: crate::writer::Writer,
     /// The claims State every entity, claim and page of a hit is filled from.
     reads: jojobot_domain::log::claims::Reads,
-    /// Counts the marks made, so each one can be placed in time against a
-    /// reading of the store. Only ever compared, never displayed.
-    mark_seq: std::sync::atomic::AtomicU64,
-    /// The messages these postings were written from — the mail half's mirror:
-    /// what a later board read is compared against so a refresh writes only
-    /// where the store has moved.
-    messages: RwLock<Vec<Message>>,
-    /// Whether the last board read failed to reach the store, so the mail half
-    /// holds an older version than the store.
-    ///
-    /// **Stamped in [`mark_seq`](Self::mark_seq) and cleared by comparison**:
-    /// without it, a board read already in flight when another fails lands
-    /// afterwards and clears a failure its own snapshot predates.
-    mail_refresh_failed_at: std::sync::atomic::AtomicU64,
-    /// The runs these postings were written from — the session half's mirror,
-    /// and the same thing [`messages`](Self::messages) is for the mail half. This half is refreshed before every
-    /// answer, so what it is compared against decides whether an ordinary
-    /// search commits the shared index or touches nothing.
-    sessions: RwLock<Vec<RunDoc>>,
-    /// How many session-entry documents [`ingest_sessions`](Self::ingest_sessions)
-    /// has written, test-only. Counts a write regardless of whether the entry
-    /// was new or a replacement — see [`session_entries_deleted`](Self::session_entries_deleted)
-    /// for the other half of that distinction.
-    session_entries_written: std::sync::atomic::AtomicUsize,
-    /// How many session-entry documents [`ingest_sessions`](Self::ingest_sessions)
-    /// has deleted, test-only — one entry's own document replaced or removed
-    /// counts once; a run evicted outright counts once per entry it held. What
-    /// proves the eviction is scoped to what changed rather than to the whole
-    /// run: siblings of a changed entry must not move this number.
-    session_entries_deleted: std::sync::atomic::AtomicUsize,
-    /// Whether the sessions half has ever been loaded from a real read of the
-    /// store — [`mail_loaded`](Self::mail_loaded)'s question, asked of the
-    /// third store. This half has no separate "touched" state: nothing writes
-    /// a session document except [`ingest_sessions`](Self::ingest_sessions)
-    /// itself, so there is no route to "partly filled by writes, never read
-    /// whole" the way mail and memory each have one.
-    session_loaded: std::sync::atomic::AtomicBool,
-    /// Whether the last read behind the sessions half failed to reach the
-    /// store — [`mail_refresh_failed_at`](Self::mail_refresh_failed_at)'s
-    /// question, asked of the third store, and cleared the same way: stamped
-    /// in [`mark_seq`](Self::mark_seq), zero when there is none, and cleared
-    /// only by a reading whose own [`ReadingPoint`] began after the failure
-    /// landed — never by one already in flight when it happened.
-    session_refresh_failed_at: std::sync::atomic::AtomicU64,
+    /// The messages and runs whose words the index has still to read.
+    owed: std::sync::Mutex<words::Owed>,
     /// See [`WriteFault`]. Inert in every production index.
     write_fault: WriteFault,
 }
@@ -519,43 +363,19 @@ impl FullTextIndex {
             reader,
             fields,
             writer: RwLock::new(writer),
-            mail_loaded: std::sync::atomic::AtomicBool::new(false),
-            mail_touched: std::sync::atomic::AtomicBool::new(false),
             memory_loaded: std::sync::atomic::AtomicBool::new(false),
-            names_epoch: std::sync::atomic::AtomicU64::new(0),
             owes_a_reload: std::sync::atomic::AtomicBool::new(false),
             owner,
             reads,
-            mark_seq: std::sync::atomic::AtomicU64::new(0),
-            messages: RwLock::new(Vec::new()),
-            mail_refresh_failed_at: std::sync::atomic::AtomicU64::new(0),
-            sessions: RwLock::new(Vec::new()),
-            session_entries_written: std::sync::atomic::AtomicUsize::new(0),
-            session_entries_deleted: std::sync::atomic::AtomicUsize::new(0),
-            session_loaded: std::sync::atomic::AtomicBool::new(false),
-            session_refresh_failed_at: std::sync::atomic::AtomicU64::new(0),
+            owed: std::sync::Mutex::new(words::Owed::every()),
             write_fault: WriteFault::default(),
         })
-    }
-
-    /// How many session-entry documents have been written. Test-only.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn session_entries_written(&self) -> usize {
-        self.session_entries_written
-            .load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// How many session-entry documents have been deleted. Test-only.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn session_entries_deleted(&self) -> usize {
-        self.session_entries_deleted
-            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// **Fail the Nth call to `add_document` (0-indexed), instead of letting
     /// it reach tantivy.** Test-only — reached only from a test or the
     /// `testing` feature, never from production code. Checked from inside
-    /// `write_message`, on the real write path, so a real caller's real
+    /// [`Settling::put`], on the real write path, so a real caller's real
     /// staging-then-commit order runs under the injected failure.
     #[cfg(any(test, feature = "testing"))]
     pub fn fail_add_document_at(&self, n: usize) {
@@ -584,79 +404,6 @@ impl FullTextIndex {
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
-    /// Record that the board read behind this answer could not reach the store,
-    /// so the mail half is a version behind. Cleared by the next board read that
-    /// lands.
-    pub fn mail_refresh_failed(&self) {
-        let at = self
-            .mark_seq
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
-            + 1;
-        self.mail_refresh_failed_at
-            .store(at, std::sync::atomic::Ordering::Release);
-    }
-
-    /// Record that the read behind this answer could not reach the sessions
-    /// store, so the sessions half is serving whatever it last read.
-    ///
-    /// **Stamped in [`mark_seq`](Self::mark_seq), like the other two halves'
-    /// own failure marks** — see [`ingest_sessions_changes`](Self::ingest_sessions_changes)
-    /// for how that is what lets a reading already in flight survive a
-    /// failure that lands after it, rather than being wiped out by a success
-    /// that started before the failure and knows nothing of it.
-    pub fn session_refresh_failed(&self) {
-        let at = self
-            .mark_seq
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
-            + 1;
-        self.session_refresh_failed_at
-            .store(at, std::sync::atomic::Ordering::Release);
-    }
-
-    /// Say that what the sessions store's runs read as has changed without a
-    /// session write — see the `names_epoch` field.
-    pub fn names_changed(&self) {
-        self.names_epoch
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// Every decorator of this index shares the process writer.
-    pub(crate) fn owner(&self) -> crate::writer::Writer {
-        self.owner.clone()
-    }
-
-    /// The count [`names_changed`](Self::names_changed) advances.
-    pub fn names_epoch(&self) -> u64 {
-        self.names_epoch.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// **Where the mark sequence stands right now.** Take this BEFORE reading the
-    /// store and hand it to the ingest that follows, so the ingest clears what
-    /// its own reading covered and nothing newer.
-    pub fn reading_begins(&self) -> ReadingPoint {
-        ReadingPoint(self.mark_seq.load(std::sync::atomic::Ordering::Acquire))
-    }
-
-    /// Whether a whole-corpus refresh has failed and nothing has cleared it
-    /// yet.
-    ///
-    /// **A caller about to skip a real read checks this first.** Only a real
-    /// [`ingest_mail_changes`](Self::ingest_mail_changes) clears the mark, so
-    /// skipping while one is on record would leave it stuck — every later answer
-    /// reporting the mail half stale even after the store is reachable again and
-    /// nothing has changed on it.
-    pub(crate) fn mail_refresh_pending(&self) -> bool {
-        self.mail_refresh_failed_at
-            .load(std::sync::atomic::Ordering::Acquire)
-            != 0
-    }
-
-    /// Whether the mail half has had a whole board read: until it has, a refresh
-    /// makes the attempt again.
-    pub(crate) fn mail_is_loaded(&self) -> bool {
-        self.mail_loaded.load(std::sync::atomic::Ordering::Acquire)
-    }
-
     /// Whether the memory half holds every document of the State: until it does, a
     /// refresh makes the whole reading again.
     pub(crate) fn memory_is_loaded(&self) -> bool {
@@ -671,162 +418,8 @@ impl FullTextIndex {
             .store(false, std::sync::atomic::Ordering::Release);
     }
 
-    /// Replace the whole **mail** half of the index from a board read — the
-    /// boot path for messages, as [`take`](Self::take) is for the memory half.
-    ///
-    /// The two halves are replaced independently on purpose: they come from two
-    /// stores, either one can be down while the other is fine, and a rebuild of
-    /// one must never evict the other's hits.
-    /// **Test-only, because it takes its own reading point.** A caller that
-    /// has just read the board must take the point BEFORE that read and hand
-    /// it to [`ingest_mail_changes`](Self::ingest_mail_changes); this one is
-    /// handed its messages directly, so there is no read for a point to
-    /// precede.
-    #[cfg(test)]
-    pub fn ingest_mail(&self, messages: &[Message]) -> Result<(), MemoryError> {
-        let began = self.reading_begins();
-        self.ingest_mail_changes(messages, began).map(|_| ())
-    }
-
-    /// Bring the mail half to what this board read says the board is, writing
-    /// only where the two differ.
-    ///
-    /// A message the board read no longer carries leaves the index: removed by
-    /// hand, or on a card that has become unreadable and so is absent from
-    /// every board read. Both are the same absence and get the same answer.
-    /// `began` is where the mark sequence stood **before** the board read that
-    /// produced `messages` — see [`ReadingPoint`]. It is what lets this clear a
-    /// failure it began after and leave one that happened while it was reading.
-    ///
-    /// **Assumes `messages` never carries one id twice, and does not check
-    /// it.** It holds today because every real
-    /// caller builds `messages` from one plain board read —
-    /// `Mailboxes::scan_messages`, one row per message id — never from
-    /// concatenating two reads.
-    pub fn ingest_mail_changes(
-        &self,
-        messages: &[Message],
-        began: ReadingPoint,
-    ) -> Result<usize, MemoryError> {
-        let (rewrite, evict) = {
-            let mirror = self.messages.read().expect("mail mirror poisoned");
-            changed_and_gone(
-                &messages
-                    .iter()
-                    .map(|m| (m.id.as_str(), m))
-                    .collect::<Vec<_>>(),
-                &mirror
-                    .iter()
-                    .map(|m| (m.id.as_str(), m))
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let changed = rewrite.len() + evict.len();
-
-        if changed > 0 {
-            let mut writer = self.writer.write().expect("index writer poisoned");
-            for id in evict.iter().chain(rewrite.iter().map(|m| &m.id.0)) {
-                writer.delete_term(Term::from_field_text(self.fields.message_id, id));
-            }
-            // **No staged operation outlives a failed ingest** — see
-            // [`Self::rollback_on_err`]. A delete staged above, or a document
-            // written by an earlier iteration of this same loop, is
-            // uncommitted tantivy state sitting in the shared writer, and
-            // the next commit from ANYWHERE, mail or memory, would otherwise
-            // apply it alongside whatever that unrelated call actually
-            // meant to write.
-            for message in &rewrite {
-                let wrote = self.write_message(&writer, message);
-                Self::rollback_on_err(&mut writer, wrote)?;
-            }
-            // **Set before the commit, deliberately.** Whichever side of the
-            // commit this lands on, a concurrent searcher can see one and not
-            // the other — but the two orders are not equally wrong. Claiming
-            // coverage a moment early costs an answer that says it searched mail
-            // and returns nothing yet; claiming it a moment late is the one
-            // shape the invariant forbids, an answer carrying message hits while
-            // denying it searched any.
-            self.mail_loaded
-                .store(true, std::sync::atomic::Ordering::Release);
-            self.commit_or_rollback(&mut writer)?;
-            *self.messages.write().expect("mail mirror poisoned") = messages.to_vec();
-            self.reload_reader(&writer)?;
-        }
-        // Again for the path that wrote nothing: the read still reached the
-        // board, which is the only thing this flag reports.
-        self.mail_loaded
-            .store(true, std::sync::atomic::Ordering::Release);
-        // The memory half's rule, on the other half's flag: this read clears a
-        // failure it began after and leaves one that landed while it was in
-        // flight. Exchanged against the value just read, so a failure arriving
-        // in between is kept rather than overwritten.
-        let failed_at = self
-            .mail_refresh_failed_at
-            .load(std::sync::atomic::Ordering::Acquire);
-        if failed_at != 0 && failed_at <= began.0 {
-            let _ = self.mail_refresh_failed_at.compare_exchange(
-                failed_at,
-                0,
-                std::sync::atomic::Ordering::AcqRel,
-                std::sync::atomic::Ordering::Acquire,
-            );
-        }
-        self.reload_if_owed()?;
-        Ok(changed)
-    }
-
-    /// Re-index one message, replacing whatever was indexed under its id. What
-    /// makes a posted message findable on the next call rather than after a
-    /// restart — and what keeps a hit's `state` honest, since every verb that
-    /// moves a message re-indexes it.
-    ///
-    /// **The mirror is written with the postings.** The mirror is
-    /// what a later board read is compared against, so a message that reached
-    /// the postings by this path and not the mirror is one the board can lose
-    /// without the index noticing.
-    pub fn ingest_message(&self, message: &Message) -> Result<(), MemoryError> {
-        self.ingest_mail_batch(
-            std::slice::from_ref(&message.id),
-            std::slice::from_ref(message),
-        )
-    }
-
-    /// Replace the named messages in one index commit. A partial read cannot clear
-    /// a failure left by another batch; only a whole board read can do that.
-    fn ingest_mail_batch(
-        &self,
-        ids: &[jojobot_domain::mailbox::MessageId],
-        messages: &[Message],
-    ) -> Result<(), MemoryError> {
-        let mut writer = self.writer.write().expect("index writer poisoned");
-        for id in ids {
-            writer.delete_term(Term::from_field_text(self.fields.message_id, id.as_str()));
-        }
-        for message in messages {
-            let wrote = self.write_message(&writer, message);
-            Self::rollback_on_err(&mut writer, wrote)?;
-        }
-        // Before the commit, for the reason `ingest_mail` sets its flag early.
-        self.mail_touched
-            .store(true, std::sync::atomic::Ordering::Release);
-        self.commit_or_rollback(&mut writer)?;
-
-        let mut mirror = self.messages.write().expect("mail mirror poisoned");
-        mirror.retain(|m| !ids.contains(&m.id));
-        mirror.extend_from_slice(messages);
-        drop(mirror);
-        self.reload_reader(&writer)
-    }
-
-    /// One message as the index holds it. **Everything on the envelope is
-    /// searchable**, not only the body: the box and the sender are how a reader
-    /// asks "what did the pm box say about the kiln" in one query, and a subject
-    /// is a title precisely so it can be found by.
-    /// **The one fault check every write in the index shares** —
-    /// `write_message`, [`Settling::put`] and `write_session_entry` all ask this
-    /// before their own `add_document`, so the Nth call counted is the Nth
-    /// document the index tries to add, whichever of the three is making
-    /// it. Always inert outside a test that has armed it.
+    /// **The fault check of every write**: the Nth call counted is the Nth document the
+    /// index tries to add. Always inert outside a test that has armed it.
     fn should_fail_this_write(&self) -> bool {
         let called = self
             .write_fault
@@ -912,218 +505,6 @@ impl FullTextIndex {
         Self::rollback_on_err(writer, committed)
     }
 
-    fn write_message(&self, writer: &IndexWriter, message: &Message) -> Result<(), MemoryError> {
-        if self.should_fail_this_write() {
-            return Err(store_err("test fault: add_document"));
-        }
-        let f = &self.fields;
-        writer
-            .add_document(doc!(
-                f.class => CLASS_MESSAGE,
-                f.rank_priority => relevance::CURRENT,
-                f.text => format!(
-                    "{} {} {} {}",
-                    message.subject.clone().unwrap_or_default(),
-                    message.body,
-                    message.sender,
-                    message.mailbox,
-                ),
-                f.message_id => message.id.as_str(),
-                f.mail_box => message.mailbox.as_str(),
-                f.mail_sender => message.sender.as_str(),
-                f.payload => payload_json(&Payload::Message { message: message.clone() })?,
-            ))
-            .map_err(store_err)?;
-        Ok(())
-    }
-
-    /// Bring the **session** half of the index to what this read of the runs
-    /// says, and return how many runs had to be written or evicted.
-    ///
-    /// Every bot's runs go in. **The scoping is at query time and nowhere
-    /// else**: an index holding only the asker's runs would have to be rebuilt
-    /// per caller, and the first bot to search would decide what the second one
-    /// could find.
-    ///
-    /// **Incremental.** This half is refreshed before every answer, so an ingest that
-    /// rewrote it wholesale would take the writer lock, commit the shared index
-    /// and reload the reader once per search — work that grows with every run
-    /// every bot has ever had rather than with what changed. When nothing
-    /// moved, which is the ordinary case, no lock is taken and nothing is
-    /// committed.
-    ///
-    /// The comparison is of two full readings, keyed by run: a run is rewritten
-    /// when this reading and the mirror disagree about it, and evicted when the
-    /// reading no longer holds it at all.
-    ///
-    /// **A rewritten run is not rewritten whole.** Which run changed is still
-    /// decided by comparing the whole record — that is the detection cost, and
-    /// it is unchanged here. What changed is what happens next: each of that
-    /// run's own beats is compared against what it held before, by the beat's
-    /// own id, so a run with one new beat writes one document rather than
-    /// deleting and re-adding every beat it has ever had. A run evicted
-    /// outright still goes by its own id — the whole run is gone, so nothing
-    /// is left for a beat-level comparison to save.
-    ///
-    /// **Test-only, because it takes its own reading point.** A caller that
-    /// has just read the sessions store must take the point BEFORE that read
-    /// and hand it to
-    /// [`ingest_sessions_changes`](Self::ingest_sessions_changes); this one is
-    /// handed its sessions directly, so there is no read for a point to
-    /// precede — [`ingest_mail`](Self::ingest_mail)'s own reason.
-    #[cfg(test)]
-    pub(crate) fn ingest_sessions(&self, sessions: &[RunDoc]) -> Result<usize, MemoryError> {
-        let began = self.reading_begins();
-        self.ingest_sessions_changes(sessions, began)
-    }
-
-    /// Bring the sessions half to what this read of the runs says, and return
-    /// how many runs had to be written or evicted — [`ingest_sessions`]'s own
-    /// work, given the [`ReadingPoint`] its caller took before reading the
-    /// store, so a failure that lands while this reading is still in flight
-    /// survives it rather than being cleared by a reading that never saw it.
-    ///
-    /// **Assumes `sessions` never carries one run id twice, and does not
-    /// check it**: each session in
-    /// `rewrite` diffs its own beats against the mirror independently, so two
-    /// entries sharing a run id would each re-add every beat they hold,
-    /// including one the other already added — a search test in this module
-    /// builds exactly that batch by hand to prove the read-side dedupe
-    /// survives it. It holds in production because every real caller builds
-    /// `sessions` from one plain read of the store — `Sessions::all_sessions`,
-    /// one row per run id — never from concatenating two reads.
-    pub(crate) fn ingest_sessions_changes(
-        &self,
-        sessions: &[RunDoc],
-        began: ReadingPoint,
-    ) -> Result<usize, MemoryError> {
-        use std::collections::{HashMap, HashSet};
-
-        enum EntryChange {
-            Add(RunEntry),
-            Replace(RunEntry),
-            Remove(String),
-        }
-
-        let (rewrite, evict, evicted_entry_counts, entry_changes) = {
-            let mirror = self.sessions.read().expect("session mirror poisoned");
-            let (rewrite, evict) = changed_and_gone(
-                &sessions
-                    .iter()
-                    .map(|s| (s.id.0.as_str(), s))
-                    .collect::<Vec<_>>(),
-                &mirror
-                    .iter()
-                    .map(|s| (s.id.0.as_str(), s))
-                    .collect::<Vec<_>>(),
-            );
-            let old_by_id: HashMap<&str, &RunDoc> =
-                mirror.iter().map(|s| (s.id.0.as_str(), s)).collect();
-            let evicted_entry_counts: Vec<usize> = evict
-                .iter()
-                .map(|id| old_by_id.get(id.as_str()).map_or(0, |s| s.entries.len()))
-                .collect();
-            let entry_changes: Vec<(RunDoc, Vec<EntryChange>)> = rewrite
-                .iter()
-                .map(|session| {
-                    let old_entries: HashMap<&str, &RunEntry> = old_by_id
-                        .get(session.id.0.as_str())
-                        .map(|s| s.entries.iter().map(|e| (e.id.0.as_str(), e)).collect())
-                        .unwrap_or_default();
-                    let new_ids: HashSet<&str> =
-                        session.entries.iter().map(|e| e.id.0.as_str()).collect();
-                    // **A run that changed owner has every entry rewritten**:
-                    // each entry's document carries its owner, so an entry that
-                    // is unchanged as text still has to move with the run, or
-                    // the renamed bot finds none of what it wrote.
-                    let owner_moved = old_by_id
-                        .get(session.id.0.as_str())
-                        .is_some_and(|old| old.bot != session.bot);
-                    let mut changes = Vec::new();
-                    for entry in &session.entries {
-                        match old_entries.get(entry.id.0.as_str()) {
-                            Some(old) if **old == *entry && !owner_moved => {}
-                            Some(_) => changes.push(EntryChange::Replace(entry.clone())),
-                            None => changes.push(EntryChange::Add(entry.clone())),
-                        }
-                    }
-                    for id in old_entries.keys() {
-                        if !new_ids.contains(id) {
-                            changes.push(EntryChange::Remove((*id).to_string()));
-                        }
-                    }
-                    (session.clone(), changes)
-                })
-                .collect();
-            (rewrite, evict, evicted_entry_counts, entry_changes)
-        };
-        let changed = rewrite.len() + evict.len();
-        // **Set whether or not anything changed**, the mail half's own rule:
-        // reaching the store is what this reports, and a read that
-        // found nothing new still reached it.
-        self.session_loaded
-            .store(true, std::sync::atomic::Ordering::Release);
-        // The mail half's own rule, on this half's flag: this reading
-        // clears a failure it began after and leaves one that landed while it
-        // was in flight. Exchanged against the value just read, so a failure
-        // arriving in between is kept rather than overwritten.
-        let failed_at = self
-            .session_refresh_failed_at
-            .load(std::sync::atomic::Ordering::Acquire);
-        if failed_at != 0 && failed_at <= began.0 {
-            let _ = self.session_refresh_failed_at.compare_exchange(
-                failed_at,
-                0,
-                std::sync::atomic::Ordering::AcqRel,
-                std::sync::atomic::Ordering::Acquire,
-            );
-        }
-        if changed == 0 {
-            return Ok(0);
-        }
-
-        let mut writer = self.writer.write().expect("index writer poisoned");
-        // **A whole run gone deletes by the run's own id**, the one term every
-        // one of its beats carries — nothing survives a run's own eviction for
-        // a beat-level comparison to save.
-        for (id, held) in evict.iter().zip(evicted_entry_counts) {
-            writer.delete_term(Term::from_field_text(self.fields.session_id, id));
-            self.session_entries_deleted
-                .fetch_add(held, std::sync::atomic::Ordering::AcqRel);
-        }
-        // **A changed run touches only the beats that moved**, by each beat's
-        // own id — an unrelated sibling keeps the document it already has.
-        for (session, changes) in &entry_changes {
-            for change in changes {
-                match change {
-                    EntryChange::Add(entry) => {
-                        let wrote = self.write_session_entry(&writer, session, entry);
-                        Self::rollback_on_err(&mut writer, wrote)?;
-                    }
-                    EntryChange::Replace(entry) => {
-                        writer.delete_term(Term::from_field_text(
-                            self.fields.entry_id,
-                            entry.id.0.as_str(),
-                        ));
-                        self.session_entries_deleted
-                            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                        let wrote = self.write_session_entry(&writer, session, entry);
-                        Self::rollback_on_err(&mut writer, wrote)?;
-                    }
-                    EntryChange::Remove(id) => {
-                        writer.delete_term(Term::from_field_text(self.fields.entry_id, id));
-                        self.session_entries_deleted
-                            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                    }
-                }
-            }
-        }
-        self.commit_or_rollback(&mut writer)?;
-        *self.sessions.write().expect("session mirror poisoned") = sessions.to_vec();
-        self.reload_reader(&writer)?;
-        Ok(changed)
-    }
-
     /// **Bring the memory documents level with the State**, and hand back what `read` read:
     /// every thing when `whole`, else the things it names. A document that still reads as it
     /// did is left alone, and one the reading does not bring again leaves the index.
@@ -1132,8 +513,8 @@ impl FullTextIndex {
     /// the index never ends behind the State it was read from. A half that is not loaded
     /// takes no part of it: the whole reading it is owed brings that part too.
     ///
-    /// **Scoped to the memory classes.** Mail and runs share the index and come from
-    /// their own halves.
+    /// **Scoped to the memory classes.** Mail and runs share the index and
+    /// [`read_words`](Self::read_words) reads them.
     pub(crate) fn take(
         &self,
         whole: bool,
@@ -1751,7 +1132,12 @@ impl<'a> Settling<'a> {
         scope: Vec<Term>,
     ) -> Result<Self, MemoryError> {
         // What is compared against is what the reader shows, so it shows every commit first.
-        index.reload_reader(writer)?;
+        if index
+            .owes_a_reload
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            index.reload_reader(writer)?;
+        }
         let searcher = index.reader.searcher();
         let stamps = searcher
             .segment_readers()
@@ -1923,31 +1309,13 @@ fn fact_hit(state: &State, address: &FactAddress) -> Result<Option<Hit>, MemoryE
 /// The projection's own reads.
 ///
 /// **Deliberately not the [`Search`] port.** The port promises an answer backed
-/// by a scan taken for it, and this type holds no store to take one from — only
-/// [`Retrieval`] does, which is why the port lives there and holds one
-/// [`Refresh`] half per store. Leaving these as the index's own methods makes
+/// by a refresh taken for it, and [`Retrieval`] takes it, which is why the port lives
+/// there and holds the [`Refresh`] halves. Leaving these as the index's own methods makes
 /// that a compile error rather than a convention: nothing can be wired to the
 /// bare projection and quietly serve whatever it last saw.
 impl FullTextIndex {
-    /// A failed board read or a failed re-read after publication leaves mail
-    /// stale. A later partial update cannot account for the missed messages.
-    pub fn mail_coverage(&self) -> Coverage {
-        use std::sync::atomic::Ordering::Acquire;
-        match (
-            self.mail_loaded.load(Acquire),
-            self.mail_touched.load(Acquire),
-        ) {
-            (true, _) if self.mail_refresh_failed_at.load(Acquire) != 0 => {
-                Coverage::Partial(Behind::Stale)
-            }
-            (true, _) => Coverage::Loaded,
-            (false, true) => Coverage::Partial(Behind::Unscanned),
-            (false, false) => Coverage::Unread,
-        }
-    }
-
-    /// The mail half's question, asked of the memory half. A search refuses when this half
-    /// cannot be brought level with the State, so it is whole or it is not read.
+    /// Whether the things were read. A search refuses when they cannot be brought level with
+    /// the State, so they are whole or they are not read.
     pub fn memory_coverage(&self) -> Coverage {
         if !self.memory_is_loaded() {
             return Coverage::Unread;
@@ -1960,18 +1328,12 @@ impl FullTextIndex {
         Coverage::Loaded
     }
 
-    /// The sessions half's question, asked the simpler way: this half has
-    /// only one route in and one route behind, so there is no `touched` case
-    /// to fold in the way [`mail_coverage`](Self::mail_coverage) has one.
-    pub fn session_coverage(&self) -> Coverage {
-        use std::sync::atomic::Ordering::Acquire;
-        match (
-            self.session_loaded.load(Acquire),
-            self.session_refresh_failed_at.load(Acquire) != 0,
-        ) {
-            (false, _) => Coverage::Unread,
-            (true, true) => Coverage::Partial(Behind::Stale),
-            (true, false) => Coverage::Loaded,
+    /// Whether the mail and the runs were read, for either of them: they are read together.
+    pub fn words_coverage(&self) -> Coverage {
+        if self.owed.lock().expect("owed words poisoned").read {
+            Coverage::Loaded
+        } else {
+            Coverage::Unread
         }
     }
 }
@@ -1982,11 +1344,12 @@ impl FullTextIndex {
     /// and for one that does not answer the type the query named.
     fn hit(
         &self,
-        state: &State,
+        view: FamilyView<'_>,
         payload: Payload,
         query: &SearchQuery,
         terms: &[String],
     ) -> Result<Option<Hit>, MemoryError> {
+        let state = view.claims;
         Ok(match payload {
             Payload::Entity(handle) => entity_hit(state, &handle, query)?,
             // A claim, a page, a message and a beat are not things and answer no type.
@@ -1999,26 +1362,8 @@ impl FullTextIndex {
                 doc_id: page.doc_id,
                 title: page.title,
             }),
-            // Nothing to resolve: a message's surroundings are its own envelope,
-            // which it already carries. Mail draws no edges and names no
-            // entities — the contexts stay apart everywhere but in this list.
-            Payload::Message { message } => Some(Hit::Message {
-                snippet: self.snippet(&message.body, terms),
-                message,
-            }),
-            // A run's own beat. Like mail it resolves nothing: what surrounds
-            // it is its own run, which it carries.
-            Payload::Session {
-                session,
-                bot,
-                working_on,
-                text,
-            } => Some(Hit::Session {
-                snippet: self.snippet(&text, terms),
-                session,
-                bot,
-                working_on,
-            }),
+            Payload::Message(id) => self.message_hit(view, &id, terms),
+            Payload::Beat { run, entry } => self.beat_hit(view, &run, &entry, terms),
         })
     }
 }
@@ -2073,20 +1418,17 @@ fn store_err(e: impl std::fmt::Display) -> MemoryError {
     MemoryError::Store(format!("search index: {e}"))
 }
 
-/// The [`Search`] port: the index, and every half that can refresh itself.
+/// The [`Search`] port: the index, and what brings it level.
 ///
-/// **The port lives here rather than on either decorator**, because an answer
-/// spans both halves and neither decorator can reach the other's store. Putting
-/// it on the Memory decorator and handing that a mailbox store would be the
-/// wrong object holding a second store to make a port reachable; putting the
-/// refresh in the caller would move the port's own promise out of the port.
+/// **The port lives here and not on the index**, so what is served is always an answer a
+/// refresh was taken for.
 pub struct Retrieval {
     index: Arc<FullTextIndex>,
     halves: Vec<Arc<dyn Refresh>>,
 }
 
 impl Retrieval {
-    /// The port over an index, refreshed by each half before it answers.
+    /// The port over an index, refreshed by each of these before it answers.
     pub fn new(index: Arc<FullTextIndex>, halves: Vec<Arc<dyn Refresh>>) -> Self {
         Retrieval { index, halves }
     }
@@ -2097,7 +1439,7 @@ impl Search for Retrieval {
     fn excerpt(&self, fact: &Fact, query: &str) -> String {
         self.index.fact_excerpt(fact, query)
     }
-    /// **Refresh every half, then answer.** A memory half that cannot be read whole refuses
+    /// **Refresh, then answer.** An index that cannot be brought level with the State refuses
     /// the search: an answer over part of it would read as "nothing says that".
     async fn search_page(&self, query: &SearchQuery) -> Result<RankedPage, MemoryError> {
         for half in &self.halves {
@@ -2107,7 +1449,7 @@ impl Search for Retrieval {
     }
 
     fn mail_coverage(&self) -> Coverage {
-        self.index.mail_coverage()
+        self.index.words_coverage()
     }
 
     fn memory_coverage(&self) -> Coverage {
@@ -2115,7 +1457,7 @@ impl Search for Retrieval {
     }
 
     fn session_coverage(&self) -> Coverage {
-        self.index.session_coverage()
+        self.index.words_coverage()
     }
 }
 

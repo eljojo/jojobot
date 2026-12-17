@@ -29,13 +29,12 @@ const QUERIES: [(&str, &str); 3] = [
 
 #[tokio::test]
 async fn search_lean_part2_counts_and_pages_distinct_session_passages() {
-    use jojobot_adapters::search::{FullTextIndex, IndexedRuns, Retrieval};
-    let index = Arc::new(FullTextIndex::open().expect("index"));
+    use jojobot_adapters::search::Retrieval;
     let mail_world = crate::harness::Served::bare();
-    let refresh = Arc::new(IndexedRuns::new(mail_world.sessions.clone(), index.clone()));
+    let indexed = mail_world.indexed().await;
     let jojobot = Jojobot::new(
         mail_world.ports(),
-        Arc::new(Retrieval::new(index, vec![refresh])),
+        Arc::new(Retrieval::new(indexed.index(), vec![indexed])),
         mail_world.mail.clone(),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),

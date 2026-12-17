@@ -1,7 +1,5 @@
 use super::*;
 
-use crate::writer::owned;
-
 /// A State a case can make unable to answer: it lends what `inner` lends until the case turns
 /// the flag on.
 #[cfg(test)]
@@ -240,22 +238,33 @@ impl crate::writer::publish::Subscriber for IndexedMemory {
         let mut named = HashSet::new();
         let mut whole = false;
         for change in changes {
-            let Change::Things {
-                touched,
-                names_changed,
-                ..
-            } = change
-            else {
-                continue;
+            let (touched, names_changed) = match change {
+                Change::Appended(batch) => {
+                    self.index.owe(|owed| {
+                        batch
+                            .members
+                            .iter()
+                            .for_each(|(_, member)| owed.note(member))
+                    });
+                    continue;
+                }
+                Change::Things {
+                    touched,
+                    names_changed,
+                    ..
+                } => (touched, names_changed),
             };
             if *names_changed {
-                // The sessions half reads run owners by name, so it is told as before.
-                self.index.names_changed();
+                // Their words name things, so they are read again under the new names.
+                self.index.owe(|owed| owed.every = true);
             }
             // **A change that names nothing and moved names is a change of unknown
             // reach**, so a filled index reads the whole corpus again.
             whole |= *names_changed && touched.is_empty();
             things.extend(touched.iter().filter(|thing| named.insert(*thing)).cloned());
+        }
+        if things.is_empty() && !whole {
+            return;
         }
         let level = if whole && self.index.memory_is_loaded() {
             self.fill().await.map(drop)
@@ -274,504 +283,23 @@ impl crate::writer::publish::Subscriber for IndexedMemory {
     }
 }
 
-/// One half of the corpus behind `search`, able to bring itself level with the
-/// store it mirrors.
-///
-/// **This is what makes one mechanism serve two stores.** Memory and mail are
-/// two halves of one index fed by two stores, and the promise the [`Search`]
-/// port makes — an answer backed by a scan taken for it — is the same promise
-/// on both. A half implements it for its own store; nothing above has to know
-/// which stores exist, so a third one later is a third implementor rather than
-/// an edit here.
+/// What brings the index behind `search` level with the State before an answer.
 #[async_trait]
 pub trait Refresh: Send + Sync {
-    /// Bring this half of the index to what its store says.
-    ///
-    /// **An error refuses the search.** The memory half answers one when it cannot be read
-    /// whole. The mail and session halves record that they are behind instead, and the last
-    /// reading that succeeded goes on answering; the coverage is where that is admitted.
+    /// Bring the index level. **An error refuses the search**: an answer over a part of the
+    /// State would read as "nothing says that".
     async fn refresh(&self) -> Result<(), MemoryError>;
 }
 
-/// **The memory half is kept current by its subscriber, so a search has nothing to
-/// catch up on.** What a refresh still does is make the whole reading again when the boot
-/// fill failed or a write's re-read did.
+/// **The things are kept current by the subscriber**, so they are read here only when the boot
+/// fill or a write's re-read failed. The mail and the runs are read here when a write changed
+/// them.
 #[async_trait]
 impl Refresh for IndexedMemory {
     async fn refresh(&self) -> Result<(), MemoryError> {
-        if self.index.memory_is_loaded() {
-            return Ok(());
+        if !self.index.memory_is_loaded() {
+            self.fill().await?;
         }
-        self.fill().await.map(drop)
-    }
-}
-
-/// A [`Mailboxes`] with the search projection behind it — the mail half's
-/// [`IndexedMemory`], and it exists for the same reason.
-///
-/// It wraps no verb. It is a subscriber of the writer: after each write, the
-/// mail State publishes the messages the write wrote or changed, and the index
-/// reads them again. Posting makes a message findable on the next call rather
-/// than after a restart, and a delivery or a retirement keeps the `state` on a
-/// search hit honest. A hit that says `new` for a message somebody drained an
-/// hour ago is worse than no hit, because a reader acts on it.
-///
-/// **The limit of that, stated rather than left to be discovered.** This is a
-/// boot-loaded projection updated from what the State publishes, so a message
-/// that changes any other way keeps its indexed state until a write publishes it
-/// again: a person moving a card on the board by hand is a second writer, which
-/// the design does not have. The state on a hit is what jojobot last saw, which
-/// is why a hit carries the id: `read_message` reads the State.
-#[derive(Clone)]
-pub struct IndexedMailboxes {
-    writer: crate::writer::Writer,
-    inner: Arc<jojobot_domain::log::mail::Mail>,
-    index: Arc<FullTextIndex>,
-    /// **The one strong owner of the subscriber** that the writer's publication
-    /// holds weakly, shared by every clone. Empty until `subscribe`.
-    delivery: Arc<std::sync::OnceLock<Arc<IndexedMailboxes>>>,
-}
-
-impl IndexedMailboxes {
-    /// Wrap a store, writing into the index the Memory half already uses. **One
-    /// index, not two** — that is what makes one ranked list possible at all.
-    ///
-    /// **A published change holds the index's mail order through its re-read and
-    /// ingest; a board read holds it through its read and ingest.** So a board copy
-    /// never lands over a change re-read after it. The order is the index's, so two
-    /// decorators over one index share it. A search that finds the half loaded
-    /// takes no part in it.
-    pub fn new(inner: Arc<jojobot_domain::log::mail::Mail>, index: Arc<FullTextIndex>) -> Self {
-        IndexedMailboxes {
-            writer: index.owner(),
-            inner,
-            index,
-            delivery: Arc::new(std::sync::OnceLock::new()),
-        }
-    }
-
-    /// Read every change the writer publishes, from now on. **A search reads no
-    /// board to catch up a change this missed**, as the memory half reads none, so
-    /// a server subscribes before its first write. **The subscriber holds the
-    /// writer, so the writer must not hold it:** the publication gets a weak handle
-    /// and every clone of this index shares the one owner, which lives exactly as
-    /// long as they do. The subscriber's own `delivery` is empty: it owns nothing
-    /// of itself. A second call changes nothing.
-    pub fn subscribe(&self) {
-        if self.delivery.get().is_some() {
-            return;
-        }
-        let subscriber = Arc::new(IndexedMailboxes {
-            delivery: Arc::new(std::sync::OnceLock::new()),
-            ..self.clone()
-        });
-        self.writer
-            .subscribe_borrowed(Arc::downgrade(&subscriber) as _);
-        let _ = self.delivery.set(subscriber);
-    }
-
-    /// Load the mail half from a full board read — the boot path. Returns how
-    /// many messages were indexed.
-    pub async fn rebuild(&self) -> Result<usize, MailboxError> {
-        owned!(self, this, [], this.rebuild_owned().await);
-        self.rebuild_owned().await
-    }
-
-    async fn rebuild_owned(&self) -> Result<usize, MailboxError> {
-        // Before the read, never after — the point has to predate the board
-        // read it will be handed back with.
-        let began = self.index.reading_begins();
-        let messages = self.indexable_board().await?;
-        self.index
-            .ingest_mail_changes(&messages, began)
-            .map_err(indexing)?;
-        Ok(messages.len())
-    }
-
-    /// **The board as the index may hold it: the messages in a box the board
-    /// still lists and no person owns.** That mail is written to a person and
-    /// read by nobody who speaks through search, so its text never enters the
-    /// index. The exclusion is made here, where the index is written, rather than
-    /// on the hits a query returns, so there is no filter to forget and no
-    /// posting to leak.
-    ///
-    /// **A box the listing does not know leaves its messages out.** The listing
-    /// is read after the scan, and a rename can land between the two: the scan
-    /// holds a message under the old name of a box and the listing only the new
-    /// one. Judging by "not in the set of private names" would call that message
-    /// public for being unmatched. Judging by "in the set of public names" calls
-    /// it nothing yet, and the next refresh reads both under one name.
-    ///
-    /// A board whose boxes cannot be read is an error: the messages would have
-    /// no owners to be judged by.
-    async fn indexable_board(&self) -> Result<Vec<Message>, MailboxError> {
-        let messages = self.inner.scan_messages().await?;
-        let public = self.public_boxes().await?;
-        Ok(messages
-            .into_iter()
-            .filter(|message| public.contains(&message.mailbox))
-            .collect())
-    }
-
-    /// The names of the boxes the board lists that no person owns.
-    async fn public_boxes(
-        &self,
-    ) -> Result<std::collections::BTreeSet<jojobot_domain::mailbox::MailboxName>, MailboxError>
-    {
-        Ok(self
-            .inner
-            .list_mailboxes()
-            .await?
-            .into_iter()
-            .filter(|held| !held.is_private())
-            .map(|held| held.name)
-            .collect())
-    }
-
-    async fn absorb(&self, ids: &[jojobot_domain::mailbox::MessageId]) {
-        let indexed = async {
-            let public = self.public_boxes().await?;
-            let changed = self.inner.messages_by_id(ids).await?;
-            let messages: Vec<_> = changed
-                .into_iter()
-                .filter(|message| public.contains(&message.mailbox))
-                .collect();
-            self.index
-                .ingest_mail_batch(ids, &messages)
-                .map_err(indexing)?;
-            Ok(())
-        }
-        .await;
-        self.settle(indexed);
-    }
-
-    /// **The messages the index holds that mention or were sent by one of `touched`**,
-    /// read from what the index holds: each mention and each sender there is the handle
-    /// its thing wore when the message was last read, so a handle the thing gave up
-    /// still names it. `None` when the State cannot be read.
-    fn mentioning(&self, touched: &[EntityId]) -> Option<Vec<jojobot_domain::mailbox::MessageId>> {
-        let held = self
-            .index
-            .messages
-            .read()
-            .expect("mail mirror poisoned")
-            .clone();
-        let mut found = Vec::new();
-        let lent = self.writer.family_port().lend(&mut |view| {
-            let claims = view.claims;
-            let kinds = claims.kind_set();
-            let wanted: std::collections::BTreeSet<_> = touched
-                .iter()
-                .filter_map(|handle| claims.resolve(&handle.0))
-                .collect();
-            // A mention of a numbered member, `topic:widgets/32`, names the thing
-            // before the slash.
-            let wanted_handle = |handle: &str| {
-                let handle = handle.split_once('/').map_or(handle, |(thing, _)| thing);
-                claims
-                    .wearer_of(handle)
-                    .is_some_and(|object| wanted.contains(claims.survivor(object)))
-            };
-            // A mention served as unknown is wanted too: a rename can give its
-            // handle to a touched thing, and the State then serves it as known.
-            let names = |text: &str| {
-                use jojobot_domain::memory::mention::{followable, named};
-                followable(&kinds, text)
-                    .into_iter()
-                    .map(|(_, handle)| handle)
-                    .chain(named(&kinds, text))
-                    .any(|handle| wanted_handle(&handle.0))
-            };
-            found = held
-                .iter()
-                .filter(|message| {
-                    wanted_handle(&message.sender)
-                        || names(&message.body)
-                        || message.subject.as_deref().is_some_and(names)
-                        || message.notes.as_deref().is_some_and(names)
-                })
-                .map(|message| message.id.clone())
-                .collect();
-        });
-        lent.then_some(found)
-    }
-
-    /// **End the re-read of a published change.**
-    ///
-    /// **A failure of the index is not the write failing.** The State took the
-    /// change; what could not be done is putting it in a projection. A subscriber
-    /// that failed its caller would tell it nothing was written, and a caller who
-    /// obeys posts the message twice or never marks a delivery it already holds.
-    /// So the write stands, and the index is marked behind, which makes mail search
-    /// say so on every answer until a board read lands.
-    fn settle(&self, indexed: Result<(), MailboxError>) {
-        if let Err(e) = indexed {
-            self.index.mail_refresh_failed();
-            tracing::warn!(
-                error = %e,
-                "SEARCH INDEX BEHIND — a mail verb's change landed and the index could not \
-                 take it, so mail search serves the board before that change and reports \
-                 itself stale until a board read lands. The verb itself landed; the mailbox \
-                 verbs are unaffected."
-            );
-        }
-    }
-}
-
-/// **The session half of the index, fed from the log's State.** A refresh reads every run the
-/// sessions State holds, renders its words through the claims, and brings the index to it.
-/// A State and a names epoch it has already indexed cost no read of the runs.
-pub struct IndexedRuns {
-    log: jojobot_domain::log::sessions::Sessions,
-    index: Arc<FullTextIndex>,
-    /// The log position and the names epoch the last landed reading was taken under.
-    last: RwLock<Option<(u64, u64)>>,
-}
-
-impl IndexedRuns {
-    pub fn new(log: jojobot_domain::log::sessions::Sessions, index: Arc<FullTextIndex>) -> Self {
-        IndexedRuns {
-            log,
-            index,
-            last: RwLock::new(None),
-        }
-    }
-
-    /// Load every bot's runs. Returns how many had to be written or evicted.
-    ///
-    /// Every bot's, not the asker's: who may read a run is decided when a query asks.
-    pub fn rebuild(&self) -> Result<usize, jojobot_domain::session::SessionError> {
-        use jojobot_domain::session::SessionError;
-        let epoch = self.index.names_epoch();
-        let began = self.index.reading_begins();
-        let held = *self.last.read().expect("run scan cache poisoned");
-        let read = self
-            .log
-            .read(|view| {
-                if held == Some((view.position.0, epoch)) {
-                    return Ok(None);
-                }
-                let runs = jojobot_domain::log::sessions::all_sessions(view.sessions)?;
-                Ok::<_, SessionError>(Some((view.position.0, run_docs(view.claims, runs))))
-            })
-            .ok_or_else(|| SessionError::Store("the sessions State is not available".into()))??;
-        let Some((position, docs)) = read else {
-            return Ok(0);
-        };
-        let changed = self
-            .index
-            .ingest_sessions_changes(&docs, began)
-            .map_err(|e| SessionError::Store(e.to_string()))?;
-        *self.last.write().expect("run scan cache poisoned") = Some((position, epoch));
-        Ok(changed)
-    }
-}
-
-/// The runs as the index holds them: words rendered, the bot by the handle it wears.
-fn run_docs(
-    claims: &jojobot_domain::log::claims::State,
-    runs: Vec<jojobot_domain::log::sessions::Run>,
-) -> Vec<RunDoc> {
-    let texts: Vec<&str> = runs
-        .iter()
-        .flat_map(|run| {
-            std::iter::once(run.focus.as_str()).chain(run.entries.iter().map(|e| e.text.as_str()))
-        })
-        .collect();
-    let roster = claims.roster_for(&texts);
-    let render =
-        |text: &str| jojobot_domain::memory::mention::rendered(&roster.kinds, text, &roster);
-    runs.iter()
-        .map(|run| RunDoc {
-            id: jojobot_domain::session::SessionId(run.id.0.clone()),
-            bot: claims
-                .handle(&run.bot)
-                .unwrap_or_else(|| jojobot_domain::memory::EntityId(run.bot.0.clone())),
-            focus: render(&run.focus),
-            entries: run
-                .entries
-                .iter()
-                .map(|entry| RunEntry {
-                    id: entry.id.clone(),
-                    text: render(&entry.text),
-                })
-                .collect(),
-        })
-        .collect()
-}
-
-#[async_trait]
-impl Refresh for IndexedRuns {
-    async fn refresh(&self) -> Result<(), MemoryError> {
-        // A read the State cannot answer leaves the last good one standing, and says so.
-        if self.rebuild().is_err() {
-            self.index.session_refresh_failed();
-        }
-        Ok(())
-    }
-}
-
-/// **The mail half is kept current by its subscriber, so a search has nothing to
-/// catch up on**, as the memory half is. What a refresh still does is read the
-/// whole board when the half has not been filled, or when a re-read failed and
-/// left a fill owed: only a whole board read clears either.
-#[async_trait]
-impl Refresh for IndexedMailboxes {
-    /// **`scan_messages`, never a delivering read.** Reading IS delivery on the
-    /// verbs that deliver, so a refresh built on one would drain a box as a side
-    /// effect of answering a question. This board read takes nothing and moves
-    /// nothing.
-    ///
-    /// **Both halves of a refresh can leave the index behind, so both mark it.**
-    /// The store read is the obvious one. The index write is the other: the
-    /// board arrived and the index does not end up holding it, which is the same
-    /// state by a different route, and reporting `Loaded` over it is the shape
-    /// rule 130 forbids. The memory half gets this free — `rescan` chains the
-    /// store read and the index write through one `?`.
-    ///
-    /// **This branch is now proven.** The window is an index write that fails
-    /// after a board read that landed — `payload_json` still cannot fail over
-    /// a `Message`, and tantivy's own internals still cannot be made to fail
-    /// from outside, but `FullTextIndex` carries a narrow, always-inert fault
-    /// injector on its own write path (`write_message`, and
-    /// `ingest_mail_changes`'s own `commit` and `reload`), reached only from
-    /// `#[cfg(any(test, feature = "testing"))]` code. It sits outside
-    /// `search()` entirely — that method touches `index` and `reader`, never
-    /// the fault or the writer — so the branch every search goes through
-    /// gained nothing. `a_commit_failure_and_a_reload_failure_each_surface_as_an_error`
-    /// proves this branch: a commit or a reload failure after a landed board
-    /// read reaches `mail_refresh_failed`, the same way a failed board read
-    /// itself always could. **What it does NOT reach: a real disk.** The
-    /// index is still `Index::create_in_ram`, in every build, so this proves
-    /// the branch reachable and the failure surfaced — never a real I/O
-    /// error, which does not exist here to inject.
-    ///
-    /// **The second consequence of that same failure is fixed, not merely
-    /// addressed.** `ingest_mail_changes` stages every `delete_term` before it
-    /// writes any message; on a write failing partway, the writer is rolled
-    /// back to its last commit before the error is returned, so nothing
-    /// staged by the failed call — not its deletes, not documents an earlier
-    /// iteration of its own loop already added — survives to be picked up by
-    /// the next commit from anywhere else.
-    /// `a_failed_write_does_not_leave_its_staged_delete_for_a_later_commit`
-    /// proves it: watched red without the rollback (a message neither call
-    /// touched vanished from search after an unrelated commit), green with
-    /// it.
-    async fn refresh(&self) -> Result<(), MemoryError> {
-        if !self.owes_a_fill() {
-            return Ok(());
-        }
-        // **Held from the read to the ingest.** A verb that finished while this
-        // waited has re-read its messages, so the check is made again.
-        owned!(self, this, [], this.refresh().await);
-        if !self.owes_a_fill() {
-            return Ok(());
-        }
-        if self.rebuild_owned().await.is_err() {
-            self.index.mail_refresh_failed();
-        }
-        Ok(())
-    }
-}
-
-impl IndexedMailboxes {
-    /// Whether the half was never filled, or a re-read failed since the last fill.
-    fn owes_a_fill(&self) -> bool {
-        !self.index.mail_is_loaded() || self.index.mail_refresh_pending()
-    }
-}
-
-/// An index failure, in the mailbox context's vocabulary. The seam between the
-/// two contexts is exactly here and nowhere else.
-fn indexing(e: MemoryError) -> MailboxError {
-    MailboxError::Store(format!("search index: {e}"))
-}
-
-/// **The mail half of the index reads what the mail State changed.** The writer
-/// publishes each appended batch after a write. The index takes its mail events
-/// and re-reads affected messages through the same render a reader gets, so
-/// search holds what a reader sees.
-///
-/// A box repoint can change which messages the index holds, so its event
-/// rebuilds the board immediately. A batch with no affected messages reads nothing.
-#[async_trait]
-impl crate::writer::publish::Subscriber for IndexedMailboxes {
-    async fn changed(&self, changes: &[crate::writer::publish::Change]) {
-        use crate::writer::publish::Change;
-        use jojobot_domain::log::mail::MailEvent;
-        use jojobot_domain::log::projection::Member;
-        for change in changes {
-            let batch = match change {
-                Change::Appended(batch) => batch,
-                // **A rename changes what a mention in a message is served as**, with
-                // no write to mail: the messages that mention a touched thing are read
-                // again. A change that names nothing has an unknown reach, so a filled
-                // half reads the whole board. A half not filled yet reads current names
-                // at its fill.
-                Change::Things {
-                    touched,
-                    names_changed: true,
-                    ..
-                } if self.index.mail_is_loaded() => {
-                    let reread = if touched.is_empty() {
-                        self.rebuild_owned().await.map(|_| ())
-                    } else {
-                        match self.mentioning(touched) {
-                            Some(ids) if ids.is_empty() => Ok(()),
-                            Some(ids) => {
-                                self.absorb(&ids).await;
-                                Ok(())
-                            }
-                            None => Err(MailboxError::Store(
-                                "the State could not be read for a rename".into(),
-                            )),
-                        }
-                    };
-                    if reread.is_err() {
-                        self.index.mail_refresh_failed();
-                    }
-                    continue;
-                }
-                _ => continue,
-            };
-            let mut touched = Vec::new();
-            let mut whole_board = false;
-            for (_, member) in &batch.members {
-                let Member::Mail(event) = member else {
-                    continue;
-                };
-                match &event.payload {
-                    MailEvent::MessagePosted(row) => {
-                        touched.push(row.message.clone());
-                        touched.extend(row.supersedes.clone());
-                    }
-                    MailEvent::MessageTransitioned(step) => {
-                        // Setting a replacement aside restores its original to the board.
-                        if step.to == jojobot_domain::log::mail::To::Quarantined {
-                            self.writer.family_port().lend(&mut |view| {
-                                if let Some(original) = view
-                                    .mail
-                                    .posted(&step.message)
-                                    .and_then(|posted| posted.supersedes.as_ref())
-                                {
-                                    touched.push(original.clone());
-                                }
-                            });
-                        }
-                        touched.push(step.message.clone());
-                    }
-                    MailEvent::MessageImported(row) => touched.push(row.posted.message.clone()),
-                    MailEvent::MailboxRepointed { .. } => whole_board = true,
-                    _ => {}
-                }
-            }
-            if whole_board {
-                if self.rebuild_owned().await.is_err() {
-                    self.index.mail_refresh_failed();
-                }
-            } else if !touched.is_empty() {
-                self.absorb(&touched).await;
-            }
-        }
+        self.index.read_words()
     }
 }

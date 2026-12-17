@@ -24,11 +24,9 @@ fn the_reader_reloads_only_when_it_is_told_to() {
     let before = index.reader.searcher().num_docs();
     {
         let mut writer = index.writer.write().expect("index writer poisoned");
-        let staged = index.write_message(
-            &writer,
-            &message("1", "pm", "dev", None, "a body", MessageState::New),
-        );
-        staged.expect("a document stages");
+        writer
+            .add_document(doc!(index.fields.text => "a body"))
+            .expect("a document stages");
         writer.commit().expect("the commit lands");
     }
     std::thread::sleep(Duration::from_millis(500));
@@ -58,16 +56,15 @@ fn found(index: &FullTextIndex, text: &str) -> usize {
 fn a_message_ingested_alone_is_found_straight_after() {
     let index = index_of(vec![]);
     assert_eq!(found(&index, "kilnword"), 0, "nothing yet");
-    index
-        .ingest_message(&message(
-            "1",
-            "pm",
-            "dev",
-            None,
-            "the kilnword is lit",
-            MessageState::New,
-        ))
-        .expect("the message lands");
+    let posted = [message(
+        "1",
+        "pm",
+        "dev",
+        None,
+        "the kilnword is lit",
+        MessageState::New,
+    )];
+    index.post(&posted, &posted).expect("the message lands");
     assert_eq!(found(&index, "kilnword"), 1);
     let hits = index
         .search(&asking_for_mail("kilnword"))
@@ -83,7 +80,7 @@ fn a_message_ingested_alone_is_found_straight_after() {
 fn mail_read_from_the_board_is_found_straight_after() {
     let index = index_of(vec![]);
     index
-        .ingest_mail(&[message(
+        .mail(&[message(
             "1",
             "pm",
             "dev",
@@ -134,9 +131,9 @@ fn a_scan_that_changed_a_document_is_found_straight_after() {
 /// **A sessions read that changed a run is found straight after.**
 #[test]
 fn a_run_read_from_the_runs_is_found_straight_after() {
-    let index = FullTextIndex::open().expect("index opens");
+    let index = index_of(vec![]);
     index
-        .ingest_sessions(&[run(
+        .runs(&[run(
             "r1",
             "bot:milhouse",
             "the focus",
@@ -158,17 +155,14 @@ fn a_search_makes_up_a_reload_that_failed() {
     );
 
     index.fail_next_reload();
-    let failed = index.ingest_mail_changes(
-        &[message(
-            "1",
-            "pm",
-            "dev",
-            None,
-            "the kiln is relined tortoiseonly",
-            MessageState::New,
-        )],
-        index.reading_begins(),
-    );
+    let failed = index.mail(&[message(
+        "1",
+        "pm",
+        "dev",
+        None,
+        "the kiln is relined tortoiseonly",
+        MessageState::New,
+    )]);
     assert!(failed.is_err(), "the reload fault must surface: {failed:?}");
     assert_eq!(found(&index, "tortoiseonly"), 1);
 }

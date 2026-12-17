@@ -243,6 +243,33 @@ pub fn session(state: &State, run: &RunId) -> Result<Run, SessionError> {
     })
 }
 
+/// **What a run says**, borrowed: its beats, what it works on, and whose run it is.
+pub struct Chronicle<'a> {
+    pub run: &'a RunId,
+    pub card: &'a SessionCardId,
+    pub bot: &'a ObjectId,
+    pub focus: &'a str,
+    pub entries: &'a [JournalEntry],
+}
+
+fn told<'a>((run, row): (&'a RunId, &'a super::state::Row)) -> Chronicle<'a> {
+    Chronicle {
+        run,
+        card: &row.started.card,
+        bot: &row.started.bot,
+        focus: &row.started.focus,
+        entries: &row.entries,
+    }
+}
+
+pub fn chronicle<'a>(state: &'a State, run: &RunId) -> Option<Chronicle<'a>> {
+    state.runs.get_key_value(run).map(told)
+}
+
+pub fn chronicles(state: &State) -> impl Iterator<Item = Chronicle<'_>> {
+    state.runs.iter().map(told)
+}
+
 pub fn session_by_card(state: &State, card: &SessionCardId) -> Result<Run, SessionError> {
     crate::session::validate_session_id(&crate::session::SessionId(card.0.clone()))?;
     let run = state

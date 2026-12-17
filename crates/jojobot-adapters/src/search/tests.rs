@@ -605,7 +605,6 @@ async fn a_thing_named_by_two_changes_of_one_delivery_is_taken_once() {
     let change = || Change::Things {
         touched: vec![pet.clone()],
         names_changed: false,
-        generation: None,
     };
 
     world.indexed.changed(&[change(), change()]).await;
@@ -658,7 +657,7 @@ async fn an_archive_and_a_restore_are_found_without_a_scan_of_the_store() {
 
 mod docs;
 
-pub(super) use crate::testing::index_over::IndexOver;
+pub(super) use crate::testing::index_over::{IndexOver, Told};
 
 pub(super) fn scan(doc_id: &str, entity: Entity, prose: &str, facts: Vec<Fact>) -> DocScan {
     docs::scan(doc_id, entity, prose, facts)
@@ -1055,30 +1054,22 @@ async fn a_claim_taken_back_before_the_scan_is_not_served_after_it() {
 
 /// One run with one beat, owned by `bot` — the fixture the owner-scoping
 /// cases are built from.
-pub(super) fn run(id: &str, bot: &str, focus: &str, beat: &str) -> super::RunDoc {
-    super::RunDoc {
-        id: jojobot_domain::session::SessionId(id.into()),
-        bot: EntityId(bot.into()),
+pub(super) fn run(id: &str, bot: &str, focus: &str, beat: &str) -> Told {
+    Told {
         focus: focus.into(),
-        entries: vec![super::RunEntry {
-            id: jojobot_domain::session::EntryId("e1".into()),
-            text: beat.into(),
-        }],
+        ..run_of(id, bot, &[("e1", beat)])
     }
 }
 
-/// A run with three named beats, for the per-entry eviction cases below.
-fn run_of(id: &str, bot: &str, beats: &[(&str, &str)]) -> super::RunDoc {
-    super::RunDoc {
-        id: jojobot_domain::session::SessionId(id.into()),
-        bot: EntityId(bot.into()),
+/// A run with named beats.
+fn run_of(id: &str, bot: &str, beats: &[(&str, &str)]) -> Told {
+    Told {
+        id: id.into(),
+        bot: bot.into(),
         focus: "the kiln slice".into(),
-        entries: beats
+        beats: beats
             .iter()
-            .map(|(id, text)| super::RunEntry {
-                id: jojobot_domain::session::EntryId((*id).into()),
-                text: (*text).into(),
-            })
+            .map(|(id, text)| ((*id).into(), (*text).into()))
             .collect(),
     }
 }

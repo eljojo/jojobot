@@ -57,10 +57,10 @@ impl jojobot_domain::push::Nudge for Woken {
     }
 }
 
-/// **The binary's stack — memory index, mail index, nudge — releases its writer
-/// when every owner is dropped.** Weak handles to the writer's queue and to the
-/// mail index are kept; once the owners are gone neither upgrades. Paired with
-/// the live stack, which delivers a post to the mail index and wakes the nudge
+/// **The binary's stack — the index and the nudge — releases its writer when every
+/// owner is dropped.** Weak handles to the writer's queue and to the nudge are
+/// kept; once the owners are gone neither upgrades. Paired with the live stack,
+/// which tells the index of a post and wakes the nudge
 /// for a post into a person's box: without the pair the drop could pass over
 /// subscribers that were never attached.
 #[tokio::test]
@@ -102,8 +102,6 @@ async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still
         )
         .await
         .expect("a bot's box");
-    let mail = Arc::new(IndexedMailboxes::new(state.clone(), store.index()));
-    mail.subscribe();
     let woken = Arc::new(Woken::default());
     let nudge = crate::nudge::NudgeOnPost::subscribe(&store.writer(), woken.clone());
 
@@ -129,26 +127,22 @@ async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still
         .await
         .expect("the post into a person's box is accepted");
     store.writer().drain().await;
+    store.index().read_words().expect("the mail reads");
     let heard = store
         .index()
         .search(&mail_fixtures::asking_everywhere("damper"))
         .expect("search ok");
-    assert!(!heard.is_empty(), "the mail index did not hear the post");
+    assert!(!heard.is_empty(), "the index did not hear the post");
     assert_eq!(
         woken.0.load(std::sync::atomic::Ordering::SeqCst),
         1,
         "the nudge did not wake for a post into a person's box"
     );
 
-    let mail_index = Arc::downgrade(&mail);
     let nudge_alive = Arc::downgrade(&nudge);
     let queue_alive = store.writer().alive_probe();
-    drop((store, world, state, mail, nudge, woken));
+    drop((store, world, state, nudge, woken));
     tokio::task::yield_now().await;
-    assert!(
-        mail_index.upgrade().is_none(),
-        "the mail index outlived its owners"
-    );
     assert!(
         nudge_alive.upgrade().is_none(),
         "the nudge outlived its owners"

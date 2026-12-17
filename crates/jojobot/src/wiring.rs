@@ -23,7 +23,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
-use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedRuns, Retrieval};
+use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::served_state::ServedState;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Reads;
@@ -103,16 +103,10 @@ pub fn assemble_index(served: &ServedState) -> anyhow::Result<Arc<IndexedMemory>
 pub struct Wired {
     /// Mention-resolving — what `AppState.mailboxes` is.
     pub mailboxes: Arc<Mail>,
-    /// The mail half of the search index, which reads the changes the writer
-    /// publishes. Concrete, so a caller can call its own `rebuild` on it.
-    pub mail_index: Arc<IndexedMailboxes>,
-    /// **The runs of the sessions State, indexed for `search`**: a bot's own runs, owner-scoped
-    /// when a query asks. Concrete, for a caller's own `rebuild`.
-    pub session_runs: Arc<IndexedRuns>,
     /// The lane a call's count and served characters are queued on, written to the
     /// sessions log as one batch.
     pub counting: Arc<jojobot_adapters::counting::Counting>,
-    /// The one port over all three halves, refreshed from its own store on
+    /// The one port over memory, mail and the runs, brought level with the State before
     /// every answer.
     pub search: Arc<dyn Search>,
 }
@@ -121,25 +115,10 @@ pub struct Wired {
 pub fn assemble_ports(indexed: Arc<IndexedMemory>, bare_mail: Arc<Mail>, clock: Clock) -> Wired {
     let mail_mentioned = bare_mail;
 
-    // Mail goes through the search index too: the index reads each message the
-    // writer publishes as changed, and boot loads the board once (the caller's
-    // job — see each call site's own rebuild).
-    let mail_index = Arc::new(IndexedMailboxes::new(
-        mail_mentioned.clone(),
-        indexed.index(),
-    ));
-    mail_index.subscribe();
-    // **A bot's own runs, indexed for search alone**, from the sessions State the writer holds.
+    // **The retrieval port over memory, mail and the runs.** The index hears every write the
+    // writer publishes and reads what changed before search answers.
     let session_log = mail_mentioned.sessions();
-    let session_runs = Arc::new(IndexedRuns::new(session_log.clone(), indexed.index()));
-
-    // **The retrieval port over all three halves.** Each refreshes itself
-    // from its own store before search answers, so a record removed outside
-    // jojobot stops being served.
-    let search: Arc<dyn Search> = Arc::new(Retrieval::new(
-        indexed.index(),
-        vec![indexed, mail_index.clone(), session_runs.clone()],
-    ));
+    let search: Arc<dyn Search> = Arc::new(Retrieval::new(indexed.index(), vec![indexed]));
 
     let counting = Arc::new(jojobot_adapters::counting::Counting::new(
         session_log,
@@ -148,8 +127,6 @@ pub fn assemble_ports(indexed: Arc<IndexedMemory>, bare_mail: Arc<Mail>, clock: 
 
     Wired {
         mailboxes: mail_mentioned,
-        mail_index,
-        session_runs,
         counting,
         search,
     }
@@ -262,44 +239,19 @@ async fn fill_search(indexed: &IndexedMemory) {
     }
 }
 
-/// **The mail search index's fill**: one full read of the board. A mention in a message
-/// is rendered from the claims State, so it runs once the ledgers are open: before that the
-/// State cannot answer and the read fails.
-///
-/// A failed board read is not fatal, exactly as a failed doc scan is not: the store is
-/// the truth, the memory half is untouched, and `search` reports the gap in every
-/// answer rather than passing it off as "nothing matched". Refusing to start over a
-/// projection is worse than a thin one that admits what it is.
-async fn fill_mail_search(mail_index: &IndexedMailboxes) {
-    match timed("search-mail", mail_index.rebuild()).await {
-        Ok(messages) => tracing::info!(messages, "search: mail indexed from a full board read"),
-        Err(e) => tracing::warn!(
+/// **The fill of the mail and the runs in the search index.** Their words name things, which
+/// the claims State renders, so it runs once the ledgers are open. Every bot's runs are
+/// indexed and each caller is served only its own.
+async fn fill_words_search(indexed: &IndexedMemory) {
+    let read = timed("search-mail-and-runs", async {
+        indexed.index().read_words()
+    });
+    if let Err(e) = read.await {
+        tracing::warn!(
             error = %e,
-            "MAIL SEARCH DEGRADED — the boot board read failed, so `search` starts with no \
-             messages at all and says so (mail.searched: false). It does NOT stay that way: any \
-             message this process posts or delivers is indexed as it goes, and from the first \
-             one `search` reports partial coverage — real hits, with anything older than this \
-             process missing. The mailbox verbs are unaffected; restart once the board reads to \
-             get the whole store back."
-        ),
-    }
-}
-
-/// **The session search index's fill**: a bot's own runs, owner-scoped when a query asks,
-/// so every bot's runs are indexed and each caller is served only its own. It runs
-/// where the mail fill runs, for the same reason.
-async fn fill_session_search(session_runs: &IndexedRuns) {
-    match timed("search-sessions", async { session_runs.rebuild() }).await {
-        Ok(count) => tracing::info!(
-            sessions = count,
-            "search: sessions indexed from a full read"
-        ),
-        Err(e) => tracing::warn!(
-            error = %e,
-            "SESSION SEARCH DEGRADED — the boot read of the runs failed, so `search` starts with \
-             no session hits. Any run this process refreshes is indexed as it goes; restart once \
-             the store reads to get the rest back."
-        ),
+            "the mail and the runs could not be read into the search index; the next search \
+             reads them again, and refuses if it cannot"
+        );
     }
 }
 
@@ -614,15 +566,10 @@ pub async fn boot_store_observed(
     let wired = assemble_ports(indexed.clone(), bare_mail_store, clock);
 
     // Mail goes into the SAME index — one front door, one ranked list. The board is
-    // read once at boot, after the supply reconcile (see `fill_mail_search`).
+    // read once at boot, after the supply reconcile (see `fill_words_search`).
     let mailboxes: Arc<Mail> = wired.mailboxes;
-    // **The retrieval port holds both halves, because an answer spans both.**
-    // Each half refreshes itself from its own store before a search answers, so
-    // a record removed outside jojobot — the only way one leaves at all — stops
-    // being served. Neither decorator can reach the other's store, which is why
-    // the port is not on either of them.
-    // **The third half: a bot's own runs.** Owner-scoped when a query asks, so
-    // every bot's runs are indexed and each caller is served only its own.
+    // **The retrieval port brings the index level before it answers**, so a search finds the
+    // writes that landed before it or refuses.
     let search = wired.search;
 
     // **A log begun by this boot is covered before anything serves**, so a stop with no
@@ -685,8 +632,7 @@ pub async fn boot_store_observed(
     // holds every claim. The mail and run search indexes fill beside it, because a mention
     // in either is rendered from that State.
     fill_search(&indexed).await;
-    fill_mail_search(&wired.mail_index).await;
-    fill_session_search(&wired.session_runs).await;
+    fill_words_search(&indexed).await;
 
     Ok(Booted {
         store,
@@ -1482,7 +1428,6 @@ mod tests {
         };
         write("cobalt", false).await.unwrap();
         write("cobalt", false).await.unwrap();
-        wired.session_runs.rebuild().unwrap();
         let query = |word| SearchQuery {
             asked_by: Some(bot.clone()),
             ..SearchQuery::text(word)

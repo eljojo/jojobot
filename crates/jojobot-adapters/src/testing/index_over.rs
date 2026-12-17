@@ -9,7 +9,11 @@ use jojobot_domain::log::claims::import::live;
 use jojobot_domain::log::claims::{
     ClaimEvent, FieldValue, KeyId, KindId, ObjectBody, Reads, State,
 };
-use jojobot_domain::log::{ObjectId, RecordId};
+use jojobot_domain::log::mail::{BoxId, Imported, ImportedState, MailEvent, Posted, Sender};
+use jojobot_domain::log::projection::{self, FamilyLender, FamilyView, Member};
+use jojobot_domain::log::sessions::{SessionEvent, Started};
+use jojobot_domain::log::{Event, ObjectId, Position, RecordId, RunId, SessionCardId};
+use jojobot_domain::mailbox::{Message, MessageState};
 use jojobot_domain::memory::search::DocScan;
 use jojobot_domain::memory::{Boot, Entity, EntityId, FactAddress, MemoryError, WriteClass};
 
@@ -142,9 +146,102 @@ fn state_of(docs: &[DocScan]) -> State {
     State::replay(&events)
 }
 
+/// **The events a board of these messages stands for.** A box is opened for a bot of its own
+/// name, and a sender is the object whose id is the text the message names it by.
+fn mail_events(board: &[Message]) -> Vec<MailEvent> {
+    let owner = |message: &Message| ObjectId(format!("bot:{}", message.mailbox));
+    let boxes: std::collections::BTreeMap<_, _> = board
+        .iter()
+        .map(|message| (message.mailbox.to_string(), message))
+        .collect();
+    let opened = boxes.values().map(|message| MailEvent::MailboxCreated {
+        box_id: BoxId(message.mailbox.to_string()),
+        name: message.mailbox.clone(),
+        owner: owner(message),
+    });
+    let told = board.iter().map(|message| {
+        MailEvent::MessageImported(Box::new(Imported {
+            posted: Posted {
+                message: message.id.clone(),
+                box_id: BoxId(message.mailbox.to_string()),
+                sender: Sender::Object(ObjectId(message.sender.clone())),
+                recipient: owner(message),
+                subject: message.subject.clone(),
+                body: message.body.clone(),
+                in_reply_to: None,
+                thread_root: message.id.clone(),
+                supersedes: None,
+                sent_at: message.sent_at,
+                sender_mail_waiting_at_send: None,
+                posted_by_session: None,
+            },
+            state: match message.state {
+                MessageState::New => ImportedState::New,
+                MessageState::Read => ImportedState::Read,
+                MessageState::Processed => ImportedState::Processed,
+                MessageState::Superseded => panic!("a replacement makes a message superseded"),
+            },
+            taken_by: None,
+            notes: None,
+            history: Vec::new(),
+        }))
+    });
+    opened.chain(told).collect()
+}
+
+/// A run as a case states it: its bot's handle, its focus and its beats, each with its id.
+#[derive(Clone)]
+pub struct Told {
+    pub id: String,
+    pub bot: String,
+    pub focus: String,
+    pub beats: Vec<(String, String)>,
+}
+
+/// The events a run stands for.
+fn run_events(told: &Told) -> Vec<SessionEvent> {
+    let run = RunId(told.id.clone());
+    let at = jiff::Timestamp::UNIX_EPOCH;
+    let started = SessionEvent::SessionStarted(Started {
+        run: run.clone(),
+        card: SessionCardId(told.id.clone()),
+        bot: ObjectId(told.bot.clone()),
+        focus: told.focus.clone(),
+        started_at: at,
+        timezone: None,
+        started_on: None,
+    });
+    let beats =
+        (1..)
+            .zip(&told.beats)
+            .map(|(ordinal, (id, text))| SessionEvent::JournalEntryWritten {
+                run: run.clone(),
+                entry: jojobot_domain::session::EntryId(id.clone()),
+                ordinal,
+                at,
+                on: None,
+                text: text.clone(),
+                beat: None,
+                closing: false,
+                closing_focus: None,
+            });
+    std::iter::once(started).chain(beats).collect()
+}
+
+/// The State of a case, lent to the index.
+#[derive(Default)]
+struct Held(std::sync::Mutex<projection::State>);
+
+impl FamilyLender for Held {
+    fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
+        read(self.0.lock().expect("the State").family_view(Position(0)));
+        true
+    }
+}
+
 /// **An index over a State a case states by its documents.** It reads as the index.
 pub struct IndexOver {
-    state: Arc<std::sync::Mutex<State>>,
+    state: Arc<Held>,
     index: Arc<FullTextIndex>,
 }
 
@@ -157,7 +254,7 @@ impl std::ops::Deref for IndexOver {
 
 impl IndexOver {
     pub fn new(docs: &[DocScan]) -> IndexOver {
-        let state = Arc::new(std::sync::Mutex::new(State::default()));
+        let state = Arc::new(Held::default());
         let reads = Reads::new(state.clone(), Arc::new(|| Ok(())));
         let index = FullTextIndex::over(reads, Default::default()).expect("index opens");
         let over = IndexOver {
@@ -175,7 +272,7 @@ impl IndexOver {
 
     /// The State moves on, and nothing tells the index.
     pub fn moves_to(&self, docs: &[DocScan]) {
-        *self.state.lock().expect("the State") = state_of(docs);
+        self.state.0.lock().expect("the State").claims = state_of(docs);
     }
 
     /// The State holds these and nothing else, and the index reads the whole of it.
@@ -195,5 +292,54 @@ impl IndexOver {
                 self.index.reads().at(|state| taken_of(state, &touched))?
             })
             .map(drop)
+    }
+
+    /// The board holds these messages and nothing else, and the index reads the whole of it.
+    pub fn mail(&self, board: &[Message]) -> Result<(), MemoryError> {
+        self.board_is(board);
+        self.index.owe(|owed| owed.every = true);
+        self.index.read_words()
+    }
+
+    /// The board holds these messages, and the index reads only the ones a write touched.
+    pub fn post(&self, board: &[Message], touched: &[Message]) -> Result<(), MemoryError> {
+        self.board_is(board);
+        self.index.owe(|owed| {
+            for event in mail_events(touched) {
+                owed.note(&Member::Mail(Event::new("", 0, None, event)));
+            }
+        });
+        self.index.read_words()
+    }
+
+    fn board_is(&self, board: &[Message]) {
+        self.state.0.lock().expect("the State").mail =
+            jojobot_domain::log::mail::State::replay(&mail_events(board)).expect("a board");
+    }
+
+    /// These runs and no other have been worked, and the index reads the whole of them.
+    pub fn runs(&self, worked: &[Told]) -> Result<(), MemoryError> {
+        self.worked_are(worked);
+        self.index.owe(|owed| owed.every = true);
+        self.index.read_words()
+    }
+
+    /// These runs have been worked, and the index reads only the one a write touched.
+    pub fn beat(&self, worked: &[Told], touched: &Told) -> Result<(), MemoryError> {
+        self.worked_are(worked);
+        self.index.owe(|owed| {
+            for event in run_events(touched) {
+                owed.note(&Member::Sessions(Event::new("", 0, None, event)));
+            }
+        });
+        self.index.read_words()
+    }
+
+    fn worked_are(&self, worked: &[Told]) {
+        let mut sessions = jojobot_domain::log::sessions::State::default();
+        for event in worked.iter().flat_map(run_events) {
+            sessions.apply(&event).expect("a run");
+        }
+        self.state.0.lock().expect("the State").sessions = sessions;
     }
 }

@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use super::State;
-use crate::log::projection::FamilyLender;
+use crate::log::projection::{FamilyLender, FamilyView};
 #[cfg(feature = "testing")]
 mod faults;
 mod held;
@@ -161,12 +161,17 @@ impl Reads {
     /// **One lend of the State, for a read that needs one position.** The gate
     /// answers first; a State that cannot answer is an error.
     pub fn at<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
+        self.over(|view| read(view.claims))
+    }
+
+    /// [`Reads::at`], over every family the log holds.
+    pub fn over<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Result<T, MemoryError> {
         (self.gate)()?;
         let mut read = Some(read);
         let mut out = None;
-        let answered = self.lender.lend_claims(&mut |state| {
+        let answered = self.lender.lend(&mut |view| {
             if let Some(read) = read.take() {
-                out = Some(read(state));
+                out = Some(read(view));
             }
         });
         match (answered, out) {

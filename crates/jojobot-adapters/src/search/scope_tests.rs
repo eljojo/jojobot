@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use jojobot_domain::mailbox::{
-    Mailbox, MailboxName, MessageState,
+    Mailbox, MailboxName, Message, MessageState,
     visibility::{every_bot_box, visible_boxes},
 };
 use jojobot_domain::memory::{EntityId, EntityKind, search::SearchQuery};
@@ -65,10 +65,10 @@ fn terms_in_query(index: &FullTextIndex, query: &SearchQuery) -> usize {
 #[test]
 fn the_query_for_mail_does_not_grow_with_the_messages() {
     let few = index_of(vec![]);
-    few.ingest_mail(&mail_in(&["pm", "inbox", "beside"], 2))
+    few.mail(&mail_in(&["pm", "inbox", "beside"], 2))
         .expect("ingest");
     let many = index_of(vec![]);
-    many.ingest_mail(&mail_in(&["pm", "inbox", "beside"], 667))
+    many.mail(&mail_in(&["pm", "inbox", "beside"], 667))
         .expect("ingest");
     let query = alpha_asking("scopeneedle");
     assert!(
@@ -96,7 +96,7 @@ fn the_readable_mail_is_found_and_the_unreadable_is_not_in_the_same_read() {
         "scopeneedle",
         MessageState::New,
     ));
-    index.ingest_mail(&mail).expect("ingest");
+    index.mail(&mail).expect("ingest");
     assert_eq!(
         found_by(&index, &alpha_asking("scopeneedle")),
         BTreeSet::from(["pm-0".into(), "inbox-0".into(), "authored".into()])
@@ -142,7 +142,7 @@ fn pm_and_a_persons_box() -> Vec<Mailbox> {
 fn the_grader_scope_finds_a_bots_mail_and_leaves_out_a_persons() {
     let index = index_of(vec![]);
     index
-        .ingest_mail(&mail_in(&["pm", "person-milhouse"], 1))
+        .mail(&mail_in(&["pm", "person-milhouse"], 1))
         .expect("ingest");
     let grader = SearchQuery {
         include_mail: true,
@@ -168,7 +168,7 @@ fn a_caller_who_reads_no_box_finds_no_mail_where_the_grader_finds_it() {
         "scopeneedle",
         MessageState::New,
     ));
-    index.ingest_mail(&mail).expect("ingest");
+    index.mail(&mail).expect("ingest");
     let board = pm_and_a_persons_box();
     let grader = SearchQuery {
         include_mail: true,

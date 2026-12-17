@@ -11,7 +11,7 @@ use super::*;
 async fn a_message_comes_back_in_the_same_ranked_list() {
     let index = index_of(vec![alpha_scan("runs the kiln on Tuesdays")]);
     index
-        .ingest_mail(&[message(
+        .mail(&[message(
             "42",
             "pm",
             "dev (implementer)",
@@ -61,7 +61,7 @@ async fn a_message_comes_back_in_the_same_ranked_list() {
 async fn mail_is_searchable_in_every_state_and_the_hit_says_which() {
     let index = index_of(Vec::new());
     index
-        .ingest_mail(&[
+        .mail(&[
             message(
                 "1",
                 "pm",
@@ -111,7 +111,7 @@ async fn mail_is_searchable_in_every_state_and_the_hit_says_which() {
 async fn include_mail_is_a_filter_the_caller_holds() {
     let index = index_of(vec![alpha_scan("the shipment is late")]);
     index
-        .ingest_mail(&[message(
+        .mail(&[message(
             "7",
             "pm",
             "dev",
@@ -164,7 +164,7 @@ async fn a_structural_filter_leaves_mail_out_the_way_it_leaves_prose_out() {
         )],
     )]);
     index
-        .ingest_mail(&[message(
+        .mail(&[message(
             "7",
             "pm",
             "dev",
@@ -205,7 +205,7 @@ async fn a_structural_filter_leaves_mail_out_the_way_it_leaves_prose_out() {
 async fn re_ingesting_mail_replaces_it_and_leaves_memory_alone() {
     let index = index_of(vec![alpha_scan("keeps a ferret")]);
     index
-        .ingest_mail(&[message(
+        .mail(&[message(
             "1",
             "pm",
             "dev",
@@ -215,7 +215,7 @@ async fn re_ingesting_mail_replaces_it_and_leaves_memory_alone() {
         )])
         .expect("ingest mail");
     index
-        .ingest_mail(&[message(
+        .mail(&[message(
             "1",
             "pm",
             "dev",
@@ -256,7 +256,7 @@ async fn re_ingesting_mail_replaces_it_and_leaves_memory_alone() {
 async fn one_message_is_re_indexed_in_place() {
     let index = index_of(Vec::new());
     index
-        .ingest_mail(&[message(
+        .mail(&[message(
             "1",
             "pm",
             "dev",
@@ -265,15 +265,19 @@ async fn one_message_is_re_indexed_in_place() {
             MessageState::New,
         )])
         .expect("ingest mail");
+    let processed = message(
+        "1",
+        "pm",
+        "dev",
+        None,
+        "the shipment landed",
+        MessageState::Processed,
+    );
     index
-        .ingest_message(&message(
-            "1",
-            "pm",
-            "dev",
-            None,
-            "the shipment landed",
-            MessageState::Processed,
-        ))
+        .post(
+            std::slice::from_ref(&processed),
+            std::slice::from_ref(&processed),
+        )
         .expect("ingest one");
 
     let hits = index
@@ -285,16 +289,13 @@ async fn one_message_is_re_indexed_in_place() {
     );
 }
 
-/// **A mailbox world that never loaded says so.** An index with no mail in
-/// it answers memory questions exactly as before — degrade, don't error —
-/// but it must not let "no message says that" stand in for "jojobot has
-/// read no messages", which is a different claim and the one a caller would
-/// act on wrongly.
+/// **An index that read no mail says so**, and still answers a memory question. Paired with
+/// an empty board that was read, which is a different answer.
 #[tokio::test]
 async fn an_index_with_no_mail_says_mail_is_not_searchable() {
     let index = index_of(vec![alpha_scan("keeps a ferret")]);
     assert_eq!(
-        index.mail_coverage(),
+        index.words_coverage(),
         Coverage::Unread,
         "nothing has loaded mail"
     );
@@ -307,55 +308,12 @@ async fn an_index_with_no_mail_says_mail_is_not_searchable() {
         "the memory half still answers"
     );
 
-    index
-        .ingest_mail(&[])
-        .expect("an empty board is still a board");
+    index.mail(&[]).expect("an empty board is still a board");
     assert_eq!(
-        index.mail_coverage(),
+        index.words_coverage(),
         Coverage::Loaded,
         "a board that was read and holds nothing is not the same as a board nobody read"
     );
-}
-
-/// **The state a failed boot actually leaves.** The board read never
-/// happened, but every message this process posts or delivers is still
-/// indexed and still comes back as a hit — so reporting "no mail is
-/// searchable" made one answer carry message hits and deny having searched
-/// any. That is a third state, not one of the two.
-#[tokio::test]
-async fn mail_indexed_after_a_failed_board_read_is_partial_not_absent() {
-    let index = index_of(Vec::new());
-    assert_eq!(index.mail_coverage(), Coverage::Unread);
-
-    // No ingest_mail — the boot read failed. A verb indexes one message.
-    index
-        .ingest_message(&message(
-            "1",
-            "pm",
-            "dev",
-            None,
-            "the shipment landed",
-            MessageState::New,
-        ))
-        .expect("ingest one");
-
-    assert_eq!(
-        index.mail_coverage(),
-        Coverage::Partial(Behind::Unscanned),
-        "a message that IS findable must never be reported as no mail at all"
-    );
-    assert_eq!(
-        index
-            .search(&asking_for_mail("shipment"))
-            .expect("search ok")
-            .len(),
-        1,
-        "…and it is findable, which is the whole reason the claim was wrong"
-    );
-
-    // A board read later promotes it: now everything is there.
-    index.ingest_mail(&[]).expect("the board comes back");
-    assert_eq!(index.mail_coverage(), Coverage::Loaded);
 }
 
 /// **Rebuilding one half must not empty the other.** A memory rebuild once wiped the
@@ -378,7 +336,7 @@ async fn rebuilding_either_half_leaves_the_other_alone() {
         )
     };
     let docs = || vec![alpha_scan("keeps a ferret")];
-    let both_survive = |index: &FullTextIndex, order: &str| {
+    let both_survive = |index: &IndexOver, order: &str| {
         assert_eq!(
             index
                 .search(&asking_for_mail("shipment"))
@@ -396,19 +354,19 @@ async fn rebuilding_either_half_leaves_the_other_alone() {
             "the memory half is gone after {order}"
         );
         assert_eq!(
-            index.mail_coverage(),
+            index.words_coverage(),
             Coverage::Loaded,
             "…and the coverage claim still matches what is actually in there"
         );
     };
 
     let mail_first = index_of(vec![]);
-    mail_first.ingest_mail(&[mail()]).expect("ingest mail");
+    mail_first.mail(&[mail()]).expect("ingest mail");
     mail_first.hold(&docs()).expect("ingest docs");
     both_survive(&mail_first, "mail then memory");
 
     let memory_first = index_of(vec![]);
     memory_first.hold(&docs()).expect("ingest docs");
-    memory_first.ingest_mail(&[mail()]).expect("ingest mail");
+    memory_first.mail(&[mail()]).expect("ingest mail");
     both_survive(&memory_first, "memory then mail");
 }

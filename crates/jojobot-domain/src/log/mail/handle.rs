@@ -696,7 +696,8 @@ fn render_error(claims: &Claims, mut error: MailboxError) -> MailboxError {
     error
 }
 
-fn render_messages<'a>(claims: &Claims, messages: impl Iterator<Item = &'a mut Message>) {
+/// Write each mention in these messages as the handle its thing wears now.
+pub fn render_messages<'a>(claims: &Claims, messages: impl Iterator<Item = &'a mut Message>) {
     let mut messages: Vec<_> = messages.collect();
     let roster = {
         let texts: Vec<_> = messages
