@@ -172,16 +172,20 @@ impl Log {
 
     /// [`Log::read`] for a caller that writes when the State alone does not answer. The read
     /// is told to the watcher when it answers; when it does not, the write is told for both.
-    pub fn read_or_write<T>(&self, read: impl FnOnce(FamilyView<'_>) -> Option<T>) -> Option<T> {
+    /// A preparation error keeps the write's refusal observation without entering its queue.
+    pub fn read_or_write<T, E>(
+        &self,
+        read: impl FnOnce(FamilyView<'_>) -> Option<Result<T, E>>,
+    ) -> Option<Result<T, E>> {
         let started = Instant::now();
         let answer = self.ask(read).flatten();
-        if answer.is_some() {
-            self.watched.ended(
-                Rail::of_family(self.family),
-                Operation::Read,
-                End::Ok,
-                started,
-            );
+        if let Some(result) = &answer {
+            let (operation, end) = match result {
+                Ok(_) => (Operation::Read, End::Ok),
+                Err(_) => (Operation::Write, End::Refused),
+            };
+            self.watched
+                .ended(Rail::of_family(self.family), operation, end, started);
         }
         answer
     }

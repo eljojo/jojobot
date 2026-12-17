@@ -63,13 +63,12 @@ pub(super) async fn served_either(handler: &crate::Jojobot, verb: &str, mut args
         .expect("a tool response");
     server.waiting().await.expect("the request ends");
     let reply = serde_json::to_value(reply).expect("a JSON response");
-    let body: Value = serde_json::from_str(
+    serde_json::from_str(
         reply["result"]["content"][0]["text"]
             .as_str()
             .unwrap_or_else(|| panic!("an answer: {reply}")),
     )
-    .expect("an answer body");
-    body
+    .expect("an answer body")
 }
 
 /// **The answer to a run's first write is charged to the run.** The write opens

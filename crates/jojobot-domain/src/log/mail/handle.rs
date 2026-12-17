@@ -635,10 +635,13 @@ impl Mail {
             if !view.mail.import_completed() {
                 return None;
             }
-            let prepared = prepare(view).ok()?;
-            prepared.events.is_empty().then_some(prepared.answer.0)
+            let claims = view.claims;
+            match prepare(view) {
+                Ok(prepared) => prepared.events.is_empty().then_some(Ok(prepared.answer.0)),
+                Err(error) => Some(Err(render_error(claims, error))),
+            }
         }) {
-            return Ok(answer);
+            return answer;
         }
         self.execute(run, at, prepare).await
     }
