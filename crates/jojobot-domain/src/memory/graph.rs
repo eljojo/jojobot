@@ -3498,6 +3498,11 @@ async fn walk_past(
     if !keys_here {
         check_declared(kinds, query, &declarations)?;
         key_check::check_whole_selection(store, &entities, sessions, &declarations, query).await?;
+    } else if window.is_some() && select.order.is_some() {
+        // **A window's selection is asked without its order**, which the heap
+        // places afterwards, so the scan's own check never sees the order key.
+        // The index proves a held key in one lookup; only a misspelt one is read.
+        key_check::check_whole_selection(store, &entities, sessions, &declarations, query).await?;
     }
 
     let mut unreadable_scans = BTreeMap::new();
