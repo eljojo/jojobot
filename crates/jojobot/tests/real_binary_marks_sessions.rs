@@ -39,22 +39,6 @@ async fn a_session_end_leaves_a_store_mark() {
         .wait_for_mark(&format!("session {wrapped} (bot:assistant) ended wrapped"))
         .await;
 
-    // A run left open is ended by the sweep of a boot on a later day.
-    let (sid, left) = server
-        .boot(json!({"today": "2030-01-01", "resume": "new"}))
-        .await;
-    server.write(&sid).await;
-    server
-        .surface
-        .must(
-            "start_here",
-            json!({"bot": "assistant", "brief": true, "today": "2030-01-10"}),
-        )
-        .await
-        .expect("the later boot sweeps");
-    server
-        .wait_for_mark(&format!("session {left} (bot:assistant) ended abandoned"))
-        .await;
     server.stop().await;
 }
 

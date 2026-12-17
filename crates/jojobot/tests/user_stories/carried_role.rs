@@ -201,8 +201,10 @@ async fn a_carried_role_is_claimed_on_the_call_that_answers_the_offer() {
         answer.json()
     );
 
+    // The run that set the story up went quiet in the two days, so the wrap is of a run that
+    // is working now.
     later
-        .session_carried_from(&s)
+        .as_bot("bot:otto")
         .await
         .wrap("claimed on the answer")
         .await;

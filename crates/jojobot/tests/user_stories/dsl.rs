@@ -1297,6 +1297,30 @@ impl Story {
         }
     }
 
+    /// **A run that went quiet, taken back by its name**: the way back for a run whose old key
+    /// is refused. The boot offers the run, the answer names it, and the run goes on under a
+    /// new key with its record continued.
+    pub async fn session_resuming(&self, bot: &str, earlier: &Session) -> Session {
+        let bot = bot.strip_prefix("bot:").unwrap_or(bot);
+        let client = self.connect().await;
+        let booted = call(
+            &client,
+            "start_here",
+            json!({"bot": bot, "brief": true, "resume": earlier.run}),
+        )
+        .await;
+        let sid = booted["session"]["sid"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the resume handed back no handle: {booted}"))
+            .to_string();
+        Session {
+            client,
+            sid,
+            run: earlier.run.clone(),
+            whole: earlier.whole,
+        }
+    }
+
     /// **Serve a fresh jojobot and open the first session on it**, the setup most
     /// stories begin with: [`begin`](Story::begin), then [`session`](Story::session).
     pub async fn begin_with_session(bot: &str) -> (Self, Session) {

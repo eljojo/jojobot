@@ -80,9 +80,9 @@ async fn the_assistant_reads_each_bots_weeks_and_a_bot_reads_only_the_weeks_it_m
     is_served(&bart_second, 1).await;
     compacts(&bart_second).await;
     is_served(&bart_second, 1).await;
-    // Marge's run from the first week goes on into this one: it began last week
-    // and is served again this week, so no run of Marge's began in this week.
-    let marge = later.session_carried_from(&marge).await;
+    // Marge's run from the first week goes on into this one: it began last week, went quiet,
+    // and is taken back by its name, so no run of Marge's began in this week.
+    let marge = later.session_resuming("bot:marge", &marge).await;
     is_served(&marge, 1).await;
 
     // ── the head of the chart reads every bot's weeks, newest first ─────────
