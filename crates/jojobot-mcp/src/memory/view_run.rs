@@ -42,7 +42,23 @@ pub fn handle(
     sessions: jojobot_domain::log::sessions::Sessions,
     search: std::sync::Arc<dyn jojobot_domain::memory::search::Search>,
 ) -> jojobot_query_api::QueryHandle {
+    handle_on(
+        reads,
+        sessions,
+        search,
+        jojobot_domain::clock::Clock::default(),
+    )
+}
+
+/// [`handle`] on the clock the server runs on, which says when a run went quiet.
+pub fn handle_on(
+    reads: Reads,
+    sessions: jojobot_domain::log::sessions::Sessions,
+    search: std::sync::Arc<dyn jojobot_domain::memory::search::Search>,
+    clock: jojobot_domain::clock::Clock,
+) -> jojobot_query_api::QueryHandle {
     struct Reader {
+        clock: jojobot_domain::clock::Clock,
         reads: Reads,
         sessions: jojobot_domain::log::sessions::Sessions,
         search: std::sync::Arc<dyn jojobot_domain::memory::search::Search>,
@@ -56,7 +72,7 @@ pub fn handle(
             mut question: Question,
         ) -> Result<Answered, Failed> {
             let runs = match &question.runs {
-                Some(ask) => Some(read_runs(&self.sessions, asker, ask).await),
+                Some(ask) => Some(read_runs(&self.sessions, asker, ask, self.clock.now()).await),
                 None => None,
             };
             // **A question about runs and nothing else walks nothing.**
@@ -101,7 +117,7 @@ pub fn handle(
             let stale = super::working_on::stale_working_on_bots(
                 &self.reads,
                 &self.sessions,
-                jiff::Timestamp::now(),
+                self.clock.now(),
             )
             .await;
             question
@@ -227,6 +243,7 @@ pub fn handle(
         }
     }
     jojobot_query_api::QueryHandle::from(std::sync::Arc::new(Reader {
+        clock,
         reads,
         sessions,
         search,
@@ -417,10 +434,11 @@ pub async fn read_runs(
     sessions: &jojobot_domain::log::sessions::Sessions,
     asker: &jojobot_domain::actor::Actor,
     ask: &jojobot_query_api::RunsAsk,
+    now: jiff::Timestamp,
 ) -> Result<jojobot_query_api::Runs, jojobot_query_api::RunsFailed> {
     use jojobot_query_api::RunsFailed::Unreadable;
     sessions
-        .read(|view| runs_in(view, asker, ask))
+        .read(|view| runs_in(view, asker, ask, now))
         .unwrap_or_else(|| {
             Err(Unreadable(
                 jojobot_domain::session::SessionError::Unreadable {
@@ -434,6 +452,7 @@ fn runs_in(
     view: jojobot_domain::log::projection::FamilyView<'_>,
     asker: &jojobot_domain::actor::Actor,
     ask: &jojobot_query_api::RunsAsk,
+    now: jiff::Timestamp,
 ) -> Result<jojobot_query_api::Runs, jojobot_query_api::RunsFailed> {
     use jojobot_domain::log::sessions as reads;
     use jojobot_query_api::RunsFailed::{NotYours, Unreadable};
@@ -459,6 +478,8 @@ fn runs_in(
     read.summaries = reads::summaries_of(view.sessions, owner).map_err(Unreadable)?;
     // Stored as badges, served as the handles the things wear today.
     for summary in &mut read.summaries {
+        // A run that went quiet is served as abandoned, as every other reader reads it.
+        summary.state = summary.read_state(now, None);
         summary.focus = jojobot_domain::session::mention::rendered_in(view.claims, &summary.focus);
     }
     read.unreadable = reads::unreadable_of(view.sessions, owner)

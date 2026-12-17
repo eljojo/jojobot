@@ -485,6 +485,31 @@ impl Jojobot {
     /// otherwise take it.
     async fn write_refused_if_wrapped(&self, caller: &Caller) -> Option<Answer> {
         let card = caller.card.as_ref()?;
+        // **A run that went quiet is abandoned for this write as for a read**, so its old key
+        // is refused as the session verbs refuse it; the way back is a resume.
+        let now = self.clock().now();
+        let quiet = self
+            .session_log
+            .read(|view| {
+                jojobot_domain::log::sessions::summary_named(view.sessions, card.as_str())
+                    .ok()
+                    .flatten()
+                    .is_some_and(|s| s.read_state(now, None) != s.state)
+            })
+            .unwrap_or(false);
+        if quiet {
+            return Some(
+                session_declined(
+                    SessionError::Closed {
+                        attempted: caller.sid.as_str().to_string(),
+                        state: SessionState::Abandoned,
+                        displaced_by: None,
+                    },
+                    caller.sid.as_str(),
+                )
+                .expect("SessionError::Closed always answers blocked, never McpError"),
+            );
+        }
         // **A wrapped run whose wrap window is open takes writes**, exactly as
         // the session store's own check says, until the clock ends the window:
         // it is still `wrapped`, and a wrap code reopens it as a normal session.

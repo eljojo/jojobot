@@ -95,6 +95,7 @@ impl Jojobot {
                 bot: Some(caller.bot.clone()),
                 ..Default::default()
             },
+            self.clock().now(),
         )
         .await
         {

@@ -1713,6 +1713,51 @@ mod tests {
         );
     }
 
+    /// **A run quiet for a day takes no write outside the session surface either.** Its old
+    /// key is refused as closed before the write lands, and a run that wrote an hour ago
+    /// still writes.
+    #[tokio::test]
+    async fn a_quiet_run_refuses_a_memory_write_and_a_live_run_takes_it() {
+        let jojobot = with_sessions();
+        make_bot(&jojobot, "gamma").await;
+        let now = jiff::Timestamp::now();
+        let quiet = seed_run(
+            &jojobot,
+            "gamma",
+            "t030",
+            "reading the hand-off",
+            now - jiff::SignedDuration::from_hours(30),
+        )
+        .await;
+        let live = seed_run(
+            &jojobot,
+            "gamma",
+            "t001",
+            "chasing the flaky test",
+            now - jiff::SignedDuration::from_hours(1),
+        )
+        .await;
+        let write = |sid: String| {
+            let jojobot = &jojobot;
+            async move {
+                json_of(
+                    &jojobot
+                        .capture(Parameters(CaptureArgs {
+                            sid: Some(sid),
+                            ..capture_args("bot:gamma", "a fact")
+                        }))
+                        .await
+                        .expect("capture call ok"),
+                )
+            }
+        };
+        let refused = write(as_run(&jojobot, "gamma", &SessionId(quiet.0.clone()))).await;
+        assert_eq!(refused["status"], "blocked", "{refused}");
+        assert_eq!(refused["wrote"], false, "{refused}");
+        let taken = write(as_run(&jojobot, "gamma", &SessionId(live.0.clone()))).await;
+        assert_ne!(taken["status"], "blocked", "{taken}");
+    }
+
     /// **Wrapped is terminal for every write, not only the three session
     /// verbs.** `journal`, `amend_journal` and `wrap_session` already refuse
     /// through the store's own close/append check — this proves the rest of

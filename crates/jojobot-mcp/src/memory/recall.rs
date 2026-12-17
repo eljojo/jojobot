@@ -2270,12 +2270,15 @@ impl Jojobot {
                     |caller| jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
                 );
                 // Run counts reflect the last count flush.
-                let read = match view_run::read_runs(&self.session_log, &asker, &ask).await {
-                    Ok(read) => read,
-                    Err(jojobot_query_api::RunsFailed::Unreadable(e)) => return Err(e),
-                    // A bot asking for its own runs is never refused them.
-                    Err(jojobot_query_api::RunsFailed::NotYours) => Default::default(),
-                };
+                let read =
+                    match view_run::read_runs(&self.session_log, &asker, &ask, self.clock().now())
+                        .await
+                    {
+                        Ok(read) => read,
+                        Err(jojobot_query_api::RunsFailed::Unreadable(e)) => return Err(e),
+                        // A bot asking for its own runs is never refused them.
+                        Err(jojobot_query_api::RunsFailed::NotYours) => Default::default(),
+                    };
                 let jojobot_query_api::Runs {
                     summaries: runs,
                     counts,

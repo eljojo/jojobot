@@ -275,10 +275,11 @@ fn build_app_with(
     // a login, because without a login they are not routes at all.
     let ui_router = state.ui.as_ref().map(|ui| {
         let pages = jojobot_ui::PageState {
-            queries: jojobot_mcp::memory::view_run::handle(
+            queries: jojobot_mcp::memory::view_run::handle_on(
                 state.reads.clone(),
                 state.session_log.clone(),
                 state.search.clone(),
+                state.clock,
             ),
             mail: jojobot_mcp::mailboxes::operator_rail::rail(
                 state.reads.clone(),

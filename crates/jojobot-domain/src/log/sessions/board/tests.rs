@@ -82,3 +82,25 @@ fn a_run_reads_one_state_whichever_shape_reads_it() {
     let active = SessionState::Active;
     assert_eq!(read(&fresh), (active, active, active));
 }
+
+/// **The day a run is told it is in counts as a beat on that day.** A resume states the day it
+/// happens on, so a run resumed on a later day does not read quiet for the days before it.
+#[test]
+fn the_day_a_run_is_told_it_is_in_is_its_newest_beat_day() {
+    let (mut state, mut events) = ready();
+    let run = start(&mut state, &mut events, "abc123", 0);
+    let first = jiff::civil::date(2026, 3, 1);
+    let later = jiff::civil::date(2026, 3, 9);
+    assert_eq!(
+        crate::log::sessions::session(&state, &run)
+            .unwrap()
+            .last_beat_on(),
+        None
+    );
+    for day in [first, later] {
+        let plan = super::super::prepare_stated_day(&state, &run, Some(day), at(60)).unwrap();
+        keep(&mut state, &mut events, plan);
+        let read = crate::log::sessions::session(&state, &run).unwrap();
+        assert_eq!(read.last_beat_on(), Some(day));
+    }
+}

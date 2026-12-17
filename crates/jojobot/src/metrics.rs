@@ -554,7 +554,7 @@ impl Metrics {
     async fn read_gauges(&self, ports: &Ports) {
         self.sessions_live.clear();
         // The runs the sessions State holds; a State the writer cannot lend gives no sample.
-        let now = jiff::Timestamp::now();
+        let now = ports.clock.now();
         let read = match ports
             .sessions
             .read(|view| jojobot_domain::log::sessions::run_starts(view.sessions, None))
@@ -750,6 +750,8 @@ pub async fn track_app_write(
 /// The ports a scrape reads its gauges from.
 #[derive(Clone)]
 pub struct Ports {
+    /// The clock the server runs on, which says when a run went quiet.
+    pub clock: jojobot_domain::clock::Clock,
     pub sessions: jojobot_domain::log::sessions::Sessions,
     pub mailboxes: Arc<Mail>,
 }
@@ -825,6 +827,7 @@ mod tests {
             .written()
             .expect("not blocked");
         let ports = Ports {
+            clock: jojobot_domain::clock::Clock::default(),
             sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
@@ -874,6 +877,7 @@ mod tests {
         );
         metrics.call_answered("recall", CallEnd::Answered, "", Duration::ZERO);
         let ports = Ports {
+            clock: jojobot_domain::clock::Clock::default(),
             sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
@@ -915,6 +919,7 @@ mod tests {
         metrics.call_answered("capture", CallEnd::Answered, "", Duration::from_millis(50));
         metrics.call_answered("capture", CallEnd::Answered, "", Duration::from_millis(150));
         let ports = Ports {
+            clock: jojobot_domain::clock::Clock::default(),
             sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
@@ -954,6 +959,7 @@ mod tests {
         let memory = LogHarness::boot(&Default::default(), &[]).await;
         let metrics = Metrics::new().with_allocator(answers_once);
         let ports = Ports {
+            clock: jojobot_domain::clock::Clock::default(),
             sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
@@ -1023,6 +1029,7 @@ mod tests {
         metrics.refresh_every = Duration::ZERO;
         metrics.watch_reads(reads_of(&memory));
         let ports = Ports {
+            clock: jojobot_domain::clock::Clock::default(),
             sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
@@ -1089,6 +1096,7 @@ mod tests {
         metrics.refresh_every = Duration::ZERO;
         metrics.watch_reads(reads_of(&memory));
         let ports = Ports {
+            clock: jojobot_domain::clock::Clock::default(),
             sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
@@ -1127,6 +1135,7 @@ mod tests {
     async fn a_scrape_says_the_payload_beside_the_resident_bytes() {
         let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         let ports = Ports {
+            clock: jojobot_domain::clock::Clock::default(),
             sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };
@@ -1214,6 +1223,7 @@ mod tests {
             .written()
             .expect("not blocked");
         let ports = Ports {
+            clock: jojobot_domain::clock::Clock::default(),
             sessions: served.mail.sessions(),
             mailboxes: served.mail.clone(),
         };
@@ -1272,6 +1282,7 @@ mod tests {
     async fn a_scrape_inside_the_interval_serves_the_last_read() {
         let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         let ports = Ports {
+            clock: jojobot_domain::clock::Clock::default(),
             sessions: memory.mail.sessions(),
             mailboxes: memory.mail.clone(),
         };

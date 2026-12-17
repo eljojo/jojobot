@@ -213,6 +213,7 @@ async fn main() -> anyhow::Result<()> {
         metrics.watch_reads(booted.reads.clone());
     }
     let scraped = jojobot::metrics::Ports {
+        clock: booted.clock,
         sessions: booted.mailboxes.sessions(),
         mailboxes: booted.mailboxes.clone(),
     };

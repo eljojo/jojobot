@@ -784,3 +784,39 @@ async fn a_room_nothing_has_aged_out_of_carries_no_room_block() {
         "nothing has aged out, so no room block is sent: {object}"
     );
 }
+
+/// **A run that went quiet is recalled as abandoned**, the state every other reader gives it,
+/// while the record still holds it as the run left it.
+#[tokio::test]
+async fn a_quiet_run_is_recalled_as_abandoned() {
+    use crate::harness::make_bot;
+    use crate::session::testing::{as_run, seed_run};
+    let jojobot = crate::harness::handler();
+    make_bot(&jojobot, "otto").await;
+    let quiet = seed_run(
+        &jojobot,
+        "otto",
+        "t030",
+        "reading the hand-off",
+        jiff::Timestamp::now() - jiff::SignedDuration::from_hours(30),
+    )
+    .await;
+    let sid = as_run(
+        &jojobot,
+        "otto",
+        &jojobot_domain::session::SessionId(quiet.0.clone()),
+    );
+    let answer = recall_json(
+        &jojobot,
+        RecallArgs {
+            subject: None,
+            kind: Some("session".into()),
+            sid: Some(sid),
+            ..recall_args("unused")
+        },
+    )
+    .await;
+    let objects = answer["objects"].as_array().expect("a list");
+    assert_eq!(objects.len(), 1, "{answer}");
+    assert_eq!(objects[0]["state"], "abandoned", "{answer}");
+}

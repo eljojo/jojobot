@@ -103,6 +103,7 @@ async fn serve_counting(
             let router = jojobot::metrics::router(
                 metrics.clone(),
                 jojobot::metrics::Ports {
+                    clock: jojobot_domain::clock::Clock::default(),
                     sessions: state.session_log.clone(),
                     mailboxes: state.mailboxes.clone(),
                 },

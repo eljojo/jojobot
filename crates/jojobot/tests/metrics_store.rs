@@ -21,6 +21,7 @@ async fn mail_fixture() -> Arc<jojobot_domain::log::mail::Mail> {
 async fn ports() -> Ports {
     let mailboxes = mail_fixture().await;
     Ports {
+        clock: jojobot_domain::clock::Clock::default(),
         sessions: mailboxes.sessions(),
         mailboxes,
     }
@@ -95,6 +96,7 @@ async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name(
     let text = scrape(
         Arc::new(Metrics::new()),
         Ports {
+            clock: jojobot_domain::clock::Clock::default(),
             sessions: mailboxes.sessions(),
             mailboxes,
         },
@@ -254,6 +256,7 @@ async fn observed_calls() -> String {
     scrape(
         metrics,
         Ports {
+            clock: jojobot_domain::clock::Clock::default(),
             sessions: mailboxes.sessions(),
             mailboxes,
         },
@@ -684,10 +687,12 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
         .await
         .expect("one live run");
     let ports = Ports {
+        clock: jojobot_domain::clock::Clock::default(),
         sessions: world.sessions.clone(),
         mailboxes: world.mail.clone(),
     };
     let failed = Ports {
+        clock: jojobot_domain::clock::Clock::default(),
         sessions: jojobot_domain::log::testing::unlent_sessions(),
         ..ports.clone()
     };

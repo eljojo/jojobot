@@ -72,7 +72,7 @@ impl Run {
     }
     /// The newest day a beat states, or the day the run says it began on.
     pub fn last_beat_on(&self) -> Option<jiff::civil::Date> {
-        beat_day(&self.entries, self.started_on)
+        beat_day(&self.entries, self.started_on, self.stated_day)
     }
     /// The state this run reads in: a run stored active that went quiet reads abandoned.
     pub fn read_state(&self, now: Timestamp, today: Option<jiff::civil::Date>) -> SessionState {
@@ -159,12 +159,15 @@ fn last_beat_of(state: &State, run: &RunId, row: &super::state::Row) -> Timestam
     )
 }
 
-/// The newest day a beat states, or the day the run says it began on.
+/// The newest day a beat states, or the day the run says it began on. The day the run was
+/// last told it is in counts too: a resume states it, and a resume is a write.
 fn beat_day(
     entries: &[JournalEntry],
     started_on: Option<jiff::civil::Date>,
+    stated_day: Option<jiff::civil::Date>,
 ) -> Option<jiff::civil::Date> {
-    entries.iter().filter_map(|e| e.on).max().or(started_on)
+    let newest = entries.iter().filter_map(|e| e.on).max();
+    newest.max(stated_day).or(started_on)
 }
 
 impl Summary {
@@ -432,7 +435,7 @@ fn summary_row(
         state: row.state,
         entry_count: row.entries.len(),
         last_beat: last_beat_of(state, run, row),
-        last_beat_on: beat_day(&row.entries, row.started.started_on),
+        last_beat_on: beat_day(&row.entries, row.started.started_on, row.stated_day),
         served_chars: state.total(run).map_err(|e| SessionError::Unreadable {
             what: e.to_string(),
         })?,
@@ -487,7 +490,7 @@ pub fn run_starts(state: &State, bot: Option<&ObjectId>) -> Vec<crate::session::
             started_at: row.started.started_at,
             state: row.state,
             last_beat: last_beat_of(state, run, row),
-            last_beat_on: beat_day(&row.entries, row.started.started_on),
+            last_beat_on: beat_day(&row.entries, row.started.started_on, row.stated_day),
             readable: true,
         })
         .collect()
@@ -599,7 +602,7 @@ fn read_state_of(
     crate::session::read_state(
         row.state,
         last_beat_of(state, run, row),
-        beat_day(&row.entries, row.started.started_on),
+        beat_day(&row.entries, row.started.started_on, row.stated_day),
         now,
         None,
     )
