@@ -148,6 +148,7 @@ fn prepared(before: &[ClaimEvent], record: &str, at: &str) -> Vec<ClaimEvent> {
             runs: BTreeMap::new(),
             run: None,
             aged_before: None,
+            creating: false,
         },
     );
     request.draft.moment = Some(moment(at));

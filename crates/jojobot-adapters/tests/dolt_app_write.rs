@@ -271,6 +271,7 @@ mod capture_done_gate {
                     runs: Default::default(),
                     run: None,
                     aged_before: None,
+                    creating: false,
                 })
             }),
             size: Arc::new(|_, _| None),

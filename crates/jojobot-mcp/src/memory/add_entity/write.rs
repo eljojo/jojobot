@@ -347,12 +347,20 @@ impl Jojobot {
                     return memory_declined("add_entity", refused).map(Err);
                 }
                 let new_is_a_bot = new.id.kind() == Some(EntityKind::BOT);
-                match armed_for(
-                    new_is_a_bot,
-                    self.writes.add_entity_with_first_claim(new, first),
-                )
-                .await
-                {
+                // **The store judges who may set a guarded key**, as a creation by
+                // the bot making it. An app's keys were judged by `permit`.
+                let writing = self.writes.add_entity_with_first_claim(new, first);
+                let writing = async {
+                    match actor.bot() {
+                        Some(bot) => {
+                            use jojobot_domain::log::claims::{capture_write, job};
+                            let by = jojobot_domain::actor::Actor::Bot(bot.clone());
+                            job::within(capture_write::jobless_job(&by), writing).await
+                        }
+                        None => writing.await,
+                    }
+                };
+                match armed_for(new_is_a_bot, writing).await {
                     Ok(Guarded::Written((entity, fact))) => (Guarded::Written(entity), Some(fact)),
                     Ok(Guarded::Blocked {
                         attempted,

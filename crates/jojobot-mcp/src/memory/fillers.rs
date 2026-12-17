@@ -15,7 +15,7 @@
 //!
 //! **One helper for every verb that sets or clears the number** (rule 498):
 //! `capture`, `add_entity` and `update_entity` reach it through
-//! [`Jojobot::refuses_an_unlicensed_key`], and `update_fact` and `merge_entities`
+//! [`Jojobot::refuses_sets`], and `update_fact` and `merge_entities`
 //! call it themselves (a merge sends the number the duplicate carries).
 //!
 //! **The lineage is read here, before the write, and not inside it.** A raise
@@ -88,7 +88,7 @@ impl Jojobot {
         if moving.is_empty() {
             return Ok(None);
         }
-        let lineage = match self.chart_around(&subject, None).await {
+        let lineage = match self.chart_around(&subject).await {
             Ok(lineage) => lineage,
             Err(e) => return memory_declined(verb, e).map(Some),
         };

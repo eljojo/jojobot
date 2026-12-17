@@ -93,6 +93,7 @@ impl CaptureJob {
                     runs: Default::default(),
                     run: fact.session.clone().map(RunId),
                     aged_before: fact.aged_before,
+                    creating: false,
                 })
             }),
             reads_run_bots: true,

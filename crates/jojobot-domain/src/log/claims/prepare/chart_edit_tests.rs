@@ -74,6 +74,7 @@ fn asked(address: &str, caller: &str, patch: FactPatch, retraction: bool) -> Pat
             runs: BTreeMap::new(),
             run: None,
             aged_before: None,
+            creating: false,
         },
         retraction,
     }

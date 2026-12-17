@@ -15,7 +15,9 @@ use std::sync::Arc;
 use jiff::civil::Date;
 
 use super::after_append::touched_by;
-use super::capture_write::{Admission, Lent, StateView, admit_fact, jobless_actor, jobless_job};
+use super::capture_write::{
+    Admission, Lent, StateView, admit_fact, decide, jobless_actor, jobless_job, request_of_fact,
+};
 use super::entity_write::{
     ArchiveRequest, ProseRequest, entity_named, is_supplied_handle, prepare_add_entity,
     prepare_archive, prepare_overlay_edit, prepare_restore, prepare_set_prose,
@@ -198,6 +200,20 @@ impl Batch {
         job: &job::CaptureJob,
     ) -> Result<super::RecordId, MemoryError> {
         let admitted = admit_fact(&self.working, claim, job, self.at).await?;
+        self.stage(admitted.events);
+        Ok(admitted.record)
+    }
+
+    /// **Decide the first claim of a thing this batch creates**, as [`Self::admit`]
+    /// does, with the licence judging it as a creation.
+    async fn admit_first(
+        &mut self,
+        claim: &NewFact,
+        job: &job::CaptureJob,
+    ) -> Result<super::RecordId, MemoryError> {
+        let mut request = request_of_fact(&self.working, claim, job, self.at).await?;
+        request.door.creating = true;
+        let admitted = decide(&self.working, request, self.at)?;
         self.stage(admitted.events);
         Ok(admitted.record)
     }
@@ -544,7 +560,7 @@ impl Writes {
             let at = me.clock().now();
             let mut batch = me.begin(events, at, new.session.as_deref())?;
             let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&first)));
-            let record = Box::pin(batch.admit(&first, &job)).await?;
+            let record = Box::pin(batch.admit_first(&first, &job)).await?;
             // **No run is read for a companion**, so its `door.runs` is empty and
             // the thought and room judgments (`written_by_another`, `is_a_thought`)
             // see no other bot. The one production companion draws no edge, so

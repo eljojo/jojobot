@@ -869,3 +869,48 @@ async fn an_archive_refused_at_its_companion_leaves_the_claim_active() {
         "work:sigma"
     );
 }
+
+/// **A creation's first claim is judged by the licence as a creation.** A bot may make a
+/// thing that reports to itself, and a bot neither the named manager nor above it may not.
+/// Each is decided by the store over the log, under the bot's own job.
+#[tokio::test]
+async fn a_first_claim_is_licensed_as_a_creation_under_the_named_manager() {
+    use jojobot_domain::actor::Actor;
+    use jojobot_domain::log::claims::job::{test_job, within as in_job};
+
+    let world = a_world().await;
+    thing(&world, "bot:omega", "Omega").await;
+    thing(&world, "bot:bart", "Bart").await;
+    let create = |by: &str| {
+        let sigma = EntityId("bot:sigma".into());
+        let first = NewFact {
+            fields: [("reports_to".into(), "bot:omega".into())].into(),
+            sets: ["reports_to".into()].into(),
+            ..first_claim_about(&sigma, "Placed under omega.")
+        };
+        in_job(
+            test_job(&Actor::Bot(EntityId(by.into()))),
+            world
+                .writes
+                .add_entity_with_first_claim(NewEntity::new(sigma, "Sigma", "fixture"), first),
+        )
+    };
+    let beside = create("bot:bart").await;
+    assert!(
+        matches!(beside, Err(MemoryError::KeyNotYours { .. })),
+        "a bot beside the named manager places nothing under it: {beside:?}"
+    );
+    let own = create("bot:omega").await;
+    assert!(
+        matches!(own, Ok(jojobot_domain::memory::Guarded::Written(_))),
+        "the named manager makes the thing under itself: {own:?}"
+    );
+    assert_eq!(
+        world
+            .reads
+            .fields(&EntityId("bot:sigma".into()))
+            .await
+            .unwrap()["reports_to"],
+        "bot:omega"
+    );
+}

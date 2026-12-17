@@ -3345,11 +3345,11 @@ async fn a_role_holder_field_cannot_be_set_through_an_ordinary_capture() {
     assert_ne!(landed["status"], "blocked", "{landed}");
 }
 
-/// **Every verb that writes `sets` judges them in one order, capture's**: the
-/// licence first, then a role's own fields. A call with both faults is refused
-/// for the licence by `add_entity` and `update_entity` exactly as by `capture`.
+/// **Every verb that writes `sets` judges them in one order**: a role's own
+/// fields at the verb, then the licence inside the store. A call with both faults
+/// is refused for the role field by `capture`, `add_entity` and `update_entity`.
 #[tokio::test]
-async fn a_role_field_beside_an_unlicensed_key_is_refused_for_the_licence_by_every_verb() {
+async fn a_role_field_beside_an_unlicensed_key_is_refused_for_the_role_field_by_every_verb() {
     let jojobot = handler();
     crate::session::testing::stand_up_the_bot_of(&jojobot, TEST_SID).await;
     ensure(&jojobot, "bot:otto").await;
@@ -3397,7 +3397,10 @@ async fn a_role_field_beside_an_unlicensed_key_is_refused_for_the_licence_by_eve
         ("update_entity", &updated),
         ("add_entity", &added),
     ] {
-        assert_eq!(refused["refusal_code"], "KeyNotYours", "{verb}: {refused}");
+        assert_eq!(
+            refused["refusal_code"], "RoleFieldGuarded",
+            "{verb}: {refused}"
+        );
     }
 }
 

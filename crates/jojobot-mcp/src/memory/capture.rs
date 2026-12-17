@@ -1860,15 +1860,19 @@ impl Jojobot {
     /// caller sent and before anything jojobot computes joins it. So a call with
     /// two faults is refused for the same one by every verb.
     ///
-    /// 1. A guarded key is written only by whom its declaration licenses. An
-    ///    app's keys were judged by `permit` before the write ran, so `author`
-    ///    is `None` for an app.
+    /// 1. A bot that fills a thing does not raise its record number. See
+    ///    `refuses_a_filler_widening`. A thing being created has no records yet.
     /// 2. A role's own two fields are the boot door's, whoever is asking: the
     ///    claim path and the renewal path reach the Memory trait directly, never
     ///    through a verb. See `refuses_role_fields`.
     /// 3. The stored due moment is jojobot's. See
     ///    `refuses_a_hand_written_due_moment`.
     /// 4. The review stamp is jojobot's too, set when the writer is defrag.
+    ///
+    /// **Who may write a guarded key is the store's question**, asked inside the
+    /// write over the chart the State holds (`refuses_unlicensed_write`). An app's
+    /// keys were judged by `permit` before the write ran, so `author` is `None`
+    /// for an app.
     pub(crate) async fn refuses_sets(
         &self,
         verb: &'static str,
@@ -1877,9 +1881,9 @@ impl Jojobot {
         author: Option<&EntityId>,
         fields: &BTreeMap<String, String>,
     ) -> Result<Option<Answer>, McpError> {
-        if let Some(author) = author
+        if let Some(author) = author.filter(|_| exists)
             && let Some(refused) = self
-                .refuses_an_unlicensed_key(verb, subject, exists, author, fields)
+                .refuses_a_filler_widening(verb, subject, author, fields, &[])
                 .await?
         {
             return Ok(Some(refused));
@@ -1894,95 +1898,6 @@ impl Jojobot {
             return Ok(Some(refused));
         }
         Ok(self.refuses_a_hand_written_review_stamp(subject, fields, &[]))
-    }
-
-    /// **The licence check every write that sets fields makes, in one place.**
-    /// A guarded key is written only by whom its declaration licenses — never a
-    /// kind question, see `refuses_unlicensed_write`. A verb that writes fields
-    /// calls this and no verb carries a copy, so a key guarded later is covered
-    /// by construction on every door that sets fields.
-    ///
-    /// **Compared as the handle the subject answers to now.** A subject typed as
-    /// a handle the caller's own bot used to wear still names the bot, and the
-    /// session is bound to its current one. The resolving read is spent only on
-    /// a write that names a guarded key, and a read that fails refuses the write
-    /// rather than waving it through.
-    ///
-    /// **The chart is read here, before the write, and not inside it.** A fresh
-    /// write carries no caller down to the store, so the chain this write is
-    /// judged against can be one write old: a chart change that lands between
-    /// this read and the store's write is judged against the chart before it.
-    /// Chart changes are rare and made by superiors, and the window is accepted
-    /// (decision log 381); the edit, the retraction and the merge read the chart
-    /// inside their own transaction.
-    ///
-    /// `exists` is false on a creation: a subject that does not exist yet has no
-    /// chart above it and no former handle, so it is judged on the manager the
-    /// write names alone.
-    pub(crate) async fn refuses_an_unlicensed_key(
-        &self,
-        verb: &'static str,
-        subject: &EntityId,
-        exists: bool,
-        caller: &EntityId,
-        fields: &std::collections::BTreeMap<String, String>,
-    ) -> Result<Option<Answer>, McpError> {
-        // **A thing being created is judged as given.** It has no former handle,
-        // and resolving its handle would find the thing that used to wear the
-        // name, whose rename freed it for this new one.
-        let ceiling_subject = if exists && jojobot_domain::memory::names_a_guarded_key(fields) {
-            match self.current_handle(subject).await {
-                Ok(current) => current,
-                Err(e) => return memory_declined(verb, e).map(Some),
-            }
-        } else {
-            subject.clone()
-        };
-        // **A resend of the value a key holds is not a change**, so it is not
-        // asked of the key's licence: the edit of a claim is judged on what the
-        // fold would become, and a new claim is judged the same way. Only the
-        // guarded keys that would move are judged.
-        let changing = if exists && jojobot_domain::memory::names_a_guarded_key(fields) {
-            match self
-                .fields_that_would_change(&ceiling_subject, fields)
-                .await
-            {
-                Ok(changing) => changing,
-                Err(e) => return memory_declined(verb, e).map(Some),
-            }
-        } else {
-            fields.clone()
-        };
-        let sent = fields;
-        let fields = &changing;
-        let lineage = match jojobot_domain::memory::needs_the_chart(&ceiling_subject, fields) {
-            Some(named) => {
-                let read = if exists {
-                    self.chart_around(&ceiling_subject, named).await
-                } else {
-                    self.chart_around_new(&ceiling_subject, named).await
-                };
-                match read {
-                    Ok(lineage) => Some(lineage),
-                    Err(e) => return memory_declined(verb, e).map(Some),
-                }
-            }
-            None => None,
-        };
-        match jojobot_domain::memory::refuses_unlicensed_write(
-            &ceiling_subject,
-            caller,
-            fields,
-            lineage.as_ref(),
-        ) {
-            Some(refused) => memory_declined(verb, refused).map(Some),
-            // A thing being created has no records to have been filled.
-            None if exists => {
-                self.refuses_a_filler_widening(verb, &ceiling_subject, caller, sent, &[])
-                    .await
-            }
-            None => Ok(None),
-        }
     }
 
     /// **The fields a write names that would not leave the thing as it is.** A
@@ -2022,14 +1937,13 @@ impl Jojobot {
         Ok(changing)
     }
 
-    /// **The chart around a write**: the bots above `subject`, the manager the
-    /// write names and the bots above that one. Read through the store's own
-    /// folded fields, one bot at a time, and a read that fails refuses the
-    /// write rather than waving it through.
+    /// **The chart around a write that names no manager**: the bots above
+    /// `subject`, the heads and the bots above its writers. Read through the
+    /// store's own folded fields, one bot at a time, and a read that fails refuses
+    /// the write rather than waving it through.
     pub(crate) async fn chart_around(
         &self,
         subject: &EntityId,
-        named: Option<EntityId>,
     ) -> Result<jojobot_domain::memory::Lineage, MemoryError> {
         let held = self.reads.fields(subject).await?;
         // **A request is judged by its target's chain**, not its own.
@@ -2038,16 +1952,6 @@ impl Jojobot {
                 subject, &held,
             ))
             .await?;
-        let above_named = match &named {
-            Some(manager) => self.chain_above(manager).await?,
-            None => Vec::new(),
-        };
-        // Asked only by the write that names a manager for a thing with none.
-        let has_reports = if above.is_empty() && named.is_some() {
-            self.has_reports(subject).await?
-        } else {
-            false
-        };
         let holds = jojobot_domain::memory::held_guarded_keys(&held);
         let heads = if jojobot_domain::memory::heads_wanted(subject, &holds) {
             self.chart_heads().await?
@@ -2071,9 +1975,9 @@ impl Jojobot {
         Ok(jojobot_domain::memory::Lineage {
             creating: false,
             above,
-            named,
-            above_named,
-            has_reports,
+            named: None,
+            above_named: Vec::new(),
+            has_reports: false,
             holds,
             heads,
             writers,
@@ -2106,55 +2010,6 @@ impl Jojobot {
             }
         }
         Ok(heads)
-    }
-
-    /// **The chart around a thing being created**: nothing above it, because it
-    /// holds no manager yet, and the bots above the manager the write names.
-    ///
-    /// **Whether anything reports to it is still asked.** A manager written
-    /// before the store checked it can sit as text naming a handle nothing wore
-    /// yet, and the thing made under that handle already has a report.
-    async fn chart_around_new(
-        &self,
-        subject: &EntityId,
-        named: Option<EntityId>,
-    ) -> Result<jojobot_domain::memory::Lineage, MemoryError> {
-        let above_named = match &named {
-            Some(manager) => self.chain_above(manager).await?,
-            None => Vec::new(),
-        };
-        let has_reports = if named.is_some() {
-            self.has_reports(subject).await?
-        } else {
-            false
-        };
-        Ok(jojobot_domain::memory::Lineage {
-            creating: true,
-            above: Vec::new(),
-            named,
-            above_named,
-            has_reports,
-            // A thing being created holds nothing.
-            holds: Default::default(),
-            heads: Vec::new(),
-            writers: Vec::new(),
-            above_writers: Vec::new(),
-        })
-    }
-
-    /// **Whether any other thing reports to `subject`**, read through the
-    /// store's folded fields one thing at a time, as the chain is.
-    async fn has_reports(&self, subject: &EntityId) -> Result<bool, MemoryError> {
-        for other in self.reads.list_entities(None).await? {
-            if &other.id == subject {
-                continue;
-            }
-            let held = self.reads.fields(&other.id).await?;
-            if jojobot_domain::memory::reports_to(&held, subject) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     /// The bots above `start` on its `reports_to` chain, nearest first.

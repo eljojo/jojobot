@@ -85,6 +85,9 @@ pub struct Door {
     /// The moment before which a thought untouched since has gone quiet: the
     /// bot's own ageing threshold, read from its runs.
     pub aged_before: Option<jiff::Timestamp>,
+    /// **The write creates its subject in the same append.** The licence then
+    /// judges a manager the claim names as a creation's.
+    pub creating: bool,
 }
 
 /// **What the caller decided about the claim itself**, as opposed to where it
@@ -541,8 +544,10 @@ pub fn prepare(
             })
             .map(|(key, value)| (key.trim().to_string(), value.clone()))
             .collect();
-        let lineage = memory::needs_the_chart(&subject, &changing)
-            .map(|named| chart.lineage(&subject, &home, named));
+        let lineage = memory::needs_the_chart(&subject, &changing).map(|named| memory::Lineage {
+            creating: request.door.creating,
+            ..chart.lineage(&subject, &home, named)
+        });
         if let Some(refused) =
             memory::refuses_unlicensed_write(&subject, caller, &changing, lineage.as_ref())
         {

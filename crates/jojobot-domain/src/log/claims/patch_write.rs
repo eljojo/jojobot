@@ -36,6 +36,7 @@ pub fn request_of(
         runs,
         run: patch.session.clone().map(RunId),
         aged_before: patch.aged_before,
+        creating: false,
     };
     PatchRequest {
         address: address.to_string(),

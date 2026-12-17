@@ -151,6 +151,7 @@ pub(super) fn request(subject: &str) -> CaptureRequest {
             runs: BTreeMap::new(),
             run: None,
             aged_before: None,
+            creating: false,
         },
         subject: subject.to_string(),
         draft: Draft {
@@ -1032,6 +1033,7 @@ fn writing(subject: &str, key: &str, actor: Actor, revoked: bool) -> CaptureRequ
             runs: BTreeMap::new(),
             run: None,
             aged_before: None,
+            creating: false,
         },
         fields: BTreeMap::from([(key.into(), "v".into())]),
         ..request(subject)
@@ -1178,6 +1180,7 @@ fn by_bot(subject: &str, caller: &str, key: &str, value: &str) -> CaptureRequest
             runs: BTreeMap::new(),
             run: None,
             aged_before: None,
+            creating: false,
         },
         fields: BTreeMap::from([(key.into(), value.into())]),
         ..request(subject)

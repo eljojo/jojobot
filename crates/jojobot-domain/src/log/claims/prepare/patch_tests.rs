@@ -60,6 +60,7 @@ fn request(address: &str, patch: FactPatch) -> PatchRequest {
             runs: BTreeMap::new(),
             run: None,
             aged_before: None,
+            creating: false,
         },
         retraction: false,
     }

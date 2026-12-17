@@ -190,6 +190,7 @@ fn request(subject: &str, record: &str) -> CaptureRequest {
             runs: BTreeMap::new(),
             run: None,
             aged_before: None,
+            creating: false,
         },
         subject: subject.into(),
         draft: Draft {
@@ -643,6 +644,7 @@ fn job_as(actor: Actor) -> CaptureJob {
                 runs: BTreeMap::new(),
                 run: None,
                 aged_before: None,
+                creating: false,
             })
         }),
         size: Arc::new(|_, _| None),
