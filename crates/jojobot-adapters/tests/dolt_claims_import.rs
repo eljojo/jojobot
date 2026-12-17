@@ -141,34 +141,18 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
     // The import takes the supplied records from the same reconcile: the identity, the
     // binding, the page and the defaults are in the log, so the first reconcile adds nothing.
     assert_eq!(
-        reconcile_supply_list_once(
-            &seamed(&pool).await,
-            &pool,
-            &first,
-            &[],
-            &[],
-            at(),
-            the_day()
-        )
-        .await
-        .expect("reconcile runs"),
+        reconcile_supply_list_once(&seamed(&pool).await, &first, &[], &[], at(), the_day())
+            .await
+            .expect("reconcile runs"),
         0,
         "the import already holds the build's values"
     );
     let after_values = batches(pool.clone()).await;
     assert_eq!(after_values, after_import, "no batch");
     assert_eq!(
-        reconcile_supply_list_once(
-            &seamed(&pool).await,
-            &pool,
-            &first,
-            &[],
-            &[],
-            at(),
-            the_day()
-        )
-        .await
-        .expect("reconcile runs"),
+        reconcile_supply_list_once(&seamed(&pool).await, &first, &[], &[], at(), the_day())
+            .await
+            .expect("reconcile runs"),
         0,
         "the list the log holds appends nothing"
     );
@@ -176,17 +160,9 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
 
     let later = supplied_views(&["view:loops", "view:board"]);
     assert!(
-        reconcile_supply_list_once(
-            &seamed(&pool).await,
-            &pool,
-            &later,
-            &[],
-            &[],
-            at(),
-            the_day()
-        )
-        .await
-        .expect("reconcile runs")
+        reconcile_supply_list_once(&seamed(&pool).await, &later, &[], &[], at(), the_day())
+            .await
+            .expect("reconcile runs")
             >= 2,
         "the new record's creation and binding, and its values"
     );
@@ -196,17 +172,9 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
         "in one batch"
     );
     assert_eq!(
-        reconcile_supply_list_once(
-            &seamed(&pool).await,
-            &pool,
-            &later,
-            &[],
-            &[],
-            at(),
-            the_day()
-        )
-        .await
-        .expect("reconcile runs"),
+        reconcile_supply_list_once(&seamed(&pool).await, &later, &[], &[], at(), the_day())
+            .await
+            .expect("reconcile runs"),
         0,
         "the same list again appends nothing"
     );
@@ -246,17 +214,9 @@ async fn claims_reconcile_moves_a_renamed_record_and_refuses_two_with_one_first_
             })
             .collect(),
     );
-    reconcile_supply_list_once(
-        &seamed(&pool).await,
-        &pool,
-        &renamed,
-        &[],
-        &[],
-        at(),
-        the_day(),
-    )
-    .await
-    .expect("the rename reconciles");
+    reconcile_supply_list_once(&seamed(&pool).await, &renamed, &[], &[], at(), the_day())
+        .await
+        .expect("the rename reconciles");
     let retired_on: Vec<_> = logged(&pool)
         .await
         .iter()
@@ -291,17 +251,10 @@ async fn claims_reconcile_moves_a_renamed_record_and_refuses_two_with_one_first_
             })
             .collect(),
     );
-    let refused = reconcile_supply_list_once(
-        &seamed(&pool).await,
-        &pool,
-        &twice,
-        &[],
-        &[],
-        at(),
-        the_day(),
-    )
-    .await
-    .expect_err("two records with one first handle are refused");
+    let refused =
+        reconcile_supply_list_once(&seamed(&pool).await, &twice, &[], &[], at(), the_day())
+            .await
+            .expect_err("two records with one first handle are refused");
     assert!(
         matches!(&refused, ClaimsImportError::Unmappable(why) if why.contains("first supplied under")),
         "{refused:?}"
@@ -339,7 +292,6 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
         async move {
             reconcile_supply_list_once(
                 &seamed(&pool).await,
-                &pool,
                 &Provisions::default(),
                 &list,
                 &names_of(&list),
@@ -351,7 +303,7 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
         }
     };
     assert_eq!(
-        jojobot_adapters::claims_import::declare_the_kinds_once(&seamed(&pool).await, &pool, at())
+        jojobot_adapters::claims_import::declare_the_kinds_once(&seamed(&pool).await, at())
             .await
             .expect("the kinds are declared"),
         build.len(),
@@ -450,7 +402,6 @@ async fn claims_reconcile_withdraws_a_shipped_kind_the_build_stopped_shipping() 
         async move {
             reconcile_supply_list_once(
                 &seamed(&pool).await,
-                &pool,
                 &Provisions::default(),
                 &list,
                 &names_of(&list),
@@ -501,7 +452,6 @@ async fn claims_reconcile_keeps_a_shipped_name_the_compared_list_leaves_out() {
         async move {
             reconcile_supply_list_once(
                 &seamed(&pool).await,
-                &pool,
                 &Provisions::default(),
                 &compared,
                 &ships,

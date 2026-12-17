@@ -58,12 +58,12 @@ impl ClaimsImportError {
     }
 }
 
-/// **What a refusal of the seam to stage the import is to the import.** Admission
+/// **What a refusal of the seam to commit is to the boot pass that sent it.** Admission
 /// refusing the batch is a row this build will not take: a restart fails the same
-/// way until a build that imports it. A failed read or write of the log, a batch
+/// way until a build that takes it. A failed read or write of the log, a batch
 /// whose commit is unknown and another writer's position are failures to reach the
 /// store, which a restart may heal. None of them is an event the build cannot read.
-fn staging_failed(error: crate::ledger_log::LedgerError) -> ClaimsImportError {
+fn seam_failed(error: crate::ledger_log::LedgerError) -> ClaimsImportError {
     use crate::ledger_log::LedgerError;
     match error {
         LedgerError::Refused(why) => ClaimsImportError::Refused(why),
@@ -180,7 +180,7 @@ async fn stage_the_import(
     let staged = seam
         .stage_import(&mut tx, events, at)
         .await
-        .map_err(staging_failed)?;
+        .map_err(seam_failed)?;
     match sql::commit(tx).await {
         Ok(()) => {
             staged.committed();
@@ -279,7 +279,6 @@ pub async fn begin_a_fresh_log_of_an_empty_store(
 /// boot, before the startup passes, so the State this plans over already holds them.
 pub async fn reconcile_supply_list_once(
     writer: &Writer,
-    pool: &MySqlPool,
     supplied: &Provisions,
     shipped: &[DeclaredType],
     ships: &[String],
@@ -288,12 +287,11 @@ pub async fn reconcile_supply_list_once(
 ) -> Result<usize, ClaimsImportError> {
     refuse_two_records_with_one_first_handle(supplied)?;
     let (shipped, ships) = (shipped.to_vec(), ships.to_vec());
-    let pool = sql::Pool::from(pool.clone());
     let owner = writer.clone();
     let supplied = supplied.clone();
     writer
         .run(async move {
-            append_over_the_seam(&owner, &pool, at, |state| {
+            append_over_the_seam(&owner, at, |state| {
                 // **One step**: the records the build supplies, and the types it ships.
                 let mut events =
                     jojobot_domain::log::claims::supplied::reconcile(state, &supplied, day);
@@ -324,14 +322,12 @@ pub async fn reconcile_supply_list_once(
 /// Declare the shipped kinds over the kinds the log already holds.
 pub async fn declare_the_kinds_once(
     writer: &Writer,
-    pool: &MySqlPool,
     at: Timestamp,
 ) -> Result<usize, ClaimsImportError> {
-    let pool = sql::Pool::from(pool.clone());
     let owner = writer.clone();
     writer
         .run(async move {
-            append_over_the_seam(&owner, &pool, at, |state| {
+            append_over_the_seam(&owner, at, |state| {
                 jojobot_domain::log::claims::import::reconcile_kinds(
                     state,
                     &jojobot_domain::memory::kinds::SHIPPED,
@@ -346,10 +342,9 @@ pub async fn declare_the_kinds_once(
 /// **Append the events `plan` makes over the claims State the seam holds**, and answer
 /// how many. The plan reads the State the startup passes are admitted against, so what
 /// it appends is in that State when this returns, and the log is not read again. The
-/// batch commits through the seam's own staging. An empty plan appends no batch.
+/// batch commits as every other write does. An empty plan appends no batch.
 async fn append_over_the_seam(
     writer: &Writer,
-    pool: &sql::Pool,
     at: Timestamp,
     plan: impl FnOnce(
         &jojobot_domain::log::claims::State,
@@ -358,37 +353,19 @@ async fn append_over_the_seam(
     let seam = writer.seam().ok_or_else(|| {
         ClaimsImportError::Store("the event log is not open on this writer".into())
     })?;
-    seam.catch_up()
-        .await
-        .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
-    let events = seam.read_claims(plan);
-    if events.is_empty() {
-        return Ok(0);
+    seam.catch_up().await.map_err(seam_failed)?;
+    let members: Vec<_> = seam
+        .read_claims(plan)
+        .into_iter()
+        .map(Member::Claims)
+        .collect();
+    let count = members.len();
+    if count > 0 {
+        seam.submit_members(None, members, at)
+            .await
+            .map_err(seam_failed)?;
     }
-    let count = events.len();
-    let mut tx = pool
-        .writer()
-        .begin()
-        .await
-        .map_err(|e| ClaimsImportError::Store(sql::why(&e)))?;
-    let pending = seam
-        .stage_members(
-            &mut tx,
-            events.into_iter().map(Member::Claims).collect(),
-            at,
-        )
-        .await
-        .map_err(|e| ClaimsImportError::Refused(e.to_string()))?;
-    match sql::commit(tx).await {
-        Ok(()) => {
-            pending.committed();
-            Ok(count)
-        }
-        Err(error) => {
-            pending.unknown();
-            Err(sql::store_error::<ClaimsImportError>(error))
-        }
-    }
+    Ok(count)
 }
 
 /// **Two records cannot hold one identity.** An identity derives from the handle a
@@ -478,34 +455,91 @@ mod tests {
         writer.drain().await;
     }
 
+    /// **The boot reconcile commits through the log port**, as every other write does, so it
+    /// needs no row of the store. An append the log did not take is a failure to reach the
+    /// store, which the next start may pass, and it leaves the State as it was.
+    #[tokio::test]
+    async fn the_boot_reconcile_commits_through_the_log_port() {
+        use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
+        let log = InMemoryLog::default();
+        let world = crate::testing::log_harness::LogHarness::bare_over_store(std::sync::Arc::new(
+            log.clone(),
+        ))
+        .await;
+        let writer = world.writer();
+        let held = world.read_claims(|state| state.declared_kinds().len());
+        let shipped = [DeclaredType::new(
+            "pledge",
+            vec![jojobot_domain::memory::types::Field::new(
+                "witness",
+                jojobot_domain::memory::types::ValueType::Text,
+            )],
+        )];
+        let supplied = Provisions::default();
+        let reconcile = || {
+            reconcile_supply_list_once(
+                &writer,
+                &supplied,
+                &shipped,
+                &[],
+                Timestamp::UNIX_EPOCH,
+                jiff::civil::date(1970, 1, 1),
+            )
+        };
+        let pledge = || {
+            world.read_claims(|state| {
+                state
+                    .declared(&jojobot_domain::log::ObjectId("pledge".into()))
+                    .is_some()
+            })
+        };
+
+        log.inject(Fault::BetweenMembers).await;
+        let lost = reconcile().await.expect_err("the log took nothing");
+        assert!(lost.heals_on_restart(), "{lost:?}");
+        assert!(!pledge());
+
+        assert_eq!(reconcile().await, Ok(1));
+        assert!(pledge());
+        assert_eq!(
+            reconcile().await,
+            Ok(0),
+            "a list the log holds appends nothing"
+        );
+        assert_eq!(
+            world.read_claims(|state| state.declared_kinds().len()),
+            held
+        );
+    }
+
     /// **Which variant each way the seam can refuse to stage the import reaches the
     /// boot as**, and whether a restart can heal it. A batch admission refuses is
     /// a row this build will not take, and a failed read or write of the log is a
     /// failure to reach the store; neither is an event the build cannot read.
     #[test]
     fn a_failure_to_stage_the_import_reaches_the_boot_as_what_it_is() {
-        let refused = staging_failed(LedgerError::Refused("a handle nothing binds".into()));
+        let refused = seam_failed(LedgerError::Refused("a handle nothing binds".into()));
         assert!(
             matches!(refused, ClaimsImportError::Refused(_)),
             "{refused:?}"
         );
         assert!(!refused.heals_on_restart(), "a refused batch fails again");
 
-        let store = staging_failed(LedgerError::Store("connection lost".into()));
+        let store = seam_failed(LedgerError::Store("connection lost".into()));
         assert!(matches!(store, ClaimsImportError::Store(_)), "{store:?}");
         assert!(
             store.heals_on_restart(),
             "a store error may pass on the next start"
         );
 
-        let unknown = staging_failed(LedgerError::Indeterminate);
+        let unknown = seam_failed(LedgerError::Indeterminate);
         assert!(
             matches!(unknown, ClaimsImportError::Indeterminate),
             "{unknown:?}"
         );
         assert!(unknown.heals_on_restart());
 
-        let taken = staging_failed(LedgerError::Conflict);
+        let taken = seam_failed(LedgerError::Conflict);
         assert!(matches!(taken, ClaimsImportError::Store(_)), "{taken:?}");
         assert!(
             taken.heals_on_restart(),

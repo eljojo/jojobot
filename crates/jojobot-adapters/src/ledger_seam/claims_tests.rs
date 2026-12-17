@@ -543,7 +543,6 @@ async fn a_seam_opened_before_the_reconcile_knows_the_declaration_it_appended() 
     )];
     let events = crate::claims_import::reconcile_supply_list_once(
         &writer,
-        &store,
         &provisions,
         &shipped,
         &["pledge".to_string()],
@@ -615,7 +614,7 @@ async fn the_kind_step_archives_a_shipped_kind_the_build_no_longer_ships() {
         "the planted kind is live"
     );
 
-    let appended = crate::claims_import::declare_the_kinds_once(&writer, &store, at)
+    let appended = crate::claims_import::declare_the_kinds_once(&writer, at)
         .await
         .expect("the kind step runs");
     assert_eq!(appended, 1, "one revision: the dropped kind's object");
@@ -626,7 +625,7 @@ async fn the_kind_step_archives_a_shipped_kind_the_build_no_longer_ships() {
         "the dropped kind keeps its object, archived, in the State the seam holds"
     );
     assert_eq!(
-        crate::claims_import::declare_the_kinds_once(&writer, &store, at)
+        crate::claims_import::declare_the_kinds_once(&writer, at)
             .await
             .expect("the kind step runs again"),
         0,

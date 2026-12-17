@@ -75,7 +75,6 @@ async fn a_kind_declaration_in_the_state_keeps_every_key_the_rows_keep() {
             .normalized();
         jojobot_adapters::claims_import::reconcile_supply_list_once(
             &seamed(pool).await,
-            pool,
             &Provisions::default(),
             std::slice::from_ref(&held),
             &["pledge".to_string()],

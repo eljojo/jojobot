@@ -99,14 +99,12 @@ async fn loaded(pool: sqlx::MySqlPool) -> (HeartbeatHome, ServedState) {
     );
     jojobot_adapters::claims_import::declare_the_kinds_once(
         &folded.writer(),
-        &pool,
         jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
     )
     .await
     .expect("the shipped kinds reach the log");
     jojobot_adapters::claims_import::reconcile_supply_list_once(
         &folded.writer(),
-        &pool,
         &jojobot_domain::memory::owned::Provisions::default(),
         &shipped,
         &names,

@@ -799,17 +799,13 @@ async fn declare_the_kinds(
     store: &Dolt,
     clock: &Clock,
 ) -> anyhow::Result<()> {
-    jojobot_adapters::claims_import::declare_the_kinds_once(
-        &served.writer(),
-        store.pool(),
-        clock.now(),
-    )
-    .await
-    .map_err(|why| {
-        let line = format!("the kinds could not be declared at startup: {why}");
-        tracing::error!("{line}");
-        anyhow::anyhow!("{line}")
-    })?;
+    jojobot_adapters::claims_import::declare_the_kinds_once(&served.writer(), clock.now())
+        .await
+        .map_err(|why| {
+            let line = format!("the kinds could not be declared at startup: {why}");
+            tracing::error!("{line}");
+            anyhow::anyhow!("{line}")
+        })?;
     Ok(())
 }
 
@@ -877,7 +873,6 @@ pub async fn reconcile_claims_supply(
 ) -> Result<usize, jojobot_adapters::claims_import::ClaimsImportError> {
     let appended = jojobot_adapters::claims_import::reconcile_supply_list_once(
         writer,
-        store.pool(),
         supplied,
         &effective_shipped_declarations(store).await.map_err(|e| {
             jojobot_adapters::claims_import::ClaimsImportError::Store(e.to_string())

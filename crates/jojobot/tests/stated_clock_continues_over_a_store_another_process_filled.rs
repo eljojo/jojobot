@@ -63,13 +63,9 @@ async fn stamp_of_a_beat_over(
             .open_ledgers(seeding.pool())
             .await
             .expect("the State replays");
-        jojobot_adapters::claims_import::declare_the_kinds_once(
-            &writer,
-            seeding.pool(),
-            Timestamp::UNIX_EPOCH,
-        )
-        .await
-        .expect("the shipped kinds");
+        jojobot_adapters::claims_import::declare_the_kinds_once(&writer, Timestamp::UNIX_EPOCH)
+            .await
+            .expect("the shipped kinds");
         jojobot_adapters::mail_import::import_mail_once(
             &writer,
             seeding.pool(),
@@ -150,13 +146,9 @@ async fn stamp_of_a_beat_over(
             .open_ledgers(seeding.pool())
             .await
             .expect("the State replays");
-        jojobot_adapters::claims_import::declare_the_kinds_once(
-            &writer,
-            seeding.pool(),
-            Timestamp::UNIX_EPOCH,
-        )
-        .await
-        .expect("the shipped kinds");
+        jojobot_adapters::claims_import::declare_the_kinds_once(&writer, Timestamp::UNIX_EPOCH)
+            .await
+            .expect("the shipped kinds");
         let clock = jojobot_domain::clock::Clock::stating(jiff::civil::date(2026, 5, 31));
         jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
             .serialised_by(writer.serial())
