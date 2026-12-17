@@ -598,7 +598,56 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::json_of;
+    use crate::mailboxes::testing::{counting_handler, counts, owning, send};
+    use rmcp::handler::server::wrapper::Parameters;
     use rmcp::model::ErrorData;
+
+    /// App and bot counts leave mail new; one metadata read supplies counts and age.
+    /// The next delivery still carries the complete body as fresh mail.
+    #[tokio::test]
+    async fn counting_takes_no_delivery_and_leaves_nothing_owed() {
+        let (handler, faults) = counting_handler();
+        let reader = owning(&handler, "gamma").await;
+        let sent = send(&handler, "gamma", "epsilon", "the shipment landed").await;
+        let spec = serde_json::from_value(serde_json::json!({
+            "name": "alpha", "operations": [{"operation": "mailbox_counts"}]
+        }))
+        .unwrap();
+        let app = AppPrincipal::from_spec(&spec, &"a".repeat(64)).unwrap();
+        let reads = faults.reads();
+        let answer = mailbox_counts(Call {
+            handler: handler.clone(),
+            app,
+            stamp: AppStamp {
+                app: "alpha".into(),
+                grant: "mailbox_counts".into(),
+                received_at: "2026-09-01T00:00:00Z".into(),
+            },
+            body: serde_json::json!({}),
+        })
+        .await;
+        let Answer::Done(answer) = answer else {
+            panic!("counts were not served: {answer:?}");
+        };
+        let rows = answer["boxes"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["bot"] == "bot:gamma").unwrap();
+        assert_eq!(row["new"], 1);
+        assert_eq!(row["oldest_new_sent_at"], sent["sent_at"]);
+        assert_eq!(faults.reads() - reads, 1);
+        let counted = counts(&handler, "gamma").await;
+        assert_eq!(counted["mailbox"], "gamma");
+        assert_eq!(counted["counts"]["new"], row["new"]);
+        assert_eq!(counted["counts"]["read"], 0);
+        assert_eq!(counted["counts"]["total"], 1);
+        assert_eq!(counted["delivered"], false);
+        assert!(counted["messages"].is_null() && counted["leftovers"].is_null());
+        let args = serde_json::from_value(serde_json::json!({"sid": reader})).unwrap();
+        let delivery = json_of(&handler.read_mailbox(Parameters(args)).await.unwrap());
+        assert_eq!(delivery["count"], 1);
+        assert_eq!(delivery["messages"][0]["seen_before"], false);
+        assert_eq!(delivery["messages"][0]["body"], "the shipment landed");
+    }
 
     /// **A verb's protocol error is the caller's only when it says invalid params.**
     /// Both halves in one read: invalid params is a 422 with the message, and any
