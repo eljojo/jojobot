@@ -518,7 +518,10 @@ impl IndexedMailboxes {
                 .iter()
                 .filter_map(|handle| claims.resolve(&handle.0))
                 .collect();
+            // A mention of a numbered member, `topic:widgets/32`, names the thing
+            // before the slash.
             let wanted_handle = |handle: &str| {
+                let handle = handle.split_once('/').map_or(handle, |(thing, _)| thing);
                 claims
                     .wearer_of(handle)
                     .is_some_and(|object| wanted.contains(claims.survivor(object)))

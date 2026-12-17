@@ -741,23 +741,6 @@ async fn a_merge_serves_the_survivor_as_the_sender_of_mail_the_folded_bot_sent()
 /// mail**: the hit serves the handle as the mail State does, with no write to mail.
 #[tokio::test]
 async fn a_rename_onto_a_handle_mail_names_as_unknown_serves_it_as_known() {
-    async fn rename(board: &Board, from: &str, to: &str) {
-        board
-            ._world
-            .writes
-            .rename_entity(
-                &EntityId(from.into()),
-                &EntityId(to.into()),
-                None,
-                jiff::civil::date(2026, 7, 2),
-                jojobot_domain::memory::Override::none(),
-                None,
-            )
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
-    }
     let board = Board::new(true).await;
     rename(&board, "person:milhouse", "person:nelson").await;
     board.post("the kiln is for @person:milhouse").await;
@@ -774,4 +757,74 @@ async fn a_rename_onto_a_handle_mail_names_as_unknown_serves_it_as_known() {
         state[0].body
     );
     assert_eq!(board.hits("kiln")[0].body, state[0].body);
+}
+
+/// **A rename of a collection re-reads mail that names it with a number it does
+/// not hold**: the hit serves what the mail State serves, with no write to mail.
+/// A number it holds is served as the member's own handle, so only a missing
+/// number keeps the collection's handle in the text.
+#[tokio::test]
+async fn a_rename_of_a_collection_rereads_mail_naming_a_number_it_lacks() {
+    let board = Board::new(true).await;
+    let collection = EntityId("topic:widgets".into());
+    let member = EntityId("thing:kettle".into());
+    let writes = &board._world.writes;
+    for (handle, name, parent) in [
+        (&collection, "Widgets", None),
+        (&member, "Kettle", Some(collection.clone())),
+    ] {
+        writes
+            .add_entity(NewEntity {
+                parent,
+                ..NewEntity::new(handle.clone(), name, "fixture")
+            })
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    for (subject, key, value) in [
+        (&collection, "numbers_by", "number"),
+        (&member, "number", "32"),
+    ] {
+        let mut fact = jojobot_domain::memory::NewFact::about(
+            subject.clone(),
+            "numbered",
+            jiff::civil::date(2026, 7, 1),
+        );
+        fact.fields = [(key.to_string(), value.to_string())].into();
+        fact.sets = [key.to_string()].into();
+        writes.capture(fact).await.unwrap().written().unwrap();
+    }
+    board.post("the lid is on @topic:widgets/7").await;
+    let premise = board.hits("lid")[0].body.clone();
+    assert!(
+        premise.contains("@topic:widgets/7"),
+        "the premise: a number the collection does not hold keeps its handle: {premise}"
+    );
+    rename(&board, "topic:widgets", "topic:gamma").await;
+    let state = board.mail.scan_messages().await.unwrap();
+    assert_ne!(
+        state[0].body, premise,
+        "the premise: the rename moves the State"
+    );
+    assert_eq!(board.hits("lid")[0].body, state[0].body);
+}
+
+async fn rename(board: &Board, from: &str, to: &str) {
+    board
+        ._world
+        .writes
+        .rename_entity(
+            &EntityId(from.into()),
+            &EntityId(to.into()),
+            None,
+            jiff::civil::date(2026, 7, 2),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
 }
