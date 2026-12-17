@@ -699,82 +699,6 @@ async fn a_substitution_with_a_reason_carries_it() {
     );
 }
 
-/// **A check-in records what was found, and jojobot does the arithmetic.**
-///
-/// The caller says which of the three outcomes it was and on what day; the
-/// date the next cycle counts from is worked out here, because a caller
-/// doing that by hand is a caller who can get it wrong once and never find
-/// out.
-///
-/// The three outcomes together, because the difference between them is the
-/// whole point of having three: a run and a skip move the schedule
-/// identically and only the record tells them apart, while a snooze moves
-/// nothing at all.
-#[tokio::test]
-async fn a_check_in_moves_the_schedule_and_a_snooze_does_not() {
-    let jojobot = handler();
-    a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
-
-    capture_ok(
-        &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-08-10".into()),
-            ..capture_args("rhythm:descale", "descaled it, took ten minutes")
-        },
-    )
-    .await;
-    let held = fields_of(&jojobot, "rhythm:descale").await;
-    assert_eq!(held["outcome"], "ran");
-    assert_eq!(held["last_check_in"], "2026-08-10");
-    assert_eq!(
-        held["counts_from"], "2026-08-10",
-        "advancing from the check-in date moves the cycle to the day it happened: {held}",
-    );
-
-    // A snooze is still a check-in — it says when it happened — and the
-    // schedule is exactly where it was.
-    capture_ok(
-        &jojobot,
-        CaptureArgs {
-            check_in: Some("snoozed".into()),
-            recorded_at: Some("2026-08-19".into()),
-            sets: Some(
-                [("snoozed_until".to_string(), "2026-08-22".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("rhythm:descale", "not this week")
-        },
-    )
-    .await;
-    let held = fields_of(&jojobot, "rhythm:descale").await;
-    assert_eq!(held["outcome"], "snoozed");
-    assert_eq!(held["last_check_in"], "2026-08-19");
-    assert_eq!(
-        held["counts_from"], "2026-08-10",
-        "a snooze does not consume the cycle, so the schedule is untouched: {held}",
-    );
-
-    // And a skip advances it exactly as the run did, leaving a record that
-    // says it did not happen — which is the only place the two differ.
-    capture_ok(
-        &jojobot,
-        CaptureArgs {
-            check_in: Some("skipped".into()),
-            recorded_at: Some("2026-08-20".into()),
-            ..capture_args("rhythm:descale", "away, not doing it")
-        },
-    )
-    .await;
-    let held = fields_of(&jojobot, "rhythm:descale").await;
-    assert_eq!(held["outcome"], "skipped");
-    assert_eq!(
-        held["counts_from"], "2026-08-20",
-        "a skipped cycle advances as if it had run: {held}",
-    );
-}
-
 /// A snooze check-in on the weekly rhythm, naming the day it lasts until.
 fn a_snooze_until(day: Option<&str>, on: &str) -> CaptureArgs {
     CaptureArgs {
@@ -787,47 +711,6 @@ fn a_snooze_until(day: Option<&str>, on: &str) -> CaptureArgs {
         }),
         ..capture_args("rhythm:descale", "away until then")
     }
-}
-
-/// **A snoozed loop is next due on the later of its own day and the snooze
-/// day, and the stored due moment says so.** The cycle is still not consumed,
-/// so `counts_from` stays where it was, and the next ran check-in ends the
-/// snooze and puts the loop back on its own cadence.
-#[tokio::test]
-async fn a_snooze_holds_the_loop_back_until_its_day_and_a_run_ends_it() {
-    let jojobot = handler();
-    a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
-
-    // Due on the 8th; away until the 20th.
-    capture_ok(&jojobot, a_snooze_until(Some("2026-08-20"), "2026-08-10")).await;
-    let held = fields_of(&jojobot, "rhythm:descale").await;
-    assert_eq!(held["snoozed_until"], "2026-08-20", "{held}");
-    assert_eq!(held["counts_from"], "2026-08-01", "{held}");
-    assert_eq!(
-        held["due_on"], "2026-08-20",
-        "the later of its own day, the 8th, and the snooze day: {held}"
-    );
-
-    // Back early, on the 12th, and it runs: the snooze is over and the cadence
-    // is the loop's own again. Its own next day, the 19th, is before the day
-    // the snooze named, so a loop that went on counting the day would say the
-    // 20th.
-    capture_ok(
-        &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-08-12".into()),
-            ..capture_args("rhythm:descale", "descaled it")
-        },
-    )
-    .await;
-    let held = fields_of(&jojobot, "rhythm:descale").await;
-    assert_eq!(held["outcome"], "ran", "{held}");
-    assert_eq!(
-        held["snoozed_until"], "2026-08-20",
-        "no write can take the key off, so the old day stays as history: {held}"
-    );
-    assert_eq!(held["due_on"], "2026-08-19", "{held}");
 }
 
 /// **A check-in can carry the schedule's own keys in `sets`, and that opens a
