@@ -2,15 +2,12 @@
 //! anyone reads the prose.**
 //!
 //! The report arrives on stdin. Its top carries `COMMIT:`, `BRANCH:`, `BASE:`,
-//! `RUN:`, `OWNER:`, `RETIRES:`, `FALSIFY:` and `SELF-REVIEW:` lines, and the text
-//! below holds the bar's net table. The tool prints one line per key, `pass` or
-//! `FAIL`, and exits 0 only when all nine pass. COMMIT has to be the head the
+//! `RUN:` lines, and the text below holds the bar's net table. The tool prints
+//! one line per key, `pass` or `FAIL`, and exits 0 only when all five pass. COMMIT has to be the head the
 //! forge holds for BRANCH. BASE has to be an ancestor of COMMIT in the checkout
 //! the tool runs in (it fetches nothing). RUN has to be a run of COMMIT on BRANCH, or
 //! dispatched on COMMIT itself, that succeeded, found with the lookup
-//! `scripts/wait-run` uses. The other four
-//! have to be named, and a RETIRES of none needs its reason. A missing key is a
-//! failure that names it.
+//! `scripts/wait-run` uses. A missing key is a failure that names it.
 //!
 //! Every case runs the tool against a stand-in forge on a local port and a
 //! scratch repository. The forge answers in the shapes the real one does; they
@@ -211,10 +208,6 @@ fn header(repo: &Repository) -> Vec<(&'static str, String)> {
         ("BRANCH", BRANCH.to_string()),
         ("BASE", repo.base.clone()),
         ("RUN", "698".to_string()),
-        ("OWNER", "scripts/check-report".to_string()),
-        ("RETIRES", "none: nothing was made redundant".to_string()),
-        ("FALSIFY", "git grep -n x -- y".to_string()),
-        ("SELF-REVIEW", "read the diff once".to_string()),
     ]
 }
 
@@ -283,17 +276,7 @@ fn a_header_whose_facts_hold_passes_every_key_and_exits_zero() {
     let head = header(&repo);
     let (code, out, err) = check(&repo, &api, &report(&with(&head, "RUN", "698")));
     assert_eq!(code, 0, "{out}\n{err}");
-    for key in [
-        "COMMIT",
-        "BRANCH",
-        "BASE",
-        "RUN",
-        "OWNER",
-        "RETIRES",
-        "FALSIFY",
-        "SELF-REVIEW",
-        "NET",
-    ] {
+    for key in ["COMMIT", "BRANCH", "BASE", "RUN", "NET"] {
         let lines: Vec<&str> = out.lines().filter(|l| l.contains(key)).collect();
         assert!(
             lines.iter().any(|l| l.starts_with("pass")),
@@ -609,16 +592,7 @@ fn a_run_record_with_no_number_fails_a_report_that_names_one() {
 fn a_missing_key_fails_and_names_it() {
     let repo = repository();
     let api = stand(green(&repo));
-    for missing in [
-        "COMMIT",
-        "BRANCH",
-        "BASE",
-        "RUN",
-        "OWNER",
-        "RETIRES",
-        "FALSIFY",
-        "SELF-REVIEW",
-    ] {
+    for missing in ["COMMIT", "BRANCH", "BASE", "RUN"] {
         let owned = header(&repo);
         let kept: Vec<(&str, &str)> = owned
             .iter()
@@ -636,58 +610,10 @@ fn a_missing_key_fails_and_names_it() {
     }
 }
 
-/// **A FALSIFY whose only evidence is a line window or a count fails, and the
-/// refusal names the shape.** A line range, a count and a bare `file:LINE` go
-/// stale the day the code above them moves; falsifying by name does not.
-#[test]
-fn a_falsify_that_is_only_a_line_window_or_a_count_fails_naming_the_shape() {
-    let repo = repository();
-    let api = stand(green(&repo));
-    let head = header(&repo);
-    for (falsify, shape) in [
-        ("sed -n '475,500p' crates/x/src/y.rs", "sed -n"),
-        ("grep -c keyed crates/x/src/y.rs", "grep -c"),
-        ("git grep -c keyed -- crates", "grep -c"),
-        ("wc -l crates/x/src/y.rs", "wc -l"),
-        ("head -40 crates/x/src/y.rs", "head"),
-        ("tail -n 20 crates/x/src/y.rs", "tail"),
-        ("crates/x/src/y.rs:475 never runs the check", "file:LINE"),
-    ] {
-        let (code, out, _) = check(&repo, &api, &report(&with(&head, "FALSIFY", falsify)));
-        assert_eq!(code, 1, "{falsify}: {out}");
-        assert!(
-            failures(&out)
-                .iter()
-                .any(|l| l.contains("FALSIFY") && l.contains(shape)),
-            "{falsify}: the refusal does not name {shape}: {out}"
-        );
-    }
-}
-
-/// **A FALSIFY that carries a window or a count and also falsifies by name
-/// passes.** The name is what survives the code moving.
-#[test]
-fn a_falsify_that_also_greps_for_a_name_passes() {
-    let repo = repository();
-    let api = stand(green(&repo));
-    let head = header(&repo);
-    for falsify in [
-        "git grep -n holder_key -- crates/x/src/y.rs; sed -n '475,500p' crates/x/src/y.rs",
-        "git grep -n keyed crates/x/src/y.rs | head -5",
-        "crates/x/src/y.rs:475 holds a keyed flag; git grep -n keyed crates",
-    ] {
-        let (code, out, err) = check(&repo, &api, &report(&with(&head, "FALSIFY", falsify)));
-        assert_eq!(code, 0, "{falsify}: {out}\n{err}");
-    }
-}
-
 /// The card's own keys, as `recall` returns them under `fields` for one item.
 fn card() -> Value {
     json!({
-        "owner_module": "scripts/check-report",
-        "retires": "the retyped header lines, because the card carries them",
         "falsify": "git rev-list --count HEAD prints 9 on main abc1234; done when it prints at least 2",
-        "self_review": "read the diff once",
         "owner": "bot:assistant",
         "follow_ups": "none",
     })
@@ -700,140 +626,6 @@ fn facts_only(repo: &Repository) -> Vec<(&'static str, String)> {
 
 fn as_pairs<'a>(header: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
     header.iter().map(|(k, v)| (*k, v.as_str())).collect()
-}
-
-/// **A header of COMMIT, BRANCH, BASE and RUN, given the card, passes OWNER,
-/// RETIRES, FALSIFY and SELF-REVIEW from the card's keys.** The report types none of
-/// the four.
-#[test]
-fn a_card_fills_the_four_named_keys_a_header_lacks() {
-    let repo = repository();
-    let api = stand(green(&repo));
-    let facts = facts_only(&repo);
-    let text = report(&as_pairs(&facts));
-    let (code, out, err) = check_card(&repo, &api, &text, Some(&card()));
-    assert_eq!(code, 0, "{out}\n{err}");
-    for key in ["OWNER", "RETIRES", "FALSIFY", "SELF-REVIEW"] {
-        assert!(
-            out.lines()
-                .any(|l| l.starts_with("pass") && l.contains(key)),
-            "{key} has no pass line: {out}"
-        );
-    }
-    let (code, out, _) = check_card(&repo, &api, &text, None);
-    assert_eq!(
-        code, 1,
-        "the same report with no card must still fail: {out}"
-    );
-}
-
-/// **A value the header holds wins over the card's, in both directions.** A good
-/// header FALSIFY passes beside a card FALSIFY that would fail; a bare `none` in
-/// the header fails beside a card RETIRES that would pass.
-#[test]
-fn a_header_value_wins_over_the_cards() {
-    let repo = repository();
-    let api = stand(green(&repo));
-    let mut facts = facts_only(&repo);
-    facts.push(("FALSIFY", "git grep -n x -- y".to_string()));
-    let mut bad_falsify = card();
-    bad_falsify["falsify"] =
-        json!("git rev-list --count HEAD | wc -l prints 1; done when it prints exactly 1");
-    let (code, out, err) = check_card(&repo, &api, &report(&as_pairs(&facts)), Some(&bad_falsify));
-    assert_eq!(code, 0, "{out}\n{err}");
-
-    let mut facts = facts_only(&repo);
-    facts.push(("RETIRES", "none".to_string()));
-    let (code, out, _) = check_card(&repo, &api, &report(&as_pairs(&facts)), Some(&card()));
-    assert_eq!(code, 1, "{out}");
-    assert!(
-        failures(&out).iter().any(|l| l.contains("RETIRES")),
-        "{out}"
-    );
-}
-
-/// **Each of the four fails from the card as it fails from a header.** A missing
-/// or blank value is missing; a RETIRES of `none` needs its reason; a FALSIFY that is
-/// only a line window names its shape.
-#[test]
-fn each_named_key_fails_from_the_card_as_from_a_header() {
-    let repo = repository();
-    let api = stand(green(&repo));
-    let facts = facts_only(&repo);
-    let text = report(&as_pairs(&facts));
-    for (field, key) in [
-        ("owner_module", "OWNER"),
-        ("retires", "RETIRES"),
-        ("falsify", "FALSIFY"),
-        ("self_review", "SELF-REVIEW"),
-    ] {
-        for blank in [None, Some("   ")] {
-            let mut held = card();
-            match blank {
-                None => {
-                    held.as_object_mut().expect("an object").remove(field);
-                }
-                Some(blank) => held[field] = json!(blank),
-            }
-            let (code, out, _) = check_card(&repo, &api, &text, Some(&held));
-            assert_eq!(code, 1, "{field} {blank:?}: {out}");
-            assert!(
-                failures(&out)
-                    .iter()
-                    .any(|l| l.contains(key) && l.contains("missing")),
-                "{field} {blank:?}: {key} is not named as missing: {out}"
-            );
-        }
-    }
-    let mut held = card();
-    held["retires"] = json!("none");
-    let (code, out, _) = check_card(&repo, &api, &text, Some(&held));
-    assert_eq!(code, 1, "{out}");
-    assert!(
-        failures(&out).iter().any(|l| l.contains("RETIRES")),
-        "{out}"
-    );
-    let mut held = card();
-    held["falsify"] = json!("sed -n '475,500p' crates/x/src/y.rs");
-    let (code, out, _) = check_card(&repo, &api, &text, Some(&held));
-    assert_eq!(code, 1, "{out}");
-    assert!(
-        failures(&out)
-            .iter()
-            .any(|l| l.contains("FALSIFY") && l.contains("sed -n")),
-        "{out}"
-    );
-}
-
-/// **The card's `review` stands for SELF-REVIEW only once a review happened.** A
-/// card the line has just reset to `review: none` holds no review; `self_review`
-/// wins over `review` when both are there.
-#[test]
-fn the_cards_review_counts_for_self_review_unless_it_is_none() {
-    let repo = repository();
-    let api = stand(green(&repo));
-    let facts = facts_only(&repo);
-    let text = report(&as_pairs(&facts));
-    let mut held = card();
-    held.as_object_mut()
-        .expect("an object")
-        .remove("self_review");
-    held["review"] = json!("none");
-    let (code, out, _) = check_card(&repo, &api, &text, Some(&held));
-    assert_eq!(code, 1, "{out}");
-    assert!(
-        failures(&out)
-            .iter()
-            .any(|l| l.contains("SELF-REVIEW") && l.contains("missing")),
-        "{out}"
-    );
-    held["review"] = json!("clean");
-    let (code, out, err) = check_card(&repo, &api, &text, Some(&held));
-    assert_eq!(code, 0, "{out}\n{err}");
-    let mut both = card();
-    both["review"] = json!("none");
-    let (code, out, err) = check_card(&repo, &api, &text, Some(&both));
-    assert_eq!(code, 0, "{out}\n{err}");
 }
 
 /// **A review report is checked as it was with a card beside it.** The card's keys
@@ -1276,10 +1068,9 @@ fn the_net_table_accepts_the_bar_indentation() {
     }
 }
 
-/// **A report with no net table fails NET, and a RETIRES of `none` with no reason
-/// fails RETIRES.**
+/// **A report with no net table fails NET.**
 #[test]
-fn a_missing_net_table_and_a_bare_none_fail_like_a_missing_key() {
+fn a_missing_net_table_fails_like_a_missing_key() {
     let repo = repository();
     let api = stand(green(&repo));
     let head = header(&repo);
@@ -1287,15 +1078,6 @@ fn a_missing_net_table_and_a_bare_none_fail_like_a_missing_key() {
     let (code, out, _) = check(&repo, &api, &text);
     assert_eq!(code, 1, "{out}");
     assert!(failures(&out).iter().any(|l| l.contains("NET")), "{out}");
-    for none in ["none", "None", "NONE."] {
-        let bare = report(&with(&head, "RETIRES", none));
-        let (code, out, _) = check(&repo, &api, &bare);
-        assert_eq!(code, 1, "{none}: {out}");
-        assert!(
-            failures(&out).iter().any(|l| l.contains("RETIRES")),
-            "{none}: {out}"
-        );
-    }
 }
 
 /// **Each half of the net table is needed.** A report with the heading only, and

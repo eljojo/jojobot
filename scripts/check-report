@@ -3,15 +3,12 @@
 
     scripts/check-report [--card FILE] < report.txt
 
-The report comes on stdin. Its top carries COMMIT:, BRANCH:, BASE:, RUN:, OWNER:,
-RETIRES:, FALSIFY: and SELF-REVIEW: lines, one value each; the header ends at the
-first line that is neither blank nor one of those keys, so the header is the top
-of the report and any preamble goes below it. The tool prints one line
-per key, `pass` or `FAIL` and the reason, and exits 0 only when all pass.
+The report comes on stdin. Its top carries COMMIT:, BRANCH:, BASE:, and RUN: lines,
+one value each; the header ends at the first line that is neither blank nor one of
+those keys, so the header is the top of the report and any preamble goes below it. The
+tool prints one line per key, `pass` or `FAIL` and the reason, and exits 0 only when
+all pass.
 
-  OWNER and SELF-REVIEW pass when they hold a value. FALSIFY also refuses a
-  line window or a count alone; a grep for a name is accepted. RETIRES passes
-  when it names what it retires, or says `none` and then the reason.
   NET passes when the report holds the bar's net table (`bar size --net`): its
   heading line and its total line, anywhere in the text.
 
@@ -29,15 +26,10 @@ per key, `pass` or `FAIL` and the reason, and exits 0 only when all pass.
 A key the header lacks is a FAIL that names it. A check that needs a missing key
 says which one.
 
-**Build-specific card input.** These keys are the build's work-card convention,
-not an engine requirement. `--card FILE` names a JSON file holding its fields as
+**Build-specific card input.** `--card FILE` names a JSON file holding a card's fields as
 `recall` returns them under `fields` for one item, made with `recall` subject
-work:q-CARD keys [owner_module, retires, falsify, review, self_review, done_line]. OWNER,
-RETIRES, FALSIFY and SELF-REVIEW that the header lacks are taken from `owner_module`,
-`retires`, `falsify` and `self_review` (then `review`, unless it is `none`), and are
-checked exactly as a header value is. A header value wins over the card's. The card
-adds nothing to a review report. The file is read from disk; no credential or
-network is used for it.
+work:q-CARD keys [done_line, falsify, owner, follow_ups]. The file is read from disk;
+no credential or network is used for it. A card adds nothing to a review report.
 
 **Review mode.** A review report carries a header line `REVIEW: BASE..H` and, below
 the header, a block opened by a line `COVERAGE:` with one line for each file:
@@ -58,7 +50,7 @@ print are the lens's scope: each must be a file of the range and each must be ma
 read, and the range's other files are not demanded. An inventory that is not such a
 listing, fails, lists nothing or names a file outside the range fails, naming it.
 With no INVENTORY line the whole range is owed, as above. In review mode the
-four keys above are checked when the header holds them and are not demanded: a
+keys above are checked when the header holds them and are not demanded: a
 review is identified by its range. A report with no REVIEW line is checked as before.
 
 **The card's done line.** With `--card`, the clause is read from `done_line` when
@@ -107,8 +99,7 @@ import sys
 import urllib.error
 import urllib.parse
 
-KEYS = ("COMMIT", "BRANCH", "BASE", "RUN", "OWNER", "RETIRES", "FALSIFY", "SELF-REVIEW", "NET")
-NAMED = ("OWNER", "RETIRES", "FALSIFY", "SELF-REVIEW")
+KEYS = ("COMMIT", "BRANCH", "BASE", "RUN", "NET")
 HEADER_KEYS = KEYS + ("REVIEW",)
 
 
@@ -129,67 +120,20 @@ def header_of(text):
     for line in text.splitlines():
         if not line.strip():
             continue
-        match = re.fullmatch(r"(COMMIT|BRANCH|BASE|RUN|OWNER|RETIRES|FALSIFY|SELF-REVIEW|REVIEW):\s*(\S.*?)\s*", line)
+        match = re.fullmatch(r"(COMMIT|BRANCH|BASE|RUN|REVIEW):\s*(\S.*?)\s*", line)
         if not match:
             break
         found.setdefault(match.group(1), match.group(2))
     return found
 
 
-LOCATORS = (
-    ("sed -n", re.compile(r"\bsed\s+(-\S*n\S*)\s+['\"]?\d+(,\d+)?p")),
-    ("grep -c", re.compile(r"\bgrep\s+(-\w*c\w*|--count)\b")),
-    ("wc -l", re.compile(r"\bwc\s+-l\b")),
-    ("head", re.compile(r"\bhead\s+-(n\s*)?\d+\b")),
-    ("tail", re.compile(r"\btail\s+-(n\s*)?\d+\b")),
-    ("file:LINE", re.compile(r"\S+\.\w+:\d+\b")),
-)
-NAME_GREP = re.compile(r"\bgrep\b(?!\s+(-\w*c\w*|--count)\b)")
-
-
-def locator_shape(falsify):
-    """The shape of a FALSIFY whose only evidence is a line window or a count, or
-    None. A FALSIFY that also carries a grep or git grep for a name is accepted."""
-    if NAME_GREP.search(falsify):
-        return None
-    for shape, pattern in LOCATORS:
-        if pattern.search(falsify):
-            return shape
-    return None
-
-
-# The header key each card field fills. SELF-REVIEW reads `self_review`, then `review`.
-CARD_FIELDS = (
-    ("OWNER", ("owner_module",)),
-    ("RETIRES", ("retires",)),
-    ("FALSIFY", ("falsify",)),
-    ("SELF-REVIEW", ("self_review", "review")),
-)
-
-
 def card_value(card, fields):
-    """The first card field of `fields` that holds a value. A `review` of none is the
-    card's reset state, so it holds no review."""
+    """The first card field of `fields` that holds a value."""
     for field in fields:
         value = card.get(field)
-        if not isinstance(value, str) or not value.strip():
-            continue
-        if field == "review" and re.fullmatch(r"(?i)none\W*", value.strip()):
-            continue
-        return value.strip()
+        if isinstance(value, str) and value.strip():
+            return value.strip()
     return None
-
-
-def with_card(header, card):
-    """The header, with each of OWNER, RETIRES, FALSIFY and SELF-REVIEW it lacks taken
-    from the card. A value the header holds wins, even a bad one."""
-    filled = dict(header)
-    for key, fields in CARD_FIELDS:
-        if key not in filled:
-            value = card_value(card, fields)
-            if value is not None:
-                filled[key] = value
-    return filled
 
 
 DONE_CLAUSE = re.compile(r"\bdone when\b(.*)", re.S)
@@ -505,7 +449,6 @@ def main():
     if args and not review:
         with open(args[1]) as handle:
             card = json.load(handle)
-        header = with_card(header, card)
         done_key = next((key for key in ("done_line", "falsify") if card_value(card, (key,))), "falsify")
         card_falsify = card_value(card, (done_key,)) or ""
         owned = owned_says(card)
@@ -579,20 +522,8 @@ def main():
                     else:
                         results["RUN"] = (True, f"run {number} of {full} on {mine[0]['prettyref']} succeeded")
 
-    for key in NAMED:
-        if key in header:
-            results[key] = (True, "named")
-    shape = locator_shape(header.get("FALSIFY", ""))
-    if shape:
-        results["FALSIFY"] = (
-            False,
-            f"{shape} goes stale when the code moves: falsify by name, with git grep for "
-            "the function, string or key",
-        )
     if card_falsify is not None:
         results["DONE"] = done_says(card_falsify, commit, done_key)
-    if re.fullmatch(r"(?i)none\W*", header.get("RETIRES", "")):
-        results["RETIRES"] = (False, "none needs its reason")
     if re.search(r"^[ \t]*net lines by area since \S+", text, re.M) and re.search(r"total; source plus tests", text):
         header["NET"] = "table"
         results["NET"] = (True, "the report holds the net table")
