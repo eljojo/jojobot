@@ -164,7 +164,11 @@ async fn reference(store: &LogMemory, edit: bool) {
         store,
         state(NewFact {
             fields: fields(&w.decision),
-            ..NewFact::about(w.holder.clone(), "keeps the parking rule", date(2026, 6, 2))
+            ..NewFact::about(
+                w.holder.clone(),
+                "narrows to the parking rule",
+                date(2026, 6, 2),
+            )
         }),
     )
     .await;
