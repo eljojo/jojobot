@@ -567,8 +567,8 @@ impl Metrics {
                             run.state,
                             run.last_beat,
                             run.last_beat_on,
+                            run.stated_day,
                             now,
-                            None,
                         ) == SessionState::Active
                     })
                     .count();

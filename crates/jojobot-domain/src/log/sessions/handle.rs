@@ -229,9 +229,10 @@ impl Sessions {
         by: RetiredBy,
         key_hash: String,
         at: Timestamp,
+        day: Option<Date>,
     ) -> Result<(), SessionError> {
         self.to_run(run, at, move |view, run| {
-            super::prepare_rekey(view.sessions, run, by, verifier(key_hash)?, at)
+            super::prepare_rekey(view.sessions, run, by, verifier(key_hash)?, at, day)
         })
         .await
     }

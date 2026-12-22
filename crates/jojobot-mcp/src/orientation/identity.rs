@@ -1279,6 +1279,29 @@ mod tests {
         );
     }
 
+    /// **A boot that read a run as abandoned stored nothing**: a later boot in the earlier day
+    /// reads the same run as still working. A boot that wrote abandoned would answer both days
+    /// the same way.
+    #[tokio::test]
+    async fn a_run_read_as_abandoned_by_a_later_day_is_working_in_the_earlier_one() {
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        let january = sid_of(&boot_on(&jojobot, "gamma", "2026-01-12").await)
+            .expect("a first boot hands back a handle");
+        journal_entry(&jojobot, &january, "set the year up").await;
+
+        let june = boot_on(&jojobot, "gamma", "2026-06-01").await;
+        assert!(
+            sid_of(&june).is_some(),
+            "the quiet run was not offered: {june}"
+        );
+        let back = boot_on(&jojobot, "gamma", "2026-01-13").await;
+        assert!(
+            sid_of(&back).is_none(),
+            "the run reads quiet in January because a June boot read it so: {back}"
+        );
+    }
+
     /// 🚨 **A rule's staleness is read in the day the run states.**
     ///
     /// The boot is where a run states its day, and it was the one read that

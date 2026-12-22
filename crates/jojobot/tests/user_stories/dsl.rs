@@ -606,7 +606,7 @@ impl Story {
         use jojobot_domain::session::{RetiredBy, hash_key};
         let run = jojobot_domain::log::RunId(name.to_string());
         self.session_log()
-            .rekey(&run, RetiredBy::Resumed, hash_key(key), at)
+            .rekey(&run, RetiredBy::Resumed, hash_key(key), at, None)
             .await
             .expect("the key is issued");
     }

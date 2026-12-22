@@ -635,10 +635,14 @@ impl Jojobot {
             // role is free and stays free. The failure is returned, so the claim
             // goes on and tells the claimant which holder is still active.
             let displacing = jojobot_domain::log::RunId(displaced_by.to_string());
-            if let Err(e) = self
+            let closed = self
                 .session_log
                 .close_displaced(&found.run, displacing, self.clock().now())
-                .await
+                .await;
+            // A run the write path already reads as abandoned is gone: the claim did not leave it
+            // open, however the two reads framed the day.
+            if let Err(e) = closed
+                && !matches!(e, SessionError::Closed { .. })
             {
                 tracing::warn!(error = %e, %bot, run, "the run that lost its role could not be closed");
                 left_open = true;

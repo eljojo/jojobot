@@ -93,7 +93,6 @@ impl Jojobot {
             offerable,
             handover,
             windows_open,
-            abandoned,
         } = match self.session_log.board(bot, self.clock().now(), today) {
             Ok(found) => found,
             // **No handle is minted.** One handed out here would address
@@ -117,12 +116,6 @@ impl Jojobot {
                 });
             }
         };
-        // **An abandoned run holds no lease**, so each run that reads abandoned
-        // gives up the roles it held.
-        for quiet in &abandoned {
-            self.release_role_claims(bot, quiet).await;
-        }
-
         let mut block = match resume {
             // ── the caller answered the offer ───────────────────────────────
             Some(answer) if answer.eq_ignore_ascii_case(sid::NEW) => {
@@ -177,7 +170,7 @@ impl Jojobot {
                     tracing::warn!(error = %e, run = %handle, "a resume could not forget what the run was taught");
                     return Err(boot_block::teachings_not_forgotten(&handle));
                 }
-                let key = self.rekey(&handle, sid::RetiredBy::Resumed).await?;
+                let key = self.rekey(&handle, sid::RetiredBy::Resumed, today).await?;
                 self.registry.forget_shown(handle.as_str());
                 // **The reopen is the last step that can refuse**, so every
                 // refusal before it leaves a stopped run stopped.
@@ -287,16 +280,17 @@ impl Jojobot {
         // **The frame is said only to a run that may be in another one.** A
         // boot on the real clock that sent its own zone and found no quiet run
         // has judged every run in the frame it is itself in, so there is
-        // nothing to tell it. A stated day, a run read as abandoned, a server
+        // nothing to tell it. A stated day, a server
         // acting out a day and a zone the caller did not send (the instance's
         // decided the day) each keep the answer.
-        let frame_is_news = today.is_some()
-            || self.clock().stated().is_some()
-            || !abandoned.is_empty()
-            || timezone.is_none();
+        let frame_is_news =
+            today.is_some() || self.clock().stated().is_some() || timezone.is_none();
         if let Some(obj) = block.as_object_mut() {
             if frame_is_news {
-                obj.insert("swept_in".into(), Self::frame(today, self.clock().stated()));
+                obj.insert(
+                    "judged_in".into(),
+                    Self::frame(today, self.clock().stated()),
+                );
             }
             // **On every branch but the answer to the offer**, because the
             // sitting that most needs a handover is the one with nothing to
@@ -584,6 +578,7 @@ impl Jojobot {
         &self,
         name: &sid::Sid,
         by: sid::RetiredBy,
+        day: Option<jiff::civil::Date>,
     ) -> Result<String, Answer> {
         // **Only a run the registry holds is given a key.** The registry is
         // where a key is looked up, so a key for a name it does not hold would
@@ -602,7 +597,7 @@ impl Jojobot {
             };
             let wrote = self
                 .session_log
-                .rekey(&run, by, hash.clone(), self.clock().now())
+                .rekey(&run, by, hash.clone(), self.clock().now(), day)
                 .await;
             if let Err(e) = wrote {
                 tracing::warn!(error = %e, run = %held.name, "a run's new key could not be written");

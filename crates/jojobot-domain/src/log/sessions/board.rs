@@ -15,9 +15,6 @@ pub struct Board {
     pub offerable: Option<Run>,
     /// **The newest run that was wrapped up.** Not a resume candidate: it is the handover.
     pub handover: Option<Run>,
-    /// The names of the runs stored active that read as abandoned: quiet past the limit, never
-    /// closed.
-    pub abandoned: Vec<String>,
     /// Every run of the bot that carries a wrap window, as the read saw it.
     pub windows_open: Vec<RunId>,
 }
@@ -26,11 +23,6 @@ impl Board {
     /// What is on a bot's board, given its runs newest first. A run's abandonment is judged
     /// from its last beat here and written nowhere.
     pub fn of(existing: Vec<Run>, now: Timestamp, today: Option<Date>) -> Board {
-        let abandoned: Vec<String> = existing
-            .iter()
-            .filter(|run| run.is_stale(now, today))
-            .map(|run| run.sid.clone().unwrap_or_else(|| run.id.0.clone()))
-            .collect();
         let live: Vec<Run> = existing
             .iter()
             .filter(|run| run.state == SessionState::Active && !run.is_stale(now, today))
@@ -62,7 +54,6 @@ impl Board {
             live,
             offerable,
             handover,
-            abandoned,
             windows_open,
         }
     }

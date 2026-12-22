@@ -823,3 +823,39 @@ async fn a_quiet_run_is_recalled_as_abandoned() {
         .unwrap_or_else(|| panic!("the quiet run is listed: {answer}"));
     assert_eq!(seeded["fields"]["state"], "abandoned", "{answer}");
 }
+
+/// **A quiet run named by its handle is recalled as abandoned too**, not as the record holds it.
+#[tokio::test]
+async fn a_quiet_run_named_by_its_handle_is_recalled_as_abandoned() {
+    use crate::harness::make_bot;
+    use crate::session::testing::{as_run, seed_run};
+    let jojobot = crate::harness::handler();
+    make_bot(&jojobot, "otto").await;
+    let quiet = seed_run(
+        &jojobot,
+        "otto",
+        "t031",
+        "reading the hand-off",
+        jiff::Timestamp::now() - jiff::SignedDuration::from_hours(30),
+    )
+    .await;
+    let sid = as_run(
+        &jojobot,
+        "otto",
+        &jojobot_domain::session::SessionId(quiet.0.clone()),
+    );
+    let handle = format!("session:{}", quiet.0);
+    let answer = recall_json(
+        &jojobot,
+        RecallArgs {
+            sid: Some(sid),
+            ..recall_args(&handle)
+        },
+    )
+    .await;
+    assert_eq!(answer["objects"][0]["id"], handle.as_str(), "{answer}");
+    assert_eq!(
+        answer["objects"][0]["fields"]["state"], "abandoned",
+        "{answer}"
+    );
+}

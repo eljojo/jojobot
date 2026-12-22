@@ -18,6 +18,7 @@ fn run() -> Summary {
         entry_count: 0,
         last_beat: jiff::Timestamp::UNIX_EPOCH,
         last_beat_on: None,
+        stated_day: None,
         served_chars: 0,
         compactions: 0,
         served_set_back: 0,

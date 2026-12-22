@@ -447,15 +447,17 @@ pub(crate) fn keeps_working_until(last: Date) -> Date {
 /// that has gone quiet reads as abandoned; every other state reads as it is stored, so a run
 /// that a takeover displaced stays abandoned. Nothing is written when a run goes quiet.
 ///
-/// The day the caller states wins when both sides have one.
+/// **One frame per call**: `frame` is the day the call is judged in, the caller's own day when it
+/// states one and else the run's. A run is quiet by that day when there is one and the run has a
+/// beat day, else by the server clock. Stating a day is not a beat.
 pub fn read_state(
     stored: SessionState,
     last_beat: Timestamp,
     last_beat_on: Option<Date>,
+    frame: Option<Date>,
     now: Timestamp,
-    today: Option<Date>,
 ) -> SessionState {
-    let quiet = match (today, last_beat_on) {
+    let quiet = match (frame, last_beat_on) {
         (Some(today), Some(last)) => today > keeps_working_until(last),
         _ => now.duration_since(last_beat) >= ABANDONED_AFTER,
     };
@@ -942,6 +944,8 @@ pub struct RunStart {
     pub last_beat: Timestamp,
     /// The newest day a beat states, or the day the run began on.
     pub last_beat_on: Option<Date>,
+    /// The day the run last stated it is in, the frame it is judged in.
+    pub stated_day: Option<Date>,
     /// Whether the row could be read whole; a run that could not has no moment to
     /// count.
     pub readable: bool,
@@ -1266,6 +1270,7 @@ mod projection_tests {
             key_trail: crate::log::sessions::KeyTrail {
                 retired: None,
                 taken_at: None,
+                taken_on: None,
                 displaced_by: None,
             },
             entries: vec![

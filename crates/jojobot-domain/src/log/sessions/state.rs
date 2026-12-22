@@ -30,6 +30,8 @@ pub(super) struct Key {
     pub minted_at: Timestamp,
     pub retired: Option<(Verifier, RetiredBy, Timestamp)>,
     pub taken_at: Option<Timestamp>,
+    #[serde(default)]
+    pub taken_on: Option<Date>,
     pub timezone: Option<String>,
     pub day: Option<Date>,
 }
@@ -200,7 +202,10 @@ impl State {
                             verifier: Some(verifier.clone()),
                             minted_at: *minted_at,
                             retired: None,
-                            taken_at: Some(*minted_at),
+                            // A key minted for a run that already exists is a pick-up; the first key
+                            // of a run that starts with it is not a beat of its own.
+                            taken_at: self.runs.contains_key(run).then_some(*minted_at),
+                            taken_on: None,
                             timezone: None,
                             day: None,
                         },
@@ -438,12 +443,19 @@ impl State {
             match change {
                 Change::Timezone(zone) => key.timezone = zone.clone(),
                 Change::StatedDay(day) => key.day = *day,
+                Change::TakenOn(_) => {}
                 _ => return Err(ApplyError::UnknownRun(run.clone())),
             }
             return Ok(());
         }
         let row = self.runs.get_mut(run).expect("held above");
         let (kind, value) = match change {
+            Change::TakenOn(day) => {
+                if let Some(key) = self.keys.get_mut(run) {
+                    key.taken_on = Some(*day);
+                }
+                return Ok(());
+            }
             Change::Focus(focus) => {
                 row.started.focus = focus.clone();
                 ("focus", Some(focus.clone()))

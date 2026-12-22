@@ -58,9 +58,9 @@ fn writable<'a>(
     let row = held(state, run)?;
     let view = super::session(state, run)?;
     // A run that went quiet is abandoned for a write as it is for a read: its old key is
-    // refused, and the way back is a resume, which is a write of its own. The run judges
-    // itself on the day it was told it is in, as the boot judges it on the day it states.
-    if view.is_stale(now, view.stated_day) {
+    // refused, and the way back is a resume, which is a write of its own. The run is judged as
+    // every reader judges it: by the day it states when it states one, else by the clock.
+    if view.is_stale(now, None) {
         return Err(SessionError::Closed {
             attempted: run.0.clone(),
             state: SessionState::Abandoned,
@@ -739,16 +739,17 @@ pub fn prepare_rekey(
     by: RetiredBy,
     new: Verifier,
     at: Timestamp,
+    day: Option<Date>,
 ) -> Result<Prepared<()>, SessionError> {
     ready(state)?;
     let row = held(state, run)?;
-    match state.keys.get(run).and_then(|key| key.verifier.clone()) {
-        Some(current) => prepare_retire_key(state, run, &current, by, at, Some(new)),
+    let mut plan = match state.keys.get(run).and_then(|key| key.verifier.clone()) {
+        Some(current) => prepare_retire_key(state, run, &current, by, at, Some(new))?,
         None => {
             if state.verifiers.contains_key(&new) {
                 return Err(refused("the verifier already belongs to a run"));
             }
-            Ok(Prepared {
+            Prepared {
                 events: vec![SessionEvent::SessionKeyIssued {
                     run: run.clone(),
                     bot: row.started.bot.clone(),
@@ -756,9 +757,17 @@ pub fn prepare_rekey(
                     minted_at: at,
                 }],
                 answer: (),
-            })
+            }
         }
+    };
+    // A resume is a beat on the day it states.
+    if by == RetiredBy::Resumed
+        && let Some(day) = day
+    {
+        plan.events
+            .extend(changed(run, Change::TakenOn(day), at).events);
     }
+    Ok(plan)
 }
 
 /// **The use of a wrap code**: the window of the wrapped run opens and the run takes the key

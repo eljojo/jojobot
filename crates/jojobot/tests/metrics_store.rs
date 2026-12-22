@@ -719,6 +719,55 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
     );
 }
 
+/// **A run stored active that went quiet is not live.** The count reads each run as every other
+/// reader does, so a run with no beat for a day is left out and a fresh one is counted.
+#[tokio::test]
+async fn metrics_store_live_sessions_leave_out_a_quiet_run() {
+    use jojobot_domain::log::RunId;
+    use jojobot_domain::log::sessions::Begin;
+
+    let world =
+        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    world
+        .writes
+        .add_entity(NewEntity::new(
+            EntityId("bot:marge".into()),
+            "Marge",
+            "fixture",
+        ))
+        .await
+        .expect("the bot is added");
+    let now = jiff::Timestamp::now();
+    for (run, began) in [
+        ("hmr1", now - jiff::SignedDuration::from_hours(30)),
+        ("hmr2", now),
+    ] {
+        world
+            .sessions
+            .begin(
+                Begin {
+                    run: RunId(run.into()),
+                    bot: EntityId("bot:marge".into()),
+                    focus: "working".into(),
+                    started_at: began,
+                    timezone: None,
+                    started_on: None,
+                    charter_told: None,
+                },
+                began,
+            )
+            .await
+            .expect("the run begins");
+    }
+    let ports = Ports {
+        clock: jojobot_domain::clock::Clock::default(),
+        sessions: world.sessions.clone(),
+        mailboxes: world.mail.clone(),
+    };
+    let text = scrape(Arc::new(Metrics::new()), ports).await;
+    assert_eq!(live(&text), Some(1.0), "{text}");
+}
+
 /// **Every reason a boot can skip a snapshot has a line on /metrics**, at zero when
 /// none was skipped, so a deploy whose boot replayed from zero is seen by a scraper
 /// as a number that moved and not as a line that appeared.

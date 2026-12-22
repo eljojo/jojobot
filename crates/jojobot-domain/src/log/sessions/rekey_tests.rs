@@ -20,7 +20,7 @@ fn a_resume_rekeys_a_stopped_run_and_the_old_key_stops_opening_it() {
     let (mut state, mut events, run) = keyed();
     let plan = prepare_close(&state, &run, SessionState::Abandoned, None, at(1)).unwrap();
     keep(&mut state, &mut events, plan);
-    let plan = prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(2)).unwrap();
+    let plan = prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(2), None).unwrap();
     assert_eq!(plan.events.len(), 1, "one event rotates the key");
     keep(&mut state, &mut events, plan);
     assert_eq!(resolve_verifier(&state, &hash('a'), at(3)), None);
@@ -29,7 +29,7 @@ fn a_resume_rekeys_a_stopped_run_and_the_old_key_stops_opening_it() {
     assert_eq!(view.key_trail.retired.unwrap().by, RetiredBy::Resumed);
     assert_eq!(view.key_trail.taken_at, Some(at(2)));
     // The key a run already holds is never handed to a second run.
-    assert!(prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(4)).is_err());
+    assert!(prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(4), None).is_err());
 }
 
 /// **A card from before keys existed holds none, and a resume gives it one.**
@@ -39,7 +39,7 @@ fn a_run_that_holds_no_key_is_given_the_new_one() {
     let plan = prepare_start(&state, started()).unwrap();
     keep(&mut state, &mut events, plan);
     let run = RunId("abc123".into());
-    let plan = prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(2)).unwrap();
+    let plan = prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(2), None).unwrap();
     keep(&mut state, &mut events, plan);
     assert_eq!(resolve_verifier(&state, &hash('b'), at(3)), Some(&run));
 }
@@ -73,6 +73,56 @@ fn a_wrap_code_opens_the_window_and_gives_the_run_a_key_together() {
     );
     assert_eq!(resolve_verifier(&state, &hash('b'), at(4)), Some(&run));
     assert!(session(&state, &run).unwrap().takes_writes());
+}
+
+/// **A run that states a day far past its last beat is quiet by that day**, however fresh the
+/// clock reads. Stating a day is not a beat, so it cannot take the run back; only a resume does,
+/// on the day it states.
+#[test]
+fn a_run_quiet_by_its_stated_day_refuses_every_write_until_a_resume() {
+    let (mut state, mut events, run) = keyed();
+    let later = jiff::civil::date(2026, 9, 9);
+    let refused_closed = |result: Result<_, SessionError>| {
+        assert!(
+            matches!(
+                result,
+                Err(SessionError::Closed {
+                    state: SessionState::Abandoned,
+                    ..
+                })
+            ),
+            "{:?}",
+            result.err()
+        );
+    };
+    let plan = prepare_stated_day(&state, &run, Some(later), at(10)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(
+        session(&state, &run).unwrap().last_beat_on(),
+        Some(jiff::civil::date(2026, 9, 1)),
+        "stating a day is not a beat"
+    );
+
+    let entry = || NewEntry::manual("back again", at(60), None);
+    refused_closed(prepare_append(&state, &run, EntryId("alpha".into()), entry()).map(|_| ()));
+    refused_closed(
+        prepare_stated_day(&state, &run, Some(jiff::civil::date(2026, 9, 20)), at(70)).map(|_| ()),
+    );
+
+    let plan = prepare_rekey(
+        &state,
+        &run,
+        RetiredBy::Resumed,
+        hash('b'),
+        at(80),
+        Some(later),
+    )
+    .unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(session(&state, &run).unwrap().last_beat_on(), Some(later));
+    let plan = prepare_append(&state, &run, EntryId("alpha".into()), entry()).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(session(&state, &run).unwrap().entries.len(), 1);
 }
 
 /// **A run's first write starts it and keeps the charter it was handed**, and the same call
@@ -135,7 +185,15 @@ fn a_quiet_run_refuses_a_write_until_a_resume_takes_it_back() {
         "{refused:?}"
     );
 
-    let plan = prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(day + 30)).unwrap();
+    let plan = prepare_rekey(
+        &state,
+        &run,
+        RetiredBy::Resumed,
+        hash('b'),
+        at(day + 30),
+        None,
+    )
+    .unwrap();
     keep(&mut state, &mut events, plan);
     let plan = prepare_append(&state, &run, EntryId("alpha".into()), late()).unwrap();
     keep(&mut state, &mut events, plan);

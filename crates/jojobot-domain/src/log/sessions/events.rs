@@ -63,6 +63,8 @@ pub enum Change {
     Focus(String),
     Timezone(Option<String>),
     StatedDay(Option<Date>),
+    /// The day a resume stated when it took the run back: the run's beat day from then on.
+    TakenOn(Date),
     Agent(String),
     WrapWindow(Window),
     CharterTold(Timestamp),

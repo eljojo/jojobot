@@ -30,7 +30,6 @@ fn a_quiet_run_reads_as_abandoned_and_is_offered_with_nothing_written() {
     let written = events.len();
 
     let board = find(&state, &bot, now, None).unwrap();
-    assert_eq!(board.abandoned, vec![stale.0.clone()], "{board:?}");
     assert_eq!(
         board.live.iter().map(|run| &run.run).collect::<Vec<_>>(),
         vec![&fresh]
@@ -74,7 +73,13 @@ fn a_run_reads_one_state_whichever_shape_reads_it() {
         (
             full.read_state(now, None),
             summary.read_state(now, None),
-            crate::session::read_state(start.state, start.last_beat, start.last_beat_on, now, None),
+            crate::session::read_state(
+                start.state,
+                start.last_beat,
+                start.last_beat_on,
+                start.stated_day,
+                now,
+            ),
         )
     };
     let abandoned = SessionState::Abandoned;
@@ -83,24 +88,30 @@ fn a_run_reads_one_state_whichever_shape_reads_it() {
     assert_eq!(read(&fresh), (active, active, active));
 }
 
-/// **The day a run is told it is in counts as a beat on that day.** A resume states the day it
-/// happens on, so a run resumed on a later day does not read quiet for the days before it.
+/// **Stating a day is not a beat; a resume is a beat on the day it states.**
 #[test]
-fn the_day_a_run_is_told_it_is_in_is_its_newest_beat_day() {
+fn a_stated_day_is_no_beat_day_and_a_resume_is() {
     let (mut state, mut events) = ready();
     let run = start(&mut state, &mut events, "abc123", 0);
-    let first = jiff::civil::date(2026, 3, 1);
     let later = jiff::civil::date(2026, 3, 9);
-    assert_eq!(
-        crate::log::sessions::session(&state, &run)
+    let beat_day = |state: &State| {
+        crate::log::sessions::session(state, &run)
             .unwrap()
-            .last_beat_on(),
-        None
-    );
-    for day in [first, later] {
-        let plan = super::super::prepare_stated_day(&state, &run, Some(day), at(60)).unwrap();
-        keep(&mut state, &mut events, plan);
-        let read = crate::log::sessions::session(&state, &run).unwrap();
-        assert_eq!(read.last_beat_on(), Some(day));
-    }
+            .last_beat_on()
+    };
+    assert_eq!(beat_day(&state), None);
+    let plan = super::super::prepare_stated_day(&state, &run, Some(later), at(60)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(beat_day(&state), None, "a stated day moves no beat");
+    let plan = super::super::prepare_rekey(
+        &state,
+        &run,
+        crate::session::RetiredBy::Resumed,
+        hash('b'),
+        at(120),
+        Some(later),
+    )
+    .unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(beat_day(&state), Some(later));
 }

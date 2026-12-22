@@ -1822,12 +1822,12 @@ mod tests {
     /// what to send; a caller that stated a day is told which day, and is not
     /// handed advice about an argument it already used.
     #[tokio::test]
-    async fn a_boot_says_which_frame_it_swept_in_and_how_to_state_another() {
+    async fn a_boot_says_which_frame_it_judged_in_and_how_to_state_another() {
         let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let quiet = boot(&jojobot, "gamma").await;
-        let said = quiet["session"]["swept_in"].to_string();
+        let said = quiet["session"]["judged_in"].to_string();
         // **The argument name is read off the served schema**, so a rename
         // reaches this case and a name no verb publishes fails it.
         let published = crate::arguments::testing::published_argument_names();
@@ -1843,7 +1843,7 @@ mod tests {
         );
 
         let stated = boot_on(&jojobot, "gamma", "2026-09-13").await;
-        let told = stated["session"]["swept_in"].to_string();
+        let told = stated["session"]["judged_in"].to_string();
         assert!(
             told.contains("2026-09-13"),
             "a boot that stated a day is not told which day it swept in: {told}",
@@ -1854,15 +1854,15 @@ mod tests {
         );
     }
 
-    /// **A plain boot carries no `swept_in`; every boot that needs the frame
+    /// **A plain boot carries no `judged_in`; every boot that needs the frame
     /// still does.** The note exists for a run that may be in a different frame
-    /// than the one the sweep judged by. A boot on the real clock that sent its
-    /// own zone and swept nothing has no such run, so it is not told. A boot that
-    /// stated a day, one that swept a run, one on a server acting out a day and
+    /// than the one the board was judged by. A boot on the real clock that sent its
+    /// own zone has no such run, so it is not told. A boot that
+    /// stated a day, one on a server acting out a day and
     /// one that sent no zone of its own (the day then came from the instance's
     /// zone, not from the caller) each keep it.
     #[tokio::test]
-    async fn a_plain_boot_carries_no_swept_in_and_each_boot_that_needs_it_does() {
+    async fn a_plain_boot_carries_no_judged_in_and_each_boot_that_needs_it_does() {
         let zone = "America/New_York";
         let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
@@ -1872,23 +1872,23 @@ mod tests {
             plain["session"]["sid"].is_string(),
             "the plain boot began a run, so the absence below is about the note: {plain}"
         );
-        assert!(plain["session"].get("swept_in").is_none(), "{plain}");
+        assert!(plain["session"].get("judged_in").is_none(), "{plain}");
 
         // A day was stated: the answer says which day the sweep used.
         let stated = boot_in_zone(&jojobot, "gamma", zone, Some("2026-09-13")).await;
         assert_eq!(
-            stated["session"]["swept_in"]["day"], "2026-09-13",
+            stated["session"]["judged_in"]["day"], "2026-09-13",
             "{stated}"
         );
 
         // The caller sent no zone: the instance's own decided the day.
         let no_zone = boot(&jojobot, "gamma").await;
         assert!(
-            no_zone["session"]["swept_in"]["note"].is_string(),
+            no_zone["session"]["judged_in"]["note"].is_string(),
             "{no_zone}"
         );
 
-        // A run read as abandoned.
+        // A run read as abandoned is no news of its own: the choices say so.
         make_bot(&jojobot, "delta").await;
         seed_run(
             &jojobot,
@@ -1900,7 +1900,7 @@ mod tests {
         .await;
         let quiet = boot_in_zone(&jojobot, "delta", zone, None).await;
         assert_eq!(quiet["session"]["choices"][0]["state"], "abandoned", "{quiet}");
-        assert!(quiet["session"]["swept_in"]["note"].is_string(), "{quiet}");
+        assert!(quiet["session"].get("judged_in").is_none(), "{quiet}");
 
         // A server acting out a day.
         let day: jiff::civil::Date = "2026-06-01".parse().expect("a day");
@@ -1908,7 +1908,7 @@ mod tests {
         make_bot(&acting, "gamma").await;
         let booted = boot_in_zone(&acting, "gamma", zone, None).await;
         assert_eq!(
-            booted["session"]["swept_in"]["day"], "2026-06-01",
+            booted["session"]["judged_in"]["day"], "2026-06-01",
             "{booted}"
         );
     }
@@ -1934,7 +1934,7 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
 
         let acting = boot(&jojobot, "gamma").await;
-        let said = acting["session"]["swept_in"].to_string();
+        let said = acting["session"]["judged_in"].to_string();
         assert!(
             said.contains(&day.to_string()),
             "a boot on a server acting out a day does not say which day it swept in: {said}",
@@ -1948,7 +1948,7 @@ mod tests {
         // an addition rather than the advice being dropped for everybody.
         let ordinary = with_sessions();
         make_bot(&ordinary, "gamma").await;
-        let plain = boot(&ordinary, "gamma").await["session"]["swept_in"].to_string();
+        let plain = boot(&ordinary, "gamma").await["session"]["judged_in"].to_string();
         assert!(
             plain.contains("send the day you are in as `today` and"),
             "a boot on the real clock stopped naming the way to state a frame: {plain}",
@@ -2767,7 +2767,7 @@ mod tests {
             seeded_registry(),
         );
         let refused = jojobot
-            .rekey(&Sid("zzzzzz".into()), sid::RetiredBy::Wrapped)
+            .rekey(&Sid("zzzzzz".into()), sid::RetiredBy::Wrapped, None)
             .await;
         assert!(
             refused.is_err(),

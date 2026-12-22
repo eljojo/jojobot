@@ -126,8 +126,8 @@ impl Jojobot {
     }
 
     /// [`Self::wrapped_run_for_write`], which also says when the run reads quiet in the day
-    /// `quiet_in` names (`None` judges nothing; `Some(None)` judges by the clock). The same one
-    /// read answers both, so a write reads its run once.
+    /// `quiet_in` names (`None` judges nothing; `Some(None)` judges by the run's own day or the
+    /// clock). The same one read answers both, so a write reads its run once.
     pub(crate) async fn run_for_write(
         &self,
         card: &SessionId,
