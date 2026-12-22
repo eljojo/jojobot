@@ -278,6 +278,109 @@ fn boundary_omissions_are_partial_when_read_from_an_older_green_log() {
     );
 }
 
+/// **A green run covers a head that differs from the run's sha in documentation only.**
+/// The run is on `S`; HEAD is `S` plus a `.md` change, or the same patch rebased over a trunk
+/// commit that changed only a `.md` file, so the trees differ in documentation alone. Neither
+/// has a run of its own and neither needs one. One changed `.rs` file keeps the refusal.
+#[test]
+fn check_landing_covers_a_head_by_a_green_run_that_differs_in_docs_only() {
+    let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-docs-gap"));
+    std::fs::create_dir_all(dir.join("crates/jojobot-adapters/src")).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Case",
+                "-c",
+                "user.email=case@example.invalid",
+            ])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).unwrap();
+    git(&["init", "-q"]);
+    write(
+        "crates/jojobot-adapters/Cargo.toml",
+        "[package]\nname = \"jojobot-adapters\"\n",
+    );
+    write("crates/jojobot-adapters/src/lib.rs", "// base\n");
+    write("CLAUDE.md", "# base\n");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    write("crates/jojobot-adapters/src/lib.rs", "// the patch\n");
+    git(&["commit", "-qam", "patch"]);
+    let proven = git(&["rev-parse", "HEAD"]);
+    // The head the run covers, and what each case adds to it.
+    write("README.md", "# docs\n");
+    git(&["add", "README.md"]);
+    git(&["commit", "-qm", "docs on top"]);
+    let docs_on_top = git(&["rev-parse", "HEAD"]);
+    git(&["checkout", "-q", "--detach", &proven]);
+    write("crates/jojobot-adapters/src/other.rs", "// code\n");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "code on top"]);
+    let code_on_top = git(&["rev-parse", "HEAD"]);
+    // The trunk gains a documentation commit; the patch is rebased over it.
+    git(&["checkout", "-q", "--detach", &base]);
+    write("CLAUDE.md", "# base, edited\n");
+    git(&["commit", "-qam", "trunk docs"]);
+    let trunk_docs = git(&["rev-parse", "HEAD"]);
+    git(&["rebase", "-q", "--onto", &trunk_docs, &base, &proven]);
+    let rebased = git(&["rev-parse", "HEAD"]);
+    // The trunk gains a code commit; the same rebase is no longer a docs-only gap.
+    git(&["checkout", "-q", "--detach", &base]);
+    write("crates/jojobot-adapters/src/trunk.rs", "// trunk code\n");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "trunk code"]);
+    let trunk_code = git(&["rev-parse", "HEAD"]);
+    git(&["rebase", "-q", "--onto", &trunk_code, &base, &proven]);
+    let rebased_over_code = git(&["rev-parse", "HEAD"]);
+
+    for (what, head, trunk, refused) in [
+        ("docs on top of the proven head", &docs_on_top, &base, false),
+        ("code on top of the proven head", &code_on_top, &base, true),
+        (
+            "rebased over a docs-only trunk commit",
+            &rebased,
+            &trunk_docs,
+            false,
+        ),
+        (
+            "rebased over a trunk commit of code",
+            &rebased_over_code,
+            &trunk_code,
+            true,
+        ),
+    ] {
+        git(&["checkout", "-q", "--detach", head]);
+        let mut gate = trunk_gate(101, "success");
+        gate["commit_sha"] = json!(trunk);
+        let mut proof = run(103, "dev-case-work", &proven, "success");
+        proof["workflow_id"] = json!("pull-request.yml");
+        let log = "level: boundary, 92 jobs\nverdict: GREEN\nlog: target/bar/check.log\n";
+        let standing = stand(Forge {
+            branches: vec![("em-carry", trunk.clone())],
+            runs: vec![(proof, log.to_string()), (gate, String::new())],
+            job_name: Some("check"),
+            unproven_head: true,
+            ..Default::default()
+        });
+        let (code, output) = landing_in(&standing, json!({}), Some(&dir));
+        assert_eq!(code, i32::from(refused), "{what}: {output}");
+        assert_eq!(
+            output.contains("pull-request.yml on HEAD"),
+            refused,
+            "a refusal names the run to dispatch: {what}: {output}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn boundary_omissions_refuse_touched_crates_until_the_same_head_has_covering_proof() {
     let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-boundary-proof"));
