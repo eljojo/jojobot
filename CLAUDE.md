@@ -91,10 +91,8 @@ in doubt, it doesn't cross.
   dispatch names, in full. The user gets the close-out only: done or blocked,
   in a line or two. Don't narrate the work to the user as you go; if something
   needs a decision mid-card, ask it as one crisp question.
-- Merging advances `main` only. **Deploy and push are the user's verbs** —
-  never deploy; never push unless asked. The exceptions: a dev line pushes
-  its own branches to Forgejo, and its release trunk fast-forward only by
-  section 4a of the line procedure (see "A dev line's git" below).
+- Merging advances `main` only. Who may push, merge, tag and deploy is
+  written once, in **Git and deploy: the standing grants** below.
 
 ### Booting a session in this repo
 
@@ -111,6 +109,48 @@ A session here starts at jojobot, not at these files. The whole protocol:
    wrap; others poll for the next with `read_mailbox` `counts_only: true`,
    which costs nothing and takes delivery of nothing. Your charter decides,
    not this file.
+
+## Git and deploy: the standing grants
+
+This section is the one home of who may run which git verb and who deploys.
+Every other file, charter and document points here and does not restate it.
+Each grant is the user's standing say-so, every time: nobody approves a
+granted verb again, and nobody holds one. `forgejo` here means the internal
+Forgejo remote; its name differs by host, so check `git remote -v` before the
+first push.
+
+- **A dev line**, without asking:
+  - on its own work branches (`<line>-<card>-…-work`, cut from its release
+    trunk): create, switch, commit, amend, rebase onto the trunk,
+    `git push forgejo <branch>`, and `git push --force-with-lease forgejo
+    <branch>` after a rebase or an amend;
+  - on its release trunk (the `em-*` branch its card's release names):
+    `git push forgejo HEAD:<trunk>`, fast-forward only, once
+    `scripts/check-landing` passes (rule 747).
+  - A line never tags, merges into `main`, deletes a branch, deploys, or runs
+    a reset, restore, stash or clean.
+- **The engineering manager**, without asking: any git verb in the jojobot
+  checkouts, including the carry (rebase a line's branch onto `main`, then
+  fast-forward), branch moves and worktree upkeep, and pushes of its carry
+  branches and a release's `deploy-N` tag to `forgejo` (rules 230, 358,
+  365, 494, 502, 540).
+- **The PM**, without asking:
+  - every merge a rule, charter or skill names as its step, through a
+    Forgejo pull request merged fast-forward only, then a read-back of the
+    target at the expected sha (rule 759);
+  - a release's annotated `deploy-N` and `reviewed-N` tags, pushed to
+    `forgejo`, and the release's deploy, once its release gate is green on
+    the exact head and the architect has approved it (rules 749, 754).
+- **The EM and the PM**: undoing an agent's git damage that changes no
+  file, for example putting a detached checkout back on its branch at the
+  same commit with the uncommitted work intact. A restore that changes or
+  drops a file is not covered.
+
+**Never, for anyone, without the user's word:** a merge commit, a push to
+`main` (it moves only through a Forgejo pull request merged fast-forward
+only), a force-push of `main` or of a trunk, a moved tag, a push to another
+line's branch, or a push to any remote but `forgejo` (never GitHub). A git
+verb outside these grants is a ticket to the EM.
 
 ## Engineering rules (non-negotiable)
 
@@ -277,14 +317,8 @@ A session here starts at jojobot, not at these files. The whole protocol:
 - **Commits: one per coherent problem.** A slice lands as a handful of
   commits — never one per file or checklist item, never dozens. **A fix and
   the test that proves it are ONE problem**, however a task listed them.
-- **A safe rebase needs no one's permission.** Rebasing unpushed commits onto
-  the main line, and joining them by fast-forward, is routine work. Never make
-  a merge commit. Push and deploy stay the operator's.
-- **A dev line's git is a standing grant, held in one place:** section 6 of
-  the line procedure (the line-procedure document in jojobot), so a line asks
-  nobody first for a verb it lists and tickets the EM for any other. `main`
-  moves only by the engineering manager's carry, and a merge commit is never
-  made.
+- **Git verbs and deploy:** see **Git and deploy: the standing grants**
+  above, their one home.
 - **A commit message uses Simplified Technical English**, like every other text
   this project writes. Short sentences. Active voice. One word has one meaning.
   No metaphor.
