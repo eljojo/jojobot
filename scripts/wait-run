@@ -427,7 +427,7 @@ def main():
         if time.monotonic() >= deadline:
             what = sha or args.target
             which = f"run #{args.run} of " if args.run is not None else "run of "
-            stop(3, f"no {which}{what}" + (f" on {ref}" if ref else "") + " ended in time; a work-branch push starts no run: ask the EM for a dispatch on this exact sha")
+            stop(3, f"no {which}{what}" + (f" on {ref}" if ref else "") + " ended in time; a work-branch push starts no run: dispatch one on this exact sha")
         time.sleep(args.interval)
 
     print(f"{named(run)}  ref {run['prettyref']}  sha {run['commit_sha']}  {run['status']}")
