@@ -1190,6 +1190,8 @@ struct Forge {
     branches: Vec<(&'static str, String)>,
     /// A run that reads `running` for this many asks of the list, then its own status.
     running_for: usize,
+    /// Only the run with this forge id reads `running` for those asks; every run when none.
+    running_run: Option<u64>,
     /// The forge answers 500 to this many asks before it answers anything.
     down_for: usize,
     /// Return a foreign run despite the requested head, so the reader must check it.
@@ -1313,7 +1315,8 @@ fn answer(forge: &Forge, path: &str, lists: usize) -> (u16, String) {
             .iter()
             .map(|(run, _)| {
                 let mut run = run.clone();
-                if lists <= forge.running_for {
+                if lists <= forge.running_for && forge.running_run.is_none_or(|id| run["id"] == id)
+                {
                     run["status"] = json!("running");
                 }
                 run
@@ -1349,19 +1352,20 @@ fn answer(forge: &Forge, path: &str, lists: usize) -> (u16, String) {
         }
         // **A job reads `running` for as long as its run does**: the forge does not
         // hold a run going beside a job that has ended and a status of its own.
-        let status = if lists <= forge.running_for {
-            "running"
-        } else {
-            forge.primary_status.unwrap_or_else(|| {
-                forge
-                    .runs
-                    .iter()
-                    .find(|(run, _)| run["id"] == run_id)
-                    .map_or("success", |(run, _)| {
-                        run["status"].as_str().unwrap_or("success")
-                    })
-            })
-        };
+        let status =
+            if lists <= forge.running_for && forge.running_run.is_none_or(|id| run_id == id) {
+                "running"
+            } else {
+                forge.primary_status.unwrap_or_else(|| {
+                    forge
+                        .runs
+                        .iter()
+                        .find(|(run, _)| run["id"] == run_id)
+                        .map_or("success", |(run, _)| {
+                            run["status"].as_str().unwrap_or("success")
+                        })
+                })
+            };
         let mut jobs = vec![json!({"id": 1000 + run_id, "run_id": run_id,
                     "name": forge.job_name.unwrap_or("report"), "status": status})];
         for (index, (of_run, name, job_status, _)) in forge.more_jobs.iter().enumerate() {
@@ -1515,6 +1519,77 @@ fn a_commit_names_its_newest_run_and_says_what_else_holds_it() {
         out.contains("dev9-2374-work"),
         "the other ref is named: {out}"
     );
+}
+
+/// Two targeted runs of one commit, the way parallel dispatches leave it: the newer one
+/// (run #227) is green and the older one (run #223) is red and still going for a while.
+fn parallel_targeted_runs() -> Forge {
+    let mut newer = run(229, "dev-parallel-work", GREEN_SHA, "success");
+    newer["workflow_id"] = json!("targeted.yml");
+    let mut older = run(225, "dev-parallel-work", GREEN_SHA, "failure");
+    older["workflow_id"] = json!("targeted.yml");
+    Forge {
+        runs: vec![
+            (newer, fixture("wait-run-green-job.txt")),
+            (older, fixture("wait-run-red-job.txt")),
+        ],
+        branches: vec![("dev-parallel-work", GREEN_SHA.into())],
+        ..Default::default()
+    }
+}
+
+/// **A run named by its number is the run waited for, even when a newer run holds the
+/// same commit and workflow.** The older run is still going when the wait starts; the
+/// wait stays on it, ends on its verdict and exits with its code, and the newer run is
+/// named as the other run of the commit.
+#[test]
+fn a_named_run_is_waited_for_beside_a_newer_run_of_its_commit() {
+    let forge = stand(Forge {
+        running_for: 3,
+        running_run: Some(225),
+        ..parallel_targeted_runs()
+    });
+    let (code, out, err) = wait(&forge, &[GREEN_SHA, "--run", "223"]);
+    assert_eq!(code, 1, "{out}\n{err}");
+    assert!(out.starts_with("run #223 "), "{out}");
+    assert!(
+        out.contains("also on this commit: #227"),
+        "the newer run is named, not used: {out}"
+    );
+    assert!(
+        forge.asked_for("/actions/runs?") >= 4,
+        "it asked until the named run ended: {:?}",
+        forge.asked.lock().expect("the log")
+    );
+}
+
+/// **Without a number the newest run is still the one read**, so the same commit reads
+/// the other way round: green, with the older run named.
+#[test]
+fn no_number_still_reads_the_newest_run_of_the_commit() {
+    let forge = stand(parallel_targeted_runs());
+    let (code, out, err) = wait(&forge, &[GREEN_SHA]);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.starts_with("run #227 "), "{out}");
+    assert!(out.contains("also on this commit: #223"), "{out}");
+}
+
+/// **A number that no run of the commit carries is never read as another run.** Run #225
+/// exists, on another commit; the wait for it on this commit times out and says which run
+/// it did not find.
+#[test]
+fn a_number_no_run_of_the_commit_carries_waits_for_nothing_else() {
+    let mut other = run(227, "dev-other-work", RED_SHA, "failure");
+    other["workflow_id"] = json!("targeted.yml");
+    let mut forge = parallel_targeted_runs();
+    forge
+        .runs
+        .insert(0, (other, fixture("wait-run-red-job.txt")));
+    let forge = stand(forge);
+    let (code, out, err) = wait_up_to(&forge, &[GREEN_SHA, "--run", "225"], "1");
+    assert_eq!(code, 3, "{out}\n{err}");
+    assert!(err.contains("run #225"), "{err}");
+    assert!(out.is_empty(), "no other run was printed: {out}");
 }
 
 #[test]

@@ -39,6 +39,13 @@ phase and the names that FAILED, and nothing else of the log.
   one; the run is the newest run of that commit, and any other run of the same
   commit (another branch pushed the same hash) is named, not used.
 
+With --run NUMBER, the run is the one with that run number, not the newest. A commit can
+hold several runs that are going at once (parallel targeted dispatches); the number names
+the one to wait for, and the others are named, not used. The number is the one the tool
+prints and a line writes into `ci_run`. A number that no run of the commit (on the ref,
+and of the workflow, when those are named) carries is waited for until the timeout, and
+the tool never reads another run in its place.
+
 With --workflow, it reads that workflow's run even when a newer targeted run
 holds the same SHA. It matches on the commit and the ref the forge reports.
 
@@ -239,14 +246,16 @@ def workflow_file(name):
     return name if name.endswith(".yml") else name + ".yml"
 
 
-def find(sha, ref, workflow=None):
-    """The run to read and the other runs of the same commit, or None."""
+def find(sha, ref, workflow=None, number=None):
+    """The run to read and the other runs of the same commit, or None. **The run is the one
+    that carries `number` as its run number, or the newest when no number is asked.**"""
     held = [r for r in runs_of(head_sha=sha) if r["commit_sha"] == sha]
     held.sort(key=lambda r: r["id"], reverse=True)
     mine = [
         r for r in held
         if (ref is None or r["prettyref"] == ref)
         and (workflow is None or r.get("workflow_id") == workflow_file(workflow))
+        and (number is None or r.get("index_in_repo") == number)
     ]
     if not mine:
         return None
@@ -379,6 +388,7 @@ def main():
     ask = Asking(description="Wait for the Forgejo run of a commit.")
     ask.add_argument("target", help="a branch, or a commit (full, or seven or more characters)")
     ask.add_argument("--workflow", help="workflow file, e.g. pull-request.yml or targeted.yml")
+    ask.add_argument("--run", type=int, help="the run number to wait for, when the commit holds more than one run (default: the newest)")
     ask.add_argument("--code-proof", action="store_true", help="read a full-SHA docs-base proof once; never wait (exit 0 or 1)")
     # A branch job may run 120 minutes (timeout-minutes in branch.yml) after a queue.
     ask.add_argument("--timeout", type=float, default=14000, help="seconds to wait in all (default %(default)s)")
@@ -396,7 +406,7 @@ def main():
         try:
             if sha is None:
                 sha, ref = resolve(args.target)
-            found = find(sha, ref, args.workflow)
+            found = find(sha, ref, args.workflow, args.run)
             if found and found[0]["status"] not in FINAL:
                 ended = verdict_without_cleanup(found[0])
                 if ended:
@@ -416,7 +426,8 @@ def main():
                 break
         if time.monotonic() >= deadline:
             what = sha or args.target
-            stop(3, f"no run of {what}" + (f" on {ref}" if ref else "") + " ended in time; a work-branch push starts no run: ask the EM for a dispatch on this exact sha")
+            which = f"run #{args.run} of " if args.run is not None else "run of "
+            stop(3, f"no {which}{what}" + (f" on {ref}" if ref else "") + " ended in time; a work-branch push starts no run: ask the EM for a dispatch on this exact sha")
         time.sleep(args.interval)
 
     print(f"{named(run)}  ref {run['prettyref']}  sha {run['commit_sha']}  {run['status']}")
