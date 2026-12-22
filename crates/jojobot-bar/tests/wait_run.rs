@@ -325,6 +325,15 @@ fn check_landing_covers_a_head_by_a_green_run_that_differs_in_docs_only() {
     git(&["add", "."]);
     git(&["commit", "-qm", "code on top"]);
     let code_on_top = git(&["rev-parse", "HEAD"]);
+    // Markdown under crates/ is built or run (include_str!, served texts, playbooks, fixtures).
+    git(&["checkout", "-q", "--detach", &proven]);
+    write(
+        "crates/jojobot-adapters/notes.md",
+        "# built into the crate\n",
+    );
+    git(&["add", "."]);
+    git(&["commit", "-qm", "markdown of a crate on top"]);
+    let crate_markdown_on_top = git(&["rev-parse", "HEAD"]);
     // The trunk gains a documentation commit; the patch is rebased over it.
     git(&["checkout", "-q", "--detach", &base]);
     write("CLAUDE.md", "# base, edited\n");
@@ -344,6 +353,12 @@ fn check_landing_covers_a_head_by_a_green_run_that_differs_in_docs_only() {
     for (what, head, trunk, refused) in [
         ("docs on top of the proven head", &docs_on_top, &base, false),
         ("code on top of the proven head", &code_on_top, &base, true),
+        (
+            "markdown under crates/ on top of the proven head",
+            &crate_markdown_on_top,
+            &base,
+            true,
+        ),
         (
             "rebased over a docs-only trunk commit",
             &rebased,

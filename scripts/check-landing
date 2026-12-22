@@ -166,15 +166,16 @@ def git(*args):
 
 def docs_only_between(sha, head):
     """**Whether the trees of two commits differ in documentation files only**, so a run on
-    `sha` proves the code of `head`. A commit this checkout does not hold is not known to
+    `sha` proves the code of `head`. Markdown under `crates/` is not documentation: release
+    notes, served texts, playbooks and fixtures are built or run. A commit this checkout does not hold is not known to
     differ in docs only, and an identical tree differs in nothing."""
     diff = subprocess.run(["git", "diff", "--name-only", sha, head, "--"], capture_output=True, text=True)
-    return diff.returncode == 0 and all(path.endswith(".md") for path in diff.stdout.splitlines())
+    return diff.returncode == 0 and all(path.endswith(".md") and not path.startswith("crates/") for path in diff.stdout.splitlines())
 
 
 def head_omissions(trunk):
     """Boundary jobs omitted on HEAD, less proof that executed their owning crate.
-    **A run on another sha covers HEAD when the two trees differ in `.md` files only**: a
+    **A run on another sha covers HEAD when the two trees differ in `.md` files outside `crates/` only**: a
     commit of documentation on top of a green head, or a rebase over trunk commits that
     changed documentation, needs no run of its own."""
     head = git("rev-parse", "HEAD")
