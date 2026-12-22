@@ -206,10 +206,151 @@ pub async fn numbers_are_held_as_stored(store: &LogMemory) {
         Some("5"),
         "a refused edit left the number"
     );
+    // A blank value of a key that is no number takes the key off.
+    let set = |value: &str| {
+        state_patch(FactPatch {
+            fields: BTreeMap::from([("title".to_string(), value.to_string())]),
+            ..FactPatch::default()
+        })
+    };
+    let titled = store
+        .capture(state(NewFact {
+            fields: BTreeMap::from([("title".to_string(), "Signs".to_string())]),
+            ..NewFact::about(sign.clone(), "signs are titled", date(2026, 5, 4))
+        }))
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("an ordinary key lands");
+    store
+        .update_fact(&titled.address(), set(""), &other_caller())
+        .await
+        .expect("a blank ordinary key lands");
+    assert!(
+        !store
+            .fields(&sign)
+            .await
+            .expect("the member reads")
+            .contains_key("title"),
+        "an ordinary key set blank is taken off"
+    );
+}
+
+/// **A refusal by the numbering writes nothing, whichever verb it refuses.** A
+/// merge, a move under the collection and the declaration of a counter are each
+/// refused for a number, and the store then holds the fields, the next number
+/// and the declared types it held before. The refusals themselves are decided
+/// where the rules live; this case proves the refused write left no trace.
+pub async fn a_write_the_numbering_refuses_changes_nothing(store: &LogMemory) {
+    use crate::memory::types::{DeclaredType, Field};
+    let o = ordinances(
+        store,
+        "Town bylaws",
+        [
+            "topic:contract-bylaws-atomic",
+            "decision:contract-bylaw-atomic-curfew",
+            "decision:contract-bylaw-atomic-parking",
+            "decision:contract-bylaw-atomic-leaves",
+            "decision:contract-bylaw-atomic-fireworks",
+        ],
+    )
+    .await;
+    // Outside the collection, holding the 2 that parking holds inside it.
+    let outsider = EntityId("decision:contract-bylaw-atomic-outsider".into());
+    add(
+        store,
+        NewEntity::new(outsider.clone(), "Outside rule", "contract-fixture"),
+    )
+    .await;
+    capture(
+        store,
+        state(NewFact {
+            fields: BTreeMap::from([("number".to_string(), "2".to_string())]),
+            ..NewFact::about(outsider.clone(), "outside rule is 2", date(2026, 5, 3))
+        }),
+    )
+    .await;
+    // A member with no number: merging the outsider into it would give the
+    // collection two holders of 2.
+    let signs = EntityId("decision:contract-bylaw-atomic-signs".into());
+    add(
+        store,
+        NewEntity {
+            parent: Some(o.collection.clone()),
+            ..NewEntity::new(signs.clone(), "Sign rule", "contract-fixture")
+        },
+    )
+    .await;
+    // Parking confirmed its 2 once more: as a counter it would hold 2 + 2, the
+    // number fireworks holds.
+    capture(
+        store,
+        state(NewFact {
+            fields: BTreeMap::from([("number".to_string(), "2".to_string())]),
+            ..NewFact::about(o.parking.clone(), "parking confirmed", date(2026, 5, 4))
+        }),
+    )
+    .await;
+    let held = || async {
+        let mut fields = Vec::new();
+        for handle in [&o.parking, &outsider, &signs] {
+            fields.push(store.fields(handle).await.expect("fields read"));
+        }
+        let next = crate::memory::testing::reads_of(store)
+            .numbering_of(&o.collection)
+            .await
+            .expect("the collection reads")
+            .expect("it numbers its members")
+            .next_number;
+        let declared = store.declared_types().await.expect("the roster reads");
+        (fields, next, declared.len())
+    };
+    let before = held().await;
+
+    let merged = store
+        .merge(
+            &outsider,
+            &signs,
+            Some("one rule filed twice"),
+            date(2026, 6, 2),
+            &other_caller(),
+            Some("session-atomic"),
+        )
+        .await;
+    assert!(
+        matches!(merged, Err(MemoryError::NumberTaken { .. })),
+        "a merge that would give two members one number is refused: {merged:?}"
+    );
+    let moved = store
+        .rename_entity(
+            &outsider,
+            &outsider,
+            Some(o.collection.clone()),
+            date(2026, 6, 2),
+            crate::memory::Override::none(),
+            None,
+        )
+        .await;
+    assert!(
+        matches!(moved, Err(MemoryError::NumberTaken { .. })),
+        "a move under the collection with a held number is refused: {moved:?}"
+    );
+    let counter = DeclaredType::new("contract-atomic-counter", vec![Field::summing("number")]);
+    let declared = store.declare_type(counter, None).await;
+    assert!(
+        matches!(declared, Err(MemoryError::NumberTaken { .. })),
+        "a counter that makes parking hold 4 is refused: {declared:?}"
+    );
+    assert_eq!(
+        held().await,
+        before,
+        "the three refusals left the fields, the next number and the declared types as they were"
+    );
 }
 
 /// Every spec above, in one call — see [`base::run_all`].
 pub async fn run_all_numbered(store: &LogMemory) {
     numbers_are_held_as_stored(store).await;
+    a_write_the_numbering_refuses_changes_nothing(store).await;
     super::typed_addresses::run_all_typed_addresses(store).await;
 }

@@ -1697,25 +1697,25 @@ fn a_merge_of_members_is_held_to_the_numbers_of_the_collection() {
             "a thing outside folded into a member, a number held twice",
             "omega",
             "gamma",
-            Some(("thing:beta", 2)),
+            Some("taken thing:beta 2"),
         ),
         (
             "a member folded out of the collection",
             "beta",
             "sigma",
-            Some(("thing:beta", 2)),
+            Some("freed thing:beta 2"),
         ),
         (
             "a member whose child holds a number folded out",
             "delta",
             "sigma",
-            Some(("thing:eta", 11)),
+            Some("freed thing:eta 11"),
         ),
         (
             "a member carrying a taken-back number folded out",
             "kappa",
             "sigma",
-            Some(("thing:kappa", 5)),
+            Some("freed thing:kappa 5 taken back"),
         ),
         (
             "a member that holds none folded into a numbered one",
@@ -1742,25 +1742,23 @@ fn a_merge_of_members_is_held_to_the_numbers_of_the_collection() {
             &format!("thing:{folded}"),
             &format!("thing:{survivor}"),
         );
-        match (expected, answer) {
-            (None, Ok(_)) => {}
-            (
-                Some((holder, number)),
-                Err(
-                    MemoryError::NumberTaken {
-                        holder: named,
-                        number: n,
-                        ..
-                    }
-                    | MemoryError::NumberFreed {
-                        holder: named,
-                        number: n,
-                        ..
-                    },
-                ),
-            ) => assert_eq!((named.as_str(), n), (holder, number), "{rule}"),
-            (expected, answer) => panic!("{rule}: expected {expected:?}, got {:?}", answer.err()),
-        }
+        let said = match &answer {
+            Ok(_) => None,
+            Err(MemoryError::NumberTaken { holder, number, .. }) => {
+                Some(format!("taken {holder} {number}"))
+            }
+            Err(MemoryError::NumberFreed {
+                holder,
+                number,
+                taken_back,
+                ..
+            }) => Some(format!(
+                "freed {holder} {number}{}",
+                if *taken_back { " taken back" } else { "" }
+            )),
+            Err(other) => panic!("{rule}: not a numbering refusal: {other:?}"),
+        };
+        assert_eq!(said.as_deref(), expected, "{rule}");
     }
 }
 

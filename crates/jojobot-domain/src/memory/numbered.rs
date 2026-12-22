@@ -1250,6 +1250,27 @@ mod tests {
         held
     }
 
+    /// One line that names the refusal's variant, its holder and its number, so a
+    /// row pins which refusal it is and not only whom it names.
+    fn refusal_line(answer: Option<&MemoryError>) -> Option<String> {
+        answer.map(|refusal| match refusal {
+            MemoryError::NumberTaken { holder, number, .. } => format!("taken {holder} {number}"),
+            MemoryError::NumberFreed {
+                holder,
+                number,
+                taken_back: false,
+                ..
+            } => format!("freed {holder} {number}"),
+            MemoryError::NumberFreed {
+                holder,
+                number,
+                taken_back: true,
+                ..
+            } => format!("freed {holder} {number} taken back"),
+            other => panic!("not a numbering refusal: {other:?}"),
+        })
+    }
+
     /// **Where a thing sits decides which numbers hold it, and a number moves
     /// with what carries it.** Alpha holds 2 in beta and 3 in a retired member,
     /// and a retraction took 9 back. Each row is a write path's change: a move in
@@ -1269,8 +1290,8 @@ mod tests {
         };
         let holds =
             |id: &str, value: Option<&str>| (handle(id), value.map(numbers).unwrap_or_default());
-        // (row, chain the thing lands in, the change, the refusal's holder or None)
-        type Row<'a> = (&'a str, &'a [&'a str], Change, Option<(&'a str, u64)>);
+        // (row, chain the thing lands in, the change, the refusal as one line, or None)
+        type Row<'a> = (&'a str, &'a [&'a str], Change, Option<&'a str>);
         let rows: Vec<Row> = vec![
             (
                 "a move in of a thing holding a number the collection holds",
@@ -1279,7 +1300,7 @@ mod tests {
                     moved: vec![holds("thing:zeta", Some("2"))],
                     ..Default::default()
                 },
-                Some(("thing:beta", 2)),
+                Some("taken thing:beta 2"),
             ),
             (
                 "a move in of a thing holding a free number",
@@ -1297,7 +1318,7 @@ mod tests {
                     moved: vec![holds("thing:beta", Some("2"))],
                     ..Default::default()
                 },
-                Some(("thing:beta", 2)),
+                Some("freed thing:beta 2"),
             ),
             (
                 "a move of a member inside the collection",
@@ -1316,7 +1337,7 @@ mod tests {
                     holds: vec![holds("thing:eta", None)],
                     ..Default::default()
                 },
-                Some(("thing:beta", 2)),
+                Some("freed thing:beta 2"),
             ),
             (
                 "a fold of a number's member into a member that serves it",
@@ -1346,30 +1367,12 @@ mod tests {
                     holds: vec![holds("thing:epsilon", Some("2"))],
                     ..Default::default()
                 },
-                Some(("thing:beta", 2)),
+                Some("taken thing:beta 2"),
             ),
         ];
         for (rule, chain, change, expected) in rows {
             let answer = reach(chain).refuses(&change);
-            match (expected, answer) {
-                (None, None) => {}
-                (
-                    Some((holder, number)),
-                    Some(
-                        MemoryError::NumberTaken {
-                            holder: named,
-                            number: n,
-                            ..
-                        }
-                        | MemoryError::NumberFreed {
-                            holder: named,
-                            number: n,
-                            ..
-                        },
-                    ),
-                ) => assert_eq!((named.as_str(), n), (holder, number), "{rule}"),
-                (expected, answer) => panic!("{rule}: expected {expected:?}, got {answer:?}"),
-            }
+            assert_eq!(refusal_line(answer.as_ref()).as_deref(), expected, "{rule}");
         }
     }
 
@@ -1514,6 +1517,52 @@ mod tests {
                 (_, answer) => panic!("{rule}: {answer:?}"),
             }
         }
+    }
+
+    /// **Archiving a member that carries a taken-back number keeps the number
+    /// issued.** Delta carries 9 and is then listed as archived: the next number
+    /// stays 10, 9 is refused as retired when a sibling asks for it, and 10 is
+    /// free.
+    #[test]
+    fn archiving_a_member_that_carries_a_taken_back_number_keeps_it_issued() {
+        let rows = [
+            row("topic:alpha", None),
+            repealed(row("thing:delta", Some("topic:alpha"))),
+            row("thing:epsilon", Some("topic:alpha")),
+        ];
+        let fields = fields_of(&[("topic:alpha", NUMBERS_BY, "number")]);
+        let retired = Retired {
+            taken_back: BTreeMap::from([(
+                handle("thing:delta"),
+                BTreeMap::from([("number".to_string(), vec![(9, None)])]),
+            )]),
+            ..Default::default()
+        };
+        let collection =
+            collection_of(&handle("topic:alpha"), &rows, &fields, &retired).expect("it numbers");
+        assert_eq!(collection.next(), 10, "the archived member's 9 counts");
+        let asking = |number: &str| {
+            refuses_numbering(
+                &collection,
+                &[Edit::Set {
+                    handle: handle("thing:epsilon"),
+                    value: Some(number.into()),
+                }],
+            )
+        };
+        assert!(
+            matches!(
+                asking("9"),
+                Some(MemoryError::NumberRetired {
+                    number: 9,
+                    next: 10,
+                    ..
+                })
+            ),
+            "9 stays issued: {:?}",
+            asking("9")
+        );
+        assert_eq!(asking("10"), None, "the next number is free");
     }
 
     /// **The whole subtree is the scope, and a thing outside it is not.** A

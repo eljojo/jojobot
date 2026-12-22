@@ -1137,6 +1137,27 @@ fn an_edit_that_clears_a_key_its_kind_requires_is_refused_and_one_that_clears_a_
         prepare_patch(&state, &[], &clearing("thing:alpha#f1", "cost")).is_ok(),
         "a thing nothing requires a price of has nothing to protect"
     );
+    // A retraction sends the claim archived. It takes back what the claim gave and
+    // writes nothing new, so the kind's floor does not judge it; the same archive
+    // sent as an ordinary edit is judged.
+    let archive = FactPatch {
+        status: Some(crate::memory::FactStatus::Archived),
+        ..FactPatch::default()
+    };
+    let mut retracting = request("promise:alpha#f1", archive.clone());
+    retracting.retraction = true;
+    assert!(
+        prepare_patch(&state, &[], &retracting).is_ok(),
+        "a retraction may take back the claim that gave the day a promise is owed on"
+    );
+    assert!(
+        matches!(
+            prepare_patch(&state, &[], &request("promise:alpha#f1", archive)),
+            Err(Refusal::BreaksKind(MemoryError::BreaksFit { name, keys }))
+                if name == "promise" && keys == ["promised_by"]
+        ),
+        "an archive that is no retraction is held to the floor"
+    );
 }
 
 #[test]
@@ -2625,6 +2646,11 @@ fn an_edit_is_held_to_the_numbers_its_thing_sits_under() {
         }
         Err(other) => panic!("{other:?}"),
     };
+    // What a retraction sends: the claim archived, as `retract` builds it.
+    let archive = FactPatch {
+        status: Some(crate::memory::FactStatus::Archived),
+        ..FactPatch::default()
+    };
     type Row<'a> = (&'a str, &'a str, FactPatch, bool, &'a str);
     let rows: Vec<Row> = vec![
         (
@@ -2677,6 +2703,20 @@ fn an_edit_is_held_to_the_numbers_its_thing_sits_under() {
             "not a number \"\"",
         ),
         (
+            "a whitespace-only value where a number goes",
+            "thing:delta#f1",
+            setting("number", " \t"),
+            false,
+            "not a number \"\"",
+        ),
+        (
+            "the key a collection numbers by, sent again over its members",
+            "thing:alpha#f1",
+            setting(NUMBERS_BY, "number"),
+            false,
+            "lands",
+        ),
+        (
             "a blank of a key that is no number",
             "thing:delta#f1",
             setting("title", ""),
@@ -2684,9 +2724,16 @@ fn an_edit_is_held_to_the_numbers_its_thing_sits_under() {
             "lands",
         ),
         (
+            "archiving the claim that gave a number frees it",
+            "thing:beta#f1",
+            archive.clone(),
+            false,
+            "freed thing:beta 1",
+        ),
+        (
             "a retraction is never refused for what the claim gave",
             "thing:beta#f1",
-            clearing("number"),
+            archive.clone(),
             true,
             "lands",
         ),
@@ -2712,9 +2759,16 @@ fn an_edit_is_held_to_the_numbers_its_thing_sits_under() {
             "members break it 2",
         ),
         (
+            "archiving the claim that gave the key frees the numbers under it",
+            "thing:alpha#f1",
+            archive.clone(),
+            false,
+            "freed thing:beta 1",
+        ),
+        (
             "a retraction of the key",
             "thing:alpha#f1",
-            clearing(NUMBERS_BY),
+            archive,
             true,
             "lands",
         ),
