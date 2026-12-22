@@ -4003,3 +4003,53 @@ async fn an_edit_star_reads_seats_changed_ahead_in_the_queue() {
         .unwrap();
     assert!(!untouched.fields.contains_key("starred"));
 }
+
+/// **The verb forwards `clear_derived_from`.** The owner table decides what a
+/// clear does to a claim; this case proves the argument reaches it, read back
+/// through the surface a caller uses.
+#[tokio::test]
+async fn update_fact_forwards_clear_derived_from() {
+    let jojobot = handler();
+    let source = capture_ok(&jojobot, capture_args("person:alpha", "a source")).await;
+    let derived = capture_ok(&jojobot, capture_args("person:alpha", "a second opinion")).await;
+    let address = address_of(&derived);
+    let linked = updated_and_delivered(
+        &jojobot,
+        UpdateFactArgs {
+            derived_from: Some(address_of(&source)),
+            ..update_args(&address)
+        },
+    )
+    .await;
+    assert_ne!(linked["status"], "blocked", "{linked}");
+    let ask = || RecallArgs {
+        built_on: Some(address_of(&source)),
+        facts: Some(true),
+        ..Default::default()
+    };
+    // The control: before the clear, the source lists the claim.
+    let before = json_of(&jojobot.recall(Parameters(ask())).await.unwrap());
+    assert!(
+        before["built_on"]["claims"]
+            .as_array()
+            .expect("derived claims")
+            .iter()
+            .any(|claim| claim["address"] == address),
+        "{before}"
+    );
+    let edited = updated_and_delivered(
+        &jojobot,
+        UpdateFactArgs {
+            clear_derived_from: Some(true),
+            ..update_args(&address)
+        },
+    )
+    .await;
+    assert_ne!(edited["status"], "blocked", "{edited}");
+    let after = json_of(&jojobot.recall(Parameters(ask())).await.unwrap());
+    assert_eq!(
+        after["built_on"]["claims"],
+        serde_json::json!([]),
+        "{after}"
+    );
+}
