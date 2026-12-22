@@ -213,7 +213,112 @@ pub fn next_generation_withdrawing(
     })
 }
 
+/// The request whose runtime matches a boot, or the request that refuses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequestBinding {
+    Bound(super::EntityId),
+    Mismatch(super::EntityId),
+    Unbound,
+}
+
+/// Match the boot's agent against the running requests for its bot.
+pub fn request_binding(
+    requests: &[(super::EntityId, std::collections::BTreeMap<String, String>)],
+    agent: Option<&str>,
+) -> RequestBinding {
+    let mut mismatch = None;
+    for (request, fields) in requests {
+        let running = fields
+            .get(DESIRED)
+            .is_some_and(|value| value.trim() == "running");
+        let runtime = fields
+            .get(RUNTIME_REF)
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty());
+        if !running || runtime.is_none() {
+            continue;
+        }
+        if runtime == agent.map(str::trim) {
+            return RequestBinding::Bound(request.clone());
+        }
+        mismatch.get_or_insert_with(|| request.clone());
+    }
+    mismatch.map_or(RequestBinding::Unbound, RequestBinding::Mismatch)
+}
+
 #[cfg(any(test, feature = "testing"))]
 mod reference;
 #[cfg(any(test, feature = "testing"))]
 pub use reference::*;
+
+#[cfg(test)]
+mod binding_tests {
+    use super::*;
+
+    #[test]
+    fn request_binding_table() {
+        let id = super::super::EntityId("bot-request:alpha".into());
+        for (desired, runtime, agent, expected) in [
+            (
+                "running",
+                "rt-1",
+                Some("rt-1"),
+                RequestBinding::Bound(id.clone()),
+            ),
+            (
+                "running",
+                "rt-1",
+                Some("rt-2"),
+                RequestBinding::Mismatch(id.clone()),
+            ),
+            (
+                "running",
+                "rt-1",
+                None,
+                RequestBinding::Mismatch(id.clone()),
+            ),
+            ("stopped", "rt-1", Some("rt-2"), RequestBinding::Unbound),
+            ("running", "  ", None, RequestBinding::Unbound),
+            (
+                "running",
+                " rt-1 ",
+                Some(" rt-1 "),
+                RequestBinding::Bound(id.clone()),
+            ),
+        ] {
+            let fields = [
+                ("desired".into(), desired.into()),
+                ("runtime_ref".into(), runtime.into()),
+            ]
+            .into();
+            assert_eq!(
+                request_binding(&[(id.clone(), fields)], agent),
+                expected,
+                "{desired}/{runtime}/{agent:?}"
+            );
+        }
+        assert_eq!(request_binding(&[], Some("rt-1")), RequestBinding::Unbound);
+        let requests = [
+            (
+                id.clone(),
+                [
+                    ("desired".into(), "running".into()),
+                    ("runtime_ref".into(), "rt-2".into()),
+                ]
+                .into(),
+            ),
+            (
+                super::super::EntityId("bot-request:beta".into()),
+                [
+                    ("desired".into(), "running".into()),
+                    ("runtime_ref".into(), "rt-1".into()),
+                ]
+                .into(),
+            ),
+        ];
+        assert_eq!(
+            request_binding(&requests, Some("rt-1")),
+            RequestBinding::Bound(super::super::EntityId("bot-request:beta".into()))
+        );
+    }
+}

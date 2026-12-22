@@ -7,6 +7,10 @@
 use super::instance_zone::{InstanceZone, ZoneFrom, zone_layers};
 use super::*;
 use crate::answer::compose::{Answer, Kind, Layer, Tier};
+use jojobot_domain::memory::{
+    bot_request::{self, RequestBinding},
+    filter::Test,
+};
 
 /// **A bot's own box, in the boot's snapshot** — [`mailbox_json`] with its
 /// `quarantined` report dropped when there is nothing in it. A zero count is
@@ -534,6 +538,7 @@ impl Jojobot {
             Some(card) => self.run_of_card(&card).ok().and_then(|run| run.agent),
             None => None,
         };
+        let mut bound_request = None;
         if !by_wrap_code && let Some(bot) = bot {
             let role = claim.unwrap_or_else(|| bot.slug());
             let held = match self.reads.fields(bot).await {
@@ -548,6 +553,39 @@ impl Jojobot {
                     }}));
                 }
             };
+            let requests = self
+                .reads
+                .keys_holding(
+                    bot_request::TARGET_BOT,
+                    &Test::Equals(bot.to_string()),
+                    EntityKind::from_token(bot_request::KIND),
+                )
+                .await
+                .map_err(crate::memory::memory_error)?;
+            let mut fields = Vec::new();
+            for request in requests {
+                let held = self
+                    .reads
+                    .fields(&request)
+                    .await
+                    .map_err(crate::memory::memory_error)?;
+                fields.push((request, held));
+            }
+            match bot_request::request_binding(
+                &fields,
+                agent
+                    .filter(|a| !a.trim().is_empty())
+                    .or(runs_agent.as_deref()),
+            ) {
+                RequestBinding::Bound(request) => bound_request = Some(request),
+                RequestBinding::Mismatch(request) if redeem.is_none_or(|word| word.bot != *bot) => {
+                    return json_result(&serde_json::json!({"session": {
+                        "available": false, "request": request, "wrote": false,
+                        "error": "The boot agent does not match the request's runtime_ref.",
+                    }}));
+                }
+                _ => {}
+            }
             // The same agent rule gates plain boots and role claims before either starts a run.
             if jojobot_domain::session::role_agent::claim_lacks_required_agent(
                 held.as_ref(),
@@ -702,6 +740,9 @@ impl Jojobot {
         };
         if let Some(refused) = self.record_boot_agent(&mut session, agent).await? {
             return Ok(refused);
+        }
+        if let Some(request) = bound_request {
+            session["bound_request"] = serde_json::json!(request);
         }
         // **The lease's own half: decided only once this call's sid is
         // known.** A role named without a resulting handle (the resume-or-new

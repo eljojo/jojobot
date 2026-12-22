@@ -52,6 +52,134 @@ async fn a_bot_and_a_machine(marge: &Session) {
 }
 
 #[tokio::test]
+async fn an_app_binds_a_runtime_to_a_run_and_the_bot_reads_it() {
+    let post = serde_json::from_value(json!({
+        "operation": "capture", "kinds": ["bot-request"], "keys": ["runtime_ref"]
+    }))
+    .expect("the bound app's grant");
+    let (story, token) = Story::begin_serving_an_app("bot:marge", APP, vec![post]).await;
+    let marge = story.session().await;
+    a_bot_and_a_machine(&marge).await;
+    marge
+        .call("add_entity", creating(spec("bot:homer", "machine:theta")))
+        .await;
+    let (status, observed) = story
+        .app_calls(
+            &token,
+            "capture",
+            json!({
+                "subject": "bot-request:alpha", "content": "The runtime started.",
+                "sets": {"runtime_ref": "rt-1"}
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{observed}");
+    let runs = || {
+        story
+            .session_log()
+            .read(|view| {
+                let owner = view.claims.resolve("bot:homer").expect("the bot exists");
+                jojobot_domain::log::sessions::sessions_of(view.sessions, owner)
+            })
+            .expect("the sessions State answers")
+            .expect("the bot's runs are readable")
+    };
+    assert!(runs().is_empty());
+    for agent in [json!("rt-2"), serde_json::Value::Null] {
+        let (refused, run) = story
+            .call_either(
+                "start_here",
+                json!({
+                    "bot": "homer", "resume": "new", "agent": agent, "brief": true
+                }),
+            )
+            .await;
+        assert!(
+            run.is_none(),
+            "a mismatched boot started a run: {}",
+            refused.json()
+        );
+        assert_eq!(refused.json()["session"]["available"], false);
+        assert!(refused.json().to_string().contains("bot-request:alpha"));
+        assert!(runs().is_empty(), "a refused boot persisted a run");
+    }
+    let (booted, homer) = story
+        .call(
+            "start_here",
+            json!({
+                "bot": "homer", "resume": "new", "agent": "rt-1", "claim": "carpool", "brief": true
+            }),
+        )
+        .await;
+    let homer = homer.expect("the bound runtime boots");
+    assert_eq!(runs().len(), 1);
+    assert_eq!(runs()[0].agent.as_deref(), Some("rt-1"));
+    assert_eq!(
+        booted.json()["session"]["bound_request"],
+        "bot-request:alpha"
+    );
+    let role = homer
+        .call("recall", json!({"subject": "role:carpool"}))
+        .await
+        .json();
+    assert_eq!(role["objects"][0]["fields"]["agent"], "rt-1");
+    let resumed = homer
+        .call("start_here", json!({"bot": "homer", "claim": "carpool"}))
+        .await
+        .json();
+    assert_eq!(resumed["session"]["bound_request"], "bot-request:alpha");
+    marge.names_lisa_the_operator().await;
+    let (challenge, code) = super::chain_of_trust::ask_and_read(&story, "homer").await;
+    let (coded, coded_run) = story
+        .call(
+            "start_here",
+            json!({
+                "bot": "homer", "resume": "new", "agent": "rt-2", "brief": true,
+                "challenge": challenge, "code": code
+            }),
+        )
+        .await;
+    assert!(
+        coded_run.is_some(),
+        "the operator's code boots: {}",
+        coded.json()
+    );
+    assert!(coded.json()["session"].get("bound_request").is_none());
+    for (desired, runtime) in [("stopped", "rt-1"), ("running", "")] {
+        marge
+            .call(
+                "capture",
+                json!({
+                    "subject": "bot-request:alpha", "content": "Set the desired state.",
+                    "sets": {"desired": desired}
+                }),
+            )
+            .await;
+        let (status, response) = story
+            .app_calls(
+                &token,
+                "capture",
+                json!({
+                    "subject": "bot-request:alpha", "content": "Report the runtime.",
+                    "sets": {"runtime_ref": runtime}
+                }),
+            )
+            .await;
+        assert_eq!(status, 200, "{response}");
+        let (plain, run) = story
+            .call(
+                "start_here",
+                json!({
+                    "bot": "homer", "resume": "new", "brief": true
+                }),
+            )
+            .await;
+        assert!(run.is_some(), "an unbound boot succeeds: {}", plain.json());
+        assert!(plain.json()["session"].get("bound_request").is_none());
+    }
+}
+
+#[tokio::test]
 async fn a_manager_asks_for_a_bot_and_only_its_app_reports_on_it() {
     let (story, token) = Story::begin_serving_an_app(
         "bot:marge",
