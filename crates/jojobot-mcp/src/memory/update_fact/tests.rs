@@ -4,61 +4,6 @@ use crate::memory::recall::FollowArgs;
 use crate::memory::testing::*;
 use crate::session::testing::journal_entry;
 
-#[tokio::test]
-async fn clearing_a_derivation_keeps_the_claim_and_removes_it_from_built_on() {
-    let jojobot = handler();
-    let source = capture_ok(&jojobot, capture_args("person:alpha", "a source")).await;
-    let derived = capture_ok(&jojobot, capture_args("person:alpha", "a second opinion")).await;
-    let address = address_of(&derived);
-    let linked = updated_and_delivered(
-        &jojobot,
-        UpdateFactArgs {
-            derived_from: Some(address_of(&source)),
-            ..update_args(&address)
-        },
-    )
-    .await;
-    assert_ne!(linked["status"], "blocked", "{linked}");
-    let ask = || RecallArgs {
-        built_on: Some(address_of(&source)),
-        facts: Some(true),
-        ..Default::default()
-    };
-    let before = json_of(&jojobot.recall(Parameters(ask())).await.unwrap());
-    assert!(
-        before["built_on"]["claims"]
-            .as_array()
-            .expect("derived claims")
-            .iter()
-            .any(|claim| claim["address"] == address),
-        "{before}"
-    );
-    let edited = updated_and_delivered(
-        &jojobot,
-        UpdateFactArgs {
-            clear_derived_from: Some(true),
-            ..update_args(&address)
-        },
-    )
-    .await;
-    assert_ne!(edited["status"], "blocked", "{edited}");
-    let after = json_of(&jojobot.recall(Parameters(ask())).await.unwrap());
-    assert_eq!(
-        after["built_on"]["claims"],
-        serde_json::json!([]),
-        "{after}"
-    );
-    let read = recall_of(&jojobot, "person:alpha").await;
-    let claim = read["objects"][0]["facts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|fact| fact["address"] == address)
-        .expect("the claim remains");
-    assert_eq!(claim["content"], "a second opinion");
-    assert!(claim["derived_from"].is_null(), "{claim}");
-}
-
 async fn captured_and_delivered(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
     ensure(jojobot, &args.subject).await;
     if let Some(object) = args.object.as_deref() {
@@ -1424,69 +1369,6 @@ async fn update_fact_drops_the_copied_reserved_key() {
         edited["dropped_keys"],
         serde_json::json!(["retracts"]),
         "{edited}"
-    );
-}
-
-/// 🚨 **`clear_edge` takes the edge off, and an edit that never mentions
-/// edges leaves it alone** — through the surface a caller holds.
-///
-/// **The second half is the load-bearing one.** A build where every rewrite
-/// silently dropped the edge would pass the first and be a worse defect
-/// than the one this fixes: correcting a typo would cost the link and
-/// nobody would be told.
-///
-/// The rest of the patch still lands, so an empty edge is the argument
-/// doing its work rather than the whole edit failing quietly.
-#[tokio::test]
-async fn clear_edge_takes_the_edge_off_and_a_silent_edit_does_not() {
-    let jojobot = handler();
-    ensure(&jojobot, "event:krusty-fest").await;
-    let drawn = |said: &str| CaptureArgs {
-        shape: Some("attendance".into()),
-        object: Some("event:krusty-fest".into()),
-        ..capture_args("person:alpha", said)
-    };
-
-    let kept = capture_ok(&jojobot, drawn("was at the krusty fest")).await;
-    let reworded = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("was at the krusty fest, both nights".into()),
-                ..update_args(&address_of(&kept))
-            }))
-            .await
-            .expect("update ok"),
-    );
-    assert_eq!(
-        reworded["edge"]["object"], "event:krusty-fest",
-        "an edit that never mentioned edges took one off: {reworded}",
-    );
-
-    let wrong = capture_ok(&jojobot, drawn("was at the krusty fest")).await;
-    let corrected = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("was never at the krusty fest".into()),
-                clear_edge: Some(true),
-                ..update_args(&address_of(&wrong))
-            }))
-            .await
-            .expect("update ok"),
-    );
-    assert!(
-        corrected["edge"].is_null(),
-        "the edge is still on a claim that now denies it: {corrected}",
-    );
-    assert_eq!(
-        corrected["status"], "active",
-        "taking the edge off is not a retraction: {corrected}",
-    );
-    assert_eq!(
-        corrected["content_bytes"].as_u64(),
-        Some("was never at the krusty fest".len() as u64),
-        "the rewrite itself did not land: {corrected}",
     );
 }
 
@@ -3099,47 +2981,6 @@ async fn update_fact_archiving_an_unknown_home_gets_the_unknown_entity_answer() 
     );
     assert_eq!(refused["status"], "blocked", "{refused}");
     assert_eq!(refused["attempted"], "person:contract-ghost", "{refused}");
-}
-
-/// **A role's own record cannot be archived through the handle its bot wore
-/// before a rename**, for the reason `retract`'s own case gives. Paired with
-/// archiving an ordinary claim through the former handle, which lands.
-#[tokio::test]
-async fn update_fact_refuses_to_archive_a_role_record_addressed_by_a_former_handle() {
-    let jojobot = handler();
-    let (claim, ordinary) = a_role_and_an_ordinary_claim_under_a_former_handle(&jojobot).await;
-    assert!(claim.starts_with("role:dev-dispatch#"), "{claim}");
-
-    let refused = blocked(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                status: Some("archived".into()),
-                ..update_args(&claim)
-            }))
-            .await
-            .expect("a refusal is an answer, not a protocol failure"),
-    );
-    assert_eq!(refused["wrote"], false, "{refused}");
-    let after = jojobot
-        .reads
-        .fields(&EntityId("role:dev-desk".into()))
-        .await
-        .expect("fields ok");
-    assert!(
-        after.contains_key("holder"),
-        "the claim's holder left the fold through a former handle: {after:?}"
-    );
-
-    let landed = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                status: Some("archived".into()),
-                ..update_args(&ordinary)
-            }))
-            .await
-            .expect("update_fact ok"),
-    );
-    assert_ne!(landed["status"], "blocked", "{landed}");
 }
 
 /// **A clear of the stored due moment reaches the record that carries it.**

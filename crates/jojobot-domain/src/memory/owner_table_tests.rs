@@ -1212,6 +1212,7 @@ fn a_patch_moves_only_what_it_names() {
         ..Default::default()
     };
     let receipt = Receipt::Check("read it off the door".into());
+    let reworded_again = reworded.clone();
 
     let mut refuted = guess.clone();
     refuted.content = "does not keep the ledger".into();
@@ -1224,6 +1225,30 @@ fn a_patch_moves_only_what_it_names() {
     settled.receipt = Some(receipt.clone());
     let mut demoted = said.clone();
     demoted.provenance = Provenance::Inference;
+    // A claim that holds an edge and a source, and what each clear leaves of it.
+    let edge = Edge {
+        shape: EdgeShape::About,
+        object: who("person:nelson"),
+    };
+    let source = FactAddress::new(who("person:milhouse"), FactId("f2".into()));
+    let mut linked = guess.clone();
+    linked.edge = Some(edge.clone());
+    linked.derived_from = Some(source);
+    let mut edge_kept = refuted.clone();
+    edge_kept.edge = linked.edge.clone();
+    edge_kept.derived_from = linked.derived_from.clone();
+    let mut edge_cleared = refuted.clone();
+    edge_cleared.derived_from = linked.derived_from.clone();
+    let older_edge = Edge {
+        shape: EdgeShape::About,
+        object: who("person:milhouse"),
+    };
+    let mut older = linked.clone();
+    older.edge = Some(older_edge);
+    let mut edge_replaced = linked.clone();
+    edge_replaced.edge = Some(edge.clone());
+    let mut source_cleared = guess.clone();
+    source_cleared.edge = linked.edge.clone();
 
     //   (name, claim before, patch, claim after)
     let table = [
@@ -1265,6 +1290,40 @@ fn a_patch_moves_only_what_it_names() {
                 ..Default::default()
             },
             demoted,
+        ),
+        (
+            "new words leave the edge and the source",
+            &linked,
+            reworded_again.clone(),
+            edge_kept,
+        ),
+        (
+            "clearing the edge with new words",
+            &linked,
+            FactPatch {
+                clear_edge: true,
+                ..reworded_again
+            },
+            edge_cleared,
+        ),
+        (
+            "an edge named beside its clear is the edge named",
+            &older,
+            FactPatch {
+                clear_edge: true,
+                edge: Some(edge),
+                ..Default::default()
+            },
+            edge_replaced,
+        ),
+        (
+            "clearing the source",
+            &linked,
+            FactPatch {
+                clear_derived_from: true,
+                ..Default::default()
+            },
+            source_cleared,
         ),
     ];
     for (name, before, patch, after) in table {

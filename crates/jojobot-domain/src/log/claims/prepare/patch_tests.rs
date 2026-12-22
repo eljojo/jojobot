@@ -959,6 +959,54 @@ fn bookkeeping_patch_guards_a_role_archive() {
     );
 }
 
+/// **A role's own record cannot be archived through the handle its role object
+/// wore before a rename.** The guard judges the object the address resolves to,
+/// not the spelling sent. Paired with the same archive through the current
+/// handle, which is refused the same way, and with a record that is not the
+/// role's own, which lands through the former handle.
+#[test]
+fn bookkeeping_patch_guards_a_role_archive_through_a_former_handle() {
+    use super::super::tests::{apply, day};
+
+    let mut state = bookkeeping_world("role");
+    for event in [
+        ClaimEvent::AddressRetired {
+            object: object("bookkeeping-home"),
+            address: "role:alpha".into(),
+            day: day(4),
+        },
+        ClaimEvent::AddressBound {
+            object: object("bookkeeping-home"),
+            address: "role:delta".into(),
+        },
+        created(
+            "r2",
+            ClaimBody {
+                provenance: Provenance::Inference,
+                standing: Standing::Open,
+                ..claim("f2", "bookkeeping-home", "an ordinary claim", 1)
+            },
+        ),
+    ] {
+        apply(&mut state, &event);
+    }
+    let archive = FactPatch {
+        status: Some(crate::memory::FactStatus::Archived),
+        ..FactPatch::default()
+    };
+    for address in ["role:alpha#f1", "role:delta#f1"] {
+        assert_eq!(
+            prepare_patch(&state, &[], &request(address, archive.clone())),
+            Err(Refusal::Invalid(MemoryError::RoleFieldGuarded {
+                role: "delta".into(),
+                key: "claimed_at".into()
+            })),
+            "{address}"
+        );
+    }
+    assert!(prepare_patch(&state, &[], &request("role:alpha#f2", archive)).is_ok());
+}
+
 #[test]
 fn bookkeeping_patch_keeps_engine_and_ordinary_record_edits() {
     let state = bookkeeping_world("role");
