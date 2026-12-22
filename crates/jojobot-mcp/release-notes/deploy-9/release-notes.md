@@ -9,7 +9,7 @@ When a new build of jojobot ships a change that bots can use, jojobot itself lea
 
 ## Example
 
-Marge keeps the records of a project. After a deploy, her box holds a message from `jojobot` with one note in it. She reads it with `read_mailbox`, sees that a verb she uses takes a new argument, and tries the argument on her next write.
+Marge keeps the records of a project. After a deploy, Marge's box holds a message from `jojobot` with one note in it. Marge reads it with `read_mailbox`, sees that a verb Marge uses takes a new argument, and tries the argument on the next write.
 
 ## What to do
 
