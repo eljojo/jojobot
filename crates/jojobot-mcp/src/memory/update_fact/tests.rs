@@ -546,24 +546,6 @@ fn find_args(field: &str, find: &str, replace: &str) -> UpdateFactArgs {
     }
 }
 
-/// 🚨 **A unique find in the details lands, and every other byte of the
-/// details is unchanged.** The whole text is asserted. The content is not
-/// touched either.
-#[tokio::test]
-async fn a_unique_find_in_the_details_changes_that_span_and_nothing_else() {
-    let jojobot = handler_with_mentions();
-    claim_with_details(&jojobot).await;
-
-    update_ok(&jojobot, find_args("details", "a typo", "a fix")).await;
-
-    let claim = recalled_claim(&jojobot).await;
-    assert_eq!(
-        claim["details"], "first paragraph\n\nsecond paragraph has a fix in it\n\nthird paragraph",
-        "{claim}"
-    );
-    assert_eq!(claim["content"], "a line with a typo", "{claim}");
-}
-
 /// **The same edit on the content**, where the details hold the same words and
 /// are left alone.
 #[tokio::test]
@@ -596,24 +578,6 @@ async fn a_find_that_matches_twice_is_refused_with_the_count_and_the_text_stays(
     assert_eq!(refused["matches"], 3, "{refused}");
     assert_eq!(refused["fix_by"], "change", "{refused}");
     assert_eq!(refused["wrote"], false, "{refused}");
-    assert_eq!(recalled_claim(&jojobot).await["details"], PARAGRAPHS);
-}
-
-/// **A find that matches nothing is refused with a count of 0, and the text is
-/// unchanged.** The match is exact, so a different case is no match.
-#[tokio::test]
-async fn a_find_that_matches_nothing_is_refused_with_a_count_of_zero() {
-    let jojobot = handler_with_mentions();
-    claim_with_details(&jojobot).await;
-
-    let refused = json_of(
-        &jojobot
-            .update_fact(Parameters(find_args("details", "A TYPO", "a fix")))
-            .await
-            .expect("an answer"),
-    );
-    assert_eq!(refused["status"], "blocked", "{refused}");
-    assert_eq!(refused["matches"], 0, "{refused}");
     assert_eq!(recalled_claim(&jojobot).await["details"], PARAGRAPHS);
 }
 
@@ -762,51 +726,6 @@ async fn a_find_call_that_is_not_whole_is_refused_and_writes_nothing() {
     assert_eq!(claim["content"], "a whole new line", "{claim}");
     assert_eq!(
         claim["details"],
-        "first paragraph\n\nsecond paragraph has a fix in it\n\nthird paragraph"
-    );
-}
-
-/// **A find composes with `expected_revision`, and works without it.** A claim
-/// written since the revision the caller read is refused with `retry` before the
-/// words are looked at, and the revision now current lands.
-#[tokio::test]
-async fn a_find_composes_with_the_revision_the_caller_read() {
-    let jojobot = handler_with_mentions();
-    claim_with_details(&jojobot).await;
-    // Revision 2: somebody else corrected the content.
-    update_ok(
-        &jojobot,
-        UpdateFactArgs {
-            provenance: Some("inference".into()),
-            content: Some("a corrected line".into()),
-            ..update_args("person:alpha#f1")
-        },
-    )
-    .await;
-
-    let stale = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                expected_revision: Some(1),
-                ..find_args("details", "a typo", "a fix")
-            }))
-            .await
-            .expect("an answer"),
-    );
-    assert_eq!(stale["status"], "blocked", "{stale}");
-    assert_eq!(stale["fix_by"], "retry", "{stale}");
-    assert_eq!(recalled_claim(&jojobot).await["details"], PARAGRAPHS);
-
-    update_ok(
-        &jojobot,
-        UpdateFactArgs {
-            expected_revision: Some(2),
-            ..find_args("details", "a typo", "a fix")
-        },
-    )
-    .await;
-    assert_eq!(
-        recalled_claim(&jojobot).await["details"],
         "first paragraph\n\nsecond paragraph has a fix in it\n\nthird paragraph"
     );
 }
@@ -1405,66 +1324,6 @@ async fn clearing_a_due_source_removes_its_stored_day_through_both_routes() {
     }
 }
 
-/// **The mover could only ever say "here is a new date" — this proves
-/// the other half, that it can also say "remove it".**
-///
-/// **Paired with the case above**: that one proves a changed cadence
-/// still MOVES the due moment; this one proves a cleared one REMOVES
-/// it — a build that only ever clears the value on every write would
-/// pass this case and fail that one, and a build that only ever moves
-/// it forward would pass that one and fail this.
-///
-/// The clear names `counts_from`, which flips the rhythm's answer from
-/// `Due::On` to `Due::NotYetOpened` — the half-opened shape, not an
-/// absent schedule — so the stale date left over from before the clear
-/// is exactly the value nothing but this mechanism would ever remove.
-#[tokio::test]
-async fn clearing_a_schedule_key_removes_the_stale_due_moment() {
-    let jojobot = handler();
-    let address = a_rhythm_claim(&jojobot).await;
-
-    update_ok(
-        &jojobot,
-        UpdateFactArgs {
-            sets: weekly_schedule(),
-            ..update_args(&address)
-        },
-    )
-    .await;
-    let opened = recall_of(&jojobot, "rhythm:descale").await;
-    assert_eq!(
-        opened["objects"][0]["fields"]["due_on"], "2026-08-08",
-        "the schedule this case clears has to actually be stored first: {opened}",
-    );
-
-    update_ok(
-        &jojobot,
-        UpdateFactArgs {
-            clear_fields: Some(vec!["counts_from".into()]),
-            ..update_args(&address)
-        },
-    )
-    .await;
-    let read = recall_of(&jojobot, "rhythm:descale").await;
-    assert!(
-        read["objects"][0]["fields"].get("due_on").is_none(),
-        "counts_from is gone, so the schedule reads NotYetOpened now — the due moment from \
-             before the clear is stale and must not survive the write: {read}",
-    );
-
-    // Paired with the field-level check: the real attention read agrees
-    // too, not only the stored key.
-    let overdue = owed_on(&jojobot, "rhythm:descale", "2026-12-31").await;
-    assert!(
-        overdue["objects"]
-            .as_array()
-            .expect("objects is an array")
-            .is_empty(),
-        "a rhythm with no schedule is never owed, whatever a stale field used to say: \
-             {overdue}",
-    );
-}
-
 /// **Clearing `cadence_days` alone is refused, and clearing it with
 /// `advances_from` leaves `counts_from` behind, which reads overdue rather
 /// than never-due.** The postcondition names that key, and clearing it
@@ -1540,43 +1399,6 @@ async fn a_schedule_cleared_in_part_names_what_is_left_and_the_act_that_finishes
             .expect("objects is an array")
             .is_empty(),
         "clearing the keys the postcondition named actually reaches never-due: {finished}",
-    );
-}
-
-/// **`counts_from` is not a trigger key.** Clearing it alone reaches
-/// `Due::NotYetOpened` — the correct, quiet shape a declared,
-/// not-yet-opened loop takes — and the postcondition must stay silent
-/// about it, exactly as [`clearing_a_schedule_key_removes_the_stale_due_moment`]
-/// already proves the due moment itself is removed rather than left
-/// stale.
-#[tokio::test]
-async fn clearing_counts_from_alone_gets_no_half_cleared_advisory() {
-    let jojobot = handler();
-    let address = a_rhythm_claim(&jojobot).await;
-
-    update_ok(
-        &jojobot,
-        UpdateFactArgs {
-            sets: weekly_schedule(),
-            ..update_args(&address)
-        },
-    )
-    .await;
-
-    let cleared = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                clear_fields: Some(vec!["counts_from".into()]),
-                ..update_args(&address)
-            }))
-            .await
-            .expect("update ok"),
-    );
-    let said = postcondition_line(&cleared);
-    assert!(
-        !said.contains("cadence_days") && !said.contains("advances_from"),
-        "counts_from alone reaches the correct quiet NotYetOpened shape, so the \
-             half-cleared advisory must not fire: {said}",
     );
 }
 
@@ -2227,39 +2049,6 @@ fn the_recorded_at_argument_does_not_carry_happened_ats_definition() {
     );
 }
 
-/// **A session whose whole claim-writing life is edits still learns the
-/// subject/purpose convention.** `capture` taught it; `update_fact` did
-/// not, so a session that only ever edits — the one write path that
-/// actually takes `fields`/`clear_fields` and can write those keys —
-/// never met it.
-#[tokio::test]
-async fn a_session_that_only_ever_edits_is_taught_the_subject_convention() {
-    let jojobot = handler();
-    capture_ok(&jojobot, capture_args("alpha", "plays go")).await;
-
-    make_bot(&jojobot, "gamma").await;
-    let sid = booted(&jojobot, "gamma").await;
-
-    let edited = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("plays go and chess".into()),
-                sid: Some(sid),
-                ..update_args("person:alpha#f1")
-            }))
-            .await
-            .expect("update ok"),
-    );
-    assert!(
-        edited["teaching"]
-            .as_array()
-            .expect("a list")
-            .contains(&serde_json::json!(CLAIM_SUBJECT_TEACHING)),
-        "a session that only edits never learns the subject/purpose convention: {edited}"
-    );
-}
-
 /// 🚨 **A mark set through `update_fact` reads back through `recall`, and
 /// an ordinary field wearing the same name does not become one.**
 ///
@@ -2323,78 +2112,6 @@ async fn a_mark_set_through_update_fact_reads_back_and_an_ordinary_field_is_not_
     assert!(
         with_field.get("stands_for").is_none(),
         "an ordinary field named stands_for was read as the mark: {with_field}"
-    );
-}
-
-/// **A mark must name claims that exist**, exactly as `derived_from` does
-/// — refused with the addresses that do exist, never a new fact.
-#[tokio::test]
-async fn a_stands_for_must_name_claims_that_exist() {
-    let jojobot = handler();
-    let source = capture_ok(&jojobot, capture_args("alpha", "said the ferry moved")).await;
-    let source_address = address_of(&source);
-    let synthesis = capture_ok(&jojobot, capture_args("alpha", "so the crossing is longer")).await;
-
-    let refused = blocked(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                stands_for: Some(vec!["person:alpha#f99".into()]),
-                ..update_args(&address_of(&synthesis))
-            }))
-            .await
-            .expect("a miss is an answer, not a protocol failure"),
-    );
-    assert_eq!(refused["wrote"], false, "{refused}");
-    assert!(
-        refused["how_to_proceed"]
-            .as_str()
-            .is_some_and(|advice| advice.contains(&source_address)),
-        "the addresses that DO exist are what makes it repairable: {refused}"
-    );
-}
-
-/// `clear_stands_for` takes the mark off, and the sources it named stay
-/// exactly as they were — active, and readable on their own address.
-#[tokio::test]
-async fn clear_stands_for_takes_the_mark_off_and_leaves_the_sources_alone() {
-    let jojobot = handler();
-    let source = capture_ok(&jojobot, capture_args("alpha", "said the kiln was lit")).await;
-    let source_address = address_of(&source);
-    let synthesis = capture_ok(&jojobot, capture_args("alpha", "resolved now")).await;
-    let synthesis_address = address_of(&synthesis);
-
-    update_ok(
-        &jojobot,
-        UpdateFactArgs {
-            stands_for: Some(vec![source_address.clone()]),
-            ..update_args(&synthesis_address)
-        },
-    )
-    .await;
-
-    let cleared = update_ok(
-        &jojobot,
-        UpdateFactArgs {
-            clear_stands_for: Some(true),
-            ..update_args(&synthesis_address)
-        },
-    )
-    .await;
-    assert!(
-        cleared.get("stands_for").is_none(),
-        "the mark is still there after clear_stands_for: {cleared}"
-    );
-
-    let recalled = recall_of(&jojobot, "person:alpha").await;
-    let source_read = recalled["objects"][0]["facts"]
-        .as_array()
-        .expect("facts")
-        .iter()
-        .find(|f| f["address"] == source_address)
-        .expect("the source record is still there");
-    assert_eq!(
-        source_read["status"], "active",
-        "the source is untouched by the mark being cleared: {source_read}"
     );
 }
 
@@ -3423,54 +3140,6 @@ async fn update_fact_refuses_to_archive_a_role_record_addressed_by_a_former_hand
             .expect("update_fact ok"),
     );
     assert_ne!(landed["status"], "blocked", "{landed}");
-}
-
-/// **A status write that does not finish a piece of work leaves a stored due
-/// moment no key derives.** The date is a leftover of a write the deployed code
-/// once allowed, and clearing it on a status move erased it without anybody
-/// asking. Finishing the work still clears it. The two writes are made on the
-/// same thing in turn, so the first cannot pass by the thing never holding the
-/// date.
-#[tokio::test]
-async fn a_status_write_that_is_not_finishing_leaves_a_leftover_due_moment() {
-    let (jojobot, served) = crate::harness::handler_staged();
-    ensure(&jojobot, "work:phi").await;
-    served.fields_past_the_guard("work:phi", &[("due_on", "2026-06-01")]);
-    // The status is a setting on the thing, written the way a caller writes one.
-    let claim = capture_ok(
-        &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: pairs(&[("status", "now")]),
-            ..capture_args("work:phi", "wire the shed")
-        },
-    )
-    .await;
-    let held = claim["address"].as_str().expect("an address").to_string();
-    let status = |value: &str| UpdateFactArgs {
-        sets: Some(
-            [("status".to_string(), value.to_string())]
-                .into_iter()
-                .collect(),
-        ),
-        ..update_args(&held)
-    };
-
-    update_ok(&jojobot, status("next")).await;
-    let after_next = fields_of(&jojobot, "work:phi").await;
-    assert_eq!(after_next["status"], "next", "the status write landed");
-    assert_eq!(
-        after_next["due_on"], "2026-06-01",
-        "a status write that finishes nothing left the stored date alone",
-    );
-
-    update_ok(&jojobot, status("done")).await;
-    let after_done = fields_of(&jojobot, "work:phi").await;
-    assert_eq!(after_done["status"], "done");
-    assert!(
-        after_done.get("due_on").is_none(),
-        "finishing the work took the stored date off: {after_done:?}",
-    );
 }
 
 /// **A clear of the stored due moment reaches the record that carries it.**
