@@ -179,3 +179,197 @@ fn a_copy_changed_by_one_start_shares_the_runs_it_did_not_change() {
         .count();
     assert!(copied * 4 < held, "one start copied {copied} of {held}");
 }
+
+#[test]
+fn stated_clock_session_sources() {
+    use crate::session::{EntryId, JournalEntry, RetiredBy};
+    let run = RunId("abc123".into());
+    let late = at(10);
+    let day = late.to_zoned(jiff::tz::TimeZone::UTC).date();
+    for source in [
+        "started",
+        "charter_told",
+        "history",
+        "entry_at",
+        "entry_touched",
+        "wording_at",
+        "wording_touched",
+        "key_minted",
+        "key_taken",
+        "key_retired",
+        "charter",
+        "imported_charter_current",
+        "imported_charter_history",
+        "unreadable",
+    ] {
+        let mut state = State::default();
+        match source {
+            "started" | "charter_told" | "entry_at" | "entry_touched" | "wording_at"
+            | "wording_touched" | "key_taken" => {
+                let SessionEvent::SessionImported(mut image) =
+                    super::check_tests::imported("abc123", "alpha")
+                else {
+                    unreachable!()
+                };
+                match source {
+                    "started" => image.started.started_at = late,
+                    "charter_told" => image.charter_told = Some(late),
+                    "key_taken" => {
+                        image.key = Some(ImportedKey {
+                            verifier: Some(hash('a')),
+                            retired: None,
+                            taken_at: Some(late),
+                        })
+                    }
+                    _ => image.entries.push(ImportedEntry {
+                        ordinal: 1,
+                        entry: JournalEntry {
+                            id: EntryId("alpha".into()),
+                            at: if source == "entry_at" { late } else { at(0) },
+                            on: None,
+                            text: "alpha".into(),
+                            touched: (source == "entry_touched").then_some(late),
+                            beat: None,
+                            closing: false,
+                            closing_focus: None,
+                        },
+                        // The importer preserves the entry and wording columns separately,
+                        // including older rows whose values differ.
+                        wordings: vec![ImportedWording {
+                            ordinal: 1,
+                            text: "alpha".into(),
+                            at: if source == "wording_at" { late } else { at(0) },
+                            touched: (source == "wording_touched").then_some(late),
+                        }],
+                    }),
+                }
+                state.apply(&SessionEvent::SessionImported(image)).unwrap();
+            }
+            "imported_charter_current" | "imported_charter_history" => {
+                state
+                    .apply(&SessionEvent::CharterImported(ImportedCharter {
+                        source: "alpha".into(),
+                        bot: ObjectId("alpha".into()),
+                        current: (source == "imported_charter_current")
+                            .then(|| (ObjectId("beta".into()), late)),
+                        history: if source == "imported_charter_history" {
+                            vec![ImportedCharterChange {
+                                ordinal: 1,
+                                by: ObjectId("beta".into()),
+                                run: Some(run.clone()),
+                                at: late,
+                            }]
+                        } else {
+                            vec![]
+                        },
+                    }))
+                    .unwrap();
+                // A later log position may carry an older stated-clock stamp. The live
+                // notice overwrites charters, while the imported observation stays held.
+                if source == "imported_charter_current" {
+                    state.apply(&SessionEvent::SessionsImportCompleted).unwrap();
+                    for event in prepare_charter_change(
+                        &state,
+                        ObjectId("alpha".into()),
+                        ObjectId("beta".into()),
+                        at(0),
+                    )
+                    .unwrap()
+                    .events
+                    {
+                        state.apply(&event).unwrap();
+                    }
+                }
+            }
+            "unreadable" => {
+                state
+                    .apply(&SessionEvent::UnreadableSessionImported(Unreadable {
+                        run: run.clone(),
+                        ordinal: 1,
+                        at: Some(late),
+                        raw: ["changed", "value", "written_at"]
+                            .into_iter()
+                            .map(|column| RawCell {
+                                column: column.into(),
+                                value: (column == "written_at").then(|| late.to_string()),
+                            })
+                            .collect(),
+                        why: "the legacy change has no readable kind and time".into(),
+                    }))
+                    .unwrap();
+            }
+            _ => {
+                state.apply(&SessionEvent::SessionsImportCompleted).unwrap();
+                if source == "history" {
+                    for event in prepare_start(&state, started()).unwrap().events {
+                        state.apply(&event).unwrap();
+                    }
+                    for event in prepare_focus(&state, &run, "next", late).unwrap().events {
+                        state.apply(&event).unwrap();
+                    }
+                } else if source == "charter" {
+                    for event in prepare_charter_change(
+                        &state,
+                        ObjectId("alpha".into()),
+                        ObjectId("beta".into()),
+                        late,
+                    )
+                    .unwrap()
+                    .events
+                    {
+                        state.apply(&event).unwrap();
+                    }
+                } else {
+                    let mut new = issue("abc123", "alpha", 'a');
+                    if source == "key_minted" {
+                        new.minted_at = late;
+                    }
+                    for event in prepare_issue_key(&state, new).unwrap().events {
+                        state.apply(&event).unwrap();
+                    }
+                    if source == "key_retired" {
+                        for event in prepare_retire_key(
+                            &state,
+                            &run,
+                            &hash('a'),
+                            RetiredBy::Wrapped,
+                            late,
+                            None,
+                        )
+                        .unwrap()
+                        .events
+                        {
+                            state.apply(&event).unwrap();
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(state.newest_stamp_from(day), Some(late), "source {source}");
+        let restored: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert_eq!(
+            restored.newest_stamp_from(day),
+            Some(late),
+            "restored source {source}"
+        );
+        assert_eq!(
+            state.newest_stamp_from(day.tomorrow().unwrap()),
+            None,
+            "old source {source}"
+        );
+    }
+}
+
+#[test]
+fn stated_clock_session_lease_is_excluded() {
+    let mut state = State::default();
+    let stamp = at(10);
+    // The lease overlay is outside the event stream; there is no lease event.
+    state
+        .leases
+        .insert(ObjectId("alpha".into()), (RunId("abc123".into()), stamp));
+    assert_eq!(
+        state.newest_stamp_from(stamp.to_zoned(jiff::tz::TimeZone::UTC).date()),
+        None
+    );
+}

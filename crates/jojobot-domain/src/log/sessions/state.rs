@@ -102,24 +102,18 @@ impl State {
         self.runs
             .values()
             .flat_map(|row| {
-                [
-                    Some(row.started.started_at),
-                    row.wrapped_at,
-                    row.charter_told,
-                ]
-                .into_iter()
-                .flatten()
-                .chain(row.history.iter().filter_map(|entry| entry.at))
-                .chain(
-                    row.entries
-                        .iter()
-                        .flat_map(|entry| [Some(entry.at), entry.touched].into_iter().flatten()),
-                )
-                .chain(
-                    row.wordings.values().flatten().flat_map(|wording| {
+                [Some(row.started.started_at), row.charter_told]
+                    .into_iter()
+                    .flatten()
+                    .chain(row.history.iter().filter_map(|entry| entry.at))
+                    .chain(
+                        row.entries.iter().flat_map(|entry| {
+                            [Some(entry.at), entry.touched].into_iter().flatten()
+                        }),
+                    )
+                    .chain(row.wordings.values().flatten().flat_map(|wording| {
                         [Some(wording.at), wording.touched].into_iter().flatten()
-                    }),
-                )
+                    }))
             })
             .chain(self.keys.values().flat_map(|key| {
                 [
@@ -143,7 +137,6 @@ impl State {
                             .chain(charter.history.iter().map(|change| change.at))
                     }),
             )
-            .chain(self.resets.values().flatten().map(|(_, at)| *at))
             .chain(self.unreadable.iter().filter_map(|row| row.at))
             .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day)
             .max()

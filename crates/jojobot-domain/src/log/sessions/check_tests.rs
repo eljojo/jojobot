@@ -174,7 +174,7 @@ fn a_batch_is_admitted_when_and_only_when_it_applies() {
     judged(&state, cases);
 }
 
-fn imported(run: &str, card: &str) -> SessionEvent {
+pub(super) fn imported(run: &str, card: &str) -> SessionEvent {
     let mut begun = started();
     begun.run = RunId(run.into());
     begun.card = crate::log::SessionCardId(card.into());
