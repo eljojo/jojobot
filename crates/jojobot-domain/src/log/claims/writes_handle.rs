@@ -74,6 +74,7 @@ pub struct Companions {
 #[derive(Debug, Clone)]
 pub struct ClearDue {
     pub subject: EntityId,
+    pub caller: EntityId,
     pub session: Option<String>,
 }
 
@@ -817,9 +818,8 @@ impl Writes {
         self.guarded(async move {
             me.settled().await?;
             memory::validate_write_subject_in(&me.kinds()?, &handle)?;
-            if let Some((entity, _, _)) = me
-                .overlay_write(&handle, &patch, None, Companions::default())
-                .await?
+            if let Some((entity, _, _)) =
+                Box::pin(me.overlay_write(&handle, &patch, None, Companions::default())).await?
             {
                 return Ok(entity);
             }

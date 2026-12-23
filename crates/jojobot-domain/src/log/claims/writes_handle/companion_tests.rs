@@ -8,11 +8,18 @@ struct Port {
     inner: Arc<StateLog>,
     batches: Mutex<Vec<Vec<Member>>>,
     receipts: Mutex<Vec<String>>,
+    ledger: Mutex<Arc<crate::request::events::State>>,
 }
 
 impl FamilyLender for Port {
     fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        self.inner.lend(read)
+        let ledger = self.ledger.lock().unwrap();
+        self.inner.lend(&mut |view| {
+            read(FamilyView {
+                ledger: &ledger,
+                ..view
+            })
+        })
     }
 }
 
@@ -27,10 +34,27 @@ impl FamilyPort for Port {
         members: Vec<Member>,
         at: jiff::Timestamp,
     ) -> Result<(), crate::log::LogError> {
+        let spend = receipt.as_ref().map(|(reservation, landed)| {
+            crate::request::events::spend(
+                &self.ledger.lock().unwrap(),
+                &self.inner.0.lock().unwrap(),
+                reservation.request(),
+                None,
+                landed.clone(),
+                at,
+            )
+            .unwrap()
+        });
         self.inner.submit(None, members.clone(), at).await?;
+        let mut members = members;
         if let Some((reservation, landed)) = receipt {
+            let spend = spend.unwrap();
+            Arc::make_mut(&mut self.ledger.lock().unwrap())
+                .apply(&spend.event)
+                .unwrap();
+            members.push(Member::Ledger(spend.event));
             self.receipts.lock().unwrap().push(landed);
-            reservation.spent();
+            reservation.spent_as(spend.key, spend.landed);
         }
         self.batches.lock().unwrap().push(members);
         Ok(())
@@ -43,6 +67,7 @@ async fn fixture() -> (Writes, super::super::Reads, Arc<Port>, EntityId) {
         inner,
         batches: Mutex::new(Vec::new()),
         receipts: Mutex::new(Vec::new()),
+        ledger: Mutex::new(Arc::new(Default::default())),
     });
     let writes = Writes::over_log(port.clone(), Clock::Real);
     let reads = super::super::Reads::new(port.clone(), Arc::new(|| Ok(())));
@@ -70,7 +95,7 @@ fn claim(subject: &EntityId, content: &str) -> NewFact {
 // This is the first-mark shape emitted by mcp's update_entity path: the mark
 // and settings labels stay on the record; the stamp is a computed thing key.
 fn mark(subject: &EntityId) -> NewFact {
-    let mut fact = claim(subject, "Reviewed @thing:alpha.");
+    let mut fact = claim(subject, &format!("Reviewed @{}.", subject.as_str()));
     fact.fields = [
         (review::REVIEW_MARK.into(), "true".into()),
         (review::SETTINGS_RECORD.into(), "true".into()),
@@ -214,6 +239,7 @@ async fn capture_schedule_derives_from_primary_and_due_clear_reads_staged_carrie
             Companions {
                 schedule: Some(schedule),
                 clear_due: Some(ClearDue {
+                    caller: EntityId("bot:bart".into()),
                     subject: subject.clone(),
                     session: None,
                 }),
@@ -253,6 +279,7 @@ async fn entity_edit_reports_absent_due_carrier_as_no_op() {
             claim(&subject, "Alpha label changed"),
             Companions {
                 clear_due: Some(ClearDue {
+                    caller: EntityId("bot:bart".into()),
                     subject: subject.clone(),
                     session: None,
                 }),
@@ -328,6 +355,7 @@ async fn one_receipt_names_primary_and_each_requested_companion() {
             Companions {
                 review_mark: Some(ReviewMark::First(mark(&subject))),
                 clear_due: Some(ClearDue {
+                    caller: EntityId("bot:bart".into()),
                     subject: subject.clone(),
                     session: None,
                 }),
@@ -352,4 +380,158 @@ async fn one_receipt_names_primary_and_each_requested_companion() {
     );
     assert_eq!(receipt["companions"]["clear_due"]["status"], "no-op");
     assert!(receipt["companions"].get("schedule").is_none());
+}
+
+#[tokio::test]
+async fn clear_due_keeps_its_callers_actor_outside_a_job() {
+    let (writes, _, port, subject) = fixture().await;
+    assert!(job::current().is_none());
+    let mut due = claim(&subject, "Alpha due");
+    due.fields
+        .insert(crate::attention::DUE_ON.into(), "2026-12-24".into());
+    due.derived.insert(crate::attention::DUE_ON.into());
+    writes.capture(due).await.unwrap().written().unwrap();
+    let caller = EntityId("bot:bart".into());
+    writes
+        .capture_with_companions(
+            claim(&subject, "Alpha completed"),
+            Companions {
+                clear_due: Some(ClearDue {
+                    subject,
+                    caller: caller.clone(),
+                    session: None,
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let batches = port.batches.lock().unwrap();
+    let clear = batches.last().unwrap().iter().find_map(|member| match member {
+        Member::Claims(event) if matches!(&event.payload, ClaimEvent::FieldWritten { key, write: super::super::FieldValue::Clear, .. } if key.0 == crate::attention::DUE_ON) => Some(event),
+        _ => None,
+    }).expect("the batch clears the due key");
+    assert_eq!(clear.actor, Some(crate::actor::Actor::Bot(caller)));
+}
+
+#[tokio::test]
+async fn supplied_overlay_and_its_companions_share_one_append() {
+    let (writes, reads, port, _) = fixture().await;
+    let supplied = Entity {
+        id: EntityId("thing:beta".into()),
+        kind: memory::EntityKind::THING,
+        name: "Beta".into(),
+        source: "shipped".into(),
+        aliases: vec![],
+        folded_names: vec![],
+        parent: None,
+        boot: Default::default(),
+        badge: None,
+        archived: None,
+        merged_into: None,
+        crm: None,
+    };
+    let subject = supplied.id.clone();
+    let provisions = memory::owned::Provisions::new(vec![memory::owned::Provision::record(
+        supplied,
+        BTreeMap::new(),
+    )]);
+    let events = {
+        let state = port.inner.0.lock().unwrap();
+        super::super::supplied::reconcile(&state, &provisions, jiff::civil::date(2026, 12, 23))
+    };
+    port.submit(
+        None,
+        events.into_iter().map(Member::Claims).collect(),
+        jiff::Timestamp::now(),
+    )
+    .await
+    .unwrap();
+    for patch in [
+        EntityPatch::default(),
+        EntityPatch {
+            name: Some("Gamma".into()),
+            ..Default::default()
+        },
+    ] {
+        let before = port.batches.lock().unwrap().len();
+        let mut schedule = claim(&subject, "The schedule computed from this check-in.");
+        schedule.fields.insert(
+            memory::capacity::ENGINE_RECORD.into(),
+            "check_in_schedule".into(),
+        );
+        schedule.derived = schedule.fields.keys().cloned().collect();
+        let name = patch.name.clone();
+        let answer = writes
+            .update_entity_with_claim_and_companions(
+                &subject,
+                patch,
+                claim(&subject, "Beta note"),
+                Companions {
+                    schedule: Some(schedule),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let companion = written(&answer.companions.schedule);
+        assert_eq!(companion.derived_from, Some(answer.primary.1.address()));
+        if let Some(name) = name {
+            assert_eq!(answer.primary.0.name, name);
+        }
+        let held = reads.recall(&subject).await.unwrap();
+        assert!(held.iter().any(|fact| fact.id == answer.primary.1.id));
+        assert!(held.iter().any(|fact| fact.id == companion.id));
+        assert_eq!(port.batches.lock().unwrap().len(), before + 1);
+    }
+}
+
+#[tokio::test]
+async fn resent_request_reads_landed_companions_without_another_append() {
+    let (writes, _, port, subject) = fixture().await;
+    let ledger = crate::request::Ledger::over_log(port.clone(), Clock::Real);
+    let request = crate::request::Request {
+        bot: EntityId("bot:bart".into()),
+        id: crate::request::RequestId::parse("beta").unwrap(),
+        verb: "capture".into(),
+        digest: "beta".into(),
+    };
+    let answer = crate::request::within(
+        crate::request::Scope::new(request.clone()),
+        crate::request::armed(writes.capture_with_companions(
+            claim(&subject, "Alpha note"),
+            Companions {
+                review_mark: Some(ReviewMark::First(mark(&subject))),
+                ..Default::default()
+            },
+        )),
+    )
+    .await
+    .unwrap()
+    .written()
+    .unwrap();
+    let before = port.batches.lock().unwrap().len();
+    let repeated = ledger
+        .lookup(&request.bot, &request.id)
+        .await
+        .unwrap()
+        .expect("the request id was spent with the write");
+    assert!(
+        repeated.receipt.is_none(),
+        "the final answer was lost before its fill"
+    );
+    let landed: serde_json::Value = serde_json::from_str(&repeated.landed).unwrap();
+    assert_eq!(landed["address"], answer.primary.address().to_string());
+    assert_eq!(landed["companions"]["review_mark"]["status"], "written");
+    assert_eq!(
+        landed["companions"]["review_mark"]["address"],
+        written(&answer.companions.review_mark)
+            .address()
+            .to_string()
+    );
+    assert_eq!(port.batches.lock().unwrap().len(), before);
 }
