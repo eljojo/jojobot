@@ -328,7 +328,7 @@ impl FullTextIndex {
                 shape: None,
                 object: subject.clone(),
             }),
-            limit: 500,
+            limit: self.reader.searcher().num_docs() as usize + 1,
             ..Default::default()
         };
         for hit in self.search(&pointing)? {

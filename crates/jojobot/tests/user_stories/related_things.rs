@@ -39,7 +39,8 @@ async fn a_read_of_the_fair_offers_the_college_until_the_fair_points_at_it() {
     )
     .await;
     // Other things sharing the fair's new words may still be offered, so the
-    // check names the college, which only the offer carries under `id`.
+    // check names the college, which only the offer carries under `id`: the
+    // fair's own ref to it is served in a `refs` list.
     s.recall("event:wagstaff-fair")
         .await
         .never_says("\"id\":\"org:quahog-community-college\"");
