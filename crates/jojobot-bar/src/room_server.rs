@@ -73,7 +73,7 @@ pub(super) fn bundle(
         Ok(None)
     } else {
         summary.phase_failed("harness-server", "see log");
-        finish(summary, log);
+        finish_bundle(summary, log);
         Ok(Some(ExitCode::FAILURE))
     }
 }

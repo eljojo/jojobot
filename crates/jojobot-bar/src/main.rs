@@ -908,7 +908,7 @@ fn run_bundle(args: &[String]) -> std::io::Result<ExitCode> {
     if !ok {
         summary.phase_failed_in("build", "see log", started.elapsed());
         summary.phase_skipped("bundle");
-        finish(&mut summary, &log_path);
+        finish_bundle(&mut summary, &log_path);
         return Ok(ExitCode::FAILURE);
     }
     summary.phase_ok_in("build", "compiled", started.elapsed());
@@ -916,6 +916,15 @@ fn run_bundle(args: &[String]) -> std::io::Result<ExitCode> {
     let metadata = in_the_run_root(&mut Command::new(&cargo))
         .args(["metadata", "--no-deps", "--format-version", "1", "--locked"])
         .output()?;
+    {
+        let mut log = OpenOptions::new().append(true).open(&log_path)?;
+        writeln!(
+            log,
+            "\n$ cargo metadata --no-deps --format-version 1 --locked"
+        )?;
+        log.write_all(&metadata.stdout)?;
+        log.write_all(&metadata.stderr)?;
+    }
     let targets = if metadata.status.success() {
         bundle::targets_of(&String::from_utf8_lossy(&metadata.stdout))
     } else {
@@ -928,7 +937,7 @@ fn run_bundle(args: &[String]) -> std::io::Result<ExitCode> {
                 "bundle",
                 &format!("the packages could not be read: {reason}"),
             );
-            finish(&mut summary, &log_path);
+            finish_bundle(&mut summary, &log_path);
             return Ok(ExitCode::FAILURE);
         }
     };
@@ -944,7 +953,7 @@ fn run_bundle(args: &[String]) -> std::io::Result<ExitCode> {
         )?;
         if !ok {
             summary.phase_failed_in(&format!("compile-{lane}"), "see log", started.elapsed());
-            finish(&mut summary, &log_path);
+            finish_bundle(&mut summary, &log_path);
             return Ok(ExitCode::FAILURE);
         }
         let before = exes.len();
@@ -963,7 +972,7 @@ fn run_bundle(args: &[String]) -> std::io::Result<ExitCode> {
                 Ok(dir) => dir,
                 Err(reason) => {
                     summary.phase_failed(&format!("compile-{lane}"), &reason);
-                    finish(&mut summary, &log_path);
+                    finish_bundle(&mut summary, &log_path);
                     return Ok(ExitCode::FAILURE);
                 }
             };
@@ -1048,7 +1057,7 @@ fn run_bundle(args: &[String]) -> std::io::Result<ExitCode> {
     )?;
     if !stripped {
         summary.phase_failed_in("strip", "see log", started.elapsed());
-        finish(&mut summary, &log_path);
+        finish_bundle(&mut summary, &log_path);
         return Ok(ExitCode::FAILURE);
     }
     let mut after = 0;
@@ -1079,12 +1088,28 @@ fn run_bundle(args: &[String]) -> std::io::Result<ExitCode> {
     } else {
         summary.phase_failed_in("bundle", "tar failed — see log", started.elapsed());
     }
-    finish(&mut summary, &log_path);
+    finish_bundle(&mut summary, &log_path);
     Ok(if summary.green {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// A forge job has only the stream: keep the failing command and its output tail there.
+fn finish_bundle(summary: &mut Summary, log_path: &Path) {
+    finish(summary, log_path);
+    if !summary.green {
+        let text = fs::read_to_string(log_path).unwrap_or_default();
+        if let Some((_, phase)) = text.rsplit_once("\n$ ") {
+            let (command, output) = phase.split_once('\n').unwrap_or((phase, ""));
+            println!("$ {command}");
+            let lines: Vec<_> = output.lines().collect();
+            for line in &lines[lines.len().saturating_sub(80)..] {
+                println!("{line}");
+            }
+        }
+    }
 }
 
 /// **The workspace, and what the push being reported touched in it.** `None` when
@@ -2040,7 +2065,7 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
             "test",
             "the listing of ignored tests failed, so what would run is unknown — see log",
         );
-        summary.phase_skipped("lint");
+        narrow_lint(&log_path, &cargo, &krate, &mut summary)?;
         finish(&mut summary, &log_path);
         return Ok(ExitCode::FAILURE);
     }
@@ -2076,7 +2101,7 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
     for name in &skipped {
         if runnable.iter().filter(|other| other.contains(name)).count() != 1 {
             summary.phase_failed("test", &format!("ambiguous CI-only skip: {name}"));
-            summary.phase_skipped("lint");
+            narrow_lint(&log_path, &cargo, &krate, &mut summary)?;
             finish(&mut summary, &log_path);
             return Ok(ExitCode::FAILURE);
         }
@@ -2104,7 +2129,7 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
             }
         };
         summary.phase_failed("test", &detail);
-        summary.phase_skipped("lint");
+        narrow_lint(&log_path, &cargo, &krate, &mut summary)?;
         finish(&mut summary, &log_path);
         // **The same exit code the old inline guard used** (rule: same
         // exit codes) — 2, not the generic failure code, so a caller
@@ -2133,7 +2158,7 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
                 unmatched.join(", ")
             ),
         );
-        summary.phase_skipped("lint");
+        narrow_lint(&log_path, &cargo, &krate, &mut summary)?;
         finish(&mut summary, &log_path);
         return Ok(ExitCode::from(2));
     }
@@ -2166,7 +2191,7 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
         )?;
         if !every_ran || !every_ignored_ran {
             summary.phase_failed("test", "unfiltered test inventory failed — see log");
-            summary.phase_skipped("lint");
+            narrow_lint(&log_path, &cargo, &krate, &mut summary)?;
             finish(&mut summary, &log_path);
             return Ok(ExitCode::FAILURE);
         }
@@ -2220,14 +2245,30 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
     // was red; the two are separate questions and the verdict carries both. The
     // run is green only when both are.
 
+    narrow_lint(&log_path, &cargo, &krate, &mut summary)?;
+
+    finish(&mut summary, &log_path);
+    Ok(if summary.green {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn narrow_lint(
+    log_path: &Path,
+    cargo: &str,
+    krate: &str,
+    summary: &mut Summary,
+) -> std::io::Result<()> {
     let (ok, text) = run_phase(
-        &log_path,
+        log_path,
         "cargo clippy -p <crate> --all-targets --all-features -- -D warnings -D clippy::large_futures",
-        &cargo,
+        cargo,
         &[
             "clippy",
             "-p",
-            &krate,
+            krate,
             "--all-targets",
             "--all-features",
             "--",
@@ -2244,12 +2285,7 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
         summary.phase_failed("lint", "see log");
     }
 
-    finish(&mut summary, &log_path);
-    Ok(if summary.green {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Ok(())
 }
 
 #[cfg(test)]
