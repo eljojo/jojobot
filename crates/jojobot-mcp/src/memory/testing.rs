@@ -753,7 +753,7 @@ pub(crate) async fn a_role_and_an_ordinary_claim_under_a_former_handle(
 /// **One listing of the entities that is held after it has read**, so a case can
 /// land a write between that read and whatever the caller does with its answer.
 /// Armed, it stops the next listing exactly once.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct ListingPause {
     armed: std::sync::atomic::AtomicBool,
     reached: tokio::sync::Notify,
