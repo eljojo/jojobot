@@ -847,3 +847,30 @@ async fn a_default_boot_leaves_legacy_teaching_rows_unchanged() {
     assert!(ledger.has_contact(&sid("homer"), "claims").await.unwrap());
     assert!(!ledger.has_contact(&sid("marge"), "mail").await.unwrap());
 }
+
+/// **The whole stored bytes of both events are pinned, byte for byte**, so a refactor of the
+/// code that writes them cannot move what a later build reads. Reading a literal and writing
+/// it again gives the same bytes.
+#[test]
+fn the_stored_bytes_of_both_events_are_pinned_byte_for_byte() {
+    let events = [
+        TeachingEvent::Cleared {
+            run: RunId("homer".into()),
+        },
+        TeachingEvent::Recorded {
+            run: RunId("homer".into()),
+            domain: "claims".into(),
+            taught_at: at(0),
+        },
+    ];
+    let pinned = [
+        r##"{"event_kind":"TeachingCleared","meaning_version":1,"actor":null,"run":"homer","session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{}}"##,
+        r##"{"event_kind":"TeachingRecorded","meaning_version":1,"actor":null,"run":"homer","session_card":null,"request":null,"part":null,"occurred_at":"2023-11-14T22:13:20Z","written_at":null,"imported_source_time":null,"payload":{"domain":"claims","taught_at":"2023-11-14T22:13:20Z"}}"##,
+    ];
+    for (event, pinned) in events.into_iter().zip(pinned) {
+        assert_eq!(String::from_utf8(codec::encode(&event)).unwrap(), pinned);
+        let read = codec::decode(pinned.as_bytes()).expect("a pinned event reads");
+        assert_eq!(read, event, "{pinned}");
+        assert_eq!(codec::encode(&read), pinned.as_bytes());
+    }
+}

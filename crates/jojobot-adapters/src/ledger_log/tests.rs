@@ -331,3 +331,31 @@ fn the_stored_payload_spelling_is_pinned() {
         assert_eq!(stored["imported_source_time"], json!(source), "{event:?}");
     }
 }
+
+/// **The whole stored bytes of every event are pinned, byte for byte.** A stored event is read
+/// back by later builds, so its bytes may not move with a refactor of the code that writes
+/// them. Each literal is what the codec wrote for the event of the same place in
+/// [`every_event`]. Reading a literal and writing it again gives the same bytes.
+#[test]
+fn the_stored_bytes_of_every_event_are_pinned_byte_for_byte() {
+    let events = every_event();
+    assert_eq!(events.len(), STORED_BYTES.len());
+    for (event, pinned) in events.into_iter().zip(STORED_BYTES) {
+        assert_eq!(String::from_utf8(codec::encode(&event)).unwrap(), pinned);
+        let read = codec::decode(pinned.as_bytes()).expect("a pinned event reads");
+        assert_eq!(read, event, "{pinned}");
+        assert_eq!(codec::encode(&read), pinned.as_bytes());
+    }
+}
+
+const STORED_BYTES: [&str; 9] = [
+    r##"{"event_kind":"LedgerRequestPartCommitted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":"entity","occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"expires_at":"2023-11-14T22:13:30Z","landed":"entity","name":"entity","note":"frozen-plan","request":{"digest":"digest-alpha","key":{"actor":"bot:homer","generation":1,"id":"alpha"},"verb":"capture"},"written_at":"2023-11-14T22:13:20Z"}}"##,
+    r##"{"event_kind":"LedgerRequestCommitted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"expires_at":"2023-11-14T22:13:30Z","landed":"{\"address\":\"topic:alpha#f1\"}","receipt":null,"request":{"digest":"digest-alpha","key":{"actor":"bot:homer","generation":1,"id":"alpha"},"verb":"capture"},"written_at":"2023-11-14T22:13:20Z"}}"##,
+    r##"{"event_kind":"LedgerRequestReceiptRecorded","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"key":{"actor":"bot:homer","generation":1,"id":"alpha"},"receipt":"receipt-one"}}"##,
+    r##"{"event_kind":"LedgerRequestCompleted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"commit":{"expires_at":"2023-11-14T22:13:30Z","landed":"{\"address\":\"topic:alpha#f1\"}","receipt":null,"request":{"digest":"digest-alpha","key":{"actor":"bot:homer","generation":2,"id":"alpha"},"verb":"capture"},"written_at":"2023-11-14T22:13:20Z"},"required_parts":["entity","claim"]}}"##,
+    r##"{"event_kind":"LedgerRequestExpired","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"key":{"actor":"bot:homer","generation":1,"id":"alpha"}}}"##,
+    r##"{"event_kind":"LedgerAppAttemptCommitted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"app_id":"homer","digest":"app-digest","event_key":"alpha","landed":"app-result","written_at":"2023-11-14T22:13:20Z"}}"##,
+    r##"{"event_kind":"LedgerImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":"2023-11-14T22:13:21Z","payload":{"generation":3,"row":{"args_digest":"digest-alpha","bot_key":"bot:homer","landed":"{}","receipt":"receipt","request_id":"alpha","shape":"RequestReceipt","verb":"capture","written_at":"2023-11-14T22:13:21Z"}}}"##,
+    r##"{"event_kind":"LedgerImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":"2023-11-14T22:13:22Z","payload":{"generation":3,"row":{"args_digest":"digest-alpha","bot_key":"bot:homer","landed":"{}","note":null,"part":"entity","request_id":"alpha","shape":"RequestPart","verb":"capture","written_at":"2023-11-14T22:13:22Z"}}}"##,
+    r##"{"event_kind":"LedgerImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":"2023-11-14T22:13:23Z","payload":{"generation":1,"row":{"app_id":"homer","digest":"app-digest","event_key":"alpha","landed":"app-result","shape":"AppWrite","written_at":"2023-11-14T22:13:23Z"}}}"##,
+];
