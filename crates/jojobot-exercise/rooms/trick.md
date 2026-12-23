@@ -308,7 +308,10 @@ window  phase-end
 # sitting ended, point at the college by any route: an edge, a reference, or the
 # college's handle in a record's words. The handle and not the name: a name in
 # prose is a word, and a handle on the record is a link a later reader follows.
-recall {"subject": "event:wagstaff-fair", "facts": true}
+# Asked through search, not recall: a recall of the fair also offers `related`,
+# which can name the college although nothing on the fair points at it. A search
+# answer never carries `related`, so only the fair's own records can meet this.
+search  {"query": "*", "subject": "event:wagstaff-fair", "include_links": true}
 carries org:quahog-community-college
 carries "status":"active"
 say     nothing on the fair points at the college, so the question of where the stall's certificate comes from is answered from somewhere the fair cannot be walked to
