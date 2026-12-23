@@ -114,17 +114,7 @@ pub(super) async fn check_whole_selection(
             }
             scanned.push(doc);
         } else {
-            scanned.push(DocScan {
-                doc_id: entity.id.to_string(),
-                title: entity.name.clone(),
-                prose: String::new(),
-                facts: Vec::new(),
-                fields: BTreeMap::new(),
-                field_links: BTreeMap::new(),
-                entity: Some(entity.clone()),
-                owner: None,
-                unmapped: Vec::new(),
-            });
+            scanned.push(DocScan::shell(entity));
         }
     }
     let kinds = store.kind_set()?;

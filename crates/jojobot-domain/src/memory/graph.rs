@@ -3630,20 +3630,13 @@ async fn walk_past(
                     .is_none_or(|chosen| chosen.contains(&entity.id) && entity.browsable())
             })
             .map(|entity| DocScan {
-                doc_id: entity.id.to_string(),
-                title: entity.name.clone(),
-                prose: String::new(),
-                facts: Vec::new(),
                 fields: query
                     .select
                     .order
                     .iter()
                     .filter_map(|order| Some((order.key.clone(), ordered_by.remove(&entity.id)?)))
                     .collect(),
-                entity: Some(entity.clone()),
-                owner: None,
-                field_links: BTreeMap::new(),
-                unmapped: Vec::new(),
+                ..DocScan::shell(entity)
             })
             .collect();
         let mut shell_question = query.clone();
@@ -3755,15 +3748,8 @@ async fn walk_past(
         for entity in &entities {
             if let Some(fields) = dropped.remove(&entity.id) {
                 scanned.push(DocScan {
-                    doc_id: entity.id.to_string(),
-                    title: entity.name.clone(),
-                    prose: String::new(),
-                    facts: Vec::new(),
                     fields,
-                    entity: Some(entity.clone()),
-                    owner: None,
-                    field_links: BTreeMap::new(),
-                    unmapped: Vec::new(),
+                    ..DocScan::shell(entity)
                 });
                 continue;
             }
@@ -3792,17 +3778,7 @@ async fn walk_past(
                     .await?,
                 );
             } else {
-                scanned.push(DocScan {
-                    doc_id: entity.id.to_string(),
-                    title: entity.name.clone(),
-                    prose: String::new(),
-                    facts: Vec::new(),
-                    fields: BTreeMap::new(),
-                    entity: Some(entity.clone()),
-                    owner: None,
-                    field_links: BTreeMap::new(),
-                    unmapped: Vec::new(),
-                });
+                scanned.push(DocScan::shell(entity));
             }
         }
         resolve_keys(
@@ -4010,17 +3986,7 @@ async fn read_doc(
         Ok(document) => document,
         Err(error) => {
             unreadable_scans.insert(entity.id.clone(), error);
-            return Ok(DocScan {
-                doc_id: entity.id.to_string(),
-                title: entity.name.clone(),
-                prose: String::new(),
-                facts: Vec::new(),
-                fields: BTreeMap::new(),
-                field_links: BTreeMap::new(),
-                entity: Some(entity.clone()),
-                owner: None,
-                unmapped: Vec::new(),
-            });
+            return Ok(DocScan::shell(entity));
         }
     };
     let count = document.facts_held;
