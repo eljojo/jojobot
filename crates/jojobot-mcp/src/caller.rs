@@ -201,6 +201,18 @@ pub(crate) fn retired_key_declined(retired: &sid::Retired) -> Answer {
 }
 
 impl Jojobot {
+    /// **The refusal of a call whose State cannot answer**, or `None` when it can.
+    /// The one place a read's outage is judged: a verb that passes it reads on.
+    pub(crate) fn unready_refusal(&self, verb: &str) -> Option<McpError> {
+        if verb == "ping" {
+            return None;
+        }
+        self.reads
+            .ready()
+            .err()
+            .map(crate::memory::declined::memory_error)
+    }
+
     /// **Refuse a call that writes a live secret into text.** Every string in
     /// the arguments, keys and values alike, nested at any depth, is read for a
     /// token that has the shape of a run key or of a wrap code. Only such a
@@ -756,6 +768,22 @@ mod tests {
     use crate::session::probes::{all_runs, runs_of};
     use crate::session::testing::*;
     use rmcp::handler::server::wrapper::Parameters;
+
+    /// **A State that cannot answer refuses a call at its entry** (decision 292),
+    /// whatever verb it names, and `ping` stays answerable.
+    #[tokio::test]
+    async fn a_call_to_a_state_that_cannot_answer_is_refused_at_entry() {
+        let (healthy, blind) = healthy_and_blind();
+        for verb in ["recall", "capture", "start_here", "read_mailbox"] {
+            assert!(
+                healthy.unready_refusal(verb).is_none(),
+                "{verb} on a filled State"
+            );
+            let refused = blind.unready_refusal(verb);
+            assert!(refused.is_some(), "{verb} on a State that cannot answer");
+        }
+        assert!(blind.unready_refusal("ping").is_none());
+    }
 
     /// **Wired to the mechanism, not merely beside it** (decision log 261,
     /// 262).

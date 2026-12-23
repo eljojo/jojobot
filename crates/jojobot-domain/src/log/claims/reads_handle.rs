@@ -90,6 +90,18 @@ impl Reads {
         (self.gate)()
     }
 
+    /// **The one question a verb asks before it reads**: whether the rail the State
+    /// follows can be read now. A verb that is refused here ran nothing.
+    pub fn ready(&self) -> Result<(), MemoryError> {
+        (self.gate)()?;
+        match self.lender.ready() {
+            true => Ok(()),
+            false => Err(MemoryError::Store(
+                "the claims State cannot answer: it is behind its log".into(),
+            )),
+        }
+    }
+
     /// **One lend of the State, for a read that needs one position.** The gate
     /// answers first; a State that cannot answer is an error.
     pub fn at<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {

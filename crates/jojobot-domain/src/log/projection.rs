@@ -162,6 +162,13 @@ pub trait FamilyLender: Send + Sync {
     /// State cannot answer: it is short of the log, or no import has filled it yet.
     fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool;
 
+    /// Whether [`FamilyLender::lend`] would run a read now. A verb asks once, at
+    /// its entry, and refuses when the answer is no. A lender that cannot fall
+    /// behind its log keeps the default.
+    fn ready(&self) -> bool {
+        true
+    }
+
     /// [`FamilyLender::lend`] for a read of the claims alone.
     fn lend_claims(&self, read: &mut dyn FnMut(&crate::log::claims::State)) -> bool {
         self.lend(&mut |view| read(view.claims))

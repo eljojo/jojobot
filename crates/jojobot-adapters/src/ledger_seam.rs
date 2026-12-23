@@ -798,11 +798,21 @@ impl Seam {
     /// the log, and not while a claims member cannot be read, which leaves the State short.
     pub(crate) fn lend_families(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
         let (held, _hold) = self.lock("served_read");
-        if held.replay_required || held.claims_unreadable.is_some() || !held.claims_import {
+        if !Self::answers(&held) {
             return false;
         }
         read(held.projection.family_view(held.applied));
         true
+    }
+
+    /// **Whether the State can answer now**: the import is in the log, no write of
+    /// unknown outcome waits for a replay, and every claims member could be read.
+    pub(crate) fn answers_now(&self) -> bool {
+        Self::answers(&self.lock("served_ready").0)
+    }
+
+    fn answers(held: &Replica) -> bool {
+        !(held.replay_required || held.claims_unreadable.is_some() || !held.claims_import)
     }
 
     /// Read the held claims state. The startup passes plan what they append over it, and

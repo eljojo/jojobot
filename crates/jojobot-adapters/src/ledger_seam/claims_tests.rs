@@ -395,6 +395,10 @@ async fn an_unknown_own_kind_makes_the_seam_refuse_to_lend_its_claims() {
         !lent && !ran,
         "a seam that could not read an own member lent its claims anyway"
     );
+    assert!(
+        !seam.answers_now(),
+        "a seam that could not read an own member said it could answer"
+    );
     writer.drain().await;
     server.stop().await;
 }

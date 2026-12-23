@@ -44,6 +44,7 @@ fn mail() -> Vec<Member> {
 }
 
 fn assert_applied(seam: &Seam) {
+    assert!(seam.answers_now(), "a filled State says it can answer");
     assert!(seam.read(|state| state.lookup(&actor(), &request_id(), at(1)).is_some()));
     assert!(seam.lend_families(&mut |state| {
         assert_eq!(state.claims.resolve("person:homer"), Some(&homer()));
