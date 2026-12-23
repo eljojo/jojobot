@@ -569,7 +569,10 @@ async fn a_write_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
-    assert!(seam.behind(), "the next write settles from the log first");
+    assert!(
+        !seam.behind(),
+        "the writer settled the unknown outcome in its own job"
+    );
 
     // The resend: the next call settles first, and finds the id spent by the write the
     // log took.
@@ -1412,7 +1415,10 @@ async fn a_capture_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
-    assert!(seam.behind(), "the next write settles from the log first");
+    assert!(
+        !seam.behind(),
+        "the writer settled the unknown outcome in its own job"
+    );
 
     let resent = request::within(
         a_call("alpha"),
@@ -1833,7 +1839,10 @@ async fn an_indeterminate_claim_writes_nothing_to_the_home() {
         .await;
 
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(seam.behind(), "the next write settles from the log first");
+    assert!(
+        !seam.behind(),
+        "the writer settled the unknown outcome in its own job"
+    );
     assert!(
         home.told().is_empty(),
         "the home is not told of a batch that may not have landed: {:?}",

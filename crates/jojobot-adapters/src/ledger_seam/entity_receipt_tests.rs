@@ -78,7 +78,7 @@ async fn spends<'a>(
 }
 
 /// **Unknown outcome.** The log took the write and the seam does not know: the id
-/// stays unspent for this call, and the next call settles first and finds the id spent.
+/// stays unspent for this call, and the writer settles in its own job and the resend finds the id spent.
 async fn resent<'a>(
     seam: &Seam,
     log: &InMemoryLog,
@@ -91,7 +91,10 @@ async fn resent<'a>(
     let lost = request::within(scope.clone(), request::armed(first)).await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
-    assert!(seam.behind(), "the next write settles from the log first");
+    assert!(
+        !seam.behind(),
+        "the writer settled the unknown outcome in its own job"
+    );
 
     let again = request::within(a_call("alpha"), request::armed(resend)).await;
     assert!(
@@ -119,7 +122,10 @@ async fn lost_once<'a>(
     let lost = request::within(scope.clone(), request::armed(first)).await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
-    assert!(seam.behind(), "the next write settles from the log first");
+    assert!(
+        !seam.behind(),
+        "the writer settled the unknown outcome in its own job"
+    );
 
     let _ = request::within(a_call("alpha"), request::armed(resend)).await;
     let landed = landed_under_alpha(seam).expect("the ledger holds the id the lost write spent");

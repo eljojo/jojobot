@@ -107,7 +107,7 @@ impl Writer {
     }
 
     /// **Whether a commit of unknown outcome may have left the State behind the log.** A read
-    /// then answers from before that commit, until the next write settles it.
+    /// then answers from before that commit, until the writer's own job settles it.
     pub(crate) fn behind(&self) -> bool {
         self.seam().is_some_and(|seam| seam.behind())
     }

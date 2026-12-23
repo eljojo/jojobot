@@ -148,7 +148,10 @@ async fn an_unknown_outcome_is_answered_as_a_repeat_on_the_resend() {
         .record_app_event(an_event("event:alpha", "Homer's show", "one", "digest-a"))
         .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(seam.behind(), "the next write settles from the log first");
+    assert!(
+        !seam.behind(),
+        "the writer settled the unknown outcome in its own job"
+    );
     let before = batches(&log).await;
 
     let resent = writes
