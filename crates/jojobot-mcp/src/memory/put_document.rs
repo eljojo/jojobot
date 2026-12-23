@@ -227,7 +227,7 @@ impl Jojobot {
                 );
             }
             Some(named) => {
-                let address = FactAddress::parse(named).map_err(memory_error)?;
+                let address = FactAddress::parse(named).map_err(crate::answer::lane_error)?;
                 let Some(at) = live
                     .iter()
                     .position(|h| h.fact.home == address.home && h.fact.id == address.local)

@@ -265,7 +265,7 @@ impl Jojobot {
         args: DeclareTypeArgs,
         by_session: Option<&str>,
     ) -> Result<Answer, Halt> {
-        let kinds = self.reads.kind_set().map_err(memory_error)?;
+        let kinds = self.reads.kind_set().map_err(crate::answer::lane_error)?;
         let mut fields = Vec::with_capacity(args.fields.len());
         // **What each closed set was sent as**, taken before the values are
         // trimmed, because trimming is what the receipt below reports.
@@ -359,7 +359,10 @@ impl Jojobot {
         }
         // Read back from the store rather than echoed, so the answer is what a
         // later reader gets and not what this call believed it sent.
-        let known = self.reads.declared_types().map_err(memory_error)?;
+        let known = self
+            .reads
+            .declared_types()
+            .map_err(crate::answer::lane_error)?;
         let mut layers = Vec::new();
         let mut body = serde_json::json!({
             "type": declared_type_json(&declared),

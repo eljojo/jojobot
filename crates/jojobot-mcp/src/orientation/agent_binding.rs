@@ -46,7 +46,7 @@ impl Jojobot {
                 .session_log
                 .read(|view| jojobot_domain::log::sessions::wrapped_by_agent(view.sessions, agent))
                 .transpose()
-                .map_err(session_error)?
+                .map_err(crate::answer::lane_error)?
                 .flatten()
         {
             let name = run.sid.as_deref().unwrap_or(run.id.0.as_str());
@@ -85,7 +85,7 @@ impl Jojobot {
                 )
             })
             .transpose()
-            .map_err(session_error)?
+            .map_err(crate::answer::lane_error)?
             .flatten()
         else {
             return Ok(false);
@@ -124,8 +124,11 @@ impl Jojobot {
                 self.clock().now(),
             )
             .await
-            .map_err(session_error)?;
-        let recorded = self.session_log.by_card(&card).map_err(session_error)?;
+            .map_err(crate::answer::lane_error)?;
+        let recorded = self
+            .session_log
+            .by_card(&card)
+            .map_err(crate::answer::lane_error)?;
         if session
             .get("session")
             .is_some_and(serde_json::Value::is_null)

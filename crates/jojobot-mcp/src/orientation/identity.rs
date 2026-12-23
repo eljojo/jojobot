@@ -423,7 +423,7 @@ impl Jojobot {
             false => self
                 .reads
                 .scan_entity(bot)
-                .map_err(memory_error)?
+                .map_err(crate::answer::lane_error)?
                 .map(|doc| doc.prose)
                 .filter(|prose| !prose.trim().is_empty()),
         };
@@ -451,8 +451,9 @@ impl Jojobot {
         // exemptions, and the active-only filter above them, are
         // [`jojobot_domain::memory::rules_in_force`] — shared with the write
         // that stars a rule, so the two cannot disagree about what counts.
-        let in_force =
-            jojobot_domain::memory::rules_in_force(&self.reads.recall(bot).map_err(memory_error)?);
+        let in_force = jojobot_domain::memory::rules_in_force(
+            &self.reads.recall(bot).map_err(crate::answer::lane_error)?,
+        );
         // **A boot carries at most `CARRIED_RULES_CAP` of a bot's own
         // records — the backpack model.** Which ones is NOT computed: no
         // ranking, no score, no recency rule. A record carries the mark
@@ -767,7 +768,7 @@ impl Jojobot {
                     && self
                         .reads
                         .former_handles()
-                        .map_err(memory_error)?
+                        .map_err(crate::answer::lane_error)?
                         .iter()
                         .any(|former| {
                             Some(&former.badge) == entity.badge.as_ref()
@@ -793,7 +794,7 @@ impl Jojobot {
                                 "refusal_code".into(),
                                 crate::mailboxes::mailbox_refusal_code(&err).into(),
                             );
-                            if let Some(word) = crate::mailboxes::mailbox_fix_by(&err) {
+                            if let Some(word) = crate::mailboxes::mailbox_lane(&err).0 {
                                 obj.insert(
                                     crate::answer::FixBy::KEY.into(),
                                     word.as_token().into(),
@@ -895,7 +896,10 @@ impl Jojobot {
             // through its own degrade path — nothing new to say here.
             return Ok(None);
         };
-        let former = self.reads.former_handles().map_err(memory_error)?;
+        let former = self
+            .reads
+            .former_handles()
+            .map_err(crate::answer::lane_error)?;
         // **Deduplicated by handle, not one entry per former-handle row.**
         // A handle vacated and reclaimed writes the SAME former handle more
         // than once (0045's own doc: renaming A to B, back to A, then to B
@@ -917,7 +921,7 @@ impl Jojobot {
             .mailboxes
             .repoint_owner(old, &entity.id)
             .await
-            .map_err(crate::mailboxes::mailbox_error)?
+            .map_err(crate::answer::lane_error)?
         else {
             // Listed a moment ago, gone by the repoint — another run of this
             // same bot already repaired it. Nothing left to do here.

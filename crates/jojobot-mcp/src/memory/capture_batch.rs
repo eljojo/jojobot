@@ -590,14 +590,20 @@ impl Jojobot {
                 if addresses.len() != count {
                     return unreadable();
                 }
-                let held = self.reads.recall(&subject).map_err(memory_error)?;
+                let held = self
+                    .reads
+                    .recall(&subject)
+                    .map_err(crate::answer::lane_error)?;
                 let mut facts = Vec::with_capacity(count);
                 for named in addresses {
                     let address = match FactAddress::parse(&named) {
                         Ok(address) => address,
                         Err(_) => return unreadable(),
                     };
-                    let address = self.served_address(&address).await.map_err(memory_error)?;
+                    let address = self
+                        .served_address(&address)
+                        .await
+                        .map_err(crate::answer::lane_error)?;
                     let Some(fact) = held.iter().find(|fact| fact.address() == address).cloned()
                     else {
                         return unreadable();

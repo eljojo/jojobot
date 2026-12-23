@@ -1,22 +1,6 @@
 use jojobot_domain::memory::MemoryError;
-use rmcp::model::ErrorCode;
 
-use crate::answer::FixBy;
-
-/// The call itself has to change.
-const CHANGE: Option<FixBy> = Some(FixBy::Change);
-/// Damage, or a decision only a person can make.
-const PERSON: Option<FixBy> = Some(FixBy::Person);
-/// The same call may get past it.
-const RETRY: Option<FixBy> = Some(FixBy::Retry);
-/// Not a refusal: the write landed, or whether it landed is not known.
-const LANDED_OR_UNKNOWN: Option<FixBy> = None;
-/// The error inside says the word, and the two readers of the table ask that error.
-const CARRIED: Option<FixBy> = None;
-/// A mistake in the call.
-const CLIENT: ErrorCode = ErrorCode::INVALID_PARAMS;
-/// A failure on this side of the call.
-const SERVER: ErrorCode = ErrorCode::INTERNAL_ERROR;
+use crate::answer::lane::*;
 
 // **Each memory refusal once**: its stable code, the word that says who fixes it, and the
 // side a protocol error puts it on. A kind added to the error with no row does not compile.

@@ -7,7 +7,7 @@
 use super::*;
 
 mod codes;
-pub(crate) use codes::{SESSION_REFUSAL_CODES, session_refusal_code};
+pub(crate) use codes::{SESSION_REFUSAL_CODES, session_lane, session_refusal_code};
 
 /// An amend on a session that has not begun. Refused rather than turned into a
 /// first entry.
@@ -59,31 +59,6 @@ pub(crate) fn session_declined(e: SessionError, sid: &str) -> Result<Answer, Mcp
     })
 }
 
-/// **The word every session refusal wears, in one exhaustive match.** No
-/// wildcard arm: a kind added to [`SessionError`] without a word does not
-/// compile.
-pub(crate) fn session_fix_by(e: &SessionError) -> Option<FixBy> {
-    match e {
-        SessionError::InvalidId { .. }
-        | SessionError::InvalidEntry { .. }
-        | SessionError::UnknownSession { .. }
-        | SessionError::Closed { .. }
-        | SessionError::NotWrapped { .. }
-        | SessionError::NoEntries { .. }
-        | SessionError::NotABeat { .. }
-        // A store that answered and refused: a constraint the caller's input
-        // broke, which sending the same call again meets again. Not an outage.
-        | SessionError::Refused(_) => Some(FixBy::Change),
-        SessionError::KindsNeverLoaded => Some(FixBy::Person),
-        // **Stored data that does not read** is damage the same call meets again,
-        // so it is a person's, whichever field holds it.
-        SessionError::Unreadable { .. } => Some(FixBy::Person),
-        SessionError::Conflict => Some(FixBy::Retry),
-        SessionError::Store(_) => Some(FixBy::Retry),
-        SessionError::Indeterminate => None,
-    }
-}
-
 /// **The refusal for a read of ANOTHER run than the caller's own**: a history or a
 /// chronology the caller asked for by the run's address. `sid` names the caller,
 /// and a refusal about stored damage must direct the repair at the run that is
@@ -104,7 +79,7 @@ pub(crate) fn session_declined_for(
 
 fn session_declined_arms(e: SessionError, sid: &str) -> Result<Answer, McpError> {
     let code = session_refusal_code(&e);
-    let word = session_fix_by(&e);
+    let word = session_lane(&e).0;
     let blocked = |attempted: &str, how: WayForward| {
         Ok(crate::answer::refuse(
             code,
@@ -233,65 +208,30 @@ fn session_declined_arms(e: SessionError, sid: &str) -> Result<Answer, McpError>
                 &format!("run {sid}: {what}"),
             )),
         ),
-        other => Err(session_error(other)),
+        other => Err(crate::answer::lane_error(other)),
     }
 }
 
-/// Map a [`SessionError`] to an MCP error, splitting client mistakes from
-/// server-side failures — the same split the other two contexts make.
-pub(crate) fn session_error(e: SessionError) -> McpError {
-    use rmcp::model::ErrorCode;
-    let (kind, message) = match &e {
-        SessionError::Indeterminate => (ErrorCode::INTERNAL_ERROR, e.to_string()),
-        // **Backstops, not the intended answer.** Every one of these is a
-        // caller mistake and `session_declined` answers all of them as blocked
-        // results with a way forward (rule 68). They are reached only by a verb
-        // that surfaces an error without going through that path, and they stay
-        // client errors rather than 500s for that case.
-        SessionError::InvalidId(_)
-        | SessionError::InvalidEntry(_)
-        | SessionError::UnknownSession { .. }
-        | SessionError::Closed { .. }
-        | SessionError::NotWrapped { .. }
-        | SessionError::NoEntries { .. }
-        | SessionError::NotABeat { .. }
-        | SessionError::KindsNeverLoaded => (ErrorCode::INVALID_PARAMS, e.to_string()),
-        // **The adapter's own account does not cross.** It names pages and
-        // tables, which is its business and never a caller's — logged instead,
-        // where an operator debugging a real failure wants it. See
-        // [`crate::boundary`].
-        SessionError::Store(_) => (
-            ErrorCode::INTERNAL_ERROR,
-            crate::boundary::store_failed("this call", &e.to_string()),
-        ),
-        SessionError::Unreadable { what } => (
-            ErrorCode::INTERNAL_ERROR,
-            crate::boundary::damaged("this call", what),
-        ),
-        // **A refusal is not an outage** — see the memory rail's own doc on
-        // this shape: the store answered, and the same call meets the same
-        // refusal.
-        SessionError::Refused(rule) => (
-            ErrorCode::INTERNAL_ERROR,
-            crate::boundary::refused("this call", rule),
-        ),
-        // **A conflict is not a failure** — see the memory rail's own doc on
-        // this shape. It reaches the caller through the same JSON-RPC error
-        // shape as `Store` (a payload a client cannot act on is a server
-        // fault whatever the underlying cause), but the sentence itself
-        // says the opposite of `store_failed`'s: retry, not escalate.
-        SessionError::Conflict => (
-            ErrorCode::INTERNAL_ERROR,
-            crate::boundary::conflict("this call", &e.to_string()),
-        ),
-    };
-    crate::answer::protocol_error(
-        kind,
-        message,
-        None,
-        session_refusal_code(&e),
-        session_fix_by(&e),
-    )
+impl crate::answer::LaneError for SessionError {
+    fn refusal_code(&self) -> &'static str {
+        session_refusal_code(self)
+    }
+    fn fix_by(&self) -> Option<FixBy> {
+        session_lane(self).0
+    }
+    fn side(&self) -> rmcp::model::ErrorCode {
+        session_lane(self).1
+    }
+    fn fault(&self) -> Option<crate::answer::Fault<'_>> {
+        use crate::answer::Fault;
+        match self {
+            SessionError::Store(why) => Some(Fault::Store(why)),
+            SessionError::Unreadable { what } => Some(Fault::Damaged(what)),
+            SessionError::Refused(rule) => Some(Fault::Refused(rule)),
+            SessionError::Conflict => Some(Fault::Conflict),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -417,13 +357,13 @@ pub(crate) mod tests {
         }
     }
 
-    /// **`session_error` routes `Refused` through `refused`, not `store_failed`**, as
+    /// **`lane_error` routes `Refused` through `refused`, not `store_failed`**, as
     /// the memory rail does: a refusal and an outage reach the caller as
     /// different answers, and the refusal names the kind of rule.
     #[test]
     fn a_refused_write_is_mapped_through_its_own_sentence_not_the_failure_one() {
-        let refused = session_error(SessionError::Refused("a key held twice".into()));
-        let outage = session_error(SessionError::Store("the store is gone".into()));
+        let refused = crate::answer::lane_error(SessionError::Refused("a key held twice".into()));
+        let outage = crate::answer::lane_error(SessionError::Store("the store is gone".into()));
         assert_ne!(
             refused.message, outage.message,
             "a refusal and an outage reached the caller as one answer"
@@ -435,14 +375,14 @@ pub(crate) mod tests {
         );
     }
 
-    /// **`session_error` routes `Conflict` through `conflict`, not
+    /// **`lane_error` routes `Conflict` through `conflict`, not
     /// `store_failed`** — the memory rail's own wiring proof, on this rail.
     /// A caller reading this through the served surface must see retry
     /// advice, never the "tell the operator" line a bare store failure
     /// carries.
     #[test]
     fn a_conflict_is_mapped_through_the_conflict_sentence_not_the_failure_one() {
-        let err = session_error(SessionError::Conflict);
+        let err = crate::answer::lane_error(SessionError::Conflict);
         assert!(
             !err.message.contains("tell the operator"),
             "a conflict routed through the failure sentence rather than its own: {}",
@@ -455,7 +395,7 @@ pub(crate) mod tests {
         );
     }
     /// One row per refusal kind: its name, an error the domain raises for it, and
-    /// the word it wears. `session_fix_by` is an exhaustive match, so a kind
+    /// the word it wears. The lane table is an exhaustive match, so a kind
     /// added without a word does not compile.
     pub(crate) fn session_refusal_rows() -> Vec<(&'static str, SessionError, Option<&'static str>)>
     {
@@ -565,7 +505,7 @@ pub(crate) mod tests {
     fn every_refusal_kind_in_the_session_lane_wears_its_word() {
         for (label, error, word) in session_refusal_rows() {
             assert_eq!(
-                session_fix_by(&error).map(FixBy::as_token),
+                session_lane(&error).0.map(FixBy::as_token),
                 word,
                 "{label}: the match and the row disagree"
             );
@@ -577,7 +517,7 @@ pub(crate) mod tests {
             }
         }
         for (label, error, word) in session_refusal_rows() {
-            let raised = session_error(error);
+            let raised = crate::answer::lane_error(error);
             assert_error_word(label, &raised, word);
         }
         assert_fix_by(

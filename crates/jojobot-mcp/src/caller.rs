@@ -739,7 +739,7 @@ impl Jojobot {
         self.session_log
             .begin(begin, now)
             .await
-            .map_err(session_error)?;
+            .map_err(crate::answer::lane_error)?;
         // The registry learns the card here — this is the moment one exists.
         let card = SessionId(caller.sid.as_str().to_string());
         self.registry.attach_card(&caller.sid, card.clone());

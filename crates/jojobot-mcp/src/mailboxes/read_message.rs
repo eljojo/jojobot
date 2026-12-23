@@ -84,7 +84,7 @@ impl Jojobot {
             .mailboxes
             .message_by_id(&id)
             .await
-            .map_err(mailbox_error)?;
+            .map_err(crate::answer::lane_error)?;
         // **A person's box is read by no bot, in any state.** This privacy
         // refusal must precede the chart refusal so it names no private box.
         // A board that cannot say refuses too, and so does a
@@ -94,7 +94,7 @@ impl Jojobot {
         if let Some(refused) = self
             .privacy_refusal(&id, located.as_ref())
             .await
-            .map_err(mailbox_error)?
+            .map_err(crate::answer::lane_error)?
         {
             return Ok(refused);
         }

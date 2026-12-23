@@ -215,7 +215,7 @@ pub(crate) fn parse_edge(shape: Option<&str>, object: Option<&str>) -> ParsedEdg
             let edge = Edge::new(shape, EntityId(object.to_string()));
             // Grammar and the shape's kind rule, checked here so the caller hears
             // it as a client error rather than a store failure.
-            validate_edge(&edge).map_err(memory_error)?;
+            validate_edge(&edge).map_err(crate::answer::lane_error)?;
             Ok(Ok(Some(edge)))
         }
         (Some(_), None) => Ok(Err(misused(

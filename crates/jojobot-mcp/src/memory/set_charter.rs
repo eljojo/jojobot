@@ -159,7 +159,7 @@ impl Jojobot {
             if jojobot_domain::request::carries_an_id() {
                 return Err(Halt::Refused(handle_declined(
                     "set_charter",
-                    crate::stopped::Stopped::of_session(&e).unfinished(
+                    crate::stopped::Stopped::of_lane(&e).unfinished(
                         "The charter was written, and the note that tells the bot's running \
                          sessions it changed was not.",
                         "Send the same call again with the same request_id and it writes the \

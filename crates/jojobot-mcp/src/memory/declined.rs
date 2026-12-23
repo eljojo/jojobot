@@ -466,7 +466,7 @@ pub(crate) fn is_a_failed_read(e: &MemoryError) -> bool {
 /// ([`memory_lane`]), which is exhaustive: a kind added to [`MemoryError`] without
 /// a word does not compile, so a refusal cannot ship without one. The arms here are
 /// the kinds whose word depends on what they carry. [`memory_declined`] and
-/// [`memory_error`] stamp this word on whatever they answer, and the cases below
+/// `lane_error` stamp this word on whatever they answer, and the cases below
 /// check what is served against it.
 ///
 /// `change` is the call itself; `person` is damage or a decision only a person
@@ -475,7 +475,7 @@ pub(crate) fn is_a_failed_read(e: &MemoryError) -> bool {
 pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
     match e {
         MemoryError::LookupFailed(error) => memory_fix_by(error),
-        MemoryError::MailboxRead(error) => crate::mailboxes::declined::mailbox_fix_by(error),
+        MemoryError::MailboxRead(error) => crate::answer::LaneError::fix_by(&**error),
         MemoryError::HandleDeclined { allowed, .. } if allowed.is_empty() => Some(FixBy::Person),
         _ => memory_lane(e).0,
     }
@@ -485,7 +485,7 @@ pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
 /// from [`memory_fix_by`], applied before each body is serialized.
 pub(crate) fn memory_declined(verb: &'static str, e: MemoryError) -> Result<Answer, McpError> {
     if let MemoryError::MailboxRead(error) = e {
-        return Err(crate::mailboxes::mailbox_error(*error));
+        return Err(crate::answer::lane_error(*error));
     }
     memory_declined_arms(verb, e)
 }
@@ -509,7 +509,7 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<Answer, Mc
     let lane_word = memory_fix_by(&e);
     match e {
         MemoryError::LookupFailed(error) => memory_declined(verb, *error),
-        MemoryError::MailboxRead(error) => Err(crate::mailboxes::mailbox_error(*error)),
+        MemoryError::MailboxRead(error) => Err(crate::answer::lane_error(*error)),
         MemoryError::HandleDeclined { role, act, allowed } => {
             let way: WayForward = if allowed.is_empty() {
                 WayForward::person(format!(
@@ -1235,7 +1235,7 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<Answer, Mc
         // **Three of `rename_entity`'s own misses**, each a caller mistake
         // and none of them a resemblance or an ordinary absence, so none of
         // them fits `blocked_result`'s gates. Answered here instead of
-        // falling through to `memory_error`, which turned all three into a
+        // falling through to `lane_error`, which turned all three into a
         // plain protocol error — false against this verb's own argument
         // documentation, which promises a stale handle comes back "with the
         // name it moved to, rather than a bare miss."
@@ -2121,49 +2121,42 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<Answer, Mc
                 }),
             ))
         }
-        other => Err(memory_error(other)),
+        other => Err(crate::answer::lane_error(other)),
     }
 }
 
-/// Map a domain [`MemoryError`] to an MCP error, splitting client mistakes
-/// (invalid params) from server-side failures.
-pub(crate) fn memory_error(e: MemoryError) -> McpError {
-    let e = match e {
-        MemoryError::LookupFailed(error) => return memory_error(*error),
-        MemoryError::MailboxRead(error) => return crate::mailboxes::mailbox_error(*error),
-        e => e,
-    };
-    let message = match &e {
-        MemoryError::Store(msg) => crate::boundary::store_failed("this call", msg),
-        // **Damage is not an outage.** The store answered and what it holds is
-        // wrong; the sentence names the damage and says a person must repair it,
-        // and never says to try again.
-        MemoryError::StoredDamage { what, .. } => crate::boundary::damaged("this call", what),
-        // **A refusal is not an outage** — see the domain's own doc on
-        // [`MemoryError::Refused`]. The sentence says the store answered and that
-        // sending the same call again meets the same refusal.
-        MemoryError::Refused(rule) => crate::boundary::refused("this call", rule),
-        // **A conflict is not a failure** — see the domain's own doc on
-        // [`MemoryError::Conflict`]. It reaches the caller through the same
-        // JSON-RPC error shape as `Store` (rated with the same severity,
-        // because a payload a client cannot act on is a server fault
-        // whatever the underlying cause), but the sentence itself says the
-        // opposite of `store_failed`'s: retry, not escalate.
-        MemoryError::Conflict => crate::boundary::conflict("this call", &e.to_string()),
-        // **Backstops, not the intended answer.** Nearly every other kind is a
-        // caller mistake and `memory_declined` answers all of them as blocked
-        // results with a way forward (rule 68). They are reached only by a verb
-        // that surfaces an error without going through that path, and the lane
-        // table keeps them client errors rather than 500s for that case.
-        _ => e.to_string(),
-    };
-    crate::answer::protocol_error(
-        memory_lane(&e).1,
-        message,
-        None,
-        memory_refusal_code(&e),
-        memory_fix_by(&e),
-    )
+impl crate::answer::LaneError for MemoryError {
+    fn refusal_code(&self) -> &'static str {
+        memory_refusal_code(self)
+    }
+    fn fix_by(&self) -> Option<FixBy> {
+        memory_fix_by(self)
+    }
+    fn side(&self) -> rmcp::model::ErrorCode {
+        memory_lane(self).1
+    }
+    fn fault(&self) -> Option<crate::answer::Fault<'_>> {
+        use crate::answer::Fault;
+        match self {
+            MemoryError::Store(why) => Some(Fault::Store(why)),
+            // **Damage is not an outage.** The store answered and what it holds is
+            // wrong; the sentence names the damage and says a person must repair it,
+            // and never says to try again.
+            MemoryError::StoredDamage { what, .. } => Some(Fault::Damaged(what)),
+            MemoryError::Refused(rule) => Some(Fault::Refused(rule)),
+            MemoryError::Conflict => Some(Fault::Conflict),
+            _ => None,
+        }
+    }
+    /// A lookup that failed answers as the error inside, and a mailbox read as the
+    /// mailbox lane.
+    fn handed_on(self) -> Result<Self, McpError> {
+        match self {
+            MemoryError::LookupFailed(error) => Err(crate::answer::lane_error(*error)),
+            MemoryError::MailboxRead(error) => Err(crate::answer::lane_error(*error)),
+            e => Ok(e),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2781,7 +2774,7 @@ pub(crate) mod tests {
     #[test]
     fn a_store_failure_does_not_carry_the_adapters_own_words() {
         let leaky = "the page for gamma has no table, and the row vanished from the document";
-        let err = memory_error(MemoryError::Store(leaky.into()));
+        let err = crate::answer::lane_error(MemoryError::Store(leaky.into()));
         assert!(
             !err.message.contains(leaky),
             "the adapter's own words crossed: {}",
@@ -2803,7 +2796,7 @@ pub(crate) mod tests {
     fn stored_damage_names_the_damage_and_never_says_to_try_again() {
         let what = "the merge events in the store lead back to where they began: \
                     person:alpha, person:beta";
-        let damage = memory_error(MemoryError::StoredDamage {
+        let damage = crate::answer::lane_error(MemoryError::StoredDamage {
             what: what.into(),
             things: Vec::new(),
         });
@@ -2818,7 +2811,7 @@ pub(crate) mod tests {
             damage.message
         );
         assert_error_word("StoredDamage", &damage, Some("person"));
-        let outage = memory_error(MemoryError::Store("the store is gone".into()));
+        let outage = crate::answer::lane_error(MemoryError::Store("the store is gone".into()));
         assert!(
             outage.message.contains("Try once more"),
             "{}",
@@ -2843,14 +2836,14 @@ pub(crate) mod tests {
         }));
     }
 
-    /// **`memory_error` routes `Refused` through `refused`, not `store_failed`**
+    /// **`lane_error` routes `Refused` through `refused`, not `store_failed`**
     /// — the wiring proof beside `boundary`'s own sentence. A write the store
     /// refused reaches the caller as its own answer, naming the kind of rule,
     /// and never as the answer a store that could not be reached gets.
     #[test]
     fn a_refused_write_is_mapped_through_its_own_sentence_not_the_failure_one() {
-        let refused = memory_error(MemoryError::Refused("a key held twice".into()));
-        let outage = memory_error(MemoryError::Store("the store is gone".into()));
+        let refused = crate::answer::lane_error(MemoryError::Refused("a key held twice".into()));
+        let outage = crate::answer::lane_error(MemoryError::Store("the store is gone".into()));
         assert_ne!(
             refused.message, outage.message,
             "a refusal and an outage reached the caller as one answer"
@@ -2862,14 +2855,14 @@ pub(crate) mod tests {
         );
     }
 
-    /// **`memory_error` routes `Conflict` through `conflict`, not
+    /// **`lane_error` routes `Conflict` through `conflict`, not
     /// `store_failed`** — the wiring proof beside `boundary`'s own case for
     /// the sentence's shape. A caller reading this through the served
     /// surface must see retry advice, never the "tell the operator" line a
     /// bare store failure carries.
     #[test]
     fn a_conflict_is_mapped_through_the_conflict_sentence_not_the_failure_one() {
-        let err = memory_error(MemoryError::Conflict);
+        let err = crate::answer::lane_error(MemoryError::Conflict);
         assert!(
             !err.message.contains("tell the operator"),
             "a conflict routed through the failure sentence rather than its own: {}",
@@ -3499,7 +3492,7 @@ pub(crate) mod tests {
         }
         // And every kind as the protocol error the backstop raises.
         for (label, error, word) in memory_refusal_rows() {
-            let raised = memory_error(error);
+            let raised = crate::answer::lane_error(error);
             assert_error_word(label, &raised, word);
         }
         assert!(memory_refusal_rows().iter().any(|(label, error, _)| {

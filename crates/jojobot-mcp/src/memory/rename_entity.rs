@@ -70,7 +70,7 @@ impl Jojobot {
                     )
                     .into(),
                 )],
-                Some(crate::stopped::Stopped::of_mailbox(&err)),
+                Some(crate::stopped::Stopped::of_lane(&err)),
             ),
         }
     }
@@ -1009,7 +1009,7 @@ mod tests {
 
     /// **A rename to the handle it already wears refuses as an answer**, not
     /// a protocol error — `MemoryError::NothingToRename` fell through to
-    /// `memory_error` exactly as `HandleMoved` and `SuppliedHandle` did.
+    /// `lane_error` exactly as `HandleMoved` and `SuppliedHandle` did.
     #[tokio::test]
     async fn renaming_to_the_same_handle_is_blocked_rather_than_a_client_error() {
         let jojobot = handler();

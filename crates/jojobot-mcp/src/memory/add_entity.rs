@@ -490,7 +490,7 @@ impl Jojobot {
             return match opened.error {
                 Some(error)
                     if !matches!(
-                        crate::stopped::Stopped::of_mailbox(&error),
+                        crate::stopped::Stopped::of_lane(&error),
                         crate::stopped::Stopped::Store
                     ) =>
                 {

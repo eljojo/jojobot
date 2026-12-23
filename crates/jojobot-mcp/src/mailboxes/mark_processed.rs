@@ -112,11 +112,11 @@ impl Jojobot {
             .mailboxes
             .message_by_id(&id)
             .await
-            .map_err(mailbox_error)?;
+            .map_err(crate::answer::lane_error)?;
         if let Some(refused) = self
             .privacy_refusal(&id, located.as_ref())
             .await
-            .map_err(mailbox_error)?
+            .map_err(crate::answer::lane_error)?
         {
             return Ok(refused);
         }

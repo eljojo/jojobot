@@ -410,11 +410,11 @@ impl Jojobot {
         rewrite: Option<&mut RewriteGuard>,
     ) -> Result<Answer, Halt> {
         let mut call = self.writing("update_fact", args.sid.as_deref()).await?;
-        let address = FactAddress::parse(&args.address).map_err(memory_error)?;
+        let address = FactAddress::parse(&args.address).map_err(crate::answer::lane_error)?;
         let address = self
             .address_a_write_is_judged_under(address)
             .await
-            .map_err(memory_error)?;
+            .map_err(crate::answer::lane_error)?;
         // **A move of a section that an earlier call wrote under this id is being
         // finished.** The checks and the plan below judge the document as it stood
         // before the section moved; the plan the first call chose is in the note of
@@ -695,7 +695,7 @@ impl Jojobot {
             derived_from: args
                 .derived_from
                 .as_deref()
-                .map(|address| FactAddress::parse(address).map_err(memory_error))
+                .map(|address| FactAddress::parse(address).map_err(crate::answer::lane_error))
                 .transpose()?,
             clear_derived_from: args.clear_derived_from.unwrap_or(false),
             stands_for: args
@@ -704,7 +704,9 @@ impl Jojobot {
                 .map(|addresses| {
                     addresses
                         .iter()
-                        .map(|address| FactAddress::parse(address).map_err(memory_error))
+                        .map(|address| {
+                            FactAddress::parse(address).map_err(crate::answer::lane_error)
+                        })
                         .collect::<Result<Vec<_>, _>>()
                 })
                 .transpose()?,
@@ -1631,7 +1633,7 @@ impl Jojobot {
                     if jojobot_domain::request::carries_an_id() {
                         return Err(Halt::Refused(crate::caller::handle_declined(
                             "update_fact",
-                            crate::stopped::Stopped::of_memory(&e).unfinished(
+                            crate::stopped::Stopped::of_lane(&e).unfinished(
                                 &format!(
                                     "{} of {} parts of the section moved and stay.",
                                     moved.len(),
@@ -1731,7 +1733,7 @@ impl Jojobot {
         else {
             return Err(gone("the plan it kept cannot be read"));
         };
-        let address = FactAddress::parse(&args.address).map_err(memory_error)?;
+        let address = FactAddress::parse(&args.address).map_err(crate::answer::lane_error)?;
         let Some(fact) = self
             .reads
             .recall(&address.home)

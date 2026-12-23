@@ -14,7 +14,7 @@ impl Jojobot {
             .mailboxes
             .list_mailboxes()
             .await
-            .map_err(mailbox_error)?;
+            .map_err(crate::answer::lane_error)?;
         self.mail_visibility_on(caller, &board).await
     }
 
@@ -31,7 +31,9 @@ impl Jojobot {
         let Some(caller) = caller else {
             return Ok(visible_boxes(None, &BTreeMap::new(), board));
         };
-        let chart = reports_to_chart(&self.reads).await.map_err(memory_error)?;
+        let chart = reports_to_chart(&self.reads)
+            .await
+            .map_err(crate::answer::lane_error)?;
         Ok(visible_boxes(Some(caller), &chart, board))
     }
 }

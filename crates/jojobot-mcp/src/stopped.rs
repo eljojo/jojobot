@@ -11,9 +11,6 @@
 
 use crate::Answer;
 use crate::answer::{FixBy, WayForward};
-use jojobot_domain::mailbox::MailboxError;
-use jojobot_domain::memory::MemoryError;
-use jojobot_domain::session::SessionError;
 use rmcp::ErrorData as McpError;
 
 /// **Why a step stopped**, which decides who fixes it.
@@ -46,28 +43,9 @@ impl Stopped {
         Stopped::of_word(crate::answer::fix_by_of(error), error.message.as_ref())
     }
 
-    /// The cause of a memory error.
-    pub(crate) fn of_memory(error: &MemoryError) -> Stopped {
-        Stopped::of_word(
-            crate::memory::declined::memory_fix_by(error),
-            error.to_string(),
-        )
-    }
-
-    /// The cause of a mailbox error.
-    pub(crate) fn of_mailbox(error: &MailboxError) -> Stopped {
-        Stopped::of_word(
-            crate::mailboxes::declined::mailbox_fix_by(error),
-            error.to_string(),
-        )
-    }
-
-    /// The cause of a session error.
-    pub(crate) fn of_session(error: &SessionError) -> Stopped {
-        Stopped::of_word(
-            crate::session::declined::session_fix_by(error),
-            error.to_string(),
-        )
+    /// The cause of a lane's error (memory, mailbox or session), from its own word.
+    pub(crate) fn of_lane<E: crate::answer::LaneError>(error: &E) -> Stopped {
+        Stopped::of_word(error.fix_by(), error.to_string())
     }
 
     /// **The cause of a refusal that came back as an answer**, from the word and

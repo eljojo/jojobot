@@ -560,13 +560,13 @@ impl Jojobot {
                     &Test::Equals(bot.to_string()),
                     EntityKind::from_token(bot_request::KIND),
                 )
-                .map_err(crate::memory::memory_error)?;
+                .map_err(crate::answer::lane_error)?;
             let mut fields = Vec::new();
             for request in requests {
                 let held = self
                     .reads
                     .fields(&request)
-                    .map_err(crate::memory::memory_error)?;
+                    .map_err(crate::answer::lane_error)?;
                 fields.push((request, held));
             }
             match bot_request::request_binding(

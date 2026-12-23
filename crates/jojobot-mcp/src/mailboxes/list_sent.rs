@@ -182,7 +182,7 @@ impl Jojobot {
             .mailboxes
             .sent_by(&[sender])
             .await
-            .map_err(mailbox_error)?
+            .map_err(crate::answer::lane_error)?
             .into_iter()
             .enumerate()
             .filter(|(_, m)| only.is_none_or(|name| m.mailbox.as_str() == name))
@@ -205,7 +205,7 @@ impl Jojobot {
             .mailboxes
             .list_mailboxes()
             .await
-            .map_err(mailbox_error)?;
+            .map_err(crate::answer::lane_error)?;
         let visible = self
             .mail_visibility_on(caller.as_ref().map(|caller| &caller.bot), &board)
             .await?;

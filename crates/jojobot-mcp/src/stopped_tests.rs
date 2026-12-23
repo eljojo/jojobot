@@ -14,11 +14,10 @@ use rmcp::ErrorData as McpError;
 /// Sabotage: classify a protocol change error as Store or discard its message.
 #[test]
 fn an_error_is_told_as_the_cause_its_own_word_names() {
-    let outage = crate::memory::declined::memory_error(MemoryError::Store("down".into()));
+    let outage = crate::answer::lane_error(MemoryError::Store("down".into()));
     assert!(matches!(Stopped::of_error(&outage), Stopped::Store));
-    let refusal = crate::memory::declined::memory_error(MemoryError::Refused(
-        "the store refused the row".into(),
-    ));
+    let refusal =
+        crate::answer::lane_error(MemoryError::Refused("the store refused the row".into()));
     let Stopped::Refused(why) = Stopped::of_error(&refusal) else {
         panic!("a store refusal is told as a refusal");
     };
@@ -49,31 +48,31 @@ fn word_and_text(way: WayForward) -> (Option<FixBy>, String) {
 #[test]
 fn a_store_failure_is_store_a_refusal_keeps_its_words_and_damage_is_unexplained() {
     assert!(matches!(
-        Stopped::of_memory(&MemoryError::Conflict),
+        Stopped::of_lane(&MemoryError::Conflict),
         Stopped::Store
     ));
     assert!(matches!(
-        Stopped::of_session(&SessionError::Conflict),
+        Stopped::of_lane(&SessionError::Conflict),
         Stopped::Store
     ));
     assert!(matches!(
-        Stopped::of_mailbox(&MailboxError::Conflict),
+        Stopped::of_lane(&MailboxError::Conflict),
         Stopped::Store
     ));
-    match Stopped::of_memory(&MemoryError::Refused("a rule broke".into())) {
+    match Stopped::of_lane(&MemoryError::Refused("a rule broke".into())) {
         Stopped::Refused(why) => assert!(why.contains("a rule broke"), "{why}"),
         other => panic!("a refusal is not {other:?}"),
     }
     assert!(matches!(
-        Stopped::of_mailbox(&MailboxError::Refused("a rule broke".into())),
+        Stopped::of_lane(&MailboxError::Refused("a rule broke".into())),
         Stopped::Refused(_)
     ));
     assert!(matches!(
-        Stopped::of_session(&SessionError::Refused("a rule broke".into())),
+        Stopped::of_lane(&SessionError::Refused("a rule broke".into())),
         Stopped::Refused(_)
     ));
     assert!(matches!(
-        Stopped::of_memory(&MemoryError::StoredDamage {
+        Stopped::of_lane(&MemoryError::StoredDamage {
             what: "x".into(),
             things: Vec::new()
         }),

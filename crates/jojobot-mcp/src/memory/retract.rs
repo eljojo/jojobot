@@ -92,7 +92,7 @@ impl Jojobot {
                 if let Some(refused) = self.refuses_a_message_id(&args.address).await {
                     return Err(refused.into());
                 }
-                return Err(memory_error(e).into());
+                return Err(crate::answer::lane_error(e).into());
             }
         };
         let address = self

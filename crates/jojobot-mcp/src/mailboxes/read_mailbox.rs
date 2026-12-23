@@ -277,7 +277,7 @@ impl Jojobot {
                 .read_mailbox(&name, mailbox::TakenBy::Reading, acting),
         )
         .await
-        .map_err(mailbox_error)?
+        .map_err(crate::answer::lane_error)?
         {
             mailbox::Guarded::Written(delivery) => {
                 let (delivery, leftovers) = split_leftovers(delivery, new_only);

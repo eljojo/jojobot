@@ -11,7 +11,7 @@ use super::*;
 use crate::answer::compose::Answer;
 
 mod codes;
-pub(crate) use codes::{MAILBOXES_REFUSAL_CODES, mailbox_refusal_code};
+pub(crate) use codes::{MAILBOXES_REFUSAL_CODES, mailbox_lane, mailbox_refusal_code};
 
 /// **Somebody else's message, addressed by id.**
 ///
@@ -238,37 +238,9 @@ pub(crate) fn mailbox_declined(e: MailboxError) -> Result<Answer, McpError> {
     mailbox_declined_arms(e)
 }
 
-/// **The word every mailbox refusal wears, in one exhaustive match.** No
-/// wildcard arm: a kind added to [`MailboxError`] without a word does not
-/// compile. `person` is a card nothing can read, a quarantine a session decided,
-/// a bot holding two boxes and a kind set nothing re-reads.
-pub(crate) fn mailbox_fix_by(e: &MailboxError) -> Option<FixBy> {
-    match e {
-        MailboxError::InvalidName { .. }
-        | MailboxError::InvalidMessageId { .. }
-        | MailboxError::InvalidMessage { .. }
-        | MailboxError::UnknownMessage { .. }
-        | MailboxError::NotYourMessage { .. }
-        | MailboxError::AlreadyProcessed { .. }
-        | MailboxError::AlreadySuperseded { .. }
-        | MailboxError::CannotSupersede(_)
-        | MailboxError::NameTaken { .. }
-        // A store that answered and refused: a constraint the caller's input
-        // broke, which sending the same call again meets again. Not an outage.
-        | MailboxError::Refused(_) => Some(FixBy::Change),
-        MailboxError::Quarantined { .. }
-        | MailboxError::QuarantinedOnPurpose { .. }
-        | MailboxError::OwnerHasMultipleBoxes { .. }
-        | MailboxError::KindsNeverLoaded => Some(FixBy::Person),
-        MailboxError::Conflict => Some(FixBy::Retry),
-        MailboxError::Store(_) => Some(FixBy::Retry),
-        MailboxError::Indeterminate => None,
-    }
-}
-
 fn mailbox_declined_arms(e: MailboxError) -> Result<Answer, McpError> {
     let code = mailbox_refusal_code(&e);
-    let word = mailbox_fix_by(&e);
+    let word = mailbox_lane(&e).0;
     let blocked = |attempted: &str, text: String| {
         mailbox_blocked_body(
             code,
@@ -341,7 +313,7 @@ fn mailbox_declined_arms(e: MailboxError) -> Result<Answer, McpError> {
                  does re-reads them. This one needs the operator."
             ),
         )),
-        other => Err(mailbox_error(other)),
+        other => Err(crate::answer::lane_error(other)),
     }
 }
 
@@ -374,61 +346,25 @@ fn mailbox_malformed(
     )
 }
 
-/// Map a domain [`MailboxError`] to an MCP error, splitting client mistakes from
-/// server-side failures — the same split [`memory_error`] makes.
-pub(crate) fn mailbox_error(e: MailboxError) -> McpError {
-    use rmcp::model::ErrorCode;
-    let (kind, message) = match &e {
-        MailboxError::Indeterminate => (ErrorCode::INTERNAL_ERROR, e.to_string()),
-        // **Backstops, not the intended answer.** Every one of these is a
-        // caller mistake and `mailbox_declined` answers all of them as blocked
-        // results with a way forward (rule 68). They are reached only by a verb
-        // that surfaces an error without going through that path, and they stay
-        // client errors rather than 500s for that case.
-        MailboxError::InvalidName(_)
-        | MailboxError::InvalidMessageId(_)
-        | MailboxError::InvalidMessage(_)
-        | MailboxError::UnknownMessage { .. }
-        | MailboxError::Quarantined { .. }
-        | MailboxError::QuarantinedOnPurpose { .. }
-        | MailboxError::NotYourMessage { .. }
-        | MailboxError::AlreadyProcessed { .. }
-        | MailboxError::AlreadySuperseded { .. }
-        | MailboxError::CannotSupersede(_)
-        | MailboxError::OwnerHasMultipleBoxes { .. }
-        | MailboxError::NameTaken { .. }
-        | MailboxError::KindsNeverLoaded => (ErrorCode::INVALID_PARAMS, e.to_string()),
-        // Not a caller mistake, and not something a caller can fix by calling
-        // differently: the store failed, which is a condition on the server
-        // side.
-        MailboxError::Store(msg) => (
-            ErrorCode::INTERNAL_ERROR,
-            crate::boundary::store_failed("this call", msg),
-        ),
-        // **A refusal is not an outage** — see the memory rail's own doc on
-        // this shape: the store answered, and the same call meets the same
-        // refusal.
-        MailboxError::Refused(rule) => (
-            ErrorCode::INTERNAL_ERROR,
-            crate::boundary::refused("this call", rule),
-        ),
-        // **A conflict is not a failure** — see the memory rail's own doc on
-        // this shape. It reaches the caller through the same JSON-RPC error
-        // shape as `Store` (a payload a client cannot act on is a server
-        // fault whatever the underlying cause), but the sentence itself
-        // says the opposite of `store_failed`'s: retry, not escalate.
-        MailboxError::Conflict => (
-            ErrorCode::INTERNAL_ERROR,
-            crate::boundary::conflict("this call", &e.to_string()),
-        ),
-    };
-    crate::answer::protocol_error(
-        kind,
-        message,
-        None,
-        mailbox_refusal_code(&e),
-        mailbox_fix_by(&e),
-    )
+impl crate::answer::LaneError for MailboxError {
+    fn refusal_code(&self) -> &'static str {
+        mailbox_refusal_code(self)
+    }
+    fn fix_by(&self) -> Option<FixBy> {
+        mailbox_lane(self).0
+    }
+    fn side(&self) -> rmcp::model::ErrorCode {
+        mailbox_lane(self).1
+    }
+    fn fault(&self) -> Option<crate::answer::Fault<'_>> {
+        use crate::answer::Fault;
+        match self {
+            MailboxError::Store(why) => Some(Fault::Store(why)),
+            MailboxError::Refused(rule) => Some(Fault::Refused(rule)),
+            MailboxError::Conflict => Some(Fault::Conflict),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -549,13 +485,13 @@ pub(crate) mod tests {
         }
     }
 
-    /// **`mailbox_error` routes `Refused` through `refused`, not `store_failed`**, as
+    /// **`lane_error` routes `Refused` through `refused`, not `store_failed`**, as
     /// the memory rail does: a refusal and an outage reach the caller as
     /// different answers, and the refusal names the kind of rule.
     #[test]
     fn a_refused_write_is_mapped_through_its_own_sentence_not_the_failure_one() {
-        let refused = mailbox_error(MailboxError::Refused("a key held twice".into()));
-        let outage = mailbox_error(MailboxError::Store("the store is gone".into()));
+        let refused = crate::answer::lane_error(MailboxError::Refused("a key held twice".into()));
+        let outage = crate::answer::lane_error(MailboxError::Store("the store is gone".into()));
         assert_ne!(
             refused.message, outage.message,
             "a refusal and an outage reached the caller as one answer"
@@ -567,14 +503,14 @@ pub(crate) mod tests {
         );
     }
 
-    /// **`mailbox_error` routes `Conflict` through `conflict`, not
+    /// **`lane_error` routes `Conflict` through `conflict`, not
     /// `store_failed`** — the memory rail's own wiring proof, on this rail.
     /// A caller reading this through the served surface must see retry
     /// advice, never the "tell the operator" line a bare store failure
     /// carries.
     #[test]
     fn a_conflict_is_mapped_through_the_conflict_sentence_not_the_failure_one() {
-        let err = mailbox_error(MailboxError::Conflict);
+        let err = crate::answer::lane_error(MailboxError::Conflict);
         assert!(
             !err.message.contains("tell the operator"),
             "a conflict routed through the failure sentence rather than its own: {}",
@@ -587,7 +523,7 @@ pub(crate) mod tests {
         );
     }
     /// One row per refusal kind: its name, an error the domain raises for it, and
-    /// the word it wears. `mailbox_fix_by` is an exhaustive match, so a kind
+    /// the word it wears. The lane table is an exhaustive match, so a kind
     /// added without a word does not compile.
     pub(crate) fn mailbox_refusal_rows() -> Vec<(&'static str, MailboxError, Option<&'static str>)>
     {
@@ -694,7 +630,7 @@ pub(crate) mod tests {
     fn every_refusal_kind_in_the_mailbox_lane_wears_its_word() {
         for (label, error, word) in mailbox_refusal_rows() {
             assert_eq!(
-                mailbox_fix_by(&error).map(FixBy::as_token),
+                mailbox_lane(&error).0.map(FixBy::as_token),
                 word,
                 "{label}: the match and the row disagree"
             );
@@ -706,7 +642,7 @@ pub(crate) mod tests {
             }
         }
         for (label, error, word) in mailbox_refusal_rows() {
-            let raised = mailbox_error(error);
+            let raised = crate::answer::lane_error(error);
             assert_error_word(label, &raised, word);
         }
     }

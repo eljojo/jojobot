@@ -57,7 +57,7 @@ impl Jojobot {
             if let Some(refused) = self
                 .privacy_refusal(id, located)
                 .await
-                .map_err(mailbox_error)?
+                .map_err(crate::answer::lane_error)?
             {
                 return Ok(refused);
             }

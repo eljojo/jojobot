@@ -100,7 +100,9 @@ impl Jojobot {
         .await
         {
             Ok(read) => read,
-            Err(jojobot_query_api::RunsFailed::Unreadable(e)) => return Err(session_error(e)),
+            Err(jojobot_query_api::RunsFailed::Unreadable(e)) => {
+                return Err(crate::answer::lane_error(e));
+            }
             // A bot asking for its own runs is never refused them.
             Err(jojobot_query_api::RunsFailed::NotYours) => Default::default(),
         };
@@ -133,7 +135,7 @@ impl Jojobot {
                     .map(|run| jojobot_domain::log::sessions::run_calls(view.sessions, &run.run))
                     .collect::<Result<Vec<_>, _>>()
             })
-            .map_err(session_error)?
+            .map_err(crate::answer::lane_error)?
             .concat();
 
         // **Rendered first, so the page can be filled against the ceiling.**

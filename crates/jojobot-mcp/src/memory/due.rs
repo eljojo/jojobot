@@ -481,7 +481,7 @@ impl Jojobot {
             Ok(carrier) => carrier,
             Err::<_, jojobot_domain::memory::MemoryError>(e) => {
                 tracing::warn!(error = %e, %subject, "the stored due moment could not be found");
-                return Err(crate::stopped::Stopped::of_memory(&e));
+                return Err(crate::stopped::Stopped::of_lane(&e));
             }
         };
         let Some(carrier) = carrier else {
@@ -508,7 +508,7 @@ impl Jojobot {
                     address = %carrier.address(),
                     "the stored due moment could not be taken off a finished thing",
                 );
-                Err(crate::stopped::Stopped::of_memory(&e))
+                Err(crate::stopped::Stopped::of_lane(&e))
             }
             Part::Ran(Ok(_)) | Part::Recorded(_) => Ok(()),
         }

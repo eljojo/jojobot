@@ -297,6 +297,80 @@ pub(crate) fn protocol_error(
     McpError::new(rpc_code, message, Some(data.into()))
 }
 
+/// **The words and sides a lane's refusal table is written in.**
+pub(crate) mod lane {
+    use super::FixBy;
+    use rmcp::model::ErrorCode;
+
+    /// The call itself has to change.
+    pub(crate) const CHANGE: Option<FixBy> = Some(FixBy::Change);
+    /// Damage, or a decision only a person can make.
+    pub(crate) const PERSON: Option<FixBy> = Some(FixBy::Person);
+    /// The same call may get past it.
+    pub(crate) const RETRY: Option<FixBy> = Some(FixBy::Retry);
+    /// Not a refusal: the write landed, or whether it landed is not known.
+    pub(crate) const LANDED_OR_UNKNOWN: Option<FixBy> = None;
+    /// The error inside says the word, and the two readers of the table ask that error.
+    pub(crate) const CARRIED: Option<FixBy> = None;
+    /// A mistake in the call.
+    pub(crate) const CLIENT: ErrorCode = ErrorCode::INVALID_PARAMS;
+    /// A failure on this side of the call.
+    pub(crate) const SERVER: ErrorCode = ErrorCode::INTERNAL_ERROR;
+}
+
+/// **A fault of the store, as the boundary words it.** The adapter's own account
+/// is logged and never returned; the sentence says who acts next.
+pub(crate) enum Fault<'a> {
+    /// The store could not be reached or failed: try once more, then a person.
+    Store(&'a str),
+    /// The store answered and what it holds is damaged: only a person repairs it.
+    Damaged(&'a str),
+    /// The store answered and refused on a rule: the call has to change.
+    Refused(&'a str),
+    /// A write collided with another: the same call may be sent again.
+    Conflict,
+}
+
+/// **What a lane's error says about itself, once**, for the one mapper that
+/// raises it as a protocol error when a verb surfaces it without going through
+/// its declined path. Each lane's table gives the code, the word and the side;
+/// a kind added to the table with no row does not compile.
+pub(crate) trait LaneError: std::fmt::Display + Sized {
+    fn refusal_code(&self) -> &'static str;
+    fn fix_by(&self) -> Option<FixBy>;
+    /// Which side of the call the failure is on.
+    fn side(&self) -> rmcp::model::ErrorCode;
+    /// The store's fault this error is, when it is one.
+    fn fault(&self) -> Option<Fault<'_>>;
+    /// An error that carries another lane's error answers as that one.
+    fn handed_on(self) -> Result<Self, McpError> {
+        Ok(self)
+    }
+}
+
+/// **The one backstop for a lane's error.** Every kind that is no fault of the
+/// store says its own words; a fault says the boundary's.
+pub(crate) fn lane_error<E: LaneError>(error: E) -> McpError {
+    let error = match error.handed_on() {
+        Ok(error) => error,
+        Err(raised) => return raised,
+    };
+    let message = match error.fault() {
+        Some(Fault::Store(why)) => crate::boundary::store_failed("this call", why),
+        Some(Fault::Damaged(what)) => crate::boundary::damaged("this call", what),
+        Some(Fault::Refused(rule)) => crate::boundary::refused("this call", rule),
+        Some(Fault::Conflict) => crate::boundary::conflict("this call", &error.to_string()),
+        None => error.to_string(),
+    };
+    protocol_error(
+        error.side(),
+        message,
+        None,
+        error.refusal_code(),
+        error.fix_by(),
+    )
+}
+
 /// The SDK's parameter failure stays an error result with its original text.
 pub(crate) fn parameter_error(
     message: impl Into<std::borrow::Cow<'static, str>>,

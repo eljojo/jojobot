@@ -1196,14 +1196,14 @@ impl Jojobot {
             .as_deref()
             .map(FactAddress::parse)
             .transpose()
-            .map_err(memory_error)?;
+            .map_err(crate::answer::lane_error)?;
 
         let drop = args
             .drop
             .as_deref()
             .map(FactAddress::parse)
             .transpose()
-            .map_err(memory_error)?;
+            .map_err(crate::answer::lane_error)?;
         // **The reason is not optional once a drop is named.** Splitting the
         // two would let a drop land with no testimony behind it, which is
         // exactly the gap the room's own refusal exists to prevent.
