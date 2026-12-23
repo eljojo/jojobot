@@ -70,6 +70,7 @@ pub enum CheckError {
 /// Every family a write decides over, borrowed at one applied position.
 #[derive(Clone, Copy)]
 pub struct FamilyView<'a> {
+    pub teaching: &'a Arc<crate::teaching::events::State>,
     pub ledger: &'a Arc<crate::request::events::State>,
     pub claims: &'a crate::log::claims::State,
     pub mail: &'a crate::log::mail::State,
@@ -81,6 +82,7 @@ pub struct FamilyView<'a> {
 /// The families retained by a batch while its earlier claims are applied.
 #[derive(Clone)]
 pub struct FamilyImage {
+    teaching: Arc<crate::teaching::events::State>,
     ledger: Arc<crate::request::events::State>,
     pub claims: crate::log::claims::State,
     pub mail: crate::log::mail::State,
@@ -90,6 +92,17 @@ pub struct FamilyImage {
 }
 
 impl FamilyView<'_> {
+    /// Continue a stated day after run activity, including rows awaiting import.
+    pub fn newest_stamp_from(
+        &self,
+        day: jiff::civil::Date,
+        legacy: Option<jiff::Timestamp>,
+    ) -> Option<jiff::Timestamp> {
+        legacy
+            .max(self.claims.newest_stamp_from(day))
+            .max(self.mail.newest_stamp_from(day))
+    }
+
     /// **The bots whose held `working_on` is not shown at `now`**: the session that wrote it
     /// is gone, wrapped, abandoned or quiet. A bot whose writer cannot be found counts as gone.
     pub fn stale_working_on(
@@ -109,6 +122,7 @@ impl FamilyView<'_> {
 
     pub fn to_owned(&self) -> FamilyImage {
         FamilyImage {
+            teaching: Arc::clone(self.teaching),
             ledger: Arc::clone(self.ledger),
             claims: self.claims.clone(),
             mail: self.mail.clone(),
@@ -122,6 +136,7 @@ impl FamilyView<'_> {
 impl FamilyImage {
     pub fn view(&self) -> FamilyView<'_> {
         FamilyView {
+            teaching: &self.teaching,
             ledger: &self.ledger,
             claims: &self.claims,
             mail: &self.mail,
@@ -179,6 +194,7 @@ pub trait FamilyPort: FamilyLender {
 impl State {
     pub fn family_view(&self, position: super::Position) -> FamilyView<'_> {
         FamilyView {
+            teaching: &self.teaching,
             ledger: &self.ledger,
             claims: &self.claims,
             mail: &self.mail,
@@ -268,6 +284,82 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stated_clock_reads_sessions_from_the_family_view() {
+        use crate::log::sessions::{self, Started};
+        let day = jiff::civil::date(2026, 6, 1);
+        let late: jiff::Timestamp = "2026-06-02T00:00:00.5Z".parse().unwrap();
+        let mut state = State::default();
+        state
+            .sessions
+            .apply(&sessions::SessionEvent::SessionsImportCompleted)
+            .unwrap();
+        let decision = sessions::prepare_start(
+            &state.sessions,
+            Started {
+                run: crate::log::RunId("abc123".into()),
+                card: crate::log::SessionCardId("alpha".into()),
+                bot: crate::log::ObjectId("alpha".into()),
+                focus: "working".into(),
+                started_at: late,
+                timezone: Some("UTC".into()),
+                started_on: Some(day),
+            },
+        )
+        .unwrap();
+        for event in decision.events {
+            state.sessions.apply(&event).unwrap();
+        }
+        assert_eq!(
+            state
+                .family_view(super::super::Position(0))
+                .newest_stamp_from(day, None),
+            Some(late)
+        );
+        assert_eq!(
+            state
+                .family_view(super::super::Position(0))
+                .newest_stamp_from(jiff::civil::date(2026, 6, 3), None),
+            None
+        );
+    }
+
+    #[test]
+    fn stated_clock_reads_cleared_teaching_from_the_family_view() {
+        let day = jiff::civil::date(2026, 6, 1);
+        let late: jiff::Timestamp = "2026-06-02T00:00:00.5Z".parse().unwrap();
+        let mut state = State::default();
+        let run = crate::teaching::events::RunId("abc123".into());
+        let teaching = Arc::make_mut(&mut state.teaching);
+        let decision = teaching.first_contact(&run, "alpha", late).unwrap();
+        for event in decision.events {
+            teaching.apply(&event);
+        }
+        for event in teaching.forget(&run).events {
+            teaching.apply(&event);
+        }
+        assert_eq!(teaching.taught().count(), 0);
+        assert_eq!(
+            state
+                .family_view(super::super::Position(0))
+                .newest_stamp_from(day, None),
+            Some(late)
+        );
+        assert_eq!(
+            state
+                .family_view(super::super::Position(0))
+                .newest_stamp_from(jiff::civil::date(2026, 6, 3), None),
+            None
+        );
+        let restored: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert_eq!(
+            restored
+                .family_view(super::super::Position(0))
+                .newest_stamp_from(day, Some(late - jiff::SignedDuration::from_secs(1))),
+            Some(late)
+        );
+    }
 
     #[test]
     fn admission_refuses_an_already_spent_slot() {

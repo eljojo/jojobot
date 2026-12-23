@@ -33,6 +33,7 @@ pub trait FaultLog: LogStore {
 impl projection::FamilyLender for std::sync::Mutex<claims::State> {
     fn lend(&self, read: &mut dyn FnMut(projection::FamilyView<'_>)) -> bool {
         read(projection::FamilyView {
+            teaching: &Default::default(),
             ledger: &Default::default(),
             claims: &self.lock().expect("the State is not poisoned"),
             mail: &Default::default(),
