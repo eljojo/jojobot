@@ -334,6 +334,45 @@ fn a_kind_that_does_not_match_its_payload_is_unreadable() {
     ));
 }
 
+/// **A stored token this build cannot read is unreadable and the error names the token.** The
+/// text reaches the replay's and the snapshot's refusals, so it is not folded into the
+/// answer for a kind this build does not know.
+#[test]
+fn a_stored_token_that_names_nothing_is_unreadable_and_named() {
+    for (event, from, to, named) in [
+        (
+            ClaimEvent::TypeDeclared {
+                kind: object("k5"),
+                declaration: declaration(),
+            },
+            "\"holds\":\"number\"",
+            "\"holds\":\"nonsense\"",
+            "nonsense",
+        ),
+        (
+            ClaimEvent::FieldRemoved {
+                record: record("r1"),
+                subject: object("k1"),
+                key: KeyId("visits".into()),
+                ordinal: 4,
+                class: WriteClass::Stays,
+                targets: vec![],
+            },
+            "\"class\":\"stays\"",
+            "\"class\":\"nonsense\"",
+            "nonsense",
+        ),
+    ] {
+        let stored = String::from_utf8(encode(&enveloped(event))).expect("json is text");
+        assert!(stored.contains(from), "{stored}");
+        let forged = stored.replace(from, to);
+        match decode(forged.as_bytes()) {
+            Err(DecodeError::Unreadable(why)) => assert!(why.contains(named), "{why}"),
+            other => panic!("expected an unreadable event, got {other:?}"),
+        }
+    }
+}
+
 /// **The stored spelling is pinned.** Nothing outside this process declares the
 /// kind names or the payload keys, and a record already in the log cannot fail a
 /// test, so a renamed constant would move both sides of a round trip together and

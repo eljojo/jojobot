@@ -2064,6 +2064,7 @@ pub use reads_handle::{ClaimHeld, EntityHeld, ReadGate, Reads};
 pub use writes_handle::{Serial, Writes};
 mod rules;
 mod stored;
+pub use stored::is_unreadable_token;
 pub mod supplied;
 pub mod type_change;
 pub use indexes::Located;

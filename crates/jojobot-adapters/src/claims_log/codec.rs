@@ -10,7 +10,7 @@
 //! the registry.
 
 use jojobot_domain::log::Event;
-use jojobot_domain::log::claims::ClaimEvent;
+use jojobot_domain::log::claims::{ClaimEvent, is_unreadable_token};
 use serde::Deserialize;
 
 const MEANING_VERSION: u32 = 1;
@@ -88,8 +88,10 @@ pub fn decode(bytes: &[u8]) -> Result<Event<ClaimEvent>, DecodeError> {
         return Err(unknown(named));
     }
     let envelope: Event<serde_json::Value> = serde_json::from_slice(bytes).map_err(unreadable)?;
-    let Ok(payload) = serde_json::from_value::<ClaimEvent>(envelope.payload) else {
-        return Err(unknown(named));
+    let payload = match serde_json::from_value::<ClaimEvent>(envelope.payload) {
+        Ok(payload) => payload,
+        Err(error) if is_unreadable_token(&error.to_string()) => return Err(unreadable(error)),
+        Err(_) => return Err(unknown(named)),
     };
     if kind_of(&payload) != named.event_kind {
         return Err(unreadable(format!(

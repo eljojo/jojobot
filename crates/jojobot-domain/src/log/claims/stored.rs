@@ -127,3 +127,19 @@ pub(super) mod declared_type {
         })
     }
 }
+
+/// **Whether a stored event failed to read for a token that names nothing**, as opposed to
+/// a payload this build has no variant for. The first is a payload it knows and cannot read;
+/// the second is a kind it does not know. The readers of the log tell them apart by the
+/// message the shims above give.
+pub fn is_unreadable_token(message: &str) -> bool {
+    [
+        "a write class named",
+        "a value type named",
+        "kinds named",
+        "a fold named",
+        "an origin named",
+    ]
+    .iter()
+    .any(|start| message.starts_with(start))
+}
