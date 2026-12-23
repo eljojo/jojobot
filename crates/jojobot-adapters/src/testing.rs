@@ -1065,16 +1065,6 @@ async fn plant_member(pool: &sqlx::MySqlPool, name: &str, member: Vec<u8>) -> u6
     batch.range().first.0
 }
 
-/// **The id of one stored batch, whichever form its row is in.**
-pub fn stored_batch_id(payload: &[u8]) -> String {
-    crate::dolt_log::DoltLog::decode_stored(payload)
-        .expect("a stored batch")
-        .header()
-        .batch_id
-        .0
-        .clone()
-}
-
 /// **The members of one stored batch, whichever form its row is in.**
 pub fn stored_members(payload: &[u8]) -> Vec<Vec<u8>> {
     crate::dolt_log::DoltLog::decode_stored(payload)
