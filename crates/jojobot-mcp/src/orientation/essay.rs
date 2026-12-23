@@ -53,7 +53,7 @@ macro_rules! lesson_list_kind {
     };
 }
 
-macro_rules! lesson_sweep_anchor {
+macro_rules! lesson_sessions_anchor {
     () => {
         "Booting an identity starts or resumes"
     };
@@ -117,7 +117,7 @@ jojobot is a personal-assistant server: the durable memory and message rail behi
 
 **Your session carries its own timezone, and a boot omits it.** The instance holds the operator's zone, written once as `timezone` on `topic:instance`, and answers every boot that sends none in it (UTC when there is none); the boot says which zone and who named it. Everything day-grained is answered in it: the date a `capture` gets when you name none, and whether a recurring loop has fallen due. Send `timezone` — an IANA name — only when the run really works in another zone: it wins, and the boot names both. A resume that sends none keeps its zone.
 
-**And your session carries its own DAY, when it is not the day the server is having.** Pass `today` to `start_here` — a calendar day like `2026-03-15` — and everything in that run is in that day: a `capture` that names no date gets it, your beats are stamped with it, and the sweep that decides whether your other runs went quiet reads it. The zone says how to name a day; this says WHICH DAY YOU ARE IN, and no zone can tell the server that. **jojobot never derives it and never advances it.** **A write that names its own date still wins.**
+**And your session carries its own DAY, when it is not the day the server is having.** Pass `today` to `start_here` — a calendar day like `2026-03-15` — and everything in that run is in that day: a `capture` that names no date gets it, your beats are stamped with it, and it is the day your other runs are judged quiet in. The zone says how to name a day; this says WHICH DAY YOU ARE IN, and no zone can tell the server that. **jojobot never derives it and never advances it.** **A write that names its own date still wins.**
 
 Send it when your run is not happening now: a session catching up on last week, an instance restored from a backup. Send none and days come off the clock in your zone.
 
@@ -236,8 +236,8 @@ A **session is one mortal run of a bot** — the unit of work, not the unit of c
                         r#", so pass it on every call.
 
 **"#,
-                        lesson_sweep_anchor!(),
-                        r#" its session; there is no separate verb.** `start_here` with your bot name sweeps that bot's stale sessions to `abandoned` (a day without a beat on the clock; two stated days for a run that states its own). If a resumable session remains you get the choice — what each was working on, and whether it is still running or stopped — and NO sid until you answer: `resume` takes the run's name (its `run`), `new` or a `wrap_code`: resume inherits its chronology and hands back a new `sid`, new mints a fresh `sid` beside it, closing nothing; a fresh role lease blocks a new claim even from another run of the same bot, until its holder wraps, the lease expires or a code the operator typed for that bot authorizes takeover. With nothing to resume the sid comes back straight away. Either way the record is written **lazily**, on your first real write; a boot that does nothing keeps only a note of its key.
+                        lesson_sessions_anchor!(),
+                        r#" its session; there is no separate verb.** `start_here` with your bot name writes nothing about stale sessions: a session reads as `abandoned` to every reader once it has gone a day without a beat on the clock, or two stated days for a run that states its own. If a resumable session remains you get the choice — what each was working on, and whether it is still running or stopped — and NO sid until you answer: `resume` takes the run's name (its `run`), `new` or a `wrap_code`: resume inherits its chronology and hands back a new `sid`, new mints a fresh `sid` beside it, closing nothing; a fresh role lease blocks a new claim even from another run of the same bot, until its holder wraps, the lease expires or a code the operator typed for that bot authorizes takeover. With nothing to resume the sid comes back straight away. Either way the record is written **lazily**, on your first real write; a boot that does nothing keeps only a note of its key.
 
 A session has two halves. Its **focus** is what it is working on NOW, one line, rewritten in place. Its **chronology** is what happened: append-only, oldest first; you amend only your own newest entry.
 

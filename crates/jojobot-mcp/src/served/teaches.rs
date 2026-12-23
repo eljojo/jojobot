@@ -229,16 +229,16 @@ const UPDATE_LIST_ADDITIONS: Pin = Pin::new(
     "A whole-list edit points to the delta that retains concurrent additions.",
 );
 
-/// **A run that states its own days is swept on stated days, and the three
-/// places that describe the sweep say so.** The clock's day is the threshold only
+/// **A run that states its own days reads abandoned on stated days, and the three
+/// places that describe it say so.** The clock's day is the threshold only
 /// for a run that stated none; a reader who plans around "a day without a beat"
 /// would keep a stated-day run alive a day too long.
 #[test]
-fn the_sweep_sentences_name_the_stated_day_threshold() {
+fn the_abandonment_sentences_name_the_stated_day_threshold() {
     let essay = crate::orientation::essay::testing::orientation();
     let paragraph = essay
         .lines()
-        .find(|line| line.contains(crate::orientation::essay::pins::SWEEP_ANCHOR))
+        .find(|line| line.contains(crate::orientation::essay::pins::SESSIONS_ANCHOR))
         .expect("the essay has the sessions paragraph");
     let bot = argument_description("start_here", "bot");
     let wrap = tool_description("wrap_session");
