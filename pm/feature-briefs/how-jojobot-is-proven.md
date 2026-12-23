@@ -30,7 +30,7 @@
 
 **Assert the boundary.** The same write on a thing that does not yet hold what its kind requires succeeds. Otherwise the story proves a gate rather than a floor.
 
-**Watch it fail first**, against the build that does not yet refuse.
+**Watch it fail first**, against the build that does not yet refuse. A refusal test is not a guard and needs no sabotage: pairing the refused write with an accepted one already makes it discriminate.
 
 ## The escape room
 
@@ -73,7 +73,7 @@
 ## What counts as evidence
 
 * **A red run is evidence only if you know why it was red.** A missing behaviour proves something. An earlier assertion blowing up proves nothing. An assertion malformed enough that it could never match proves nothing. All three look identical from outside.
-* **A test nobody has watched fail against the unfixed code is not evidence.** For a race, that means watching it race.
+* **A test nobody has watched fail against the unfixed code is not evidence.** For a race, that means watching it race. **A guard is the one exception: a test of behaviour that already exists, so it could not go red first** — a regression guard written after its code, a test rewritten after its red, or an invariant. **Only a guard is proven by sabotage:** break the guarded line once with `scripts/sabotage` and name the case that reddened.
 * **Pair every negative with the positive it rests on.** *The wrong answer is not in the results* passes identically when the results are empty.
 * **An assertion can pass for a reason unrelated to its claim.** It looks like coverage until somebody attacks it. **Three shapes are worth knowing by sight.**
   * It watches for **a name the thing will never have.** A guard waits for a verb. The capability ships as an argument on a verb that already exists. The guard stays green through the day it lands.
@@ -81,6 +81,11 @@
   * It pins **a branch nothing can reach.** Hardcoding the value changes no test anywhere. **Here the honest move is to call the field unverifiable.** Do not write a test whose oracle is the thing under test.
 
   **One question finds all three: what would this print if the thing it measures were absent?** If that is indistinguishable from success, it is not measuring.
+* **A test earns its place the way code does: it is the only thing that does its job.** Do not write:
+  * a test that restates a struct literal. Build a value of a type the test does not own through that type's one fixture builder, so a new field touches one test file;
+  * a pin on wording, except text the owner itself defines;
+  * the same assertion at the domain, mcp and binary layers;
+  * a per-card test file kept beside the owner's table after landing. Its cases fold in as rows.
 * **A green bar comes from a run whose exit code you read in the same command as its output.** A test result without its compile status is not a result.
 * **A room can be perfectly discriminating and still be impossible, and the two look identical from the cheap suite.** If the arithmetic in a brief is wrong — a cadence that never falls due by the named day, an anchor a day out — the terminal question is unreachable by any session, every free case still passes, and the room fails every paid run while reading as a product defect. **So a room carries two different kinds of case, kept apart by name: the ones proving the checks discriminate, and one proving the room is SOLVABLE** — the terminal question asked through the surface after a first phase done properly, returning exactly the answer the room is built around. **They are different failures and only one of them looks like a bug in the product.**
 
