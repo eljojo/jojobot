@@ -718,7 +718,19 @@ async fn a_key_history_over_a_walk_that_reaches_damage_names_the_damaged_thing()
     work_with(&healthy, "work:sigma", &[("depends_on", "project:atlas")]).await;
     served.damage_the_merge_chain_of("project:atlas");
 
-    let served = recall_json(&healthy, history_over_a_walk("work:sigma", "out", &healthy)).await;
+    let served = recall_json(
+        &healthy,
+        history_over_a_walk(
+            "work:sigma",
+            Along {
+                shape: None,
+                relation: Some("depends_on"),
+                direction: "out",
+            },
+            &healthy,
+        ),
+    )
+    .await;
     let unreadable = served["unreadable"]
         .as_array()
         .unwrap_or_else(|| panic!("the damage is not named: {served}"));
@@ -739,7 +751,19 @@ async fn a_key_history_over_a_walk_in_that_reaches_damage_names_the_damaged_thin
     work_with(&healthy, "work:gamma", &[("depends_on", "work:sigma")]).await;
     served.damage_the_merge_chain_of("work:gamma");
 
-    let served = recall_json(&healthy, history_over_a_walk("work:sigma", "in", &healthy)).await;
+    let served = recall_json(
+        &healthy,
+        history_over_a_walk(
+            "work:sigma",
+            Along {
+                shape: None,
+                relation: Some("depends_on"),
+                direction: "in",
+            },
+            &healthy,
+        ),
+    )
+    .await;
     let unreadable = served["unreadable"]
         .as_array()
         .unwrap_or_else(|| panic!("the damage is not named: {served}"));
@@ -748,16 +772,23 @@ async fn a_key_history_over_a_walk_in_that_reaches_damage_names_the_damaged_thin
     assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
 }
 
+/// How a walk follows: along an edge shape or along a relation, out or in.
+struct Along {
+    shape: Option<&'static str>,
+    relation: Option<&'static str>,
+    direction: &'static str,
+}
+
 /// A key history of `status` asked of `subject` and everything one step along
-/// `depends_on` in `direction` reaches.
-fn history_over_a_walk(subject: &str, direction: &str, jojobot: &Jojobot) -> RecallArgs {
+/// `along` reaches.
+fn history_over_a_walk(subject: &str, along: Along, jojobot: &Jojobot) -> RecallArgs {
     RecallArgs {
         subject: Some(subject.into()),
         history: Some("status".into()),
         follow: Some(FollowArgs {
-            shape: None,
-            relation: Some("depends_on".into()),
-            direction: Some(direction.into()),
+            shape: along.shape.map(Into::into),
+            relation: along.relation.map(Into::into),
+            direction: Some(along.direction.into()),
             depth: Some(1),
             keeping: None,
             fits_type: None,
@@ -765,6 +796,109 @@ fn history_over_a_walk(subject: &str, direction: &str, jojobot: &Jojobot) -> Rec
         sid: Some(writing_as(jojobot)),
         ..of_nothing()
     }
+}
+
+/// The one handle a walk named under `unreadable`, with `fix_by: person`.
+fn named_damage(served: &serde_json::Value) -> String {
+    let unreadable = served["unreadable"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the damage is not named: {served}"));
+    assert_eq!(unreadable.len(), 1, "{served}");
+    assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
+    unreadable[0]["handle"].as_str().expect("a handle").into()
+}
+
+/// A claim of `subject` that draws an `about` edge at `object`.
+async fn about_edge(jojobot: &Jojobot, subject: &str, object: &str) {
+    capture_ok(
+        jojobot,
+        CaptureArgs {
+            provenance: Some("testimony".into()),
+            shape: Some("about".into()),
+            object: Some(object.into()),
+            ..capture_args(subject, "is about it")
+        },
+    )
+    .await;
+}
+
+/// **A walk out along a key called `parent` names the damaged thing it reaches**
+/// (rule 130): `work:sigma` is filed under `project:atlas`, whose merge chain is
+/// damaged.
+#[tokio::test]
+async fn a_key_history_over_a_walk_out_along_parent_names_the_damaged_thing() {
+    let (healthy, served) = crate::harness::handler_staged();
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    child_work(&healthy, "sigma", "project:atlas").await;
+    served.damage_the_merge_chain_of("project:atlas");
+    let along = Along {
+        shape: None,
+        relation: Some("parent"),
+        direction: "out",
+    };
+
+    let served = recall_json(&healthy, history_over_a_walk("work:sigma", along, &healthy)).await;
+    assert_eq!(named_damage(&served), "project:atlas", "{served}");
+}
+
+/// **A walk in along `parent` names a damaged thing it cannot read**, as a walk out
+/// does: `work:sigma` is filed under `project:atlas` and is damaged.
+#[tokio::test]
+async fn a_key_history_over_a_walk_in_along_parent_names_the_damaged_thing() {
+    let (healthy, served) = crate::harness::handler_staged();
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    child_work(&healthy, "sigma", "project:atlas").await;
+    served.damage_the_merge_chain_of("work:sigma");
+    let along = Along {
+        shape: None,
+        relation: Some("parent"),
+        direction: "in",
+    };
+
+    let served = recall_json(
+        &healthy,
+        history_over_a_walk("project:atlas", along, &healthy),
+    )
+    .await;
+    assert_eq!(named_damage(&served), "work:sigma", "{served}");
+}
+
+/// **A walk out along an edge names the damaged thing it reaches** (rule 130):
+/// a claim of `work:sigma` is about `project:atlas`, whose merge chain is damaged.
+#[tokio::test]
+async fn a_key_history_over_a_walk_out_along_an_edge_names_the_damaged_thing() {
+    let (healthy, served) = crate::harness::handler_staged();
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    work_with(&healthy, "work:sigma", &[]).await;
+    about_edge(&healthy, "work:sigma", "project:atlas").await;
+    served.damage_the_merge_chain_of("project:atlas");
+    let along = Along {
+        shape: Some("about"),
+        relation: None,
+        direction: "out",
+    };
+
+    let served = recall_json(&healthy, history_over_a_walk("work:sigma", along, &healthy)).await;
+    assert_eq!(named_damage(&served), "project:atlas", "{served}");
+}
+
+/// **A walk in along an edge names the damaged thing that may draw it**: a claim of
+/// `work:gamma`, whose merge chain is damaged, may be about `work:sigma`.
+#[tokio::test]
+async fn a_key_history_over_a_walk_in_along_an_edge_names_the_damaged_thing() {
+    let (healthy, served) = crate::harness::handler_staged();
+    work_with(&healthy, "work:sigma", &[]).await;
+    work_with(&healthy, "work:gamma", &[]).await;
+    about_edge(&healthy, "work:gamma", "work:sigma").await;
+    served.damage_the_merge_chain_of("work:gamma");
+    let along = Along {
+        shape: Some("about"),
+        relation: None,
+        direction: "in",
+    };
+
+    let served = recall_json(&healthy, history_over_a_walk("work:sigma", along, &healthy)).await;
+    assert_eq!(named_damage(&served), "work:gamma", "{served}");
 }
 
 /// **A read of a view that fails stops the lookup and is never "no such view"** (rule 130).
