@@ -395,7 +395,7 @@ const RULES_SINCE_THE_OFFER: &str = "These rules were written or rewritten after
      answer.";
 
 impl Jojobot {
-    pub(super) async fn identity_value_since(
+    pub(super) fn identity_value_since(
         &self,
         mut identity: serde_json::Value,
         bot: &EntityId,

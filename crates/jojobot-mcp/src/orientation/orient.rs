@@ -85,7 +85,7 @@ impl BootView<'_> {
                     self.checked("scan_entity", Some(bot.as_str()), || {
                         Reads::scan_entity_from(state, bot)
                     })
-                    .map_err(crate::memory::memory_error)?
+                    .map_err(crate::answer::lane_error)?
                     .map(|doc| doc.prose)
                 };
                 let held = jojobot_domain::memory::rules_in_force(
@@ -93,7 +93,7 @@ impl BootView<'_> {
                         .checked("recall", Some(bot.as_str()), || {
                             Reads::recall_from(state, bot)
                         })
-                        .map_err(crate::memory::memory_error)?,
+                        .map_err(crate::answer::lane_error)?,
                 );
                 let fields = self.checked("fields", Some(bot.as_str()), || {
                     Reads::fields_from(state, bot)
@@ -735,9 +735,7 @@ impl Jojobot {
                     }
                 }
             }
-            identity = self
-                .identity_value_since(identity, bot, answering, as_of)
-                .await?;
+            identity = self.identity_value_since(identity, bot, answering, as_of)?;
         }
         parts.identity = identity;
         Ok(Ok(parts))
