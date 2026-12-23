@@ -62,6 +62,10 @@ impl FamilyPort for Port {
 }
 
 async fn fixture() -> (Writes, super::super::Reads, Arc<Port>, EntityId) {
+    fixture_for("thing:alpha").await
+}
+
+async fn fixture_for(subject: &str) -> (Writes, super::super::Reads, Arc<Port>, EntityId) {
     let (_, _, inner) = state_log();
     let port = Arc::new(Port {
         inner,
@@ -71,7 +75,7 @@ async fn fixture() -> (Writes, super::super::Reads, Arc<Port>, EntityId) {
     });
     let writes = Writes::over_log(port.clone(), Clock::Real);
     let reads = super::super::Reads::new(port.clone(), Arc::new(|| Ok(())));
-    for (handle, name) in [("thing:alpha", "Alpha"), ("bot:bart", "Bart")] {
+    for (handle, name) in [(subject, "Alpha"), ("bot:bart", "Bart")] {
         writes
             .add_entity(NewEntity::new(
                 EntityId(handle.into()),
@@ -83,7 +87,7 @@ async fn fixture() -> (Writes, super::super::Reads, Arc<Port>, EntityId) {
             .written()
             .unwrap();
     }
-    (writes, reads, port, EntityId("thing:alpha".into()))
+    (writes, reads, port, EntityId(subject.into()))
 }
 
 fn claim(subject: &EntityId, content: &str) -> NewFact {
@@ -534,4 +538,209 @@ async fn resent_request_reads_landed_companions_without_another_append() {
             .to_string()
     );
     assert_eq!(port.batches.lock().unwrap().len(), before);
+}
+
+// Use the splitter, fitter and record fields that put_document uses. A move's
+// rest includes continuation orders and another heading's whitespace edges.
+async fn chunk_fixture() -> (Writes, super::super::Reads, Arc<Port>, Vec<Fact>) {
+    use memory::document as doc;
+    let (writes, reads, port, subject) = fixture_for("document:alpha").await;
+    let section = doc::split("# Alpha\n\nalpha paragraph.\n\nTalk to @bot:bart.\n\nalpha tail.\n")
+        .unwrap()
+        .remove(0);
+    let mut sections = doc::fit(section, &mut |piece| {
+        piece.first_line.len() + piece.body.len() <= 28
+    })
+    .unwrap();
+    assert!(sections.len() > 1 && sections[1].continues);
+    let mut neighbor = doc::split("# Beta\n\nbeta body.\n").unwrap().remove(0);
+    neighbor.edges.lead = doc::lead_behind(
+        Some(&sections.last().unwrap().edges.tail),
+        &neighbor.edges.lead,
+    );
+    assert!(!neighbor.edges.lead.is_empty());
+    sections.push(neighbor);
+    let orders = memory::order::spread(None, None, sections.len()).unwrap();
+    let mut facts: Vec<Fact> = Vec::new();
+    for (section, order) in sections.iter().zip(orders) {
+        let mut new = claim(&subject, &section.first_line);
+        new.details = (!section.body.is_empty()).then(|| section.body.clone());
+        new.fields = doc::record_fields(section, &order);
+        if section.continues {
+            new.fields
+                .insert(doc::CONTINUES.into(), facts[0].id.0.clone());
+        }
+        facts.push(writes.capture(new).await.unwrap().written().unwrap());
+    }
+    (writes, reads, port, facts)
+}
+
+fn moving_chunks(facts: &[Fact]) -> (FactPatch, Vec<ChunkPatch>) {
+    use memory::document as doc;
+    let target = facts.last().unwrap();
+    let orders =
+        memory::order::spread(Some(&target.fields[doc::ORDER]), None, facts.len() - 1).unwrap();
+    let mut edges = doc::Edges::decode(&facts[0].fields[doc::EDGES]).unwrap();
+    let target_edges = doc::Edges::decode(&target.fields[doc::EDGES]).unwrap();
+    edges.lead = doc::lead_behind(Some(&target_edges.tail), &edges.lead);
+    let primary = FactPatch {
+        fields: [
+            (doc::ORDER.into(), orders[0].clone()),
+            (doc::EDGES.into(), edges.encode()),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let addressed = |fact: &Fact, key: &str, value: String| ChunkPatch {
+        address: fact.address(),
+        caller: EntityId("bot:bart".into()),
+        patch: FactPatch {
+            fields: [(key.into(), value)].into(),
+            ..Default::default()
+        },
+    };
+    let mut chunks: Vec<_> = facts[1..facts.len() - 1]
+        .iter()
+        .zip(orders.into_iter().skip(1))
+        .map(|(fact, order)| addressed(fact, doc::ORDER, order))
+        .collect();
+    let mut edges = target_edges;
+    edges.lead = doc::lead_closing_a_gap(None, &edges.lead);
+    assert_ne!(edges.encode(), target.fields[doc::EDGES]);
+    chunks.push(addressed(target, doc::EDGES, edges.encode()));
+    (primary, chunks)
+}
+
+#[tokio::test]
+async fn chunk_patches_move_continuations_and_neighbor_edges_in_one_append() {
+    let (writes, reads, port, facts) = chunk_fixture().await;
+    let (patch, chunks) = moving_chunks(&facts);
+    let expected: Vec<_> = chunks
+        .iter()
+        .map(|chunk| (chunk.address.clone(), chunk.patch.fields.clone()))
+        .collect();
+    let before = port.batches.lock().unwrap().len();
+    let answer = writes
+        .update_fact_with_companions(
+            &facts[0].address(),
+            patch,
+            &EntityId("bot:bart".into()),
+            Companions {
+                chunks,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(answer.companions.chunks.len(), expected.len());
+    let held = reads.recall(&facts[0].home).await.unwrap();
+    for (outcome, (address, fields)) in answer.companions.chunks.iter().zip(expected) {
+        let CompanionOutcome::Written(fact) = outcome else {
+            panic!("a chunk patch writes its claim")
+        };
+        assert_eq!(fact.address(), address);
+        let stored = held
+            .iter()
+            .find(|stored| stored.address() == address)
+            .unwrap();
+        for (key, value) in fields {
+            assert_eq!(stored.fields[&key], value);
+        }
+        assert_eq!(
+            fact.content,
+            facts
+                .iter()
+                .find(|old| old.address() == address)
+                .unwrap()
+                .content
+        );
+    }
+    let ordered = memory::document::placed_in_order(&held);
+    assert_eq!(ordered[0].id, facts.last().unwrap().id);
+    assert_eq!(ordered[1].id, facts[0].id);
+    assert_eq!(port.batches.lock().unwrap().len(), before + 1);
+}
+
+#[tokio::test]
+async fn chunk_patches_late_refusal_leaves_the_whole_move_unwritten() {
+    let (writes, reads, port, facts) = chunk_fixture().await;
+    let (patch, mut chunks) = moving_chunks(&facts);
+    let last = chunks.last_mut().unwrap();
+    last.patch.expected_revision = Some(999);
+    let refused_address = last.address.to_string();
+    let before = port.batches.lock().unwrap().len();
+    let answer = writes
+        .update_fact_with_companions(
+            &facts[0].address(),
+            patch,
+            &EntityId("bot:bart".into()),
+            Companions {
+                chunks,
+                ..Default::default()
+            },
+        )
+        .await;
+    assert!(
+        matches!(answer, Err(MemoryError::StaleRevision { address, .. }) if address == refused_address)
+    );
+    assert_eq!(port.batches.lock().unwrap().len(), before);
+    let held = reads.recall(&facts[0].home).await.unwrap();
+    for old in &facts {
+        let stored = held.iter().find(|fact| fact.id == old.id).unwrap();
+        assert_eq!(stored.fields, old.fields);
+        assert_eq!(stored.content, old.content);
+    }
+}
+
+#[tokio::test]
+async fn chunk_patches_receipt_replays_all_outcomes_in_input_order() {
+    let (writes, _, port, facts) = chunk_fixture().await;
+    let (patch, chunks) = moving_chunks(&facts);
+    let expected: Vec<_> = chunks
+        .iter()
+        .map(|chunk| chunk.address.to_string())
+        .collect();
+    let request = crate::request::Request {
+        bot: EntityId("bot:bart".into()),
+        id: crate::request::RequestId::parse("gamma").unwrap(),
+        verb: "update_fact".into(),
+        digest: "gamma".into(),
+    };
+    crate::request::within(
+        crate::request::Scope::new(request.clone()),
+        crate::request::armed(writes.update_fact_with_companions(
+            &facts[0].address(),
+            patch,
+            &request.bot,
+            Companions {
+                chunks,
+                ..Default::default()
+            },
+        )),
+    )
+    .await
+    .unwrap()
+    .written()
+    .unwrap();
+    let ledger = crate::request::Ledger::over_log(port.clone(), Clock::Real);
+    let before = port.batches.lock().unwrap().len();
+    let repeated = ledger
+        .lookup(&request.bot, &request.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let landed: serde_json::Value = serde_json::from_str(&repeated.landed).unwrap();
+    let chunks = landed["companions"]["chunks"]
+        .as_array()
+        .expect("the landed receipt keeps the chunk outcomes");
+    assert_eq!(chunks.len(), expected.len());
+    for (chunk, address) in chunks.iter().zip(expected) {
+        assert_eq!(chunk["status"], "written");
+        assert_eq!(chunk["address"], address);
+    }
+    assert!(repeated.receipt.is_none());
+    assert_eq!(port.batches.lock().unwrap().len(), before);
+    assert_eq!(port.receipts.lock().unwrap().len(), 1);
 }

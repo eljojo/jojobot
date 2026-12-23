@@ -69,6 +69,15 @@ pub struct Companions {
     pub schedule: Option<NewFact>,
     pub clear_due: Option<ClearDue>,
     pub review_mark: Option<ReviewMark>,
+    pub chunks: Vec<ChunkPatch>,
+}
+
+/// One continuation-order or neighboring-head edge edit, in the move's order.
+#[derive(Debug, Clone)]
+pub struct ChunkPatch {
+    pub address: FactAddress,
+    pub patch: FactPatch,
+    pub caller: EntityId,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +109,7 @@ pub struct CompanionOutcomes {
     pub schedule: Option<CompanionOutcome>,
     pub clear_due: Option<CompanionOutcome>,
     pub review_mark: Option<CompanionOutcome>,
+    pub chunks: Vec<CompanionOutcome>,
 }
 
 #[derive(Debug, Clone)]
@@ -118,14 +128,11 @@ impl CompanionOutcomes {
             ("review_mark", &self.review_mark),
         ] {
             let Some(outcome) = outcome else { continue };
-            let value = match outcome {
-                CompanionOutcome::Written(fact) => format!(
-                    "{{\"status\":\"written\",\"address\":{}}}",
-                    json_text(&fact.address().to_string())
-                ),
-                CompanionOutcome::NoOp => "{\"status\":\"no-op\"}".to_string(),
-            };
-            outcomes.push(format!("{}:{value}", json_text(name)));
+            outcomes.push(format!("{}:{}", json_text(name), outcome.landed()));
+        }
+        if !self.chunks.is_empty() {
+            let chunks: Vec<_> = self.chunks.iter().map(CompanionOutcome::landed).collect();
+            outcomes.push(format!("\"chunks\":[{}]", chunks.join(",")));
         }
         if !outcomes.is_empty() {
             primary.pop();
@@ -139,12 +146,28 @@ impl CompanionOutcomes {
             &mut self.schedule,
             &mut self.clear_due,
             &mut self.review_mark,
-        ] {
-            if let Some(CompanionOutcome::Written(fact)) = outcome {
+        ]
+        .into_iter()
+        .flatten()
+        .chain(&mut self.chunks)
+        {
+            if let CompanionOutcome::Written(fact) = outcome {
                 mention::rendered_fact_after(state, fact)?;
             }
         }
         Ok(())
+    }
+}
+
+impl CompanionOutcome {
+    fn landed(&self) -> String {
+        match self {
+            Self::Written(fact) => format!(
+                "{{\"status\":\"written\",\"address\":{}}}",
+                json_text(&fact.address().to_string())
+            ),
+            Self::NoOp => "{\"status\":\"no-op\"}".to_string(),
+        }
     }
 }
 
@@ -1358,6 +1381,7 @@ impl Writes {
             if companions.schedule.is_none()
                 && companions.clear_due.is_none()
                 && companions.review_mark.is_none()
+                && companions.chunks.is_empty()
                 && let Some(home) = &me.lease_home
                 && let Some(renewed) =
                     renew_in_place(home.as_ref(), &me.lent(), &address, &patch).await?
