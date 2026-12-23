@@ -36,8 +36,8 @@ use jojobot_domain::memory::{
     guard::{self, MatchReason},
     kinds, mention,
     search::{
-        Behind, Coverage, DocScan, EntityRef, Hit, RankClock, RankedPage, Search, SearchQuery,
-        SourceStanding, relevance,
+        Behind, Coverage, DocScan, EdgeFilter, EntityRef, Hit, RankClock, RankedPage, Search,
+        SearchQuery, SourceStanding, relevance,
     },
     types::DeclaredType,
 };
@@ -304,10 +304,11 @@ pub struct FullTextIndex {
 impl FullTextIndex {
     /// Unlinked entities whose active records share the subject's rare words.
     pub fn related(&self, subject: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
-        let (scan, kinds) = self.reads.over(|view| {
+        let (scan, kinds, parent) = self.reads.over(|view| {
             Ok::<_, MemoryError>((
                 Reads::scan_entity_from(view.claims, subject)?,
                 view.claims.kind_set(),
+                view.claims.entity(subject).and_then(|e| e.parent),
             ))
         })??;
         let Some(scan) = scan else {
@@ -320,6 +321,25 @@ impl FullTextIndex {
             .collect();
         let mut excluded: HashSet<_> = facts.iter().flat_map(|f| f.linked()).collect();
         excluded.insert(subject.clone());
+        // The other end of a link is a link too: what points at the subject by an edge, a ref or
+        // a field, its parent and its children are already joined to it.
+        let pointing = SearchQuery {
+            edge: Some(EdgeFilter {
+                shape: None,
+                object: subject.clone(),
+            }),
+            limit: 500,
+            ..Default::default()
+        };
+        for hit in self.search(&pointing)? {
+            match hit {
+                Hit::Fact { subject, .. } => excluded.insert(subject.id),
+                Hit::Entity { entity, .. } => excluded.insert(entity.id),
+                _ => false,
+            };
+        }
+        excluded.extend(parent);
+        excluded.extend(self.reads.children(subject)?);
         for fact in &facts {
             excluded.extend(fact.edge.iter().map(|e| e.object.clone()));
             let mentions = mention::served_names(&kinds, &fact.content, fact.details.as_deref());

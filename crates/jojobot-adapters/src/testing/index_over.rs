@@ -46,7 +46,7 @@ fn state_of(docs: &[DocScan]) -> State {
             object: key(&thing.id),
             body: ObjectBody {
                 kind: KindId(thing.kind.as_token().to_string()),
-                parent: None,
+                parent: thing.parent.as_ref().map(key),
                 name: thing.name.clone(),
                 source: thing.source.clone(),
                 aliases: thing.aliases.clone(),

@@ -1598,6 +1598,8 @@ fn related_uses_rare_active_words_only() {
     for (word, copies, active, archived, expected) in [
         ("certificate", 1, true, false, 1),
         ("certificate", 0, true, false, 0),
+        ("certificate", 2, true, false, 2),
+        ("certificate", 3, true, false, 0),
         ("certificate", 4, true, false, 0),
         ("certificate", 1, false, false, 0),
         ("certificate", 1, true, true, 0),
@@ -1633,6 +1635,42 @@ fn related_uses_rare_active_words_only() {
             wrong.push(format!(
                 "copies={copies} active={active} archived={archived}: {named:?}"
             ));
+        }
+    }
+    assert!(wrong.is_empty(), "rows that went wrong: {wrong:?}");
+}
+
+/// A thing that is joined to the subject from its own end, or by the tree, is already linked.
+#[test]
+fn related_skips_what_is_joined_from_the_other_end() {
+    let mut wrong = Vec::new();
+    let fair = "event:wagstaff-fair";
+    let other = "person:alpha";
+    for (how, expected) in ["unlinked", "refers", "parent", "child"]
+        .into_iter()
+        .zip([1, 0, 0, 0])
+    {
+        let mut fair_entity = entity(fair, "Wagstaff Fair");
+        let mut peer = entity(other, "Alpha");
+        let mut claim = fact(other, "f1", "certificate", date(2026, 6, 1));
+        match how {
+            "refers" => claim.refs = vec![EntityId(fair.into())],
+            "parent" => fair_entity.parent = Some(EntityId(other.into())),
+            "child" => peer.parent = Some(EntityId(fair.into())),
+            _ => {}
+        }
+        let index = index_of(vec![
+            scan(
+                "fair",
+                fair_entity,
+                "",
+                vec![fact(fair, "f1", "certificate", date(2026, 4, 1))],
+            ),
+            scan("peer", peer, "", vec![claim]),
+        ]);
+        let hits = index.related(&EntityId(fair.into())).unwrap();
+        if hits.len() != expected {
+            wrong.push(format!("{how}: {} named", hits.len()));
         }
     }
     assert!(wrong.is_empty(), "rows that went wrong: {wrong:?}");
