@@ -73,16 +73,9 @@ pub fn object_filed_under(state: &super::State, key: &str) -> Option<crate::log:
 }
 
 /// **What an edit landed**, as the receipt of its call keeps it: the address of the
-/// claim and the key its thing is filed under.
-pub fn landed_of(state: &super::State, address: &FactAddress, record: &RecordId) -> String {
-    let home = state
-        .record(record)
-        .map(|held| storage_key_in(state, &held.claim.home));
-    crate::request::claim_landed(
-        &address.to_string(),
-        home.as_ref().map_or("", |home| home.as_str()),
-        None,
-    )
+/// claim.
+pub fn landed_of(address: &FactAddress) -> String {
+    crate::request::claim_landed(&address.to_string(), None)
 }
 
 /// **The record an edit revises**, and the day a claim the batch must write is dated.

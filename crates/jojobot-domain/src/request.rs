@@ -157,28 +157,18 @@ pub fn json_text(text: &str) -> String {
     out
 }
 
-/// A claim part keeps its immutable owner beside its public address. Only the
-/// private part receipt holds that identity: a whole write's lost-answer
-/// receipt may be served directly to the caller.
-pub fn claim_landed(address: &str, entity: &str, handle: Option<&str>) -> String {
+/// The receipt of a write that landed a claim: its address and, when the write
+/// names one, the handle of its thing.
+pub fn claim_landed(address: &str, handle: Option<&str>) -> String {
     let handle = handle
         .map(|h| format!("\"handle\":{},", json_text(h)))
         .unwrap_or_default();
-    let owner = if within_part("claim") || within_part("archive") {
-        format!(",\"entity\":{}", json_text(entity))
-    } else {
-        String::new()
-    };
-    format!("{{{handle}\"address\":{}{owner}}}", json_text(address))
+    format!("{{{handle}\"address\":{}}}", json_text(address))
 }
 
 /// The same receipt for a write that also edits the entity's metadata.
 pub fn entity_claim_landed(entity: &crate::memory::Entity, fact: &crate::memory::Fact) -> String {
-    claim_landed(
-        &fact.address().to_string(),
-        entity.badge.as_deref().unwrap_or(entity.id.as_str()),
-        Some(entity.id.as_str()),
-    )
+    claim_landed(&fact.address().to_string(), Some(entity.id.as_str()))
 }
 
 /// A digest of the canonical text of a call's arguments.
@@ -467,13 +457,6 @@ pub fn skipped() -> Vec<String> {
                 .clone()
         })
         .unwrap_or_default()
-}
-
-/// **Whether the work in flight runs inside the part `name`.** A verb that a part
-/// calls again as an edit of its own reads it, so the nested edit does not take a
-/// part of the outer call as its own to finish.
-pub fn within_part(name: &str) -> bool {
-    PART.try_with(|armed| armed.name == name).unwrap_or(false)
 }
 
 /// Whether the call in flight carries a request id.

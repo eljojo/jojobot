@@ -1411,8 +1411,7 @@ impl Writes {
             let (patched, renewal) = me
                 .admit_edit(&me.lent(), &address, patch, &caller, at)
                 .await?;
-            let landed =
-                me.read(|state| patch_write::landed_of(state, &address, &patched.edited))?;
+            let landed = patch_write::landed_of(&address);
             let mut batch = me.begin(Vec::new(), at, None)?;
             batch.stage(patched.staged.events);
             let mut stored = batch.fact(&patched.edited)?;

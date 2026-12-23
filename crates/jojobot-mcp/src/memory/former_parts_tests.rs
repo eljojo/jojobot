@@ -62,12 +62,16 @@ async fn leave_part(
     assert!(stored.is_ok(), "{stored:?}");
 }
 
-async fn claims_held(world: &Served) -> usize {
+/// What the thing holds: each claim's id and words, so an edit that changed a
+/// claim without adding one is seen too.
+async fn claims_held(world: &Served) -> Vec<(String, String)> {
     world
         .reads
         .recall(&EntityId::person("thing:alpha"))
         .unwrap()
-        .len()
+        .into_iter()
+        .map(|fact| (fact.id.0, fact.content))
+        .collect()
 }
 
 fn assert_unfinished(answer: &serde_json::Value) {
@@ -81,8 +85,8 @@ fn assert_unfinished(answer: &serde_json::Value) {
     );
 }
 
-#[tokio::test]
-async fn an_edit_of_a_claim_under_an_id_left_in_parts_is_answered_unfinished() {
+/// An edit of a claim under an id whose part `part` the former writer stored.
+async fn an_edit_left_as(part: &str) {
     let (jojobot, world) = handler_with_ledger();
     ensure(&jojobot, "bot:otto").await;
     let sid = writing_as(&jojobot);
@@ -95,7 +99,7 @@ async fn an_edit_of_a_claim_under_an_id_left_in_parts_is_answered_unfinished() {
         "update_fact",
         arguments.clone(),
         &sid,
-        "claim",
+        part,
         "clears_due_on",
     )
     .await;
@@ -119,6 +123,26 @@ async fn an_edit_of_a_claim_under_an_id_left_in_parts_is_answered_unfinished() {
         before,
         "the answer writes nothing"
     );
+}
+
+#[tokio::test]
+async fn an_edit_of_a_claim_under_an_id_left_in_parts_is_answered_unfinished() {
+    an_edit_left_as("claim").await;
+}
+
+#[tokio::test]
+async fn an_edit_whose_archive_part_the_former_writer_left_is_answered_unfinished() {
+    an_edit_left_as("archive").await;
+}
+
+#[tokio::test]
+async fn an_edit_whose_due_clear_part_the_former_writer_left_is_answered_unfinished() {
+    an_edit_left_as("clear_due").await;
+}
+
+#[tokio::test]
+async fn an_edit_whose_review_mark_part_the_former_writer_left_is_answered_unfinished() {
+    an_edit_left_as("review_mark").await;
 }
 
 /// A move the former writer began: the section part holds the plan in its note.
@@ -202,8 +226,8 @@ async fn an_edit_of_a_thing_under_an_id_left_in_parts_is_answered_unfinished() {
     );
 }
 
-#[tokio::test]
-async fn a_check_in_under_an_id_left_in_parts_is_answered_unfinished() {
+/// A capture under an id whose part `part` the former writer stored.
+async fn a_capture_left_as(part: &str) {
     let (jojobot, world) = handler_with_ledger();
     ensure(&jojobot, "bot:otto").await;
     ensure(&jojobot, "thing:alpha").await;
@@ -215,7 +239,7 @@ async fn a_check_in_under_an_id_left_in_parts_is_answered_unfinished() {
         "capture",
         arguments.clone(),
         &sid,
-        "claim",
+        part,
         "check_in_schedule:{}",
     )
     .await;
@@ -238,4 +262,19 @@ async fn a_check_in_under_an_id_left_in_parts_is_answered_unfinished() {
         before,
         "the answer writes nothing"
     );
+}
+
+#[tokio::test]
+async fn a_check_in_under_an_id_left_in_parts_is_answered_unfinished() {
+    a_capture_left_as("claim").await;
+}
+
+#[tokio::test]
+async fn a_capture_whose_schedule_part_the_former_writer_left_is_answered_unfinished() {
+    a_capture_left_as("check_in_schedule").await;
+}
+
+#[tokio::test]
+async fn a_capture_whose_due_clear_part_the_former_writer_left_is_answered_unfinished() {
+    a_capture_left_as("clear_due").await;
 }
