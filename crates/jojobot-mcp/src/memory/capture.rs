@@ -1060,34 +1060,18 @@ impl Jojobot {
                 Tier::Medium,
             ));
         }
-        // **Only keys the subject's kind leaves undeclared** — a key
-        // the kind declares is its own column, never a shadow. The schema
-        // lookup is skipped entirely when no fields were sent, which is
-        // most calls.
-        //
-        // **Against the UNION of both verbs' arguments, never
-        // capture's alone.** The motivating case is exactly a
-        // capture carrying `status`, an argument only update_fact
-        // has — checking capture's own schema alone would miss it.
-        let undeclared_keys =
-            crate::teaching::keys_the_kind_leaves_undeclared(fact.subject.kind(), &sent_field_keys);
-        if !undeclared_keys.is_empty()
-            && let Some(capture_properties) = crate::teaching::published_arguments("capture")
-            && let Some(update_fact_properties) =
-                crate::teaching::published_arguments("update_fact")
-            && let Some((shadowed, owning_verb)) = crate::teaching::shadowed_argument_verb(
-                undeclared_keys.iter().copied(),
-                "capture",
-                &capture_properties,
-                "update_fact",
-                &update_fact_properties,
-            )
-            && self.untaught(FIELD_SHADOWS_ARGUMENT_DOMAIN, &caller).await
+        // **Only keys the subject's kind leaves undeclared**, checked against the
+        // union of both verbs' arguments: see `field_shadow_teaching_for`.
+        if let Some(teaching) = crate::teaching::field_shadow_teaching_for(
+            "capture",
+            fact.subject.kind(),
+            &sent_field_keys,
+        ) && self.untaught(FIELD_SHADOWS_ARGUMENT_DOMAIN, &caller).await
         {
             notes.push(TeachingNote::new(
                 "teaching:field_shadows_argument",
                 FIELD_SHADOWS_ARGUMENT_DOMAIN,
-                crate::teaching::field_shadows_argument_teaching(shadowed, &owning_verb),
+                teaching,
                 Tier::High,
             ));
         }

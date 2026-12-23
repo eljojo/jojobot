@@ -1161,43 +1161,13 @@ impl Jojobot {
                             .await,
                     );
                 }
-                // **Checked before the gate, never after** — see `capture`'s
-                // own copy of this note. The schema lookup is skipped
-                // entirely when no fields were sent, which is most calls.
-                //
-                // **Against the UNION of both verbs' arguments** — see
-                // `capture`'s own copy: an update_fact carrying `check_in`,
-                // capture's own argument, is caught the same way.
-                //
-                // **Only keys the subject's kind leaves undeclared** — a key
-                // the kind declares is its own column, never a shadow.
-                let undeclared_keys = crate::teaching::keys_the_kind_leaves_undeclared(
+                // **Checked before the gate, never after**, as `capture` checks it.
+                if let Some(teaching) = crate::teaching::field_shadow_teaching_for(
+                    "update_fact",
                     fact.subject.kind(),
                     &sent_field_keys,
-                );
-                if !undeclared_keys.is_empty()
-                    && let Some(update_fact_properties) =
-                        crate::teaching::published_arguments("update_fact")
-                    && let Some(capture_properties) =
-                        crate::teaching::published_arguments("capture")
-                    && let Some((shadowed, owning_verb)) = crate::teaching::shadowed_argument_verb(
-                        undeclared_keys.iter().copied(),
-                        "update_fact",
-                        &update_fact_properties,
-                        "capture",
-                        &capture_properties,
-                    )
-                {
-                    layers.extend(
-                        call.taught(
-                            FIELD_SHADOWS_ARGUMENT_DOMAIN,
-                            crate::teaching::field_shadows_argument_teaching(
-                                shadowed,
-                                &owning_verb,
-                            ),
-                        )
-                        .await,
-                    );
+                ) {
+                    layers.extend(call.taught(FIELD_SHADOWS_ARGUMENT_DOMAIN, teaching).await);
                 }
                 let answer = super::receipt_core::answer(
                     "update_fact",

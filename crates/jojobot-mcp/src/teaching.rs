@@ -552,6 +552,35 @@ pub(crate) fn shadowed_argument_verb<'a>(
     shadowed_argument(sent, other_properties).map(|key| (key, other.to_string()))
 }
 
+/// **The teaching a write earns when a field it sent shadows an argument**, for
+/// the write `verb` (`capture` or `update_fact`) made on a thing of `kind`.
+/// Checked against the union of both verbs' arguments: a `capture` carrying
+/// `status` is told about `update_fact`. The schema lookup is skipped when every
+/// key sent is one the kind declares.
+pub(crate) fn field_shadow_teaching_for(
+    verb: &str,
+    kind: Option<EntityKind>,
+    sent: &[String],
+) -> Option<String> {
+    let undeclared = keys_the_kind_leaves_undeclared(kind, sent);
+    if undeclared.is_empty() {
+        return None;
+    }
+    let other = if verb == "capture" {
+        "update_fact"
+    } else {
+        "capture"
+    };
+    let (shadowed, owning) = shadowed_argument_verb(
+        undeclared.iter().copied(),
+        verb,
+        &published_arguments(verb)?,
+        other,
+        &published_arguments(other)?,
+    )?;
+    Some(field_shadows_argument_teaching(shadowed, &owning))
+}
+
 /// **The argument names `verb` actually publishes**, read from the tool
 /// router rather than a list this file maintains — the schema a client sees
 /// is the schema this reads, so a new argument on either verb is covered the
