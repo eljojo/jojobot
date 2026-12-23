@@ -216,7 +216,7 @@ async fn the_reads_handle_serves_the_note() {
         ),
     ])));
     let reads = super::Reads::new(held, Arc::new(|| Ok(())));
-    let served = reads.displaced_type("sloth");
+    let served = reads.displaced_type("sloth").expect("the note is served");
     assert_eq!(served.replaced_on, day("2026-06-02"));
     assert_eq!(
         reads.displaced_type("walrus"),
@@ -273,7 +273,9 @@ async fn a_later_shipped_declaration_leaves_the_record_the_first_one_kept() {
         served.iter().find(|held| held.name == "sloth"),
         Some(&shipped)
     );
-    let kept = reads.displaced_type("sloth");
+    let kept = reads
+        .displaced_type("sloth")
+        .expect("the displaced record is served");
     assert_eq!(kept.fields, theirs.fields);
 
     for later in [shipped, keys("sloth", Origin::Shipped, &["tail"])] {

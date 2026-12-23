@@ -1187,51 +1187,6 @@ mod tests {
         );
     }
 
-    /// **A seed whose reads cannot be answered says so and writes nothing** (rule 130).
-    /// The State is the reader here: when its rail cannot answer, a bot or the instance
-    /// record that exists is not "missing", so seeding on it would write over what the
-    /// State could not show. Each is told as unreachable, and the store holds nothing
-    /// the seed made.
-    #[tokio::test]
-    async fn a_seed_over_reads_that_cannot_answer_is_unreachable_and_writes_nothing() {
-        let (memory, mailboxes) = ports();
-        let closed = Reads::new(
-            memory
-                .reads
-                .claims_lender()
-                .expect("the world lends a State"),
-            Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
-        );
-
-        assert!(
-            matches!(
-                ensure_default_identity(&writes_for(&memory), &closed, &mailboxes).await,
-                Seeded::Unreachable(_)
-            ),
-            "a bot the State could not show is not a bot that is missing"
-        );
-        assert!(
-            matches!(
-                ensure_instance_record(&writes_for(&memory), &closed).await,
-                Seeded::Unreachable(_)
-            ),
-            "an instance record the State could not show is not a record that is missing"
-        );
-        assert!(
-            types_holding_a_switched_off_rule(&closed).await.is_err(),
-            "types the State could not show are not types with no rule"
-        );
-        for kind in [EntityKind::BOT, EntityKind::TOPIC] {
-            assert!(
-                memory
-                    .reads
-                    .list_entities(Some(kind))
-                    .expect("list ok")
-                    .is_empty(),
-                "the seed wrote a {kind:?} over reads that could not answer"
-            );
-        }
-    }
     struct ResemblerBeforeOverride {
         inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
         harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,

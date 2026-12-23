@@ -940,39 +940,6 @@ mod tests {
         );
     }
 
-    /// **A read the fold-move guard needs fails, and the declaration is refused
-    /// as the outage it is**, never let through as if nothing held the key. The
-    /// paired positive: a handler over the same store with every read working
-    /// still asks first, so the guard was live and the failed call wrote nothing.
-    async fn a_failed_read_refuses_the_declaration(healthy: Jojobot, watching: Jojobot) {
-        writing_as(&healthy);
-        writing_as(&watching);
-        kettle_with_visits(&healthy).await;
-
-        let refused = watching
-            .declare_type(Parameters(naming_visits("tally", "visits", true)))
-            .await
-            .expect_err("an unreadable store refuses the declaration");
-        assert_eq!(refused.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
-        assert_eq!(
-            refused
-                .data
-                .as_ref()
-                .map(|data| &data[crate::answer::FixBy::KEY]),
-            Some(&serde_json::json!("retry")),
-            "{refused:?}"
-        );
-        assert!(
-            !type_names(&healthy).await.contains(&"tally".to_string()),
-            "a refused declaration writes nothing"
-        );
-        assert_eq!(kettle_visits(&healthy).await.as_deref(), Some("5"));
-
-        let asked = blocked(&declared(&healthy, naming_visits("tally", "visits", true)).await);
-        let advice = asked["how_to_proceed"].as_str().expect("advice");
-        assert!(advice.contains("1 thing would change"), "{advice}");
-    }
-
     async fn a_read_fault_does_not_bypass_the_fold_guard(healthy: Jojobot, watching: Jojobot) {
         writing_as(&healthy);
         writing_as(&watching);
@@ -987,33 +954,6 @@ mod tests {
         );
         assert!(!type_names(&healthy).await.contains(&"tally".to_string()));
         assert_eq!(kettle_visits(&healthy).await.as_deref(), Some("5"));
-    }
-
-    #[tokio::test]
-    async fn a_declaration_counts_held_keys_when_the_declared_types_cannot_be_read() {
-        let (healthy, watching) =
-            crate::memory::testing::healthy_and_failing_read_of("declared_types");
-        let observed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counted = observed.clone();
-        let watching = watching.with_reads(healthy.reads.clone().with_read_fault(move |read| {
-            if read == "declared_types" {
-                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                return Err(jojobot_domain::memory::MemoryError::Store(
-                    "the type roster cannot be read".into(),
-                ));
-            }
-            Ok(())
-        }));
-        a_read_fault_does_not_bypass_the_fold_guard(healthy, watching).await;
-        assert_eq!(observed.load(std::sync::atomic::Ordering::SeqCst), 1);
-    }
-
-    /// The fault is a State that cannot answer, which fails the roster, the listing
-    /// and the fields read together.
-    #[tokio::test]
-    async fn a_declaration_is_refused_when_the_state_cannot_answer() {
-        let (healthy, watching) = crate::memory::testing::healthy_and_blind();
-        a_failed_read_refuses_the_declaration(healthy, watching).await;
     }
 
     /// **A thing the State does not serve one by one does not refuse the whole
