@@ -527,6 +527,8 @@ mod a_claim_naming_another_thing;
 mod done_strict_over_needs;
 #[path = "user_stories/leftovers.rs"]
 mod leftovers;
+#[path = "user_stories/related_things.rs"]
+mod related_things;
 /// What a run cost, the days it was served on, and what it called and was refused.
 #[path = "user_stories/release_notes.rs"]
 mod release_notes;
