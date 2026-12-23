@@ -831,10 +831,27 @@ mod tests {
         let booted = boot(&jojobot, "gamma").await;
         assert_eq!(booted["identity"]["owned_mailbox"]["available"], false);
         assert_eq!(booted["snapshot"]["mail"]["available"], false);
-        let held = jojobot.reads.recall(&bot).await.unwrap();
-        let floor = jojobot
-            .boot_floor_at(&bot, &rules_in_force(&held), 5, None, None, None)
-            .expect("the guard measures the degraded boot");
+        let now = jojobot.clock().now();
+        let mut new = NewFact::about(
+            bot.clone(),
+            "Keep the rack in order.",
+            jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
+        );
+        new.fields = [("starred".to_string(), "true".to_string())].into();
+        let state = jojobot.session_log.read(|view| view.to_owned()).unwrap();
+        let job = jojobot.capture_job(
+            &jojobot_domain::actor::Actor::Bot(bot),
+            Arc::new(ReadsLeft::default()),
+        );
+        let request =
+            jojobot_domain::log::claims::capture_write::request_of_fact(&state, &new, &job, now)
+                .await
+                .expect("the capture request under the Mail outage");
+        let measured = request
+            .door
+            .measures
+            .boot_floor
+            .expect("the boot is weighed");
         let rendered = floor_len(
             false,
             &booted["snapshot"],
@@ -848,7 +865,8 @@ mod tests {
                 skills: &booted["skills"],
             },
         );
-        assert_eq!(floor.total, rendered);
+        assert_eq!(measured.before, rendered);
+        assert!(measured.after > measured.before);
     }
 
     /// The capture job weighs the same floor as the boot renderer, including
