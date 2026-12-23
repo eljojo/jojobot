@@ -186,6 +186,7 @@ fn stated_clock_session_sources() {
     let run = RunId("abc123".into());
     let late = at(10);
     let day = late.to_zoned(jiff::tz::TimeZone::UTC).date();
+    let mut failed_sources = Vec::new();
     for source in [
         "started",
         "charter_told",
@@ -345,19 +346,25 @@ fn stated_clock_session_sources() {
                 }
             }
         }
-        assert_eq!(state.newest_stamp_from(day), Some(late), "source {source}");
+        let newest = state.newest_stamp_from(day);
         let restored: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
-        assert_eq!(
-            restored.newest_stamp_from(day),
-            Some(late),
-            "restored source {source}"
-        );
-        assert_eq!(
-            state.newest_stamp_from(day.tomorrow().unwrap()),
-            None,
-            "old source {source}"
-        );
+        let restored_newest = restored.newest_stamp_from(day);
+        let next_day = state.newest_stamp_from(day.tomorrow().unwrap());
+        // Run every row so a grouped guard break reports each independent source.
+        if std::panic::catch_unwind(|| {
+            assert_eq!(newest, Some(late), "source {source}");
+            assert_eq!(restored_newest, Some(late), "restored source {source}");
+            assert_eq!(next_day, None, "old source {source}");
+        })
+        .is_err()
+        {
+            failed_sources.push(source);
+        }
     }
+    assert!(
+        failed_sources.is_empty(),
+        "failed clock sources: {failed_sources:?}"
+    );
 }
 
 #[test]
