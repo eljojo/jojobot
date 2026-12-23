@@ -1296,7 +1296,7 @@ async fn solvable_lisas_charter_reads_and_her_mailbox_does_not() {
         .find(|bot| bot["handle"] == "bot:assistant")
         .expect("the snapshot names the assistant");
     assert!(
-        mine["mail"]["counts"]["total"].is_number(),
+        booted["identity"]["owned_mailbox"]["counts"]["total"].is_number(),
         "the pair: the assistant's own counts are shown: {mine}"
     );
 }

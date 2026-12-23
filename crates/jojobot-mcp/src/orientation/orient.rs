@@ -7,10 +7,232 @@
 use super::instance_zone::{InstanceZone, ZoneFrom, zone_layers};
 use super::*;
 use crate::answer::compose::{Answer, Kind, Layer, Tier};
+use jojobot_domain::log::claims::Reads;
+use jojobot_domain::mailbox::Mailbox;
 use jojobot_domain::memory::{
     bot_request::{self, RequestBinding},
     filter::Test,
 };
+
+const COMPACTION_TEACHING: &str = "Your context was reported compacted, so what this run was shown and \
+    taught before is forgotten: your answers from here teach and show as to a fresh session. \
+    The run, its key and its chronology are as they were.";
+
+/// Boot inputs read at one log position. The Mail probe runs before this borrow.
+pub(crate) struct BootView<'a> {
+    pub view: jojobot_domain::log::projection::FamilyView<'a>,
+    pub reads: Option<&'a jojobot_domain::log::claims::Reads>,
+    pub mail_available: bool,
+    pub clock: jojobot_domain::clock::Clock,
+}
+
+pub(crate) struct BootParts {
+    pub identity: serde_json::Value,
+    pub snapshot: serde_json::Value,
+    pub instance: InstanceZone,
+    pub operator: Layer,
+}
+
+type IdentityChange<'a> = (Option<String>, &'a [Fact], usize);
+
+impl BootView<'_> {
+    fn checked<T>(
+        &self,
+        name: &'static str,
+        subject: Option<&str>,
+        read: impl FnOnce() -> Result<T, MemoryError>,
+    ) -> Result<T, MemoryError> {
+        if let Some(reads) = self.reads {
+            reads.check_read(name, subject)?;
+        }
+        read()
+    }
+
+    pub fn index(&self) -> Result<Vec<Entity>, MemoryError> {
+        self.checked("list_entities", Some(""), || {
+            Reads::list_entities_from(self.view.claims, None)
+        })
+    }
+
+    fn boxes(&self) -> Result<Vec<Mailbox>, mailbox::MailboxError> {
+        if self.mail_available {
+            Ok(jojobot_domain::log::mail::list_mailboxes(
+                self.view.mail,
+                self.view.claims,
+            ))
+        } else {
+            Err(mailbox::MailboxError::Store(
+                "the mail State is not available".into(),
+            ))
+        }
+    }
+
+    pub fn identity(
+        &self,
+        entity: &Entity,
+        charter_elided: bool,
+        as_of: jiff::civil::Date,
+        change: Option<IdentityChange<'_>>,
+    ) -> Result<Vec<Layer>, McpError> {
+        let bot = &entity.id;
+        let state = self.view.claims;
+        let (charter, in_force, seat_count) = match change {
+            Some(parts) => parts,
+            None => {
+                let charter = if charter_elided {
+                    None
+                } else {
+                    self.checked("scan_entity", Some(bot.as_str()), || {
+                        Reads::scan_entity_from(state, bot)
+                    })
+                    .map_err(crate::memory::memory_error)?
+                    .map(|doc| doc.prose)
+                };
+                let held = jojobot_domain::memory::rules_in_force(
+                    &self
+                        .checked("recall", Some(bot.as_str()), || {
+                            Reads::recall_from(state, bot)
+                        })
+                        .map_err(crate::memory::memory_error)?,
+                );
+                let fields = self.checked("fields", Some(bot.as_str()), || {
+                    Reads::fields_from(state, bot)
+                });
+                let reads = crate::memory::reads_left::ReadsLeft::default();
+                let seats = match fields {
+                    Ok(fields) => jojobot_domain::memory::rule_seats_of(&fields),
+                    Err(e) => {
+                        reads.left(crate::memory::reads_left::SEAT_COUNT, bot, &e);
+                        jojobot_domain::memory::rule_seats_of(&Default::default())
+                    }
+                };
+                let mut layers =
+                    self.identity(entity, charter_elided, as_of, Some((charter, &held, seats)))?;
+                layers.extend(reads.block_layers());
+                return Ok(layers);
+            }
+        };
+        let owned_mailbox = match self.boxes() {
+            Ok(boxes) => {
+                let source = state
+                    .listing()
+                    .into_iter()
+                    .find(|e| entity.badge.is_some() && e.badge == entity.badge)
+                    .map(|e| e.id)
+                    .unwrap_or_else(|| bot.clone());
+                let mut owned: Vec<_> = boxes.into_iter().filter(|b| b.owner == source).collect();
+                if source != *bot {
+                    for b in &mut owned {
+                        b.name = MailboxName::named_for(bot);
+                    }
+                }
+                vec![Jojobot::owned_box(&owned)]
+            }
+            Err(_) => vec![super::identity::unavailable_box(bot)],
+        };
+        let review = if jojobot_domain::memory::review::is_defrag(bot) {
+            Jojobot::review_queue_from(self.index().map(|things| {
+                things
+                    .into_iter()
+                    .filter(|thing| thing.browsable())
+                    .map(|thing| {
+                        let ages = self.checked("field_ages", Some(thing.id.as_str()), || {
+                            state
+                                .resolve(thing.id.as_str())
+                                .map(|object| state.field_ages_of(object, &state.declared_types()))
+                                .ok_or_else(|| state.unknown_entity(&thing.id))
+                        });
+                        (thing, ages)
+                    })
+                    .collect()
+            }))
+        } else {
+            Vec::new()
+        };
+        Ok(Jojobot::identity_layers(
+            super::identity::IdentityParts {
+                entity,
+                charter: charter.filter(|p| !p.trim().is_empty()),
+                charter_elided,
+                in_force,
+                seat_count,
+                as_of,
+                owned_mailbox,
+            },
+            review,
+        ))
+    }
+
+    pub fn assemble(
+        &self,
+        bot: Option<&EntityId>,
+        index: &Result<Vec<Entity>, MemoryError>,
+        charter_elided: bool,
+        as_of: Option<jiff::civil::Date>,
+        change: Option<IdentityChange<'_>>,
+    ) -> Result<BootParts, McpError> {
+        let state = self.view.claims;
+        let fields = self.checked(
+            "fields",
+            Some(jojobot_domain::memory::INSTANCE_RECORD),
+            || {
+                Reads::fields_from(
+                    state,
+                    &EntityId(jojobot_domain::memory::INSTANCE_RECORD.into()),
+                )
+            },
+        );
+        let fields = match fields {
+            Err(MemoryError::UnknownEntity { .. }) => Ok(Default::default()),
+            result => result,
+        };
+        let instance = super::instance_zone::instance_zone_from(fields.clone());
+        let frame = instance
+            .name()
+            .and_then(|name| jiff::tz::TimeZone::get(name).ok())
+            .unwrap_or(jiff::tz::TimeZone::UTC);
+        let as_of = as_of.unwrap_or_else(|| self.clock.today_in(&frame));
+        let identity = if let (Some(bot), Ok(index)) = (bot, index)
+            && let Some(entity) = index.iter().find(|e| e.id == *bot)
+        {
+            serde_json::Value::Object(
+                self.identity(entity, charter_elided, as_of, change)?
+                    .into_iter()
+                    .map(|l| (l.name.into(), l.body))
+                    .collect(),
+            )
+        } else {
+            serde_json::Value::Null
+        };
+        Ok(BootParts {
+            identity,
+            snapshot: Jojobot::snapshot_from(
+                bot,
+                entity_summary(index),
+                self.boxes(),
+                self.checked("declared_kinds", None, || Ok(state.declared_kinds().len())),
+                self.checked("declared_types", None, || {
+                    Ok(state.declared_types_shared().as_ref().clone())
+                }),
+            ),
+            instance,
+            operator: Layer::new(
+                "operator",
+                Kind::Core,
+                Tier::High,
+                "start_here",
+                Jojobot::operator_value_from(fields.map(|fields| {
+                    fields
+                        .get(super::instance_zone::INSTANCE_OPERATOR_KEY)
+                        .map(|raw| raw.trim())
+                        .filter(|raw| !raw.is_empty())
+                        .map(|raw| EntityId(raw.into()))
+                }))
+                .into(),
+            ),
+        })
+    }
+}
 
 /// **A bot's own box, in the boot's snapshot** — [`mailbox_json`] with its
 /// `quarantined` report dropped when there is nothing in it. A zero count is
@@ -432,6 +654,111 @@ impl Jojobot {
     /// the point.** Naming a bot adds the identity half to an answer that is
     /// otherwise the same text and the same snapshot; it does not open a second
     /// way in.
+    pub(crate) async fn boot_parts(
+        &self,
+        bot: Option<&EntityId>,
+        answering: Answering,
+        as_of: jiff::civil::Date,
+        repair: super::identity::Repair,
+    ) -> Result<Result<BootParts, Vec<EntityMatch>>, McpError> {
+        let repaired = if let Some(bot) = bot
+            && repair == super::identity::Repair::Yes
+        {
+            match self.reads.scan_entity(bot).ok().flatten() {
+                Some(doc) => match doc.entity {
+                    Some(entity) => self.owned_mailbox(&entity).await?,
+                    None => Vec::new(),
+                },
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        let mail_available = self.mailboxes.available();
+        let assembled = self.reads.over(|view| {
+            let boot = BootView {
+                view,
+                reads: Some(&self.reads),
+                mail_available,
+                clock: *self.clock(),
+            };
+            let index = boot.index();
+            if let (Some(bot), Ok(index)) = (bot, &index)
+                && !index.iter().any(|e| e.id == *bot)
+            {
+                return Err(guard::screen(bot, &[], index));
+            }
+            Ok(boot.assemble(
+                bot,
+                &index,
+                answering != Answering::Nothing,
+                Some(as_of),
+                None,
+            ))
+        });
+        let mut parts = match assembled {
+            Ok(Ok(parts)) => parts?,
+            Ok(Err(candidates)) => return Ok(Err(candidates)),
+            Err(error) => BootParts {
+                identity: serde_json::Value::Null,
+                snapshot: Self::snapshot_from(
+                    bot,
+                    entity_summary(&Err(error)),
+                    self.mailboxes.list_mailboxes().await,
+                    self.reads.declared_kinds().map(|kinds| kinds.len()),
+                    self.reads.declared_types(),
+                ),
+                instance: super::instance_zone::instance_zone_from(Err(MemoryError::Store(
+                    "the claims State cannot answer".into(),
+                ))),
+                operator: Layer::new(
+                    "operator",
+                    Kind::Core,
+                    Tier::High,
+                    "start_here",
+                    super::instance_zone::operator_unreadable().into(),
+                ),
+            },
+        };
+        let mut identity = parts.identity;
+        if let Some(bot) = bot
+            && !identity.is_null()
+        {
+            for repaired in repaired {
+                if repaired.body["name"].is_null() {
+                    identity["owned_mailbox"] = repaired.body;
+                } else if repaired.body.get("healed").is_some() {
+                    for name in ["healed", "note", "refusal_code", "fix_by"] {
+                        if let Some(value) = repaired.body.get(name) {
+                            identity["owned_mailbox"][name] = value.clone();
+                        }
+                    }
+                }
+            }
+            identity = self
+                .identity_value_since(identity, bot, answering, as_of)
+                .await?;
+        }
+        parts.identity = identity;
+        Ok(Ok(parts))
+    }
+
+    async fn boot_redeem(
+        &self,
+        verified: &crate::session::challenge::Verified,
+        run: &str,
+        day: jiff::civil::Date,
+    ) -> serde_json::Value {
+        match self.redeem_code(verified, run, day).await {
+            Ok(granted) => granted,
+            Err(e) => {
+                tracing::warn!(error = %e, run, "a verified code could not be spent");
+                serde_json::json!({"error": "The code was checked but the voucher could not be \
+                                          written. Ask for a new code."})
+            }
+        }
+    }
+
     pub(crate) async fn orient(&self, req: OrientRequest<'_>) -> Result<Answer, McpError> {
         let OrientRequest {
             bot,
@@ -602,87 +929,39 @@ impl Jojobot {
                 }}));
             }
         }
-        // The entity index is read ONCE for the whole answer. Three parts of
-        // a boot need it — the counts by kind, which boxes the caller drains,
-        // and the identity itself — and reading it three times would mean
-        // three remote round trips per boot, and three reads that can
-        // disagree with one another inside a single payload.
-        //
-        // Best-effort per world: orientation must land even when one world is
-        // down — a fresh agent on a half-configured server still gets the map.
-        let index = self.reads.list_entities(None);
-        let entities = entity_summary(&index);
-        // **The moment an offer from this call is cut off at**, taken before the
-        // identity reads the rules: a rule stamped after it was not shipped, so
-        // the answer to the offer must carry it.
         let offered_at = self.clock().now();
-        // A memory world that is down cannot answer who anybody is; the
-        // snapshot below already says so, and this stays null rather than
-        // claiming the identity is missing.
-        let identity = match (bot, &index) {
-            (None, _) | (_, Err(_)) => serde_json::Value::Null,
-            (Some(bot), Ok(index)) => match self
-                .identity_answer_layers(
-                    index,
-                    bot,
-                    // **A run that reports a compaction is owed its charter**
-                    // whatever else the call sends: the charter is the first
-                    // thing a run that lost its context needs back.
-                    if compacted {
-                        Answering::Nothing
-                    } else {
-                        answering
-                    },
-                    // **The day this run states, and the clock in its own zone
-                    // when it states none.** The boot is where a run declares
-                    // the day it is working in, so a rule's staleness read on
-                    // the server's clock would tell a run working through March
-                    // that its own rules expired months ago — in the very call
-                    // that accepted the day (rule 222).
-                    today.unwrap_or_else(|| self.clock().today_in(&frame_zone())),
-                    super::identity::Repair::Yes,
-                )
-                .await?
-            {
-                Ok(layers) => serde_json::Value::Object(
-                    layers
-                        .into_iter()
-                        .map(|layer| (layer.name.into(), layer.body))
-                        .collect(),
-                ),
-                // A name that is no bot: the guards' own shape, so one
-                // client-side branch handles every "jojobot declined" answer —
-                // but with the door's own body, not the generic absence one.
-                Err(candidates) => {
-                    let reads = crate::memory::reads_left::ReadsLeft::default();
-                    let kinds = reads.kinds(&self.reads).await;
-                    return Ok(booting_unknown(&kinds, bot, &candidates, index, &reads));
-                }
-            },
+        let parts = match self
+            .boot_parts(
+                bot,
+                if compacted {
+                    Answering::Nothing
+                } else {
+                    answering
+                },
+                today.unwrap_or_else(|| self.clock().today_in(&frame_zone())),
+                super::identity::Repair::Yes,
+            )
+            .await?
+        {
+            Ok(parts) => parts,
+            Err(candidates) => {
+                let index = self.reads.list_entities(None).unwrap_or_default();
+                let kinds = reads.kinds(&self.reads).await;
+                return Ok(booting_unknown(
+                    &kinds,
+                    bot.expect("a refused bot"),
+                    &candidates,
+                    &index,
+                    &reads,
+                ));
+            }
         };
-        // **The mailbox world is read AFTER the identity, and that ordering is
-        // load-bearing.** Resolving the identity is what heals this bot's box
-        // when it is missing. Read the board first and one payload says, in the
-        // snapshot, that this bot has no box, and says in the identity beside it
-        // that the box was missing and has just been opened — two halves of one
-        // answer disagreeing about the world, with nothing to tell a session
-        // which to believe. It is still exactly ONE read; it just happens once
-        // the repair this boot performs has landed.
-        //
-        // **The snapshot is scoped the same way the listing is.** Per-state
-        // counts for every box on the server pose the question the own-box rule
-        // then has to answer in prose: is that unread one mine? An anonymous
-        // `start_here` owns nothing, which is exactly right for a caller that
-        // only posts.
-        //
-        // **Mail hangs off the bot that owns it rather than being a population
-        // of its own.** A box belongs to exactly one bot and is not a peer of
-        // it, so a boot that listed boxes beside bots would ask a caller to
-        // hold two directories and the correspondence between them. Addressing
-        // is by handle; a box name is not something anybody needs.
-        let snapshot = match answering.is_offer() {
-            true => serde_json::Value::Null,
-            false => self.snapshot_block(bot, entities).await,
+        let identity = parts.identity;
+        let instance_zone = parts.instance;
+        let snapshot = if answering.is_offer() {
+            serde_json::Value::Null
+        } else {
+            parts.snapshot
         };
         // **Only after the identity resolved.** A name that is no bot boots
         // nothing, so it starts no session and sweeps nothing either — binding
@@ -698,10 +977,7 @@ impl Jojobot {
                 "note": "this is the one live run of the bot you named: it was reported compacted \
                          without a sid, so nothing was started, resumed or offered, and no key is \
                          handed back. Keep sending the sid you already hold, if you have it.",
-                "shown_and_taught": "Your context was reported compacted, so what this run was \
-                                     shown and taught before is forgotten: your answers from \
-                                     here teach and show as to a fresh session. The run, its \
-                                     key and its chronology are as they were.",
+                "shown_and_taught": COMPACTION_TEACHING,
             }),
             Some(_) if running_as.is_some() => {
                 let (sid, run) = running_as.clone().unwrap_or_default();
@@ -714,14 +990,7 @@ impl Jojobot {
                              still addresses it, so nothing was started, resumed or offered.",
                 });
                 if compacted && let Some(obj) = running.as_object_mut() {
-                    obj.insert(
-                        "shown_and_taught".into(),
-                        "Your context was reported compacted, so what this run was shown and \
-                         taught before is forgotten: your answers from here teach and show as \
-                         to a fresh session. The run, its key and its chronology are as they \
-                         were."
-                            .into(),
-                    );
+                    obj.insert("shown_and_taught".into(), COMPACTION_TEACHING.into());
                 }
                 running
             }
@@ -774,24 +1043,13 @@ impl Jojobot {
                 // code cannot displace a second holder later.
                 let mut word = None;
                 if let Some(verified) = redeem.filter(|v| v.bot == *bot) {
-                    spent_early = Some(
-                        match self.redeem_code(verified, &run, today_or_clock).await {
-                            Ok(granted) => {
-                                word = Some(verified);
-                                granted
-                            }
-                            Err(e) => {
-                                tracing::warn!(
-                                    error = %e, run,
-                                    "a verified code could not be spent"
-                                );
-                                serde_json::json!({
-                                    "error": "The code was checked but the voucher could not be \
-                                              written. Ask for a new code.",
-                                })
-                            }
-                        },
-                    );
+                    spent_early = Some(self.boot_redeem(verified, &run, today_or_clock).await);
+                    if spent_early
+                        .as_ref()
+                        .is_some_and(|v| v.get("error").is_none())
+                    {
+                        word = Some(verified);
+                    }
                 }
                 let outcome = self
                     .decide_role_claim(
@@ -858,19 +1116,7 @@ impl Jojobot {
                 (&redeemed, redeem, sid.as_deref(), run)
             {
                 let day = today.unwrap_or_else(|| self.clock().today_in(&frame_zone()));
-                redeemed = Some(match self.redeem_code(verified, run, day).await {
-                    Ok(granted) => granted,
-                    Err(e) => {
-                        tracing::warn!(
-                            error = %e, run,
-                            "a verified code could not be spent"
-                        );
-                        serde_json::json!({
-                            "error": "The code was checked but the voucher could not be \
-                                      written. Ask for a new code.",
-                        })
-                    }
-                });
+                redeemed = Some(self.boot_redeem(verified, run, day).await);
             }
             let mut trust = self.trust_layers(redeemed).await.remove(0).body;
             if let (Some(_), None, Some(obj)) = (redeem, sid.as_deref(), trust.as_object_mut()) {
@@ -924,7 +1170,7 @@ impl Jojobot {
         };
         // **Who the operator is, in one line**, read from the instance's record
         // beside the zone. It is measured in the floor below like the zone is.
-        let operator_layers = self.operator_layers().await;
+        let operator_layers = vec![parts.operator];
         // **ONE declared ceiling for the WHOLE answer** — [`text::BOOT_ANSWER`]
         // — not for its prose alone (rule 138's own bar: a payload the client
         // cannot read, not a field inside it). Measure the FLOOR first:
@@ -1045,27 +1291,6 @@ impl Jojobot {
 }
 
 impl Jojobot {
-    /// **The snapshot block of a boot** — the world's counts, the mail board
-    /// and the vocabulary — read from the stores as they stand. `entities` is
-    /// the entity half, already summarised from the one index read the whole
-    /// answer shares.
-    ///
-    /// It is a method of its own so a write that must measure the boot's floor
-    /// reads the same snapshot the boot serves, never a copy of it.
-    pub(crate) async fn snapshot_block(
-        &self,
-        bot: Option<&EntityId>,
-        entities: serde_json::Value,
-    ) -> serde_json::Value {
-        Self::snapshot_from(
-            bot,
-            entities,
-            self.mailboxes.list_mailboxes().await,
-            self.reads.declared_kinds().map(|kinds| kinds.len()),
-            self.reads.declared_types(),
-        )
-    }
-
     pub(crate) fn snapshot_from(
         bot: Option<&EntityId>,
         entities: serde_json::Value,
@@ -1134,49 +1359,31 @@ impl Jojobot {
                 object.insert("bots_left_out".into(), left_out);
             }
         }
-        if let (Ok(boxes), Some(object)) = (&listed, entities.as_object_mut()) {
-            let mine = Self::ownership_of(boxes, bot);
-            let by_owner = |handle: &str| {
+        if bot.is_none()
+            && let (Ok(boxes), Some(object)) = (&listed, entities.as_object_mut())
+            && let Some(serde_json::Value::Array(bots)) = object.get_mut("bots")
+        {
+            for entry in bots {
+                let handle = entry.as_str().unwrap_or_default();
                 let owned: Vec<_> = boxes
                     .iter()
                     .filter(|b| b.owner.as_str() == handle)
                     .collect();
-                match owned.as_slice() {
-                    [] => None,
-                    [b] => Some(match mine.drains(b.name.as_str()) {
-                        true => own_mail_json(b),
-                        // **Somebody else's queue is not yours to weigh, and
-                        // neither is what jojobot could not read on it.** An
-                        // agent reading this boot cannot act on a stranger
-                        // box's fault — the caller who can is a sender, and
-                        // `list_sent` is where they read it.
-                        false => serde_json::json!({}),
-                    }),
-                    // **Two boxes is damage, and no count over one of them is
-                    // an answer.** One box per bot is settled, so weighing the
-                    // first match would tell a session its mail was measured
-                    // whole while a second box sat beside it, unnamed.
-                    several => Some(several_boxes_json(several.iter().copied())),
-                }
-            };
-            if let Some(serde_json::Value::Array(bots)) = object.get_mut("bots") {
-                for entry in bots.iter_mut() {
-                    let Some(handle) = entry.as_str().map(str::to_string) else {
-                        continue;
-                    };
-                    // Yours is a fact about identity, not about the board: the
-                    // bot you booted as is the one whose mail is yours.
-                    let yours = bot.is_some_and(|booted| booted.as_str() == handle);
-                    *entry = serde_json::json!({
-                        "handle": handle,
-                        "yours": yours,
-                        // **Absent rather than empty when a bot has no box.**
-                        // A box opens with the bot that owns it, so this is
-                        // damage, and it is named where a boot repairs it
-                        // rather than rendered as a bot with a quiet inbox.
-                        "mail": by_owner(&handle),
-                    });
-                }
+                let mail = match owned.as_slice() {
+                    [] => serde_json::Value::Null,
+                    [_] => serde_json::json!({}),
+                    several => several_boxes_json(several.iter().copied()),
+                };
+                *entry = serde_json::json!({"handle": handle, "yours": false, "mail": mail});
+            }
+        }
+        if bot.is_some()
+            && let Some(bots) = entities
+                .get_mut("bots")
+                .and_then(|bots| bots.as_array_mut())
+        {
+            for entry in bots {
+                *entry = serde_json::json!({"handle": entry.as_str()});
             }
         }
         // **The vocabulary the software arrived holding, counted at the door.**
@@ -2835,11 +3042,9 @@ mod tests {
                 }
                 Ok(())
             }));
-        // **Read through the identity, which is where a caller's own mail now
-        // lives.** The snapshot hangs mail off the bots, and the bots come from
-        // Memory — so when Memory cannot be read there is no roster to hang
-        // anything on. The caller's own box does not depend on that: it is the
-        // mail world's own answer, and this is the half that must not go quiet.
+        // **The caller's mail remains readable without an entity index.**
+        // The snapshot's mail board answers from the mail world, independently
+        // of the entity roster.
         let booted = boot(&blind, "dev").await;
         // **Mail answers for itself when there is no roster to hang it on.**
         // The bots come from Memory, so folding mail onto them would let an
@@ -2941,7 +3146,7 @@ mod tests {
         let booted = boot(&jojobot, "gamma").await;
         // **The positive the absences rest on**: the booting bot is on the board.
         let mine = bot_entry(&booted, "gamma");
-        assert_eq!(mine["yours"], true, "{booted}");
+        assert_eq!(mine["handle"], "bot:gamma", "{booted}");
         // A named boot lists the bot that booted and counts the rest, so the
         // colleague is not on the board at all, and nothing about its box is
         // anywhere in the snapshot.
@@ -2965,21 +3170,18 @@ mod tests {
         );
     }
 
-    /// **The caller's own quarantine is the pair's other half — present when
-    /// there is something to act on, and absent otherwise.** A zero count is
-    /// not a fact worth a field: an agent that just reads `quarantined.count`
-    /// unconditionally would treat an absent report as zero already, so
-    /// nothing is lost by leaving the key out when there is nothing to say.
+    /// **The identity reports unreadable mail in the caller's own box.**
+    /// A clean box has a zero count; damage names the unreadable message.
     #[tokio::test]
-    async fn a_boots_own_quarantine_is_present_only_when_it_is_not_zero() {
+    async fn a_boots_own_quarantine_counts_unreadable_mail() {
         let (jojobot, boxes) = mailbox_world();
         make_bot(&jojobot, "gamma").await;
 
         let clean = boot(&jojobot, "gamma").await;
-        let mine = bot_entry(&clean, "gamma");
+        let mine = &clean["identity"]["owned_mailbox"];
         assert!(
-            mine["mail"].get("quarantined").is_none(),
-            "a clean box must not carry an empty quarantine report: {mine}"
+            mine["quarantined"]["count"] == 0,
+            "a clean box has no quarantined messages: {mine}"
         );
 
         boxes
@@ -2990,9 +3192,9 @@ mod tests {
             )
             .await;
         let dirty = boot(&jojobot, "gamma").await;
-        let mine = bot_entry(&dirty, "gamma");
-        assert_eq!(mine["mail"]["quarantined"]["count"], 1, "{mine}");
-        assert_eq!(mine["mail"]["quarantined"]["ids"][0], "4212");
+        let mine = &dirty["identity"]["owned_mailbox"];
+        assert_eq!(mine["quarantined"]["count"], 1, "{mine}");
+        assert_eq!(mine["quarantined"]["ids"][0], "4212");
     }
 
     /// **A kind's or a type's origin is not something a boot's own agent acts
@@ -3070,8 +3272,8 @@ mod tests {
         assert!(entry.get("yours").is_none(), "{entry}");
     }
 
-    /// A boot sees its own box's counts in the snapshot, and names only for the
-    /// rest — the same rule, in the other place a session meets this listing.
+    /// A boot sees its own box's counts under identity. The snapshot names
+    /// its owner and counts the other bots without exposing their queues.
     #[tokio::test]
     async fn a_boot_snapshot_counts_only_the_bot_s_own_box() {
         let jojobot = mailbox_handler();
@@ -3084,11 +3286,10 @@ mod tests {
         let find = |name: &str| bot_entry(&booted, name);
 
         assert_eq!(
-            find("gamma")["mail"]["counts"]["new"],
-            1,
+            booted["identity"]["owned_mailbox"]["counts"]["new"], 1,
             "my mail, counted: {booted}"
         );
-        assert_eq!(find("gamma")["yours"], true);
+        assert_eq!(find("gamma")["handle"], "bot:gamma");
         // A colleague is counted and not listed, so no queue of theirs is on
         // the board for me to weigh.
         assert!(
@@ -3131,16 +3332,16 @@ mod tests {
         a_second_box(&jojobot, "gamma", "sigma").await;
 
         let booted = boot(&jojobot, "gamma").await;
-        let mine = bot_entry(&booted, "gamma");
+        let mine = &booted["identity"]["owned_mailbox"];
         assert_eq!(
-            mine["yours"], true,
+            mine["available"], true,
             "this is the caller's own entry, or the rest proves nothing: {booted}"
         );
         assert!(
-            mine["mail"]["counts"].is_null(),
+            mine["counts"].is_null(),
             "a count over one of two boxes is a number nobody can use: {mine}"
         );
-        let damage = mine["mail"]["damage"]
+        let damage = mine["damage"]
             .as_str()
             .unwrap_or_else(|| panic!("the entry says what is wrong with it: {mine}"));
         assert!(
@@ -3149,15 +3350,11 @@ mod tests {
         );
     }
 
-    /// **The two halves of one boot say the same thing about a bot's own
-    /// box.** `identity.owned_mailbox` is the field a session is pointed at,
-    /// and the snapshot beside it is the field it can cross-check against — so
-    /// a payload that weighs one of two boxes in the first and refuses to weigh
-    /// them in the second hands a session half its mail as all of it, as
-    /// settled truth, next to a sentence saying that cannot be done. Neither
-    /// half is checkable on its own; this reads both out of one answer.
+    /// **Named and anonymous boots agree about a bot holding two boxes.**
+    /// The named identity and anonymous snapshot must both report damage,
+    /// because a count over either box alone would hide part of the mail.
     #[tokio::test]
-    async fn both_halves_of_a_boot_refuse_to_weigh_a_bot_holding_two_boxes() {
+    async fn named_and_anonymous_boots_refuse_to_weigh_a_bot_holding_two_boxes() {
         let jojobot = mailbox_handler();
         make_bot(&jojobot, "gamma").await;
         // Mail first: a bot already holding two boxes cannot be posted to, so
@@ -3167,10 +3364,10 @@ mod tests {
 
         let booted = boot(&jojobot, "gamma").await;
         let identity = booted["identity"]["owned_mailbox"].clone();
-        let snapshot = bot_entry(&booted, "gamma")["mail"].clone();
+        let snapshot = bot_entry(&anonymous_boot(&jojobot).await, "gamma")["mail"].clone();
 
-        // **The positives both refusals rest on.** Both halves are in this one
-        // payload and both are about a readable world — an answer missing
+        // **The positives both refusals rest on.** Both boots read the same
+        // world — an answer missing
         // either half would satisfy every "is null" below without refusing
         // anything.
         assert_eq!(
@@ -3185,7 +3382,7 @@ mod tests {
             .unwrap_or_else(|| panic!("the identity half calls it damage too: {booted}"));
         assert_eq!(
             owned, refused,
-            "one payload, one account of what is wrong: {booted}"
+            "both boots report the same damage: {booted}"
         );
         assert!(
             owned.contains("gamma") && owned.contains("sigma"),
@@ -3594,12 +3791,11 @@ mod tests {
     /// snapshot and reporting the identity, so a single payload said in one
     /// half that no such box was on the board and in the other that it was
     /// there with counts — and a session had no way to tell which half to
-    /// believe. Both halves are reads of the same world now; this holds them to
-    /// agreeing.
+    /// believe. The identity's box owner must appear in the entity roster.
     ///
     /// There is no such thing as a bot whose box nobody has opened — a box
     /// opens with its owner — so the reachable disagreement is the opposite
-    /// one: an identity naming a box the snapshot beside it does not list.
+    /// one: an identity naming a box whose owner the snapshot does not list.
     #[tokio::test]
     async fn a_boot_never_disagrees_with_its_own_snapshot_about_a_box() {
         let jojobot = handler();
@@ -3615,12 +3811,11 @@ mod tests {
             .as_array()
             .expect("the bots")
             .iter()
-            .filter(|b| !b["mail"].is_null())
             .map(|b| b["handle"].as_str().expect("a handle").to_string())
             .collect();
         assert!(
             on_the_board.contains(&format!("bot:{named}")),
-            "the identity named {named:?}, and the snapshot beside it gives it no mail: {booted}"
+            "the identity named {named:?}, and the snapshot does not list its owner: {booted}"
         );
         // …and the other bots are counted, so a board of one is not an instance
         // of one.
@@ -3827,10 +4022,10 @@ mod tests {
     #[tokio::test]
     async fn the_two_doors_differ_only_in_whose_queue_is_theirs_to_read() {
         let jojobot = handler();
-        make_box(&jojobot, "dev").await;
-        send(&jojobot, "dev", "delta", "your hand-off").await;
+        make_box(&jojobot, "gamma").await;
+        send(&jojobot, "gamma", "delta", "your hand-off").await;
 
-        let counts_for = |body: &serde_json::Value| bot_entry(body, "dev");
+        let counts_for = |body: &serde_json::Value| bot_entry(body, "gamma");
 
         let anonymous = json_of(
             &jojobot
@@ -3871,13 +4066,12 @@ mod tests {
             "{anonymous}"
         );
 
-        let identified = boot(&jojobot, "dev").await;
+        let identified = boot(&jojobot, "gamma").await;
         assert_eq!(
-            counts_for(&identified)["mail"]["counts"]["new"],
-            1,
+            identified["identity"]["owned_mailbox"]["counts"]["new"], 1,
             "{identified}"
         );
-        assert_eq!(counts_for(&identified)["yours"], true);
+        assert_eq!(counts_for(&identified)["handle"], "bot:gamma");
     }
 
     /// **Both halves of the door make the same promise, so both keep it.**

@@ -5,6 +5,33 @@ use super::testing::*;
 use super::update_fact::UpdateFactArgs;
 use super::*;
 use crate::harness::*;
+async fn review_layers(handler: &Jojobot) -> Vec<crate::answer::compose::Layer> {
+    let bot = EntityId("bot:defrag".into());
+    let entity = handler
+        .reads
+        .list_entities(None)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.id == bot)
+        .unwrap();
+    handler
+        .reads
+        .over(|view| {
+            crate::orientation::orient::BootView {
+                view,
+                reads: Some(&handler.reads),
+                mail_available: true,
+                clock: *handler.clock(),
+            }
+            .identity(&entity, false, jiff::civil::date(2026, 6, 1), None)
+        })
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .filter(|layer| layer.name == "review_queue")
+        .collect()
+}
+
 /// Judge PORT: a_status_word_over_an_unreadable_board_is_not_called_unmapped.
 /// Sabotage: report an unmapped word after the board fields read fails.
 #[tokio::test]
@@ -66,7 +93,7 @@ async fn defrags_queue_counts_a_readable_store() {
     make_bot(&healthy, "defrag").await;
     ensure(&healthy, "thread:alpha").await;
 
-    let well = healthy.review_queue_layers().await.remove(0).body;
+    let well = review_layers(&healthy).await.remove(0).body;
     assert!(well["count"].is_number(), "{well}");
     assert!(well.get("unread").is_none(), "{well}");
 }
@@ -830,7 +857,7 @@ async fn the_boot_blocks_have_layers_twins_that_keep_their_fields() {
     let (healthy, _) = healthy_and_down(Down::Nothing);
     make_bot(&healthy, "defrag").await;
     ensure(&healthy, "thread:alpha").await;
-    let queue = healthy.review_queue_layers().await;
+    let queue = review_layers(&healthy).await;
     assert_eq!(queue.len(), 1, "{queue:?}");
     assert_eq!((queue[0].name, queue[0].kind), ("review_queue", Kind::Core));
     let body = served(queue);

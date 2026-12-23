@@ -81,6 +81,15 @@ impl Reads {
         Ok(())
     }
 
+    /// Check a named read before answering it from an already borrowed view.
+    pub fn check_read(&self, read: &'static str, subject: Option<&str>) -> Result<(), MemoryError> {
+        self.named(read)?;
+        if let Some(subject) = subject {
+            self.named_of(read, subject)?;
+        }
+        (self.gate)()
+    }
+
     /// **One lend of the State, for a read that needs one position.** The gate
     /// answers first; a State that cannot answer is an error.
     pub fn at<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {

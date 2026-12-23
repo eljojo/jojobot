@@ -192,20 +192,6 @@ impl Jojobot {
     /// and a key that is absent say the same thing. A store that cannot be read
     /// says that, and never tells the caller to name an operator.
     /// One core layer under `operator`.
-    pub(crate) async fn operator_layers(&self) -> Vec<crate::answer::compose::Layer> {
-        vec![crate::answer::compose::Layer::new(
-            "operator",
-            crate::answer::compose::Kind::Core,
-            crate::answer::compose::Tier::High,
-            "start_here",
-            self.operator_value().await.into(),
-        )]
-    }
-
-    async fn operator_value(&self) -> String {
-        Self::operator_value_from(self.instance_operator().await)
-    }
-
     pub(crate) fn operator_value_from(
         operator: Result<Option<EntityId>, jojobot_domain::memory::MemoryError>,
     ) -> String {
@@ -684,7 +670,19 @@ mod tests {
             assert!(body.get("over_budget").is_some(), "{body}");
         }
         let jojobot = handler();
-        let layers = jojobot.operator_layers().await;
+        let layers = vec![
+            jojobot
+                .boot_parts(
+                    None,
+                    super::super::Answering::Nothing,
+                    jiff::civil::date(2026, 6, 1),
+                    super::super::identity::Repair::No,
+                )
+                .await
+                .unwrap()
+                .unwrap()
+                .operator,
+        ];
         assert_eq!(layers.len(), 1, "{layers:?}");
         assert_eq!((layers[0].name, layers[0].kind), ("operator", Kind::Core));
         let body = served(layers);

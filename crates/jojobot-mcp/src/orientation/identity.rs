@@ -355,6 +355,20 @@ fn box_layer(body: serde_json::Value) -> crate::answer::compose::Layer {
     identity_layer("owned_mailbox", body)
 }
 
+pub(super) fn unavailable_box(bot: &EntityId) -> crate::answer::compose::Layer {
+    box_layer(serde_json::json!({
+        "available": false,
+        "note": format!(
+            "the mailbox world is not reachable right now, so jojobot cannot say \
+             whether your box exists or what is waiting in it — its tools will say \
+             why. What is not in doubt is its NAME: a box is named for the bot that \
+             owns it, so yours is '{}'. Treat that as the name to expect, not as \
+             confirmation it is there.",
+            bot.slug()
+        ),
+    }))
+}
+
 /// **What the identity a boot carries is built from.** See
 /// [`Jojobot::identity_layers`].
 pub(crate) struct IdentityParts<'a> {
@@ -381,123 +395,20 @@ const RULES_SINCE_THE_OFFER: &str = "These rules were written or rewritten after
      answer.";
 
 impl Jojobot {
-    /// Who this session is: the bot's record, the charter its prose carries,
-    /// the rules its facts carry, and the live state of the box it owns.
-    /// `Err(candidates)` is the guards' answer for a name that is no bot.
-    ///
-    /// **A caller answering with `resume` gets no charter.** It is the
-    /// largest fixed block in the answer, and it crowds out the session record a
-    /// resume exists to deliver. **Only the answer to the offer also gets no
-    /// rules**, the carried ones and the map of those at home: the offering call
-    /// shipped them, and the answer says that they are left out and which call
-    /// returns them (see `orient`).
-    ///
-    /// **The reason is the size of the block, never a claim about the reader.**
-    /// Nothing here knows whether this caller has the charter: `resume` is an
-    /// ordinary argument, and a client that holds no connection can pass it on
-    /// its first call, so an answer that told the caller it already held the
-    /// text was asserting something the engine never checked. The note says
-    /// what is absent and how to get it, which is true for every reader.
-    /// One core layer for each key of the identity the boot carries.
-    /// An unknown bot still answers with the nearest names.
-    pub(crate) async fn identity_answer_layers(
+    pub(super) async fn identity_value_since(
         &self,
-        index: &[Entity],
+        mut identity: serde_json::Value,
         bot: &EntityId,
         answering: Answering,
         as_of: jiff::civil::Date,
-        repair: Repair,
-    ) -> Result<Result<Vec<crate::answer::compose::Layer>, Vec<EntityMatch>>, McpError> {
-        let Some(entity) = index.iter().find(|e| &e.id == bot) else {
-            return Ok(Err(guard::screen(bot, &[], index)));
-        };
-
-        // **The charter is the doc's prose, read.** What the build supplies is
-        // already in it, resolved underneath this verb, so there is nothing to
-        // compose here and no second half to fetch.
-        //
-        // `null` means a bot with nothing to say: one nobody has written for
-        // and the build supplies nothing for.
-        let charter = match answering != Answering::Nothing {
-            true => None,
-            false => self
-                .reads
-                .scan_entity(bot)
-                .map_err(crate::answer::lane_error)?
-                .map(|doc| doc.prose)
-                .filter(|prose| !prose.trim().is_empty()),
-        };
-        // **A boot serves the rules that are IN FORCE.** `recall` itself
-        // stays unfiltered by status — going straight to a known address is
-        // the direct door, and an archived rule read that way is correct,
-        // reachable-by-digging behaviour. A boot is not that: nobody asked
-        // for this bot's history, and a retired instruction served beside
-        // the ones that bind reads as still governing when it does not.
-        //
-        // **A thought is never a rule, whatever it carries.** The floor is
-        // outside the room: a rule is a standing constraint on the bot
-        // itself, uncapped and never aged, while a thought is about a
-        // situation, capped by `THOUGHT_CAPACITY` and subject to ageing.
-        // The mark (`fields.starred == "true"`) buys a rule a seat here; it
-        // does not turn a thought into one, so a claim drawing a
-        // `connection` edge — the same shape the capacity gate already
-        // reads as "this is a thought" — is excluded before the mark is
-        // ever asked about.
-        // **A role claim is never a rule, whatever it carries.** It is
-        // operational lease state — who holds a role and when they last
-        // renewed it — never an instruction about how the bot behaves, and
-        // the two fields the claim path writes are exempted by their own
-        // shape, the same way a thought's connection edge exempts it. Both
-        // exemptions, and the active-only filter above them, are
-        // [`jojobot_domain::memory::rules_in_force`] — shared with the write
-        // that stars a rule, so the two cannot disagree about what counts.
-        let in_force = jojobot_domain::memory::rules_in_force(
-            &self.reads.recall(bot).map_err(crate::answer::lane_error)?,
-        );
-        // **A boot carries at most `CARRIED_RULES_CAP` of a bot's own
-        // records — the backpack model.** Which ones is NOT computed: no
-        // ranking, no score, no recency rule. A record carries the mark
-        // (`fields.starred == "true"`) or it does not, and only a marked
-        // one ever rides along; the cap is a ceiling on how many marked
-        // seats one boot pays for, never a selector among them. Newest
-        // first when more are marked than fit, the same tie-break every
-        // other ranked list in this file uses — not a heuristic, just a
-        // deterministic order to stop at.
-        // **The seats are the bot's own**, read off the fields it folds to the
-        // way every other per-bot ceiling is. A store that cannot answer
-        // leaves the default, which is what a bot with no key has.
-        // **A count that cannot be read is named**: the boot goes on at the default
-        // and says so, since a boot that refused would leave the bot blind.
-        let reads = crate::memory::reads_left::ReadsLeft::default();
-        let seat_count = match self.reads.fields(bot) {
-            Ok(fields) => jojobot_domain::memory::rule_seats_of(&fields),
-            Err(e) => {
-                reads.left(crate::memory::reads_left::SEAT_COUNT, bot, &e);
-                jojobot_domain::memory::rule_seats_of(&Default::default())
-            }
-        };
-        let owned_mailbox = match repair {
-            Repair::Yes => self.owned_mailbox(entity).await?,
-            Repair::No => self.owned_mailbox_read(entity).await?,
-        };
-        let review_queue = if jojobot_domain::memory::review::is_defrag(bot) {
-            self.review_queue_layers().await
+    ) -> Result<serde_json::Value, McpError> {
+        let in_force = if matches!(answering, Answering::Offer(_)) {
+            jojobot_domain::memory::rules_in_force(
+                &self.reads.recall(bot).map_err(crate::answer::lane_error)?,
+            )
         } else {
             Vec::new()
         };
-        let mut layers = Self::identity_layers(
-            IdentityParts {
-                entity,
-                charter,
-                charter_elided: answering != Answering::Nothing,
-                in_force: &in_force,
-                seat_count,
-                as_of,
-                owned_mailbox,
-            },
-            review_queue,
-        );
-        layers.extend(reads.block_layers());
         // **The answer to the offer drops the rules the offering call shipped**,
         // the carried ones, their note and the map of those at home. They were
         // built above so the offering boot and this one cannot disagree about
@@ -518,27 +429,23 @@ impl Jojobot {
                     since.push(fact_json(rule, as_of, None));
                 }
             }
-            layers.retain(|layer| {
-                !matches!(
-                    layer.name,
-                    "rules" | "rules_note" | "unseated_rules" | "rules_elided"
-                )
-            });
-            if !since.is_empty() {
-                layers.push(identity_layer("rules", since.into()));
-                layers.push(identity_layer("rules_note", RULES_SINCE_THE_OFFER.into()));
+            let fields = identity.as_object_mut().expect("an identity");
+            for name in ["rules", "rules_note", "unseated_rules", "rules_elided"] {
+                fields.remove(name);
             }
-            layers.push(identity_layer("rules_elided", true.into()));
+            if !since.is_empty() {
+                fields.insert("rules".into(), since.into());
+                fields.insert("rules_note".into(), RULES_SINCE_THE_OFFER.into());
+            }
+            fields.insert("rules_elided".into(), true.into());
         }
         if answering != Answering::Nothing {
-            layers.push(identity_layer(
-                "note",
+            identity["note"] =
                 "your charter is not in this answer. To read it, call start_here with your bot \
                  name and no `resume`."
-                    .into(),
-            ));
+                    .into();
         }
-        Ok(Ok(layers))
+        Ok(identity)
     }
 
     /// **The identity a boot carries, built once for the boot and for the write
@@ -681,17 +588,6 @@ impl Jojobot {
         Ok(vec![self.box_block(entity, Repair::Yes).await?])
     }
 
-    /// **The box block as a write measures it**: what [`owned_mailbox`](Self::owned_mailbox)
-    /// answers, read without repairing anything. A box the boot would open or
-    /// repoint is not measured, because only that repair could say what it
-    /// holds.
-    pub(crate) async fn owned_mailbox_read(
-        &self,
-        entity: &Entity,
-    ) -> Result<Vec<crate::answer::compose::Layer>, McpError> {
-        Ok(vec![self.box_block(entity, Repair::No).await?])
-    }
-
     /// The box block as one core layer under `owned_mailbox`, whole: every nested
     /// field, the repair notes, the unavailable answer and the null of a bot that
     /// owns no box.
@@ -726,17 +622,7 @@ impl Jojobot {
                 // predates the name-is-the-handle rule — a box owned under some
                 // other name is a thing history can hold. The note says what is
                 // derivable; the field goes on saying only what is read.
-                return Ok(box_layer(serde_json::json!({
-                    "available": false,
-                    "note": format!(
-                        "the mailbox world is not reachable right now, so jojobot cannot say \
-                         whether your box exists or what is waiting in it — its tools will say \
-                         why. What is not in doubt is its NAME: a box is named for the bot that \
-                         owns it, so yours is '{}'. Treat that as the name to expect, not as \
-                         confirmation it is there.",
-                        bot.slug()
-                    ),
-                })));
+                return Ok(unavailable_box(bot));
             }
         };
 
@@ -1940,11 +1826,17 @@ mod tests {
             .expect("the renamed identity exists");
         let before_read = jojobot.mailboxes.changes();
         let unhealed = jojobot
-            .owned_mailbox_read(&entity)
+            .boot_parts(
+                Some(&entity.id),
+                Answering::Nothing,
+                jiff::civil::date(2026, 9, 1),
+                Repair::No,
+            )
             .await
             .expect("read ok")
-            .remove(0)
-            .body;
+            .expect("known bot")
+            .identity["owned_mailbox"]
+            .clone();
         assert_eq!(unhealed["name"], "gamma", "{unhealed}");
         assert_eq!(jojobot.mailboxes.changes(), before_read);
 
@@ -2287,11 +2179,20 @@ mod tests {
         let bot = EntityId("bot:gamma".into());
         let index = jojobot.reads.list_entities(None).expect("the index");
         let day = jiff::civil::date(2026, 6, 1);
+        let entity = index.iter().find(|e| e.id == bot).unwrap();
         let layers = jojobot
-            .identity_answer_layers(&index, &bot, Answering::Nothing, day, Repair::No)
-            .await
-            .expect("a read")
-            .expect("a known bot");
+            .reads
+            .over(|view| {
+                super::super::orient::BootView {
+                    view,
+                    reads: Some(&jojobot.reads),
+                    mail_available: true,
+                    clock: *jojobot.clock(),
+                }
+                .identity(entity, false, day, None)
+            })
+            .expect("view")
+            .expect("identity");
         assert!(layers.iter().all(|l| l.kind == Kind::Core), "{layers:?}");
         let names: Vec<_> = layers.iter().map(|l| l.name).collect();
         assert!(
@@ -2313,9 +2214,8 @@ mod tests {
         assert!(served["rules"].is_array(), "{served}");
         assert!(served.get("over_budget").is_some(), "{served}");
         let unknown = jojobot
-            .identity_answer_layers(
-                &index,
-                &EntityId("bot:nobody".into()),
+            .boot_parts(
+                Some(&EntityId("bot:nobody".into())),
                 Answering::Nothing,
                 day,
                 Repair::No,

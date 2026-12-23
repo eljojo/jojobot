@@ -99,6 +99,11 @@ impl Mail {
             })
     }
 
+    /// Probe availability before borrowing a view shared with other families.
+    pub fn available(&self) -> bool {
+        self.read(|_| Ok(())).is_ok()
+    }
+
     /// The log position, rather than a second count of mail writes.
     pub fn changes(&self) -> Option<u64> {
         self.log.ask(|view| view.position.0)

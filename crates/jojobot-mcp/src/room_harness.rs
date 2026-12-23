@@ -59,11 +59,6 @@ impl Harness {
             return Ok(view);
         };
         let bot = crate::memory::parse::bot_id(bot).map_err(|error| error.to_string())?;
-        let entities = self
-            .handler
-            .reads
-            .list_entities(Some(EntityKind::BOT))
-            .map_err(|error| error.to_string())?;
         let today = crate::memory::parse::parse_day(arguments["today"].as_str())
             .map_err(|error| error.to_string())?;
         let instance_zone = self.handler.instance_zone().await;
@@ -76,11 +71,10 @@ impl Harness {
         )
         .map_err(|error| error.to_string())?;
         let day = today.unwrap_or_else(|| self.handler.clock.today_in(&zone));
-        let layers = self
+        let parts = self
             .handler
-            .identity_answer_layers(
-                &entities,
-                &bot,
+            .boot_parts(
+                Some(&bot),
                 crate::orientation::Answering::Nothing,
                 day,
                 crate::orientation::identity::Repair::No,
@@ -88,12 +82,7 @@ impl Harness {
             .await
             .map_err(|error| error.to_string())?
             .map_err(|_| "the observed bot does not exist")?;
-        view["identity"] = Value::Object(
-            layers
-                .into_iter()
-                .map(|layer| (layer.name.into(), layer.body))
-                .collect(),
-        );
+        view["identity"] = parts.identity;
         let board = self
             .handler
             .session_log

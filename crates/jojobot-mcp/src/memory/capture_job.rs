@@ -36,6 +36,7 @@ pub fn engine_capture_job(clock: &Clock) -> CaptureJob {
 impl Jojobot {
     /// The job of the captures one call makes, written by `actor`.
     pub(crate) fn capture_job(&self, actor: &Actor, reads: Arc<ReadsLeft>) -> CaptureJob {
+        let mail_available = self.mailboxes.available();
         let (clock, skills) = (*self.clock(), self.skills);
         CaptureJob::new(
             actor,
@@ -45,6 +46,7 @@ impl Jojobot {
                 boot_floor: if request.could_grow_the_boot_floor() {
                     BootMeasure {
                         view,
+                        mail_available,
                         clock,
                         skills,
                     }

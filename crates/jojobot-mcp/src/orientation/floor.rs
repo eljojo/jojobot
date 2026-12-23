@@ -14,13 +14,14 @@
 use super::*;
 use crate::memory::reads_left::{BOOT_FLOOR, ReadsLeft};
 use crate::orientation::instance_zone::{ZoneFrom, zone_layers};
-use crate::orientation::orient::{InstanceLines, elided_rules, entity_summary, floor_len};
+use crate::orientation::orient::{InstanceLines, elided_rules, floor_len};
 use jojobot_domain::memory::seats::{is_starred, seat_count_written};
 use jojobot_domain::memory::{FactStatus, RULE_SEATS, rule_seats_of, rules_in_force};
 
 pub(crate) struct BootMeasure<'a> {
     pub(crate) view: jojobot_domain::log::projection::FamilyView<'a>,
     pub(crate) clock: jojobot_domain::clock::Clock,
+    pub(crate) mail_available: bool,
     pub(crate) skills: &'static [crate::orientation::skills::Skill],
 }
 
@@ -251,11 +252,13 @@ impl Jojobot {
         creating: Option<&Entity>,
         relabelled: Option<&Entity>,
     ) -> Option<Floor> {
+        let mail_available = self.mailboxes.available();
         self.session_log.read(|view| {
             BootMeasure {
                 view,
                 clock: *self.clock(),
                 skills: self.skills,
+                mail_available,
             }
             .boot_floor_if(bot, in_force, seats, charter, creating, relabelled)
         })?
@@ -288,7 +291,7 @@ impl BootMeasure<'_> {
         // **The roster the snapshot counts is the one the store holds**, with the
         // bot under the handle it wears now; the moved handle is spelled into it
         // below, so the bot is still the one the snapshot calls its own.
-        let roster = entity_summary(&index);
+
         // **A rename changes the handle and nothing else of the row the roster
         // holds**, so the entity is the one the boot reads with its id moved; an
         // edit of the name or the aliases is the entity as the edit leaves it.
@@ -318,94 +321,23 @@ impl BootMeasure<'_> {
                 .map(|doc| doc.prose),
         }
         .filter(|prose| !prose.trim().is_empty());
-        // **A rule's staleness is read on the day the boot serves it.** The boot
-        // reads it in the run's zone, else the instance's; a write guard has no
-        // run to ask, so it takes the instance's, then UTC, the frame every
-        // unzoned read shares.
-        let fields = match jojobot_domain::log::claims::Reads::fields_from(
-            state,
-            &EntityId(jojobot_domain::memory::INSTANCE_RECORD.into()),
-        ) {
-            Err(MemoryError::UnknownEntity { .. }) => Ok(Default::default()),
-            read => read,
-        };
-        let instance = crate::orientation::instance_zone::instance_zone_from(fields.clone());
-        let frame = instance
-            .name()
-            .and_then(|name| jiff::tz::TimeZone::get(name).ok())
-            .unwrap_or(jiff::tz::TimeZone::UTC);
-        let as_of = self.clock.today_in(&frame);
-        // **The identity the boot carries, from the function the boot builds it
-        // with** (rule 498), the box block read without repairing it. A part the
-        // boot carries and a write left out is a part the write measured short.
-        // **The box is read under the handle it stands under**; a rename moves it
-        // with the bot, so the box the boot will carry is named for the new handle.
-        let boxes = jojobot_domain::log::mail::list_mailboxes(self.view.mail, state);
-        let owned: Vec<_> = boxes
-            .iter()
-            .filter(|mailbox| mailbox.owner == standing.id)
-            .cloned()
-            .collect();
-        let mut owned_mailbox = vec![Jojobot::owned_box(&owned)];
-        if entity.id != standing.id
-            && let Some(layer) = owned_mailbox.first_mut()
-            && let Some(name) = layer.body.get_mut("name")
-            && name.as_str() == Some(standing.id.slug())
-        {
-            *name = entity.id.slug().into();
+        let parts = super::orient::BootView {
+            view: self.view,
+            reads: None,
+            mail_available: self.mail_available,
+            clock: self.clock,
         }
-        let identity = elided_rules(serde_json::Value::Object(
-            Jojobot::identity_layers(
-                crate::orientation::identity::IdentityParts {
-                    entity: &entity,
-                    charter,
-                    charter_elided: false,
-                    in_force,
-                    seat_count: seats,
-                    as_of,
-                    owned_mailbox,
-                },
-                if jojobot_domain::memory::review::is_defrag(bot) {
-                    Jojobot::review_queue_from(Ok(state
-                        .listing()
-                        .into_iter()
-                        .map(|thing| {
-                            let ages = state
-                                .resolve(thing.id.as_str())
-                                .map(|object| state.field_ages_of(object, &state.declared_types()))
-                                .ok_or_else(|| state.unknown_entity(&thing.id));
-                            (thing, ages)
-                        })
-                        .collect()))
-                } else {
-                    Vec::new()
-                },
-            )
-            .into_iter()
-            .map(|layer| (layer.name.into(), layer.body))
-            .collect(),
-        ));
-        // The stored handle finds its box and counts; the proposed floor uses
-        // the handle and box name the rename leaves behind.
-        let mut snapshot = Jojobot::snapshot_from(
-            Some(bot),
-            roster,
-            Ok(boxes),
-            Ok(state.declared_kinds().len()),
-            Ok(state.declared_types()),
-        );
-        if entity.id != standing.id
-            && let Some(bots) = snapshot["entities"]["bots"].as_array_mut()
-        {
-            for entry in bots {
-                if entry["handle"].as_str() == Some(standing.id.as_str()) {
-                    entry["handle"] = entity.id.as_str().into();
-                    if let Some(name) = entry["mail"].get_mut("name") {
-                        *name = entity.id.slug().into();
-                    }
-                }
-            }
-        }
+        .assemble(
+            Some(&entity.id),
+            &index,
+            false,
+            None,
+            Some((charter, in_force, seats)),
+        )
+        .ok()?;
+        let instance = parts.instance;
+        let identity = elided_rules(parts.identity);
+        let snapshot = parts.snapshot;
         let skills_listed = crate::orientation::skills::index(self.skills, Some(bot));
         let total = floor_len(
             false,
@@ -429,14 +361,7 @@ impl BootMeasure<'_> {
                         }
                     }
                 },
-                operator: &Jojobot::operator_value_from(fields.map(|fields| {
-                    fields
-                        .get(crate::orientation::instance_zone::INSTANCE_OPERATOR_KEY)
-                        .map(|raw| raw.trim())
-                        .filter(|raw| !raw.is_empty())
-                        .map(|raw| EntityId(raw.into()))
-                }))
-                .into(),
+                operator: &parts.operator.body,
                 skills: &skills_listed,
             },
         );

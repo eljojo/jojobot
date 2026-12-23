@@ -73,25 +73,6 @@ impl Jojobot {
         ))
     }
 
-    /// **How many things wait for defrag, and the first of them**, for defrag's
-    /// own boot. The question is the domain's one, and the order is the queue's,
-    /// so the boot and `recall` with `unreviewed` cannot disagree. A page, and the
-    /// call that reads the rest, under the core key `review_queue`.
-    pub(crate) async fn review_queue_layers(&self) -> Vec<crate::answer::compose::Layer> {
-        let things = match self.reads.list_entities(None) {
-            Ok(things) => {
-                let mut read = Vec::new();
-                for thing in things.into_iter().filter(|thing| thing.browsable()) {
-                    let ages = self.reads.field_ages(&thing.id);
-                    read.push((thing, ages));
-                }
-                Ok(read)
-            }
-            Err(error) => Err(error),
-        };
-        Self::review_queue_from(things)
-    }
-
     pub(crate) fn review_queue_from(
         things: Result<Vec<AgedThing>, MemoryError>,
     ) -> Vec<crate::answer::compose::Layer> {
