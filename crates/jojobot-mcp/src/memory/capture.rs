@@ -1271,7 +1271,7 @@ impl Jojobot {
         // the CALLER sent, never what jojobot added on its own.
         let sent_field_keys: Vec<String> = fields.keys().cloned().collect();
         if let Some(refused) = self
-            .refuses_sets("capture", &subject, true, actor.bot(), &fields)
+            .refuses_sets("capture", &subject, true, actor.bot(), &fields, &[])
             .await?
         {
             return Ok(Err(refused));
@@ -1878,10 +1878,11 @@ impl Jojobot {
         exists: bool,
         author: Option<&EntityId>,
         fields: &BTreeMap<String, String>,
+        cleared: &[String],
     ) -> Result<Option<Answer>, McpError> {
         if let Some(author) = author.filter(|_| exists)
             && let Some(refused) = self
-                .refuses_a_filler_widening(verb, subject, author, fields, &[])
+                .refuses_a_filler_widening(verb, subject, author, fields, cleared)
                 .await?
         {
             return Ok(Some(refused));
@@ -1890,12 +1891,12 @@ impl Jojobot {
             return memory_declined(verb, refused).map(Some);
         }
         if let Some(refused) = self
-            .refuses_a_hand_written_due_moment(subject, fields, &[])
+            .refuses_a_hand_written_due_moment(subject, fields, cleared)
             .await
         {
             return Ok(Some(refused));
         }
-        Ok(self.refuses_a_hand_written_review_stamp(subject, fields, &[]))
+        Ok(self.refuses_a_hand_written_review_stamp(subject, fields, cleared))
     }
 
     /// **The fields a write names that would not leave the thing as it is.** A

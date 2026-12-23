@@ -596,35 +596,20 @@ impl Jojobot {
         // status change to archived, or a key that differs from the ceiling's
         // only by whitespace, because none of those name the key in what
         // THIS write sends — see `refuses_unlicensed_change`.
-        // **The stored due moment is jojobot's, so a caller's own copy of it, or
-        // a clear of it, is refused before anything is written** — see
-        // `refuses_a_hand_written_due_moment`. Checked on what the caller sent,
-        // ahead of the mover, which adds and clears its own.
+        // **The guards on what the caller sends** run ahead of the mover, which
+        // adds and clears its own: the stored due moment is jojobot's, the number a
+        // thing's records are held to is raised above the bots that filled it, and
+        // the review stamp is defrag's. See `refuses_sets`.
         if let Some(refused) = self
-            .refuses_a_hand_written_due_moment(&address.home, &fields, &cleared)
-            .await
-        {
-            return Err(refused.into());
-        }
-        // **The number a thing's records are held to is raised by someone above
-        // the bots that filled it**, never by one of them. Asked here, ahead of the
-        // store, because the store knows the thought writers of a thread and not
-        // the bots that wrote its records. See `refuses_a_filler_widening`.
-        if let Some(refused) = self
-            .refuses_a_filler_widening(
+            .refuses_sets(
                 "update_fact",
                 &address.home,
-                &call.caller.bot,
+                true,
+                Some(&call.caller.bot),
                 &fields,
                 &cleared,
             )
             .await?
-        {
-            return Err(refused.into());
-        }
-        // **The review stamp is jojobot's too**, set when the writer is defrag.
-        if let Some(refused) =
-            self.refuses_a_hand_written_review_stamp(&address.home, &fields, &cleared)
         {
             return Err(refused.into());
         }

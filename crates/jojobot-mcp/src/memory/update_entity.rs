@@ -361,7 +361,14 @@ impl Jojobot {
             },
             Some(mut fields) => {
                 if let Some(refused) = self
-                    .refuses_sets("update_entity", &handle, true, Some(&caller.bot), &fields)
+                    .refuses_sets(
+                        "update_entity",
+                        &handle,
+                        true,
+                        Some(&caller.bot),
+                        &fields,
+                        &[],
+                    )
                     .await?
                 {
                     return Ok(refused);

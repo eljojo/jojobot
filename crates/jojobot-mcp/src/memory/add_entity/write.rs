@@ -233,7 +233,7 @@ impl Jojobot {
             }
             (None, Some(mut fields)) => {
                 if let Some(refused) = self
-                    .refuses_sets("add_entity", &creating, false, actor.bot(), &fields)
+                    .refuses_sets("add_entity", &creating, false, actor.bot(), &fields, &[])
                     .await?
                 {
                     return Ok(Err(refused));
