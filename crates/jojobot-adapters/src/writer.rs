@@ -248,6 +248,16 @@ impl Writer {
             let result = sql::job(&owner, context.run(work))
                 .instrument(span.clone())
                 .await;
+            // **A write of unknown outcome is settled here**, in its own job and before
+            // its caller has the answer, so no read and no later write meets a State
+            // that is behind the log. When the log cannot be read the seam stays behind
+            // and the next use settles it, as before.
+            if let Some(seam) = owner.seam()
+                && seam.behind()
+                && let Err(error) = seam.settle().await
+            {
+                tracing::warn!(%error, "a write of unknown outcome is not settled yet");
+            }
             // After the State holds the write and before the next write
             // starts. The job owns this step, so a caller that stopped
             // waiting cannot lose it.
