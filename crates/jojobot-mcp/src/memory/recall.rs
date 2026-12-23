@@ -2550,6 +2550,10 @@ impl Jojobot {
                 return refused;
             }
         }
+        // **A role whose holder reads abandoned is served as held by nobody.** No boot
+        // writes the release; the holder's run is read as every other reader reads it, in
+        // the day the caller stated, else the run's own.
+        self.serve_quiet_roles_as_free(&mut found, caller.as_ref().and_then(|c| c.day));
         // **A run's own history**, when `history` traced a field of it or its
         // journal. The key is the same argument a thing's key is traced with.
         if let Some(traced) = args.history.as_deref().map(str::trim) {
@@ -4080,6 +4084,30 @@ impl Jojobot {
         answer = answer.with_gated_layers(held_domains, |_| Vec::new());
         answer.charter_read_at = charter_read_at;
         Ok(crate::held::mark_read_revisions(answer, versions))
+    }
+
+    /// **Takes the holder, its moment and its agent off a role whose holder run reads
+    /// abandoned.** The store keeps them until the next claim or wrap writes over them; a
+    /// read does not serve a claim nobody holds. A holder that cannot be read keeps the role.
+    fn serve_quiet_roles_as_free(
+        &self,
+        objects: &mut [graph::Object],
+        stated: Option<jiff::civil::Date>,
+    ) {
+        use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, SessionState};
+        let now = self.clock().now();
+        for object in objects {
+            if object.entity.kind == EntityKind::ROLE
+                && let Some(holder) = object.fields.get(ROLE_HOLDER)
+                && let Ok(Some((run, _))) = self.session_log.named(holder)
+                && run.read_state(now, stated) == SessionState::Abandoned
+            {
+                for key in [ROLE_HOLDER, ROLE_CLAIMED_AT, "agent"] {
+                    object.fields.remove(key);
+                }
+            }
+            self.serve_quiet_roles_as_free(&mut object.connected, stated);
+        }
     }
 
     /// **The one targeted read per wanted run.** `objects` already answered
