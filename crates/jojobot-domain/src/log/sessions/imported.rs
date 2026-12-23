@@ -310,7 +310,6 @@ pub(super) fn apply_imported(state: &mut State, image: &Imported) -> Result<(), 
     state
         .imported_days
         .insert(run.clone(), image.served_days.iter().copied().collect());
-    state.unreadable.extend(image.unreadable.iter().cloned());
     Ok(())
 }
 
