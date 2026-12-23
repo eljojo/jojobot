@@ -223,37 +223,3 @@ async fn a_text_edit_whose_claim_cannot_be_read_is_refused_and_writes_nothing() 
         "nothing was written: {held:?}"
     );
 }
-
-/// **The target of a cut edit is found over a State that answers and named as unreadable
-/// over one that cannot**: the owner on the receipt is a private badge, and only a read
-/// of the things turns it back into the thing.
-#[tokio::test]
-async fn the_target_of_a_cut_edit_is_found_only_by_a_state_that_answers() {
-    let (healthy, store) = handler_staged();
-    writing_as(&healthy);
-    let captured = capture_ok(&healthy, capture_args("work:handcart", "the cart is due")).await;
-    let address = captured["address"].as_str().expect("the claim address");
-    let entity = healthy
-        .entity_now(&EntityId("work:handcart".into()))
-        .await
-        .expect("the thing reads");
-    let recorded = jojobot_domain::request::Recorded {
-        landed: serde_json::json!({"address": address, "entity": entity.badge}).to_string(),
-        note: None,
-    };
-    let (found, _) = healthy
-        .recorded_claim_target(&recorded)
-        .await
-        .expect("a State that answers finds the thing");
-    assert_eq!(found.id.as_str(), "work:handcart");
-
-    let blind = handler_on(&store).with_reads(blind_reads(&healthy));
-    let refused = blind
-        .recorded_claim_target(&recorded)
-        .await
-        .expect_err("a State that cannot answer finds nothing");
-    assert!(
-        !refused.is_empty() && refused != crate::request::LEGACY_RECEIPT_REPAIR,
-        "the refusal says the thing cannot be read, not that the receipt is old: {refused}"
-    );
-}

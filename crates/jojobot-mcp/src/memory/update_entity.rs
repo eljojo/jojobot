@@ -4,6 +4,7 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::*;
+use jojobot_domain::log::claims::{ClearDue, Companions};
 
 /// Arguments to `update_entity`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -160,11 +161,10 @@ impl Jojobot {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
-        // **An edit that ended what is owed and whose claim an earlier call wrote
-        // is being finished**: the stored due moment comes off, and the checks that
-        // judged the thing before the edit are not asked again.
-        if let Some(recorded) = jojobot_domain::request::skip("claim") {
-            return self.finish_the_entity_edit(&args, &caller, recorded).await;
+        if let Some(unfinished) =
+            crate::request::unfinished_by_former_writer("update_entity", &["claim"])
+        {
+            return Ok(unfinished);
         }
         // **Several handles mark several things reviewed**, each through the one
         // path a single mark takes (rule 498). A handle holds no comma, so a comma
@@ -447,19 +447,29 @@ impl Jojobot {
                 {
                     return memory_declined("update_entity", refused);
                 }
-                match super::due::writing_a_claim(
-                    matches!(due_moved, jojobot_domain::attention::DueMove::Cleared),
-                    jojobot_domain::log::claims::job::within(
-                        self.capture_job(
-                            &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
-                            std::sync::Arc::clone(&floor_reads),
-                        ),
-                        self.writes.update_entity_with_claim(&handle, patch, first),
+                // **An edit that finishes a thing takes the stored due moment off in
+                // the same append**, as a capture does.
+                let companions = Companions {
+                    clear_due: matches!(due_moved, jojobot_domain::attention::DueMove::Cleared)
+                        .then(|| ClearDue {
+                            subject: handle.clone(),
+                            caller: caller.bot.clone(),
+                            session: Some(caller.sid.as_str().to_string()),
+                        }),
+                    ..Default::default()
+                };
+                match jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
+                    self.capture_job(
+                        &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
+                        std::sync::Arc::clone(&floor_reads),
                     ),
-                )
+                    self.writes
+                        .update_entity_with_claim_and_companions(&handle, patch, first, companions),
+                ))
                 .await
                 {
-                    Ok(Guarded::Written((entity, fact))) => {
+                    Ok(Guarded::Written(landed)) => {
+                        let (entity, fact) = landed.primary;
                         claim = Some(fact);
                         Guarded::Written(entity)
                     }
@@ -476,17 +486,6 @@ impl Jojobot {
         };
         match written {
             Guarded::Written(entity) => {
-                // **A write that moved the thing out of owing anything takes the
-                // stored due moment off**, as a capture and an edit do: it sits on
-                // the record that carried the key it came from, not always the
-                // claim this call wrote. See `clear_stored_due_moment`.
-                if matches!(due_moved, jojobot_domain::attention::DueMove::Cleared)
-                    && let Some(unfinished) = self
-                        .end_what_is_owed("update_entity", &entity.id, &caller)
-                        .await
-                {
-                    return Ok(unfinished);
-                }
                 self.beat("update_entity", entity.id.as_str(), args.sid.as_deref())
                     .await;
                 self.fill_working_on(&caller, &entity.id, &moves_to_now, &floor_reads)
@@ -564,67 +563,6 @@ impl Jojobot {
                 ))
             }
         }
-    }
-
-    /// **The end of an edit whose claim an earlier call wrote**: the stored due
-    /// moment is taken off the finished thing, as the plan in the claim's note
-    /// says, and the receipt is built from the thing and the claim as they stand.
-    async fn finish_the_entity_edit(
-        &self,
-        args: &UpdateEntityArgs,
-        caller: &crate::caller::Caller,
-        recorded: jojobot_domain::request::Recorded,
-    ) -> Result<Answer, McpError> {
-        let gone = |what: &str| {
-            Ok(crate::caller::handle_declined(
-                "update_entity",
-                crate::answer::WayForward::person(format!(
-                    "The edit was written under this request_id, but {what}, so the rest \
-                     cannot be finished."
-                )),
-            ))
-        };
-        let (entity, address) = match self.recorded_claim_target(&recorded).await {
-            Ok(target) => target,
-            Err(what) => return gone(what),
-        };
-        let Some(claim) = self.claim_at(&address) else {
-            return gone("its claim cannot be read back");
-        };
-        if recorded.note.as_deref() == Some(super::due::CLEARS_DUE_ON) {
-            if let Some(unfinished) = self
-                .end_what_is_owed("update_entity", &entity.id, caller)
-                .await
-            {
-                return Ok(unfinished);
-            }
-        } else {
-            jojobot_domain::request::finished();
-        }
-        self.beat("update_entity", entity.id.as_str(), args.sid.as_deref())
-            .await;
-        let receipt_reads = super::reads_left::ReadsLeft::default();
-        let mut layers = Vec::new();
-        let mut body = entity_json(&entity);
-        if let Some(obj) = body.as_object_mut() {
-            obj.insert(
-                "claim".into(),
-                fact_receipt_json(
-                    &receipt_reads.kinds(&self.reads).await,
-                    &claim,
-                    self.dated(None, args.sid.as_deref()).await?,
-                    true,
-                    &mut layers,
-                ),
-            );
-        }
-        receipt_reads.note(&mut body);
-        Ok(super::receipt_core::resumed(
-            "update_entity",
-            args.receipt_input.as_ref(),
-            body,
-            layers,
-        ))
     }
 }
 
@@ -929,91 +867,6 @@ mod tests {
                 assert!(records.iter().any(|f| f.fields[key] == "a1"));
             }
         }
-    }
-
-    /// An old cut receipt has no immutable owner. A person must repair it;
-    /// a receipt keeping that identity finishes the same remaining clear.
-    #[tokio::test]
-    async fn a_repeated_set_with_a_legacy_cut_receipt_requires_a_person() {
-        let jojobot = handler();
-        let sid = writing_as(&jojobot);
-        let captured = capture_ok(
-            &jojobot,
-            CaptureArgs {
-                provenance: Some("testimony".into()),
-                sets: Some([("runs_out".into(), "2099-12-01".into())].into()),
-                ..capture_args("work:handcart", "the cart is due")
-            },
-        )
-        .await;
-        let address = captured["address"].as_str().expect("the claim address");
-        let args: UpdateEntityArgs = serde_json::from_value(serde_json::json!({
-            "handle": "work:handcart", "sets": {"status": "done"}, "sid": sid
-        }))
-        .unwrap();
-        let caller = crate::caller::Caller {
-            sid: crate::sid::Sid(TEST_RUN.into()),
-            bot: EntityId("bot:otto".into()),
-            card: None,
-            zone: None,
-            day: None,
-        };
-        let note = Some(super::super::due::CLEARS_DUE_ON.to_string());
-        let refused = json_of(
-            &jojobot
-                .finish_the_entity_edit(
-                    &args,
-                    &caller,
-                    jojobot_domain::request::Recorded {
-                        landed: serde_json::json!({"address": address}).to_string(),
-                        note: note.clone(),
-                    },
-                )
-                .await
-                .unwrap(),
-        );
-        assert_eq!(refused["status"], "blocked", "{refused}");
-        assert_eq!(refused["fix_by"], "person", "{refused}");
-        assert_eq!(refused["wrote"], false, "{refused}");
-        let way = refused["how_to_proceed"].as_str().unwrap();
-        assert!(
-            way.contains("operator") && way.contains("identity") && way.contains("request"),
-            "{way}"
-        );
-        assert_eq!(
-            fields_of(&jojobot, "work:handcart").await["due_on"],
-            "2099-12-01"
-        );
-
-        let entity = jojobot
-            .entity_now(&EntityId("work:handcart".into()))
-            .await
-            .unwrap();
-        let finished = json_of(
-            &jojobot
-                .finish_the_entity_edit(
-                    &args,
-                    &caller,
-                    jojobot_domain::request::Recorded {
-                        landed: serde_json::json!({"address": address, "entity": entity.badge})
-                            .to_string(),
-                        note,
-                    },
-                )
-                .await
-                .unwrap(),
-        );
-        assert_eq!(finished["id"], "work:handcart", "{finished}");
-        assert!(
-            fields_of(&jojobot, "work:handcart")
-                .await
-                .get("due_on")
-                .is_none()
-        );
-        assert!(
-            finished.get("entity").is_none(),
-            "the private identity is never served"
-        );
     }
 
     /// 🚨 **A bare handle is read as a person, and the receipt says so.**
@@ -2026,45 +1879,6 @@ mod tests {
             );
         }
         assert!(refused_somewhere, "no failed read refused the mark");
-    }
-}
-
-#[cfg(test)]
-mod unread_kinds_finish_the_entity_edit {
-    use crate::harness::*;
-    use crate::memory::unread_kinds_tests::*;
-
-    #[tokio::test]
-    async fn unread_kinds_finish_the_entity_edit_receipt() {
-        let healthy = handler();
-        let (fact, recorded) = recorded(&healthy).await;
-
-        let args = serde_json::from_value(
-            serde_json::json!({"handle":"thing:alpha", "sets":{"colour":"red"}, "sid":TEST_SID}),
-        )
-        .unwrap();
-        let caller = caller();
-        let well = json_of(
-            &healthy
-                .finish_the_entity_edit(&args, &caller, recorded.clone())
-                .await
-                .unwrap(),
-        );
-        assert!(well.get("reads_left").is_none(), "{well}");
-        let (blind, faults) = blind_when(
-            &healthy,
-            |state| has_claim(state, "thing:alpha", "the stored claim"),
-            1,
-        );
-        let told = json_of(
-            &blind
-                .finish_the_entity_edit(&args, &caller, recorded)
-                .await
-                .unwrap(),
-        );
-        named(&told, &faults);
-        same_fields(&told, well);
-        assert_eq!(healthy.reads.recall(&fact.subject).unwrap().len(), 1);
     }
 }
 

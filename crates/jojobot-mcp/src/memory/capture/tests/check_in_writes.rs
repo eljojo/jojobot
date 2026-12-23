@@ -1,8 +1,7 @@
 use super::*;
-use jojobot_domain::request::RequestId;
 
-/// The same request boundary the dispatch uses: its ledger remains open until
-/// both records land, and a spent request answers with its stored receipt.
+/// The same request boundary the dispatch uses: a spent request answers with its
+/// stored receipt.
 async fn capture_under_id(jojobot: &Jojobot, mut args: CaptureArgs) -> serde_json::Value {
     let sid = writing_as(jojobot);
     args.sid = Some(sid.clone());
@@ -71,7 +70,6 @@ async fn a_check_in_lands_its_claim_and_its_schedule_in_one_append() {
     let facts = served
         .reads
         .recall(&EntityId::person("rhythm:descale"))
-        .await
         .unwrap();
     let source = facts
         .iter()
@@ -125,82 +123,6 @@ async fn a_check_in_sent_again_under_its_id_writes_neither_record_twice() {
             .filter(|fact| fact.derived_from.is_some())
             .count(),
         1
-    );
-}
-
-/// An id whose claim the former writer stored as a part was begun before the
-/// claim and its schedule became one append. No later call finishes it: the
-/// caller reads the thing back before it sends anything.
-#[tokio::test]
-async fn an_id_the_former_writer_left_in_parts_is_answered_unfinished() {
-    let (jojobot, world) = crate::harness::handler_staged();
-    let ledger = world.requests();
-    let jojobot = jojobot.with_requests(ledger.clone());
-    ensure(&jojobot, "bot:otto").await;
-    a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "due_date").await;
-    let sid = writing_as(&jojobot);
-    let args = CaptureArgs {
-        request_id: Some("check-in-1".into()),
-        check_in: Some("ran".into()),
-        provenance: Some("testimony".into()),
-        recorded_at: Some("2026-08-10".into()),
-        ..capture_args("rhythm:descale", "the turn was completed")
-    };
-    let params = rmcp::model::CallToolRequestParams::new("capture").with_arguments(
-        serde_json::json!({
-            "request_id": args.request_id,
-            "subject": args.subject,
-            "content": args.content,
-            "check_in": args.check_in,
-            "recorded_at": args.recorded_at,
-        })
-        .as_object()
-        .expect("arguments")
-        .clone(),
-    );
-    let crate::request::Begun::Fresh(scope, _flight) = jojobot
-        .begin_request(&params, &jojobot.call_context(Some(&sid), "capture", false))
-        .await
-    else {
-        panic!("the request can run");
-    };
-    // The former writer's first part: the claim, with its plan kept as a note.
-    let first = jojobot_domain::request::within(
-        scope,
-        jojobot_domain::request::armed_part(
-            "claim",
-            Some("check_in_schedule:{}".into()),
-            jojobot.writes.capture(NewFact::about(
-                EntityId::person("rhythm:descale"),
-                "the turn was completed",
-                "2026-08-10".parse().unwrap(),
-            )),
-        ),
-    )
-    .await;
-    assert!(first.is_ok(), "{first:?}");
-    let before = world
-        .reads
-        .recall(&EntityId::person("rhythm:descale"))
-        .await
-        .unwrap()
-        .len();
-    let answer = capture_under_id(&jojobot, args).await;
-    assert_eq!(answer["wrote"], false, "{answer}");
-    assert_eq!(answer["fix_by"], "person", "{answer}");
-    assert!(
-        answer["resolution"].to_string().contains("Read"),
-        "{answer}"
-    );
-    assert_eq!(
-        world
-            .reads
-            .recall(&EntityId::person("rhythm:descale"))
-            .await
-            .unwrap()
-            .len(),
-        before,
-        "the answer writes nothing"
     );
 }
 
@@ -277,22 +199,20 @@ async fn a_refused_check_in_leaves_neither_record(cause: Cause, word: &str) {
     let refusing = crate::harness::handler_on(
         &world.over(crate::harness::FailsFromCommit::wrapping_for(1, cause)),
     );
-    let body = json_of(
-        &refusing
+    let body = told(
+        refusing
             .capture(Parameters(CaptureArgs {
                 sid: Some(writing_as(&refusing)),
                 check_in: Some("ran".into()),
                 ..capture_args("rhythm:descale", "the turn was completed")
             }))
-            .await
-            .expect("the refusal answers"),
+            .await,
     );
     assert_eq!(body["fix_by"], word, "{body}");
     assert!(body["address"].is_null(), "{body}");
     let facts = world
         .reads
         .recall(&EntityId::person("rhythm:descale"))
-        .await
         .unwrap();
     assert_eq!(facts.len(), 1, "only the rhythm's own first claim is held");
     assert_eq!(

@@ -60,16 +60,6 @@ pub(super) fn named(body: &serde_json::Value, faults: &AtomicUsize) {
     );
 }
 
-pub(super) fn caller() -> crate::caller::Caller {
-    crate::caller::Caller {
-        sid: crate::sid::Sid(TEST_RUN.into()),
-        bot: EntityId("bot:otto".into()),
-        card: None,
-        zone: None,
-        day: None,
-    }
-}
-
 pub(super) async fn recorded(healthy: &Jojobot) -> (Fact, jojobot_domain::request::Recorded) {
     ensure(healthy, "thing:alpha").await;
     let told = capture_ok(healthy, capture_args("thing:alpha", "the stored claim")).await;
@@ -87,27 +77,6 @@ pub(super) async fn recorded(healthy: &Jojobot) -> (Fact, jojobot_domain::reques
         note: None,
     };
     (fact, recorded)
-}
-
-impl Jojobot {
-    /// **The end of an edit, or of a section's `move`, that an earlier call began**,
-    /// as the verb reaches it: through the call it opened.
-    pub(super) async fn resumed_call(
-        &self,
-        args: &UpdateFactArgs,
-        recorded: jojobot_domain::request::Recorded,
-        moves: bool,
-    ) -> Answer {
-        let opened = self.writing("update_fact", args.sid.as_deref()).await;
-        let call = Halt::split(opened)
-            .unwrap()
-            .unwrap_or_else(|_| panic!("a live key"));
-        let outcome = match moves {
-            true => self.finish_move(args, &call, recorded).await,
-            false => self.finish_the_edit(args, &call, recorded).await,
-        };
-        Halt::settle(outcome).unwrap()
-    }
 }
 
 async fn stored_content(healthy: &Jojobot, receipt: &serde_json::Value, expected: &str) {
@@ -249,10 +218,4 @@ async fn unread_kinds_unknown_bot_orientation() {
     assert_eq!(told["refusal_code"], "BootingUnknown");
     assert_eq!(told["wrote"], false);
     assert_eq!(told["attempted"], "bot:omega");
-}
-
-pub(super) fn same_fields(told: &serde_json::Value, well: serde_json::Value) {
-    let mut rest = told.clone();
-    rest.as_object_mut().unwrap().remove("reads_left");
-    assert_eq!(rest, well);
 }

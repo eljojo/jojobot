@@ -136,10 +136,13 @@ pub(crate) async fn update_fact_lifting(
     address: &FactAddress,
     patch: FactPatch,
     caller: &EntityId,
+    companions: Companions,
     token: Option<&str>,
     reason: Option<&str>,
-) -> Result<Guarded<Fact>, MemoryError> {
-    let write = |patch: FactPatch| writes.update_fact(address, patch, caller);
+) -> Result<Guarded<WithCompanions<Fact>>, MemoryError> {
+    let write = |patch: FactPatch| {
+        writes.update_fact_with_companions(address, patch, caller, companions.clone())
+    };
     let first = write(patch.clone()).await;
     let Err(refused) = &first else {
         return first;

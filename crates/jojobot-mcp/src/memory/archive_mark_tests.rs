@@ -1,8 +1,7 @@
-//! **An archive by defrag and the review mark it earns land in one act, or the
-//! answer says the mark did not.** The mark is a named part of the archive's
-//! request: with the store refusing it the archive still lands and the receipt
-//! names the mark it could not make, and a resend under the same `request_id`
-//! makes the mark once.
+//! **An archive by defrag and the review mark it earns land in one append, or
+//! neither lands.** The mark is a companion of the archive: with the store
+//! refusing the append, the archive is not written either, and a resend under
+//! the same `request_id` writes both once.
 
 use super::testing::*;
 use super::update_fact::UpdateFactArgs;
@@ -10,42 +9,17 @@ use super::*;
 use crate::harness::*;
 use rmcp::handler::server::wrapper::Parameters;
 
-/// **The word the claim part of an archive by defrag stores is pinned to its
-/// spelling.** A request part lives 72 hours, so a part written before a change
-/// is read back after it; a word spelled another way would not be found, and a
-/// resend would not know the mark is still owed. Nothing outside this process
-/// declares the spelling, so one case holds the literal, through the note a
-/// part stores and the question a resend asks of it.
-#[test]
-fn the_word_a_claim_part_stores_for_the_mark_is_marks_reviewed() {
-    use super::archive_mark::{claim_note, note_holds};
-    assert_eq!(claim_note(false, true).as_deref(), Some("marks_reviewed"));
-    assert_eq!(
-        claim_note(true, true).as_deref(),
-        Some("clears_due_on,marks_reviewed")
-    );
-    assert_eq!(claim_note(true, false).as_deref(), Some("clears_due_on"));
-    assert_eq!(claim_note(false, false), None);
-    // A note written by an earlier build is read as the same word.
-    assert!(note_holds(
-        Some("clears_due_on,marks_reviewed"),
-        "marks_reviewed"
-    ));
-    assert!(note_holds(Some("marks_reviewed"), "marks_reviewed"));
-    assert!(!note_holds(Some("clears_due_on"), "marks_reviewed"));
-}
-
 /// A handler over `world`, keeping the ids it is sent in `ledger`.
 fn healthy(world: Served) -> Jojobot {
     let ledger = world.requests();
     handler_on(&world).with_requests(ledger)
 }
 
-/// **A handler whose store refuses every claim write from the second edit on**:
-/// the archive is the first edit and lands, and the mark that follows is refused.
-fn mark_refusing(world: Served) -> Jojobot {
+/// **A handler whose store refuses every commit**: the archive and its mark are one
+/// append, so neither lands.
+fn append_refusing(world: Served) -> Jojobot {
     let ledger = world.requests();
-    handler_on(&world.over(FailsFromCommit::wrapping(2))).with_requests(ledger)
+    handler_on(&world.over(FailsFromCommit::wrapping(1))).with_requests(ledger)
 }
 
 /// A thread holding one claim, and that claim's address, in a store whose writes
@@ -189,28 +163,17 @@ async fn an_archive_by_defrag_marks_the_thing_and_the_receipt_says_so() {
     );
 }
 
-/// **With the mark refused, the archive lands and the receipt names the mark it
-/// could not make.** The thing stays in the queue, which is the safe side, and the
-/// receipt does not say reviewed.
+/// **With the append refused, neither the archive nor its mark lands.** The thing
+/// stays in the queue and the claim stays active.
 #[tokio::test]
-async fn a_refused_mark_leaves_the_archive_landed_and_the_receipt_names_it() {
+async fn a_refused_append_writes_neither_the_archive_nor_the_mark() {
     let memory = Served::plain();
     let address = a_thread_with_a_claim(&memory).await;
-    let refusing = mark_refusing(memory.clone());
+    let refusing = append_refusing(memory.clone());
 
-    let answered = json_of(
-        &defrag_archives(&refusing, &address, None)
-            .await
-            .expect("the archive answers"),
-    );
-    assert!(answered["review_mark_not_made"].is_string(), "{answered}");
+    let answered = told(defrag_archives(&refusing, &address, None).await);
+    assert_eq!(answered["fix_by"], "retry", "{answered}");
     assert!(answered.get("reviewed").is_none(), "{answered}");
-    // **The note names the call that makes the mark**, a verb the surface has.
-    let note = answered["review_mark_not_made"]
-        .as_str()
-        .unwrap_or_default();
-    assert!(note.contains("`update_entity`"), "{note}");
-    assert!(note.contains("reviewed: true"), "{note}");
 
     let reading = healthy(memory.clone());
     assert!(
@@ -229,34 +192,23 @@ async fn a_refused_mark_leaves_the_archive_landed_and_the_receipt_names_it() {
             .expect("recall ok"),
     );
     assert!(
-        held.to_string().contains("\"status\":\"archived\""),
-        "the archive landed: {held}"
+        !held.to_string().contains("\"status\":\"archived\""),
+        "the archive did not land: {held}"
     );
 }
 
-/// **A call under a `request_id` whose mark was refused is not finished, and the
-/// same call sent again makes the mark once.** The first answer says to send it
-/// again with the same id and writes nothing more; the resend, with the store
-/// back, marks the thing and does not archive the claim a second time.
+/// **A call under a `request_id` whose append was refused writes nothing, and the
+/// same call sent again writes the archive and the mark once.** The first answer
+/// says to retry; the resend, with the store back, archives the claim and marks
+/// the thing.
 #[tokio::test]
 async fn a_resend_under_the_same_id_makes_the_mark_once() {
     let memory = Served::plain();
     let address = a_thread_with_a_claim(&memory).await;
-    let refusing = handler_on(&memory.over(FailsPart::stopping("review_mark")))
-        .with_requests(memory.requests());
+    let refusing = append_refusing(memory.clone());
 
-    let first = json_of(
-        &defrag_archives(&refusing, &address, Some("archive-1"))
-            .await
-            .expect("the first call answers"),
-    );
+    let first = told(defrag_archives(&refusing, &address, Some("archive-1")).await);
     assert_eq!(first["fix_by"], "retry", "{first}");
-    assert!(
-        first["how_to_proceed"]
-            .as_str()
-            .is_some_and(|how| how.contains("same request_id")),
-        "{first}"
-    );
 
     let back = healthy(memory.clone());
     let resent = json_of(
@@ -347,12 +299,11 @@ async fn an_archive_under_an_id_on_a_thing_already_marked_answers_and_marks_once
     );
 }
 
-/// **A section a defrag archive moves is marked on the resend too.** The archive
-/// of a document section behind another is a move, made of the section and its
-/// chunks, and the review mark follows it. With the mark refused the call is not
-/// finished, and the resend under the same id makes the mark once.
+/// **A section a defrag archive moves is marked in the section's append.** The
+/// archive of a document section behind another is a move; its review mark commits
+/// with the section, before any chunk that follows it.
 #[tokio::test]
-async fn a_resend_makes_the_mark_of_an_archive_that_also_moved_a_section() {
+async fn an_archive_that_also_moves_a_section_marks_the_thing() {
     let memory = Served::plain();
     let writer = healthy(memory.clone());
     make_bot(&writer, "defrag").await;
@@ -396,21 +347,13 @@ async fn a_resend_makes_the_mark_of_an_archive_that_also_moved_a_section() {
     };
     let (one, three) = (address_of_heading("# One"), address_of_heading("# Three"));
 
-    let refusing = mark_refusing(memory.clone());
-    let first = json_of(
-        &defrag_archives_after(&refusing, &one, Some("archive-moved"), Some(&three))
-            .await
-            .expect("the first call answers"),
-    );
-    assert_eq!(first["fix_by"], "retry", "{first}");
-
     let back = healthy(memory.clone());
-    let resent = json_of(
+    let answered = json_of(
         &defrag_archives_after(&back, &one, Some("archive-moved"), Some(&three))
             .await
-            .expect("the resend answers"),
+            .expect("the archive answers"),
     );
-    assert_eq!(resent["reviewed"], true, "{resent}");
+    assert_eq!(answered["reviewed"], true, "{answered}");
     assert!(
         !the_queue_of(&back, "document:alpha")
             .await
@@ -418,27 +361,26 @@ async fn a_resend_makes_the_mark_of_an_archive_that_also_moved_a_section() {
     );
 }
 
-/// **A mark a rule refused is told to change, and a resend under the same id meets
-/// the same refusal.** The store answered and said no, so the answer is not a
-/// promise that sending the call again makes the mark; the paired outage case is
+/// **An append a rule refused is told to change, and a resend under the same id
+/// meets the same refusal.** The store answered and said no, so the answer is not a
+/// promise that sending the call again writes; the paired outage case is
 /// `a_resend_under_the_same_id_makes_the_mark_once`.
 #[tokio::test]
-async fn a_mark_refused_by_a_rule_is_told_to_change_and_the_resend_meets_it_again() {
+async fn an_append_refused_by_a_rule_is_told_to_change_and_the_resend_meets_it_again() {
     let memory = Served::plain();
     let address = a_thread_with_a_claim(&memory).await;
-    let jojobot = handler_on(&memory.over(FailsPart::refusing("review_mark", "the rule says no")))
-        .with_requests(memory.requests());
+    let jojobot = handler_on(&memory.over(FailsFromCommit::wrapping_for(
+        1,
+        Cause::Refusal("the rule says no"),
+    )))
+    .with_requests(memory.requests());
 
     for send in 0..2 {
-        let told = json_of(
-            &defrag_archives(&jojobot, &address, Some("archive-9"))
-                .await
-                .expect("the call answers"),
-        );
-        assert_eq!(told["fix_by"], "change", "send {send}: {told}");
-        assert!(told.to_string().contains("the rule says no"), "{told}");
+        let said = told(defrag_archives(&jojobot, &address, Some("archive-9")).await);
+        assert_eq!(said["fix_by"], "change", "send {send}: {said}");
+        assert!(said.to_string().contains("the rule says no"), "{said}");
     }
-    // The positive the negative rests on: the archive landed.
+    // The positive the negative rests on: the archive did not land.
     let reading = healthy(memory.clone());
     let held = json_of(
         &reading
@@ -450,8 +392,8 @@ async fn a_mark_refused_by_a_rule_is_told_to_change_and_the_resend_meets_it_agai
             .expect("recall ok"),
     );
     assert!(
-        held.to_string().contains("\"status\":\"archived\""),
-        "the archive landed: {held}"
+        !held.to_string().contains("\"status\":\"archived\""),
+        "the archive did not land: {held}"
     );
 }
 

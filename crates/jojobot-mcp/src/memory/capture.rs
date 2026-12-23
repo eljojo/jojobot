@@ -1667,6 +1667,7 @@ impl Jojobot {
                     session: by_session.map(str::to_string),
                 }),
             review_mark: None,
+            ..Default::default()
         };
         let write = Box::pin(jojobot_domain::log::claims::job::within(
             job,

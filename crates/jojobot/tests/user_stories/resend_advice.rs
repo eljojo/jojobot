@@ -210,7 +210,7 @@ async fn a_post_whose_delivery_was_refused_is_told_to_change() {
 }
 
 #[tokio::test]
-async fn a_capture_whose_due_moment_could_not_come_off_is_told_to_change() {
+async fn a_capture_whose_commit_a_rule_refuses_is_told_to_change_and_writes_nothing() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("thing:standing-desk", "Standing desk").await;
     s.call(
@@ -226,11 +226,11 @@ async fn a_capture_whose_due_moment_could_not_come_off_is_told_to_change() {
         "sets": {"ended": "kept"}, "request_id": "capture-9",
     });
 
-    story.refuses_every_commit_of("clear_due", RULE);
+    story.refuses_whole_commits(RULE);
     change_naming_the_rule(&s.refused("capture", args.clone()).await);
     s.recall("thing:standing-desk")
         .await
-        .says("The operator keeps the desk.");
+        .never_says("The operator keeps the desk.");
     change_naming_the_rule(&s.refused("capture", args).await);
 }
 
@@ -293,7 +293,7 @@ fn paragraph() -> String {
 }
 
 #[tokio::test]
-async fn a_section_move_whose_first_piece_was_refused_is_told_to_change() {
+async fn a_section_move_whose_append_was_refused_is_told_to_change() {
     let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
     let mut text = String::from("# A\n\nalpha.\n\n# B\n\n");
@@ -324,7 +324,7 @@ async fn a_section_move_whose_first_piece_was_refused_is_told_to_change() {
         "address": address_of("# B"), "after": address_of("# C"), "request_id": "move-9",
     });
 
-    story.refuses_every_commit_of("chunk-0", RULE);
+    story.refuses_whole_commits(RULE);
     change_naming_the_rule(&s.refused("update_fact", args.clone()).await);
     change_naming_the_rule(&s.refused("update_fact", args).await);
 }

@@ -1,134 +1,72 @@
-//! **The review mark an archive by defrag earns, written as a named part of the
-//! archive's request.** An archive by defrag is a review: the thing it
-//! archived on is marked reviewed in the same act, or the answer says the mark
-//! did not land. The mark is one part of the call, so a resend under the same
-//! `request_id` finds the archive written and makes the mark once. A mark that
-//! failed is never a discarded nested call (rules 130 and 498).
+//! **The review mark an archive by defrag earns, committed beside the archive.**
+//! An archive by defrag is a review: the thing it archived on is marked reviewed
+//! in the same append, as a companion of the archive. A thing is marked by ONE
+//! standing record, rewritten in place by every later mark, so a mark neither
+//! grows the thing nor leaves a trail of them.
 
-use jojobot_domain::request::{self, Part};
-use rmcp::handler::server::wrapper::Parameters;
+use jojobot_domain::log::claims::ReviewMark;
+use jojobot_domain::memory::review;
 
-use super::update_entity::UpdateEntityArgs;
 use super::*;
-use crate::stopped::Stopped;
-
-/// What the claim part of an archive by defrag keeps in its note, so a resend
-/// knows the mark is still owed.
-pub(crate) const MARKS_REVIEWED: &str = "marks_reviewed";
-
-/// The name of the part that makes the mark.
-const MARK_PART: &str = "review_mark";
-
-/// **The note the claim part keeps**, from what the write will do after it lands:
-/// take the stored due moment off a finished thing, and mark what defrag
-/// archived. Neither is `None`, and a write that only clears keeps the one word it
-/// always kept.
-pub(crate) fn claim_note(clears_due_on: bool, marks_reviewed: bool) -> Option<String> {
-    let mut words = Vec::new();
-    if clears_due_on {
-        words.push(super::due::CLEARS_DUE_ON);
-    }
-    if marks_reviewed {
-        words.push(MARKS_REVIEWED);
-    }
-    (!words.is_empty()).then(|| words.join(","))
-}
-
-/// Whether a claim part's note holds `word`.
-pub(crate) fn note_holds(note: Option<&str>, word: &str) -> bool {
-    note.is_some_and(|note| note.split(',').any(|held| held == word))
-}
-
-/// Whether the work in flight is the mark itself.
-pub(crate) fn within_the_mark() -> bool {
-    request::within_part(MARK_PART)
-}
-
-/// How the mark went.
-pub(crate) enum Marked {
-    /// The thing is marked reviewed, by this call or by an earlier one under the id.
-    Made,
-    /// The mark was not made: the words that say why, and the cause that decides
-    /// who fixes it.
-    NotMade(String, crate::stopped::Stopped),
-}
 
 impl Jojobot {
-    /// **Mark the thing defrag archived on as reviewed**, as the part
-    /// `review_mark` of the call in flight. A part an earlier call wrote does not
-    /// run again.
-    pub(crate) async fn mark_what_defrag_archived(
+    /// **The mark an archive by defrag earns on `subject`**: a rewrite of the
+    /// standing mark when the thing holds one, the first mark otherwise. A read of
+    /// the thing that fails refuses the archive (rule 130): taken as "no standing
+    /// record", it would write a second one beside it.
+    pub(crate) async fn review_mark_for(
         &self,
         subject: &EntityId,
-        sid: Option<String>,
-    ) -> Marked {
-        let mark = UpdateEntityArgs {
-            receipt_input: None,
-            handle: subject.as_str().to_string(),
-            reviewed: Some(true),
-            sid,
-            request_id: None,
-            name: None,
-            aliases: None,
-            source: None,
-            crm: None,
-            sets: None,
-            override_token: None,
-            override_reason: None,
+        caller: &EntityId,
+        session: &str,
+        day: jiff::civil::Date,
+    ) -> Result<Option<ReviewMark>, MemoryError> {
+        let Some((key, moment)) = self.review_stamp(caller) else {
+            return Ok(None);
         };
-        let write = Box::pin(self.update_entity(Parameters(mark)));
-        match request::part(MARK_PART, None, write).await {
-            Part::Recorded(_) => Marked::Made,
-            Part::Ran(Err(error)) => {
-                Marked::NotMade(error.message.to_string(), Stopped::of_error(&error))
-            }
-            Part::Ran(Ok(answered)) => {
-                let body = answered.core();
-                if body["status"] == "blocked" {
-                    Marked::NotMade(
-                        body["how_to_proceed"]
-                            .as_str()
-                            .unwrap_or("the mark was refused")
-                            .to_string(),
-                        Stopped::of_answer(&answered),
+        let standing = match self.reads.recall(subject) {
+            Ok(facts) => facts.into_iter().find(|fact| {
+                fact.status == FactStatus::Active && review::is_review_mark(&fact.fields)
+            }),
+            Err(MemoryError::UnknownEntity { .. }) => None,
+            Err(error) => return Err(error),
+        };
+        let stamp = [(key, moment)];
+        Ok(Some(match standing {
+            Some(standing) => ReviewMark::Patch {
+                address: standing.address(),
+                patch: FactPatch {
+                    fields: stamp.iter().cloned().collect(),
+                    derived: stamp.iter().map(|(key, _)| key.clone()).collect(),
+                    session: Some(session.to_string()),
+                    ..Default::default()
+                },
+                caller: caller.clone(),
+            },
+            None => {
+                let mut fields = review::settings_fields(stamp.iter().cloned().collect());
+                fields.insert(review::REVIEW_MARK.to_string(), "true".to_string());
+                ReviewMark::First(NewFact {
+                    derived: stamp.iter().map(|(key, _)| key.clone()).collect(),
+                    verb_labels: [
+                        review::SETTINGS_RECORD.to_string(),
+                        review::REVIEW_MARK.to_string(),
+                    ]
+                    .into(),
+                    fields,
+                    session: Some(session.to_string()),
+                    ..NewFact::about(
+                        subject.clone(),
+                        format!("Reviewed @{}.", subject.as_str()),
+                        day,
                     )
-                } else {
-                    Marked::Made
-                }
+                })
             }
-        }
-    }
-
-    /// **The answer for a call under a `request_id` whose archive landed and whose
-    /// mark did not**: the call is not finished, and the same call sent again
-    /// makes the mark once.
-    pub(crate) fn mark_still_owed(&self, why: &str, cause: &Stopped) -> Answer {
-        crate::caller::handle_declined(
-            "update_fact",
-            cause.unfinished(
-                &format!(
-                    "The claim was archived, and the review mark it earns was not made ({why})."
-                ),
-                "Send the same call again with the same request_id and it makes the mark once.",
-            ),
-        )
+        }))
     }
 }
 
-/// **What the receipt says about the mark.**
-pub(crate) fn marked_layers(marked: &Marked) -> Vec<crate::answer::compose::Layer> {
-    use crate::answer::compose::Layer;
-    let core = |name, body| vec![Layer::core(name, body)];
-    match marked {
-        Marked::Made => core("reviewed", true.into()),
-        Marked::NotMade(why, _) => core(
-            "review_mark_not_made",
-            format!(
-                "The claim was archived, and the review mark an archive by defrag earns was \
-                 not made, so the thing is still in the review queue ({why}). Mark it with \
-                 `update_entity` and `reviewed: true` on that thing"
-            )
-            .into(),
-        ),
-    }
+/// **What the receipt says about the mark** an archive by defrag earned.
+pub(crate) fn reviewed_layers() -> Vec<crate::answer::compose::Layer> {
+    vec![crate::answer::compose::Layer::core("reviewed", true.into())]
 }

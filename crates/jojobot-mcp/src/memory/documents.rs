@@ -42,56 +42,6 @@ pub(crate) struct MovePlan {
     pub(crate) rest: Vec<(FactAddress, &'static str, String)>,
 }
 
-impl MovePlan {
-    /// **The chunks a move writes after the section, as text**: kept in the note
-    /// of the section's part so a resend under the same `request_id` finishes the
-    /// same move. It also says whether the edit that moves the section ends what
-    /// the document owed, which the resend takes off once the move is done.
-    pub(crate) fn frozen_for(&self, clears_due_on: bool) -> String {
-        let mut plan = serde_json::json!({
-            "rest": self
-                .rest
-                .iter()
-                .map(|(chunk, key, value)| serde_json::json!([chunk.to_string(), value, key]))
-                .collect::<Vec<_>>(),
-        });
-        if clears_due_on {
-            plan[super::due::CLEARS_DUE_ON] = true.into();
-        }
-        plan.to_string()
-    }
-
-    /// Whether a frozen plan says its edit also ended what the document owed.
-    pub(crate) fn thawed_clears_due_on(note: &str) -> bool {
-        serde_json::from_str::<serde_json::Value>(note)
-            .ok()
-            .is_some_and(|plan| plan[super::due::CLEARS_DUE_ON] == true)
-    }
-
-    /// The chunks a frozen plan names, or `None` for a note that is not one.
-    pub(crate) fn thawed(note: &str) -> Option<Vec<(FactAddress, &'static str, String)>> {
-        serde_json::from_str::<serde_json::Value>(note)
-            .ok()?
-            .get("rest")?
-            .as_array()?
-            .iter()
-            .map(|pair| {
-                let pair = pair.as_array()?;
-                // A plan an earlier build kept names chunks only, by their order.
-                let key = match pair.get(2).and_then(serde_json::Value::as_str) {
-                    Some(key) if key == document::EDGES => document::EDGES,
-                    _ => document::ORDER,
-                };
-                Some((
-                    FactAddress::parse(pair.first()?.as_str()?).ok()?,
-                    key,
-                    pair.get(1)?.as_str()?.to_string(),
-                ))
-            })
-            .collect()
-    }
-}
-
 /// **One write a restore makes.**
 enum Step {
     /// A section that stands is edited back to its wording.
@@ -954,7 +904,5 @@ pub(crate) fn stopped_with(
 
 #[cfg(test)]
 mod resend_move_tests;
-#[cfg(test)]
-mod stalled_move_tests;
 #[cfg(test)]
 mod tests;

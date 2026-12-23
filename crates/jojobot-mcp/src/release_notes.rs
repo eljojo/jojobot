@@ -1075,7 +1075,7 @@ mod tests {
         a_bot(&memory, &unfailing, "marge").await;
         let mailboxes: Arc<Mail> = FailsOnce::over(&memory, "homer", Fault::Nothing);
 
-        let logged = logged_during(pass(&[("tick", ONE)], &memory, &mailboxes)).await;
+        let logged = logged_during(Box::pin(pass(&[("tick", ONE)], &memory, &mailboxes))).await;
         assert!(
             from_the_system(&mailboxes, "homer").await.is_empty(),
             "the failed post left nothing"

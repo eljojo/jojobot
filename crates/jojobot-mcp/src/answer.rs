@@ -188,13 +188,6 @@ impl FixBy {
     /// so the word is read before the prose.
     pub(crate) const KEY: &'static str = "fix_by";
 
-    /// The word a token on the wire names, or nothing when it names none.
-    pub(crate) fn of_token(token: &str) -> Option<FixBy> {
-        [FixBy::Retry, FixBy::Change, FixBy::Person]
-            .into_iter()
-            .find(|word| word.as_token() == token)
-    }
-
     /// The word on the wire.
     pub(crate) fn as_token(self) -> &'static str {
         match self {
@@ -266,17 +259,6 @@ impl WayForward {
         }
         body["how_to_proceed"] = self.text.as_str().into();
     }
-}
-
-/// **The word a protocol error carries**, as [`protocol_error`] put it in its
-/// `data`, or nothing when it carries none.
-pub(crate) fn fix_by_of(error: &McpError) -> Option<FixBy> {
-    error
-        .data
-        .as_ref()?
-        .get(FixBy::KEY)?
-        .as_str()
-        .and_then(FixBy::of_token)
 }
 
 /// Build native protocol errors with their metadata before they leave a lane.

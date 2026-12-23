@@ -246,7 +246,7 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
             // capture with none is a row write that emits no claims event, which the
             // State the fold refreshes from never learns of. So the capture runs
             // inside one, and the count is the cost of the refresh it reaches.
-            let (statements, millis) = measured(
+            let (statements, millis) = Box::pin(measured(
                 &counter,
                 jojobot_domain::log::claims::job::within(
                     jojobot_domain::log::claims::job::test_job(
@@ -254,7 +254,7 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
                     ),
                     put(&layer, claim(thing, &owner, 1000, None)),
                 ),
-            )
+            ))
             .await;
             writeln!(
                 std::io::stdout(),

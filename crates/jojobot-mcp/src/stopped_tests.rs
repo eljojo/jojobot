@@ -2,44 +2,19 @@
 //! The verbs' own cases (`resend_advice`, `request_ids_in_parts`) travel the
 //! surface; these hold the decision where it is made.
 
-use crate::answer::{FixBy, WayForward, protocol_error};
+use crate::answer::{FixBy, WayForward};
 use crate::stopped::Stopped;
 use jojobot_domain::mailbox::MailboxError;
 use jojobot_domain::memory::MemoryError;
 use jojobot_domain::session::SessionError;
-use rmcp::ErrorData as McpError;
-
-/// Judge PORT: an_error_is_told_as_the_cause_its_own_word_names.
-/// The old per-item Finish builder is retired; the shared classifier and advice remain.
-/// Sabotage: classify a protocol change error as Store or discard its message.
-#[test]
-fn an_error_is_told_as_the_cause_its_own_word_names() {
-    let outage = crate::answer::lane_error(MemoryError::Store("down".into()));
-    assert!(matches!(Stopped::of_error(&outage), Stopped::Store));
-    let refusal =
-        crate::answer::lane_error(MemoryError::Refused("the store refused the row".into()));
-    let Stopped::Refused(why) = Stopped::of_error(&refusal) else {
-        panic!("a store refusal is told as a refusal");
-    };
-    assert!(why.contains("refused"), "the error's own words: {why}");
-    assert_eq!(
-        why,
-        refusal.message.as_ref(),
-        "the protocol message is retained whole"
-    );
-    let (word, _) = word_and_text(
-        Stopped::of_error(&refusal).unfinished("The write landed.", "Send it again."),
-    );
-    assert_eq!(word, Some(FixBy::Change));
-    let other = McpError::internal_error("a bug", None);
-    assert!(matches!(Stopped::of_error(&other), Stopped::Unexplained));
-}
 
 fn word_and_text(way: WayForward) -> (Option<FixBy>, String) {
     let mut body = serde_json::json!({});
     way.write_into(&mut body);
     (
-        body[FixBy::KEY].as_str().and_then(FixBy::of_token),
+        [FixBy::Retry, FixBy::Change, FixBy::Person]
+            .into_iter()
+            .find(|word| Some(word.as_token()) == body[FixBy::KEY].as_str()),
         body["how_to_proceed"].as_str().unwrap_or_default().into(),
     )
 }
@@ -76,54 +51,6 @@ fn a_store_failure_is_store_a_refusal_keeps_its_words_and_damage_is_unexplained(
             what: "x".into(),
             things: Vec::new()
         }),
-        Stopped::Unexplained
-    ));
-}
-
-/// **An answer that is a refusal carries its word and words into the cause**, and
-/// a protocol error does the same from its `data`.
-#[test]
-fn an_answer_and_a_protocol_error_give_the_cause_their_word_names() {
-    let blocked = |word: Option<FixBy>| {
-        let mut body = serde_json::json!({"status": "blocked", "how_to_proceed": "say it"});
-        if let Some(word) = word {
-            body[FixBy::KEY] = word.as_token().into();
-        }
-        crate::answer::json_result(&body).expect("an answer")
-    };
-    assert!(matches!(
-        Stopped::of_answer(&blocked(Some(FixBy::Retry))),
-        Stopped::Store
-    ));
-    assert!(matches!(
-        Stopped::of_answer(&blocked(Some(FixBy::Change))),
-        Stopped::Refused(_)
-    ));
-    // A blocked answer with no word is a refusal of the call.
-    match Stopped::of_answer(&blocked(None)) {
-        Stopped::Refused(why) => assert_eq!(why, "say it"),
-        other => panic!("{other:?}"),
-    }
-    let error = |word| {
-        protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            "it ended",
-            None,
-            "ProtocolError",
-            Some(word),
-        )
-    };
-    assert!(matches!(
-        Stopped::of_error(&error(FixBy::Retry)),
-        Stopped::Store
-    ));
-    assert!(matches!(
-        Stopped::of_error(&error(FixBy::Person)),
-        Stopped::Unexplained
-    ));
-    // An error with no word is not told as either.
-    assert!(matches!(
-        Stopped::of_error(&McpError::internal_error("it ended", None)),
         Stopped::Unexplained
     ));
 }

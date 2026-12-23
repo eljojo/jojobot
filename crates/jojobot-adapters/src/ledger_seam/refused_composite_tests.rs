@@ -441,7 +441,7 @@ async fn refused_claimed_edit(drop_thought: bool) {
             .await
         }
     };
-    let (edited, first) = under_the_id(patch("First edit"), claim("red"))
+    let (edited, first) = Box::pin(under_the_id(patch("First edit"), claim("red")))
         .await
         .unwrap()
         .written()
@@ -459,7 +459,7 @@ async fn refused_claimed_edit(drop_thought: bool) {
         second.drop = Some(first.address());
         second.drop_because = Some("replace the old thought".into());
     }
-    let refused = under_the_id(patch("Refused edit"), second)
+    let refused = Box::pin(under_the_id(patch("Refused edit"), second))
         .await
         .unwrap_err();
     assert!(matches!(refused, MemoryError::Conflict), "{refused:?}");
@@ -497,12 +497,12 @@ async fn refused_claimed_edit(drop_thought: bool) {
 
 #[tokio::test]
 async fn an_edit_refused_at_a_spent_request_leaves_no_claim_over_the_log() {
-    refused_claimed_edit(false).await;
+    Box::pin(refused_claimed_edit(false)).await;
 }
 
 #[tokio::test]
 async fn an_edit_refused_at_a_spent_request_restores_a_dropped_thought_over_the_log() {
-    refused_claimed_edit(true).await;
+    Box::pin(refused_claimed_edit(true)).await;
 }
 
 /// What a refused composite has to leave as it was: the log's batches, the entities listed and

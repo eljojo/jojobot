@@ -816,3 +816,18 @@ async fn a_repeated_set_does_not_rewrite_a_shape_changed_between_its_reads() {
     let appended = after.iter().find(|fact| fact.address() != address).unwrap();
     assert_eq!(appended.fields.get("agent").map(String::as_str), Some("a3"));
 }
+
+/// **What a call said, whether it answered or refused.** A refusal is an error of the
+/// protocol; its word and its message are what a caller reads, so they are read as a body.
+pub(crate) fn told<T: crate::harness::TestReply>(
+    answered: Result<T, rmcp::ErrorData>,
+) -> serde_json::Value {
+    match answered {
+        Ok(result) => crate::harness::json_of(&result),
+        Err(refused) => {
+            let mut body = refused.data.clone().unwrap_or_default();
+            body["how_to_proceed"] = refused.message.to_string().into();
+            body
+        }
+    }
+}

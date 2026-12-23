@@ -250,14 +250,13 @@ async fn due_on(s: &Session, handle: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// **A rewrite that finishes a thing, cut before the stored due moment came off,
-/// is finished by the same call again.** Gamma's own "Set status" record is
-/// rewritten to `done`, which ends what the work owes, and the step that takes the
-/// due moment off fails once. The call says the status landed and asks for a
-/// resend; the resend, with the same `request_id`, takes the due moment off and
-/// writes the status no second time.
+/// **A rewrite that finishes a thing and the taking off of its stored due moment
+/// commit as one write.** Gamma's own "Set status" record is rewritten to `done`,
+/// which ends what the work owes. The commit fails once: nothing of it is stored,
+/// and the call says to send it again. The resend, with the same `request_id`,
+/// writes the status and takes the due moment off in one append.
 #[tokio::test]
-async fn a_cut_rewrite_that_ends_what_is_owed_is_finished_by_the_same_call_again() {
+async fn a_failed_rewrite_that_ends_what_is_owed_is_written_whole_by_the_same_call_again() {
     let story = Story::begin("bot:otto").await;
     let (gamma, _) = gamma_and_marge(&story).await;
     gamma.add("work:handcart", "Handcart").await;
@@ -287,13 +286,18 @@ async fn a_cut_rewrite_that_ends_what_is_owed_is_finished_by_the_same_call_again
 
     let ending = json!({"handle": "work:handcart", "sets": {"status": "done"},
                         "request_id": "s1"});
-    story.fails_the_next_commit_of("clear_due");
+    story.fails_the_next_whole_commit();
     let stopped = gamma.refused("update_entity", ending.clone()).await.json();
     assert_eq!(stopped["fix_by"], "retry", "{stopped}");
     assert_eq!(
         due_on(&gamma, "work:handcart").await.as_deref(),
         Some("2099-12-01"),
-        "the step that failed has not run"
+        "the failed commit stored nothing"
+    );
+    assert_eq!(
+        set_records(&gamma, "work:handcart").await[0]["sets"]["status"],
+        "next",
+        "the failed commit stored nothing"
     );
 
     let finished = gamma.call("update_entity", ending).await.json();
@@ -311,145 +315,4 @@ async fn a_cut_rewrite_that_ends_what_is_owed_is_finished_by_the_same_call_again
     );
     assert_eq!(after[0]["address"], json!(own_address), "{after:?}");
     assert_eq!(after[0]["sets"]["status"], "done", "{after:?}");
-}
-
-/// The collection number survives a rename; the old spelling may name a new
-/// member with the same local fact number, but cannot redirect the cut write.
-async fn a_cut_rewrite_after_a_rename(reuse: bool, edit_fact: bool) {
-    let story = Story::begin("bot:otto").await;
-    let (gamma, _) = gamma_and_marge(&story).await;
-    for (handle, name) in [("topic:alpha", "Carts"), ("topic:beta", "Boats")] {
-        gamma.add(handle, name).await;
-        gamma
-            .call(
-                "capture",
-                json!({"subject": handle, "content": "numbers its members",
-                       "provenance": "testimony", "sets": {"numbers_by": "number"}}),
-            )
-            .await;
-    }
-    let seed = |parent: &str, name: &str| {
-        let gamma = &gamma;
-        let parent = parent.to_string();
-        let name = name.to_string();
-        async move {
-            let mut adding = json!({"kind": "work", "handle": "handcart", "name": name,
-                                    "source": "user-named", "parent": parent,
-                                    "sets": {"number": "1"}});
-            if parent == "topic:beta" {
-                let token = gamma
-                    .refused("add_entity", adding.clone())
-                    .await
-                    .advised("override_token");
-                adding["override_token"] = token.into();
-                adding["override_reason"] =
-                    "A different numbered member, the rowboat, reuses the vacated spelling.".into();
-            }
-            gamma.call("add_entity", adding).await;
-            gamma
-                .call(
-                    "capture",
-                    json!({"subject": "work:handcart", "content": "due in December",
-                           "provenance": "testimony", "sets": {"runs_out": "2099-12-01"}}),
-                )
-                .await;
-            gamma
-                .call(
-                    "update_entity",
-                    json!({"handle": "work:handcart", "sets": {"status": "next"}}),
-                )
-                .await;
-            set_records(gamma, "work:handcart").await[0]["address"]
-                .as_str()
-                .expect("the status claim's address")
-                .to_string()
-        }
-    };
-    let address = seed("topic:alpha", "Handcart").await;
-    let (verb, ending) = if edit_fact {
-        (
-            "update_fact",
-            json!({"address": address, "sets": {"status": "done"},
-                              "request_id": "end-cart"}),
-        )
-    } else {
-        (
-            "update_entity",
-            json!({"handle": "work:handcart", "sets": {"status": "done"},
-                                "request_id": "end-cart"}),
-        )
-    };
-    story.fails_the_next_commit_of("clear_due");
-    let cut = gamma.refused(verb, ending.clone()).await.json();
-    assert_eq!(cut["fix_by"], "retry", "{cut}");
-    gamma
-        .call(
-            "rename_entity",
-            json!({"handle": "work:handcart", "to": "work:omega"}),
-        )
-        .await;
-    let numbered = gamma.recall("topic:alpha/1").await.json();
-    assert_eq!(numbered["objects"][0]["id"], "work:omega");
-    let current_address = format!("work:omega#{}", address.split_once('#').unwrap().1);
-    let history = gamma
-        .call("recall", json!({"history_record": current_address}))
-        .await
-        .json();
-    let writes_before = history["objects"][0]["record_history"]["writes"].clone();
-    assert_eq!(
-        due_on(&gamma, "work:omega").await.as_deref(),
-        Some("2099-12-01")
-    );
-    if reuse {
-        let reused = seed("topic:beta", "Rowboat").await;
-        assert_eq!(
-            reused, address,
-            "the new owner has the same local claim number"
-        );
-        assert_eq!(
-            due_on(&gamma, "work:handcart").await.as_deref(),
-            Some("2099-12-01")
-        );
-    }
-    let finished = gamma.call(verb, ending).await.json();
-    if edit_fact {
-        assert_eq!(finished["address"], current_address, "{finished}");
-        assert_eq!(finished["id"], "work:omega", "{finished}");
-    } else {
-        assert_eq!(finished["id"], "work:omega", "{finished}");
-    }
-    assert_eq!(due_on(&gamma, "work:omega").await, None);
-    let history = gamma
-        .call("recall", json!({"history_record": current_address}))
-        .await
-        .json();
-    assert_eq!(
-        history["objects"][0]["record_history"]["writes"], writes_before,
-        "resuming does not rewrite status again: {history}"
-    );
-    if reuse {
-        assert_eq!(
-            due_on(&gamma, "work:handcart").await.as_deref(),
-            Some("2099-12-01")
-        );
-        assert_eq!(
-            set_records(&gamma, "work:handcart").await[0]["sets"]["status"],
-            "next"
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_cut_rewrite_resumes_after_its_numbered_member_is_renamed() {
-    a_cut_rewrite_after_a_rename(false, false).await;
-}
-
-#[tokio::test]
-async fn a_cut_rewrite_resumes_after_its_old_spelling_is_reused() {
-    a_cut_rewrite_after_a_rename(true, false).await;
-}
-
-#[tokio::test]
-async fn a_cut_fact_rewrite_resumes_after_its_old_spelling_is_reused() {
-    a_cut_rewrite_after_a_rename(true, true).await;
 }

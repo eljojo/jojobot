@@ -9,9 +9,7 @@
 //! call again", tells a caller to resend into a refusal for ever (rules 130, 466,
 //! 498, 598). Every verb keeps the error and asks [`Stopped`].
 
-use crate::Answer;
 use crate::answer::{FixBy, WayForward};
-use rmcp::ErrorData as McpError;
 
 /// **Why a step stopped**, which decides who fixes it.
 #[derive(Clone, Debug)]
@@ -38,30 +36,9 @@ impl Stopped {
         }
     }
 
-    /// The cause of a protocol error, from the word it wears in its `data`.
-    pub(crate) fn of_error(error: &McpError) -> Stopped {
-        Stopped::of_word(crate::answer::fix_by_of(error), error.message.as_ref())
-    }
-
     /// The cause of a lane's error (memory, mailbox or session), from its own word.
     pub(crate) fn of_lane<E: crate::answer::LaneError>(error: &E) -> Stopped {
         Stopped::of_word(error.fix_by(), error.to_string())
-    }
-
-    /// **The cause of a refusal that came back as an answer**, from the word and
-    /// the way forward its body carries. An answer that is no refusal has no
-    /// cause; the caller asks only of an answer that stopped its step.
-    pub(crate) fn of_answer(answer: &Answer) -> Stopped {
-        let body = answer.core();
-        let word = body[FixBy::KEY].as_str().and_then(FixBy::of_token);
-        let words = body["how_to_proceed"]
-            .as_str()
-            .unwrap_or("the step was refused");
-        match (word, body["status"] == "blocked") {
-            // A blocked answer with no word is a refusal of the call.
-            (None, true) => Stopped::Refused(words.to_string()),
-            (word, _) => Stopped::of_word(word, words),
-        }
     }
 
     /// **The way forward of a call under a `request_id` whose write landed and

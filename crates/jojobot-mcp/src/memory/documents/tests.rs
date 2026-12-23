@@ -1005,9 +1005,10 @@ async fn a_move_behind_a_chunk_whose_heading_is_gone_is_refused_and_writes_nothi
     assert_ne!(json_of(&moved)["status"], "blocked", "{moved:?}");
 }
 
-/// **A move that stops partway says what moved, and the same call finishes it.**
+/// **A move the store refuses writes none of it, and the same call again makes
+/// it whole.**
 #[tokio::test]
-async fn a_move_that_stops_partway_is_finished_by_sending_it_again() {
+async fn a_move_the_store_refuses_writes_none_of_it_and_sending_it_again_finishes_it() {
     let paragraph = "word ".repeat(400);
     let mut big = String::from("# Big\n\n");
     for _ in 0..60 {
@@ -1021,25 +1022,16 @@ async fn a_move_that_stops_partway_is_finished_by_sending_it_again() {
     let big_head = address_of(&healthy, "document:alpha", "# Big").await;
     let last = address_of(&healthy, "document:alpha", "# Last").await;
 
-    // The store takes the section's own place and stops before the rest.
-    store.refuse_after("document:alpha", 1);
-    let stopped = healthy
+    store.refuse_after("document:alpha", 0);
+    healthy
         .update_fact(Parameters(UpdateFactArgs {
             after: Some(last.clone()),
             ..update_args(&big_head)
         }))
         .await
-        .expect_err("a store that stopped is an error");
-    let data = stopped.data.clone().expect("the error carries data");
-    assert_eq!(data["moved"].as_array().map(Vec::len), Some(1), "{data}");
-    assert!(data["not_moved"].as_u64().is_some_and(|n| n >= 1), "{data}");
-    assert!(
-        stopped.message.contains("same call again"),
-        "{}",
-        stopped.message
-    );
-
+        .expect_err("a store that refused is an error");
     store.lift();
+    assert_eq!(read_all(&healthy, "document:alpha").await, text);
     let finished = move_section(&healthy, &big_head, &last).await;
     assert_ne!(json_of(&finished)["status"], "blocked", "{finished:?}");
     assert_eq!(
@@ -1992,42 +1984,6 @@ fn sections_that_share_an_order_key_read_in_the_order_of_their_ids() {
         .collect();
 
     assert_eq!(read, ["f9", "f2", "f7"]);
-}
-
-/// **A move's plan keeps the seams it writes, and a plan an earlier build kept
-/// still reads.** The writes after the section's own are chunks (an order key) and
-/// the leads of neighbours (edges). Frozen and thawed, each keeps its key; a note
-/// of the earlier form, which named chunks by their order alone, is read as
-/// orders.
-#[tokio::test]
-async fn a_moves_plan_keeps_its_seams_and_an_older_plan_still_reads() {
-    // An address is judged against the kinds the build knows, so a handler is made
-    // first, as every case here does.
-    let _jojobot = handler();
-    let at = |local: &str| {
-        FactAddress::new(
-            jojobot_domain::memory::EntityId("document:alpha".into()),
-            jojobot_domain::memory::FactId(local.into()),
-        )
-    };
-    let (chunk, neighbour) = (at("f2"), at("f3"));
-    let plan = MovePlan {
-        head_order: "V".into(),
-        head_edges: None,
-        rest: vec![
-            (chunk.clone(), "order", "W".into()),
-            (neighbour.clone(), "edges", "\\n\\n;;;".into()),
-        ],
-    };
-    let thawed = MovePlan::thawed(&plan.frozen_for(true)).expect("the plan reads");
-    assert_eq!(thawed, plan.rest);
-    assert!(MovePlan::thawed_clears_due_on(&plan.frozen_for(true)));
-    assert!(!MovePlan::thawed_clears_due_on(&plan.frozen_for(false)));
-    let older = serde_json::json!({"rest": [["document:alpha#f2", "W"]]}).to_string();
-    assert_eq!(
-        MovePlan::thawed(&older).expect("an older plan reads"),
-        vec![(chunk, "order", "W".to_string())]
-    );
 }
 
 struct UnstampedDocumentWrites {

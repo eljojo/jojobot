@@ -40,6 +40,8 @@ mod fillers;
 #[cfg(test)]
 mod fillers_tests;
 #[cfg(test)]
+mod former_parts_tests;
+#[cfg(test)]
 mod generation_witnesses;
 #[cfg(test)]
 mod keys_kept_tests;

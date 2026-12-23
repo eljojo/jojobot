@@ -546,7 +546,7 @@ async fn a_first_post_to_the_operator_whose_box_failed_to_open_is_sent_again_and
 }
 
 #[tokio::test]
-async fn a_capture_that_ends_what_is_owed_is_finished_by_sending_it_again() {
+async fn a_capture_that_ends_what_is_owed_is_written_whole_by_sending_it_again() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     let s = s.asking_whole();
     async fn due(s: &super::dsl::Session) -> serde_json::Value {
@@ -594,21 +594,20 @@ async fn a_capture_that_ends_what_is_owed_is_finished_by_sending_it_again() {
         "sets": {"ended": "kept"}, "request_id": "capture-1",
     });
 
-    // ── the claim lands, and the stored due moment stays on the thing ───────
-    story.fails_the_next_commit_of("clear_due");
+    // ── the commit fails: no claim, and the stored due moment stays ─────────
+    story.fails_the_next_whole_commit();
     let first = s.refused("capture", args.clone()).await;
     first.holds_at("/fix_by", "retry");
     s.recall("thing:standing-desk")
         .await
-        .says("The operator keeps the desk.");
+        .never_says("The operator keeps the desk.");
     assert_eq!(due(&s).await, "2026-03-08");
 
-    // ── the same call again takes it off, and writes the claim once ─────────
+    // ── the same call again writes the claim and takes the moment off ───────
     let finished = s.call("capture", args.clone()).await.json();
-    assert_eq!(finished["repeat"], true, "{finished}");
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["claim"]),
+    assert!(finished["address"].is_string(), "{finished}");
+    assert!(
+        finished.get("parts_already_written").is_none(),
         "{finished}"
     );
     owed().await.never_says("thing:standing-desk");
@@ -794,7 +793,8 @@ async fn sealed_batch_story_a_failed_long_section_retries_with_every_chunk_linke
 }
 
 #[tokio::test]
-async fn a_section_moved_with_its_cut_pieces_is_finished_in_the_places_the_first_call_chose() {
+async fn a_section_moved_with_its_cut_pieces_lands_whole_when_the_resend_follows_a_refused_append()
+{
     let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("document:homer", "Fryer manual").await;
     let mut text = String::from("# A\n\nalpha.\n\n# B\n\n");
@@ -825,17 +825,15 @@ async fn a_section_moved_with_its_cut_pieces_is_finished_in_the_places_the_first
         "address": address_of("# B"), "after": address_of("# C"), "request_id": "move-1",
     });
 
-    // ── the section moves, and the first piece that follows it does not ─────
-    story.fails_the_next_commit_of("chunk-0");
+    // ── the whole commit is refused: the section stays where it was ─────────
+    story.fails_the_next_whole_commit();
     let first = s.refused("update_fact", args.clone()).await;
     first.holds_at("/fix_by", "retry");
 
-    // ── the same call again moves the rest, where the first call chose ──────
+    // ── the same call again makes the whole move in one append ──────────────
     let finished = s.call("update_fact", args.clone()).await.json();
-    assert_eq!(finished["repeat"], true, "{finished}");
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["section"]),
+    assert!(
+        finished.get("parts_already_written").is_none(),
         "{finished}"
     );
     let mut read = String::new();
@@ -983,8 +981,9 @@ async fn a_compaction_report_whose_total_failed_is_sent_again_and_marks_the_run_
 }
 
 #[tokio::test]
-async fn an_edit_that_ends_what_is_owed_is_finished_by_sending_it_again() {
+async fn an_edit_that_ends_what_is_owed_is_written_whole_by_sending_it_again() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
     s.add("thing:standing-desk", "Standing desk").await;
     let carrier = s
         .call(
@@ -1008,18 +1007,17 @@ async fn an_edit_that_ends_what_is_owed_is_finished_by_sending_it_again() {
         "address": carrier, "sets": {"ended": "kept"}, "request_id": "edit-1",
     });
 
-    // ── the edit lands, the stored due moment stays, and the call says so ───
-    story.fails_the_next_commit_of("clear_due");
+    // ── the commit fails: nothing is stored ─────────────────────────────────
+    story.fails_the_next_whole_commit();
     let first = s.refused("update_fact", args.clone()).await;
     first.holds_at("/fix_by", "retry");
     stored().await.says("2026-03-08");
 
     // ── the same call again takes it off, and writes the edit once ──────────
     let finished = s.call("update_fact", args.clone()).await.json();
-    assert_eq!(finished["repeat"], true, "{finished}");
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["claim"]),
+    assert!(finished["address"].is_string(), "{finished}");
+    assert!(
+        finished.get("parts_already_written").is_none(),
         "{finished}"
     );
     stored().await.never_says("2026-03-08");
@@ -1031,8 +1029,9 @@ async fn an_edit_that_ends_what_is_owed_is_finished_by_sending_it_again() {
 }
 
 #[tokio::test]
-async fn an_entity_edit_that_ends_what_is_owed_is_finished_by_sending_it_again() {
+async fn an_entity_edit_that_ends_what_is_owed_is_written_whole_by_sending_it_again() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
     s.add("thing:standing-desk", "Standing desk").await;
     s.call(
         "capture",
@@ -1054,16 +1053,15 @@ async fn an_entity_edit_that_ends_what_is_owed_is_finished_by_sending_it_again()
         "handle": "thing:standing-desk", "sets": {"ended": "kept"}, "request_id": "edit-2",
     });
 
-    story.fails_the_next_commit_of("clear_due");
+    story.fails_the_next_whole_commit();
     let first = s.refused("update_entity", args.clone()).await;
     first.holds_at("/fix_by", "retry");
     stored().await.says("2026-03-08");
 
     let finished = s.call("update_entity", args.clone()).await.json();
-    assert_eq!(finished["repeat"], true, "{finished}");
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["claim"]),
+    assert!(finished["id"].is_string(), "{finished}");
+    assert!(
+        finished.get("parts_already_written").is_none(),
         "{finished}"
     );
     stored().await.never_says("2026-03-08");

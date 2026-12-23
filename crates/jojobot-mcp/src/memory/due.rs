@@ -175,22 +175,6 @@ pub(crate) struct Reach {
 /// stored due moment off the thing it finished.
 pub(crate) const CLEARS_DUE_ON: &str = "clears_due_on";
 
-/// **The claim of a write, armed as the first of two parts when the write
-/// finishes a thing**, so a resend finds it written and takes the stored due
-/// moment off. A write that does not finish a thing is one part, as it was.
-pub(crate) async fn writing_a_claim<F: std::future::Future>(
-    ends_what_is_owed: bool,
-    work: F,
-) -> F::Output {
-    match ends_what_is_owed {
-        true => {
-            jojobot_domain::request::armed_part("claim", Some(CLEARS_DUE_ON.to_string()), work)
-                .await
-        }
-        false => jojobot_domain::request::armed(work).await,
-    }
-}
-
 impl Jojobot {
     /// **The keys of a clear that leave the thing without them.** A clear is an
     /// event about one claim's write: it takes a key off the thing only when that

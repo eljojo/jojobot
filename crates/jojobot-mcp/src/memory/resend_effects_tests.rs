@@ -1,8 +1,7 @@
 //! **A resend leaves the session the effects a clean call leaves.** A write that
-//! ended what a thing owed fails to take the stored due moment off, answers with
-//! the retry, and the same call sent again finishes it. What the write did for
-//! the session before that point is done once, by the first call, because the
-//! finishing path rebuilds the receipt from the claim and does not run it again.
+//! ended what a thing owed is one append with its due clear. A store that refuses
+//! the append writes none of it, and the same call sent again writes all of it and
+//! points the bot at its work, as a clean call does.
 
 use super::testing::*;
 use super::update_fact::UpdateFactArgs;
@@ -10,10 +9,9 @@ use super::*;
 use crate::harness::*;
 use rmcp::handler::server::wrapper::Parameters;
 
-/// A handler whose store takes the write and refuses every commit from the
-/// `commits_fail_from`th on, so the stored due moment cannot be taken off. A write that ends
-/// what was owed commits three times: the write, the working-on of the session, and the
-/// removal of the due moment, so the third is the one a case refuses.
+/// A handler whose store takes the commits before the `commits_fail_from`th and
+/// refuses every one from it on. A write that ends what was owed is one commit with its
+/// due clear, so the first is the one a case refuses.
 fn clear_refusing(world: &Served, commits_fail_from: usize) -> Jojobot {
     handler_on(&world.over(FailsFromCommit::wrapping(commits_fail_from)))
         .with_requests(world.requests())
@@ -124,15 +122,21 @@ async fn an_edit_that_ended_what_was_owed_fills_working_on_when_the_resend_finis
         ),
         ..update_args(&address)
     };
-    let refusing = clear_refusing(&world, 3);
-    let cut = json_of(
-        &sent_under_an_id(&refusing, "update_fact", "start-and-end", || {
+    let refusing = clear_refusing(&world, 1);
+    let cut = told(
+        sent_under_an_id(&refusing, "update_fact", "start-and-end", || {
             refusing.update_fact(Parameters(edit()))
         })
-        .await
-        .expect("the first call answers"),
+        .await,
     );
     assert_eq!(cut["fix_by"], "retry", "{cut}");
+    assert!(
+        fields_of(&healthy, "work:phi")
+            .await
+            .get("due_on")
+            .is_some(),
+        "the refused commit stored nothing"
+    );
 
     let resent = json_of(
         &sent_under_an_id(&healthy, "update_fact", "start-and-end", || {
@@ -141,7 +145,8 @@ async fn an_edit_that_ended_what_was_owed_fills_working_on_when_the_resend_finis
         .await
         .expect("the resend answers"),
     );
-    assert_eq!(resent["repeat"], true, "{resent}");
+    assert!(resent["address"].is_string(), "{resent}");
+    assert!(resent.get("parts_already_written").is_none(), "{resent}");
     assert!(
         fields_of(&healthy, "work:phi")
             .await
@@ -174,15 +179,21 @@ async fn a_capture_that_ended_what_was_owed_fills_working_on_when_the_resend_fin
         ),
         ..capture_args("work:phi", "started, and nothing is owed")
     };
-    let refusing = clear_refusing(&world, 3);
-    let cut = json_of(
-        &sent_under_an_id(&refusing, "capture", "start-and-end", || {
+    let refusing = clear_refusing(&world, 1);
+    let cut = told(
+        sent_under_an_id(&refusing, "capture", "start-and-end", || {
             refusing.capture(Parameters(capture()))
         })
-        .await
-        .expect("the first call answers"),
+        .await,
     );
     assert_eq!(cut["fix_by"], "retry", "{cut}");
+    assert!(
+        fields_of(&healthy, "work:phi")
+            .await
+            .get("due_on")
+            .is_some(),
+        "the refused commit stored nothing"
+    );
 
     let resent = json_of(
         &sent_under_an_id(&healthy, "capture", "start-and-end", || {
@@ -191,7 +202,8 @@ async fn a_capture_that_ended_what_was_owed_fills_working_on_when_the_resend_fin
         .await
         .expect("the resend answers"),
     );
-    assert_eq!(resent["repeat"], true, "{resent}");
+    assert!(resent["address"].is_string(), "{resent}");
+    assert!(resent.get("parts_already_written").is_none(), "{resent}");
     assert!(
         fields_of(&healthy, "work:phi")
             .await

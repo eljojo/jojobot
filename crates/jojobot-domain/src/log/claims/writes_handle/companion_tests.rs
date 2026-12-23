@@ -149,7 +149,7 @@ async fn first_review_mark_and_edit_share_one_append() {
     assert_eq!(answer.primary.status, FactStatus::Archived);
     assert!(review::is_review_mark(&marked.fields));
     assert_eq!(port.batches.lock().unwrap().len(), before + 1);
-    let held = reads.recall(&subject).await.unwrap();
+    let held = reads.recall(&subject).unwrap();
     assert!(
         held.iter()
             .any(|fact| fact.id == marked.id && review::is_review_mark(&fact.fields))
@@ -202,7 +202,7 @@ async fn standing_review_mark_is_rewritten_in_the_edits_append() {
     assert_eq!(marked.id, existing.id);
     assert_eq!(marked.fields[review::DEFRAGGED_AT], "2026-12-23T13:00:00Z");
     assert_eq!(port.batches.lock().unwrap().len(), before + 1);
-    let held = reads.recall(&subject).await.unwrap();
+    let held = reads.recall(&subject).unwrap();
     assert_eq!(
         held.iter()
             .filter(|fact| review::is_review_mark(&fact.fields))
@@ -263,7 +263,6 @@ async fn capture_schedule_derives_from_primary_and_due_clear_reads_staged_carrie
     assert!(
         !reads
             .fields(&subject)
-            .await
             .unwrap()
             .contains_key(crate::attention::DUE_ON)
     );
@@ -300,7 +299,7 @@ async fn entity_edit_reports_absent_due_carrier_as_no_op() {
     ));
     assert_eq!(answer.primary.0.name, "Beta");
     assert_eq!(port.batches.lock().unwrap().len(), before + 1);
-    assert_eq!(reads.recall(&subject).await.unwrap().len(), 1);
+    assert_eq!(reads.recall(&subject).unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -338,7 +337,7 @@ async fn refused_companion_leaves_primary_and_other_companions_unwritten() {
         "a refused companion must refuse the whole write: {answer:?}"
     );
     assert_eq!(port.batches.lock().unwrap().len(), before);
-    let held = reads.recall(&subject).await.unwrap();
+    let held = reads.recall(&subject).unwrap();
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].content, "Alpha note");
 }
@@ -487,7 +486,7 @@ async fn supplied_overlay_and_its_companions_share_one_append() {
         if let Some(name) = name {
             assert_eq!(answer.primary.0.name, name);
         }
-        let held = reads.recall(&subject).await.unwrap();
+        let held = reads.recall(&subject).unwrap();
         assert!(held.iter().any(|fact| fact.id == answer.primary.1.id));
         assert!(held.iter().any(|fact| fact.id == companion.id));
         assert_eq!(port.batches.lock().unwrap().len(), before + 1);
@@ -635,7 +634,7 @@ async fn chunk_patches_move_continuations_and_neighbor_edges_in_one_append() {
         .written()
         .unwrap();
     assert_eq!(answer.companions.chunks.len(), expected.len());
-    let held = reads.recall(&facts[0].home).await.unwrap();
+    let held = reads.recall(&facts[0].home).unwrap();
     for (outcome, (address, fields)) in answer.companions.chunks.iter().zip(expected) {
         let CompanionOutcome::Written(fact) = outcome else {
             panic!("a chunk patch writes its claim")
@@ -663,6 +662,52 @@ async fn chunk_patches_move_continuations_and_neighbor_edges_in_one_append() {
     assert_eq!(port.batches.lock().unwrap().len(), before + 1);
 }
 
+/// One chunk named twice, once for its order and once for its edges: the second
+/// patch stacks on the first and both keys land in the one append.
+#[tokio::test]
+async fn a_chunk_named_twice_keeps_the_order_and_the_edges_both_patches_set() {
+    use memory::document as doc;
+    let (writes, reads, port, facts) = chunk_fixture().await;
+    let (patch, mut chunks) = moving_chunks(&facts);
+    let edges = chunks.last().unwrap().patch.fields[doc::EDGES].clone();
+    let order = chunks[0].patch.fields[doc::ORDER].clone();
+    assert_eq!(chunks[0].address, facts[1].address());
+    chunks.push(ChunkPatch {
+        address: facts[1].address(),
+        caller: EntityId("bot:bart".into()),
+        patch: FactPatch {
+            fields: [(doc::EDGES.into(), edges.clone())].into(),
+            ..Default::default()
+        },
+    });
+    let before = port.batches.lock().unwrap().len();
+    let answer = writes
+        .update_fact_with_companions(
+            &facts[0].address(),
+            patch,
+            &EntityId("bot:bart".into()),
+            Companions {
+                chunks,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(port.batches.lock().unwrap().len(), before + 1);
+    let held = reads.recall(&facts[0].home).unwrap();
+    let stored = held.iter().find(|fact| fact.id == facts[1].id).unwrap();
+    assert_eq!(stored.fields[doc::ORDER], order);
+    assert_eq!(stored.fields[doc::EDGES], edges);
+    let last = answer.companions.chunks.last().unwrap();
+    let CompanionOutcome::Written(fact) = last else {
+        panic!("the second patch writes its claim")
+    };
+    assert_eq!(fact.fields[doc::ORDER], order);
+    assert_eq!(fact.fields[doc::EDGES], edges);
+}
+
 #[tokio::test]
 async fn chunk_patches_late_refusal_leaves_the_whole_move_unwritten() {
     let (writes, reads, port, facts) = chunk_fixture().await;
@@ -686,7 +731,7 @@ async fn chunk_patches_late_refusal_leaves_the_whole_move_unwritten() {
         matches!(answer, Err(MemoryError::StaleRevision { address, .. }) if address == refused_address)
     );
     assert_eq!(port.batches.lock().unwrap().len(), before);
-    let held = reads.recall(&facts[0].home).await.unwrap();
+    let held = reads.recall(&facts[0].home).unwrap();
     for old in &facts {
         let stored = held.iter().find(|fact| fact.id == old.id).unwrap();
         assert_eq!(stored.fields, old.fields);

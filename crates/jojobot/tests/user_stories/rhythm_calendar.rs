@@ -351,12 +351,14 @@ async fn a_monthly_loop_page_includes_its_cadence() {
 
 /// "The first time I looked at the leap check was in an odd year."
 ///
-/// **The caller's check-in lands even when its computed schedule cannot.**
-/// The receipt names that partial write; the loop keeps its old schedule, and
-/// a check-in on a day the rule recurs from can still open it.
+/// **A check-in whose computed schedule cannot recur is refused whole.** The
+/// claim and its schedule commit in one append, so nothing is stored: the loop
+/// keeps its old schedule, and a check-in on a day the rule recurs from can
+/// still open it.
 #[tokio::test]
-async fn the_check_in_claim_lands_when_its_opening_schedule_cannot_recur() {
+async fn a_check_in_whose_opening_schedule_cannot_recur_writes_nothing() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
     s.add("person:homer", "Homer").await;
     a_rhythm(
         &s,
@@ -367,36 +369,26 @@ async fn the_check_in_claim_lands_when_its_opening_schedule_cannot_recur() {
     s.recall("rhythm:leap-check").await.says("rrule");
 
     // The first check-in, on an odd-year day the rule never recurs from.
-    let opening = s
-        .call(
+    let refused = s
+        .refused(
             "capture",
             json!({"subject": "rhythm:leap-check", "content": "looked at it",
                    "provenance": "testimony", "recorded_at": "2027-03-01",
                    "check_in": "ran"}),
         )
         .await;
-    let receipt = opening.json();
-    assert_eq!(receipt["success"], true, "{receipt}");
-    assert_eq!(receipt["fix_by"], "change", "{receipt}");
-    assert!(receipt["schedule_not_written"].is_string(), "{receipt}");
-    let way = opening.text_at("/schedule_not_written");
-    assert!(
-        way.contains("2027-03-01"),
-        "the failed schedule names the day the rule would run from: {way}"
-    );
+    refused.holds_at("/fix_by", "change");
     let read = s.recall("rhythm:leap-check").await.json();
     let object = &read["objects"][0];
     assert!(object["fields"]["counts_from"].is_null(), "{read}");
     assert!(object["fields"]["anchored_on"].is_null(), "{read}");
     assert!(
-        object["facts"]
+        !object["facts"]
             .as_array()
             .expect("claims")
             .iter()
-            .any(
-                |fact| fact["address"] == receipt["address"] && fact["recorded_at"] == "2027-03-01"
-            ),
-        "the caller's claim remains readable: {read}"
+            .any(|fact| fact["recorded_at"] == "2027-03-01"),
+        "the caller's claim was not written: {read}"
     );
 
     // The same check-in on an even-year day lands.
