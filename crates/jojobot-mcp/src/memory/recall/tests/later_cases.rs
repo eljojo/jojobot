@@ -707,41 +707,64 @@ async fn a_recall_over_a_kind_serves_the_readable_things_and_names_the_unreadabl
 }
 
 /// **Damage names the damaged thing, never the thing the call asked about**
-/// (rule 130). A walk from the healthy `work:sigma` reaches its project,
-/// `project:atlas`, whose merge chain is damaged, and a key history is asked of
-/// every object it reaches: the answer names `project:atlas` under `unreadable`
-/// with `fix_by: person`, whatever else the answer serves.
+/// (rule 130). `work:sigma` depends on `project:atlas`, whose merge chain is
+/// damaged. A key history asked of every object a walk out along `depends_on`
+/// reaches names `project:atlas` under `unreadable` with `fix_by: person`,
+/// whatever else the answer serves.
 #[tokio::test]
 async fn a_key_history_over_a_walk_that_reaches_damage_names_the_damaged_thing() {
     let (healthy, served) = crate::harness::handler_staged();
     crate::memory::testing::ensure(&healthy, "project:atlas").await;
-    child_work(&healthy, "sigma", "project:atlas").await;
+    work_with(&healthy, "work:sigma", &[("depends_on", "project:atlas")]).await;
     served.damage_the_merge_chain_of("project:atlas");
 
-    let served = recall_json(
-        &healthy,
-        RecallArgs {
-            subject: Some("work:sigma".into()),
-            history: Some("status".into()),
-            follow: Some(FollowArgs {
-                shape: None,
-                relation: Some("parent".into()),
-                direction: None,
-                depth: Some(1),
-                keeping: None,
-                fits_type: None,
-            }),
-            sid: Some(writing_as(&healthy)),
-            ..of_nothing()
-        },
-    )
-    .await;
+    let served = recall_json(&healthy, history_over_a_walk("work:sigma", "out", &healthy)).await;
     let unreadable = served["unreadable"]
         .as_array()
         .unwrap_or_else(|| panic!("the damage is not named: {served}"));
     assert_eq!(unreadable.len(), 1, "{served}");
     assert_eq!(unreadable[0]["handle"], "project:atlas", "{served}");
     assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
+}
+
+/// **A walk in names the damaged thing it reaches, as a walk out does** (rule
+/// 130). `work:gamma` depends on `work:sigma` and its merge chain is damaged: a
+/// key history over the walk in along `depends_on` from `work:sigma` reaches
+/// `work:gamma` and names it under `unreadable` with `fix_by: person`, and never
+/// leaves it out as though nothing pointed at `work:sigma`.
+#[tokio::test]
+async fn a_key_history_over_a_walk_in_that_reaches_damage_names_the_damaged_thing() {
+    let (healthy, served) = crate::harness::handler_staged();
+    work_with(&healthy, "work:sigma", &[]).await;
+    work_with(&healthy, "work:gamma", &[("depends_on", "work:sigma")]).await;
+    served.damage_the_merge_chain_of("work:gamma");
+
+    let served = recall_json(&healthy, history_over_a_walk("work:sigma", "in", &healthy)).await;
+    let unreadable = served["unreadable"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the damage is not named: {served}"));
+    assert_eq!(unreadable.len(), 1, "{served}");
+    assert_eq!(unreadable[0]["handle"], "work:gamma", "{served}");
+    assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
+}
+
+/// A key history of `status` asked of `subject` and everything one step along
+/// `depends_on` in `direction` reaches.
+fn history_over_a_walk(subject: &str, direction: &str, jojobot: &Jojobot) -> RecallArgs {
+    RecallArgs {
+        subject: Some(subject.into()),
+        history: Some("status".into()),
+        follow: Some(FollowArgs {
+            shape: None,
+            relation: Some("depends_on".into()),
+            direction: Some(direction.into()),
+            depth: Some(1),
+            keeping: None,
+            fits_type: None,
+        }),
+        sid: Some(writing_as(jojobot)),
+        ..of_nothing()
+    }
 }
 
 /// **A read of a view that fails stops the lookup and is never "no such view"** (rule 130).

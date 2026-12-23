@@ -3057,9 +3057,10 @@ fn parents_of(
 /// object of the answer points at, by its parent, an edge or a field, could. So could
 /// a child of the parent a selection names, whether or not that parent is in the
 /// answer, if the kind the selection asks for would keep it. So could a candidate of a
-/// selection that names no parent, because only a read decides it. A walk never reaches the
-/// children of an object by the tree, so a damaged child is named for no walk. A thing
-/// the walk read and the question never reached, or that a filter left out, could not
+/// selection that names no parent, because only a read decides it. A walk out never reaches the
+/// children of an object by the tree, so a damaged child is named for no walk out. A walk
+/// in names every damaged thing, because a thing that cannot be read cannot say whether
+/// it points here. A thing the walk read and the question never reached, or that a filter left out, could not
 /// have been. A thing already named is not named twice.
 pub fn unreadable_left_over(
     scans: &BTreeMap<EntityId, MemoryError>,
@@ -3093,9 +3094,15 @@ pub fn unreadable_left_over(
             .any(|one| one == id),
     };
     let kept_by_kind = |id: &EntityId| query.select.kind.is_none_or(|kind| id.kind() == Some(kind));
+    // **A walk in asks who points here, and a thing whose records cannot be read
+    // cannot say**: it could be any of them, so every one is named (rule 130).
+    let walks_in = query
+        .follow
+        .as_ref()
+        .is_some_and(|follow| follow.direction() == Direction::In);
     scans
         .iter()
-        .filter(|(id, _)| pointed.contains(*id) || (kept_by_kind(id) && selected(id)))
+        .filter(|(id, _)| walks_in || pointed.contains(*id) || (kept_by_kind(id) && selected(id)))
         .filter(|(id, _)| !named.iter().any(|(taken, _)| taken == *id))
         .map(|(id, error)| (id.clone(), error.clone()))
         .collect()
@@ -3116,15 +3123,36 @@ pub fn take_unreadable(
             .cloned()
             .or_else(|| object.revisions_unreadable.clone())
     }
-    let mut named = Vec::new();
-    objects.retain_mut(|object| {
-        if let Some(error) = why(object, scans) {
-            named.push((object.entity.id.clone(), error));
-            return false;
+    /// **Stored damage names the damaged things, not the thing whose read met them**
+    /// (rule 130): a thing that links to a damaged one fails its own scan with the
+    /// damage it found, and the answer names what is damaged.
+    fn named_for(object: &Object, error: MemoryError) -> Vec<(EntityId, MemoryError)> {
+        match &error {
+            MemoryError::StoredDamage { things, .. } if !things.is_empty() => things
+                .iter()
+                .map(|thing| (thing.clone(), error.clone()))
+                .collect(),
+            _ => vec![(object.entity.id.clone(), error)],
         }
-        named.extend(take_unreadable(&mut object.connected, scans));
-        true
-    });
+    }
+    fn take(
+        objects: &mut Vec<Object>,
+        scans: &BTreeMap<EntityId, MemoryError>,
+        named: &mut Vec<(EntityId, MemoryError)>,
+    ) {
+        objects.retain_mut(|object| {
+            if let Some(error) = why(object, scans) {
+                named.extend(named_for(object, error));
+                return false;
+            }
+            take(&mut object.connected, scans, named);
+            true
+        });
+    }
+    let mut named = Vec::new();
+    take(objects, scans, &mut named);
+    let mut seen = BTreeSet::new();
+    named.retain(|(id, _)| seen.insert(id.clone()));
     named
 }
 

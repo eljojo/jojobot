@@ -74,10 +74,10 @@ fn an_answer_names_each_damaged_thing_it_would_have_carried_once_and_no_other() 
             &["project:atlas"],
         ),
         (
-            "a tree child of a walk in",
+            "a tree child of a walk in, which cannot say what it points at",
             "work:sigma",
             about("project:atlas").walking().going(Direction::In),
-            &[],
+            &["work:sigma"],
         ),
         (
             "a child of the selected parent",
