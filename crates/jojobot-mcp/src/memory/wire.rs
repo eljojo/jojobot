@@ -70,6 +70,10 @@ pub(crate) fn put_attributes(
     attributes: &ClaimAttributes,
     or_null: &[&str],
 ) {
+    debug_assert!(
+        or_null.iter().all(|key| is_attribute(key)),
+        "or_null names a key that is no optional value of a claim: {or_null:?}"
+    );
     for (key, value) in attribute_values(attributes) {
         if value.is_some() || or_null.contains(&key) {
             rendered[key] = value.into();
@@ -1060,6 +1064,36 @@ mod tests {
             "the span's far end did not reach the caller: {served}",
         );
     }
+    /// **A claim with no day given renders both ends of the span as `null` and no
+    /// expiry at all.** The `null` is what `put_attributes` is told to keep; the
+    /// served answer strips it afterwards, so only this in-process rendering sees it.
+    #[test]
+    fn a_fact_with_no_days_renders_its_span_as_null_and_no_expiry() {
+        let fact = Fact::about(
+            jojobot_domain::memory::FactId("f1".into()),
+            EntityId::person("person:alpha"),
+            "A claim about no day",
+            jiff::civil::date(2026, 4, 20),
+        );
+        let served = fact_json(&fact, jiff::civil::date(2026, 4, 20), None);
+        let object = served.as_object().expect("a claim renders as an object");
+        for key in ["happened_at", "happened_through"] {
+            assert!(
+                object.contains_key(key) && object[key].is_null(),
+                "{key} is not present and null: {served}"
+            );
+        }
+        assert!(!object.contains_key("stale_after"), "{served}");
+    }
+
+    /// A misspelt key in an `or_null` list is refused rather than ignored.
+    #[test]
+    #[should_panic(expected = "or_null names a key")]
+    fn a_misspelt_or_null_key_is_refused() {
+        let mut rendered = serde_json::json!({});
+        put_attributes(&mut rendered, &ClaimAttributes::default(), &["happend_at"]);
+    }
+
     /// **A claim an app wrote says so on the wire, as `recorded_by` beside its
     /// provenance, and a claim no app wrote has no such key.** The key is a
     /// top-level one and never a field, so a bot's own `fields` cannot spell it.

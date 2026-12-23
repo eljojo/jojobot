@@ -1933,10 +1933,9 @@ mod tests {
     /// render it whole.
     ///
     /// **`edge`, `derived_from` and `happened_at` are deliberately NOT
-    /// touched**, and this asserts they still are not: real user stories
-    /// (`unprompted`, `bikes`, `challenge`, `unsourced`) pin the literal
-    /// `"edge":null` / `"derived_from":null` / `"happened_at":null` on the
-    /// wire, so omitting them would break a reader that already exists.
+    /// touched**, and this asserts they still are not: the rendering keeps each
+    /// present and `null`. A served answer has its `null`s stripped by
+    /// `crate::answer::strip_nulls`, so no story sees them; this in-process read does.
     /// `fields` carries the same always-present requirement for the same
     /// reason (see `a_capture_with_no_fields_answers_with_an_empty_bag`) and is
     /// out of scope here too.
