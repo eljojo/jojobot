@@ -106,6 +106,7 @@ fn a_run(bot: &str, id: &str, focus: &str, text: &str) -> DocScan {
             key_trail: KeyTrail {
                 retired: None,
                 taken_at: None,
+                taken_on: None,
                 displaced_by: None,
             },
             entries: vec![JournalEntry {
