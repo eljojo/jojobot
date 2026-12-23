@@ -395,18 +395,20 @@ async fn s3_a_refused_takeover_reports_the_roles_and_run_it_changed() {
     let winner = boot_new(&healthy, "gamma", None).await;
     let winner_run = run_of(&winner).expect("the concurrent run");
     let won = Arc::new(AtomicBool::new(false));
-    let reads = healthy.reads.clone().with_after_read({
+    // Before each write of the claim, until the takeover has closed the holder and released its
+    // role: the concurrent claim then wins the released role ahead of the claim's retry.
+    let writes = healthy.writes.clone().with_before_write({
         let healthy = healthy.clone();
         let won = won.clone();
         let first_run = first_run.clone();
         let winner_run = winner_run.clone();
-        move |read| {
+        move || {
             let healthy = healthy.clone();
             let won = won.clone();
             let first_run = first_run.clone();
             let winner_run = winner_run.clone();
             async move {
-                if read != "recall" || won.load(SeqCst) {
+                if won.load(SeqCst) {
                     return;
                 }
                 let closed = crate::session::probes::runs_of(&healthy, "bot:gamma")
@@ -424,10 +426,9 @@ async fn s3_a_refused_takeover_reports_the_roles_and_run_it_changed() {
                     .fields(&role)
                     .await
                     .expect("the actual released role");
-                assert!(
-                    fields.get("holder").is_none_or(String::is_empty),
-                    "{fields:?}"
-                );
+                if fields.get("holder").is_some_and(|holder| !holder.is_empty()) {
+                    return;
+                }
                 if won.swap(true, SeqCst) {
                     return;
                 }
@@ -449,7 +450,7 @@ async fn s3_a_refused_takeover_reports_the_roles_and_run_it_changed() {
             }
         }
     });
-    let claimant = healthy.clone().with_reads(reads);
+    let claimant = healthy.clone().with_writes(writes);
     let second = claiming_at_the_operators_word(&claimant, "gamma", "dev-dispatch").await;
     assert!(
         won.load(SeqCst),

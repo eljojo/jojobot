@@ -2127,16 +2127,7 @@ async fn a_section_resting_on_an_unstamped_write_is_named_as_one_the_read_could_
 async fn a_rename_landing_while_the_lock_is_being_taken_leaves_one_lock() {
     let pause = Arc::new(ListingPause::default());
     let (a, b, _memory) = two_connections();
-    let stopping = pause.clone();
-    let reads = a.reads.clone().with_after_read(move |read| {
-        let stopping = stopping.clone();
-        async move {
-            if read == "resolve" {
-                stopping.hold().await;
-            }
-        }
-    });
-    let a = a.with_reads(reads);
+    a.registry.pausing_placement(pause.clone());
     let (former, current) = ("document:homer", "document:krusty");
     put_ok(&a, former, "# One\n\n1\n").await;
     pause.arm();

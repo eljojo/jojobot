@@ -320,6 +320,10 @@ pub struct SessionRegistry {
     /// builds a handler per connection and this is what the process shares.
     /// Nothing in it is stored. See [`SessionRegistry::hold_placing`].
     placing: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// **A stop a case puts in front of the first caller to take a placement lock**, after it
+    /// has resolved the key and before it waits for the lock.
+    #[cfg(test)]
+    placing_pause: std::sync::Mutex<Option<Arc<crate::memory::testing::ListingPause>>>,
     /// **When each session was last handed its bot's charter**, on the server's
     /// clock: at the boot that minted it and at every read of the charter. It is
     /// what a charter change is compared against, so the notice ends when the
@@ -628,12 +632,33 @@ impl SessionRegistry {
     /// An entry nobody holds or waits on is dropped on the next call, so a key
     /// that names nothing leaves no slot behind once its caller is gone.
     pub(crate) async fn hold_placing(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        #[cfg(test)]
+        {
+            let pause = self
+                .placing_pause
+                .lock()
+                .expect("the placing pause is poisoned")
+                .clone();
+            if let Some(pause) = pause {
+                pause.hold().await;
+            }
+        }
         let gate = {
             let mut held = self.placing.lock().expect("the placing map is poisoned");
             held.retain(|_, gate| Arc::strong_count(gate) > 1);
             held.entry(key.to_string()).or_default().clone()
         };
         gate.lock_owned().await
+    }
+
+    /// **Stop the next caller to take a placement lock on `pause`**, once armed, after it has
+    /// resolved its key and before it takes the lock.
+    #[cfg(test)]
+    pub(crate) fn pausing_placement(&self, pause: Arc<crate::memory::testing::ListingPause>) {
+        *self
+            .placing_pause
+            .lock()
+            .expect("the placing pause is poisoned") = Some(pause);
     }
 
     /// Whether the registry holds a run called `name`.

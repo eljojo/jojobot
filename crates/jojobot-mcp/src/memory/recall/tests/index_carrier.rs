@@ -114,13 +114,13 @@ async fn a_browse_that_does_not_fit_reads_only_what_it_serves_and_counts_the_res
     // Judge PORT: a_browse_that_does_not_fit_reads_only_what_it_serves_and_counts_the_rest.
     let mut memory = crate::harness::Served::plain();
     let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    memory.reads = memory.reads.clone().with_after_read({
+    memory.reads = memory.reads.clone().with_read_fault({
         let reads = reads.clone();
         move |name| {
             if name == "recall" {
                 reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
-            async {}
+            Ok(())
         }
     });
     let jojobot = crate::harness::handler_on(&memory);

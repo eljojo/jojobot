@@ -304,36 +304,39 @@ async fn creating_a_bot_names_a_bot_only_the_second_measure_could_not_read() {
 
     let before = Arc::new(AtomicBool::new(false));
     let damaged = Arc::new(AtomicBool::new(false));
-    let saw_before = before.clone();
-    let did_damage = damaged.clone();
-    let reads = healthy.reads.clone().with_after_read(move |read| {
+    // The first measure has read gamma by the time the creation enters the queue: that is
+    // where the case shows it, and from then on only the measure after the write is read.
+    let writes = healthy.writes.clone().with_before_write({
         let world = world.clone();
-        let saw_before = saw_before.clone();
-        let did_damage = did_damage.clone();
-        async move {
-            if read != "list_entities" {
-                return;
-            }
-            let created = world
-                .reads
-                .scan_entity(&jojobot_domain::memory::EntityId("bot:epsilon".into()))
-                .await
-                .expect("the created bot can be looked up")
-                .is_some();
-            if !created {
+        let saw_before = before.clone();
+        move || {
+            let world = world.clone();
+            let saw_before = saw_before.clone();
+            async move {
                 world
                     .reads
                     .recall(&gamma())
                     .await
                     .expect("the first measure can read gamma");
                 saw_before.store(true, Ordering::SeqCst);
-            } else if !did_damage.swap(true, Ordering::SeqCst) {
-                assert!(saw_before.load(Ordering::SeqCst));
-                world.damage_the_merge_chain_of("bot:gamma");
             }
         }
     });
-    let changing = healthy.clone().with_reads(reads);
+    // The first read of gamma after the creation finds its merge chain damaged.
+    let reads = healthy.reads.clone().with_subject_fault({
+        let saw_before = before.clone();
+        let did_damage = damaged.clone();
+        move |_, subject| {
+            if subject == "bot:gamma"
+                && saw_before.load(Ordering::SeqCst)
+                && !did_damage.swap(true, Ordering::SeqCst)
+            {
+                world.damage_the_merge_chain_of("bot:gamma");
+            }
+            Ok(())
+        }
+    });
+    let changing = healthy.clone().with_reads(reads).with_writes(writes);
     let created = create(&changing, "epsilon").await;
     assert!(before.load(Ordering::SeqCst));
     assert!(damaged.load(Ordering::SeqCst));

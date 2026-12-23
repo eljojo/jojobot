@@ -57,7 +57,17 @@ pub struct Writes {
     /// Where a key for a new thing comes from. A value, so a case can supply a draw
     /// that collides and watch the retry.
     draw: Arc<dyn Fn() -> String + Send + Sync>,
+    /// **Work a case runs before each verb enters the writer's queue.** Compiled with the
+    /// `testing` feature alone, so a served build has neither the field nor the check.
+    #[cfg(feature = "testing")]
+    before: Option<BeforeWrite>,
 }
+
+/// What a case runs once a verb has done its reads and has not yet entered the queue.
+#[cfg(feature = "testing")]
+type BeforeWrite = Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync,
+>;
 
 /// **What enters the writer's queue with an owned piece of work**: it runs the work in
 /// the one writer, which serialises every write, and answers when the work is done.
@@ -237,6 +247,10 @@ impl Writes {
         let work = Box::pin(work);
         async move {
             self.log.has_its_writer()?;
+            #[cfg(feature = "testing")]
+            if let Some(before) = &self.before {
+                before().await;
+            }
             let began = std::time::Instant::now();
             let answer = self.log.serially(work).await;
             let end = answer.as_ref().map_or_else(end_of, |_| End::Ok);
@@ -471,6 +485,8 @@ impl Writes {
             hand: None,
             lease_home: None,
             draw: Arc::new(|| crate::handle::draw(KEY_LEN)),
+            #[cfg(feature = "testing")]
+            before: None,
         }
     }
 
@@ -498,6 +514,20 @@ impl Writes {
     /// This handle with another source of keys for new things.
     pub fn drawing(mut self, draw: Arc<dyn Fn() -> String + Send + Sync>) -> Writes {
         self.draw = draw;
+        self
+    }
+
+    /// **Run `before` ahead of every verb of this handle**, after the verb has made its reads
+    /// and before it enters the writer's queue. A second session's write made there, through
+    /// a handle that has no hook, lands between the verb's read and the write that carries its
+    /// edit. The hook is outside the queue, so a write made in it cannot wait on the verb.
+    #[cfg(feature = "testing")]
+    pub fn with_before_write<F, Fut>(mut self, before: F) -> Writes
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.before = Some(Arc::new(move || Box::pin(before())));
         self
     }
 

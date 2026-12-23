@@ -817,28 +817,21 @@ async fn a_repeated_set_does_not_rewrite_a_shape_changed_between_its_reads() {
     let address = before[0].address();
 
     let moved = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let history_read = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let changed = moved.clone();
-    let pinned = history_read.clone();
     let writes = world.writes.clone();
     let reads = world.reads.clone();
     let original_address = address.clone();
     let session = sid.clone();
-    let hooked = jojobot.reads.clone().with_after_read(move |read| {
+    // The shape changes once the call has made its reads and before its own write enters the
+    // queue, through a handle that has no hook.
+    let hooked = jojobot.writes.clone().with_before_write(move || {
         let changed = changed.clone();
-        let pinned = pinned.clone();
         let writes = writes.clone();
         let reads = reads.clone();
         let address = original_address.clone();
         let session = session.clone();
         async move {
-            if read == "claim_history" {
-                pinned.store(true, std::sync::atomic::Ordering::SeqCst);
-            }
-            if read == "recall"
-                && pinned.load(std::sync::atomic::Ordering::SeqCst)
-                && !changed.swap(true, std::sync::atomic::Ordering::SeqCst)
-            {
+            if !changed.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 let before = reads.recall(&address.home).await.unwrap();
                 assert_eq!(before.len(), 1);
                 assert_eq!(
@@ -867,7 +860,7 @@ async fn a_repeated_set_does_not_rewrite_a_shape_changed_between_its_reads() {
             }
         }
     });
-    let jojobot = jojobot.with_reads(hooked);
+    let jojobot = jojobot.with_writes(hooked);
     let receipt = json_of(
         &jojobot
             .update_entity(Parameters(setting("a3")))

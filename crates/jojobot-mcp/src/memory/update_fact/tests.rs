@@ -675,18 +675,18 @@ async fn a_find_call_that_is_not_whole_is_refused_and_writes_nothing() {
     );
 }
 
-/// **A handler over `world` whose claim `person:alpha#f1` is written again right after a
-/// caller reads its history**: a second session editing between the read an edit was
-/// computed from and the write that carries it. The read answers as the State held it, which
-/// is what the reading caller saw.
-fn moving_after_the_history_read(world: &crate::harness::Served) -> Jojobot {
+/// **A handler over `world` whose claim `person:alpha#f1` is written again right before
+/// the call's own write enters the queue**: a second session editing between the read an edit
+/// was computed from and the write that carries it. The call has read the claim as the State
+/// held it, which is what the reading caller saw.
+fn moving_before_the_write(world: &crate::harness::Served) -> Jojobot {
     use std::sync::atomic::{AtomicBool, Ordering};
     let armed = Arc::new(AtomicBool::new(true));
     let moving = world.writes.clone();
-    let reads = world.reads.clone().with_after_read(move |read| {
+    let writes = world.writes.clone().with_before_write(move || {
         let (moving, armed) = (moving.clone(), armed.clone());
         async move {
-            if read == "claim_history" && armed.swap(false, Ordering::SeqCst) {
+            if armed.swap(false, Ordering::SeqCst) {
                 moving
                     .update_fact(
                         &jojobot_domain::memory::FactAddress::new(
@@ -705,7 +705,7 @@ fn moving_after_the_history_read(world: &crate::harness::Served) -> Jojobot {
             }
         }
     });
-    crate::harness::handler_on(world).with_reads(reads)
+    crate::harness::handler_on(world).with_writes(writes)
 }
 
 /// 🚨 **A find is applied to the text it read, and the write that carries it is
@@ -718,7 +718,7 @@ fn moving_after_the_history_read(world: &crate::harness::Served) -> Jojobot {
 async fn a_find_is_refused_when_the_claim_is_written_between_the_read_and_the_write() {
     let (jojobot, world) = crate::harness::handler_staged();
     claim_with_details(&jojobot).await;
-    let racing = moving_after_the_history_read(&world);
+    let racing = moving_before_the_write(&world);
 
     let refused = json_of(
         &racing
@@ -760,7 +760,7 @@ async fn a_find_is_refused_when_the_claim_is_written_between_the_read_and_the_wr
 async fn a_find_that_named_a_revision_is_refused_in_the_words_about_that_revision() {
     let (jojobot, world) = crate::harness::handler_staged();
     claim_with_details(&jojobot).await;
-    let racing = moving_after_the_history_read(&world);
+    let racing = moving_before_the_write(&world);
 
     let refused = json_of(
         &racing
