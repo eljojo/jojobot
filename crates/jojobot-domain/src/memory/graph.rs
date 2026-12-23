@@ -3060,8 +3060,10 @@ fn parents_of(
 /// selection that names no parent, because only a read decides it. A walk out never reaches the
 /// children of an object by the tree, so a damaged child is named for no walk out. A walk
 /// in names every damaged thing, because a thing that cannot be read cannot say whether
-/// it points here. A thing the walk read and the question never reached, or that a filter left out, could not
-/// have been. A thing already named is not named twice.
+/// it points here, and it names them past the walk's `keeping` and `fits_type` filters,
+/// which are judged on records it cannot read. Outside a walk in, a thing the walk read
+/// and the question never reached, or that a filter left out, could not have been. A
+/// thing already named is not named twice.
 pub fn unreadable_left_over(
     scans: &BTreeMap<EntityId, MemoryError>,
     parents: &BTreeMap<EntityId, EntityId>,
@@ -3151,6 +3153,8 @@ pub fn take_unreadable(
     }
     let mut named = Vec::new();
     take(objects, scans, &mut named);
+    // One cause per damaged thing: every error that names it is the same stored damage,
+    // so the first one stands for it.
     let mut seen = BTreeSet::new();
     named.retain(|(id, _)| seen.insert(id.clone()));
     named
