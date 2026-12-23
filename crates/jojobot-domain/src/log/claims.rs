@@ -210,7 +210,7 @@ impl ClaimBody {
 }
 
 /// **A claim a merge moved**, and the label it is served under after.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MovedRecord {
     pub record: RecordId,
     pub label: String,
@@ -220,7 +220,7 @@ pub struct MovedRecord {
 /// of the key. The interleave is decided when the merge is written; the
 /// interpreter never re-sorts by position in the log. A write of the survivor's
 /// own that the interleave moves on is named too, by the place it held.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MovedWrite {
     pub record: RecordId,
     pub key: KeyId,
@@ -228,8 +228,13 @@ pub struct MovedWrite {
     pub ordinal: u64,
 }
 
-/// One fact about claims, fields or identities, complete when written.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One fact about claims, fields or identities, complete when written. **The payload enum
+/// is its own stored form**: serde writes the variant name under the key `shape`, and
+/// [`ClaimEvent::kind`] gives the same name as the event kind under the family prefix.
+/// A field whose stored spelling differs from its type's own names the module that
+/// holds the spelling ([`stored`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "shape")]
 pub enum ClaimEvent {
     ObjectCreated {
         object: ObjectId,
@@ -315,7 +320,9 @@ pub enum ClaimEvent {
         subject: ObjectId,
         key: KeyId,
         ordinal: u64,
+        #[serde(with = "stored::write_class")]
         class: WriteClass,
+        #[serde(with = "stored::field_value")]
         write: FieldValue,
         targets: Vec<ObjectId>,
     },
@@ -329,6 +336,7 @@ pub enum ClaimEvent {
         subject: ObjectId,
         key: KeyId,
         ordinal: u64,
+        #[serde(with = "stored::write_class")]
         class: WriteClass,
         targets: Vec<ObjectId>,
     },
@@ -336,6 +344,7 @@ pub enum ClaimEvent {
     /// the earlier ones stay in the history; the newest is the one in force.
     TypeDeclared {
         kind: ObjectId,
+        #[serde(with = "stored::declared_type")]
         declaration: DeclaredType,
     },
     /// **The store no longer holds a declaration for the kind.** The state drops
@@ -344,6 +353,30 @@ pub enum ClaimEvent {
     TypeWithdrawn {
         kind: ObjectId,
     },
+}
+
+impl ClaimEvent {
+    /// The event kind: the variant name, the same spelling serde writes.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ClaimEvent::ObjectCreated { .. } => "ObjectCreated",
+            ClaimEvent::ObjectRevised { .. } => "ObjectRevised",
+            ClaimEvent::ObjectBaselined { .. } => "ObjectBaselined",
+            ClaimEvent::ObjectWriteObserved { .. } => "ObjectWriteObserved",
+            ClaimEvent::AddressBound { .. } => "AddressBound",
+            ClaimEvent::AddressRetired { .. } => "AddressRetired",
+            ClaimEvent::ObjectsMerged { .. } => "ObjectsMerged",
+            ClaimEvent::ObjectRedirected { .. } => "ObjectRedirected",
+            ClaimEvent::ImportCompleted { .. } => "ImportCompleted",
+            ClaimEvent::MergeNumbersLeftEmpty { .. } => "MergeNumbersLeftEmpty",
+            ClaimEvent::RecordCreated { .. } => "RecordCreated",
+            ClaimEvent::RecordRevised { .. } => "RecordRevised",
+            ClaimEvent::FieldWritten { .. } => "FieldWritten",
+            ClaimEvent::FieldRemoved { .. } => "FieldRemoved",
+            ClaimEvent::TypeDeclared { .. } => "TypeDeclared",
+            ClaimEvent::TypeWithdrawn { .. } => "TypeWithdrawn",
+        }
+    }
 }
 
 /// What the state holds of one claim.
@@ -2030,6 +2063,7 @@ pub(crate) use reads_handle::stored_chain_in;
 pub use reads_handle::{ClaimHeld, EntityHeld, ReadGate, Reads};
 pub use writes_handle::{Serial, Writes};
 mod rules;
+mod stored;
 pub mod supplied;
 pub mod type_change;
 pub use indexes::Located;
