@@ -895,11 +895,6 @@ mod tests {
             vec![handle.clone()],
             "keys_holding finds the thing by the default"
         );
-        assert_eq!(
-            state.held_under("rank", None),
-            std::collections::HashMap::from([(handle.clone(), "3".to_string())]),
-            "an ordering places the thing by the default"
-        );
         // The operator's own write on the key wins in every read.
         let mut claim = state
             .record(&defaults_record(&identity))

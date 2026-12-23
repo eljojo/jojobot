@@ -283,15 +283,6 @@ impl Reads {
         })?
     }
 
-    /// **What each thing a browse offers holds under a key**, for an ordering to place.
-    pub async fn held_under(
-        &self,
-        key: &str,
-        kind: Option<memory::EntityKind>,
-    ) -> Result<HashMap<EntityId, String>, MemoryError> {
-        self.at(|state| state.held_under(key, kind))
-    }
-
     pub(crate) fn held_among(
         &self,
         key: &str,

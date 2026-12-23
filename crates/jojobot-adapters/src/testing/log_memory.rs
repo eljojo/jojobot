@@ -451,8 +451,6 @@ mod tests {
             jojobot_domain::memory::testing::contract::holders::a_chain_of_replacements_is_followed_to_its_bound_and_no_further,
         keys_holding_answers_each_leaf_as_a_filter_reads_it_over_the_log =
             jojobot_domain::memory::testing::contract::holders::keys_holding_answers_each_leaf_as_a_filter_reads_it,
-        held_under_names_what_each_browsed_thing_holds_over_the_log =
-            jojobot_domain::memory::testing::contract::holders::held_under_names_what_each_browsed_thing_holds,
     );
 
     /// Every memory contract case holds alone; any panic is a failure.

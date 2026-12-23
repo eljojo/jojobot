@@ -193,17 +193,6 @@ impl State {
         (kept, exact)
     }
 
-    /// **What each thing a browse offers holds under a key**, as a read serves it,
-    /// for an ordering to place. A thing that holds no such key is not named.
-    pub fn held_under(&self, key: &str, kind: Option<EntityKind>) -> HashMap<EntityId, String> {
-        self.browse(kind)
-            .filter_map(|(object, handle)| {
-                let held = self.served_value(object, key)?;
-                Some((EntityId(handle.to_string()), held.into_owned()))
-            })
-            .collect()
-    }
-
     pub(in crate::log::claims) fn held_among(
         &self,
         key: &str,

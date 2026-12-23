@@ -1,5 +1,4 @@
-//! **Who holds a key, and what each holds under it**, as [`Memory::keys_holding`] and
-//! [`Memory::held_under`] answer it on every store.
+//! **Who holds a key**, as [`Memory::keys_holding`] answers it on every store.
 //!
 //! The expected sets are written out by hand from what each leaf means, so a
 //! store that answers from values it keeps is held to the meaning and not to the
@@ -597,49 +596,4 @@ pub async fn keys_holding_answers_each_leaf_as_a_filter_reads_it(store: &LogMemo
         ask("holders_nobody_writes_this", Test::Exists, thing).await,
         Vec::<EntityId>::new()
     );
-}
-
-/// **What each thing holds under a key is named for the things a browse offers**: each
-/// value as it is held, nothing for a thing that holds no such key or is archived, and
-/// the kind named decides who is read.
-pub async fn held_under_names_what_each_browsed_thing_holds(store: &LogMemory) {
-    let id = |handle: &str| EntityId(handle.to_string());
-    let walnut = id("thing:contract-ordered-walnut");
-    let hazel = id("thing:contract-ordered-hazel");
-    let larch = id("thing:contract-ordered-larch");
-    let redwood = id("thing:contract-ordered-redwood");
-    let hickory = id("thing:contract-ordered-hickory");
-    let planter = id("topic:contract-ordered-planter");
-    for (thing, value) in [
-        (&walnut, "5"),
-        (&hazel, " 3 "),
-        (&larch, "soon"),
-        (&hickory, "-9"),
-        (&planter, "99"),
-    ] {
-        holding(store, thing, &[("ordered_points", value)]).await;
-    }
-    holding(store, &redwood, &[]).await;
-    store
-        .archive_entity(&hickory, "a fixture taken out", None)
-        .await
-        .expect("archive_entity should succeed");
-
-    let mut expected = std::collections::HashMap::from([
-        (walnut, "5".to_string()),
-        (hazel, " 3 ".to_string()),
-        (larch, "soon".to_string()),
-    ]);
-    let things = store
-        .held_under("ordered_points", Some(EntityKind::THING))
-        .await
-        .expect("held_under should succeed");
-    assert_eq!(things, expected, "the kind named decides who is read");
-
-    expected.insert(planter, "99".to_string());
-    let everyone = store
-        .held_under("ordered_points", None)
-        .await
-        .expect("held_under should succeed");
-    assert_eq!(everyone, expected, "no kind named reads every kind");
 }

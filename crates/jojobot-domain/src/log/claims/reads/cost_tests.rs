@@ -178,15 +178,6 @@ fn a_browse_looks_at_every_thing_once_and_builds_only_what_it_returns() {
         "keys_holding looks at every thing once, folds none and builds no entity or map; \
          the ids it returns are built and counted by the answer"
     );
-
-    State::reset_folds_counted();
-    let due = state.held_under("due", Some(EntityKind::THING));
-    assert!(due.len() >= 5, "the things that hold the key are named");
-    assert_eq!(
-        costs(),
-        (0, 0, THINGS + BOTS + 1, 0),
-        "held_under looks at every thing once, folds none and builds no entity or map"
-    );
 }
 
 #[test]

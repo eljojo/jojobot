@@ -1,9 +1,9 @@
 //! **What a thing holds is folded once, when a write lands, and a read folds
 //! nothing.** The State keeps each thing's folded fields beside its streams: a
 //! write folds the thing it lands on, a declaration folds the things that hold a
-//! key it names, and every read (`fields`, `keys_holding`, `held_under`,
-//! `unknown_entity`) takes the held fold. The counter is the one the fold runs
-//! through, so a read that folded again would count.
+//! key it names, and every read (`fields`, `keys_holding`, `unknown_entity`)
+//! takes the held fold. The counter is the one the fold runs through, so a read
+//! that folded again would count.
 
 use super::super::tests::{body, claim, key, object, record, under};
 use super::super::{ClaimEvent, FieldValue, State};
@@ -87,7 +87,6 @@ fn a_read_folds_nothing() {
         state.entities().len(),
         state.fields_served(&object("k1"), &declared)
     );
-    state.held_under("due", None);
     let _ = state.unknown_entity(&EntityId("person:delta".to_string()));
     assert_eq!(State::folds_counted(), 0, "no read folded a thing");
 }

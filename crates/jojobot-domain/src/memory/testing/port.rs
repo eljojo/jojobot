@@ -138,14 +138,6 @@ impl LogMemory {
         self.reads.keys_holding(key, test, kind).await
     }
 
-    pub async fn held_under(
-        &self,
-        key: &str,
-        kind: Option<m::EntityKind>,
-    ) -> Result<std::collections::HashMap<EntityId, String>, MemoryError> {
-        self.reads.held_under(key, kind).await
-    }
-
     pub async fn referring_to(&self, target: &EntityId) -> Result<Vec<m::Fact>, MemoryError> {
         self.reads.referring_to(target).await
     }

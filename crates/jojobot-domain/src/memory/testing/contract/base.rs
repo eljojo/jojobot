@@ -374,7 +374,6 @@ macro_rules! all_cases {
         $m!(keys_holding_finds_the_decisions_that_name_a_handle($store));
         $m!(a_retired_chain_of_decisions_reads_on_to_the_one_that_stands($store));
         $m!(two_replacers_are_chosen_by_standing_then_by_handle($store));
-        $m!(held_under_names_what_each_browsed_thing_holds($store));
         $m!(a_refused_list_of_columns_leaves_nothing_behind($store));
         crate::where_keys_cases!($m, $store);
         $m!(numbered_siblings_are_not_refused_for_their_names($store));
