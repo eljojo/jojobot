@@ -3865,3 +3865,32 @@ async fn recall_related_finds_the_unlinked_certificate_course() {
     let body = recall_json(&jojobot, args()).await;
     assert!(body.get("related").is_none(), "already linked: {body}");
 }
+
+#[tokio::test]
+async fn a_recall_is_served_when_the_related_read_fails() {
+    let served = shared_memory();
+    let jojobot = handler_on(served, Arc::new(SpySearch::failing_related()));
+    let sid = writing_as(&jojobot);
+    ensure(&jojobot, "event:wagstaff-fair").await;
+    capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sid: Some(sid.clone()),
+            ..capture_args(
+                "event:wagstaff-fair",
+                "still need the food-handling certificate",
+            )
+        },
+    )
+    .await;
+    let body = recall_json(
+        &jojobot,
+        RecallArgs {
+            sid: Some(sid),
+            ..recall_args("event:wagstaff-fair")
+        },
+    )
+    .await;
+    assert_eq!(body["objects"][0]["id"], "event:wagstaff-fair", "{body}");
+    assert!(body.get("related").is_none(), "{body}");
+}

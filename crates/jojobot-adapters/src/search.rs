@@ -1451,10 +1451,9 @@ impl Retrieval {
 
 #[async_trait]
 impl Search for Retrieval {
+    /// **Not refreshed first**: the State keeps the things current, a hit is checked against it
+    /// before it is named, and a hint that lags only names less.
     async fn related(&self, subject: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
-        for half in &self.halves {
-            half.refresh().await?;
-        }
         self.index.related(subject)
     }
     fn excerpt(&self, fact: &Fact, query: &str) -> String {

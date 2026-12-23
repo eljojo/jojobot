@@ -4018,7 +4018,8 @@ impl Jojobot {
                         .collect();
                 }
                 Ok(_) => {}
-                Err(e) => return memory_declined("recall", e),
+                // A hint never refuses an answer the State can give.
+                Err(e) => tracing::warn!(error = %e, "related is left out of a recall"),
             }
         }
         let mut answer = Answer::new(body, notes).with_fit(move |answer, budget, taught| {

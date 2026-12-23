@@ -1592,6 +1592,7 @@ async fn an_edge_filter_beats_a_prose_mention() {
 
 #[test]
 fn related_uses_rare_active_words_only() {
+    let mut wrong = Vec::new();
     let fair = "event:wagstaff-fair";
     let college = "org:quahog-community-college";
     for (word, copies, active, archived, expected) in [
@@ -1627,9 +1628,12 @@ fn related_uses_rare_active_words_only() {
         }
         let index = index_of(scans);
         let hits = index.related(&EntityId(fair.into())).unwrap();
-        assert_eq!(hits.len(), expected, "copies={copies} active={active}");
-        if expected == 1 {
-            assert_eq!(hits[0].id.as_str(), college);
+        let named = hits.first().map(|hit| hit.id.as_str());
+        if hits.len() != expected || (expected == 1 && named != Some(college)) {
+            wrong.push(format!(
+                "copies={copies} active={active} archived={archived}: {named:?}"
+            ));
         }
     }
+    assert!(wrong.is_empty(), "rows that went wrong: {wrong:?}");
 }

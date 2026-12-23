@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::harness::*;
-use jojobot_domain::memory::search::RankedPage;
+use jojobot_domain::memory::search::{EntityRef, RankedPage};
 use std::sync::Mutex;
 
 impl Default for SpySearch {
@@ -18,11 +18,20 @@ impl Default for SpySearch {
             coverage: Coverage::Loaded,
             memory: Coverage::Loaded,
             session: Coverage::Loaded,
+            related_fails: false,
         }
     }
 }
 
 impl SpySearch {
+    /// A search port whose related-things read fails, as an index that cannot read does.
+    pub(crate) fn failing_related() -> Self {
+        SpySearch {
+            related_fails: true,
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn answering(hits: Vec<Hit>) -> Self {
         SpySearch {
             hits: Mutex::new(hits),
@@ -101,6 +110,13 @@ impl Search for SpySearch {
         })
     }
 
+    async fn related(&self, _: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
+        match self.related_fails {
+            true => Err(MemoryError::Store("the index cannot be read".into())),
+            false => Ok(Vec::new()),
+        }
+    }
+
     fn mail_coverage(&self) -> Coverage {
         self.coverage
     }
@@ -129,6 +145,8 @@ pub(crate) struct SpySearch {
     memory: Coverage,
     /// The same, for the sessions half.
     session: Coverage,
+    /// Whether the related-things read fails.
+    related_fails: bool,
 }
 
 pub(crate) fn capture_args(subject: &str, content: &str) -> CaptureArgs {
