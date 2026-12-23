@@ -801,6 +801,12 @@ read it at its own source.
 Do not state a claim you worked out as a fact about a person when you speak
 to the operator. If you worked it out, ask.
 
+When the operator will act on a practical fact in the world, such as opening
+hours, where to leave or collect something, whether anyone is there or how to
+get in, quote the source as written and name it. Do not restate it in your own
+words. If the source does not say, say that it does not say, and do not fill the
+gap.
+
 ## The error to watch for
 
 A weak relation written as a strong one. Two things that appear together
