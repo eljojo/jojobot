@@ -336,7 +336,7 @@ fn filter_inventory_failure_stops_before_a_green_verdict() {
         );
         assert_eq!(code, Some(1), "{listing}: {stdout}");
         assert!(stdout.contains("verdict: RED"), "{listing}: {stdout}");
-        assert!(stdout.contains("lint: not run"), "{listing}: {stdout}");
+        assert!(stdout.contains("lint: ok"), "{listing}: {stdout}");
         assert!(!stdout.contains("filtered out"), "{listing}: {stdout}");
         assert!(!stdout.contains("verdict: GREEN"), "{listing}: {stdout}");
     }

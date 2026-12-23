@@ -241,3 +241,27 @@ fn a_narrow_run_builds_the_room_harness_binary_only_for_the_exercise_crate() {
         "a narrow run of another crate built the harness binary: {argv}"
     );
 }
+
+/// An empty or partly misspelled selection refuses the tests but still lints.
+#[test]
+fn a_refused_selection_still_runs_lint_and_reports_both_verdicts() {
+    for filter in ["zz-no-such-test", "alpha beta::sceond"] {
+        let (code, stdout, argv, _, _) = run_narrow("empty-lint", filter);
+        assert_eq!(code, Some(2), "{stdout}");
+        assert!(stdout.contains("test: FAILED"), "{stdout}");
+        assert!(stdout.contains("lint: ok"), "{stdout}");
+        assert_eq!(
+            argv.lines()
+                .filter(|call| call.starts_with("clippy "))
+                .count(),
+            1,
+            "{argv}"
+        );
+        assert!(
+            !argv
+                .lines()
+                .any(|call| call.starts_with("test ") && !call.contains("--list")),
+            "{argv}"
+        );
+    }
+}

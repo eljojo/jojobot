@@ -29,12 +29,16 @@ fn write_cargo(dir: &Path) {
         r#"#!/bin/sh
 here="$(dirname "$0")"
 echo "$*" >> "$here/argv.log"
+if [ "$(cat "$here/fail-step" 2>/dev/null)" = "$1" ]; then
+  echo "error: bundle-$1-alpha" >&2
+  exit 101
+fi
 case "$1" in
   metadata) cat "$here/metadata.json" ;;
   test) echo "  Executable unittests src/lib.rs (target/debug/deps/pa-1)" ;;
   build)
     case "$*" in
-      *room-harness*) [ -f "$here/harness-fails" ] && exit 1 ;;
+      *room-harness*) [ -f "$here/harness-fails" ] && { echo "error: bundle-harness-alpha" >&2; exit 1; } ;;
     esac ;;
 esac
 exit 0
@@ -45,6 +49,10 @@ exit 0
 /// Run `bar bundle` in a scratch workspace and give back its exit code, its
 /// output and the calls the stub cargo saw, in order.
 fn bundle(tag: &str, harness_fails: bool) -> (Option<i32>, String, Vec<String>) {
+    bundle_step(tag, if harness_fails { "harness" } else { "" })
+}
+
+fn bundle_step(tag: &str, failing: &str) -> (Option<i32>, String, Vec<String>) {
     let dir = std::env::temp_dir().join(jojobot_bar::scratch::name(&format!(
         "jojobot-bar-test-{tag}"
     )));
@@ -52,9 +60,10 @@ fn bundle(tag: &str, harness_fails: bool) -> (Option<i32>, String, Vec<String>) 
     fs::write(dir.join("target/debug/deps/pa-1"), "binary\n").unwrap();
     support::loop_repository(&dir);
     write_cargo(&dir);
-    if harness_fails {
+    if failing == "harness" {
         fs::write(dir.join("harness-fails"), "").unwrap();
     }
+    fs::write(dir.join("fail-step"), failing).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_jojobot-bar"));
     command
         .arg("bundle")
@@ -125,4 +134,24 @@ fn a_failed_harness_build_fails_the_bundle_and_names_its_phase() {
         stdout.contains("harness-server: ok"),
         "a harness build that passed did not reach its phase: {stdout}"
     );
+}
+
+/// A failed child must leave its command and stderr in the forge job stream.
+#[test]
+fn a_failed_bundle_step_prints_its_command_and_error() {
+    let mut missing = Vec::new();
+    for (step, command, phase) in [
+        ("build", "cargo build --workspace --locked", "build"),
+        ("test", "cargo test --workspace", "compile-check"),
+        ("harness", HARNESS_BUILD, "harness-server"),
+        ("metadata", "cargo metadata", "bundle"),
+    ] {
+        let (code, stdout, _) = bundle_step(step, step);
+        assert_eq!(code, Some(1), "{stdout}");
+        assert!(stdout.contains(&format!("{phase}: FAILED")), "{stdout}");
+        if !stdout.contains(command) || !stdout.contains(&format!("error: bundle-{step}-alpha")) {
+            missing.push(format!("{step}: {stdout}"));
+        }
+    }
+    assert!(missing.is_empty(), "missing command or stderr: {missing:?}");
 }
