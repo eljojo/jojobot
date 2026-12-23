@@ -152,7 +152,7 @@ async fn declaring_a_describing_key_is_refused_and_a_stored_type_redeclared_with
         .declare_type(redeclared, None)
         .await
         .expect("the stored type is re-declared without the key");
-    let held = memory.reads.declared_types().expect("types read");
+    let held = memory.reads.declared_types();
     let pantry = held
         .iter()
         .find(|t| t.name == "legacy-pantry")

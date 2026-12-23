@@ -211,8 +211,8 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
     let by_reads = reads.list_entities(None).expect("the handle lists");
     assert_eq!(by_reads, by_port, "list_entities");
 
-    let by_port = cold.declared_types().expect("the port lists types");
-    let by_reads = reads.declared_types().expect("the handle lists types");
+    let by_port = cold.declared_types();
+    let by_reads = reads.declared_types();
     assert_eq!(by_reads, by_port, "declared_types");
 
     let old = EntityId("thing:alpha".into());
@@ -239,9 +239,9 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         .written()
         .expect("lands");
     let cold = port.cold().await;
-    let by_port = cold.former_handles().expect("the port lists handles");
+    let by_port = cold.former_handles();
     assert!(!by_port.is_empty());
-    let by_reads = reads.former_handles().expect("the handle lists handles");
+    let by_reads = reads.former_handles();
     assert_eq!(by_reads, by_port, "former_handles");
 
     let by_port = cold
@@ -272,9 +272,7 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         "names of what is wanted"
     );
     assert!(
-        by_reads
-            .as_ref()
-            .is_some_and(|names| names.known.iter().any(|e| e.id == things[0])),
+        by_reads.known.iter().any(|e| e.id == things[0]),
         "the wanted thing is known: {by_reads:?}"
     );
 
@@ -512,13 +510,13 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
             .iter()
             .any(|member| member.retired.contains(&7))
     }));
-    let expected = port.cold().await.former_handles().expect("port formers");
+    let expected = port.cold().await.former_handles();
     assert!(
         expected
             .iter()
             .any(|former| former.former == EntityId(format!("{root}/3")))
     );
-    assert_eq!(reads.former_handles().expect("Reads formers"), expected);
+    assert_eq!(reads.former_handles(), expected);
 }
 
 #[tokio::test]
@@ -565,17 +563,12 @@ async fn reads_merge_metadata_and_moved_dependencies_match_the_port() {
         .merge(&things[1], &things[0], None, day(), &things[0], None)
         .await
         .expect("merges");
-    let expected = port.cold().await.merge_events(None).expect("port merges");
+    let expected = port.cold().await.merge_events(None);
     assert!(!expected.is_empty());
-    assert_eq!(reads.merge_events(None).expect("Reads merges"), expected);
+    assert_eq!(reads.merge_events(None), expected);
     assert_eq!(
-        reads
-            .merge_events(Some(&things[1]))
-            .expect("Reads named merges"),
-        port.cold()
-            .await
-            .merge_events(Some(&things[1]))
-            .expect("port named merges")
+        reads.merge_events(Some(&things[1])),
+        port.cold().await.merge_events(Some(&things[1]))
     );
     let expected = port
         .cold()
@@ -602,13 +595,8 @@ async fn reads_merge_metadata_and_moved_dependencies_match_the_port() {
         expected
     );
     assert_eq!(
-        reads
-            .unmapped_claims(&things[0])
-            .expect("Reads unmapped claims"),
-        port.cold()
-            .await
-            .unmapped_claims(&things[0])
-            .expect("port unmapped claims")
+        reads.unmapped_claims(&things[0]),
+        port.cold().await.unmapped_claims(&things[0])
     );
 }
 
@@ -647,9 +635,7 @@ async fn reads_missing_pages_match_the_port() {
             "{road}: a key the thing does not hold"
         );
         assert!(reads.claims_lender().is_some(), "{road}");
-        let declared = reads
-            .declared_types_shared()
-            .expect("the declarations read");
+        let declared = reads.declared_types_shared();
         let alpha = declared
             .iter()
             .find(|declared| declared.name == "alpha")

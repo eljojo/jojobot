@@ -68,7 +68,7 @@ pub(super) async fn prepare(
         let answers_type = match asked.answers_type.as_deref() {
             None => None,
             Some(name) => Some(
-                DeclaredType::named(&reads.declared_types()?, name)
+                DeclaredType::named(&reads.declared_types(), name)
                     .cloned()
                     .ok_or_else(|| {
                         MemoryError::InvalidQuery(format!("no declared type is called '{name}'"))

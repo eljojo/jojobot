@@ -311,7 +311,6 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
                 &jojobot_domain::memory::kinds::KindSet::shipped(),
                 &[text.as_str()],
             ))
-            .expect("names")
             .expect("the stack answers a names read");
         assert_eq!(
             names.missed.is_empty(),
@@ -510,11 +509,7 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let mut missing = Wanted::default();
     missing.handles.insert(EntityId("view:alpha".into()));
     State::reset_listings_examined();
-    let missed = stack
-        .reads
-        .names(&missing)
-        .expect("names")
-        .expect("the State answers");
+    let missed = stack.reads.names(&missing).expect("the State answers");
     assert!(
         !missed.missed.is_empty(),
         "the control names a missing handle"
@@ -529,7 +524,6 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let names = stack
         .reads
         .names(&wanted)
-        .expect("names")
         .expect("the stack answers a names read");
     assert_eq!(named(&names.known, &loops()), ["The shipped board"]);
     assert!(names.missed.is_empty(), "{:?}", names.missed);
@@ -556,7 +550,6 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let names = stack
         .reads
         .names(&wanted)
-        .expect("names")
         .expect("the stack answers a names read");
     assert_eq!(named(&names.known, &loops()), ["The operator's board"]);
     assert_eq!(
@@ -580,7 +573,6 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let names = stack
         .reads
         .names(&wanted)
-        .expect("names")
         .expect("the stack answers a names read");
     assert_eq!(named(&names.known, &loops()), ["My rounds"]);
     assert_eq!(
@@ -609,7 +601,6 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let names = stack
         .reads
         .names(&wanted)
-        .expect("names")
         .expect("the stack answers a names read");
     assert_eq!(named(&names.known, &renamed), ["My rounds"]);
     assert_eq!(named(&names.known, &loops()), ["The shipped board"]);

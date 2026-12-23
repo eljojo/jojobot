@@ -79,7 +79,7 @@ impl ReplayProbe<'_> {
         let d = &cold;
 
         let all = d.list_entities(None).expect("the store lists");
-        let former = d.former_handles().expect("the store lists renames");
+        let former = d.former_handles();
         let mut handles: Vec<EntityId> = all.iter().map(|e| e.id.clone()).collect();
         handles.extend(former.iter().map(|h| h.former.clone()));
         handles.push(EntityId("person:wendy".into()));
@@ -803,7 +803,7 @@ pub async fn the_fold_answers_who_points_at_every_name_as_the_store_does(
 ) -> usize {
     use jojobot_domain::memory::capacity::ENGINE_RECORD;
     use jojobot_domain::memory::{kinds::KindSet, validate_subject_in};
-    let kinds = KindSet::new(direct.declared_kinds().expect("the store lists its kinds"));
+    let kinds = KindSet::new(direct.declared_kinds());
     let mut every = std::collections::BTreeSet::new();
     let mut by_engine = std::collections::BTreeSet::new();
     for doc in direct.scan().expect("the store scans") {

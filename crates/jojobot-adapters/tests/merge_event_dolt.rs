@@ -119,7 +119,6 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
         folded
             .reads()
             .unmapped_claims(&survivor)
-            .expect("reads")
             .iter()
             .map(|claim| claim.address.clone())
             .collect::<Vec<_>>(),

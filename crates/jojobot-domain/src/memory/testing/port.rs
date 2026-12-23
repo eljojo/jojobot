@@ -110,7 +110,7 @@ impl LogMemory {
         self.reads.list_entities(kind)
     }
 
-    pub async fn former_handles(&self) -> Result<Vec<m::FormerHandle>, MemoryError> {
+    pub fn former_handles(&self) -> Vec<m::FormerHandle> {
         self.reads.former_handles()
     }
 
@@ -247,10 +247,7 @@ impl LogMemory {
         self.reads.claim_histories(entity)
     }
 
-    pub async fn merge_events(
-        &self,
-        entity: Option<&EntityId>,
-    ) -> Result<Vec<m::MergeEvent>, MemoryError> {
+    pub fn merge_events(&self, entity: Option<&EntityId>) -> Vec<m::MergeEvent> {
         self.reads.merge_events(entity)
     }
 
@@ -261,10 +258,7 @@ impl LogMemory {
         self.reads.moved_address(address)
     }
 
-    pub async fn unmapped_claims(
-        &self,
-        entity: &EntityId,
-    ) -> Result<Vec<m::unmapped::UnmappedClaim>, MemoryError> {
+    pub fn unmapped_claims(&self, entity: &EntityId) -> Vec<m::unmapped::UnmappedClaim> {
         self.reads.unmapped_claims(entity)
     }
 
@@ -287,14 +281,12 @@ impl LogMemory {
         self.writes.record_app_event(event).await
     }
 
-    pub async fn echoed_defaults(
+    pub fn echoed_defaults(
         &self,
         entity: &EntityId,
         fields: &BTreeMap<String, String>,
     ) -> Vec<String> {
-        self.reads
-            .echoed_defaults(entity, fields)
-            .unwrap_or_default()
+        self.reads.echoed_defaults(entity, fields)
     }
 
     pub async fn retract(
@@ -344,7 +336,7 @@ impl LogMemory {
         self.reads.scan_entity(entity)
     }
 
-    pub async fn names(&self, wanted: &m::Wanted) -> Result<Option<m::Names>, MemoryError> {
+    pub fn names(&self, wanted: &m::Wanted) -> Option<m::Names> {
         self.reads.names(wanted)
     }
 
@@ -360,24 +352,19 @@ impl LogMemory {
         self.writes.declare_type(declared, by_session).await
     }
 
-    pub async fn declared_types(&self) -> Result<Vec<m::types::DeclaredType>, MemoryError> {
+    pub fn declared_types(&self) -> Vec<m::types::DeclaredType> {
         self.reads.declared_types()
     }
 
-    pub async fn declared_types_shared(
-        &self,
-    ) -> Result<std::sync::Arc<Vec<m::types::DeclaredType>>, MemoryError> {
+    pub fn declared_types_shared(&self) -> std::sync::Arc<Vec<m::types::DeclaredType>> {
         self.reads.declared_types_shared()
     }
 
-    pub async fn displaced_type(
-        &self,
-        name: &str,
-    ) -> Result<Option<m::types::Displaced>, MemoryError> {
+    pub fn displaced_type(&self, name: &str) -> Option<m::types::Displaced> {
         self.reads.displaced_type(name)
     }
 
-    pub async fn declared_kinds(&self) -> Result<Vec<(String, m::types::Origin)>, MemoryError> {
+    pub fn declared_kinds(&self) -> Vec<(String, m::types::Origin)> {
         self.reads.declared_kinds()
     }
 

@@ -31,7 +31,7 @@ async fn legacy_is_text(
     assert_eq!(links, vec![marked.clone(), marked.clone()]);
     let referring = memory.reads.referring_to(marked).unwrap();
     assert_eq!(referring.len(), 2);
-    let declarations = memory.reads.declared_types().unwrap();
+    let declarations = memory.reads.declared_types();
     let keys = jojobot_domain::memory::graph::reference_keys(&declarations);
     assert_eq!(
         keys, expected_keys,

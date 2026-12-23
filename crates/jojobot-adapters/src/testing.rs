@@ -594,7 +594,7 @@ impl TestStore {
         );
         let writes = folded.writes(jojobot_domain::clock::Clock::Real, &home);
         let known = reads.list_entities(None).expect("the mail owners read");
-        let former = reads.former_handles().expect("former mail handles read");
+        let former = reads.former_handles();
         crate::mail_import::import_mail_once(
             &folded.writer(),
             pool,

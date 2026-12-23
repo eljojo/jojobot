@@ -630,7 +630,7 @@ impl Jojobot {
         // The merge event names the ids they wear under this document.
         let arrived_later: std::collections::HashSet<FactId> = self
             .reads
-            .merge_events(Some(subject))?
+            .merge_events(Some(subject))
             .into_iter()
             .filter(|event| &event.survivor == subject && event.merged_at > moment)
             .flat_map(|event| event.claims.into_iter().map(|(_, now)| now))

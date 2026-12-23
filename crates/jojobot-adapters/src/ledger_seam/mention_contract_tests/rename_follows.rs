@@ -96,7 +96,7 @@ async fn a_stale_handle_resolves_through_its_rename_history() {
     retype(&harness, &was, &now, date(2026, 4, 18)).await;
 
     let known = harness.reads.list_entities(None).expect("listed");
-    let former = harness.reads.former_handles().expect("read");
+    let former = harness.reads.former_handles();
     let resolved = resolve_handle(&was, &known, &former);
     assert_eq!(
         resolved.map(|e| &e.id),

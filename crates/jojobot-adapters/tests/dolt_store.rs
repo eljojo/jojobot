@@ -457,7 +457,6 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
     let current = memory
         .reads
         .declared_types()
-        .expect("the declarations read")
         .into_iter()
         .find(|declared| declared.name == "recipe")
         .expect("the type stands");
@@ -863,10 +862,7 @@ async fn a_rename_near_the_handle_length_limit_still_lands() {
         .expect("nothing collides with the destination");
 
     // The whole old spelling is kept in the former-handle history, not truncated.
-    let former = writer
-        .reads
-        .former_handles()
-        .expect("the former handles read");
+    let former = writer.reads.former_handles();
     assert!(
         former.iter().any(|kept| kept.former == was),
         "the former handle was not kept whole: {former:?}",

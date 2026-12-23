@@ -343,10 +343,7 @@ async fn two_merges_under_one_request_id_leave_one_event_over_the_log() {
         .expect_err("the id is spent, so the second merge is refused");
     assert!(matches!(refused, MemoryError::Conflict), "{refused:?}");
 
-    let events = world
-        .reads
-        .merge_events(Some(&survivor))
-        .expect("the events read");
+    let events = world.reads.merge_events(Some(&survivor));
     assert_eq!(events.len(), 1, "one event: {events:?}");
     assert_eq!(events[0].folded, first);
     let rows = world.reads.list_entities(None).expect("lists");
@@ -360,14 +357,7 @@ async fn two_merges_under_one_request_id_leave_one_event_over_the_log() {
         .merge(&third, &survivor, None, day(), &bot, None)
         .await
         .expect("a merge with no id lands");
-    assert_eq!(
-        world
-            .reads
-            .merge_events(Some(&survivor))
-            .expect("the events read")
-            .len(),
-        2
-    );
+    assert_eq!(world.reads.merge_events(Some(&survivor)).len(), 2);
 }
 
 /// A claim that carries a field, so a rollback has a retained field and a version to put back.

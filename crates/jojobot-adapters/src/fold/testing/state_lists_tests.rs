@@ -67,7 +67,7 @@ async fn a_rename_and_a_merge_reach_the_next_listing_with_no_read_of_the_stores_
     assert!(!ids.contains(&&alpha), "the old handle is not: {ids:?}");
     let folded_row = listed.iter().find(|row| row.id == homer).expect("kept");
     assert_eq!(folded_row.merged_into.as_ref(), Some(&marge));
-    let former = harness.reads.former_handles().expect("history");
+    let former = harness.reads.former_handles();
     assert!(
         former.iter().any(|f| f.former == alpha),
         "the rename history names the old handle: {former:?}"

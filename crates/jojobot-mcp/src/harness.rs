@@ -1783,7 +1783,7 @@ mod log_boot_tests {
                 "{wanted} is seeded: {held:?}"
             );
         }
-        let declared = harness.reads.declared_types().expect("the types answer");
+        let declared = harness.reads.declared_types();
         for shipped in crate::seed::shipped_types() {
             assert!(
                 declared.iter().any(|held| held.name == shipped.name),

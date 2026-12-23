@@ -56,7 +56,7 @@ pub async fn working_on_of(
         return Ok(WorkingOn::Unset);
     };
     let current = reads
-        .resolve(bot)?
+        .resolve(bot)
         .map_or_else(|| bot.clone(), |(_, handle)| handle);
     match sessions.read(|view| view.stale_working_on(now).contains(&current)) {
         Some(false) => Ok(WorkingOn::Live(value)),

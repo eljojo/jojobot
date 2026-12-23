@@ -229,7 +229,7 @@ pub(super) async fn assert_log_links(
         expected
     );
     assert!(memory.referring_to(plain).unwrap().is_empty());
-    let declared = memory.declared_types().unwrap();
+    let declared = memory.declared_types();
     let keys = graph::reference_keys(&declared);
     let held = jojobot_domain::memory::entitlement::ranked(
         &referring,

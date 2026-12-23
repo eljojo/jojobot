@@ -213,7 +213,7 @@ pub async fn ensure_shipped_types(writes: &Writes) -> Result<usize, MemoryError>
 /// hold some, and the boot says so once.
 pub async fn types_holding_a_switched_off_rule(reads: &Reads) -> Result<Vec<String>, MemoryError> {
     Ok(reads
-        .declared_types()?
+        .declared_types()
         .into_iter()
         .filter(|declared| declared.must.is_some())
         .map(|declared| declared.name)
@@ -472,7 +472,6 @@ mod tests {
         memory
             .reads
             .declared_types()
-            .expect("the roster reads")
             .into_iter()
             .find(|t| t.name == name)
             .unwrap_or_else(|| panic!("the store must hold '{name}'"))
@@ -546,7 +545,6 @@ mod tests {
             memory
                 .reads
                 .declared_types()
-                .expect("the roster reads")
                 .iter()
                 .all(|declared| declared.name != "trip"),
             "the seed declares no type called trip",

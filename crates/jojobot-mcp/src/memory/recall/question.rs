@@ -252,10 +252,7 @@ impl Jojobot {
         // Every key some declaration made a reference — what makes a value a
         // link. Read once, here, so the ranking stays a function of what it is
         // handed.
-        let keys = match self.reads.declared_types() {
-            Ok(declared) => graph::reference_keys(&declared),
-            Err(e) => return memory_declined("recall", e).map(Err),
-        };
+        let keys = graph::reference_keys(&self.reads.declared_types());
         // The same window the writes behind a key get, for the same reason: a
         // key with a thousand spellings would otherwise bury the caller who
         // asked one narrow question.

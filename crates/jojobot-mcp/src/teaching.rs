@@ -690,7 +690,7 @@ impl Jojobot {
         if names_a_need || entity.kind() != Some(EntityKind::WORK) {
             return Vec::new();
         }
-        if !matches!(self.reads.needed_by(entity), Ok(needing) if needing.is_empty()) {
+        if !self.reads.needed_by(entity).is_empty() {
             return Vec::new();
         }
         vec![

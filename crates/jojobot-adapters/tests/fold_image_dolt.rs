@@ -82,7 +82,7 @@ async fn loaded(pool: sqlx::MySqlPool) -> (HeartbeatHome, ServedState) {
     // **The shipped declarations the store holds are declared in the log**, as the
     // boot's reconcile makes them before anything is served, so the State holds the
     // declarations the store answers with.
-    let shipped = folded.reads().declared_types().expect("the store's types");
+    let shipped = folded.reads().declared_types();
     // Every name the build ships, kinds and types, as the boot hands the reconcile.
     let mut names: Vec<String> = shipped.iter().map(|held| held.name.clone()).collect();
     names.extend(

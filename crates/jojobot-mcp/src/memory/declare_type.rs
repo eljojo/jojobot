@@ -326,7 +326,8 @@ impl Jojobot {
         let before = self
             .reads
             .declared_types()
-            .map(|types| types.into_iter().find(|t| t.name == args.name.trim()));
+            .into_iter()
+            .find(|t| t.name == args.name.trim());
         let change = jojobot_domain::request::armed(self.writes.declare_type_with_override(
             DeclaredType::new(&args.name, fields),
             by_session,
@@ -359,10 +360,7 @@ impl Jojobot {
         }
         // Read back from the store rather than echoed, so the answer is what a
         // later reader gets and not what this call believed it sent.
-        let known = self
-            .reads
-            .declared_types()
-            .map_err(crate::answer::lane_error)?;
+        let known = self.reads.declared_types();
         let mut layers = Vec::new();
         let mut body = serde_json::json!({
             "type": declared_type_json(&declared),
@@ -420,13 +418,7 @@ impl Jojobot {
                 })
                 .collect();
         }
-        layers.extend(
-            (match &before {
-                Ok(before) => crate::changed::Changed::of_type(before.as_ref(), &declared),
-                Err(_) => crate::changed::Changed::not_read(),
-            })
-            .layers(),
-        );
+        layers.extend(crate::changed::Changed::of_type(before.as_ref(), &declared).layers());
         Ok(super::receipt::composed_receipt(body, layers))
     }
 }
@@ -717,7 +709,6 @@ mod tests {
         jojobot
             .reads
             .declared_types()
-            .expect("the types read")
             .into_iter()
             .map(|t| t.name)
             .collect()
@@ -1341,7 +1332,6 @@ mod tests {
         jojobot
             .reads
             .declared_types()
-            .expect("the roster reads")
             .into_iter()
             .find(|t| t.name == name)
             .unwrap_or_else(|| panic!("the store must hold '{name}'"))

@@ -106,8 +106,6 @@ pub async fn a_reference_naming_two_kinds_keeps_both_and_one_kind_keeps_its_spel
         .expect("declaring a type of my own is accepted");
     let held = store
         .declared_types()
-        .await
-        .expect("the roster reads")
         .into_iter()
         .find(|t| t.name == "contract-kinds")
         .expect("the store holds the type it just took");

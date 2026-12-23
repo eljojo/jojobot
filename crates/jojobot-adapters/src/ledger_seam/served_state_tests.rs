@@ -117,6 +117,8 @@ fn every_seam_acquisition_names_its_own_site() {
             ("settle_claims", "claims_settle_apply"),
             ("read_teaching", "teaching_read"),
             ("lend_families", "served_read"),
+            ("lend_now", "served_read"),
+            ("answers_now", "served_read"),
             ("read_claims", "import_plan"),
             ("set_behind", "set_behind"),
             ("claims_behind", "claims_behind"),

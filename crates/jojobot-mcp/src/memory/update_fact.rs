@@ -981,15 +981,7 @@ impl Jojobot {
                     changed,
                     args.receipt_input.as_ref(),
                 );
-                let echoed_defaults = match self.reads.echoed_defaults(&fact.subject, &patch_fields)
-                {
-                    Ok(echoed) => echoed,
-                    Err(e) => {
-                        call.reads
-                            .left(super::reads_left::ECHOED_DEFAULTS, "echoed_defaults", &e);
-                        Vec::new()
-                    }
-                };
+                let echoed_defaults = self.reads.echoed_defaults(&fact.subject, &patch_fields);
                 layers.extend(crate::answer::echoes_defaults_layers(&echoed_defaults));
                 // **Only when the caller named a day AND their run has one of
                 // its own AND the two disagree.** Reparsed rather than

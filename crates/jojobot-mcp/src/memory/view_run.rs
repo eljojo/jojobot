@@ -194,7 +194,7 @@ pub fn handle_on(
         {
             Ok(self
                 .reads
-                .counted(things)?
+                .counted(things)
                 .into_iter()
                 .map(|(thing, (written, children))| {
                     (thing, jojobot_query_api::Counts { written, children })
@@ -207,7 +207,7 @@ pub fn handle_on(
             _asker: &jojobot_domain::actor::Actor,
             things: &[EntityId],
         ) -> Result<std::collections::HashMap<EntityId, Vec<EntityId>>, MemoryError> {
-            self.reads.ancestries(things)
+            Ok(self.reads.ancestries(things))
         }
 
         async fn search(

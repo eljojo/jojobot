@@ -44,5 +44,5 @@ pub(super) async fn current(
     if runs.any(|run| &run.id == name) {
         return Ok(Some(name.clone()));
     }
-    Ok(store.resolve(name)?.map(|(_, handle)| handle))
+    Ok(store.resolve(name).map(|(_, handle)| handle))
 }

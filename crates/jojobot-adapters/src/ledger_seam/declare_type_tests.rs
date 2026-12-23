@@ -41,7 +41,7 @@ async fn a_declaration_lands_as_one_append_and_a_repeat_appends_nothing() {
 
     assert_eq!(declared.name, "tally");
     assert_eq!(batches(&log).await, before + 1, "one append");
-    let held = reads.declared_types().expect("the State reads");
+    let held = reads.declared_types();
     assert!(held.iter().any(|held| held.name == "tally"), "{held:?}");
 
     writes
@@ -101,7 +101,6 @@ async fn a_shipped_declaration_over_a_callers_displaces_it() {
 
     let displaced = reads
         .displaced_type("tally")
-        .expect("the State reads")
         .expect("the caller's declaration is remembered");
     assert_eq!(displaced.fields[0].key, "tusks");
     // And a caller's declaration over it is now refused, with what was displaced.
@@ -302,7 +301,7 @@ async fn a_declaration_over_a_kind_does_not_drop_the_keys_the_kind_holds() {
         "the kind's key would be dropped: {refused:?}"
     );
     assert_eq!(batches(&log).await, before, "a refusal appends nothing");
-    let held = reads.declared_types().expect("the State reads");
+    let held = reads.declared_types();
     assert!(
         held.iter()
             .any(|held| held.name == "topic" && held.fields.iter().any(|f| f.key == "tusks")),

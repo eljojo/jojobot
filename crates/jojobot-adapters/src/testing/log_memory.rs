@@ -38,7 +38,7 @@ mod restored_fit_tests {
 
         let shipped = jojobot_domain::memory::kinds::shipped_declarations();
         let world = LogHarness::boot(&Provisions::default(), &shipped).await;
-        let before = world.reads.declared_types().unwrap();
+        let before = world.reads.declared_types();
         let mut fields = jojobot_domain::memory::kinds::keys_of("trip");
         fields.push(Field::required("cost", ValueType::Number));
         let result = world
@@ -49,7 +49,7 @@ mod restored_fit_tests {
             panic!("the caller cannot extend the shipped declaration: {result:?}");
         };
         assert_eq!(name, "trip");
-        assert_eq!(world.reads.declared_types().unwrap(), before);
+        assert_eq!(world.reads.declared_types(), before);
     }
 
     #[tokio::test]

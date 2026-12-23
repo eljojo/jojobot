@@ -30,10 +30,7 @@ async fn a_full_boot_uses_its_snapshot_without_replaying_the_covered_prefix() {
         .reads
         .list_entities(None)
         .expect("the session owners read");
-    let former = fixture
-        .reads
-        .former_handles()
-        .expect("the former handles read");
+    let former = fixture.reads.former_handles();
     jojobot_adapters::session_import::import_sessions_once(
         &fixture.writer(),
         seeding.pool(),

@@ -54,13 +54,7 @@ async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_pos
         .await;
     let world = crate::harness::Served::of(harness);
     let jojobot = crate::harness::handler_on(&world);
-    assert!(
-        world
-            .reads
-            .merge_events(None)
-            .expect("merge history reads")
-            .is_empty()
-    );
+    assert!(world.reads.merge_events(None).is_empty());
     let bots = world
         .reads
         .list_entities(Some(EntityKind::BOT))
@@ -142,7 +136,7 @@ async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
             .await
             .expect("the retained bot has its box");
     }
-    assert!(memory.reads.merge_events(None).unwrap().is_empty());
+    assert!(memory.reads.merge_events(None).is_empty());
     let renamed = json_of(
         &jojobot
             .rename_entity(Parameters(
@@ -155,7 +149,7 @@ async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
             .expect("the survivor is renamed"),
     );
     assert_ne!(renamed["status"], "blocked", "{renamed}");
-    assert!(memory.reads.merge_events(None).unwrap().is_empty());
+    assert!(memory.reads.merge_events(None).is_empty());
     let bots = memory.reads.list_entities(Some(EntityKind::BOT)).unwrap();
     assert_eq!(
         bots.iter()

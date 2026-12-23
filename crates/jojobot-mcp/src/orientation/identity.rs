@@ -651,15 +651,10 @@ impl Jojobot {
                 // it reports before the follow-up changes the box's stored name.
                 let unfinished = repair == Repair::Yes
                     && mailbox.name != MailboxName::named_for(bot)
-                    && self
-                        .reads
-                        .former_handles()
-                        .map_err(crate::answer::lane_error)?
-                        .iter()
-                        .any(|former| {
-                            Some(&former.badge) == entity.badge.as_ref()
-                                && MailboxName::named_for(&former.former) == mailbox.name
-                        });
+                    && self.reads.former_handles().iter().any(|former| {
+                        Some(&former.badge) == entity.badge.as_ref()
+                            && MailboxName::named_for(&former.former) == mailbox.name
+                    });
                 let mut repair_error = None;
                 if unfinished {
                     match self.mailboxes.repoint_owner(bot, bot).await {
@@ -782,10 +777,7 @@ impl Jojobot {
             // through its own degrade path — nothing new to say here.
             return Ok(None);
         };
-        let former = self
-            .reads
-            .former_handles()
-            .map_err(crate::answer::lane_error)?;
+        let former = self.reads.former_handles();
         // **Deduplicated by handle, not one entry per former-handle row.**
         // A handle vacated and reclaimed writes the SAME former handle more
         // than once (0045's own doc: renaming A to B, back to A, then to B

@@ -19,7 +19,7 @@ async fn a_boot_declares_the_shipped_kinds_without_the_retired_kind_table() {
         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'kind'",
     ).fetch_one(booted.store.pool()).await.expect("the schema reads");
     assert_eq!(tables, 0);
-    let kinds = booted.reads.declared_kinds().expect("the State's kinds");
+    let kinds = booted.reads.declared_kinds();
     assert!(kinds.iter().any(|(token, _)| token == "work"));
     let mut store = booted.store;
     store.stop().await;

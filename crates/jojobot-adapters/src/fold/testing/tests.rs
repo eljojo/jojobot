@@ -138,7 +138,7 @@ async fn the_writes_of_a_claim_a_survivor_cannot_serve_are_read_from_the_state()
     )
     .await;
     assert!(
-        world.reads.unmapped_claims(&alpha()).expect("reads").len() == 1,
+        world.reads.unmapped_claims(&alpha()).len() == 1,
         "the survivor names the stray claim, so the case reaches the branch"
     );
 

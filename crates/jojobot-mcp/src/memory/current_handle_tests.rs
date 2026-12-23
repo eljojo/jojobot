@@ -94,7 +94,7 @@ async fn every_way_a_name_can_answer_resolves_without_listing_every_thing() {
     rename(&handler, "topic:lambda", "topic:omicron").await;
 
     let known = handler.reads.list_entities(None).expect("a listing");
-    let former = handler.reads.former_handles().expect("the handles");
+    let former = handler.reads.former_handles();
     State::reset_listings_examined();
     for (sent, now) in [
         ("thing:beta", "thing:beta"),

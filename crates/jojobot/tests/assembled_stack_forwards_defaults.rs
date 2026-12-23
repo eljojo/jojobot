@@ -53,26 +53,21 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         .cloned()
         .expect("the shipped bot has a default under one_liner");
     assert_eq!(
-        reads
-            .echoed_defaults(&defrag, &fields(&[("one_liner", served.as_str())]))
-            .expect("the reads answer"),
+        reads.echoed_defaults(&defrag, &fields(&[("one_liner", served.as_str())])),
         vec!["one_liner".to_string()],
         "a value equal to a shipped default is named"
     );
     assert!(
         reads
             .echoed_defaults(&defrag, &fields(&[("one_liner", "something else")]))
-            .expect("the reads answer")
             .is_empty(),
         "a value that is not today's default is never named"
     );
     assert_eq!(
-        reads
-            .echoed_defaults(
-                &EntityId("view:loops".into()),
-                &fields(&[("selects", "rhythm")]),
-            )
-            .expect("the reads answer"),
+        reads.echoed_defaults(
+            &EntityId("view:loops".into()),
+            &fields(&[("selects", "rhythm")]),
+        ),
         vec!["selects".to_string()],
         "a shipped record's own field is named the same way"
     );
@@ -346,10 +341,7 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         booted.reads.fields(&beta).expect("fields answer"),
         "the merged-away handle answers as the survivor does"
     );
-    let events = booted
-        .reads
-        .merge_events(Some(&beta))
-        .expect("the events read");
+    let events = booted.reads.merge_events(Some(&beta));
     assert_eq!(events.len(), 1, "the event the merge kept: {events:?}");
     let withdrawn = booted
         .writes

@@ -134,7 +134,6 @@ async fn the_rhythm_kind_owns_its_name_and_asks_for_two_keys() {
     let held = store
         .reads
         .declared_types()
-        .expect("the roster reads")
         .into_iter()
         .find(|t| t.name == "rhythm")
         .expect("the shipped kind carries its keys");
@@ -261,7 +260,6 @@ async fn every_key_a_check_in_writes_is_declared_by_the_rhythm_kind() {
     let declared: Vec<String> = store
         .reads
         .declared_types()
-        .expect("the roster reads")
         .into_iter()
         .find(|t| t.name == "rhythm")
         .expect("the shipped kind carries its keys")
@@ -405,7 +403,6 @@ async fn the_required_keys_are_the_ones_the_loop_actually_writes() {
     let required: Vec<String> = store
         .reads
         .declared_types()
-        .expect("the roster reads")
         .into_iter()
         .find(|t| t.name == "rhythm")
         .expect("the shipped kind carries its keys")

@@ -134,9 +134,6 @@ pub(crate) const WORKING_ON_FILL: &str = "working_on_fill";
 /// **The stored due day**: not worked out, since the instance's status mapping
 /// could not be read.
 pub(crate) const DUE_ON: &str = "due_on";
-/// **The keys of a write that equal the build's defaults**: not named, since the
-/// State that holds the defaults could not answer.
-pub(crate) const ECHOED_DEFAULTS: &str = "echoed_defaults";
 /// **The keys an edit moved from a record's own fields to its settings**: not
 /// named, since the read of which keys the record held off the thing failed.
 pub(crate) const MOVED_TO_SETS: &str = "moved_to_sets";

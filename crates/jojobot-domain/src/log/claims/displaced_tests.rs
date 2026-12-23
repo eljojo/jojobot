@@ -216,13 +216,10 @@ async fn the_reads_handle_serves_the_note() {
         ),
     ])));
     let reads = super::Reads::new(held, Arc::new(|| Ok(())));
-    let served = reads
-        .displaced_type("sloth")
-        .expect("the handle reads")
-        .expect("the type was displaced");
+    let served = reads.displaced_type("sloth");
     assert_eq!(served.replaced_on, day("2026-06-02"));
     assert_eq!(
-        reads.displaced_type("walrus").expect("reads"),
+        reads.displaced_type("walrus"),
         None,
         "a name nothing displaced answers none"
     );
@@ -271,15 +268,12 @@ async fn a_later_shipped_declaration_leaves_the_record_the_first_one_kept() {
     writes.declare_type(theirs.clone(), None).await.unwrap();
     writes.declare_type(shipped.clone(), None).await.unwrap();
 
-    let served = reads.declared_types().unwrap();
+    let served = reads.declared_types();
     assert_eq!(
         served.iter().find(|held| held.name == "sloth"),
         Some(&shipped)
     );
-    let kept = reads
-        .displaced_type("sloth")
-        .unwrap()
-        .expect("the type was displaced");
+    let kept = reads.displaced_type("sloth");
     assert_eq!(kept.fields, theirs.fields);
 
     for later in [shipped, keys("sloth", Origin::Shipped, &["tail"])] {
@@ -293,7 +287,7 @@ async fn a_later_shipped_declaration_leaves_the_record_the_first_one_kept() {
             "{refused:?}"
         );
     }
-    let served = reads.declared_types().unwrap();
+    let served = reads.declared_types();
     assert_eq!(
         served.iter().find(|held| held.name == "sloth"),
         Some(&keys("sloth", Origin::Shipped, &["tail"])),

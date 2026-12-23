@@ -40,10 +40,7 @@ async fn a_boot_declares_the_kinds_before_the_permanent_id_pass_reads_them() {
         .await
         .expect("the boot stands");
 
-    let declared = booted
-        .reads
-        .declared_kinds()
-        .expect("the State's kinds read");
+    let declared = booted.reads.declared_kinds();
     assert!(
         declared.contains(&("walrus".to_string(), Origin::Declared)),
         "the caller's kind reached the State: {declared:?}"

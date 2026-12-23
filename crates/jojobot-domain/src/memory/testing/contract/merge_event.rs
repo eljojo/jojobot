@@ -112,10 +112,7 @@ pub async fn a_merge_reads_back_as_an_event_with_its_session_and_the_claim_map(s
     )
     .await;
 
-    let events = store
-        .merge_events(Some(&survivor))
-        .await
-        .expect("the events read");
+    let events = store.merge_events(Some(&survivor));
     assert_eq!(events.len(), 1, "one merge, one event: {events:?}");
     let event = &events[0];
     assert_eq!(event.folded, folded);
@@ -126,27 +123,16 @@ pub async fn a_merge_reads_back_as_an_event_with_its_session_and_the_claim_map(s
         "the event names the run that merged"
     );
     assert_eq!(
-        store
-            .merge_events(Some(&folded))
-            .await
-            .expect("the events read"),
+        store.merge_events(Some(&folded)),
         events,
         "the folded side finds the same event"
     );
     assert!(
-        store
-            .merge_events(Some(&loner))
-            .await
-            .expect("the events read")
-            .is_empty(),
+        store.merge_events(Some(&loner)).is_empty(),
         "a thing nobody merged has no event"
     );
     assert!(
-        store
-            .merge_events(None)
-            .await
-            .expect("the events read")
-            .contains(event),
+        store.merge_events(None).contains(event),
         "the whole list holds it"
     );
 
@@ -183,10 +169,7 @@ pub async fn an_address_from_before_a_merge_still_names_its_claim(store: &LogMem
         None,
     )
     .await;
-    let events = store
-        .merge_events(Some(&survivor))
-        .await
-        .expect("the events read");
+    let events = store.merge_events(Some(&survivor));
     let new_of = |was: &Fact| -> FactAddress {
         let (_, id) = events[0]
             .claims
@@ -366,14 +349,8 @@ pub async fn an_address_from_before_a_chain_of_merges_names_its_claim_at_the_end
         .await
         .expect("the second fold lands");
 
-    let first_merge = &store
-        .merge_events(Some(&first))
-        .await
-        .expect("the events read")[0];
-    let second_merge = &store
-        .merge_events(Some(&last))
-        .await
-        .expect("the events read")[0];
+    let first_merge = &store.merge_events(Some(&first))[0];
+    let second_merge = &store.merge_events(Some(&last))[0];
     let given_by_first = |was: &Fact| -> FactId {
         first_merge
             .claims

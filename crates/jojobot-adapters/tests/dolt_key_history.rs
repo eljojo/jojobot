@@ -64,8 +64,6 @@ async fn dolt_folds_a_declared_counter_and_keeps_each_write() {
     assert_eq!(
         store
             .declared_types()
-            .await
-            .expect("the roster reads")
             .iter()
             .find(|t| t.name == "contract-snacking")
             .and_then(|t| t.field("donuts"))

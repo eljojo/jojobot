@@ -161,11 +161,8 @@ impl Reads {
         read(state, object, &state.declared_types_shared())
     }
 
-    pub fn merge_events(
-        &self,
-        entity: Option<&EntityId>,
-    ) -> Result<Vec<memory::MergeEvent>, MemoryError> {
-        self.at(|state| match entity {
+    pub fn merge_events(&self, entity: Option<&EntityId>) -> Vec<memory::MergeEvent> {
+        self.lent(|state| match entity {
             Some(entity) => state.merge_events_of(entity),
             None => state.merge_events(None),
         })
@@ -175,11 +172,8 @@ impl Reads {
         self.at(|state| moved_address_in(state, address))?
     }
 
-    pub fn unmapped_claims(
-        &self,
-        entity: &EntityId,
-    ) -> Result<Vec<memory::unmapped::UnmappedClaim>, MemoryError> {
-        self.at(|state| {
+    pub fn unmapped_claims(&self, entity: &EntityId) -> Vec<memory::unmapped::UnmappedClaim> {
+        self.lent(|state| {
             let Some(found) = state.resolved_entity(entity) else {
                 return Vec::new();
             };
@@ -196,8 +190,8 @@ impl Reads {
     /// **What a read of the page would serve were `own` the caller's half**: the
     /// build's layer for the thing joined to `own`, as a read joins it, so a writer
     /// measures what a boot will serve.
-    pub fn composed_prose(&self, entity: &EntityId, own: &str) -> Result<String, MemoryError> {
-        self.at(|state| state.composed_prose(entity.as_str(), own))
+    pub fn composed_prose(&self, entity: &EntityId, own: &str) -> String {
+        self.lent(|state| state.composed_prose(entity.as_str(), own))
     }
 
     /// **The keys of a write whose value is the build's default**, which a receipt
@@ -208,8 +202,8 @@ impl Reads {
         &self,
         entity: &EntityId,
         fields: &std::collections::BTreeMap<String, String>,
-    ) -> Result<Vec<String>, MemoryError> {
-        self.at(|state| state.echoed_defaults(entity.as_str(), fields))
+    ) -> Vec<String> {
+        self.lent(|state| state.echoed_defaults(entity.as_str(), fields))
     }
 
     pub fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
@@ -315,12 +309,8 @@ impl Reads {
         })?
     }
 
-    pub(crate) fn held_among(
-        &self,
-        key: &str,
-        entities: &[Entity],
-    ) -> Result<HashMap<EntityId, String>, MemoryError> {
-        self.at(|state| state.held_among(key, entities))
+    pub(crate) fn held_among(&self, key: &str, entities: &[Entity]) -> HashMap<EntityId, String> {
+        self.lent(|state| state.held_among(key, entities))
     }
 
     pub fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
@@ -566,8 +556,8 @@ impl Reads {
     /// by handle, in handle order. Read from the State's links, so the cost follows
     /// the pointers to the thing and not the size of the State. A thing the State
     /// does not know is needed by none.
-    pub fn needed_by(&self, entity: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        self.at(|state| {
+    pub fn needed_by(&self, entity: &EntityId) -> Vec<EntityId> {
+        self.lent(|state| {
             let Some(object) = state.resolve(&entity.0) else {
                 return Vec::new();
             };
@@ -616,8 +606,8 @@ impl Reads {
     /// gives the same things. The newest write is the one [`Reads::field_ages`]
     /// serves, so a thing the State cannot serve has none. A thing with nothing
     /// under it has no counts.
-    pub fn counted(&self, things: &[EntityId]) -> Result<CountedThings, MemoryError> {
-        self.at(|state| {
+    pub fn counted(&self, things: &[EntityId]) -> CountedThings {
+        self.lent(|state| {
             things
                 .iter()
                 .map(|thing| {
@@ -635,11 +625,8 @@ impl Reads {
 
     /// **Where each of these things sits in the tree**, root first and the thing
     /// last. A handle that names nothing is not in the answer.
-    pub fn ancestries(
-        &self,
-        things: &[EntityId],
-    ) -> Result<HashMap<EntityId, Vec<EntityId>>, MemoryError> {
-        self.at(|state| {
+    pub fn ancestries(&self, things: &[EntityId]) -> HashMap<EntityId, Vec<EntityId>> {
+        self.lent(|state| {
             things
                 .iter()
                 .filter_map(|thing| Some((thing.clone(), state.ancestry(thing)?)))
@@ -693,27 +680,20 @@ impl Reads {
     }
 
     /// **The declarations in force.**
-    pub fn declared_types(&self) -> Result<Vec<DeclaredType>, MemoryError> {
-        self.named("declared_types")?;
-        self.at(|state| state.declared_types_shared().as_ref().clone())
+    pub fn declared_types(&self) -> Vec<DeclaredType> {
+        self.lent(|state| state.declared_types_shared().as_ref().clone())
     }
 
     /// **What a caller's own declaration of `name` held before a shipped one took the
     /// name.** `None` when nothing was taken from the name.
-    pub fn displaced_type(
-        &self,
-        name: &str,
-    ) -> Result<Option<crate::memory::types::Displaced>, MemoryError> {
-        self.at(|state| state.displaced_type(name))
+    pub fn displaced_type(&self, name: &str) -> Option<crate::memory::types::Displaced> {
+        self.lent(|state| state.displaced_type(name))
     }
 
     /// **The kinds declared**, each with its origin. An empty list is a State that no
     /// reconcile has filled with kinds, which a caller must not read as "no kinds".
-    pub fn declared_kinds(
-        &self,
-    ) -> Result<Vec<(String, crate::memory::types::Origin)>, MemoryError> {
-        self.named("declared_kinds")?;
-        self.at(|state| state.declared_kinds())
+    pub fn declared_kinds(&self) -> Vec<(String, crate::memory::types::Origin)> {
+        self.lent(|state| state.declared_kinds())
     }
 
     /// **The kinds declared, as the set a handle is judged against** (see
@@ -723,22 +703,21 @@ impl Reads {
     }
 
     /// **The declarations in force, as the State's one shared list.**
-    pub fn declared_types_shared(&self) -> Result<Arc<Vec<DeclaredType>>, MemoryError> {
-        self.named("declared_types")?;
-        self.at(|state| state.declared_types_shared())
+    pub fn declared_types_shared(&self) -> Arc<Vec<DeclaredType>> {
+        self.lent(|state| state.declared_types_shared())
     }
 
     /// **The names these texts and handles wear**, or `None` when the State cannot
     /// say (a numbered address through a merged or archived collection).
-    pub fn names(&self, wanted: &crate::memory::Wanted) -> Result<Option<Names>, MemoryError> {
-        self.at(|state| Some(state.names_read(wanted)))
+    pub fn names(&self, wanted: &crate::memory::Wanted) -> Option<Names> {
+        self.lent(|state| Some(state.names_read(wanted)))
     }
 
     /// **The handles things wore once, and the handles their numbers make.** A number
     /// that moves takes its handle with it, so the derived ones are read from the
     /// State when asked and stored nowhere.
-    pub fn former_handles(&self) -> Result<Vec<FormerHandle>, MemoryError> {
-        self.at(|state| {
+    pub fn former_handles(&self) -> Vec<FormerHandle> {
+        self.lent(|state| {
             let mut former: Vec<FormerHandle> = state
                 .former_handles()
                 .into_iter()
@@ -766,9 +745,8 @@ impl Reads {
     /// **The thing a name answers to, folded or not**: its permanent id and the
     /// handle it wears now, for a handle it wears, one it wore or a member's number.
     /// Read from the State's addresses, so it lists nothing.
-    pub fn resolve(&self, name: &EntityId) -> Result<Option<(ObjectId, EntityId)>, MemoryError> {
-        self.named("resolve")?;
-        self.at(|state| {
+    pub fn resolve(&self, name: &EntityId) -> Option<(ObjectId, EntityId)> {
+        self.lent(|state| {
             state
                 .thing_named(name)
                 .filter(|(_, handle)| handle.kind().is_some())

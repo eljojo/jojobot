@@ -30,10 +30,7 @@ async fn a_boot_stands_on_an_unreadable_covered_batch_after_the_markers_in_the_f
         .reads
         .list_entities(None)
         .expect("the session owners read");
-    let former = fixture
-        .reads
-        .former_handles()
-        .expect("the former handles read");
+    let former = fixture.reads.former_handles();
     jojobot_adapters::session_import::import_sessions_once(
         &fixture.writer(),
         seeding.pool(),

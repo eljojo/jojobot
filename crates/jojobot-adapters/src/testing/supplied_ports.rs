@@ -111,16 +111,13 @@ async fn composing_prose_and_naming_echoed_defaults_need_no_store() {
         Ok(())
     });
 
-    let composed = over
-        .composed_prose(&bot, "its own line")
-        .expect("the prose the build ships is joined to the instance's without listing");
+    let composed = over.composed_prose(&bot, "its own line");
     assert!(
         composed.contains(CORE) && composed.contains("its own line"),
         "both halves are joined: {composed}"
     );
     assert_eq!(
-        over.composed_prose(&other, " its own line ")
-            .expect("a handle the build ships nothing for answers with its own text"),
+        over.composed_prose(&other, " its own line "),
         "its own line"
     );
     let sent = BTreeMap::from([(
@@ -128,15 +125,12 @@ async fn composing_prose_and_naming_echoed_defaults_need_no_store() {
         "The disposable implementer.".to_string(),
     )]);
     assert_eq!(
-        over.echoed_defaults(&bot, &sent)
-            .expect("the defaults read"),
+        over.echoed_defaults(&bot, &sent),
         vec!["one_liner".to_string()],
         "the key equal to the build's default is named without listing"
     );
     assert!(
-        over.echoed_defaults(&other, &sent)
-            .expect("the defaults read")
-            .is_empty(),
+        over.echoed_defaults(&other, &sent).is_empty(),
         "a handle the build ships no default for names none"
     );
     assert_eq!(
@@ -556,13 +550,10 @@ async fn a_stored_row_at_a_supplied_handle_reads_back_only_its_own_keys() {
         ["selects", "where"]
     );
 
-    let echoed = over
-        .reads
-        .echoed_defaults(
-            &board,
-            &BTreeMap::from([("inputs".to_string(), "project".to_string())]),
-        )
-        .expect("echoed defaults read");
+    let echoed = over.reads.echoed_defaults(
+        &board,
+        &BTreeMap::from([("inputs".to_string(), "project".to_string())]),
+    );
     assert!(
         echoed.is_empty(),
         "no default sits under a stored row, so none can be echoed: {echoed:?}"
@@ -904,10 +895,7 @@ async fn an_echoed_default_is_named_and_frozen_while_an_unwritten_key_still_foll
         ),
         ("boot".to_string(), "always-on".to_string()),
     ]);
-    let echoed = over
-        .reads
-        .echoed_defaults(&bot, &sent)
-        .expect("echoed defaults read");
+    let echoed = over.reads.echoed_defaults(&bot, &sent);
     assert_eq!(
         echoed,
         vec!["one_liner".to_string()],
@@ -966,10 +954,7 @@ async fn an_echoed_default_is_named_and_frozen_while_an_unwritten_key_still_foll
         "one_liner".to_string(),
         "The disposable implementer.".to_string(),
     )]);
-    let echoed_after_upgrade = upgraded
-        .reads
-        .echoed_defaults(&bot, &sent_again)
-        .expect("echoed defaults read");
+    let echoed_after_upgrade = upgraded.reads.echoed_defaults(&bot, &sent_again);
     assert!(
         echoed_after_upgrade.is_empty(),
         "a value that no longer matches any current default must not be named: \

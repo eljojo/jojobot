@@ -1091,7 +1091,7 @@ async fn a_taken_back_number_is_not_issued_again_over_the_log() {
             .any(|member| member.retired.contains(&7))),
         "the member keeps the taken-back number as retired: {scope:?}"
     );
-    let formers = world.reads.former_handles().expect("formers");
+    let formers = world.reads.former_handles();
     assert!(
         formers
             .iter()

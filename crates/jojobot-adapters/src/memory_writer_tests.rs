@@ -342,7 +342,6 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
     let moved = harness
         .reads
         .merge_events(Some(&survivor))
-        .expect("events read")
         .pop()
         .expect("the merge left an event")
         .claims;

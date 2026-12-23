@@ -448,11 +448,7 @@ fn supplying_fixture() -> Reads {
 async fn every_gated_read_answers_alike_for_a_supplied_and_a_stored_thing_and_misses_a_nobodys() {
     let reads = supplying_fixture();
     assert!(
-        reads
-            .declared_types()
-            .unwrap()
-            .iter()
-            .any(|t| t.name == "view"),
+        reads.declared_types().iter().any(|t| t.name == "view"),
         "the shipped view type is declared"
     );
     let first = FactId("f1".into());

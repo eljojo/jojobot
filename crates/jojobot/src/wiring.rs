@@ -534,7 +534,7 @@ pub async fn boot_store_observed(
     // Activate mail and sessions before serving their shared State. The SQL-backed sessions
     // port still answers callers until each moves onto the log.
     let known = served.reads().list_entities(None)?;
-    let former = served.reads().former_handles()?;
+    let former = served.reads().former_handles();
     Box::pin(timed(
         "mail-import",
         jojobot_adapters::mail_import::import_mail_once(
@@ -893,9 +893,7 @@ pub async fn reconcile_claims_supply(
     // The build's list names only the shipped kinds; a kind a caller declared is held by
     // the State restored from the snapshot and log tail. Without this a handle of such
     // a kind fails with "not declared" after boot.
-    let held = reads
-        .declared_kinds()
-        .map_err(|e| jojobot_adapters::claims_import::ClaimsImportError::Store(e.to_string()))?;
+    let held = reads.declared_kinds();
     jojobot_domain::memory::kinds::intern_declared(held.into_iter().map(|(token, _)| token));
     Ok(appended)
 }

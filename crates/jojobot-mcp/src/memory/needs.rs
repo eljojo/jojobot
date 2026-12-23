@@ -193,7 +193,7 @@ pub async fn unblocks_of(
     let mut entered = 0usize;
     while let Some(handle) = queue.pop_front() {
         let dependants: Vec<String> = reads
-            .needed_by(&EntityId(handle.clone()))?
+            .needed_by(&EntityId(handle.clone()))
             .into_iter()
             .map(|id| id.0)
             .collect();

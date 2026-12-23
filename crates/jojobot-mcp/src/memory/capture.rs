@@ -1571,13 +1571,7 @@ impl Jojobot {
         // naming on the receipt (see `Memory::echoed_defaults`'s own doc for
         // why nothing here can tell a deliberate match from an accidental
         // echo, and does not try to).
-        let echoed_defaults = match self.reads.echoed_defaults(&new.subject, &new.fields) {
-            Ok(echoed) => echoed,
-            Err(e) => {
-                reads.left(super::reads_left::ECHOED_DEFAULTS, "echoed_defaults", &e);
-                Vec::new()
-            }
-        };
+        let echoed_defaults = self.reads.echoed_defaults(&new.subject, &new.fields);
         // Routed through the declined path rather than straight to the mapper:
         // a fact the validators refuse is a caller mistake, and it comes back
         // as an answer with a way forward (rule 68).

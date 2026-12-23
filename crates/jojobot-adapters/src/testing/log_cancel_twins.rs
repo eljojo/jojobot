@@ -427,7 +427,6 @@ async fn every_claims_write_dropped_after_it_committed_is_served_over_the_log() 
         rows.world
             .reads
             .former_handles()
-            .expect("formers")
             .iter()
             .any(|former| former.former == id("work:gamma")),
         "rename_entity: the old handle is a former handle"
@@ -512,7 +511,6 @@ async fn every_claims_write_dropped_after_it_committed_is_served_over_the_log() 
         .world
         .reads
         .declared_types()
-        .expect("types")
         .into_iter()
         .find(|declared| declared.name == "fold-ranked")
         .expect("declare_type: the declaration is served");

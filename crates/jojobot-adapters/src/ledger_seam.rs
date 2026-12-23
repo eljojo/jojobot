@@ -816,7 +816,7 @@ impl Seam {
     /// **Whether the State can answer now**: the import is in the log, no write of
     /// unknown outcome waits for a replay, and every claims member could be read.
     pub(crate) fn answers_now(&self) -> bool {
-        Self::answers(&self.lock("served_ready").0)
+        Self::answers(&self.lock("served_read").0)
     }
 
     fn answers(held: &Replica) -> bool {

@@ -114,7 +114,7 @@ pub async fn numbers_are_held_as_stored(store: &LogMemory) {
         ),
         "an archived member's number still resolves to it"
     );
-    let formers = store.former_handles().await.expect("the handles list");
+    let formers = store.former_handles();
     assert!(
         formers
             .iter()
@@ -300,7 +300,7 @@ pub async fn a_write_the_numbering_refuses_changes_nothing(store: &LogMemory) {
             .expect("the collection reads")
             .expect("it numbers its members")
             .next_number;
-        let declared = store.declared_types().await.expect("the roster reads");
+        let declared = store.declared_types();
         (fields, next, declared.len())
     };
     let before = held().await;

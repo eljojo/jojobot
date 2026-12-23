@@ -16,7 +16,7 @@ async fn kind_fixture(
 ) -> Result<DeclaredType, MemoryError> {
     let already = store
         .reads
-        .declared_kinds()?
+        .declared_kinds()
         .iter()
         .any(|(held, _)| held == token);
     if !already {
@@ -34,7 +34,7 @@ async fn kind_fixture(
 }
 
 async fn reload_kinds(store: &LogHarness) -> Result<(), MemoryError> {
-    let held = store.reads.declared_kinds()?;
+    let held = store.reads.declared_kinds();
     kinds::intern_declared(held.iter().map(|(token, _)| token.as_str()));
     Ok(())
 }
@@ -72,7 +72,6 @@ async fn a_kind_and_a_schema_cannot_take_each_others_keys() {
     let held = store
         .reads
         .declared_types()
-        .expect("the roster reads")
         .into_iter()
         .find(|declared| declared.name == "cartwright")
         .expect("the kind is still declared");
@@ -205,7 +204,6 @@ async fn a_kinds_keys_are_a_schema_and_the_two_questions_differ() {
     let as_a_schema = store
         .reads
         .declared_types()
-        .expect("the roster reads")
         .into_iter()
         .find(|declared| declared.name == "stall")
         .expect("a kind with keys IS a schema, and the roster says so");
@@ -860,7 +858,7 @@ async fn a_closed_set_refuses_a_write_outside_it() {
     .expect("a caller declares a kind that narrows a key to a named set");
 
     // ⓪ The set comes back off the log before anything is written.
-    let held = store.reads.declared_types().expect("types read");
+    let held = store.reads.declared_types();
     let stage = held
         .iter()
         .find(|declared| declared.name == "design-job")
@@ -1073,7 +1071,6 @@ async fn keys_declared(store: &LogHarness, name: &str) -> Option<Vec<String>> {
     store
         .reads
         .declared_types()
-        .expect("the declarations read")
         .into_iter()
         .find(|declared| declared.name == name)
         .map(|declared| declared.fields.into_iter().map(|f| f.key).collect())
@@ -1176,7 +1173,6 @@ async fn a_boot_does_not_destroy_a_schema_named_like_a_shipped_kind() {
     let kept = again
         .reads
         .displaced_type("place")
-        .expect("the read answers")
         .unwrap_or_else(|| panic!("a restart took away a schema somebody declared"));
     assert_eq!(
         kept.fields, theirs.fields,
@@ -1216,7 +1212,7 @@ async fn a_seed_over_a_callers_type_with_a_reference_key_still_finishes() {
         ],
     );
     let (store, theirs) = a_type_under_the_name_of_a_kind_shipped_later("promise", theirs).await;
-    let held = store.reads.declared_kinds().expect("the kinds read");
+    let held = store.reads.declared_kinds();
     for token in ["promise", "thread"] {
         assert!(
             held.iter().any(|(kind, _)| kind == token),
@@ -1226,7 +1222,6 @@ async fn a_seed_over_a_callers_type_with_a_reference_key_still_finishes() {
     let displaced = store
         .reads
         .displaced_type("promise")
-        .expect("the read answers")
         .unwrap_or_else(|| panic!("what the caller's type held was not remembered"));
     assert_eq!(
         displaced.fields, theirs.fields,
@@ -1250,7 +1245,6 @@ async fn a_callers_key_on_a_shipped_kind_survives_a_start_with_no_kind_loaded() 
     let kept = store
         .reads
         .displaced_type("trip")
-        .expect("the read answers")
         .unwrap_or_else(|| panic!("the caller's keys were not kept"));
     assert_eq!(
         kept.fields, theirs.fields,
@@ -1273,7 +1267,6 @@ async fn a_callers_type_under_a_keyed_kinds_name_is_displaced_and_remembered(tok
     let displaced = store
         .reads
         .displaced_type(token)
-        .expect("the read answers")
         .unwrap_or_else(|| panic!("what the caller's type held was not remembered"));
     assert_eq!(
         displaced.fields, theirs.fields,

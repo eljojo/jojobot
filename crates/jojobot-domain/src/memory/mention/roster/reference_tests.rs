@@ -11,7 +11,7 @@ pub async fn roster_for_whole(
 ) -> Result<Roster, crate::memory::MemoryError> {
     let mut known = render_roster(memory).await?;
     let mut offers = Offers::new();
-    let kinds = crate::memory::kinds::KindSet::new(memory.declared_kinds()?);
+    let kinds = crate::memory::kinds::KindSet::new(memory.declared_kinds());
     let addresses = numbered_addresses(&kinds, texts);
     if addresses.is_empty() {
         return Ok(Roster {
@@ -20,7 +20,7 @@ pub async fn roster_for_whole(
             kinds,
         });
     }
-    let former = memory.former_handles()?;
+    let former = memory.former_handles();
     for (collection, number) in addresses {
         let address = EntityId(format!("{collection}/{number}"));
         let Some(resolved) = crate::memory::resolve_handle(&collection, &known, &former) else {

@@ -307,7 +307,7 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
         .expect("the seam opened with the first begin")
         .read_claims(|state| state.resolve(homer.as_str()).cloned())
         .expect("the State holds the thing");
-    let declared = memory.reads.declared_types().expect("declarations");
+    let declared = memory.reads.declared_types();
     let seam = writer.seam().expect("the seam opened with the first begin");
     let (held, ages, backing) = seam.read_claims(|state| {
         (
@@ -342,7 +342,7 @@ async fn agrees(
         .expect("the seam opened with the first begin")
         .read_claims(|state| state.resolve(thing.as_str()).cloned())
         .expect("the State holds the thing");
-    let declared = memory.reads.declared_types().expect("declarations");
+    let declared = memory.reads.declared_types();
     let seam = writer.seam().expect("the seam opened with the first begin");
     let (held, ages, backing) = seam.read_claims(|state| {
         (
@@ -559,7 +559,6 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
     let moved = memory
         .reads
         .merge_events(None)
-        .expect("the merge events")
         .into_iter()
         .flat_map(|event| event.claims)
         .find(|(was, _)| *was == calm.local)
@@ -675,7 +674,6 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     let served = memory
         .reads
         .merge_events(None)
-        .expect("the merge events")
         .into_iter()
         .flat_map(|event| event.claims)
         .find(|(was, _)| *was == source.local)

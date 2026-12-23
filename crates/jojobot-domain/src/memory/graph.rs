@@ -3445,7 +3445,7 @@ async fn walk_past(
     // a key a relation and what licenses an ordering, and a query asking for
     // neither is answered without it.
     let declarations = if query.needs_declarations() {
-        store.declared_types_shared()?
+        store.declared_types_shared()
     } else {
         std::sync::Arc::new(Vec::new())
     };
@@ -3619,7 +3619,7 @@ async fn walk_past(
         }
         // **A shell holds the value it is ordered by, and nothing else.**
         let mut ordered_by = match &query.select.order {
-            Some(order) => store.held_among(&order.key, &entities)?,
+            Some(order) => store.held_among(&order.key, &entities),
             None => HashMap::new(),
         };
         let shells: Vec<DocScan> = entities
@@ -4031,7 +4031,7 @@ async fn read_doc(
     // **Who needs this thing is read, never stored**: the things whose `depends_on`
     // holds it now, from the State's links. A thing nothing needs carries no key.
     if !fields.contains_key(super::readiness::NEEDED_BY) {
-        let needing = store.needed_by(&entity.id)?;
+        let needing = store.needed_by(&entity.id);
         if !needing.is_empty() {
             fields.insert(
                 super::readiness::NEEDED_BY.to_string(),
@@ -4049,7 +4049,7 @@ async fn read_doc(
     }
     // **The claims this thing cannot serve are named, not dropped.** A read that
     // asks for the records says so, and the store is what knows which are left.
-    let unmapped = store.unmapped_claims(&entity.id)?;
+    let unmapped = store.unmapped_claims(&entity.id);
     Ok(DocScan {
         doc_id: entity.id.to_string(),
         title: entity.name.clone(),

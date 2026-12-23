@@ -775,7 +775,7 @@ impl Jojobot {
         }
         // **A counter key always appends**: its value is the sum of its
         // records, so a rewrite would drop the earlier write from the total.
-        let declared = self.reads.declared_types().ok()?;
+        let declared = self.reads.declared_types();
         if sets.keys().any(|key| {
             jojobot_domain::memory::types::fold_of(key, &declared)
                 == jojobot_domain::memory::types::Fold::Sum

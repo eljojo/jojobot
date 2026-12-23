@@ -175,7 +175,6 @@ async fn a_merge_and_the_writes_after_it_hold_the_newest_write_of_each_key() {
     let moved = world
         .reads
         .merge_events(None)
-        .expect("the merge events")
         .into_iter()
         .flat_map(|event| event.claims)
         .find(|(was, _)| *was == calm.local)

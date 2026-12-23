@@ -362,7 +362,7 @@ async fn the_counts_of_named_things_scan_none_and_match_the_counted_walk() {
     );
 
     State::reset_folds_counted();
-    let counted = reads.counted(&things).unwrap();
+    let counted = reads.counted(&things);
     assert_eq!(State::scans_counted(), 0, "no document is scanned");
     assert_eq!(counted.len(), things.len());
     assert_eq!(

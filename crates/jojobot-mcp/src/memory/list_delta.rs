@@ -45,7 +45,7 @@ impl Jojobot {
         if keys.is_empty() {
             return Ok(());
         }
-        let declared = self.reads.declared_types()?;
+        let declared = self.reads.declared_types();
         let kinds = self.reads.kind_set();
         let kind = thing.kind().map(|kind| kind.as_token());
         for key in &keys {
