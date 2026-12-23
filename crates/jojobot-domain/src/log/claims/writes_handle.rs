@@ -465,7 +465,7 @@ impl Writes {
                         ..Default::default()
                     };
                     let fact = self
-                        .companion_patch(batch, &carrier.address(), patch, job::current_actor())
+                        .companion_patch(batch, &carrier.address(), patch, &clear.caller)
                         .await?;
                     CompanionOutcome::Written(Box::new(fact))
                 }
@@ -479,9 +479,9 @@ impl Writes {
                     patch,
                     caller,
                 } => {
-                    let actor =
-                        job::current().map_or(crate::actor::Actor::Bot(caller), |job| job.actor);
-                    let fact = self.companion_patch(batch, &address, patch, actor).await?;
+                    let fact = self
+                        .companion_patch(batch, &address, patch, &caller)
+                        .await?;
                     CompanionOutcome::Written(Box::new(fact))
                 }
             });
@@ -509,30 +509,48 @@ impl Writes {
         batch: &mut Batch,
         address: &FactAddress,
         patch: FactPatch,
-        actor: crate::actor::Actor,
+        caller: &EntityId,
     ) -> Result<Fact, MemoryError> {
         memory::owned::refuse_overlay_keys_in_patch(&patch)?;
-        let (patch, _) = unblocked(mention::prepare_edit(
-            &batch.working.claims,
-            address,
-            patch,
-        )?)?;
-        let mut runs = batch.working.claims.first_runs_on(address.home.as_str());
-        runs.extend(
-            patch
-                .session
-                .as_ref()
-                .map(|run| crate::log::RunId(run.clone())),
-        );
-        let runs = job::run_bots(&batch.working.view(), runs)?;
-        if let Some(home) = &self.lease_home {
-            check_claim(home.as_ref(), &batch.working, &address.home, &patch.fields).await?;
-        }
-        let mut request = patch_write::request_of(address, patch, &address.home, runs);
-        request.door.actor = actor;
-        let admitted = patch_write::admit_patch(&batch.working, request, batch.at)?;
+        let (admitted, _) = self
+            .admit_edit(&batch.working, address, patch, caller, batch.at)
+            .await?;
         batch.stage(admitted.staged.events);
         batch.fact(&admitted.edited)
+    }
+
+    /// Standalone and companion edits prepare and judge the same request. A typed
+    /// role move owns its lease check; an ordinary edit of a role checks the home.
+    async fn admit_edit(
+        &self,
+        view: &(impl StateView + Sync),
+        address: &FactAddress,
+        patch: FactPatch,
+        caller: &EntityId,
+        at: jiff::Timestamp,
+    ) -> Result<(patch_write::Patched, Option<String>), MemoryError> {
+        let (patch, _) =
+            unblocked(view.view(|state| mention::prepare_edit(state, address, patch))??)?;
+        let renewal = renewal_moment(&patch);
+        let runs = view.families(|view| {
+            let mut runs = view.claims.first_runs_on(address.home.as_str());
+            runs.extend(
+                patch
+                    .session
+                    .as_ref()
+                    .map(|run| crate::log::RunId(run.clone())),
+            );
+            job::run_bots(&view, runs)
+        })??;
+        let heartbeat_fields = (patch.role_move.is_none()
+            && memory::role_named_by(&address.home).is_some())
+        .then(|| patch.fields.clone());
+        let request = patch_write::request_of(address, patch, caller, runs);
+        let admitted = patch_write::admit_patch(view, request, at)?;
+        if let (Some(home), Some(fields)) = (&self.lease_home, &heartbeat_fields) {
+            check_claim(home.as_ref(), view, &address.home, fields).await?;
+        }
+        Ok((admitted, renewal))
     }
 
     /// **Append the claims events of one write**, with the id it spends.
@@ -1357,19 +1375,10 @@ impl Writes {
                     companions: CompanionOutcomes::default(),
                 });
             }
-            let prepared = me.read(|state| mention::prepare_edit(state, &address, patch))??;
-            let (patch, _) = unblocked(prepared)?;
-            let renewal = renewal_moment(&patch);
             let at = me.clock().now();
-            let runs = me.run_bots(address.home.as_str(), patch.session.as_deref())?;
-            let heartbeat_fields = (patch.role_move.is_none()
-                && memory::role_named_by(&address.home).is_some())
-            .then(|| patch.fields.clone());
-            let request = patch_write::request_of(&address, patch, &caller, runs);
-            let patched = patch_write::admit_patch(&me.lent(), request, at)?;
-            if let (Some(home), Some(fields)) = (&me.lease_home, &heartbeat_fields) {
-                check_claim(home.as_ref(), &me.lent(), &address.home, fields).await?;
-            }
+            let (patched, renewal) = me
+                .admit_edit(&me.lent(), &address, patch, &caller, at)
+                .await?;
             let landed =
                 me.read(|state| patch_write::landed_of(state, &address, &patched.edited))?;
             let mut batch = me.begin(Vec::new(), at, None)?;
