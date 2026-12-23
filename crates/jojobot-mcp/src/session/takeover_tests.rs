@@ -426,7 +426,10 @@ async fn s3_a_refused_takeover_reports_the_roles_and_run_it_changed() {
                     .fields(&role)
                     .await
                     .expect("the actual released role");
-                if fields.get("holder").is_some_and(|holder| !holder.is_empty()) {
+                if fields
+                    .get("holder")
+                    .is_some_and(|holder| !holder.is_empty())
+                {
                     return;
                 }
                 if won.swap(true, SeqCst) {

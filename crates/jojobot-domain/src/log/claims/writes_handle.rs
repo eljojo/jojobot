@@ -65,9 +65,8 @@ pub struct Writes {
 
 /// What a case runs once a verb has done its reads and has not yet entered the queue.
 #[cfg(feature = "testing")]
-type BeforeWrite = Arc<
-    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync,
->;
+type BeforeWrite =
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync>;
 
 /// **What enters the writer's queue with an owned piece of work**: it runs the work in
 /// the one writer, which serialises every write, and answers when the work is done.
