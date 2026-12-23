@@ -785,6 +785,49 @@ mod tests {
         assert!(blind.unready_refusal("ping").is_none());
     }
 
+    /// **The entry check is on the served path**: a call through the router, not the
+    /// check called beside it, is refused on a State that cannot answer and runs on a
+    /// filled one. `ping` answers on both.
+    #[tokio::test]
+    async fn a_served_call_to_a_state_that_cannot_answer_is_refused() {
+        use rmcp::{RoleServer, model::*, service::serve_directly, transport::OneshotTransport};
+        async fn served(server: &Jojobot, verb: &str) -> serde_json::Value {
+            let request = serde_json::from_value(serde_json::json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": verb, "arguments": {"sid": TEST_SID}}
+            }))
+            .unwrap();
+            let (transport, mut replies) = OneshotTransport::<RoleServer>::new(request);
+            let running = serve_directly(server.clone(), transport, Some(ClientInfo::default()));
+            let response = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    let reply = replies.recv().await.expect("the router answers");
+                    let value = serde_json::to_value(reply).unwrap();
+                    if value.get("result").is_some() || value.get("error").is_some() {
+                        break value;
+                    }
+                }
+            })
+            .await
+            .expect("one in-memory call finishes");
+            running.cancel().await.unwrap();
+            response
+        }
+        let (healthy, blind) = healthy_and_blind();
+        assert!(
+            served(&blind, "recall").await.get("error").is_some(),
+            "a blind State refuses a served recall"
+        );
+        assert!(
+            served(&blind, "ping").await.get("result").is_some(),
+            "ping stays answerable"
+        );
+        assert!(
+            served(&healthy, "recall").await.get("error").is_none(),
+            "a filled State does not refuse"
+        );
+    }
+
     /// **Wired to the mechanism, not merely beside it** (decision log 261,
     /// 262).
     #[test]
