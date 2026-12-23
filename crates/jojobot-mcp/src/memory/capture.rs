@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use jojobot_domain::actor::{Actor, Attribution};
 use jojobot_domain::attention;
+use jojobot_domain::log::claims::{ClearDue, Companions};
 use jojobot_domain::memory::graph;
 
 use super::clauses::{happened_at_clause, stale_after_clause};
@@ -751,12 +752,11 @@ impl Jojobot {
                 Err(refused) => return Ok(refused),
             },
         };
-        // **An earlier call under this id may have left its computed schedule
-        // or the taking off of a due moment unfinished.** The checks and
-        // arithmetic below judge the thing as
-        // it stood before the claim, so they are not asked again.
-        if let Some(recorded) = jojobot_domain::request::skip("claim") {
-            return self.capture_finished(&args, &caller, recorded).await;
+        if let Some(unfinished) = crate::request::unfinished_by_former_writer(
+            "capture",
+            &["claim", "check_in_schedule", "clear_due"],
+        ) {
+            return Ok(unfinished);
         }
         let day = self.dated(None, args.sid.as_deref()).await?;
         let mut writing_args = args.clone();
@@ -1556,8 +1556,7 @@ impl Jojobot {
             also_written: Vec::new(),
             needs_override: None,
         };
-        let schedule = checked_in
-            .then(|| super::capture_schedule::Schedule::take_from(&mut new, clears_due_on));
+        let schedule = checked_in.then(|| super::capture_schedule::Schedule::take_from(&mut new));
         // **Disagreement, not presence alone.** A check-in with no
         // `happened_at` has asked no question, and one where both fields
         // name the same day already got the schedule right, whichever the
@@ -1646,32 +1645,41 @@ impl Jojobot {
                 });
             return json_result(&serde_json::json!({ "checked": true })).map(Err);
         }
-        // **A capture that finishes a thing is two parts**: the claim, and the
-        // taking off of the stored due moment from the record that carries it.
-        // The claim keeps that plan in its note, so a resend finishes it.
+        // **A capture that finishes a thing, or checks in, is one append**: the
+        // claim, the schedule record and the taking off of the stored due moment
+        // commit together, so a resend finds all of it written or none.
         // **The store decides the claim over the claims State it holds**, with the
         // door, the sizes, the boot and the runs this call hands its job.
         let job = self.capture_job(actor, std::sync::Arc::clone(&context.reads));
+        let companions = Companions {
+            schedule: schedule
+                .as_ref()
+                .zip(actor.bot())
+                .map(|(schedule, author)| {
+                    schedule.companion(new.subject.clone(), new.recorded_at, author, by_session)
+                }),
+            clear_due: actor
+                .bot()
+                .filter(|_| clears_due_on)
+                .map(|author| ClearDue {
+                    subject: new.subject.clone(),
+                    caller: author.clone(),
+                    session: by_session.map(str::to_string),
+                }),
+            review_mark: None,
+        };
         let write = Box::pin(jojobot_domain::log::claims::job::within(
             job,
-            super::due::writing_a_claim(
-                clears_due_on && !checked_in,
-                super::needs_override::capture_lifting(
-                    &self.writes,
-                    new,
-                    override_token.as_deref(),
-                    override_reason.as_deref(),
-                ),
+            super::needs_override::capture_with_companions_lifting(
+                &self.writes,
+                new,
+                companions,
+                override_token.as_deref(),
+                override_reason.as_deref(),
             ),
         ));
-        let writing = match &schedule {
-            Some(schedule) => {
-                jojobot_domain::request::armed_part("claim", Some(schedule.frozen()), write).await
-            }
-            None => write.await,
-        };
-        let captured = match writing {
-            Ok(Guarded::Written(fact)) => fact,
+        let captured = match jojobot_domain::request::armed(write).await {
+            Ok(Guarded::Written(landed)) => landed.primary,
             Ok(Guarded::Blocked {
                 attempted,
                 candidates,
@@ -1686,146 +1694,16 @@ impl Jojobot {
                 return super::needs_override::declined_or_lifted("capture", e, &slot).map(Err);
             }
         };
-        if let (Some(schedule), Some(author)) = (&schedule, actor.bot())
-            && let Err(error) = self
-                .write_check_in_schedule(
-                    &captured,
-                    schedule,
-                    author,
-                    by_session,
-                    std::sync::Arc::clone(&context.reads),
-                )
-                .await
-        {
-            return self
-                .check_in_schedule_not_written(&captured, day, error, args.receipt_input.as_ref())
-                .await
-                .map(Err);
-        }
-        // **Before the clear below, which can end the call for a resend to
-        // finish.** The finishing path rebuilds the receipt from the claim
-        // and does not point the bot at its work again. A seeded write names
-        // no caller, so it points nobody.
+        // **A seeded write names no caller**, so it points nobody.
         if let Some(caller) = working_on {
             self.fill_working_on(caller, &captured.subject, &moves_to_now, &context.reads)
                 .await;
-        }
-        if clears_due_on
-            && let Some(author) = actor.bot()
-            && let Some(unfinished) = self
-                .ends_what_is_owed_or_defers(mode, &captured.subject, author, by_session)
-                .await
-        {
-            return Ok(Err(unfinished));
-        }
-        if checked_in {
-            jojobot_domain::request::finished();
         }
         Ok(Ok(Captured { captured, context }))
     }
 }
 
 impl Jojobot {
-    /// **The end of a capture whose claim an earlier call wrote**: its saved
-    /// schedule or due clear is finished, and the receipt names the same claim.
-    async fn capture_finished(
-        &self,
-        args: &CaptureArgs,
-        caller: &crate::caller::Caller,
-        recorded: jojobot_domain::request::Recorded,
-    ) -> Result<Answer, McpError> {
-        let gone = |what: &str| {
-            Ok(crate::caller::handle_declined(
-                "capture",
-                crate::answer::WayForward::person(format!(
-                    "The claim was written under this request_id, but {what}, so the rest \
-                     cannot be finished."
-                )),
-            ))
-        };
-        let Some(address) = serde_json::from_str::<serde_json::Value>(&recorded.landed)
-            .ok()
-            .and_then(|landed| landed.get("address")?.as_str().map(str::to_string))
-            .and_then(|address| FactAddress::parse(&address).ok())
-        else {
-            return gone("what it wrote cannot be named");
-        };
-        let Some(fact) = self.claim_at(&address) else {
-            return gone("it cannot be read back");
-        };
-        let schedule = match recorded.note.as_deref() {
-            Some(note) if super::capture_schedule::Schedule::is_note(note) => {
-                let Some(schedule) = super::capture_schedule::Schedule::thawed(note) else {
-                    return self
-                        .check_in_schedule_not_written(
-                            &fact,
-                            self.dated(None, args.sid.as_deref()).await?,
-                            MemoryError::StoredDamage {
-                                things: Vec::new(),
-                                what: "the saved check-in schedule plan cannot be read".to_string(),
-                            },
-                            args.receipt_input.as_ref(),
-                        )
-                        .await;
-                };
-                Some(schedule)
-            }
-            _ => None,
-        };
-        if let Some(schedule) = &schedule
-            && let Err(error) = self
-                .write_check_in_schedule(
-                    &fact,
-                    schedule,
-                    &caller.bot,
-                    Some(caller.sid.as_str()),
-                    std::sync::Arc::default(),
-                )
-                .await
-        {
-            return self
-                .check_in_schedule_not_written(
-                    &fact,
-                    self.dated(None, args.sid.as_deref()).await?,
-                    error,
-                    args.receipt_input.as_ref(),
-                )
-                .await;
-        }
-        if recorded.note.as_deref() == Some(super::due::CLEARS_DUE_ON)
-            || schedule
-                .as_ref()
-                .is_some_and(|schedule| schedule.clears_due_on)
-        {
-            if let Some(unfinished) = self
-                .end_what_is_owed("capture", &fact.subject, caller)
-                .await
-            {
-                return Ok(unfinished);
-            }
-        } else {
-            jojobot_domain::request::finished();
-        }
-        self.beat("capture", fact.subject.as_str(), args.sid.as_deref())
-            .await;
-        let reads = super::reads_left::ReadsLeft::default();
-        let mut layers = Vec::new();
-        let mut body = fact_receipt_json(
-            &reads.kinds(&self.reads).await,
-            &fact,
-            self.dated(None, args.sid.as_deref()).await?,
-            true,
-            &mut layers,
-        );
-        reads.note(&mut body);
-        Ok(super::receipt_core::resumed(
-            "capture",
-            args.receipt_input.as_ref(),
-            body,
-            layers,
-        ))
-    }
-
     /// **The guards every write of `sets` passes, in one order**, on what the
     /// caller sent and before anything jojobot computes joins it. So a call with
     /// two faults is refused for the same one by every verb.
@@ -2003,43 +1881,6 @@ mod former_handle_size_tests;
 mod retyped_subject_tests;
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod unread_kinds_capture_finished {
-    use crate::harness::*;
-    use crate::memory::testing::*;
-    use crate::memory::unread_kinds_tests::*;
-
-    #[tokio::test]
-    async fn unread_kinds_capture_finished_receipt() {
-        let healthy = handler();
-        let (fact, recorded) = recorded(&healthy).await;
-
-        let args = capture_args("thing:alpha", "the stored claim");
-        let caller = caller();
-        let well = json_of(
-            &healthy
-                .capture_finished(&args, &caller, recorded.clone())
-                .await
-                .unwrap(),
-        );
-        assert!(well.get("reads_left").is_none(), "{well}");
-        let (blind, faults) = blind_when(
-            &healthy,
-            |state| has_claim(state, "thing:alpha", "the stored claim"),
-            1,
-        );
-        let told = json_of(
-            &blind
-                .capture_finished(&args, &caller, recorded)
-                .await
-                .unwrap(),
-        );
-        named(&told, &faults);
-        same_fields(&told, well);
-        assert_eq!(healthy.reads.recall(&fact.subject).unwrap().len(), 1);
-    }
-}
 
 #[cfg(test)]
 mod surface_tests;

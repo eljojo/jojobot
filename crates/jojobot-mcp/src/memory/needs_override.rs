@@ -12,7 +12,7 @@
 //! is one store call as before.
 
 use crate::Answer;
-use jojobot_domain::log::claims::Writes;
+use jojobot_domain::log::claims::{Companions, WithCompanions, Writes};
 use jojobot_domain::memory::done_gate::{Override, unmet_needs_token};
 use jojobot_domain::memory::{
     EntityId, Fact, FactAddress, FactPatch, Guarded, MemoryError, NewFact,
@@ -50,15 +50,20 @@ fn lifting(
     })
 }
 
-/// **`capture`, asking again with the token and the written reason when the first
-/// answer is an unmet-needs refusal the call's token answers for.**
-pub(crate) async fn capture_lifting(
+/// **`capture` with its companions, asking again with the token and the written
+/// reason** when the first answer is an unmet-needs refusal the call's token answers
+/// for. The companions commit in the claim's append.
+pub(crate) async fn capture_with_companions_lifting(
     writes: &Writes,
     new: NewFact,
+    companions: Companions,
     token: Option<&str>,
     reason: Option<&str>,
-) -> Result<Guarded<Fact>, MemoryError> {
-    capture_deciding(new, token, reason, |fact| writes.capture(fact)).await
+) -> Result<Guarded<WithCompanions<Fact>>, MemoryError> {
+    capture_deciding(new, token, reason, |fact| {
+        writes.capture_with_companions(fact, companions.clone())
+    })
+    .await
 }
 
 /// Check the same override without committing the candidate claim.
@@ -95,7 +100,7 @@ where
 }
 
 /// **`capture_many`, asking again with the token and the written reason** when the first
-/// answer is an unmet-needs refusal the call's token answers for, as [`capture_lifting`]
+/// answer is an unmet-needs refusal the call's token answers for, as [`capture_with_companions_lifting`]
 /// does for one claim. The override rides on every entry of the group, and the store
 /// matches the token against the refusal each entry earns.
 pub(crate) async fn capture_many_lifting(
@@ -125,7 +130,7 @@ pub(crate) async fn capture_many_lifting(
 }
 
 /// **`update_fact`, asking again with the token and the written reason**, as
-/// [`capture_lifting`].
+/// [`capture_with_companions_lifting`].
 pub(crate) async fn update_fact_lifting(
     writes: &Writes,
     address: &FactAddress,

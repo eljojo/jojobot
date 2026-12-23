@@ -42,20 +42,60 @@ async fn capture_under_id(jojobot: &Jojobot, mut args: CaptureArgs) -> serde_jso
     json_of(&result)
 }
 
+/// A check-in commits its claim and its schedule in one append, so a store that
+/// refuses every commit after the first has nothing to refuse.
 #[tokio::test]
-async fn a_check_in_resumes_its_saved_schedule_without_a_second_source_claim() {
-    let (_plain, world) = crate::harness::handler_staged();
-    let ledger = world.requests();
-    let jojobot = crate::harness::handler_on(
-        &world.over(FailsPart::failing_once("check_in_schedule", Cause::Outage)),
-    )
-    .with_requests(ledger.clone());
+async fn a_check_in_lands_its_claim_and_its_schedule_in_one_append() {
+    let (healthy, served) = crate::harness::handler_staged();
+    a_weekly_rhythm(&healthy, "descale", "2026-08-01", "check_in_date").await;
+    let one_commit =
+        crate::harness::handler_on(&served.over(crate::harness::FailsFromCommit::wrapping(2)));
+    let body = json_of(
+        &one_commit
+            .capture(Parameters(CaptureArgs {
+                sid: Some(writing_as(&one_commit)),
+                check_in: Some("ran".into()),
+                provenance: Some("observation".into()),
+                fields: Some([("read_from".to_string(), "the kiln log".to_string())].into()),
+                recorded_at: Some("2026-08-10".into()),
+                ..capture_args("rhythm:descale", "the turn was completed")
+            }))
+            .await
+            .expect("the write answers"),
+    );
+    assert!(body["address"].is_string(), "{body}");
+    assert_eq!(body["provenance"], "observation", "{body}");
+    assert!(body.get("schedule_not_written").is_none(), "{body}");
+    let held = fields_of(&healthy, "rhythm:descale").await;
+    assert_eq!(held["counts_from"], "2026-08-10", "{held}");
+    let facts = served
+        .reads
+        .recall(&EntityId::person("rhythm:descale"))
+        .await
+        .unwrap();
+    let source = facts
+        .iter()
+        .find(|fact| fact.content == "the turn was completed")
+        .unwrap();
+    assert_eq!(source.fields["read_from"], "the kiln log");
+    assert_eq!(
+        facts
+            .iter()
+            .filter(|fact| fact.derived_from == Some(source.address()))
+            .count(),
+        1,
+        "the schedule record names the claim it came from"
+    );
+}
+
+/// A check-in under an id is stored whole: the same call again answers from the
+/// stored receipt and writes neither record twice.
+#[tokio::test]
+async fn a_check_in_sent_again_under_its_id_writes_neither_record_twice() {
+    let (jojobot, world) = crate::harness::handler_staged();
+    let jojobot = jojobot.with_requests(world.requests());
     ensure(&jojobot, "bot:otto").await;
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "due_date").await;
-    let bot = EntityId::person("bot:otto");
-    let id = RequestId::parse("check-in-1").unwrap();
-    let spent = || async { ledger.lookup(&bot, &id).await.unwrap().is_some() };
-    let parts_held = || async { ledger.parts(&bot, &id).await.unwrap().len() };
     let args = CaptureArgs {
         request_id: Some("check-in-1".into()),
         check_in: Some("ran".into()),
@@ -65,110 +105,103 @@ async fn a_check_in_resumes_its_saved_schedule_without_a_second_source_claim() {
     };
     let first = capture_under_id(&jojobot, args.clone()).await;
     assert!(first["address"].is_string(), "{first}");
-    assert!(first["schedule_not_written"].is_string(), "{first}");
-    assert_eq!(first["fix_by"], "retry", "{first}");
-    assert_ne!(first["wrote"], false, "{first}");
-    assert!(!spent().await, "the whole id is not spent");
-    assert_eq!(parts_held().await, 1, "only the source landed");
-    let parts = ledger.parts(&bot, &id).await.unwrap();
-    assert!(
-        parts[0]
-            .recorded
-            .note
-            .as_deref()
-            .unwrap()
-            .starts_with("check_in_schedule:"),
-        "the stored plan's spelling survives a build change"
-    );
-
-    // A new basis between attempts must not change the plan already committed
-    // beside the source claim: a due-date check-in had advanced August 1 by 7.
-    capture_ok(
-        &jojobot,
-        CaptureArgs {
-            sets: Some([("counts_from".to_string(), "2026-09-01".to_string())].into()),
-            ..capture_args("rhythm:descale", "the basis changed between attempts")
-        },
-    )
-    .await;
-    let resumed = capture_under_id(&jojobot, args.clone()).await;
-    assert_eq!(resumed["address"], first["address"], "{resumed}");
-    assert!(resumed["schedule_not_written"].is_null(), "{resumed}");
-    assert_eq!(
-        resumed["parts_already_written"],
-        serde_json::json!(["claim"])
-    );
-    assert!(spent().await, "the resumed call spends the id");
-    assert_eq!(parts_held().await, 2);
-    let held = fields_of(&jojobot, "rhythm:descale").await;
-    assert_eq!(held["counts_from"], "2026-08-08", "{held}");
-    assert_eq!(held["due_on"], "2026-08-15", "{held}");
-
     let repeated = capture_under_id(&jojobot, args).await;
     assert_eq!(repeated["address"], first["address"], "{repeated}");
+    assert_eq!(repeated["repeat"], true, "{repeated}");
     let facts = world
         .reads
         .recall(&EntityId::person("rhythm:descale"))
         .unwrap();
-    let source = facts
-        .iter()
-        .find(|fact| fact.address().to_string() == first["address"].as_str().unwrap())
-        .unwrap();
     assert_eq!(
         facts
             .iter()
-            .filter(|fact| fact.content == source.content)
+            .filter(|fact| fact.content == "the turn was completed")
             .count(),
         1
     );
     assert_eq!(
         facts
             .iter()
-            .filter(|fact| fact.derived_from == Some(source.address()))
+            .filter(|fact| fact.derived_from.is_some())
             .count(),
         1
     );
 }
 
+/// An id whose claim the former writer stored as a part was begun before the
+/// claim and its schedule became one append. No later call finishes it: the
+/// caller reads the thing back before it sends anything.
 #[tokio::test]
-async fn a_check_in_without_an_id_reports_a_landed_source_when_the_schedule_fails() {
-    let (healthy, served) = crate::harness::handler_staged();
-    a_weekly_rhythm(&healthy, "descale", "2026-08-01", "check_in_date").await;
-    let refusing =
-        crate::harness::handler_on(&served.over(crate::harness::FailsFromCommit::wrapping(2)));
-    let body = json_of(
-        &refusing
-            .capture(Parameters(CaptureArgs {
-                sid: Some(writing_as(&refusing)),
-                check_in: Some("ran".into()),
-                provenance: Some("observation".into()),
-                fields: Some([("read_from".to_string(), "the kiln log".to_string())].into()),
-                recorded_at: Some("2026-08-10".into()),
-                ..capture_args("rhythm:descale", "the turn was completed")
-            }))
-            .await
-            .expect("the partial write answers"),
+async fn an_id_the_former_writer_left_in_parts_is_answered_unfinished() {
+    let (jojobot, world) = crate::harness::handler_staged();
+    let ledger = world.requests();
+    let jojobot = jojobot.with_requests(ledger.clone());
+    ensure(&jojobot, "bot:otto").await;
+    a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "due_date").await;
+    let sid = writing_as(&jojobot);
+    let args = CaptureArgs {
+        request_id: Some("check-in-1".into()),
+        check_in: Some("ran".into()),
+        provenance: Some("testimony".into()),
+        recorded_at: Some("2026-08-10".into()),
+        ..capture_args("rhythm:descale", "the turn was completed")
+    };
+    let params = rmcp::model::CallToolRequestParams::new("capture").with_arguments(
+        serde_json::json!({
+            "request_id": args.request_id,
+            "subject": args.subject,
+            "content": args.content,
+            "check_in": args.check_in,
+            "recorded_at": args.recorded_at,
+        })
+        .as_object()
+        .expect("arguments")
+        .clone(),
     );
-    assert!(body["address"].is_string(), "{body}");
-    assert_eq!(body["provenance"], "observation", "{body}");
-    assert!(body["schedule_not_written"].is_string(), "{body}");
-    assert_ne!(body["status"], "blocked", "{body}");
-    assert_ne!(body["wrote"], false, "{body}");
-    assert_eq!(body["fix_by"], "retry", "{body}");
-    let held = fields_of(&healthy, "rhythm:descale").await;
-    assert_eq!(held["counts_from"], "2026-08-01", "{held}");
-    assert!(held["outcome"].is_null(), "{held}");
-    let facts = served
+    let crate::request::Begun::Fresh(scope, _flight) = jojobot
+        .begin_request(&params, &jojobot.call_context(Some(&sid), "capture", false))
+        .await
+    else {
+        panic!("the request can run");
+    };
+    // The former writer's first part: the claim, with its plan kept as a note.
+    let first = jojobot_domain::request::within(
+        scope,
+        jojobot_domain::request::armed_part(
+            "claim",
+            Some("check_in_schedule:{}".into()),
+            jojobot.writes.capture(NewFact::about(
+                EntityId::person("rhythm:descale"),
+                "the turn was completed",
+                "2026-08-10".parse().unwrap(),
+            )),
+        ),
+    )
+    .await;
+    assert!(first.is_ok(), "{first:?}");
+    let before = world
         .reads
         .recall(&EntityId::person("rhythm:descale"))
-        .unwrap();
-    assert_eq!(facts.len(), 2);
-    let source = facts
-        .iter()
-        .find(|fact| fact.content == "the turn was completed")
-        .unwrap();
-    assert_eq!(source.provenance, Provenance::Observation);
-    assert_eq!(source.fields["read_from"], "the kiln log");
+        .await
+        .unwrap()
+        .len();
+    let answer = capture_under_id(&jojobot, args).await;
+    assert_eq!(answer["wrote"], false, "{answer}");
+    assert_eq!(answer["fix_by"], "person", "{answer}");
+    assert!(
+        answer["resolution"].to_string().contains("Read"),
+        "{answer}"
+    );
+    assert_eq!(
+        world
+            .reads
+            .recall(&EntityId::person("rhythm:descale"))
+            .await
+            .unwrap()
+            .len(),
+        before,
+        "the answer writes nothing"
+    );
 }
 
 #[tokio::test]
@@ -238,40 +271,43 @@ async fn a_check_in_schedule_takes_no_extra_slot_but_the_next_caller_claim_is_re
     assert_eq!(refused["wrote"], false, "{refused}");
 }
 
-async fn a_schedule_write_keeps_its_cause(cause: Cause, word: &str) {
+async fn a_refused_check_in_leaves_neither_record(cause: Cause, word: &str) {
     let (healthy, world) = crate::harness::handler_staged();
-    ensure(&healthy, "bot:otto").await;
     a_weekly_rhythm(&healthy, "descale", "2026-08-01", "check_in_date").await;
-    let ledger = world.requests();
     let refusing = crate::harness::handler_on(
-        &world.over(FailsPart::failing_once("check_in_schedule", cause)),
-    )
-    .with_requests(ledger.clone());
-    let body = capture_under_id(
-        &refusing,
-        CaptureArgs {
-            request_id: Some("check-in-1".into()),
-            check_in: Some("ran".into()),
-            ..capture_args("rhythm:descale", "the turn was completed")
-        },
-    )
-    .await;
-    assert!(body["address"].is_string(), "{body}");
-    assert!(body["schedule_not_written"].is_string(), "{body}");
+        &world.over(crate::harness::FailsFromCommit::wrapping_for(1, cause)),
+    );
+    let body = json_of(
+        &refusing
+            .capture(Parameters(CaptureArgs {
+                sid: Some(writing_as(&refusing)),
+                check_in: Some("ran".into()),
+                ..capture_args("rhythm:descale", "the turn was completed")
+            }))
+            .await
+            .expect("the refusal answers"),
+    );
     assert_eq!(body["fix_by"], word, "{body}");
-    assert_ne!(body["wrote"], false, "{body}");
-    let bot = EntityId::person("bot:otto");
-    let id = RequestId::parse("check-in-1").unwrap();
-    assert!(ledger.lookup(&bot, &id).await.unwrap().is_none());
-    assert_eq!(ledger.parts(&bot, &id).await.unwrap().len(), 1);
+    assert!(body["address"].is_null(), "{body}");
+    let facts = world
+        .reads
+        .recall(&EntityId::person("rhythm:descale"))
+        .await
+        .unwrap();
+    assert_eq!(facts.len(), 1, "only the rhythm's own first claim is held");
+    assert_eq!(
+        fields_of(&healthy, "rhythm:descale").await["counts_from"],
+        "2026-08-01"
+    );
 }
 
 #[tokio::test]
-async fn a_schedule_write_outage_still_wears_retry_after_the_source_lands() {
-    a_schedule_write_keeps_its_cause(Cause::Outage, "retry").await;
+async fn a_check_in_whose_append_hits_an_outage_wears_retry_and_writes_nothing() {
+    a_refused_check_in_leaves_neither_record(Cause::Outage, "retry").await;
 }
 
 #[tokio::test]
-async fn a_schedule_write_refusal_wears_change_after_the_source_lands() {
-    a_schedule_write_keeps_its_cause(Cause::Refusal("the schedule is refused"), "change").await;
+async fn a_check_in_whose_append_is_refused_wears_change_and_writes_nothing() {
+    a_refused_check_in_leaves_neither_record(Cause::Refusal("the schedule is refused"), "change")
+        .await;
 }

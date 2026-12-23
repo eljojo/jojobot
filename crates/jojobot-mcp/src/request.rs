@@ -395,6 +395,25 @@ fn without_resume_marks(result: &mut CallToolResult) {
     *block = ContentBlock::text(body.to_string());
 }
 
+/// **The answer to a call whose id holds parts the former writer left.** A claim, its
+/// schedule and its taking off of the due moment now commit in one append, so no part
+/// of them is finished by a later call. `None` when the id holds none of `parts`.
+pub(crate) fn unfinished_by_former_writer(verb: &str, parts: &[&str]) -> Option<crate::Answer> {
+    parts
+        .iter()
+        .any(|part| jojobot_domain::request::recorded(part).is_some())
+        .then(|| {
+            crate::caller::handle_declined(
+                verb,
+                crate::answer::WayForward::person(
+                    "This request_id holds a write the former writer began in parts and did not \
+                     finish. Read the thing back to see which parts landed, then send only what \
+                     is missing under a new request_id.",
+                ),
+            )
+        })
+}
+
 /// **The marks of an answer built by a call that skipped parts an earlier call
 /// wrote.** The answer is marked as a repeat and names the parts that were
 /// already written, so a caller reads that this call finished the write rather
