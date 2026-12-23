@@ -102,27 +102,28 @@ impl State {
         self.runs
             .values()
             .flat_map(|row| {
-                [Some(row.started.started_at), None]
+                [Some(row.started.started_at), row.charter_told]
                     .into_iter()
                     .flatten()
                     .chain(row.history.iter().filter_map(|entry| entry.at))
                     .chain(
-                        row.entries
-                            .iter()
-                            .flat_map(|entry| [Some(entry.at), None].into_iter().flatten()),
+                        row.entries.iter().flat_map(|entry| {
+                            [Some(entry.at), entry.touched].into_iter().flatten()
+                        }),
                     )
-                    .chain(
-                        row.wordings
-                            .values()
-                            .flatten()
-                            .flat_map(|wording| [Some(wording.at), None].into_iter().flatten()),
-                    )
+                    .chain(row.wordings.values().flatten().flat_map(|wording| {
+                        [Some(wording.at), wording.touched].into_iter().flatten()
+                    }))
             })
-            .chain(
-                self.keys
-                    .values()
-                    .flat_map(|key| [Some(key.minted_at), None, None].into_iter().flatten()),
-            )
+            .chain(self.keys.values().flat_map(|key| {
+                [
+                    Some(key.minted_at),
+                    key.taken_at,
+                    key.retired.as_ref().map(|(_, _, at)| *at),
+                ]
+                .into_iter()
+                .flatten()
+            }))
             .chain(self.charters.values().map(|(_, at)| *at))
             .chain(
                 self.imported_charters
@@ -133,11 +134,10 @@ impl State {
                             .current
                             .iter()
                             .map(|(_, at)| *at)
-                            .chain(std::iter::empty::<Timestamp>())
+                            .chain(charter.history.iter().map(|change| change.at))
                     }),
             )
             .chain(self.unreadable.iter().filter_map(|row| row.at))
-            .chain(self.leases.values().map(|(_, at)| *at))
             .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day)
             .max()
     }
