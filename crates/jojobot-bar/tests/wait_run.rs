@@ -2772,6 +2772,8 @@ fn the_default_wait_outlasts_the_longest_job_the_branch_workflow_allows() {
 /// the case runs: a case that itself runs on a runner holds the runner's variables.
 fn bare(target: &str, extra: &[(&str, &str)]) -> Command {
     let mut command = Command::new(tool());
+    // A directory that is no checkout: a forgejo remote would name an API root.
+    command.current_dir(std::env::temp_dir());
     command.args([target, "--interval", "0.05", "--timeout", "2"]);
     for held in [
         "WAIT_RUN_API",
@@ -2878,4 +2880,88 @@ fn scratch(tag: &str) -> PathBuf {
 
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     dir
+}
+
+/// A checkout whose `forgejo` remote is `url`, in a directory of its own.
+fn checkout_with_remote(url: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-wait-remote"));
+    std::fs::create_dir_all(&dir).unwrap();
+    for args in [vec!["init", "-q"], vec!["remote", "add", "forgejo", url]] {
+        let made = Command::new("git")
+            .args(&args)
+            .current_dir(&dir)
+            .status()
+            .expect("git runs");
+        assert!(made.success(), "git {args:?}");
+    }
+    dir
+}
+
+/// **With no API root named, the tool reads the forge the `forgejo` remote names.** An ssh
+/// remote holds no web port, so the host is asked on port 3030 over http; the owner and the
+/// repository come from the remote's path. The stand-in forge is the proxy, so the request
+/// line it logs is the whole URL the tool built.
+/// Sabotage: take the port from the remote's own text, whatever its scheme.
+#[test]
+fn an_ssh_forgejo_remote_names_the_api_root_on_the_default_port() {
+    let standing = stand(Forge::default());
+    let dir = checkout_with_remote("ssh://forgejo@forge.example.invalid/homer/jojobot.git");
+    let ran = bare(GREEN_SHA, &[])
+        .current_dir(&dir)
+        .env("http_proxy", &standing.addr)
+        .env_remove("no_proxy")
+        .env_remove("NO_PROXY")
+        .output()
+        .expect("the tool runs");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        standing.asked_for("http://forge.example.invalid:3030/api/v1/repos/homer/jojobot/") >= 1,
+        "{:?}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// **An http remote with its own port is read as it stands.** The forge's web server answers
+/// where the remote says.
+#[test]
+fn an_http_forgejo_remote_with_a_port_names_that_port() {
+    let standing = stand(Forge::default());
+    let dir = checkout_with_remote(&format!("{}/homer/jojobot.git", standing.addr));
+    let ran = bare(GREEN_SHA, &[])
+        .current_dir(&dir)
+        .output()
+        .expect("the tool runs");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        standing.asked_for("/actions/runs?") >= 1,
+        "{:?}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// **An explicit WAIT_RUN_API wins over the remote.** The remote names a host nothing
+/// answers; the stand-in answers only where the variable points.
+#[test]
+fn an_explicit_api_root_wins_over_the_forgejo_remote() {
+    let standing = stand(Forge::default());
+    let dir = checkout_with_remote("ssh://forgejo@forge.example.invalid/other/elsewhere.git");
+    let (code, out, err) = {
+        let ran = bare(
+            GREEN_SHA,
+            &[("WAIT_RUN_API", &format!("{}{REPO}", standing.addr))],
+        )
+        .current_dir(&dir)
+        .output()
+        .expect("the tool runs");
+        (
+            ran.status.code().expect("it exits"),
+            String::from_utf8_lossy(&ran.stdout).to_string(),
+            String::from_utf8_lossy(&ran.stderr).to_string(),
+        )
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        standing.asked_for("/actions/runs?") >= 1,
+        "{code} {out}{err}"
+    );
 }

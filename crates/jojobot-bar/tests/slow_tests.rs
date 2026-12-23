@@ -218,7 +218,11 @@ fn tool() -> PathBuf {
 
 fn slow(api: Option<&str>, args: &[&str]) -> (i32, String, String) {
     let mut command = Command::new(tool());
-    command.args(args).env_remove("GITHUB_ACTIONS");
+    // A directory that is no checkout: a forgejo remote would name an API root.
+    command
+        .current_dir(std::env::temp_dir())
+        .args(args)
+        .env_remove("GITHUB_ACTIONS");
     match api {
         Some(api) => command.env("WAIT_RUN_API", api),
         None => command.env_remove("WAIT_RUN_API"),

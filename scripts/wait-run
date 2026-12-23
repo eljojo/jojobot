@@ -70,12 +70,15 @@ no credential, so none is asked for, read or stored. WAIT_RUN_API names the
 repository's API root, for example http://forge.invalid:3000/api/v1/repos/homer/jojobot.
 It has no default host: this repository names no forge. On a Forgejo Actions runner,
 with the variable unset, the root is built from the runner's own GITHUB_API_URL and
-GITHUB_REPOSITORY. With neither, the tool exits 4 before it asks anything.
+GITHUB_REPOSITORY. With neither, the root is built from the checkout's `forgejo` remote: its host and its owner
+and repository, over http on port 3030, or over the remote's own scheme and port when it is an
+http(s) remote with one. With none of these, the tool exits 4 before it asks anything.
 """
 import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -83,10 +86,41 @@ import urllib.parse
 import urllib.request
 
 
+# The port the forge's web and API server answers on, when the forgejo remote cannot say:
+# an ssh remote names no web port.
+FORGE_PORT = 3030
+REMOTE_URL = re.compile(
+    r"^(?:(?P<scheme>https?)://(?:[^@/]*@)?(?P<host>[^/:]+)(?::(?P<port>\d+))?/"
+    r"|(?:ssh://)?(?:[^@/]*@)?(?P<sshhost>[^/:]+)(?::\d+)?[/:])"
+    r"(?:.*/)?(?P<owner>[^/]+)/(?P<repo>[^/]+?)(?:\.git)?/?$"
+)
+
+
+def remote_api_root():
+    """The API root the checkout's `forgejo` remote names: its host and its owner and
+    repository, over the remote's own scheme and port when it is an http(s) remote with one,
+    else over http on FORGE_PORT. Empty when the remote is absent or is not a URL this reads."""
+    try:
+        url = subprocess.run(
+            ["git", "remote", "get-url", "forgejo"], capture_output=True, text=True, timeout=10
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    found = REMOTE_URL.match(url)
+    if not found:
+        return ""
+    if found["host"]:
+        scheme, host = found["scheme"], found["host"]
+        port = found["port"] or FORGE_PORT
+    else:
+        scheme, host, port = "http", found["sshhost"], FORGE_PORT
+    return f"{scheme}://{host}:{port}/api/v1/repos/{found['owner']}/{found['repo']}"
+
+
 def api_root():
-    """The repository's API root: WAIT_RUN_API, else the runner's own context, else none.
-    The context is the API URL and the repository that Forgejo Actions sets, and counts
-    only on a runner."""
+    """The repository's API root: WAIT_RUN_API, else the runner's own context, else the
+    checkout's forgejo remote, else none. The context is the API URL and the repository that
+    Forgejo Actions sets, and counts only on a runner."""
     named = os.environ.get("WAIT_RUN_API")
     if named:
         return named
@@ -95,7 +129,7 @@ def api_root():
         repository = os.environ.get("GITHUB_REPOSITORY")
         if api and repository:
             return f"{api.rstrip('/')}/repos/{repository}"
-    return ""
+    return remote_api_root()
 
 
 API = api_root()
