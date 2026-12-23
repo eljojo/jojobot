@@ -401,7 +401,7 @@ fn the_stored_spelling_is_pinned() {
 /// payload a real event of that shape stores; a renamed key, tag or token moves
 /// the stored form and every event already in the log with it, so none of these
 /// may follow a rename. The shapes the family stores are the shape list, and the
-/// events, the literals and that list all name the same fifteen.
+/// events, the literals and that list all name the same sixteen.
 #[test]
 fn the_stored_payload_of_every_shape_is_pinned() {
     use serde_json::json;
@@ -552,4 +552,52 @@ fn every_claim_event_variant_is_a_shape_of_its_own_on_the_wire() {
     events.sort();
     wire.sort();
     assert_eq!(events, wire);
+}
+
+/// **A stored claim keeps the order of its keys and spells a value nobody gave as
+/// `null`.** The payload pin above compares parsed values, which sort their keys and
+/// cannot tell an absent key from a `null` one. The optional values sit between
+/// `recorded_at` and `edge`, each once.
+#[test]
+fn a_stored_claim_keeps_its_key_order_and_spells_an_unset_value_null() {
+    let bare = ClaimBody::about("f1", object("k1"), "likes donuts", date(2026, 11, 5));
+    let bytes = encode(&enveloped(ClaimEvent::RecordCreated {
+        record: record("r1"),
+        claim: bare,
+    }));
+    let stored = String::from_utf8(bytes).expect("stored events are text");
+    let order = [
+        "label",
+        "home",
+        "content",
+        "details",
+        "provenance",
+        "standing",
+        "status",
+        "recorded_at",
+        "happened_at",
+        "happened_through",
+        "stale_after",
+        "edge",
+        "derived_from",
+        "refs",
+        "stands_for",
+        "receipt",
+        "app",
+        "inserted_at",
+    ];
+    let mut from = stored.find("\"claim\":").expect("the claim is stored");
+    for key in order {
+        let quoted = format!("\"{key}\":");
+        let at = stored[from..]
+            .find(&quoted)
+            .unwrap_or_else(|| panic!("{key} is missing or out of order in {stored}"));
+        from += at + quoted.len();
+    }
+    for key in ["happened_at", "happened_through", "stale_after"] {
+        assert!(
+            stored.contains(&format!("\"{key}\":null")),
+            "{key} is not stored as null: {stored}"
+        );
+    }
 }

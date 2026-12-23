@@ -1656,3 +1656,39 @@ async fn an_edit_answers_refs_under_the_handles_they_answer_to() {
     assert_eq!(read.len(), 1, "{read:?}");
     assert_eq!(read[0].refs, named, "the read after the edit: {read:?}");
 }
+
+/// **A claim's optional values are flattened into the record that carries them, so
+/// a key of the group named like a key of the record would be written twice.** Each
+/// key the group serialises appears exactly once in a stored claim body and in a
+/// kept fact.
+#[test]
+fn no_optional_value_of_a_claim_is_named_like_a_key_of_its_record() {
+    let keys: Vec<String> = serde_json::to_value(crate::memory::ClaimAttributes::default())
+        .expect("the group serialises")
+        .as_object()
+        .expect("the group is an object")
+        .keys()
+        .cloned()
+        .collect();
+    assert!(!keys.is_empty(), "the group serialised no key");
+    let day = jiff::civil::date(2026, 7, 1);
+    let body = serde_json::to_string(&ClaimBody::about(
+        "f1",
+        ObjectId("k1".into()),
+        "likes donuts",
+        day,
+    ))
+    .expect("a claim body serialises");
+    let fact = serde_json::to_string(&crate::memory::Fact::about(
+        crate::memory::FactId("f1".into()),
+        crate::memory::EntityId("person:homer".into()),
+        "likes donuts",
+        day,
+    ))
+    .expect("a fact serialises");
+    for key in &keys {
+        let quoted = format!("\"{key}\":");
+        assert_eq!(body.matches(&quoted).count(), 1, "{key} in {body}");
+        assert_eq!(fact.matches(&quoted).count(), 1, "{key} in {fact}");
+    }
+}
