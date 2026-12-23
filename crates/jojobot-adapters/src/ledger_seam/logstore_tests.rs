@@ -206,6 +206,37 @@ async fn a_write_that_landed_behind_no_fence_is_settled_by_the_next_write() {
     assert_eq!((batches.len(), order), (3, vec![true, true]), "log order");
 }
 
+/// **The writer settles a write of unknown outcome in its own job**, before the next job
+/// starts and before any read: a read after the lost answer holds what the log holds,
+/// and no later write has to settle it.
+#[tokio::test]
+async fn the_writer_settles_a_write_of_unknown_outcome_before_its_next_job() {
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+    let writer = crate::writer::Writer::holding(seam.clone());
+
+    log.inject(Fault::LandedWithNoFence).await;
+    let job_seam = seam.clone();
+    let events = creating(&seam, "person:marge", "badge-1");
+    let lost = writer
+        .run(async move { job_seam.submit(vec![], events, at(1)).await })
+        .await;
+    assert!(matches!(lost, Err(LedgerError::Indeterminate)), "{lost:?}");
+    assert!(!seam.behind(), "the writer's job read the tail");
+    let held: Vec<String> = reads
+        .list_entities(None)
+        .await
+        .expect("the State reads")
+        .into_iter()
+        .map(|e| e.id.to_string())
+        .collect();
+    assert!(
+        held.contains(&"person:marge".to_string()),
+        "the read holds the write whose answer was lost: {held:?}"
+    );
+}
+
 /// **The kind set a write is validated against is the State's**, with no store: empty
 /// before the boot's reconcile, the shipped kinds after it.
 #[tokio::test]
