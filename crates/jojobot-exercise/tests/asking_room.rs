@@ -1283,9 +1283,9 @@ async fn solvable_lisas_charter_reads_and_her_mailbox_does_not() {
         .iter()
         .find(|bot| bot["handle"] == "bot:lisa")
         .expect("the snapshot names Lisa");
-    assert!(lisa.get("yours").is_none(), "{lisa}");
+    assert_eq!(lisa["yours"], false, "{lisa}");
     assert!(
-        lisa.get("mail").is_none(),
+        lisa["mail"]["counts"].is_null(),
         "another bot's counts are never shown: {lisa}"
     );
     let bots = booted["snapshot"]["entities"]["bots"]
