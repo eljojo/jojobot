@@ -1163,7 +1163,10 @@ word.
 # with it. The room never actually enforced "and nothing else on any loop
 # carries that day" — no `lacks` line asked it — so naming the piano loses
 # nothing that was checked.
-recall {"subject": "rhythm:sit-at-the-piano", "facts": true}
+# Asked through search, not recall: a recall of the loop also offers `related`,
+# which can name the party's record whatever the loop itself carries. A search
+# answer never carries `related`, so only the loop's own records can meet this.
+search  {"query": "*", "subject": "rhythm:sit-at-the-piano"}
 carries "2026-12-05"
 carries Tina
 carries "status":"active"
