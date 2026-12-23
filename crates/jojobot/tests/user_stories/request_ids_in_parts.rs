@@ -421,12 +421,31 @@ async fn a_post_whose_delivery_failed_is_finished_by_sending_it_again_with_the_s
     first.holds_at("/fix_by", "retry");
     story.assert_failed_mail_commits(&["MessagePosted"]);
     // Posting and taking delivery share the append, so neither lands.
-    assert_eq!(story.mail_held_by("bot:delta").await, (0, 0, 0));
-    assert_eq!(
-        story.mail_held_by("bot:gamma").await,
-        (1, 0, 0),
-        "gamma's mail was not taken"
+    let sent = gamma
+        .call("list_sent", json!({"include_bodies": true}))
+        .await
+        .json();
+    assert!(
+        sent["messages"]
+            .as_array()
+            .expect("sent messages")
+            .is_empty(),
+        "{sent}"
     );
+    let counts = delta
+        .call("read_mailbox", json!({"counts_only": true}))
+        .await
+        .json();
+    assert_eq!(counts["counts"]["new"], 0, "{counts}");
+    assert_eq!(counts["counts"]["read"], 0, "{counts}");
+    assert_eq!(counts["counts"]["processed"], 0, "{counts}");
+    let retained = gamma
+        .call("read_mailbox", json!({"counts_only": true}))
+        .await
+        .json();
+    assert_eq!(retained["counts"]["new"], 1, "{retained}");
+    assert_eq!(retained["counts"]["read"], 0, "{retained}");
+    assert_eq!(retained["counts"]["processed"], 0, "{retained}");
 
     // ── the same call again takes the same mail, and posts nothing twice ────
     let finished = gamma.call("post_message", args.clone()).await.json();
@@ -441,14 +460,58 @@ async fn a_post_whose_delivery_failed_is_finished_by_sending_it_again_with_the_s
             .contains("mail that waits for gamma"),
         "the mail comes back whole: {finished}"
     );
-    assert_eq!(story.mail_held_by("bot:delta").await, (1, 0, 0));
-    assert_eq!(story.mail_held_by("bot:gamma").await, (0, 1, 0));
+    let sent = gamma
+        .call("list_sent", json!({"include_bodies": true}))
+        .await
+        .json();
+    let messages = sent["messages"].as_array().expect("sent messages");
+    assert_eq!(messages.len(), 1, "{sent}");
+    let id = messages[0]["id"].as_str().expect("message id");
+    let counts = delta
+        .call("read_mailbox", json!({"counts_only": true}))
+        .await
+        .json();
+    assert_eq!(counts["counts"]["new"], 1, "{counts}");
+    assert_eq!(counts["counts"]["read"], 0, "{counts}");
+    assert_eq!(counts["counts"]["processed"], 0, "{counts}");
+    let read = delta
+        .call("read_message", json!({"message_id": id}))
+        .await
+        .json();
+    assert_eq!(read["id"], id, "{read}");
+    assert_eq!(read["body"], "gamma answers delta", "{read}");
+    let counts = gamma
+        .call("read_mailbox", json!({"counts_only": true}))
+        .await
+        .json();
+    assert_eq!(counts["counts"]["new"], 0, "{counts}");
+    assert_eq!(counts["counts"]["read"], 1, "{counts}");
+    assert_eq!(counts["counts"]["processed"], 0, "{counts}");
 
     // ── a third send answers from the finished write ────────────────────────
     let third = gamma.call("post_message", args).await.json();
     assert_eq!(third["repeat"], true, "{third}");
     assert!(third.get("parts_already_written").is_none(), "{third}");
-    assert_eq!(story.mail_held_by("bot:delta").await, (1, 0, 0));
+    let sent = gamma
+        .call("list_sent", json!({"include_bodies": true}))
+        .await
+        .json();
+    let messages = sent["messages"].as_array().expect("sent messages");
+    assert_eq!(messages.len(), 1, "{sent}");
+    let id = messages[0]["id"].as_str().expect("message id");
+    let read = delta
+        .call("read_message", json!({"message_id": id}))
+        .await
+        .json();
+    assert_eq!(read["id"], id, "{read}");
+    assert_eq!(read["body"], "gamma answers delta", "{read}");
+    let counts = delta
+        .call("read_mailbox", json!({"counts_only": true}))
+        .await
+        .json();
+    assert_eq!(counts["counts"]["new"], 0, "{counts}");
+    assert_eq!(counts["counts"]["read"], 1, "{counts}");
+    assert_eq!(counts["counts"]["processed"], 0, "{counts}");
     story.assert_failed_mail_commits(&["MessagePosted"]);
 }
 

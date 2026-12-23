@@ -91,13 +91,21 @@ async fn a_write_that_lands_with_the_fold_behind_is_found_by_search() {
     s.find("thimbles").await.says("collects thimbles");
 
     // ── a correction ────────────────────────────────────────────────────────
+    s.fact("person:milhouse", "counts thimbles").await;
     s.correct(&thimbles, "collects spoons").await;
     s.find("spoons").await.says("collects spoons");
-    s.find("thimbles").await.never_says("collects thimbles");
+    s.call("search", json!({"query": "thimbles", "limit": 20}))
+        .await
+        .says("counts thimbles")
+        .never_says("collects");
 
     // ── a retraction ────────────────────────────────────────────────────────
+    s.fact("person:apu", "collects marbles").await;
     s.retract(&thimbles, "written in error").await;
-    s.find("spoons").await.never_says("collects spoons");
+    s.find("collects")
+        .await
+        .says("collects marbles")
+        .never_says("spoons");
 
     // ── a merge ─────────────────────────────────────────────────────────────
     s.add("person:lisa", "Lisa").await;
@@ -128,7 +136,9 @@ async fn a_write_that_lands_with_the_fold_behind_is_found_by_search() {
         }),
     )
     .await;
-    s.find("Upholsterer").await.says("\"hit\":\"entity\"");
+    s.call("search", json!({"query": "Upholsterer", "limit": 20}))
+        .await
+        .says("\"hit\":\"entity\"");
 
     s.wrap("wrote while the fold was behind and found every write by search")
         .await;

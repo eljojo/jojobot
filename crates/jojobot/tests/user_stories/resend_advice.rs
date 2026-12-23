@@ -178,12 +178,34 @@ async fn a_post_whose_delivery_was_refused_is_told_to_change() {
     });
 
     story.refuses_whole_commits(RULE);
-    change_naming_the_rule(&gamma.refused("post_message", args.clone()).await);
-    assert_eq!(story.mail_held_by("bot:delta").await, (0, 0, 0));
-    assert_eq!(story.mail_held_by("bot:gamma").await, (1, 0, 0));
-    change_naming_the_rule(&gamma.refused("post_message", args).await);
-    assert_eq!(story.mail_held_by("bot:delta").await, (0, 0, 0));
-    assert_eq!(story.mail_held_by("bot:gamma").await, (1, 0, 0));
+    for _ in 0..2 {
+        change_naming_the_rule(&gamma.refused("post_message", args.clone()).await);
+        let sent = gamma
+            .call("list_sent", json!({"include_bodies": true}))
+            .await
+            .json();
+        assert!(
+            sent["messages"]
+                .as_array()
+                .expect("sent messages")
+                .is_empty(),
+            "{sent}"
+        );
+        let counts = delta
+            .call("read_mailbox", json!({"counts_only": true}))
+            .await
+            .json();
+        assert_eq!(counts["counts"]["new"], 0, "{counts}");
+        assert_eq!(counts["counts"]["read"], 0, "{counts}");
+        assert_eq!(counts["counts"]["processed"], 0, "{counts}");
+        let retained = gamma
+            .call("read_mailbox", json!({"counts_only": true}))
+            .await
+            .json();
+        assert_eq!(retained["counts"]["new"], 1, "{retained}");
+        assert_eq!(retained["counts"]["read"], 0, "{retained}");
+        assert_eq!(retained["counts"]["processed"], 0, "{retained}");
+    }
     story.assert_failed_mail_commits(&["MessagePosted", "MessagePosted"]);
 }
 

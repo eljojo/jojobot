@@ -39,8 +39,11 @@ async fn a_kept_promise_and_a_done_project_finish_what_waited_on_them() {
     work_depending_on(&s, "alpha", "promise:return-the-wrench").await;
     work_depending_on(&s, "beta", "project:atlas").await;
 
+    s.add_over_the_screen("work:delta", "delta").await;
+    s.call("capture", json!({"subject": "work:delta", "content": "ready", "provenance": "testimony", "sets": {"status": "next"}})).await;
+
     let before = s.call("recall", json!({"view": "ready"})).await;
-    assert!(before.ids().is_empty(), "{}", before.raw());
+    assert_eq!(before.ids(), ["work:delta"], "{}", before.raw());
 
     s.event_with(
         "promise:return-the-wrench",
@@ -56,7 +59,12 @@ async fn a_kept_promise_and_a_done_project_finish_what_waited_on_them() {
     )
     .await;
     let after = s.call("recall", json!({"view": "ready"})).await;
-    assert_eq!(after.ids(), ["work:alpha", "work:beta"], "{}", after.raw());
+    assert_eq!(
+        after.ids(),
+        ["work:alpha", "work:beta", "work:delta"],
+        "{}",
+        after.raw()
+    );
 }
 
 #[tokio::test]
