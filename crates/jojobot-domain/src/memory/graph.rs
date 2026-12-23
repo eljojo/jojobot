@@ -3327,7 +3327,7 @@ pub async fn walk_in_window(
     query: &GraphQuery,
     window: Option<Window<'_>>,
 ) -> Result<Selected, MemoryError> {
-    walk_past(store, sessions, query, window, None).await
+    walk_past(store, sessions, query, window, None, None).await
 }
 
 /// **Whether a pass that runs on the answer drops a thing**, decided by its kind and
@@ -3354,7 +3354,26 @@ pub async fn walk_for_a_pass(
         && !select.filters_facts()
         && query.follow.is_none()
         && query.history.is_none();
-    walk_past(store, &[], query, None, by_entity_alone.then_some(drops)).await
+    walk_past(
+        store,
+        &[],
+        query,
+        None,
+        by_entity_alone.then_some(drops),
+        None,
+    )
+    .await
+}
+
+/// **The walk over an entity inventory taken earlier**, so a case can prove what the walk
+/// answers when the index it read is older than the records it reads after it.
+#[cfg(feature = "testing")]
+pub async fn walk_on_inventory(
+    store: &Reads,
+    query: &GraphQuery,
+    inventory: Vec<Entity>,
+) -> Result<Selected, MemoryError> {
+    walk_past(store, &[], query, None, None, Some(inventory)).await
 }
 
 async fn walk_past(
@@ -3363,6 +3382,7 @@ async fn walk_past(
     query: &GraphQuery,
     window: Option<Window<'_>>,
     drops: Option<Drops<'_>>,
+    inventory: Option<Vec<Entity>>,
 ) -> Result<Selected, MemoryError> {
     query.validate()?;
     let kinds = &store.kind_set().await?;
@@ -3425,7 +3445,10 @@ async fn walk_past(
         && select.fields.iter().all(|field| field.tree.is_none()))
     .then_some(select.candidates.as_deref())
     .flatten();
-    let mut entities = store.list_entities_among(listed, restricted).await?;
+    let mut entities = match inventory {
+        Some(taken) => taken,
+        None => store.list_entities_among(listed, restricted).await?,
+    };
     // **Sessions join the same index they are selected and resolved from.**
     // A subject naming one has to find it here to resolve at all, and a kind
     // filter has to see it to select it — both read `entities`, below.

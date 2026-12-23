@@ -1333,125 +1333,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn one_position_named_counts_use_the_document_after_inventory_write() {
-        use rmcp::handler::server::wrapper::Parameters;
-        use std::sync::atomic::{AtomicBool, Ordering};
+    async fn a_walk_on_an_older_inventory_counts_the_children_the_document_holds() {
+        use jojobot_domain::memory::graph::{self, GraphQuery};
         let healthy = handler();
         ensure(&healthy, "work:alpha").await;
-        let leaf = healthy
-            .recall(Parameters(RecallArgs {
-                subject: Some("work:alpha".into()),
-                counted: Some(true),
-                ..Default::default()
-            }))
-            .await
-            .unwrap();
-        let leaf = crate::harness::json_of(&leaf);
-        assert!(leaf["objects"][0]["children"].is_null(), "{leaf}");
-        let wrote = Arc::new(AtomicBool::new(false));
-        let observed = wrote.clone();
-        let writer = healthy.writes.clone();
-        let inventory = Arc::new(AtomicBool::new(false));
-        let which_listing = inventory.clone();
-        // Preparation lists bots first; the graph inventory asks for every kind.
-        let reads = healthy
-            .reads
-            .clone()
-            .with_subject_fault(move |read, subject| {
-                if read == "list_entities" {
-                    which_listing.store(subject.is_empty(), Ordering::SeqCst);
-                }
-                Ok(())
+        let older = healthy.reads.list_entities(None).await.unwrap();
+        healthy
+            .writes
+            .add_entity(NewEntity {
+                parent: Some(EntityId("work:alpha".into())),
+                ..NewEntity::new(EntityId("work:beta".into()), "beta", "fixture")
             })
-            .with_after_read(move |read| {
-                let wrote = wrote.clone();
-                let writer = writer.clone();
-                let inventory = inventory.clone();
-                async move {
-                    if read == "list_entities"
-                        && inventory.load(Ordering::SeqCst)
-                        && !wrote.swap(true, Ordering::SeqCst)
-                    {
-                        writer
-                            .add_entity(NewEntity {
-                                parent: Some(EntityId("work:alpha".into())),
-                                ..NewEntity::new(EntityId("work:beta".into()), "beta", "fixture")
-                            })
-                            .await
-                            .unwrap()
-                            .written()
-                            .unwrap();
-                    }
-                }
-            });
-        let reader = healthy.with_reads(reads);
-        let read = reader
-            .recall(Parameters(RecallArgs {
-                subject: Some("work:alpha".into()),
-                ..Default::default()
-            }))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let mut query = GraphQuery::subject(EntityId("work:alpha".into()));
+        query.include.counted = true;
+        let walked = graph::walk_on_inventory(&healthy.reads, &query, older)
             .await
             .unwrap();
-        let body = crate::harness::json_of(&read);
-        assert!(
-            observed.load(Ordering::SeqCst),
-            "the write landed after the inventory read"
-        );
-        assert_eq!(body["objects"][0]["children"]["count"], 1, "{body}");
+        let counts = walked.objects[0].children.as_ref().expect("counted");
+        assert_eq!(counts.live, 1, "{counts:?}");
     }
 
     #[tokio::test]
-    async fn one_position_card_candidates_survive_an_older_inventory() {
-        use rmcp::handler::server::wrapper::Parameters;
-        use std::sync::atomic::{AtomicBool, Ordering};
+    async fn a_walk_on_an_older_inventory_offers_the_card_holder() {
+        use jojobot_domain::memory::graph::{self, GraphQuery};
         let healthy = handler();
         ensure(&healthy, "work:alpha").await;
-        let wrote = Arc::new(AtomicBool::new(false));
-        let observed = wrote.clone();
-        let inventory = Arc::new(AtomicBool::new(false));
-        let which_listing = inventory.clone();
-        let writer = healthy.clone();
-        let reads = healthy
-            .reads
-            .clone()
-            .with_subject_fault(move |read, subject| {
-                if read == "list_entities" {
-                    which_listing.store(subject.is_empty(), Ordering::SeqCst);
-                }
-                Ok(())
-            })
-            .with_after_read(move |read| {
-                let wrote = wrote.clone();
-                let inventory = inventory.clone();
-                let writer = writer.clone();
-                async move {
-                    if read == "list_entities"
-                        && inventory.load(Ordering::SeqCst)
-                        && !wrote.swap(true, Ordering::SeqCst)
-                    {
-                        ensure(&writer, "work:beta").await;
-                        capture_ok(
-                            &writer,
-                            CaptureArgs {
-                                sets: Some([("card".into(), "2742".into())].into()),
-                                ..capture_args("work:beta", "numbered card")
-                            },
-                        )
-                        .await;
-                    }
-                }
-            });
-        let reader = healthy.clone().with_reads(reads);
-        let read = reader
-            .recall(Parameters(RecallArgs {
-                subject: Some("work:q-2742".into()),
-                ..Default::default()
-            }))
+        let older = healthy.reads.list_entities(None).await.unwrap();
+        ensure(&healthy, "work:beta").await;
+        capture_ok(
+            &healthy,
+            CaptureArgs {
+                sets: Some([("card".into(), "2742".into())].into()),
+                ..capture_args("work:beta", "numbered card")
+            },
+        )
+        .await;
+        let query = GraphQuery::subject(EntityId("work:q-2742".into()));
+        let error = graph::walk_on_inventory(&healthy.reads, &query, older)
             .await
-            .unwrap();
-        let body = crate::harness::json_of(&read);
-        assert!(observed.load(Ordering::SeqCst));
-        let error = missing_in_domain(&healthy.reads, "work:q-2742").await;
+            .unwrap_err();
         let MemoryError::UnknownEntity { nearest, .. } = error else {
             panic!("{error}")
         };
@@ -1462,8 +1386,6 @@ mod tests {
                     && candidate.reason == guard::MatchReason::CardNumber),
             "{nearest:?}"
         );
-        assert_eq!(body["candidates"][0]["handle"], "work:beta", "{body}");
-        assert_eq!(body["candidates"][0]["reason"], "card-number", "{body}");
     }
 
     #[tokio::test]
@@ -1497,9 +1419,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn one_position_numbered_candidates_survive_an_older_inventory() {
-        use rmcp::handler::server::wrapper::Parameters;
-        use std::sync::atomic::{AtomicBool, Ordering};
+    async fn a_walk_on_an_older_inventory_offers_the_held_number() {
+        use jojobot_domain::memory::graph::{self, GraphQuery};
         let healthy = handler();
         ensure(&healthy, "topic:alpha").await;
         capture_ok(
@@ -1510,62 +1431,39 @@ mod tests {
             },
         )
         .await;
-        let wrote = Arc::new(AtomicBool::new(false));
-        let observed = wrote.clone();
-        let inventory = Arc::new(AtomicBool::new(false));
-        let which_listing = inventory.clone();
-        let writer = healthy.clone();
-        let reads = healthy
-            .reads
-            .clone()
-            .with_subject_fault(move |read, subject| {
-                if read == "list_entities" {
-                    which_listing.store(subject.is_empty(), Ordering::SeqCst);
-                }
-                Ok(())
+        let older = healthy.reads.list_entities(None).await.unwrap();
+        healthy
+            .writes
+            .add_entity(NewEntity {
+                parent: Some(EntityId("topic:alpha".into())),
+                ..NewEntity::new(EntityId("work:beta".into()), "beta", "fixture")
             })
-            .with_after_read(move |read| {
-                let wrote = wrote.clone();
-                let inventory = inventory.clone();
-                let writer = writer.clone();
-                async move {
-                    if read == "list_entities"
-                        && inventory.load(Ordering::SeqCst)
-                        && !wrote.swap(true, Ordering::SeqCst)
-                    {
-                        writer
-                            .writes
-                            .add_entity(NewEntity {
-                                parent: Some(EntityId("topic:alpha".into())),
-                                ..NewEntity::new(EntityId("work:beta".into()), "beta", "fixture")
-                            })
-                            .await
-                            .unwrap()
-                            .written()
-                            .unwrap();
-                        capture_ok(
-                            &writer,
-                            CaptureArgs {
-                                sets: Some([("number".into(), "1".into())].into()),
-                                ..capture_args("work:beta", "numbered member")
-                            },
-                        )
-                        .await;
-                    }
-                }
-            });
-        let reader = healthy.with_reads(reads);
-        let answer = reader
-            .recall(Parameters(RecallArgs {
-                subject: Some("topic:alpha/9".into()),
-                ..Default::default()
-            }))
             .await
+            .unwrap()
+            .written()
             .unwrap();
-        let body = crate::harness::json_of(&answer);
-        assert!(observed.load(Ordering::SeqCst));
-        assert_eq!(body["candidates"][0]["handle"], "topic:alpha/1", "{body}");
-        assert_eq!(body["candidates"][0]["reason"], "held-number", "{body}");
+        capture_ok(
+            &healthy,
+            CaptureArgs {
+                sets: Some([("number".into(), "1".into())].into()),
+                ..capture_args("work:beta", "numbered member")
+            },
+        )
+        .await;
+        let query = GraphQuery::subject(EntityId("topic:alpha/9".into()));
+        let error = graph::walk_on_inventory(&healthy.reads, &query, older)
+            .await
+            .unwrap_err();
+        let MemoryError::UnknownEntity { nearest, .. } = error else {
+            panic!("{error}")
+        };
+        assert!(
+            nearest
+                .iter()
+                .any(|candidate| candidate.handle.as_str() == "topic:alpha/1"
+                    && candidate.reason == guard::MatchReason::HeldNumber),
+            "{nearest:?}"
+        );
     }
 
     #[tokio::test]

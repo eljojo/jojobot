@@ -1,4 +1,4 @@
-//! **What a case puts into a read by its name**: a fault before it, or work after it.
+//! **What a case puts into a read by its name**: a fault before it.
 //! Compiled with the `testing` feature alone.
 
 use super::*;
@@ -6,13 +6,6 @@ use super::*;
 /// What a case injects by the name of a read, asked before that read runs.
 type ReadFault = Arc<dyn Fn(&'static str) -> Result<(), MemoryError> + Send + Sync>;
 type SubjectFault = Arc<dyn Fn(&'static str, &str) -> Result<(), MemoryError> + Send + Sync>;
-
-/// What a case runs once a read of that name has answered, before the caller sees the answer.
-type AfterRead = Arc<
-    dyn Fn(&'static str) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
-        + Send
-        + Sync,
->;
 
 /// What a case set on one handle.
 #[derive(Clone, Default)]
@@ -23,10 +16,6 @@ pub(super) struct Faults {
     /// Asked before the read of that name about that thing: the way to fail the fields
     /// of one handle and answer the fields of every other.
     subject: Option<SubjectFault>,
-    /// Run once a read of that name has answered. A write made there lands after the
-    /// State the answer was read from, which is how a second session moves a claim
-    /// between a verb's read of it and the write that carries the edit.
-    after: Option<AfterRead>,
 }
 
 impl Faults {
@@ -38,12 +27,6 @@ impl Faults {
         self.subject
             .as_ref()
             .map_or(Ok(()), |fault| fault(read, subject))
-    }
-
-    pub(super) async fn followed(&self, read: &'static str) {
-        if let Some(after) = &self.after {
-            after(read).await;
-        }
     }
 }
 
@@ -66,19 +49,6 @@ impl Reads {
         fault: impl Fn(&'static str, &str) -> Result<(), MemoryError> + Send + Sync + 'static,
     ) -> Reads {
         self.faults.subject = Some(Arc::new(fault));
-        self
-    }
-
-    /// **Run work after a read answers**: `after` is handed the name of the read
-    /// (`recall` or `claim_history`) once its answer is read from
-    /// the State, and awaited before the answer is returned. The answer is the one the
-    /// State held when it was read, whatever `after` writes.
-    pub fn with_after_read<F, Fut>(mut self, after: F) -> Reads
-    where
-        F: Fn(&'static str) -> Fut + Send + Sync + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        self.faults.after = Some(Arc::new(move |read| Box::pin(after(read))));
         self
     }
 

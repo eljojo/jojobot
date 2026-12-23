@@ -60,13 +60,6 @@ impl Reads {
         }
     }
 
-    /// Run the work a case set after a read of this name, when it set any.
-    #[inline]
-    async fn followed(&self, _read: &'static str) {
-        #[cfg(feature = "testing")]
-        self.faults.followed(_read).await;
-    }
-
     /// The injected fault of a read of this name about this thing, when a case set one.
     #[inline]
     fn named_of(&self, _read: &'static str, _subject: &str) -> Result<(), MemoryError> {
@@ -372,11 +365,8 @@ impl Reads {
     /// **The claims on a thing, as a reader is served them.**
     pub async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.named_of("recall", subject.as_str())?;
-        let answered = self
-            .at(|state| Self::recall_from(state, subject))
-            .and_then(std::convert::identity);
-        self.followed("recall").await;
-        answered
+        self.at(|state| Self::recall_from(state, subject))
+            .and_then(std::convert::identity)
     }
 
     pub fn recall_from(state: &State, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
@@ -393,7 +383,7 @@ impl Reads {
         facts: bool,
     ) -> Result<GraphDocument, MemoryError> {
         self.named_of("recall", entity.as_str())?;
-        let answered = self.served(entity, |state, object, declared| {
+        self.served(entity, |state, object, declared| {
             // Damaged pointers must still report their refusal even when claims
             // are omitted. Sound images need no claim projection for that check.
             let (mut doc, facts_held) = state
@@ -431,9 +421,7 @@ impl Reads {
                 facts_held,
                 scan,
             })
-        });
-        self.followed("recall").await;
-        answered
+        })
     }
 
     /// **A thing's document, as a reader is served it.** `None` for a spelling that is
@@ -770,13 +758,11 @@ impl Reads {
         name: &EntityId,
     ) -> Result<Option<(ObjectId, EntityId)>, MemoryError> {
         self.named("resolve")?;
-        let answered = self.at(|state| {
+        self.at(|state| {
             state
                 .thing_named(name)
                 .filter(|(_, handle)| handle.kind().is_some())
-        })?;
-        self.followed("resolve").await;
-        Ok(answered)
+        })
     }
 
     /// **Every stored thing, optionally of one kind.** The reason an archived thing
@@ -795,12 +781,10 @@ impl Reads {
     ) -> Result<Vec<Entity>, MemoryError> {
         self.named("list_entities")?;
         self.named_of("list_entities", kind.map_or("", |kind| kind.as_token()))?;
-        let answered = self.at(|state| match handles {
+        self.at(|state| match handles {
             Some(handles) => Self::render_listing(state, state.listing_among(handles, kind)),
             None => Self::list_entities_from(state, kind),
-        })?;
-        self.followed("list_entities").await;
-        answered
+        })?
     }
 
     pub fn list_entities_from(
@@ -926,9 +910,7 @@ impl Reads {
         address: &FactAddress,
     ) -> Result<Vec<ClaimWrite>, MemoryError> {
         self.named("claim_history")?;
-        let answered = self.at(|state| Self::claim_history_from(state, address));
-        self.followed("claim_history").await;
-        answered?
+        self.at(|state| Self::claim_history_from(state, address))?
     }
 
     fn claim_history_from(
