@@ -324,7 +324,7 @@ async fn a_named_boot_lists_the_caller_and_counts_the_rest_while_an_anonymous_on
         "the roster this case built is not the instance's: {entities}"
     );
 
-    // ── the named boot: the caller, with its mail, and a count of the rest ──
+    // ── the named boot: the caller and a count of the rest ──
     let listed: Vec<&serde_json::Value> = entities["bots"]
         .as_array()
         .expect("a list of bots")
@@ -332,8 +332,11 @@ async fn a_named_boot_lists_the_caller_and_counts_the_rest_while_an_anonymous_on
         .collect();
     assert_eq!(listed.len(), 1, "{entities}");
     assert_eq!(listed[0]["handle"], "bot:upsilon", "{entities}");
-    assert_eq!(listed[0]["yours"], true, "{entities}");
-    assert!(listed[0]["mail"]["counts"].is_object(), "{entities}");
+    assert!(listed[0].get("yours").is_none(), "{entities}");
+    assert!(listed[0].get("mail").is_none(), "{entities}");
+    let owned = &booted["identity"]["owned_mailbox"];
+    assert_eq!(owned["name"], "upsilon", "{owned}");
+    assert!(owned["counts"].is_object(), "{owned}");
     let left_out = &entities["bots_left_out"];
     assert_eq!(left_out["count"], roster.len() - 1, "{entities}");
     let how = left_out["how_to_list"].as_str().unwrap_or_default();
