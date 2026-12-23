@@ -705,8 +705,8 @@ impl Jojobot {
                     bot,
                     entity_summary(&Err(error)),
                     self.mailboxes.list_mailboxes().await,
-                    self.reads.declared_kinds().map(|kinds| kinds.len()),
-                    self.reads.declared_types(),
+                    Ok(self.reads.declared_kinds().len()),
+                    Ok(self.reads.declared_types()),
                 ),
                 instance: super::instance_zone::instance_zone_from(Err(MemoryError::Store(
                     "the claims State cannot answer".into(),
@@ -944,7 +944,7 @@ impl Jojobot {
             Ok(parts) => parts,
             Err(candidates) => {
                 let index = self.reads.list_entities(None).unwrap_or_default();
-                let kinds = reads.kinds(&self.reads).await;
+                let kinds = self.reads.kind_set();
                 return Ok(booting_unknown(
                     &kinds,
                     bot.expect("a refused bot"),

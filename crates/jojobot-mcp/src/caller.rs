@@ -207,10 +207,7 @@ impl Jojobot {
         if verb == "ping" {
             return None;
         }
-        self.reads
-            .ready()
-            .err()
-            .map(crate::memory::declined::memory_error)
+        self.reads.ready().err().map(crate::answer::lane_error)
     }
 
     /// **Refuse a call that writes a live secret into text.** Every string in
