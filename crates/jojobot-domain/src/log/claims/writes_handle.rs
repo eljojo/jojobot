@@ -461,6 +461,14 @@ impl Writes {
         companions: Companions,
     ) -> Result<CompanionOutcomes, MemoryError> {
         let mut outcomes = CompanionOutcomes::default();
+        for chunk in companions.chunks {
+            let fact = self
+                .companion_patch(batch, &chunk.address, chunk.patch, &chunk.caller)
+                .await?;
+            outcomes
+                .chunks
+                .push(CompanionOutcome::Written(Box::new(fact)));
+        }
         if let Some(mut schedule) = companions.schedule {
             schedule.derived_from = Some(primary.address());
             outcomes.schedule = Some(self.companion_capture(batch, schedule).await?);
