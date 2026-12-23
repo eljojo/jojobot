@@ -7,7 +7,7 @@ use super::post_message::PostMessageArgs;
 use super::testing::*;
 use crate::harness::{as_bot, json_of};
 use crate::memory::testing::{capture_args, capture_ok};
-use jojobot_domain::memory::{EntityId, MemoryError};
+use jojobot_domain::memory::EntityId;
 use rmcp::handler::server::wrapper::Parameters;
 
 const SAID: &str = "Prefers the window seat";
@@ -74,39 +74,5 @@ async fn a_citation_is_expanded_when_the_kinds_read() {
         stored.body.contains(&format!("\"{SAID}\"")),
         "the words are written beside the citation: {}",
         stored.body
-    );
-}
-
-#[tokio::test]
-async fn a_citation_is_refused_with_a_retry_when_the_kinds_cannot_be_read() {
-    let jojobot = mailbox_handler();
-    let address = a_world_with_a_claim_of_the_operator(&jojobot).await;
-    let before = a_persons_box(&jojobot, "milhouse").await;
-    let held_before = store_counts(&jojobot, &before).await;
-    // The first read of the kinds names the addressee and answers; the read that
-    // checks the citation, and every one after it, fails.
-    let asked = std::sync::atomic::AtomicUsize::new(0);
-    let blind = jojobot
-        .clone()
-        .with_reads(jojobot.reads.clone().with_read_fault(move |read| {
-            let earlier = match read {
-                "kind_set" => asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
-                _ => return Ok(()),
-            };
-            match earlier {
-                0 => Ok(()),
-                _ => Err(MemoryError::Store("the kinds cannot be read".into())),
-            }
-        }));
-    let refused = post_citing(&blind, &address)
-        .await
-        .expect_err("a post whose citations cannot be checked is refused");
-    let data = refused.data.expect("the refusal carries its word");
-    assert_eq!(data["fix_by"], "retry", "{data}");
-    assert_eq!(data["refusal_code"], "Store", "{data}");
-    assert_eq!(
-        store_counts(&jojobot, &before).await,
-        held_before,
-        "nothing was written"
     );
 }

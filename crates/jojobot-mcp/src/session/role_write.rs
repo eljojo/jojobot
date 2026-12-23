@@ -46,7 +46,7 @@ impl Jojobot {
             crate::memory::capture_job::engine_capture_job(self.clock()),
             async {
                 let object = EntityId::new(EntityKind::ROLE, role);
-                jojobot_domain::memory::validate_subject_in(&self.reads.kind_set()?, &object)?;
+                jojobot_domain::memory::validate_subject_in(&self.reads.kind_set(), &object)?;
                 let record = match self.role_claim_record(&object, role).await? {
                     Some(record) => record,
                     None => {

@@ -117,7 +117,7 @@ pub(super) async fn check_whole_selection(
             scanned.push(DocScan::shell(entity));
         }
     }
-    let kinds = store.kind_set()?;
+    let kinds = store.kind_set();
     Ctx::of(&kinds, &scanned, declarations, None).check_expression_keys(query)
 }
 

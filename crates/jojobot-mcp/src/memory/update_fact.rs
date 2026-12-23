@@ -964,7 +964,7 @@ impl Jojobot {
                 call.beat(&fact.address().to_string()).await;
                 let mut layers = Vec::new();
                 let mut body = fact_receipt_json(
-                    &call.reads.kinds(&self.reads).await,
+                    &self.reads.kind_set(),
                     &fact,
                     call.day(None).await?,
                     true,

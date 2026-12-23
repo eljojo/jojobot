@@ -219,7 +219,7 @@ pub fn handle_on(
                 query: Some(question.words),
                 ..Default::default()
             };
-            let kinds = self.reads.kind_set()?;
+            let kinds = self.reads.kind_set();
             let query = super::search::prepared_query(
                 &kinds,
                 &args,

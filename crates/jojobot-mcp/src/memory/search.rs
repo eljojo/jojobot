@@ -311,10 +311,7 @@ impl Jojobot {
         } else {
             Default::default()
         };
-        let kinds = match self.reads.kind_set() {
-            Ok(kinds) => kinds,
-            Err(e) => return memory_declined("search", e),
-        };
+        let kinds = self.reads.kind_set();
         let query = prepared_query(
             &kinds,
             &args,

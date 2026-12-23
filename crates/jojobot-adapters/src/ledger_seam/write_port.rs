@@ -39,6 +39,13 @@ impl FamilyLender for Writer {
     fn ready(&self) -> bool {
         self.seam().is_some_and(|seam| seam.answers_now())
     }
+
+    fn lend_now(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
+        self.seam().is_some_and(|seam| {
+            seam.lend_now(read);
+            true
+        })
+    }
 }
 
 #[async_trait]

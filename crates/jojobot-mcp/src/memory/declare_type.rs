@@ -265,7 +265,7 @@ impl Jojobot {
         args: DeclareTypeArgs,
         by_session: Option<&str>,
     ) -> Result<Answer, Halt> {
-        let kinds = self.reads.kind_set().map_err(crate::answer::lane_error)?;
+        let kinds = self.reads.kind_set();
         let mut fields = Vec::with_capacity(args.fields.len());
         // **What each closed set was sent as**, taken before the values are
         // trimmed, because trimming is what the receipt below reports.

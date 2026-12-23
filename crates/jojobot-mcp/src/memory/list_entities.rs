@@ -70,7 +70,7 @@ impl Jojobot {
         if let Err(refused) = self.attributable(args.sid.as_deref()) {
             return Ok(refused);
         }
-        let kinds = self.reads.kind_set().map_err(crate::answer::lane_error)?;
+        let kinds = self.reads.kind_set();
         let kind = args
             .kind
             .as_deref()

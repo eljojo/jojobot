@@ -102,6 +102,19 @@ impl Reads {
         }
     }
 
+    /// **A read that cannot fail**: the call passed [`Reads::ready`] at its entry, and the
+    /// State answers from where it stands.
+    pub fn lent<T>(&self, read: impl FnOnce(&State) -> T) -> T {
+        let mut read = Some(read);
+        let mut out = None;
+        self.lender.lend_now(&mut |view| {
+            if let Some(read) = read.take() {
+                out = Some(read(view.claims));
+            }
+        });
+        out.expect("a call that passed the entry check has a State to read")
+    }
+
     /// **One lend of the State, for a read that needs one position.** The gate
     /// answers first; a State that cannot answer is an error.
     pub fn at<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
@@ -705,9 +718,8 @@ impl Reads {
 
     /// **The kinds declared, as the set a handle is judged against** (see
     /// [`State::kind_set`]).
-    pub fn kind_set(&self) -> Result<memory::kinds::KindSet, MemoryError> {
-        self.named("kind_set")?;
-        self.at(|state| state.kind_set())
+    pub fn kind_set(&self) -> memory::kinds::KindSet {
+        self.lent(|state| state.kind_set())
     }
 
     /// **The declarations in force, as the State's one shared list.**

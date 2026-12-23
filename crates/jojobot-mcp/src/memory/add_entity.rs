@@ -390,10 +390,7 @@ impl Jojobot {
             Ok(found) => found.is_some(),
             Err(e) => return memory_declined("add_entity", e),
         };
-        let kinds = match self.reads.kind_set() {
-            Ok(kinds) => kinds,
-            Err(e) => return memory_declined("add_entity", e),
-        };
+        let kinds = self.reads.kind_set();
         let placed = effective_parent(
             &args,
             entity_id(&kinds, &args.kind, &args.handle)?.kind(),
@@ -448,7 +445,7 @@ impl Jojobot {
             obj.insert(
                 "first_claim".into(),
                 fact_receipt_json(
-                    &fill_reads.kinds(&self.reads).await,
+                    &self.reads.kind_set(),
                     fact,
                     self.dated(None, args.sid.as_deref()).await?,
                     true,

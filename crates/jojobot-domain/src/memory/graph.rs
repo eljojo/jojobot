@@ -3415,7 +3415,7 @@ async fn walk_past(
     inventory: Option<Vec<Entity>>,
 ) -> Result<Selected, MemoryError> {
     query.validate()?;
-    let kinds = &store.kind_set()?;
+    let kinds = &store.kind_set();
     // The entity index: what exists, what a kind selects, and what a handle
     // that names nothing is screened against.
     //

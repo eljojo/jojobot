@@ -169,6 +169,12 @@ pub trait FamilyLender: Send + Sync {
         true
     }
 
+    /// Run `read` on the State as it stands, for a call that passed
+    /// [`FamilyLender::ready`]. `false` only when there is no State to read.
+    fn lend_now(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
+        self.lend(read)
+    }
+
     /// [`FamilyLender::lend`] for a read of the claims alone.
     fn lend_claims(&self, read: &mut dyn FnMut(&crate::log::claims::State)) -> bool {
         self.lend(&mut |view| read(view.claims))

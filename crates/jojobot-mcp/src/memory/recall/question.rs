@@ -391,10 +391,7 @@ impl Jojobot {
             )
             .map(Err);
         }
-        let kinds = match self.reads.kind_set() {
-            Ok(kinds) => kinds,
-            Err(e) => return memory_declined("recall", e).map(Err),
-        };
+        let kinds = self.reads.kind_set();
         let query = view_run::Question::new(
             graph::Selection {
                 subject: args

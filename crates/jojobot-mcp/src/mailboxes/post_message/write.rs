@@ -52,10 +52,7 @@ impl Jojobot {
         // for a box. Without this, `In Box!` reads as a colleague nobody has
         // heard of — which sends the caller looking for a missing bot when what
         // is wrong is the name they typed.
-        let kinds = match self.reads.kind_set() {
-            Ok(kinds) => kinds,
-            Err(e) => return crate::memory::declined::memory_declined("post_message", e).map(Err),
-        };
+        let kinds = self.reads.kind_set();
         if let Err(e) = jojobot_domain::memory::validate_subject_in(&kinds, &addressee) {
             return Ok(Err(misused(format!(
                 "Nothing was written: {e}. Write to a bot by name — a bare name like 'gamma', or \

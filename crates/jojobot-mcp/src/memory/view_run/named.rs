@@ -53,7 +53,7 @@ pub(super) async fn prepare(
     };
     let question = async {
         let (asked, parent) = filled.map_err(|e| MemoryError::InvalidQuery(e.words))?;
-        let set = reads.kind_set()?;
+        let set = reads.kind_set();
         let kind = asked
             .selects
             .as_deref()

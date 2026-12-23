@@ -499,7 +499,7 @@ impl Jojobot {
                     obj.insert(
                         "claim".into(),
                         fact_receipt_json(
-                            &floor_reads.kinds(&self.reads).await,
+                            &self.reads.kind_set(),
                             fact,
                             self.dated(None, args.sid.as_deref()).await?,
                             true,

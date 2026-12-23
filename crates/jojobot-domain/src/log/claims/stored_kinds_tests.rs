@@ -72,7 +72,7 @@ async fn the_reads_of_a_stored_thing_decode_its_archived_kind() {
 
     // The control for the needles above: a WRITE under the same archived kind, against the same
     // State, is refused with the very words the reads are checked not to say.
-    let kinds = reads.kind_set().expect("the State declares its kinds");
+    let kinds = reads.kind_set();
     let refused =
         crate::memory::validate_write_subject_in(&kinds, &EntityId(format!("{RETIRED}:another")))
             .expect_err("a write under an archived kind is refused");

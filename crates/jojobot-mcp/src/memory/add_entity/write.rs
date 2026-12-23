@@ -45,10 +45,7 @@ impl Jojobot {
             .map(Err);
         }
         let retry = declared_near.map(|near| (args.clone(), near));
-        let kinds = match self.reads.kind_set() {
-            Ok(kinds) => kinds,
-            Err(e) => return memory_declined("add_entity", e).map(Err),
-        };
+        let kinds = self.reads.kind_set();
         let id = entity_id(&kinds, &args.kind, &args.handle)?;
         // Kept for the refusal below: which handle the guard turned back is
         // what says whether it was this entity or the one it named as parent.

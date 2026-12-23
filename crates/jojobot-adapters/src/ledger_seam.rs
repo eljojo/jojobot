@@ -805,6 +805,14 @@ impl Seam {
         true
     }
 
+    /// **Lend the State as it stands**, whatever the rail says. A call passed
+    /// [`Seam::answers_now`] at its entry; a state that fell behind since then is read
+    /// as it is, which the seam lock keeps consistent.
+    pub(crate) fn lend_now(&self, read: &mut dyn FnMut(FamilyView<'_>)) {
+        let (held, _hold) = self.lock("served_read");
+        read(held.projection.family_view(held.applied));
+    }
+
     /// **Whether the State can answer now**: the import is in the log, no write of
     /// unknown outcome waits for a replay, and every claims member could be read.
     pub(crate) fn answers_now(&self) -> bool {

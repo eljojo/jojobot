@@ -819,7 +819,7 @@ impl Jojobot {
         // claim's day contradicts it inside one session.
         let mut layers = Vec::new();
         let mut body = fact_receipt_json(
-            &reads.kinds(&self.reads).await,
+            &self.reads.kind_set(),
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
             !placing_held,
@@ -940,7 +940,7 @@ impl Jojobot {
             && jojobot_domain::memory::entries::is_entry(&fact)
             && let jojobot_domain::memory::entries::Named::Several(things) =
                 jojobot_domain::memory::entries::named_in(
-                    &reads.kinds(&self.reads).await,
+                    &self.reads.kind_set(),
                     &fact.content,
                     &fact.subject,
                 )
