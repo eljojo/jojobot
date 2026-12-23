@@ -3057,6 +3057,19 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_named_boot_keeps_its_box_only_under_identity() {
+        let jojobot = mailbox_handler();
+        make_bot(&jojobot, "gamma").await;
+        send(&jojobot, "gamma", "delta", "Read the rack.").await;
+        let booted = boot(&jojobot, "gamma").await;
+        assert_eq!(booted["identity"]["owned_mailbox"]["counts"]["new"], 1);
+        let entry = bot_entry(&booted, "gamma");
+        assert_eq!(entry["handle"], "bot:gamma");
+        assert!(entry.get("mail").is_none(), "{entry}");
+        assert!(entry.get("yours").is_none(), "{entry}");
+    }
+
     /// A boot sees its own box's counts in the snapshot, and names only for the
     /// rest — the same rule, in the other place a session meets this listing.
     #[tokio::test]

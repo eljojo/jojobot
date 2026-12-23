@@ -896,6 +896,36 @@ mod tests {
     use crate::mailboxes::testing::mailbox_handler;
     use crate::memory::testing::*;
 
+    #[tokio::test]
+    async fn a_mail_outage_has_the_same_floor_in_the_guard_and_boot() {
+        let world = crate::harness::Served::bare();
+        let up = crate::harness::handler_on(&world);
+        make_bot(&up, "gamma").await;
+        let jojobot = crate::mailboxes::testing::handler_with_mailboxes_down(world);
+        let bot = EntityId("bot:gamma".into());
+        let booted = boot(&jojobot, "gamma").await;
+        assert_eq!(booted["identity"]["owned_mailbox"]["available"], false);
+        assert_eq!(booted["snapshot"]["mail"]["available"], false);
+        let held = jojobot.reads.recall(&bot).await.unwrap();
+        let floor = jojobot
+            .boot_floor_at(&bot, &rules_in_force(&held), 5, None, None, None)
+            .expect("the guard measures the degraded boot");
+        let rendered = floor_len(
+            false,
+            &booted["snapshot"],
+            &elided_rules(booted["identity"].clone()),
+            &serde_json::Value::Null,
+            &serde_json::Value::Null,
+            jojobot.stated_clock().map(|layer| layer.body),
+            InstanceLines {
+                timezone: &booted["timezone"],
+                operator: &booted["operator"],
+                skills: &booted["skills"],
+            },
+        );
+        assert_eq!(floor.total, rendered);
+    }
+
     /// The capture job weighs the same floor as the boot renderer, including
     /// the bot's charter, rules, scoped skills and unfinished mail.
     #[tokio::test]
