@@ -132,6 +132,7 @@ fn code_proof_refuses_unproved_metadata_missing_or_bad_jobs_and_outages_without_
         assert_eq!(standing.asked_for("/actions/runs?"), 1);
     }
     let no_api = Command::new(tool())
+        .current_dir(std::env::temp_dir())
         .args([GREEN_SHA, "--code-proof"])
         .env_remove("WAIT_RUN_API")
         .env_remove("GITHUB_ACTIONS")
@@ -2937,6 +2938,43 @@ fn an_http_forgejo_remote_with_a_port_names_that_port() {
         "{:?}",
         String::from_utf8_lossy(&ran.stderr)
     );
+}
+
+/// **An http remote with no port is asked on the default port, over its own scheme.**
+/// Sabotage: take no default port for an http remote.
+#[test]
+fn an_http_forgejo_remote_without_a_port_names_the_default_port() {
+    let standing = stand(Forge::default());
+    let dir = checkout_with_remote("http://forge.example.invalid/homer/jojobot.git");
+    let ran = bare(GREEN_SHA, &[])
+        .current_dir(&dir)
+        .env("http_proxy", &standing.addr)
+        .env_remove("no_proxy")
+        .env_remove("NO_PROXY")
+        .output()
+        .expect("the tool runs");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        standing.asked_for("http://forge.example.invalid:3030/api/v1/repos/homer/jojobot/") >= 1,
+        "{:?}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// **A forgejo remote that is a path on this host names no forge.** The tool exits four and
+/// names the variable, before it asks anything.
+#[test]
+fn a_forgejo_remote_that_is_a_local_path_names_no_api_root() {
+    let dir = checkout_with_remote("/srv/git/jojobot.git");
+    let ran = bare(GREEN_SHA, &[])
+        .current_dir(&dir)
+        .env("http_proxy", "http://127.0.0.1:9")
+        .output()
+        .expect("the tool runs");
+    let _ = std::fs::remove_dir_all(&dir);
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(4), "{said}");
+    assert!(said.contains("WAIT_RUN_API"), "{said}");
 }
 
 /// **An explicit WAIT_RUN_API wins over the remote.** The remote names a host nothing
