@@ -588,12 +588,7 @@ impl Jojobot {
             Ok(target) => target,
             Err(what) => return gone(what),
         };
-        let Some(claim) = self
-            .reads
-            .recall(&address.home)
-            .ok()
-            .and_then(|facts| facts.into_iter().find(|fact| fact.address() == address))
-        else {
+        let Some(claim) = self.claim_at(&address) else {
             return gone("its claim cannot be read back");
         };
         if recorded.note.as_deref() == Some(super::due::CLEARS_DUE_ON) {
@@ -624,14 +619,7 @@ impl Jojobot {
             );
         }
         receipt_reads.note(&mut body);
-        layers.extend(crate::request::resumed_layers());
-        super::receipt_core::changes(
-            &mut body,
-            &mut layers,
-            crate::changed::Changed::not_read(),
-            args.receipt_input.as_ref(),
-        );
-        Ok(super::receipt_core::answer(
+        Ok(super::receipt_core::resumed(
             "update_entity",
             args.receipt_input.as_ref(),
             body,

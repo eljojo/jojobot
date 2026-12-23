@@ -72,6 +72,13 @@ pub(crate) struct Writing<'a> {
 }
 
 impl Jojobot {
+    /// **The claim at `address`, as the store holds it now**; none when it cannot be
+    /// read, which a call finishing an earlier write answers as unfinished.
+    pub(crate) fn claim_at(&self, address: &FactAddress) -> Option<Fact> {
+        let facts = self.reads.recall(&address.home).ok()?;
+        facts.into_iter().find(|fact| fact.id == address.local)
+    }
+
     /// **Open a write.** A missing key, a dead one and a wrapped run are refused
     /// here, before anything is written.
     pub(crate) async fn writing<'a>(

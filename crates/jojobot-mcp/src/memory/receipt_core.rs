@@ -90,6 +90,24 @@ pub(super) fn differences(
     }
 }
 
+/// **The receipt of a call that finished what an earlier call began**: the marks of
+/// the resume, and no account of what changed, since this call cannot name it.
+pub(super) fn resumed(
+    verb: &str,
+    args: Option<&Map<String, Value>>,
+    mut body: Value,
+    mut layers: Vec<crate::answer::compose::Layer>,
+) -> crate::Answer {
+    layers.extend(crate::request::resumed_layers());
+    changes(
+        &mut body,
+        &mut layers,
+        crate::changed::Changed::not_read(),
+        args,
+    );
+    answer(verb, args, body, layers)
+}
+
 pub(super) fn answer(
     verb: &str,
     args: Option<&Map<String, Value>>,

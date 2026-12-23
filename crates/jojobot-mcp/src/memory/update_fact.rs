@@ -1641,12 +1641,7 @@ impl Jojobot {
             Ok(served) => served,
             Err(_) => return Err(gone("its claim cannot be found")),
         };
-        let Some(fact) = self
-            .reads
-            .recall(&address.home)
-            .ok()
-            .and_then(|facts| facts.into_iter().find(|fact| fact.id == address.local))
-        else {
+        let Some(fact) = self.claim_at(&address) else {
             return Err(gone("it cannot be read back"));
         };
         // **The review mark an archive by defrag earns is made first**, so a mark that
@@ -1689,12 +1684,7 @@ impl Jojobot {
             return Err(gone("the plan it kept cannot be read"));
         };
         let address = FactAddress::parse(&args.address).map_err(crate::answer::lane_error)?;
-        let Some(fact) = self
-            .reads
-            .recall(&address.home)
-            .ok()
-            .and_then(|facts| facts.into_iter().find(|fact| fact.id == address.local))
-        else {
+        let Some(fact) = self.claim_at(&address) else {
             return Err(gone("the section cannot be read back"));
         };
         let mut moved = vec![address.to_string()];
@@ -1778,10 +1768,7 @@ impl Jojobot {
         }
         layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
         call.reads.note(&mut body);
-        layers.extend(crate::request::resumed_layers());
-        let unread = crate::changed::Changed::not_read();
-        super::receipt_core::changes(&mut body, &mut layers, unread, input);
-        Ok(super::receipt_core::answer(
+        Ok(super::receipt_core::resumed(
             "update_fact",
             input,
             body,

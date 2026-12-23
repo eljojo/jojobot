@@ -1750,12 +1750,7 @@ impl Jojobot {
         else {
             return gone("what it wrote cannot be named");
         };
-        let Some(fact) = self
-            .reads
-            .recall(&address.home)
-            .ok()
-            .and_then(|facts| facts.into_iter().find(|fact| fact.address() == address))
-        else {
+        let Some(fact) = self.claim_at(&address) else {
             return gone("it cannot be read back");
         };
         let schedule = match recorded.note.as_deref() {
@@ -1823,14 +1818,7 @@ impl Jojobot {
             &mut layers,
         );
         reads.note(&mut body);
-        layers.extend(crate::request::resumed_layers());
-        super::receipt_core::changes(
-            &mut body,
-            &mut layers,
-            crate::changed::Changed::not_read(),
-            args.receipt_input.as_ref(),
-        );
-        Ok(super::receipt_core::answer(
+        Ok(super::receipt_core::resumed(
             "capture",
             args.receipt_input.as_ref(),
             body,
