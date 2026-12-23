@@ -738,10 +738,11 @@ async fn metrics_store_live_sessions_leave_out_a_quiet_run() {
         .await
         .expect("the bot is added");
     let now = jiff::Timestamp::now();
-    for (run, began) in [
-        ("hmr1", now - jiff::SignedDuration::from_hours(30)),
-        ("hmr2", now),
-    ] {
+    // Both runs state the same day; the first began four days before it, so it is quiet by that
+    // day, and the clock is no part of it.
+    let stated = jiff::civil::date(2026, 3, 5);
+    for (run, began_on) in [("hmr1", jiff::civil::date(2026, 3, 1)), ("hmr2", stated)] {
+        let began = now;
         world
             .sessions
             .begin(
@@ -751,13 +752,18 @@ async fn metrics_store_live_sessions_leave_out_a_quiet_run() {
                     focus: "working".into(),
                     started_at: began,
                     timezone: None,
-                    started_on: None,
+                    started_on: Some(began_on),
                     charter_told: None,
                 },
                 began,
             )
             .await
             .expect("the run begins");
+        world
+            .sessions
+            .stated_day(&RunId(run.into()), stated, began)
+            .await
+            .expect("the run states its day");
     }
     let ports = Ports {
         clock: jojobot_domain::clock::Clock::default(),

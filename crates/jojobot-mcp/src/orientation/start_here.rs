@@ -16,8 +16,7 @@ pub struct OrientArgs {
     /// snapshot, and no sid.
     ///
     /// A run of that bot that has gone a day without a beat reads as `abandoned` (a run that
-    /// states its own day: once its stated day is two days past its last beat's), and a boot
-    /// releases the roles such a run held; an abandoned run is offered back at a later boot for {{offer}}. It
+    /// states its own day: once its stated day is two days past its last beat's), and an abandoned run is offered back at a later boot for {{offer}}. It
     /// does REPAIR one thing: a bot whose box is missing gets it opened here,
     /// because a box is part of what a bot is and its absence is damage rather than
     /// a setup step, and the answer says so plainly. A boot that starts a new run

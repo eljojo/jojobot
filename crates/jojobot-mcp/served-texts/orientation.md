@@ -116,7 +116,7 @@ jojobot also writes **its own beats** into your chronology: one per class of WRI
 
 The resume note is **the one sanctioned exception to journal leanness**. Everywhere else a beat is high-level; here, be dense and specific — where you got to, what you already ruled out, the exact next step, the thing that will bite whoever picks this up.
 
-`abandoned` is neither of these, and it is **not a failure**: it means the run was never wrapped up. A session stops without telling its story — a disconnect, a closed laptop, an agent that moved on — and the next boot marks it so. Its chronology survives and is worth reading; **resuming it is ordinary, not recovery**. The difference between `wrapped` and `abandoned` is whether a run ended or merely stopped.
+`abandoned` is neither of these, and it is **not a failure**: it means the run was never wrapped up. A session stops without telling its story — a disconnect, a closed laptop, an agent that moved on — and every reader then reads it so. Its chronology survives and is worth reading; **resuming it is ordinary, not recovery**. The difference between `wrapped` and `abandoned` is whether a run ended or merely stopped.
 
 ### Your box is yours; the others are not
 
@@ -224,7 +224,7 @@ jojobot also writes **its own beats** into your chronology: one per class of WRI
 
 The resume note is **the one sanctioned exception to journal leanness**. Everywhere else a beat is high-level; here, be dense and specific — where you got to, what you already ruled out, the exact next step, the thing that will bite whoever picks this up.
 
-`abandoned` is neither of these, and it is **not a failure**: it means the run was never wrapped up. A session stops without telling its story — a disconnect, a closed laptop, an agent that moved on — and the next boot marks it so. Its chronology survives and is worth reading; **resuming it is ordinary, not recovery**. The difference between `wrapped` and `abandoned` is whether a run ended or merely stopped.
+`abandoned` is neither of these, and it is **not a failure**: it means the run was never wrapped up. A session stops without telling its story — a disconnect, a closed laptop, an agent that moved on — and every reader then reads it so. Its chronology survives and is worth reading; **resuming it is ordinary, not recovery**. The difference between `wrapped` and `abandoned` is whether a run ended or merely stopped.
 
 ### Your box is yours; the others are not
 

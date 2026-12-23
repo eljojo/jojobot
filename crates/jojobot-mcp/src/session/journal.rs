@@ -639,16 +639,16 @@ impl Jojobot {
                 .session_log
                 .close_displaced(&found.run, displacing, self.clock().now())
                 .await;
-            // A run the write path already reads as abandoned is gone: the claim did not leave it
-            // open, however the two reads framed the day.
-            if let Err(e) = closed
-                && !matches!(e, SessionError::Closed { .. })
-            {
-                tracing::warn!(error = %e, %bot, run, "the run that lost its role could not be closed");
-                left_open = true;
-                write_unknown = true;
-            } else {
-                abandoned = true;
+            match closed {
+                Ok(()) => abandoned = true,
+                // The write path reads the run as closed already, however the two reads framed
+                // the day: nothing was written and nothing is left open.
+                Err(SessionError::Closed { .. }) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e, %bot, run, "the run that lost its role could not be closed");
+                    left_open = true;
+                    write_unknown = true;
+                }
             }
         }
         Ok(Some(HolderTakenOver {

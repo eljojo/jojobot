@@ -125,6 +125,43 @@ fn a_run_quiet_by_its_stated_day_refuses_every_write_until_a_resume() {
     assert_eq!(session(&state, &run).unwrap().entries.len(), 1);
 }
 
+/// **A resume that states no day takes a run with a stated day back on the day it already
+/// holds**, so it does not read quiet straight after the resume.
+#[test]
+fn a_resume_with_no_day_takes_back_a_run_that_stated_one() {
+    let (mut state, mut events, run) = keyed();
+    let later = jiff::civil::date(2026, 9, 9);
+    let plan = prepare_stated_day(&state, &run, Some(later), at(10)).unwrap();
+    keep(&mut state, &mut events, plan);
+    let entry = || NewEntry::manual("back again", at(60), None);
+    assert!(prepare_append(&state, &run, EntryId("alpha".into()), entry()).is_err());
+
+    let plan = prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(80), None).unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_append(&state, &run, EntryId("alpha".into()), entry()).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(session(&state, &run).unwrap().last_beat_on(), Some(later));
+}
+
+/// **Only a pick-up of a run that exists counts as a beat.** The first key of a run that has not
+/// started is no pick-up and leaves `taken_at` unset; a resume sets it.
+#[test]
+fn only_a_pick_up_of_an_existing_run_sets_taken_at() {
+    let (mut state, mut events) = ready();
+    let plan = prepare_issue_key(&state, issue("abc123", "alpha", 'a')).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(
+        state.keys.get(&RunId("abc123".into())).unwrap().taken_at,
+        None
+    );
+    let plan = prepare_start(&state, started()).unwrap();
+    keep(&mut state, &mut events, plan);
+    let run = RunId("abc123".into());
+    let plan = prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(5), None).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(state.keys.get(&run).unwrap().taken_at, Some(at(5)));
+}
+
 /// **A run's first write starts it and keeps the charter it was handed**, and the same call
 /// again decides nothing: the run exists and is not started twice.
 #[test]

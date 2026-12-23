@@ -1296,8 +1296,9 @@ mod tests {
             "the quiet run was not offered: {june}"
         );
         let back = boot_on(&jojobot, "gamma", "2026-01-13").await;
-        assert!(
-            sid_of(&back).is_none(),
+        assert!(sid_of(&back).is_none(), "{back}");
+        assert_eq!(
+            back["session"]["choices"][0]["state"], "active",
             "the run reads quiet in January because a June boot read it so: {back}"
         );
     }

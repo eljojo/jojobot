@@ -371,7 +371,7 @@ impl Metrics {
         let sessions_live = Family::<[(&'static str, &'static str); 0], Gauge>::default();
         registry.register(
             "jojobot_sessions_live",
-            "Runs that are active: begun and neither wrapped nor swept",
+            "Runs that are active: begun and neither wrapped nor gone quiet",
             sessions_live.clone(),
         );
         let mail = Family::<BoxState, Gauge>::default();

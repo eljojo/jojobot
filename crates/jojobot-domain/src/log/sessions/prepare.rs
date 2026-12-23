@@ -760,9 +760,9 @@ pub fn prepare_rekey(
             }
         }
     };
-    // A resume is a beat on the day it states.
+    // A resume is a beat on the day it states, or on the day the run was already told it is in.
     if by == RetiredBy::Resumed
-        && let Some(day) = day
+        && let Some(day) = day.or(row.stated_day)
     {
         plan.events
             .extend(changed(run, Change::TakenOn(day), at).events);
