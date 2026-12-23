@@ -83,7 +83,7 @@ async fn store_whose_newest_stamp_read_fails(path: &std::path::Path, port: u16) 
         .await
         .expect("a table with an awkward column");
     let writer = jojobot_adapters::writer::Writer::default();
-    let read = jojobot_adapters::dolt::newest_stamp_from(server.pool(), &writer, day()).await;
+    let read = jojobot::wiring::newest_stamp_from(server.pool(), &writer, day()).await;
     server.stop().await;
     assert!(
         matches!(&read, Err(sqlx::Error::Database(_))),

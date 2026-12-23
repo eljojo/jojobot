@@ -112,7 +112,7 @@ async fn stamp_of_a_beat_over(
         .written()
         .expect("not blocked");
         assert_eq!(
-            jojobot_adapters::dolt::newest_stamp_from(
+            jojobot::wiring::newest_stamp_from(
                 seeding.pool(),
                 &writer,
                 jiff::civil::date(2026, 6, 1),

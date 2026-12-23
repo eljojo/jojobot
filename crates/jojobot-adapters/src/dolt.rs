@@ -1059,8 +1059,8 @@ pub(crate) async fn snapshot(pool: &MySqlPool, boundary: &str) {
 /// after the day a clock is acting out, and a clock that continued only from
 /// the day itself would start behind that stamp.
 ///
-/// **Claims and mail are read from the writer's replayed State.** The SQL
-/// scan remains for families, including sessions, whose rows still own their stamps.
+/// **Only legacy rows awaiting import are read here.** The domain reads log-owned
+/// stamps from the replayed families; the importers run after the clock continues.
 /// **Every column that keeps an instant is read**, found in the schema rather
 /// than listed here: an instant is text of 40 or 48 characters, and a column
 /// added later is read without anybody remembering to name it. The ledger of
@@ -1074,26 +1074,7 @@ pub(crate) async fn snapshot(pool: &MySqlPool, boundary: &str) {
 /// **The newest is found by the instant, not by the text.** `…:00.5Z` sorts
 /// before `…:00Z` as text and is the later of the two. So each column is asked
 /// for its newest second first, and only the rows of that second are parsed.
-pub async fn newest_stamp_from(
-    pool: &MySqlPool,
-    writer: &crate::writer::Writer,
-    day: jiff::civil::Date,
-) -> Result<Option<jiff::Timestamp>, sqlx::Error> {
-    let rows = newest_row_stamp_from(pool, day).await?;
-    let mut newest = rows;
-    if !writer.family_port().lend(&mut |view| {
-        newest = newest
-            .max(view.claims.newest_stamp_from(day))
-            .max(view.mail.newest_stamp_from(day));
-    }) {
-        return Err(sqlx::Error::Protocol(
-            "the replayed State cannot answer the clock read".into(),
-        ));
-    }
-    Ok(newest)
-}
-
-async fn newest_row_stamp_from(
+pub async fn newest_row_stamp_from(
     pool: &MySqlPool,
     day: jiff::civil::Date,
 ) -> Result<Option<jiff::Timestamp>, sqlx::Error> {

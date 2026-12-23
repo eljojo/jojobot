@@ -101,6 +101,15 @@ impl FamilyView<'_> {
         legacy
             .max(self.claims.newest_stamp_from(day))
             .max(self.mail.newest_stamp_from(day))
+            .max(self.sessions.newest_stamp_from(day))
+            .max(
+                self.teaching
+                    .history()
+                    .iter()
+                    .map(|(_, _, at)| *at)
+                    .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day)
+                    .max(),
+            )
     }
 
     /// **The bots whose held `working_on` is not shown at `now`**: the session that wrote it

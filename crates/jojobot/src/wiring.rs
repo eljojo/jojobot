@@ -31,6 +31,24 @@ use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::teaching::Teachings;
 
+/// Read legacy rows and replayed families before the stated clock continues.
+pub async fn newest_stamp_from(
+    pool: &sqlx::MySqlPool,
+    writer: &jojobot_adapters::writer::Writer,
+    day: jiff::civil::Date,
+) -> Result<Option<jiff::Timestamp>, sqlx::Error> {
+    let rows = jojobot_adapters::dolt::newest_row_stamp_from(pool, day).await?;
+    let mut newest = None;
+    if !writer.family_port().lend(&mut |view| {
+        newest = view.newest_stamp_from(day, rows);
+    }) {
+        return Err(sqlx::Error::Protocol(
+            "the replayed State cannot answer the clock read".into(),
+        ));
+    }
+    Ok(newest)
+}
+
 /// **Run one startup step and log what it cost, on its own line.** Every step
 /// that reads or rewrites the store goes through here, so no stretch of the boot
 /// is silent: a step that takes a minute names itself with the time it took,
@@ -473,7 +491,7 @@ pub async fn boot_store_observed(
     let clock = match clock.stated() {
         None => clock,
         Some(day) => {
-            let newest = jojobot_adapters::dolt::newest_stamp_from(store.pool(), &writer, day)
+            let newest = newest_stamp_from(store.pool(), &writer, day)
                 .await
                 .with_context(|| {
                     format!(

@@ -97,6 +97,58 @@ pub struct State {
 }
 
 impl State {
+    /// Run activity advances a stated clock; the heartbeat lease overlay does not.
+    pub fn newest_stamp_from(&self, day: Date) -> Option<Timestamp> {
+        self.runs
+            .values()
+            .flat_map(|row| {
+                [
+                    Some(row.started.started_at),
+                    row.wrapped_at,
+                    row.charter_told,
+                ]
+                .into_iter()
+                .flatten()
+                .chain(row.history.iter().filter_map(|entry| entry.at))
+                .chain(
+                    row.entries
+                        .iter()
+                        .flat_map(|entry| [Some(entry.at), entry.touched].into_iter().flatten()),
+                )
+                .chain(
+                    row.wordings.values().flatten().flat_map(|wording| {
+                        [Some(wording.at), wording.touched].into_iter().flatten()
+                    }),
+                )
+            })
+            .chain(self.keys.values().flat_map(|key| {
+                [
+                    Some(key.minted_at),
+                    key.taken_at,
+                    key.retired.as_ref().map(|(_, _, at)| *at),
+                ]
+                .into_iter()
+                .flatten()
+            }))
+            .chain(self.charters.values().map(|(_, at)| *at))
+            .chain(
+                self.imported_charters
+                    .values()
+                    .flat_map(|sources| sources.values())
+                    .flat_map(|charter| {
+                        charter
+                            .current
+                            .iter()
+                            .map(|(_, at)| *at)
+                            .chain(charter.history.iter().map(|change| change.at))
+                    }),
+            )
+            .chain(self.resets.values().flatten().map(|(_, at)| *at))
+            .chain(self.unreadable.iter().filter_map(|row| row.at))
+            .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day)
+            .max()
+    }
+
     pub fn import_completed(&self) -> bool {
         self.imported
     }

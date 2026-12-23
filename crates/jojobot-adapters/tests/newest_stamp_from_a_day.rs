@@ -16,6 +16,23 @@ use jojobot_domain::mailbox::{MailboxName, NewMessage};
 use jojobot_domain::memory::EntityId;
 use jojobot_domain::session::NewEntry;
 
+async fn newest_stamp_from(
+    pool: &sqlx::MySqlPool,
+    writer: &jojobot_adapters::writer::Writer,
+    day: jiff::civil::Date,
+) -> Result<Option<Timestamp>, sqlx::Error> {
+    let rows = jojobot_adapters::dolt::newest_row_stamp_from(pool, day)
+        .await
+        .unwrap();
+    let mut newest = None;
+    assert!(
+        writer
+            .family_port()
+            .lend(&mut |view| newest = view.newest_stamp_from(day, rows))
+    );
+    Ok(newest)
+}
+
 fn at(raw: &str) -> Timestamp {
     raw.parse().expect("a moment")
 }
@@ -125,7 +142,7 @@ async fn the_newest_stamp_from_a_day_is_read_across_tables_and_leaves_out_the_da
     .await
     .expect("a pass record row");
 
-    let newest = jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
+    let newest = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await
         .expect("the store answers");
 
@@ -144,15 +161,14 @@ async fn a_stamp_on_a_later_day_is_the_newest_and_a_store_with_only_the_day_answ
     migrate::run(&pool).await.expect("the schema");
     let writer = clock_writer(&pool).await;
     run(&pool, "nss5", at("2026-06-01T10:00:00Z")).await;
-    let only_the_day = jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
+    let only_the_day = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await
         .expect("the store answers");
     run(&pool, "nss6", at("2026-06-02T01:00:00Z")).await;
 
-    let with_a_later_day =
-        jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
-            .await
-            .expect("the store answers");
+    let with_a_later_day = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
+        .await
+        .expect("the store answers");
 
     assert_eq!(only_the_day, Some(at("2026-06-01T10:00:00Z")));
     assert_eq!(with_a_later_day, Some(at("2026-06-02T01:00:00Z")));
@@ -169,7 +185,7 @@ async fn a_store_stamped_only_before_the_day_has_no_newest_stamp() {
     let writer = clock_writer(&pool).await;
     run(&pool, "nss4", at("2026-05-31T23:00:00Z")).await;
 
-    let newest = jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
+    let newest = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await
         .expect("the store answers");
 
@@ -253,7 +269,7 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
         );
     }));
 
-    let newest = jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
+    let newest = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await
         .expect("the store answers");
 
