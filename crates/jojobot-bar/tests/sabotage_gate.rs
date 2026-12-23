@@ -330,7 +330,7 @@ if phase in ('exits', 'probe_exits'):
     # A build daemon the runner starts, such as the compiler cache server, is not a
     # leftover writer. It is told apart by its process name.
     subprocess.Popen([sys.executable, '-c',
-        "import pathlib, sys, time; pathlib.Path('/proc/self/comm').write_text('sccache'); "
+        "import ctypes, pathlib, sys, time; ctypes.CDLL(None).prctl(15, b'sccache', 0, 0, 0); "
         "root = pathlib.Path(sys.argv[1]); (root/'daemon.partial').write_text(str(__import__('os').getpid())); "
         "(root/'daemon.partial').replace(root/'daemon'); time.sleep(30)", str(root)],
         start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
