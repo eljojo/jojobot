@@ -2061,7 +2061,10 @@ mod reads_handle;
 mod writes_handle;
 pub(crate) use reads_handle::stored_chain_in;
 pub use reads_handle::{ClaimHeld, EntityHeld, ReadGate, Reads};
-pub use writes_handle::{Serial, Writes};
+pub use writes_handle::{
+    ClearDue, CompanionOutcome, CompanionOutcomes, Companions, ReviewMark, Serial, WithCompanions,
+    Writes,
+};
 mod rules;
 mod stored;
 pub use stored::is_unreadable_token;

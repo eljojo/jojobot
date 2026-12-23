@@ -63,6 +63,50 @@ pub struct Writes {
     before: Option<BeforeWrite>,
 }
 
+/// Bookkeeping admitted beside a primary claim, before the one append.
+#[derive(Debug, Clone, Default)]
+pub struct Companions {
+    pub schedule: Option<NewFact>,
+    pub clear_due: Option<ClearDue>,
+    pub review_mark: Option<ReviewMark>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClearDue {
+    pub subject: EntityId,
+    pub session: Option<String>,
+}
+
+/// The caller chooses the first mark or the addressed standing mark's rewrite.
+#[derive(Debug, Clone)]
+pub enum ReviewMark {
+    First(NewFact),
+    Patch {
+        address: FactAddress,
+        patch: FactPatch,
+        caller: EntityId,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum CompanionOutcome {
+    Written(Box<Fact>),
+    NoOp,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CompanionOutcomes {
+    pub schedule: Option<CompanionOutcome>,
+    pub clear_due: Option<CompanionOutcome>,
+    pub review_mark: Option<CompanionOutcome>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WithCompanions<T> {
+    pub primary: T,
+    pub companions: CompanionOutcomes,
+}
+
 /// What a case runs once a verb has done its reads and has not yet entered the queue.
 #[cfg(feature = "testing")]
 type BeforeWrite =
@@ -344,6 +388,15 @@ impl Writes {
         Ok(batch)
     }
 
+    async fn accompany(
+        &self,
+        _batch: &mut Batch,
+        _primary: &Fact,
+        _companions: Companions,
+    ) -> Result<CompanionOutcomes, MemoryError> {
+        Ok(CompanionOutcomes::default())
+    }
+
     /// **Append the claims events of one write**, with the id it spends.
     async fn append(
         &self,
@@ -409,30 +462,29 @@ impl Writes {
 
     /// **A claim captured as one append.** The keys that carry the operator's name are
     /// refused to a caller before this; the edit of a supplied record writes them.
-    async fn captured(&self, fact: NewFact) -> Result<Fact, MemoryError> {
+    async fn captured(
+        &self,
+        fact: NewFact,
+        companions: Companions,
+    ) -> Result<WithCompanions<Fact>, MemoryError> {
         self.settled().await?;
         let at = self.clock().now();
         let kinds = self.kinds()?;
         let admitted = self.decide_capture(&self.lent(), &kinds, fact, at).await?;
-        let address = self.read(|state| {
-            admitted
-                .events
-                .iter()
-                .find_map(|event| match &event.payload {
-                    ClaimEvent::RecordCreated { claim, .. } => state
-                        .handle(&claim.home)
-                        .map(|home| format!("{home}#{}", claim.label)),
-                    _ => None,
-                })
-        })?;
-        let address = address.map_or_else(|| "null".to_string(), |address| json_text(&address));
-        let landed = format!("{{\"address\":{address}}}");
-        self.commit(&admitted.events, at, landed, None).await?;
-        let mut stored = self
-            .read(|state| state.fact(&admitted.record))?
-            .ok_or_else(|| not_held("an admitted capture"))?;
+        let mut batch = self.begin(Vec::new(), at, None)?;
+        batch.stage(admitted.events);
+        let mut stored = batch.fact(&admitted.record)?;
+        let companions = self.accompany(&mut batch, &stored, companions).await?;
+        let landed = format!(
+            "{{\"address\":{}}}",
+            json_text(&stored.address().to_string())
+        );
+        self.commit(&batch.events, at, landed, None).await?;
         self.read(|state| mention::rendered_fact_after(state, &mut stored))??;
-        Ok(stored)
+        Ok(WithCompanions {
+            primary: stored,
+            companions,
+        })
     }
 
     /// **An edit of a record the build supplies.** `None` when the handle is no supplied
@@ -445,13 +497,15 @@ impl Writes {
         handle: &EntityId,
         patch: &EntityPatch,
         claim: Option<NewFact>,
-    ) -> Result<Option<(Entity, Option<Fact>)>, MemoryError> {
+        companions: Companions,
+    ) -> Result<Option<(Entity, Option<Fact>, CompanionOutcomes)>, MemoryError> {
         if !patch.edits_a_label()
             && let Some(claim) = claim.clone()
             && self.read(|state| is_supplied_handle(state, handle.as_str()))?
         {
             let entity = self.read(|state| entity_named(state, handle.as_str()))??;
-            return Ok(Some((entity, Some(self.captured(claim).await?))));
+            let written = self.captured(claim, companions).await?;
+            return Ok(Some((entity, Some(written.primary), written.companions)));
         }
         let decided = self.read(|state| prepare_overlay_edit(state, handle.as_str(), patch))??;
         let Some(edit) = decided else {
@@ -469,8 +523,12 @@ impl Writes {
         });
         claim.sets.extend(edit.fields.keys().cloned());
         claim.fields.extend(edit.fields);
-        let fact = self.captured(claim).await?;
-        Ok(Some((edit.after, carried.then_some(fact))))
+        let written = self.captured(claim, companions).await?;
+        Ok(Some((
+            edit.after,
+            carried.then_some(written.primary),
+            written.companions,
+        )))
     }
 }
 
@@ -619,7 +677,10 @@ impl Writes {
         self.guarded(async move {
             me.settled().await?;
             memory::validate_write_subject_in(&me.kinds()?, &handle)?;
-            if let Some((entity, _)) = me.overlay_write(&handle, &patch, None).await? {
+            if let Some((entity, _, _)) = me
+                .overlay_write(&handle, &patch, None, Companions::default())
+                .await?
+            {
                 return Ok(entity);
             }
             let at = me.clock().now();
@@ -643,6 +704,19 @@ impl Writes {
         patch: EntityPatch,
         claim: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
+        self.update_entity_with_claim_and_companions(handle, patch, claim, Companions::default())
+            .await
+            .and_then(|answer| answered(unblocked(answer).map(|written| written.primary)))
+    }
+
+    /// The entity edit and its primary claim with their bookkeeping in one append.
+    pub async fn update_entity_with_claim_and_companions(
+        &self,
+        handle: &EntityId,
+        patch: EntityPatch,
+        claim: NewFact,
+        companions: Companions,
+    ) -> Result<Guarded<WithCompanions<(Entity, Fact)>>, MemoryError> {
         let (me, handle) = (self.clone(), handle.clone());
         self.guarded(async move {
             memory::owned::refuse_overlay_keys(claim.fields.keys())?;
@@ -656,10 +730,14 @@ impl Writes {
                 )));
             }
             memory::validate_new_fact_in(&kinds, &claim)?;
-            let overlay = me.overlay_write(&handle, &patch, Some(claim.clone()));
-            if let Some((entity, fact)) = Box::pin(overlay).await? {
+            let overlay =
+                me.overlay_write(&handle, &patch, Some(claim.clone()), companions.clone());
+            if let Some((entity, fact, companions)) = Box::pin(overlay).await? {
                 let fact = fact.ok_or_else(|| not_held("the claim of a supplied edit"))?;
-                return Ok((entity, fact));
+                return Ok(WithCompanions {
+                    primary: (entity, fact),
+                    companions,
+                });
             }
             let (claim, _) = unblocked(me.read(|state| mention::prepare_fact(state, claim))??)?;
             let (events, entity) = me.read(|state| match patch == EntityPatch::default() {
@@ -675,10 +753,14 @@ impl Writes {
             let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&claim)));
             let record = Box::pin(batch.admit(&claim, &job)).await?;
             let mut fact = batch.fact(&record)?;
+            let companions = me.accompany(&mut batch, &fact, companions).await?;
             let landed = crate::request::entity_claim_landed(&entity, &fact);
             me.commit(&batch.events, at, landed, None).await?;
             me.read(|state| mention::rendered_fact_after(state, &mut fact))??;
-            Ok((entity, fact))
+            Ok(WithCompanions {
+                primary: (entity, fact),
+                companions,
+            })
         })
         .await
     }
@@ -1005,10 +1087,21 @@ fn merge_decided(
 impl Writes {
     /// **A claim captured.**
     pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
+        self.capture_with_companions(fact, Companions::default())
+            .await
+            .and_then(|answer| answered(unblocked(answer).map(|written| written.primary)))
+    }
+
+    /// Capture the primary and its bookkeeping in one append.
+    pub async fn capture_with_companions(
+        &self,
+        fact: NewFact,
+        companions: Companions,
+    ) -> Result<Guarded<WithCompanions<Fact>>, MemoryError> {
         let me = self.clone();
         self.guarded(async move {
             memory::owned::refuse_overlay_keys(fact.fields.keys())?;
-            me.captured(fact).await
+            me.captured(fact, companions).await
         })
         .await
     }
@@ -1084,11 +1177,27 @@ impl Writes {
         patch: FactPatch,
         caller: &EntityId,
     ) -> Result<Guarded<Fact>, MemoryError> {
+        self.update_fact_with_companions(address, patch, caller, Companions::default())
+            .await
+            .and_then(|answer| answered(unblocked(answer).map(|written| written.primary)))
+    }
+
+    /// Edit the primary and its bookkeeping in one append.
+    pub async fn update_fact_with_companions(
+        &self,
+        address: &FactAddress,
+        patch: FactPatch,
+        caller: &EntityId,
+        companions: Companions,
+    ) -> Result<Guarded<WithCompanions<Fact>>, MemoryError> {
         let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
         self.guarded(async move {
             memory::owned::refuse_overlay_keys_in_patch(&patch)?;
             me.settled().await?;
-            if let Some(home) = &me.lease_home
+            if companions.schedule.is_none()
+                && companions.clear_due.is_none()
+                && companions.review_mark.is_none()
+                && let Some(home) = &me.lease_home
                 && let Some(renewed) =
                     renew_in_place(home.as_ref(), &me.lent(), &address, &patch).await?
             {
@@ -1100,7 +1209,10 @@ impl Writes {
                     names_changed: false,
                 };
                 me.log.watched.landed(&landed).await;
-                return Ok(renewed);
+                return Ok(WithCompanions {
+                    primary: renewed,
+                    companions: CompanionOutcomes::default(),
+                });
             }
             let prepared = me.read(|state| mention::prepare_edit(state, &address, patch))??;
             let (patch, _) = unblocked(prepared)?;
@@ -1117,13 +1229,17 @@ impl Writes {
             }
             let landed =
                 me.read(|state| patch_write::landed_of(state, &address, &patched.edited))?;
-            let events = &patched.staged.events;
-            me.commit(events, at, landed, renewal.as_deref()).await?;
-            let mut stored = me
-                .read(|state| state.fact(&patched.edited))?
-                .ok_or_else(|| not_held("the edit committed and its claim"))?;
+            let mut batch = me.begin(Vec::new(), at, None)?;
+            batch.stage(patched.staged.events);
+            let mut stored = batch.fact(&patched.edited)?;
+            let companions = me.accompany(&mut batch, &stored, companions).await?;
+            me.commit(&batch.events, at, landed, renewal.as_deref())
+                .await?;
             me.read(|state| mention::rendered_fact_after(state, &mut stored))??;
-            Ok(stored)
+            Ok(WithCompanions {
+                primary: stored,
+                companions,
+            })
         })
         .await
     }
@@ -1403,3 +1519,6 @@ impl Writes {
         .await
     }
 }
+
+#[cfg(test)]
+mod companion_tests;
