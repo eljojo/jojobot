@@ -34,31 +34,8 @@ pub enum DecodeError {
 }
 
 #[derive(Serialize, Deserialize)]
-struct KeyWire {
-    actor: ObjectId,
-    id: RequestId,
-    generation: u64,
-}
-
-#[derive(Serialize, Deserialize)]
-struct RequestWire {
-    key: KeyWire,
-    verb: String,
-    digest: String,
-}
-
-#[derive(Serialize, Deserialize)]
-struct CommitWire {
-    request: RequestWire,
-    landed: String,
-    receipt: Option<String>,
-    written_at: Timestamp,
-    expires_at: Timestamp,
-}
-
-#[derive(Serialize, Deserialize)]
 struct PartWire {
-    request: RequestWire,
+    request: Request,
     name: String,
     landed: String,
     note: Option<String>,
@@ -77,19 +54,19 @@ struct AppWire {
 
 #[derive(Serialize, Deserialize)]
 struct ReceiptWire {
-    key: KeyWire,
+    key: RequestKey,
     receipt: String,
 }
 
 #[derive(Serialize, Deserialize)]
 struct CompletedWire {
-    commit: CommitWire,
+    commit: Commit,
     required_parts: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct ExpiredWire {
-    key: KeyWire,
+    key: RequestKey,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -131,70 +108,6 @@ enum RowWire {
     },
 }
 
-impl From<&RequestKey> for KeyWire {
-    fn from(key: &RequestKey) -> Self {
-        Self {
-            actor: key.actor.clone(),
-            id: key.id.clone(),
-            generation: key.generation,
-        }
-    }
-}
-
-impl From<KeyWire> for RequestKey {
-    fn from(key: KeyWire) -> Self {
-        Self {
-            actor: key.actor,
-            id: key.id,
-            generation: key.generation,
-        }
-    }
-}
-
-impl From<&Request> for RequestWire {
-    fn from(request: &Request) -> Self {
-        Self {
-            key: (&request.key).into(),
-            verb: request.verb.clone(),
-            digest: request.digest.clone(),
-        }
-    }
-}
-
-impl From<RequestWire> for Request {
-    fn from(request: RequestWire) -> Self {
-        Self {
-            key: request.key.into(),
-            verb: request.verb,
-            digest: request.digest,
-        }
-    }
-}
-
-impl From<&Commit> for CommitWire {
-    fn from(commit: &Commit) -> Self {
-        Self {
-            request: (&commit.request).into(),
-            landed: commit.landed.clone(),
-            receipt: commit.receipt.clone(),
-            written_at: commit.written_at,
-            expires_at: commit.expires_at,
-        }
-    }
-}
-
-impl From<CommitWire> for Commit {
-    fn from(commit: CommitWire) -> Self {
-        Self {
-            request: commit.request.into(),
-            landed: commit.landed,
-            receipt: commit.receipt,
-            written_at: commit.written_at,
-            expires_at: commit.expires_at,
-        }
-    }
-}
-
 fn to_value<T: Serialize>(wire: &T) -> Value {
     serde_json::to_value(wire).expect("a ledger event is plain data")
 }
@@ -209,7 +122,7 @@ pub fn encode(event: &LedgerEvent) -> Vec<u8> {
             Some(part.name.clone()),
             None,
             to_value(&PartWire {
-                request: (&part.request).into(),
+                request: part.request.clone(),
                 name: part.name.clone(),
                 landed: part.recorded.landed.clone(),
                 note: part.recorded.note.clone(),
@@ -222,7 +135,7 @@ pub fn encode(event: &LedgerEvent) -> Vec<u8> {
             Some(commit.request.key.id.clone()),
             None,
             None,
-            to_value(&CommitWire::from(commit)),
+            to_value(commit),
         ),
         LedgerEvent::RequestReceiptRecorded { key, receipt } => (
             RECEIPT_RECORDED,
@@ -230,7 +143,7 @@ pub fn encode(event: &LedgerEvent) -> Vec<u8> {
             None,
             None,
             to_value(&ReceiptWire {
-                key: key.into(),
+                key: key.clone(),
                 receipt: receipt.clone(),
             }),
         ),
@@ -243,7 +156,7 @@ pub fn encode(event: &LedgerEvent) -> Vec<u8> {
             None,
             None,
             to_value(&CompletedWire {
-                commit: commit.into(),
+                commit: commit.clone(),
                 required_parts: required_parts.clone(),
             }),
         ),
@@ -252,7 +165,7 @@ pub fn encode(event: &LedgerEvent) -> Vec<u8> {
             Some(key.id.clone()),
             None,
             None,
-            to_value(&ExpiredWire { key: key.into() }),
+            to_value(&ExpiredWire { key: key.clone() }),
         ),
         LedgerEvent::AppAttemptCommitted(attempt) => (
             APP_ATTEMPT,
@@ -327,7 +240,7 @@ pub fn decode(bytes: &[u8]) -> Result<LedgerEvent, DecodeError> {
         PART_COMMITTED => {
             let part: PartWire = payload(value)?;
             LedgerEvent::RequestPartCommitted(Part {
-                request: part.request.into(),
+                request: part.request,
                 name: part.name,
                 recorded: Recorded {
                     landed: part.landed,
@@ -337,23 +250,23 @@ pub fn decode(bytes: &[u8]) -> Result<LedgerEvent, DecodeError> {
                 expires_at: part.expires_at,
             })
         }
-        COMMITTED => LedgerEvent::RequestCommitted(payload::<CommitWire>(value)?.into()),
+        COMMITTED => LedgerEvent::RequestCommitted(payload::<Commit>(value)?),
         RECEIPT_RECORDED => {
             let wire: ReceiptWire = payload(value)?;
             LedgerEvent::RequestReceiptRecorded {
-                key: wire.key.into(),
+                key: wire.key,
                 receipt: wire.receipt,
             }
         }
         COMPLETED => {
             let wire: CompletedWire = payload(value)?;
             LedgerEvent::RequestCompleted {
-                commit: wire.commit.into(),
+                commit: wire.commit,
                 required_parts: wire.required_parts,
             }
         }
         EXPIRED => LedgerEvent::RequestExpired {
-            key: payload::<ExpiredWire>(value)?.key.into(),
+            key: payload::<ExpiredWire>(value)?.key,
         },
         APP_ATTEMPT => {
             let wire: AppWire = payload(value)?;
