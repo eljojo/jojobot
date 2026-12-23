@@ -120,11 +120,7 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
         "a claim that failed inside the batch left rows behind"
     );
 
-    let roster = memory
-        .reads
-        .list_entities(None)
-        .await
-        .expect("the roster reads");
+    let roster = memory.reads.list_entities(None).expect("the roster reads");
     assert!(
         roster.iter().all(|entity| entity.id != eta),
         "a claim that failed inside the batch left {eta} on the roster: {roster:?}"
@@ -133,7 +129,6 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
         memory
             .reads
             .recall(&eta)
-            .await
             .map_or(true, |facts| facts.is_empty()),
         "a read of the handle finds a claim of the thing a failed batch made"
     );
@@ -154,7 +149,6 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
         memory
             .reads
             .list_entities(None)
-            .await
             .expect("the roster reads")
             .iter()
             .any(|entity| entity.id == eta),
@@ -163,11 +157,7 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
     // **The claim the call returned is stored**, read back through the store, so
     // a call that commits the thing and answers with a claim it did not persist
     // fails here.
-    let stored = memory
-        .reads
-        .recall(&eta)
-        .await
-        .expect("the claim reads back");
+    let stored = memory.reads.recall(&eta).expect("the claim reads back");
     assert!(
         stored
             .iter()
@@ -215,11 +205,7 @@ async fn a_first_claim_under_a_job_is_stored_trimmed_as_without_one() {
     .await;
     assert_eq!(made.content, "alpha", "the claim the call returns");
     assert_eq!(made.details, None, "blank details are dropped");
-    let stored = memory
-        .reads
-        .recall(&theta)
-        .await
-        .expect("the claim reads back");
+    let stored = memory.reads.recall(&theta).expect("the claim reads back");
     assert!(
         stored
             .iter()

@@ -63,7 +63,6 @@ async fn a_write_the_store_took_is_not_failed_by_a_refresh_that_could_not_run() 
     let held = harness
         .reads
         .recall(&EntityId::person("person:alpha"))
-        .await
         .expect("the claims read");
     assert_eq!(
         held.iter().map(|f| f.content.as_str()).collect::<Vec<_>>(),

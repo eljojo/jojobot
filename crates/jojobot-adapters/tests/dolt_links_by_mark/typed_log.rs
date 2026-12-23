@@ -18,7 +18,6 @@ pub(super) async fn ensure(store: &Store, id: &EntityId) {
     let known = store
         .reads
         .list_entities(None)
-        .await
         .expect("list_entities should succeed");
     if known.iter().any(|e| &e.id == id) {
         return;
@@ -119,7 +118,6 @@ async fn decision_world(store: &Store) -> EntityId {
     if store
         .reads
         .list_entities(None)
-        .await
         .expect("the store lists")
         .iter()
         .any(|entity| entity.id.as_str() == handles[0])
@@ -203,7 +201,6 @@ async fn world(store: &Store) -> World {
     if store
         .reads
         .list_entities(None)
-        .await
         .unwrap()
         .iter()
         .any(|e| e.id == w.venue)
@@ -265,7 +262,7 @@ async fn location(store: &Store, edit: bool, inverse: bool) {
     let w = world(store).await;
     let control = capture(store, visit(&w, &w.venue)).await;
     assert_eq!(control.edge.as_ref().unwrap().object, w.venue);
-    let before = store.reads.recall(&w.holder).await.unwrap();
+    let before = store.reads.recall(&w.holder).unwrap();
     let object = if inverse {
         &w.guest_number
     } else {
@@ -292,7 +289,7 @@ async fn location(store: &Store, edit: bool, inverse: bool) {
             "a place-prefixed collection cannot make its person member a place: {result:?}"
         );
         assert_eq!(
-            store.reads.recall(&w.holder).await.unwrap(),
+            store.reads.recall(&w.holder).unwrap(),
             before,
             "refusal changes no claim"
         );
@@ -302,7 +299,7 @@ async fn location(store: &Store, edit: bool, inverse: bool) {
             .written()
             .expect("the member is a place");
         assert_eq!(written.edge.as_ref().unwrap().object, w.venue);
-        let held = store.reads.recall(&w.holder).await.unwrap();
+        let held = store.reads.recall(&w.holder).unwrap();
         assert_eq!(
             held.iter()
                 .find(|f| f.id == written.id)
@@ -368,7 +365,7 @@ async fn reference(store: &Store, edit: bool) {
         .expect("the narrowed reference is answered")
         .written()
         .expect("the member is a decision");
-    let before = store.reads.recall(&w.holder).await.unwrap();
+    let before = store.reads.recall(&w.holder).unwrap();
     assert_eq!(
         before.iter().find(|f| f.id == written.id).unwrap().fields["narrows"],
         w.decision.to_string()
@@ -393,7 +390,7 @@ async fn reference(store: &Store, edit: bool) {
         "a person member cannot satisfy reference:decision: {refused:?}"
     );
     assert_eq!(
-        store.reads.recall(&w.holder).await.unwrap(),
+        store.reads.recall(&w.holder).unwrap(),
         before,
         "a wrong kind changes no claim"
     );
@@ -465,7 +462,7 @@ pub(super) async fn b5_numbered_rename(store: &Store) {
         .written()
         .expect("the member is renamed");
     assert_eq!(renamed.id, last);
-    let held = store.reads.recall(&w.holder).await.unwrap();
+    let held = store.reads.recall(&w.holder).unwrap();
     assert_eq!(
         held.iter().find(|f| f.id == claim.id).unwrap().refs,
         vec![last.clone()]
@@ -501,7 +498,7 @@ pub(super) async fn b5_numbered_rename(store: &Store) {
         matches!(missing, Err(MemoryError::UnknownEntity { .. })),
         "an unheld number remains missing: {missing:?}"
     );
-    assert_eq!(store.reads.recall(&w.holder).await.unwrap(), held);
+    assert_eq!(store.reads.recall(&w.holder).unwrap(), held);
 }
 
 fn state_patch(mut patch: FactPatch) -> FactPatch {
@@ -554,7 +551,7 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
             .written()
             .expect("a numbered reference passes the existence gate");
         let address = written.address();
-        let read = store.reads.recall(&author).await.unwrap();
+        let read = store.reads.recall(&author).unwrap();
         let captured = read.iter().find(|fact| fact.address() == address).unwrap();
         assert_eq!(captured.fields["keeps"], parking.to_string());
         assert_eq!(captured.field_handles(), vec![parking.clone()]);
@@ -566,8 +563,8 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
             .unwrap()
             .written()
             .expect("an edit accepts a numbered reference too");
-        let before = store.reads.recall(&author).await.unwrap();
-        let fields = store.reads.fields(&author).await.unwrap();
+        let before = store.reads.recall(&author).unwrap();
+        let fields = store.reads.fields(&author).unwrap();
         let edited = before
             .iter()
             .find(|fact| fact.address() == address)
@@ -588,8 +585,8 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
             matches!(&edited, Err(MemoryError::InvalidFact(_))),
             "an edit refuses the same lone unknown name: {edited:?}"
         );
-        assert_eq!(store.reads.recall(&author).await.unwrap(), before);
-        assert_eq!(store.reads.fields(&author).await.unwrap(), fields);
+        assert_eq!(store.reads.recall(&author).unwrap(), before);
+        assert_eq!(store.reads.fields(&author).unwrap(), fields);
         addresses.push((sets, address));
     }
     let renamed = EntityId("decision:contract-ordinance-typed-moved".into());
@@ -607,8 +604,8 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
         .unwrap()
         .written()
         .unwrap();
-    let before = store.reads.recall(&author).await.unwrap();
-    let fields = store.reads.fields(&author).await.unwrap();
+    let before = store.reads.recall(&author).unwrap();
+    let fields = store.reads.fields(&author).unwrap();
     for (sets, address) in addresses {
         let fact = NewFact {
             fields: BTreeMap::from([("keeps".into(), parking.to_string())]),
@@ -641,8 +638,8 @@ pub(super) async fn a_numbered_reference_keeps_both_existence_gates(store: &Stor
             matches!(&edited, Guarded::Blocked { attempted, .. } if attempted == &parking),
             "an edit refuses the former handle whole too: {edited:?}"
         );
-        assert_eq!(store.reads.recall(&author).await.unwrap(), before);
-        assert_eq!(store.reads.fields(&author).await.unwrap(), fields);
+        assert_eq!(store.reads.recall(&author).unwrap(), before);
+        assert_eq!(store.reads.fields(&author).unwrap(), fields);
     }
 }
 

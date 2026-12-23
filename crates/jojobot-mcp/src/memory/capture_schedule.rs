@@ -161,6 +161,6 @@ mod unread_kinds_schedule {
         );
         named(&told, &faults);
         same_fields(&told, well);
-        assert_eq!(healthy.reads.recall(&fact.subject).await.unwrap().len(), 1);
+        assert_eq!(healthy.reads.recall(&fact.subject).unwrap().len(), 1);
     }
 }

@@ -29,12 +29,10 @@ async fn a_boot_stands_on_an_unreadable_covered_batch_after_the_markers_in_the_f
     let known = fixture
         .reads
         .list_entities(None)
-        .await
         .expect("the session owners read");
     let former = fixture
         .reads
         .former_handles()
-        .await
         .expect("the former handles read");
     jojobot_adapters::session_import::import_sessions_once(
         &fixture.writer(),
@@ -106,7 +104,6 @@ async fn a_boot_stands_on_an_unreadable_covered_batch_after_the_markers_in_the_f
     let claims = booted
         .reads
         .recall(&home)
-        .await
         .expect("the snapshot's claims read");
     assert_eq!(
         claims

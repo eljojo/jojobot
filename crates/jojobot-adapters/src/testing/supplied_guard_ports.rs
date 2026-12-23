@@ -57,7 +57,7 @@ async fn a_retraction_lands_on_a_supplied_record_and_a_stored_thing() {
             FactStatus::Archived,
             "{record}"
         );
-        let recalled = over.reads.recall(&record).await.expect("recall answers");
+        let recalled = over.reads.recall(&record).expect("recall answers");
         assert!(
             recalled
                 .iter()
@@ -114,7 +114,7 @@ async fn the_creation_guard_screens_a_supplied_record_and_a_stored_thing_alike()
             "an exact handle collision is never overridable: {forced:?}"
         );
         assert!(
-            over.reads.fields(&existing).await.is_ok(),
+            over.reads.fields(&existing).is_ok(),
             "{existing} still resolves after a refused write"
         );
 
@@ -138,7 +138,6 @@ async fn the_creation_guard_screens_a_supplied_record_and_a_stored_thing_alike()
         assert!(
             over.reads
                 .list_entities(Some(kind))
-                .await
                 .expect("a listing")
                 .iter()
                 .all(|entity| entity.id != near),

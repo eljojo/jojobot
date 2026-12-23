@@ -705,7 +705,6 @@ async fn search_lean_part4_keeps_news_about_a_hits_parent_and_subject() {
     let doc = jojobot
         .reads
         .scan_entity(&EntityId::person("person:alpha"))
-        .await
         .unwrap()
         .unwrap();
     let result = doc
@@ -780,7 +779,6 @@ async fn search_lean_part4_keeps_news_about_an_entity_hits_parent() {
     let mut entity = jojobot
         .reads
         .scan_entity(&EntityId::person("person:alpha"))
-        .await
         .unwrap()
         .unwrap()
         .entity

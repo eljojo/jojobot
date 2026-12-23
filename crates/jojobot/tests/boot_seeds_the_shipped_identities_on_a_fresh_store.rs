@@ -56,7 +56,6 @@ async fn a_fresh_store_boots_and_seeds_the_shipped_identities() {
     let held = booted
         .reads
         .list_entities(None)
-        .await
         .expect("the entities can be listed");
     for handle in ["bot:assistant", "bot:defrag", "topic:instance"] {
         let id = EntityId(handle.into());

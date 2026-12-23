@@ -109,7 +109,6 @@ impl Jojobot {
             let Some(entity) = self
                 .reads
                 .list_entities(None)
-                .await
                 .ok()
                 .and_then(|all| all.into_iter().find(|entity| entity.id == to))
             else {

@@ -23,7 +23,6 @@ async fn sealed_batch_a_store_error_keeps_the_original_due_moment() {
             world
                 .reads
                 .fields(&list)
-                .await
                 .expect("the fields read")
                 .get("due_on")
                 .cloned()
@@ -31,7 +30,7 @@ async fn sealed_batch_a_store_error_keeps_the_original_due_moment() {
     };
     let before_due = due(inner.clone()).await;
     assert!(before_due.is_some(), "the list holds a due moment");
-    let before_records = inner.reads.recall(&list).await.unwrap();
+    let before_records = inner.reads.recall(&list).unwrap();
 
     let failing = handler_on(&inner.over(FailsFromCommit::wrapping(1)));
     let cut = failing
@@ -48,7 +47,7 @@ async fn sealed_batch_a_store_error_keeps_the_original_due_moment() {
         .await;
     assert!(cut.is_err() || json_of(&cut.unwrap())["status"] == "blocked");
     assert_eq!(due(inner.clone()).await, before_due);
-    assert_eq!(inner.reads.recall(&list).await.unwrap(), before_records);
+    assert_eq!(inner.reads.recall(&list).unwrap(), before_records);
 }
 
 /// A refused later item leaves the due moment owed before the call.
@@ -71,7 +70,6 @@ async fn sealed_batch_a_refused_item_keeps_the_original_due_moment() {
             world
                 .reads
                 .fields(&list)
-                .await
                 .expect("the fields read")
                 .get("due_on")
                 .cloned()
@@ -79,7 +77,7 @@ async fn sealed_batch_a_refused_item_keeps_the_original_due_moment() {
     };
     let before_due = due(inner.clone()).await;
     assert!(before_due.is_some(), "the list holds a due moment");
-    let before_records = inner.reads.recall(&list).await.unwrap();
+    let before_records = inner.reads.recall(&list).unwrap();
 
     let cut = json_of(
         &jojobot
@@ -103,5 +101,5 @@ async fn sealed_batch_a_refused_item_keeps_the_original_due_moment() {
     );
     assert_eq!(cut["status"], "blocked", "{cut}");
     assert_eq!(due(inner.clone()).await, before_due);
-    assert_eq!(inner.reads.recall(&list).await.unwrap(), before_records);
+    assert_eq!(inner.reads.recall(&list).unwrap(), before_records);
 }

@@ -109,7 +109,6 @@ async fn a_check_in_resumes_its_saved_schedule_without_a_second_source_claim() {
     let facts = world
         .reads
         .recall(&EntityId::person("rhythm:descale"))
-        .await
         .unwrap();
     let source = facts
         .iter()
@@ -162,7 +161,6 @@ async fn a_check_in_without_an_id_reports_a_landed_source_when_the_schedule_fail
     let facts = served
         .reads
         .recall(&EntityId::person("rhythm:descale"))
-        .await
         .unwrap();
     assert_eq!(facts.len(), 2);
     let source = facts

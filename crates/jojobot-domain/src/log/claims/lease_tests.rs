@@ -101,7 +101,7 @@ async fn a_renewal_is_served_through_the_reads_handle() {
     let reads = super::Reads::new(held.clone(), Arc::new(|| Ok(())));
     let role = EntityId("role:alpha".into());
     assert_eq!(
-        reads.fields(&role).await.expect("the role reads")[ROLE_CLAIMED_AT],
+        reads.fields(&role).expect("the role reads")[ROLE_CLAIMED_AT],
         CLAIMED
     );
     assert!(
@@ -110,7 +110,7 @@ async fn a_renewal_is_served_through_the_reads_handle() {
             .note_lease("role:alpha", RENEWED, at(RENEWED), None)
     );
     assert_eq!(
-        reads.fields(&role).await.expect("the renewed role reads")[ROLE_CLAIMED_AT],
+        reads.fields(&role).expect("the renewed role reads")[ROLE_CLAIMED_AT],
         RENEWED
     );
     assert_eq!(
@@ -120,17 +120,11 @@ async fn a_renewal_is_served_through_the_reads_handle() {
     assert!(
         reads
             .scan_entity(&role)
-            .await
             .expect("the role document reads")
             .is_some()
     );
-    assert_eq!(reads.scan().await.expect("the corpus reads").len(), 1);
-    assert!(
-        !reads
-            .has_prose(&role)
-            .await
-            .expect("the role's prose reads")
-    );
+    assert_eq!(reads.scan().expect("the corpus reads").len(), 1);
+    assert!(!reads.has_prose(&role).expect("the role's prose reads"));
 }
 
 #[test]

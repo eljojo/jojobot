@@ -290,7 +290,6 @@ async fn a_holder_that_lost_only_the_claimed_role_is_told_at_once() {
     let kept = healthy
         .reads
         .fields(&EntityId("role:dev-review".into()))
-        .await
         .expect("the role reads");
     assert!(
         kept.get("holder").is_some_and(|holder| !holder.is_empty()),
@@ -424,7 +423,6 @@ async fn s3_a_refused_takeover_reports_the_roles_and_run_it_changed() {
                 let fields = healthy
                     .reads
                     .fields(&role)
-                    .await
                     .expect("the actual released role");
                 if fields
                     .get("holder")
@@ -462,7 +460,6 @@ async fn s3_a_refused_takeover_reports_the_roles_and_run_it_changed() {
     let held = healthy
         .reads
         .fields(&EntityId("role:dev-dispatch".into()))
-        .await
         .unwrap();
     assert_eq!(held.get("holder"), Some(&winner_run), "{held:?}");
     assert_eq!(second["session"]["claim"]["status"], "refused", "{second}");
@@ -588,7 +585,6 @@ async fn s3_a_conflicted_takeover_reports_the_roles_and_run_it_changed() {
     let fields = healthy
         .reads
         .fields(&EntityId("role:dev-dispatch".into()))
-        .await
         .expect("the released role remains readable");
     assert!(
         fields.get("holder").is_none_or(String::is_empty),

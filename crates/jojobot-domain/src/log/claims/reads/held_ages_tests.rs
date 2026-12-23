@@ -488,7 +488,7 @@ async fn a_live_merge_keeps_the_moved_childs_literal_versions_and_ages() {
         .unwrap()
         .written()
         .unwrap();
-    let before = reads.field_ages(&child).await.unwrap();
+    let before = reads.field_ages(&child).unwrap();
     assert!(before.keys.is_empty());
     let merged = writes
         .merge(
@@ -512,7 +512,7 @@ async fn a_live_merge_keeps_the_moved_childs_literal_versions_and_ages() {
         .unwrap()
         .written()
         .unwrap();
-    let versions = reads.entity_history(&child).await.unwrap();
+    let versions = reads.entity_history(&child).unwrap();
     let actual: Vec<_> = versions
         .iter()
         .map(|version| {
@@ -545,11 +545,11 @@ async fn a_live_merge_keeps_the_moved_childs_literal_versions_and_ages() {
     assert_eq!(versions[1].written_at, Some(merge_stamp));
     assert!(before.newest.unwrap() < merge_stamp);
     assert_eq!(
-        reads.field_ages(&child).await.unwrap(),
+        reads.field_ages(&child).unwrap(),
         FieldAges {
             newest: Some(merge_stamp),
             keys: Default::default(),
         }
     );
-    assert_eq!(reads.children(&homer).await.unwrap(), vec![child]);
+    assert_eq!(reads.children(&homer).unwrap(), vec![child]);
 }

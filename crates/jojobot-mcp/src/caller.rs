@@ -1396,7 +1396,6 @@ mod tests {
             !jojobot
                 .reads
                 .list_entities(None)
-                .await
                 .expect("list ok")
                 .iter()
                 .any(|e| e.id.as_str() == "bot:delta"),
@@ -1406,7 +1405,6 @@ mod tests {
             jojobot
                 .reads
                 .recall(&EntityId("person:alpha".into()))
-                .await
                 .expect("recall ok")
                 .is_empty(),
             "capture wrote a fact behind a refusal"

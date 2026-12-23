@@ -21,7 +21,6 @@ async fn room() -> Jojobot {
         handler
             .reads
             .list_entities(Some(EntityKind::BOT))
-            .await
             .expect("bots")
             .iter()
             .any(|bot| bot.id.as_str() == "bot:assistant")
@@ -166,21 +165,18 @@ async fn room_harness_seed_keeps_the_scenario_author_and_opens_no_harness_run() 
     let facts = handler
         .reads
         .recall(&EntityId("person:milhouse".into()))
-        .await
         .expect("facts");
     assert_eq!(facts.len(), 1);
     assert_eq!(
         handler
             .reads
             .fields(&EntityId("person:milhouse".into()))
-            .await
             .expect("fields")["colour"],
         "blue"
     );
     let history = handler
         .reads
         .claim_history(&facts[0].address())
-        .await
         .expect("history");
     assert_eq!(
         history
@@ -241,7 +237,6 @@ async fn room_harness_seed_obeys_the_write_guard_for_engine_owned_keys() {
     let facts = handler
         .reads
         .recall(&EntityId("person:milhouse".into()))
-        .await
         .unwrap();
     assert_eq!(facts.len(), 1);
     assert_eq!(
@@ -253,7 +248,6 @@ async fn room_harness_seed_obeys_the_write_guard_for_engine_owned_keys() {
         !handler
             .reads
             .fields(&EntityId("person:milhouse".into()))
-            .await
             .unwrap()
             .contains_key("defragged_at")
     );
@@ -271,7 +265,6 @@ async fn room_harness_seed_obeys_the_write_guard_for_engine_owned_keys() {
     let fields = handler
         .reads
         .fields(&EntityId("person:milhouse".into()))
-        .await
         .unwrap();
     assert_eq!(fields["colour"], "blue");
     assert!(!fields.contains_key("defragged_at"));
@@ -340,8 +333,8 @@ async fn room_harness_creation_keeps_the_served_first_claim_writer() {
     .unwrap();
     assert_ne!(created["status"], "blocked", "{created}");
     let thread = EntityId("thread:alpha".into());
-    let claim = handler.reads.recall(&thread).await.unwrap().remove(0);
-    let history = handler.reads.claim_history(&claim.address()).await.unwrap();
+    let claim = handler.reads.recall(&thread).unwrap().remove(0);
+    let history = handler.reads.claim_history(&claim.address()).unwrap();
     assert!(history[0].session.is_some());
     assert_eq!(
         history[0].bot, None,
@@ -482,14 +475,7 @@ async fn room_harness_resume_choices_match_a_boot_on_its_stated_day_without_writ
 async fn room_harness_refuses_a_session_and_every_verb_that_is_not_an_observation() {
     let handler = room().await;
     let grader = Harness::new(handler.clone());
-    let things = || async {
-        handler
-            .reads
-            .list_entities(None)
-            .await
-            .expect("things")
-            .len()
-    };
+    let things = || async { handler.reads.list_entities(None).expect("things").len() };
     let before = things().await;
     for (verb, arguments) in [
         (

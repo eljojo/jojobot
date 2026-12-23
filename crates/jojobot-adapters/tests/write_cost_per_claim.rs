@@ -332,19 +332,10 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     // cannot agree with itself.
     let held = async |when: &str| {
         for name in [&owner, &other] {
-            let patched = folded
-                .reads()
-                .referring_to(name)
-                .await
-                .expect("the fold answers");
+            let patched = folded.reads().referring_to(name).expect("the fold answers");
             let mut asked: Vec<jojobot_domain::memory::Fact> = Vec::new();
             for thing in [&owner, &other, &subject, &sibling] {
-                for fact in folded
-                    .reads()
-                    .recall(thing)
-                    .await
-                    .expect("the State answers")
-                {
+                for fact in folded.reads().recall(thing).expect("the State answers") {
                     if fact.fields.get("owner").map(String::as_str) == Some(name.as_str()) {
                         asked.push(fact);
                     }
@@ -383,7 +374,6 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
         folded
             .reads()
             .referring_to(&owner)
-            .await
             .expect("the State answers")
             .len(),
         2,

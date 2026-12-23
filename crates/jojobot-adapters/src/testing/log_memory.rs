@@ -38,7 +38,7 @@ mod restored_fit_tests {
 
         let shipped = jojobot_domain::memory::kinds::shipped_declarations();
         let world = LogHarness::boot(&Provisions::default(), &shipped).await;
-        let before = world.reads.declared_types().await.unwrap();
+        let before = world.reads.declared_types().unwrap();
         let mut fields = jojobot_domain::memory::kinds::keys_of("trip");
         fields.push(Field::required("cost", ValueType::Number));
         let result = world
@@ -49,7 +49,7 @@ mod restored_fit_tests {
             panic!("the caller cannot extend the shipped declaration: {result:?}");
         };
         assert_eq!(name, "trip");
-        assert_eq!(world.reads.declared_types().await.unwrap(), before);
+        assert_eq!(world.reads.declared_types().unwrap(), before);
     }
 
     #[tokio::test]
@@ -130,7 +130,7 @@ mod restored_fit_tests {
         assert_eq!(name, "trip");
         assert_eq!(keys, vec!["leaves_on".to_string()]);
         assert_eq!(
-            world.reads.fields(&whole).await.unwrap()["leaves_on"],
+            world.reads.fields(&whole).unwrap()["leaves_on"],
             "2026-04-18"
         );
 
@@ -152,7 +152,6 @@ mod restored_fit_tests {
             !world
                 .reads
                 .fields(&partial)
-                .await
                 .unwrap()
                 .contains_key("leaves_on")
         );
@@ -171,7 +170,7 @@ mod restored_fit_tests {
             .unwrap()
             .written()
             .unwrap();
-        let fields = world.reads.fields(&whole).await.unwrap();
+        let fields = world.reads.fields(&whole).unwrap();
         assert_eq!(fields["note"], "pack lightly");
         assert_eq!(fields["leaves_on"], "2026-04-18");
         assert_eq!(fields["returns_on"], "2026-04-20");
@@ -187,7 +186,7 @@ mod restored_fit_tests {
             )
             .await
             .expect("a retraction may drop a required key");
-        let fields = world.reads.fields(&whole).await.unwrap();
+        let fields = world.reads.fields(&whole).unwrap();
         assert!(!fields.contains_key("leaves_on"));
         assert_eq!(fields["returns_on"], "2026-04-20");
     }

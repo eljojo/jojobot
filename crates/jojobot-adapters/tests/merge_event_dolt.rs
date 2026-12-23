@@ -118,7 +118,6 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     let account = folded
         .reads()
         .recall(&survivor)
-        .await
         .expect("the survivor reads")
         .into_iter()
         .find(|fact| fact.content == "filed twice")
@@ -131,7 +130,6 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
         folded
             .reads()
             .unmapped_claims(&survivor)
-            .await
             .expect("reads")
             .iter()
             .map(|claim| claim.address.clone())
@@ -146,7 +144,6 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     let from_image = folded
         .reads()
         .claim_history(&stray)
-        .await
         .expect("the address reads with the store stopped");
     assert_eq!(
         from_image,
@@ -156,7 +153,7 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
 
     // The positive half: the claim the event maps still reads through the fold.
     assert!(
-        folded.reads().claim_history(&mapped).await.is_ok(),
+        folded.reads().claim_history(&mapped).is_ok(),
         "a claim the event maps is unaffected"
     );
 }

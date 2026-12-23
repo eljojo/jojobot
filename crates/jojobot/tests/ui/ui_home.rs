@@ -254,7 +254,6 @@ async fn the_homepage_lists_every_top_level_thing_and_sorts_by_name_or_last_writ
     let children_of_alpha = board
         .reads()
         .children(&EntityId("person:alpha".into()))
-        .await
         .expect("children")
         .len();
     let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;

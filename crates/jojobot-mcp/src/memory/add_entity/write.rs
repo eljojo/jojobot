@@ -45,7 +45,7 @@ impl Jojobot {
             .map(Err);
         }
         let retry = declared_near.map(|near| (args.clone(), near));
-        let kinds = match self.reads.kind_set().await {
+        let kinds = match self.reads.kind_set() {
             Ok(kinds) => kinds,
             Err(e) => return memory_declined("add_entity", e).map(Err),
         };

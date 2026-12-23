@@ -618,7 +618,6 @@ mod tests {
         let held = jojobot
             .reads
             .recall(&EntityId("role:dev-dispatch".into()))
-            .await
             .expect("recall ok")
             .into_iter()
             .filter(|fact| {
@@ -631,10 +630,8 @@ mod tests {
             .count();
         assert_eq!(held, 1, "a claim record was written again");
         assert!(
-            jojobot_domain::memory::rules_in_force(
-                &jojobot.reads.recall(&bot).await.expect("recall ok")
-            )
-            .is_empty(),
+            jojobot_domain::memory::rules_in_force(&jojobot.reads.recall(&bot).expect("recall ok"))
+                .is_empty(),
             "lease bookkeeping read as a rule"
         );
     }

@@ -94,7 +94,6 @@ async fn mentions_reader_memory_keeps_the_id_and_reads_the_current_name() {
     rename(&writes, "thing:alpha", "thing:beta").await;
     let read = reads
         .scan_entity(&EntityId("thing:beta".into()))
-        .await
         .unwrap()
         .unwrap();
     assert_eq!(read.prose, "see @thing:beta");
@@ -114,7 +113,6 @@ async fn mentions_reader_memory_keeps_the_id_and_reads_the_current_name() {
     assert_eq!(
         reads
             .scan_entity(&EntityId("thing:beta".into()))
-            .await
             .unwrap()
             .unwrap()
             .prose,

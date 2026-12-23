@@ -87,7 +87,6 @@ async fn a_loop() -> Entity {
     memory
         .reads
         .list_entities(None)
-        .await
         .expect("the index reads")
         .into_iter()
         .find(|entity| entity.id.0 == "rhythm:polish")

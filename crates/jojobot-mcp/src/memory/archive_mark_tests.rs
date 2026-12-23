@@ -316,7 +316,6 @@ async fn an_archive_under_an_id_on_a_thing_already_marked_answers_and_marks_once
         memory
             .reads
             .recall(&EntityId("thread:alpha".into()))
-            .await
             .expect("recall ok")
             .into_iter()
             .filter(|fact| {

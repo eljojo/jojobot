@@ -39,7 +39,7 @@ async fn a_blank_due_source_is_absent_from_the_stored_fold() {
         .written()
         .expect("not blocked");
     assert_eq!(
-        memory_store.reads.fields(&work).await.expect("fields read")["decide_by"],
+        memory_store.reads.fields(&work).expect("fields read")["decide_by"],
         "2026-09-01"
     );
     memory_store
@@ -53,7 +53,7 @@ async fn a_blank_due_source_is_absent_from_the_stored_fold() {
         .expect("capture ok")
         .written()
         .expect("not blocked");
-    let held = memory_store.reads.fields(&work).await.expect("fields read");
+    let held = memory_store.reads.fields(&work).expect("fields read");
     assert!(!held.contains_key("decide_by"), "{held:?}");
     assert!(!held.contains_key("due_on"), "{held:?}");
     assert_eq!(held["note"], "retained");

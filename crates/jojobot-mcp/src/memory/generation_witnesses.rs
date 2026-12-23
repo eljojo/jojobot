@@ -52,7 +52,6 @@ async fn generation_of(jojobot: &Jojobot, request: &str) -> String {
     jojobot
         .reads
         .fields(&EntityId::person(request))
-        .await
         .ok()
         .and_then(|fields| fields.get("generation").cloned())
         .unwrap_or_default()
@@ -62,7 +61,6 @@ async fn history_of(jojobot: &Jojobot, request: &str) -> Vec<String> {
     jojobot
         .reads
         .history(&EntityId::person(request), "generation")
-        .await
         .expect("the history reads")
         .into_iter()
         .filter_map(|write| write.value)
@@ -133,7 +131,6 @@ async fn a_served_capture_of_a_requests_spec_is_numbered_once_by_the_seam() {
         async move {
             reads
                 .history(&EntityId::person(REQUEST), "generation")
-                .await
                 .expect("the history reads")
                 .into_iter()
                 .filter_map(|write| write.value)
@@ -253,7 +250,6 @@ async fn taking_back_a_claim_through_its_merged_away_address_carries_the_next_ge
     let fields = jojobot
         .reads
         .fields(&EntityId::person(REQUEST))
-        .await
         .expect("readable");
     assert!(
         !fields.contains_key("model"),
@@ -305,7 +301,6 @@ async fn a_served_edit_of_a_requests_spec_is_numbered_once() {
     let written: Vec<String> = jojobot
         .reads
         .history(&EntityId::person(REQUEST), "generation")
-        .await
         .expect("the history reads")
         .into_iter()
         .filter_map(|write| write.value)
@@ -336,7 +331,6 @@ async fn editing_a_claim_through_its_merged_away_address_carries_the_next_genera
     let fields = jojobot
         .reads
         .fields(&EntityId::person(REQUEST))
-        .await
         .expect("readable");
     assert_eq!(fields.get("model").map(String::as_str), Some("model-c"));
     assert_eq!(
@@ -371,7 +365,6 @@ async fn taking_back_a_spec_claim_writes_one_generation_claim() {
         jojobot
             .reads
             .history(&EntityId::person(REQUEST), "generation")
-            .await
             .expect("the history reads")
             .len()
     };

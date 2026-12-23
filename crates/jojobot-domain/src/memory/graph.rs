@@ -3279,7 +3279,7 @@ async fn replacement_chain(
         .iter()
         .filter(|e| e.kind == super::EntityKind::DECISION && e.archived.is_some())
     {
-        if let Some(target) = store.fields(&retired.id).await?.get("replaces") {
+        if let Some(target) = store.fields(&retired.id)?.get("replaces") {
             replaces_of
                 .entry(EntityId(target.trim().to_string()))
                 .or_default()
@@ -3289,13 +3289,11 @@ async fn replacement_chain(
     let mut chain = Vec::new();
     let mut at = decision.id.clone();
     for _ in 0..REPLACEMENT_CHAIN_BOUND {
-        let standing = store
-            .keys_holding(
-                "replaces",
-                &super::filter::Test::Equals(at.to_string()),
-                Some(super::EntityKind::DECISION),
-            )
-            .await?;
+        let standing = store.keys_holding(
+            "replaces",
+            &super::filter::Test::Equals(at.to_string()),
+            Some(super::EntityKind::DECISION),
+        )?;
         let ends_here = !standing.is_empty();
         chain.extend(standing);
         if ends_here {
@@ -3385,7 +3383,7 @@ async fn walk_past(
     inventory: Option<Vec<Entity>>,
 ) -> Result<Selected, MemoryError> {
     query.validate()?;
-    let kinds = &store.kind_set().await?;
+    let kinds = &store.kind_set()?;
     // The entity index: what exists, what a kind selects, and what a handle
     // that names nothing is screened against.
     //
@@ -3415,7 +3413,7 @@ async fn walk_past(
     // a key a relation and what licenses an ordering, and a query asking for
     // neither is answered without it.
     let declarations = if query.needs_declarations() {
-        store.declared_types_shared().await?
+        store.declared_types_shared()?
     } else {
         std::sync::Arc::new(Vec::new())
     };
@@ -3447,7 +3445,7 @@ async fn walk_past(
     .flatten();
     let mut entities = match inventory {
         Some(taken) => taken,
-        None => store.list_entities_among(listed, restricted).await?,
+        None => store.list_entities_among(listed, restricted)?,
     };
     // **Sessions join the same index they are selected and resolved from.**
     // A subject naming one has to find it here to resolve at all, and a kind
@@ -3976,7 +3974,7 @@ async fn read_doc(
             && query.select.subject.is_none()
             && query.select.fields.iter().any(|field| field.tree.is_some()))
         || entity.kind == super::EntityKind::DECISION;
-    let document = match store.graph_document(&entity.id, reads_facts).await {
+    let document = match store.graph_document(&entity.id, reads_facts) {
         Ok(document) => document,
         Err(error) => {
             unreadable_scans.insert(entity.id.clone(), error);
@@ -4009,7 +4007,7 @@ async fn read_doc(
         }
         Err(error) => {
             unreadable_scans.insert(entity.id.clone(), error);
-            (None, store.fields(&entity.id).await?)
+            (None, store.fields(&entity.id)?)
         }
     };
     // **Asked of the store, never folded from the records above.** What a thing
@@ -4035,7 +4033,7 @@ async fn read_doc(
     // **Who needs this thing is read, never stored**: the things whose `depends_on`
     // holds it now, from the State's links. A thing nothing needs carries no key.
     if !fields.contains_key(super::readiness::NEEDED_BY) {
-        let needing = store.needed_by(&entity.id).await?;
+        let needing = store.needed_by(&entity.id)?;
         if !needing.is_empty() {
             fields.insert(
                 super::readiness::NEEDED_BY.to_string(),
@@ -4053,7 +4051,7 @@ async fn read_doc(
     }
     // **The claims this thing cannot serve are named, not dropped.** A read that
     // asks for the records says so, and the store is what knows which are left.
-    let unmapped = store.unmapped_claims(&entity.id).await?;
+    let unmapped = store.unmapped_claims(&entity.id)?;
     Ok(DocScan {
         doc_id: entity.id.to_string(),
         title: entity.name.clone(),
@@ -4107,7 +4105,7 @@ fn fill_ages<'a>(
     object: &'a mut Object,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
     Box::pin(async move {
-        match store.field_ages(&object.entity.id).await {
+        match store.field_ages(&object.entity.id) {
             Ok(ages) => object.ages = Some(ages),
             Err(error) => object.ages_unreadable = Some(error),
         }
@@ -4125,7 +4123,7 @@ fn fill_revision_counts<'a>(
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
     Box::pin(async move {
         for fact in &object.facts {
-            match store.claim_history(&fact.address()).await {
+            match store.claim_history(&fact.address()) {
                 Ok(history) => {
                     object.fact_revisions.insert(fact.id.clone(), history.len());
                 }
@@ -4173,7 +4171,7 @@ fn fill_history<'a>(
                 });
             }
             Trace::Key(key) => {
-                let mut writes = store.history(&object.entity.id, key).await?;
+                let mut writes = store.history(&object.entity.id, key)?;
                 let total = writes.len();
                 // **The window is cut from the old end, and the answer keeps
                 // its order.** A caller reading a capped history reads the
@@ -4190,7 +4188,7 @@ fn fill_history<'a>(
                 });
             }
             Trace::Record(address) if address.home == object.entity.id => {
-                let mut writes = store.claim_history(address).await?;
+                let mut writes = store.claim_history(address)?;
                 let total = writes.len();
                 if total > wanted.most {
                     writes.drain(..total - wanted.most);
@@ -4203,7 +4201,7 @@ fn fill_history<'a>(
             }
             Trace::Record(_) => {}
             Trace::Entity(id) if *id == object.entity.id => {
-                let mut versions = store.entity_history(id).await?;
+                let mut versions = store.entity_history(id)?;
                 let total = versions.len();
                 let folded_in = versions.iter().any(|version| version.thing != *id);
                 if total > wanted.most {

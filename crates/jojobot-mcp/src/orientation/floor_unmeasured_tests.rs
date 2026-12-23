@@ -316,7 +316,6 @@ async fn creating_a_bot_names_a_bot_only_the_second_measure_could_not_read() {
                 world
                     .reads
                     .recall(&gamma())
-                    .await
                     .expect("the first measure can read gamma");
                 saw_before.store(true, Ordering::SeqCst);
             }

@@ -2304,7 +2304,6 @@ async fn update_fact_refuses_to_set_clear_or_archive_a_roles_own_fields() {
     let claim_address = jojobot
         .reads
         .recall(&EntityId("role:dev-dispatch".into()))
-        .await
         .expect("recall ok")
         .into_iter()
         .find(|fact| fact.fields.contains_key("holder"))
@@ -2348,7 +2347,6 @@ async fn update_fact_refuses_to_set_clear_or_archive_a_roles_own_fields() {
     let after = jojobot
         .reads
         .fields(&EntityId("role:dev-dispatch".into()))
-        .await
         .expect("fields ok");
     assert_eq!(
         after.get("holder"),
@@ -2362,7 +2360,6 @@ async fn update_fact_refuses_to_set_clear_or_archive_a_roles_own_fields() {
     let claimed_at_before = jojobot
         .reads
         .fields(&EntityId("role:dev-dispatch".into()))
-        .await
         .expect("fields ok")
         .get("claimed_at")
         .cloned()
@@ -2376,7 +2373,6 @@ async fn update_fact_refuses_to_set_clear_or_archive_a_roles_own_fields() {
     let renewed = jojobot
         .reads
         .fields(&EntityId("role:dev-dispatch".into()))
-        .await
         .expect("fields ok");
     assert_ne!(
         renewed.get("claimed_at"),
@@ -3993,10 +3989,10 @@ async fn an_edit_star_reads_seats_changed_ahead_in_the_queue() {
     assert_eq!(answer["status"], "blocked", "{answer}");
     assert_eq!(answer["wrote"], false, "{answer}");
     assert_eq!(
-        world.reads.fields(&EntityId(bot.into())).await.unwrap()["rule_seats"],
+        world.reads.fields(&EntityId(bot.into())).unwrap()["rule_seats"],
         "1"
     );
-    let held = world.reads.recall(&EntityId(bot.into())).await.unwrap();
+    let held = world.reads.recall(&EntityId(bot.into())).unwrap();
     let untouched = held
         .iter()
         .find(|fact| fact.address().to_string() == address)

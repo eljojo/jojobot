@@ -69,7 +69,7 @@ pub(super) async fn add(harness: &LogHarness, new: NewEntity) -> Entity {
 
 /// Make sure `id` exists: setup, not the subject under test.
 pub(super) async fn ensure(harness: &LogHarness, id: &EntityId) {
-    let known = harness.reads.list_entities(None).await.expect("listed");
+    let known = harness.reads.list_entities(None).expect("listed");
     if known.iter().any(|e| &e.id == id) {
         return;
     }
@@ -168,7 +168,6 @@ pub(super) async fn raw_count(harness: &LogHarness, subject: &EntityId) -> usize
     harness
         .reads
         .recall(subject)
-        .await
         .expect("the State answers")
         .len()
 }
@@ -182,7 +181,6 @@ pub(super) async fn served(
     harness
         .reads
         .recall(subject)
-        .await
         .expect("the State answers")
         .into_iter()
         .find(|f| f.id == address.local)

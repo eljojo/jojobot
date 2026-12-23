@@ -201,7 +201,7 @@ impl Jojobot {
             Ok(guard) => guard,
             Err(e) => return memory_declined("put_document", e),
         };
-        let held = match self.reads.recall(&subject).await {
+        let held = match self.reads.recall(&subject) {
             Ok(held) => held,
             Err(e) => return memory_declined("put_document", e),
         };

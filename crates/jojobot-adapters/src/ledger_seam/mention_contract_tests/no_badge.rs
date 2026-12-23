@@ -71,21 +71,19 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle() {
     let mut served: Vec<String> = vec![page];
     // A claim's own two texts, from the read a caller makes: the nuance leaves by a different
     // line of the same function, so reading only the headline proves half an arm.
-    for fact in reads.recall(&author).await.expect("the State answers") {
+    for fact in reads.recall(&author).expect("the State answers") {
         served.push(fact.content);
         served.extend(fact.details);
     }
     served.push(
         reads
             .scan_entity(&author)
-            .await
             .expect("the scan reads")
             .expect("the author is a document")
             .prose,
     );
     for write in reads
         .claim_history(&written.address())
-        .await
         .expect("the chain reads")
     {
         served.push(write.content);
@@ -94,7 +92,6 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle() {
     // The batched chains are a door of their own.
     for chain in reads
         .claim_histories(&author)
-        .await
         .expect("the chains read")
         .into_values()
     {
@@ -104,12 +101,11 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle() {
         }
     }
     // A key's history and a key's backing both carry the note its record carried.
-    for write in reads.history(&author, "tabs").await.expect("writes read") {
+    for write in reads.history(&author, "tabs").expect("writes read") {
         served.extend(write.note);
     }
     for held in reads
         .backing(&author)
-        .await
         .expect("the backing reads")
         .into_values()
     {
@@ -131,10 +127,7 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle() {
         }),
     )
     .await;
-    let pointed = reads
-        .referring_to(&author)
-        .await
-        .expect("what points here reads");
+    let pointed = reads.referring_to(&author).expect("what points here reads");
     assert!(
         !pointed.is_empty(),
         "nothing points here, so this read proves nothing about how it renders",
@@ -154,7 +147,6 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle() {
     .await;
     let lineage = reads
         .built_on(&pointing.address())
-        .await
         .expect("the lineage reads");
     assert_eq!(
         lineage.iter().map(Fact::address).collect::<Vec<_>>(),

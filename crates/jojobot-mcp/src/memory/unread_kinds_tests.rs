@@ -76,7 +76,6 @@ pub(super) async fn recorded(healthy: &Jojobot) -> (Fact, jojobot_domain::reques
     let fact = healthy
         .reads
         .recall(&EntityId("thing:alpha".into()))
-        .await
         .unwrap()
         .into_iter()
         .find(|fact| fact.address().to_string() == address_of(&told))
@@ -117,7 +116,7 @@ async fn stored_content(healthy: &Jojobot, receipt: &serde_json::Value, expected
     assert_eq!(receipt["content_bytes"], expected.len(), "{receipt}");
     let address = FactAddress::parse(receipt["address"].as_str().expect("the receipt address"))
         .expect("an addressed claim");
-    let held = healthy.reads.recall(&address.home).await.unwrap();
+    let held = healthy.reads.recall(&address.home).unwrap();
     let claim = held
         .iter()
         .find(|claim| claim.address() == address)

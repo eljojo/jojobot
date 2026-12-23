@@ -180,11 +180,7 @@ mod tests {
             ))
             .await
             .unwrap();
-        let entities = jojobot
-            .reads
-            .list_entities(Some(EntityKind::WORK))
-            .await
-            .unwrap();
+        let entities = jojobot.reads.list_entities(Some(EntityKind::WORK)).unwrap();
         assert!(sharing_a_word("atlas schedule rota budget", &entities).is_empty());
         let own = sharing_a_word("donut schedule rota budget", &entities);
         assert_eq!(own.len(), 1);
@@ -200,11 +196,7 @@ mod tests {
         ] {
             ensure(&jojobot, &format!("work:{slug}")).await;
         }
-        let mut entities = jojobot
-            .reads
-            .list_entities(Some(EntityKind::WORK))
-            .await
-            .unwrap();
+        let mut entities = jojobot.reads.list_entities(Some(EntityKind::WORK)).unwrap();
         for entity in &mut entities {
             entity.name = if entity.id.slug() == "tau" {
                 "Tau kwikmart".into()

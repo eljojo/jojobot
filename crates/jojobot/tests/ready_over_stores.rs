@@ -36,8 +36,8 @@ async fn work(memory: &Writes, handle: &str, held: &[(&str, &str)]) {
 /// The verdict on one piece of work, read the way a recall reads it.
 async fn verdict(memory: &Reads, handle: &str) -> Verdict {
     let id = EntityId(handle.to_string());
-    let fields = memory.fields(&id).await.expect("the fields read");
-    let entities = memory.list_entities(None).await.expect("the things list");
+    let fields = memory.fields(&id).expect("the fields read");
+    let entities = memory.list_entities(None).expect("the things list");
     let entity = entities.iter().find(|e| e.id == id).expect("it exists");
     let asked = [Asked {
         kind: entity.kind.as_token(),

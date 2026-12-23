@@ -38,7 +38,7 @@ async fn shown(world: &LogHarness) -> (usize, Vec<jojobot_domain::memory::Entity
         .await
         .expect("the log reads")
         .len();
-    (batches, world.reads.list_entities(None).await.unwrap())
+    (batches, world.reads.list_entities(None).unwrap())
 }
 
 fn first_claim_about(subject: &EntityId, what: &str) -> NewFact {
@@ -83,8 +83,8 @@ async fn a_composite_claim_bypasses_the_public_capture_checks_over_the_log() {
         .expect("the edit is not blocked")
         .1;
         assert_eq!(written.fields["settings_record"], "true");
-        assert_eq!(world.reads.recall(&subject).await.unwrap(), vec![written]);
-        assert_eq!(world.reads.fields(&subject).await.unwrap()["colour"], "red");
+        assert_eq!(world.reads.recall(&subject).unwrap(), vec![written]);
+        assert_eq!(world.reads.fields(&subject).unwrap()["colour"], "red");
 
         let as_operator = in_job(
             test_job(&jojobot_domain::actor::Actor::Operator),
@@ -151,7 +151,7 @@ async fn a_creation_refused_at_its_first_claim_leaves_the_log_as_it_was() {
         .written()
         .unwrap();
     assert_eq!(entity.id, milhouse);
-    assert_eq!(world.reads.recall(&milhouse).await.unwrap(), vec![fact]);
+    assert_eq!(world.reads.recall(&milhouse).unwrap(), vec![fact]);
 }
 
 /// **A creation whose companion record is refused after the first claim was decided leaves
@@ -189,7 +189,7 @@ async fn a_creation_refused_at_a_companion_record_leaves_the_log_as_it_was() {
         .unwrap()
         .written()
         .unwrap();
-    assert_eq!(world.reads.recall(&milhouse).await.unwrap().len(), 2);
+    assert_eq!(world.reads.recall(&milhouse).unwrap().len(), 2);
 }
 
 /// **A creation whose companion record is refused at admission, after its first claim was
@@ -230,11 +230,11 @@ async fn a_creation_refused_at_admission_of_its_companion_takes_the_first_claim_
     );
     assert_eq!(shown(&world).await, before, "no batch of the act stays");
     assert!(
-        world.reads.recall(&phi).await.is_err(),
+        world.reads.recall(&phi).is_err(),
         "no claim of the refused creation can be recalled"
     );
     assert!(
-        world.reads.fields(&phi).await.is_err(),
+        world.reads.fields(&phi).is_err(),
         "no key of the refused creation can be read"
     );
 
@@ -248,14 +248,14 @@ async fn a_creation_refused_at_admission_of_its_companion_takes_the_first_claim_
         .expect("a companion that names no loop is admitted")
         .written()
         .expect("not blocked");
-    let claims = world.reads.recall(&phi).await.expect("recall reads");
+    let claims = world.reads.recall(&phi).expect("recall reads");
     assert_eq!(
         claims.len(),
         2,
         "the first claim and its companion: {claims:?}"
     );
     assert_eq!(
-        world.reads.fields(&phi).await.expect("fields read")["depends_on"],
+        world.reads.fields(&phi).expect("fields read")["depends_on"],
         "work:sigma"
     );
 }
@@ -346,11 +346,10 @@ async fn two_merges_under_one_request_id_leave_one_event_over_the_log() {
     let events = world
         .reads
         .merge_events(Some(&survivor))
-        .await
         .expect("the events read");
     assert_eq!(events.len(), 1, "one event: {events:?}");
     assert_eq!(events[0].folded, first);
-    let rows = world.reads.list_entities(None).await.expect("lists");
+    let rows = world.reads.list_entities(None).expect("lists");
     assert!(
         rows.iter()
             .any(|e| e.id == second && e.merged_into.is_none()),
@@ -365,7 +364,6 @@ async fn two_merges_under_one_request_id_leave_one_event_over_the_log() {
         world
             .reads
             .merge_events(Some(&survivor))
-            .await
             .expect("the events read")
             .len(),
         2
@@ -449,13 +447,13 @@ async fn refused_claimed_edit(drop_thought: bool) {
         .written()
         .unwrap();
     assert_eq!(edited.name, "First edit");
-    assert_eq!(world.reads.fields(&subject).await.unwrap()["colour"], "red");
-    let entities = world.reads.list_entities(None).await.unwrap();
-    let facts = world.reads.recall(&subject).await.unwrap();
-    let fields = world.reads.fields(&subject).await.unwrap();
-    let history = world.reads.history(&subject, "colour").await.unwrap();
-    let entity_history = world.reads.entity_history(&subject).await.unwrap();
-    let claim_history = world.reads.claim_history(&first.address()).await.unwrap();
+    assert_eq!(world.reads.fields(&subject).unwrap()["colour"], "red");
+    let entities = world.reads.list_entities(None).unwrap();
+    let facts = world.reads.recall(&subject).unwrap();
+    let fields = world.reads.fields(&subject).unwrap();
+    let history = world.reads.history(&subject, "colour").unwrap();
+    let entity_history = world.reads.entity_history(&subject).unwrap();
+    let claim_history = world.reads.claim_history(&first.address()).unwrap();
     let mut second = claim("blue");
     if drop_thought {
         second.drop = Some(first.address());
@@ -466,22 +464,19 @@ async fn refused_claimed_edit(drop_thought: bool) {
         .unwrap_err();
     assert!(matches!(refused, MemoryError::Conflict), "{refused:?}");
     assert_eq!(
-        world.reads.recall(&subject).await.unwrap(),
+        world.reads.recall(&subject).unwrap(),
         facts,
         "no claim or drop survives"
     );
-    assert_eq!(world.reads.fields(&subject).await.unwrap(), fields);
+    assert_eq!(world.reads.fields(&subject).unwrap(), fields);
+    assert_eq!(world.reads.history(&subject, "colour").unwrap(), history);
+    assert_eq!(world.reads.list_entities(None).unwrap(), entities);
     assert_eq!(
-        world.reads.history(&subject, "colour").await.unwrap(),
-        history
-    );
-    assert_eq!(world.reads.list_entities(None).await.unwrap(), entities);
-    assert_eq!(
-        world.reads.entity_history(&subject).await.unwrap(),
+        world.reads.entity_history(&subject).unwrap(),
         entity_history
     );
     assert_eq!(
-        world.reads.claim_history(&first.address()).await.unwrap(),
+        world.reads.claim_history(&first.address()).unwrap(),
         claim_history
     );
     let mut fresh = claim("green");
@@ -497,10 +492,7 @@ async fn refused_claimed_edit(drop_thought: bool) {
         .written()
         .unwrap();
     assert_eq!(edited.name, "Final edit");
-    assert_eq!(
-        world.reads.fields(&subject).await.unwrap()["colour"],
-        "green"
-    );
+    assert_eq!(world.reads.fields(&subject).unwrap()["colour"], "green");
 }
 
 #[tokio::test]
@@ -633,7 +625,6 @@ async fn order_of(world: &LogHarness, doc: &EntityId, first_line: &str) -> Strin
     world
         .reads
         .recall(doc)
-        .await
         .expect("recall")
         .into_iter()
         .find(|fact| fact.content == first_line)
@@ -761,7 +752,7 @@ async fn a_page_follows_a_renamed_thing_and_the_vacated_handle_starts_empty_over
             .map(|doc| doc.prose.clone())
     };
     assert_eq!(
-        page_of(&world.reads.scan().await.expect("the scan reads"), &renamed).as_deref(),
+        page_of(&world.reads.scan().expect("the scan reads"), &renamed).as_deref(),
         Some("the first page"),
         "the page follows the thing to its new handle"
     );
@@ -790,7 +781,7 @@ async fn a_page_follows_a_renamed_thing_and_the_vacated_handle_starts_empty_over
         }
     };
     assert_eq!(
-        page_of(&world.reads.scan().await.expect("the scan reads"), &later).as_deref(),
+        page_of(&world.reads.scan().expect("the scan reads"), &later).as_deref(),
         Some(""),
         "the vacated handle holds no page of the thing that left it"
     );
@@ -799,7 +790,7 @@ async fn a_page_follows_a_renamed_thing_and_the_vacated_handle_starts_empty_over
         .set_prose(&later, "the second page", None)
         .await
         .expect("prose lands");
-    let scans = world.reads.scan().await.expect("the scan reads");
+    let scans = world.reads.scan().expect("the scan reads");
     assert_eq!(
         page_of(&scans, &later).as_deref(),
         Some("the second page"),
@@ -834,11 +825,11 @@ async fn an_archive_refused_at_its_companion_leaves_the_claim_active() {
     assert!(refused.to_string().contains("depends_on"), "{refused:?}");
     assert!(refused.to_string().contains("work:phi"), "{refused:?}");
     assert_eq!(shown(&world).await, before, "the refusal appends nothing");
-    let claims = world.reads.recall(&subject).await.unwrap();
+    let claims = world.reads.recall(&subject).unwrap();
     assert_eq!(claims.len(), 1, "{claims:?}");
     assert_eq!(claims[0].content, "a piece of work");
     assert_eq!(claims[0].status, jojobot_domain::memory::FactStatus::Active);
-    assert_eq!(world.reads.fields(&subject).await.unwrap()["colour"], "red");
+    assert_eq!(world.reads.fields(&subject).unwrap()["colour"], "red");
     world
         .writes
         .retract_with_claim(&held, None, day(), &bot, None, companion("work:sigma"))
@@ -846,7 +837,7 @@ async fn an_archive_refused_at_its_companion_leaves_the_claim_active() {
         .unwrap()
         .written()
         .unwrap();
-    let claims = world.reads.recall(&subject).await.unwrap();
+    let claims = world.reads.recall(&subject).unwrap();
     assert_eq!(claims.len(), 3, "{claims:?}");
     assert_eq!(
         claims
@@ -865,7 +856,7 @@ async fn an_archive_refused_at_its_companion_leaves_the_claim_active() {
     assert_eq!(claims[2].content, "waits on its need");
     assert_eq!(claims[1].fields["retracts"], "work:phi#f1");
     assert_eq!(
-        world.reads.fields(&subject).await.unwrap()["depends_on"],
+        world.reads.fields(&subject).unwrap()["depends_on"],
         "work:sigma"
     );
 }
@@ -906,11 +897,7 @@ async fn a_first_claim_is_licensed_as_a_creation_under_the_named_manager() {
         "the named manager makes the thing under itself: {own:?}"
     );
     assert_eq!(
-        world
-            .reads
-            .fields(&EntityId("bot:sigma".into()))
-            .await
-            .unwrap()["reports_to"],
+        world.reads.fields(&EntityId("bot:sigma".into())).unwrap()["reports_to"],
         "bot:omega"
     );
 }

@@ -37,7 +37,6 @@ async fn a_scan_of_a_merged_thing_serves_the_survivor_under_its_current_handle()
     let before = world
         .reads
         .scan_entity(&folded)
-        .await
         .expect("the folded document reads")
         .and_then(|doc| doc.entity)
         .expect("the forwarding entity remains");
@@ -62,7 +61,6 @@ async fn a_scan_of_a_merged_thing_serves_the_survivor_under_its_current_handle()
     let listed = world
         .reads
         .list_entities(None)
-        .await
         .expect("the index lists")
         .into_iter()
         .find(|entity| entity.id == folded)
@@ -75,7 +73,6 @@ async fn a_scan_of_a_merged_thing_serves_the_survivor_under_its_current_handle()
     let scanned = world
         .reads
         .scan_entity(&folded)
-        .await
         .expect("the scan answers")
         .and_then(|doc| doc.entity)
         .expect("the scan names the folded entity");

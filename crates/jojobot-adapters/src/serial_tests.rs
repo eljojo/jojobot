@@ -67,7 +67,6 @@ async fn a_verb_called_outside_a_job_commits_over_the_real_store_and_reads_back(
     assert!(
         reads_of(&writer)
             .has_prose(&homer)
-            .await
             .expect("the State reads"),
         "the State serves the page the verb committed"
     );
@@ -105,7 +104,6 @@ async fn a_verb_called_inside_a_job_runs_in_place_over_the_real_store() {
     assert!(
         reads_of(&writer)
             .has_prose(&homer)
-            .await
             .expect("the State reads")
     );
     let batches = writer
@@ -135,7 +133,6 @@ async fn a_handle_over_the_writers_log_with_no_runner_refuses_before_the_store()
     assert!(
         !reads_of(&writer)
             .has_prose(&homer)
-            .await
             .expect("the State reads"),
         "nothing was written"
     );

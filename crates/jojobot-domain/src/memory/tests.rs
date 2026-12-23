@@ -2805,7 +2805,6 @@ async fn a_listing_by_kind_holds_a_pet_apart_from_a_thing() {
         async move {
             reads
                 .list_entities(Some(kind))
-                .await
                 .expect("a listing by kind")
                 .into_iter()
                 .map(|entity| (entity.id.as_str().to_string(), entity.kind))
@@ -2850,7 +2849,7 @@ async fn a_field_value_naming_nobody_is_blocked_by_both_writes_and_lands_nothing
         matches!(&missing, Guarded::Blocked { attempted, .. } if attempted.as_str() == "person:moe"),
         "{missing:?}"
     );
-    assert!(reads.recall(&thing).await.unwrap().is_empty());
+    assert!(reads.recall(&thing).unwrap().is_empty());
 
     let lent = writes
         .capture(NewFact::about(thing.clone(), "out on loan", day))
@@ -2873,7 +2872,7 @@ async fn a_field_value_naming_nobody_is_blocked_by_both_writes_and_lands_nothing
         matches!(&edited, Guarded::Blocked { attempted, .. } if attempted.as_str() == "person:moe"),
         "{edited:?}"
     );
-    let held = reads.recall(&thing).await.unwrap();
+    let held = reads.recall(&thing).unwrap();
     assert_eq!(held.len(), 1);
     assert!(held[0].fields.is_empty(), "{held:?}");
 }
@@ -2917,7 +2916,7 @@ async fn the_histories_of_a_thing_hold_each_claims_writes_and_a_ghost_is_a_miss(
         .written()
         .unwrap();
 
-    let batched = reads.claim_histories(&thing).await.unwrap();
+    let batched = reads.claim_histories(&thing).unwrap();
     assert_eq!(batched.len(), 2);
     let words = |at: usize| {
         batched[&claims[at].id]
@@ -2928,7 +2927,7 @@ async fn the_histories_of_a_thing_hold_each_claims_writes_and_a_ghost_is_a_miss(
     assert_eq!(words(0), ["said once"]);
     assert_eq!(words(1), ["lent to Ralph", "Ralph gave it back"]);
 
-    let ghost = reads.claim_histories(&EntityId("thing:omega".into())).await;
+    let ghost = reads.claim_histories(&EntityId("thing:omega".into()));
     assert!(
         matches!(ghost, Err(MemoryError::UnknownEntity { .. })),
         "{ghost:?}"
@@ -2964,7 +2963,7 @@ async fn an_entity_history_dates_each_version_and_misses_a_ghost() {
         .written()
         .unwrap();
 
-    let versions = reads.entity_history(&thing).await.unwrap();
+    let versions = reads.entity_history(&thing).unwrap();
     assert_eq!(
         versions
             .iter()
@@ -2976,7 +2975,7 @@ async fn an_entity_history_dates_each_version_and_misses_a_ghost() {
         versions.iter().all(|version| version.written_at.is_some()),
         "{versions:?}"
     );
-    let ghost = reads.entity_history(&EntityId("thing:omega".into())).await;
+    let ghost = reads.entity_history(&EntityId("thing:omega".into()));
     assert!(
         matches!(ghost, Err(MemoryError::UnknownEntity { .. })),
         "{ghost:?}"

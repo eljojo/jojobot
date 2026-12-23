@@ -652,7 +652,6 @@ async fn owned_work_moved_to_now_over_an_unreadable_instance_record_does_not_fil
         healthy
             .reads
             .fields(&EntityId("bot:otto".into()))
-            .await
             .expect("the bot reads")
             .get("working_on")
             .cloned()

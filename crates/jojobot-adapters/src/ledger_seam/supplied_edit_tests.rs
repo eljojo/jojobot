@@ -77,7 +77,7 @@ async fn an_edit_of_a_supplied_record_writes_the_operators_name() {
     assert_eq!(entity.name, "Alpha weekly");
     assert_eq!(entity.source, "shipped", "the source stays the build's");
     assert_eq!(batches(&log).await, before + 1, "one append");
-    let listed = reads.list_entities(None).await.expect("the State reads");
+    let listed = reads.list_entities(None).expect("the State reads");
     assert!(
         listed
             .iter()

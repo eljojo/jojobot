@@ -15,7 +15,6 @@ use jojobot_domain::memory::{EntityId, NewEntity};
 async fn versions(memory: &Reads, thing: &EntityId) -> i64 {
     memory
         .entity_history(thing)
-        .await
         .expect("the versions count")
         .len() as i64
 }
@@ -23,7 +22,6 @@ async fn versions(memory: &Reads, thing: &EntityId) -> i64 {
 async fn is_archived(memory: &Reads, thing: &EntityId) -> bool {
     memory
         .list_entities(None)
-        .await
         .expect("the roster reads")
         .iter()
         .find(|entity| &entity.id == thing)
@@ -64,10 +62,7 @@ async fn a_restore_and_its_history_claim_land_together() {
         .await
         .expect("the thing is archived");
     let before = versions(&memory, &kappa).await;
-    let history_before = memory
-        .entity_history(&kappa)
-        .await
-        .expect("the history reads");
+    let history_before = memory.entity_history(&kappa).expect("the history reads");
     assert!(is_archived(&memory, &kappa).await);
 
     // **The event log is out of reach while the restore runs**, so the
@@ -96,10 +91,7 @@ async fn a_restore_and_its_history_claim_land_together() {
         "a failed restore filed a version"
     );
     assert_eq!(
-        memory
-            .entity_history(&kappa)
-            .await
-            .expect("the history reads"),
+        memory.entity_history(&kappa).expect("the history reads"),
         history_before,
         "a failed restore changed the version history"
     );

@@ -704,7 +704,6 @@ pub(crate) async fn a_claimed_role(jojobot: &Jojobot) -> String {
     jojobot
         .reads
         .recall(&EntityId("role:dev-dispatch".into()))
-        .await
         .expect("recall ok")
         .into_iter()
         .find(|fact| fact.fields.contains_key("holder"))
@@ -811,7 +810,6 @@ async fn a_repeated_set_does_not_rewrite_a_shape_changed_between_its_reads() {
     let before = world
         .reads
         .recall(&EntityId("person:alpha".into()))
-        .await
         .unwrap();
     assert_eq!(before.len(), 1, "an unchanged own claim rewrites");
     let address = before[0].address();
@@ -832,7 +830,7 @@ async fn a_repeated_set_does_not_rewrite_a_shape_changed_between_its_reads() {
         let session = session.clone();
         async move {
             if !changed.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                let before = reads.recall(&address.home).await.unwrap();
+                let before = reads.recall(&address.home).unwrap();
                 assert_eq!(before.len(), 1);
                 assert_eq!(
                     before[0].fields.get("agent").map(String::as_str),
@@ -869,7 +867,7 @@ async fn a_repeated_set_does_not_rewrite_a_shape_changed_between_its_reads() {
     );
     assert_ne!(receipt["status"], "blocked", "{receipt}");
     assert!(moved.load(std::sync::atomic::Ordering::SeqCst));
-    let after = world.reads.recall(&address.home).await.unwrap();
+    let after = world.reads.recall(&address.home).unwrap();
     assert_eq!(after.len(), 2, "the changed shape must append: {after:?}");
     let original = after.iter().find(|fact| fact.address() == address).unwrap();
     assert_eq!(original.fields.get("agent").map(String::as_str), Some("a2"));

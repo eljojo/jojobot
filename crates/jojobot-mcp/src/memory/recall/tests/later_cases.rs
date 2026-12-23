@@ -965,12 +965,10 @@ async fn a_key_filter_over_a_kind_with_a_damaged_thing_answers_the_damage_naming
             Some(jojobot_domain::memory::EntityKind::WORK),
         )
     };
-    assert!(ask().await.is_ok(), "the control: nothing is damaged yet");
+    assert!(ask().is_ok(), "the control: nothing is damaged yet");
 
     served.damage_the_merge_chain_of("work:gamma");
-    let refused = ask()
-        .await
-        .expect_err("a damaged thing in the kind is named");
+    let refused = ask().expect_err("a damaged thing in the kind is named");
     match refused {
         jojobot_domain::memory::MemoryError::StoredDamage { things, what } => {
             assert_eq!(

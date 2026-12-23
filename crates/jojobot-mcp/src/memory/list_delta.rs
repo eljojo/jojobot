@@ -45,8 +45,8 @@ impl Jojobot {
         if keys.is_empty() {
             return Ok(());
         }
-        let declared = self.reads.declared_types().await?;
-        let kinds = self.reads.kind_set().await?;
+        let declared = self.reads.declared_types()?;
+        let kinds = self.reads.kind_set()?;
         let kind = thing.kind().map(|kind| kind.as_token());
         for key in &keys {
             if sets.contains_key(*key) {
@@ -65,7 +65,7 @@ impl Jojobot {
                 )));
             }
         }
-        let held = self.reads.fields(thing).await?;
+        let held = self.reads.fields(thing)?;
         for key in keys {
             let items = |from: &BTreeMap<String, String>| -> Vec<String> {
                 from.get(key)

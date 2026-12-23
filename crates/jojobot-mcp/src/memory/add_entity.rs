@@ -386,11 +386,11 @@ impl Jojobot {
         // A bot that is not in the store cannot be a parent, so a caller whose
         // bot is absent creates at the root as before. A read that failed says
         // nothing about the bot, so it refuses the call.
-        let caller_is_there = match self.reads.scan_entity(&caller.bot).await {
+        let caller_is_there = match self.reads.scan_entity(&caller.bot) {
             Ok(found) => found.is_some(),
             Err(e) => return memory_declined("add_entity", e),
         };
-        let kinds = match self.reads.kind_set().await {
+        let kinds = match self.reads.kind_set() {
             Ok(kinds) => kinds,
             Err(e) => return memory_declined("add_entity", e),
         };
@@ -634,7 +634,7 @@ impl Jojobot {
         if let Ok(Some(asking)) = self.caller(args.sid.as_deref()) {
             let kind = entity.id.kind().map_or("", |kind| kind.as_token());
             let rarity = match entity.id.kind() {
-                Some(of_kind) => match self.reads.list_entities(Some(of_kind)).await {
+                Some(of_kind) => match self.reads.list_entities(Some(of_kind)) {
                     Ok(held) => {
                         let others: Vec<_> = held
                             .into_iter()
@@ -2314,7 +2314,6 @@ mod tests {
         let made = healthy
             .reads
             .list_entities(None)
-            .await
             .expect("the store lists")
             .into_iter()
             .any(|e| e.id.0 == "person:lisa");

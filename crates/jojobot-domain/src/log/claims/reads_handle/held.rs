@@ -21,7 +21,7 @@ pub struct ClaimHeld {
 
 impl Reads {
     /// A keyed version read does not build a claim's history or its home.
-    pub async fn claim_held(&self, address: &FactAddress) -> Result<ClaimHeld, MemoryError> {
+    pub fn claim_held(&self, address: &FactAddress) -> Result<ClaimHeld, MemoryError> {
         self.named("claim_held")?;
         let (mut version, sources) = self.at(|state| -> Result<_, MemoryError> {
             let id = record_in(state, address)?;
@@ -273,10 +273,7 @@ mod tests {
     #[tokio::test]
     async fn claim_held_skips_a_source_refused_as_stored_damage() {
         let (held, reads, address) = fixture();
-        assert_eq!(
-            reads.claim_held(&address).await.unwrap().around,
-            Some(at(2))
-        );
+        assert_eq!(reads.claim_held(&address).unwrap().around, Some(at(2)));
         {
             let mut state = held.lock().unwrap();
             for (folded, survivor) in [("beta", "gamma"), ("gamma", "beta")] {
@@ -293,12 +290,9 @@ mod tests {
             }
         }
         assert!(matches!(
-            reads.field_ages(&EntityId("role:beta".into())).await,
+            reads.field_ages(&EntityId("role:beta".into())),
             Err(MemoryError::StoredDamage { .. })
         ));
-        assert_eq!(
-            reads.claim_held(&address).await.unwrap().around,
-            Some(at(1))
-        );
+        assert_eq!(reads.claim_held(&address).unwrap().around, Some(at(1)));
     }
 }

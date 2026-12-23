@@ -765,7 +765,6 @@ async fn a_half_cleared_schedule_keeps_and_reports_the_remaining_fields() {
     let fields = healthy
         .reads
         .fields(&jojobot_domain::memory::EntityId("rhythm:descale".into()))
-        .await
         .unwrap();
     assert_eq!(
         fields.get("counts_from").map(String::as_str),

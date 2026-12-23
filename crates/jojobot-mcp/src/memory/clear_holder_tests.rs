@@ -28,7 +28,6 @@ async fn due_on(memory: &Served, thing: &str) -> Option<String> {
     memory
         .reads
         .fields(&EntityId::person(thing))
-        .await
         .expect("the fields read")
         .get("due_on")
         .cloned()
@@ -120,7 +119,6 @@ async fn carries(world: &Served, thing: &str, address: &str, key: &str) -> bool 
     world
         .reads
         .recall(&EntityId::person(thing))
-        .await
         .expect("the claims read")
         .into_iter()
         .find(|fact| fact.address().to_string() == address)
@@ -171,7 +169,6 @@ async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_l
             memory
                 .reads
                 .fields(&EntityId::person(REQUEST))
-                .await
                 .expect("the fields read")
         }
     };

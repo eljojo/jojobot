@@ -423,7 +423,6 @@ impl Jojobot {
             false => self
                 .reads
                 .scan_entity(bot)
-                .await
                 .map_err(memory_error)?
                 .map(|doc| doc.prose)
                 .filter(|prose| !prose.trim().is_empty()),
@@ -452,9 +451,8 @@ impl Jojobot {
         // exemptions, and the active-only filter above them, are
         // [`jojobot_domain::memory::rules_in_force`] — shared with the write
         // that stars a rule, so the two cannot disagree about what counts.
-        let in_force = jojobot_domain::memory::rules_in_force(
-            &self.reads.recall(bot).await.map_err(memory_error)?,
-        );
+        let in_force =
+            jojobot_domain::memory::rules_in_force(&self.reads.recall(bot).map_err(memory_error)?);
         // **A boot carries at most `CARRIED_RULES_CAP` of a bot's own
         // records — the backpack model.** Which ones is NOT computed: no
         // ranking, no score, no recency rule. A record carries the mark
@@ -470,7 +468,7 @@ impl Jojobot {
         // **A count that cannot be read is named**: the boot goes on at the default
         // and says so, since a boot that refused would leave the bot blind.
         let reads = crate::memory::reads_left::ReadsLeft::default();
-        let seat_count = match self.reads.fields(bot).await {
+        let seat_count = match self.reads.fields(bot) {
             Ok(fields) => jojobot_domain::memory::rule_seats_of(&fields),
             Err(e) => {
                 reads.left(crate::memory::reads_left::SEAT_COUNT, bot, &e);
@@ -510,7 +508,7 @@ impl Jojobot {
         if let Answering::Offer(offered_at) = answering {
             let mut since = Vec::new();
             for rule in &in_force {
-                let last_write = match self.reads.claim_history(&rule.address()).await {
+                let last_write = match self.reads.claim_history(&rule.address()) {
                     Ok(chain) => chain.last().and_then(|write| write.written_at),
                     Err(_) => None,
                 }
@@ -769,7 +767,6 @@ impl Jojobot {
                     && self
                         .reads
                         .former_handles()
-                        .await
                         .map_err(memory_error)?
                         .iter()
                         .any(|former| {
@@ -898,7 +895,7 @@ impl Jojobot {
             // through its own degrade path — nothing new to say here.
             return Ok(None);
         };
-        let former = self.reads.former_handles().await.map_err(memory_error)?;
+        let former = self.reads.former_handles().map_err(memory_error)?;
         // **Deduplicated by handle, not one entry per former-handle row.**
         // A handle vacated and reclaimed writes the SAME former handle more
         // than once (0045's own doc: renaming A to B, back to A, then to B
@@ -1933,7 +1930,6 @@ mod tests {
         let entity = jojobot
             .reads
             .list_entities(Some(EntityKind::BOT))
-            .await
             .expect("the renamed identity reads")
             .into_iter()
             .find(|entity| entity.id.as_str() == "bot:sigma")
@@ -2285,7 +2281,7 @@ mod tests {
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
         let bot = EntityId("bot:gamma".into());
-        let index = jojobot.reads.list_entities(None).await.expect("the index");
+        let index = jojobot.reads.list_entities(None).expect("the index");
         let day = jiff::civil::date(2026, 6, 1);
         let layers = jojobot
             .identity_answer_layers(&index, &bot, Answering::Nothing, day, Repair::No)

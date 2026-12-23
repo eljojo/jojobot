@@ -28,7 +28,6 @@ async fn a_world_with_a_claim_of_the_operator(jojobot: &crate::Jojobot) -> Strin
     let facts = jojobot
         .reads
         .recall(&EntityId("person:milhouse".into()))
-        .await
         .expect("the claim reads");
     let fact = facts
         .iter()

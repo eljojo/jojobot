@@ -212,7 +212,7 @@ impl Jojobot {
         if cleared.is_empty() {
             return Ok(Vec::new());
         }
-        let backing = self.reads.backing(&address.home).await?;
+        let backing = self.reads.backing(&address.home)?;
         Ok(cleared
             .iter()
             .filter(|key| {
@@ -324,7 +324,7 @@ impl Jojobot {
         if !touches_incoming && !touches_cleared {
             return (attention::DueMove::Unchanged, false);
         }
-        let held = match self.reads.fields(subject).await {
+        let held = match self.reads.fields(subject) {
             Ok(fields) => fields,
             // **A thing that does not exist yet holds nothing**, so the first claim
             // of a creation is worked out over what it sends alone. A capture on a
@@ -466,11 +466,11 @@ impl Jojobot {
         // its due day has several carriers, and a clear sent to an older one is
         // refused.
         let found = async {
-            let backing = self.reads.backing(subject).await?;
+            let backing = self.reads.backing(subject)?;
             let Some(held) = backing.get(attention::DUE_ON) else {
                 return Ok(None);
             };
-            Ok(self.reads.recall(subject).await?.into_iter().find(|fact| {
+            Ok(self.reads.recall(subject)?.into_iter().find(|fact| {
                 fact.status == FactStatus::Active
                     && fact.id == held.fact
                     && fact.fields.contains_key(attention::DUE_ON)
@@ -604,7 +604,7 @@ impl Jojobot {
         if subject.kind() != Some(EntityKind::VIEW) {
             return Vec::new();
         }
-        let Ok(held) = self.reads.fields(subject).await else {
+        let Ok(held) = self.reads.fields(subject) else {
             return Vec::new();
         };
         if view_narrows(&held) {
@@ -631,7 +631,7 @@ impl Jojobot {
         subject: &EntityId,
     ) -> Result<std::collections::BTreeMap<String, String>, jojobot_domain::memory::MemoryError>
     {
-        self.reads.fields(subject).await
+        self.reads.fields(subject)
     }
 
     /// **The keys the thing held before a record was archived or retracted and
@@ -681,7 +681,7 @@ impl Jojobot {
     /// would report a landed write as lost.
     pub(crate) async fn reach_of(&self, fact: &Fact) -> Reach {
         let describing = crate::seed::describing_keys();
-        let (kept_off, unread) = match self.reads.keys_kept_off_the_thing(&fact.address()).await {
+        let (kept_off, unread) = match self.reads.keys_kept_off_the_thing(&fact.address()) {
             Ok(kept) => (kept, false),
             Err(e) => {
                 tracing::warn!(
@@ -773,7 +773,7 @@ impl Jojobot {
         if !writes && !cleared.iter().any(|k| k.trim() == key) {
             return None;
         }
-        let held = match self.reads.fields(subject).await {
+        let held = match self.reads.fields(subject) {
             Ok(held) => Some(held),
             // A read that failed leaves the way out named from what the write sent
             // alone, as it always did; the error is logged, not dropped.
@@ -1107,7 +1107,6 @@ mod tests {
         let fact = jojobot
             .reads
             .recall(&EntityId("work:phi".into()))
-            .await
             .unwrap()
             .pop()
             .unwrap();

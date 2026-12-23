@@ -34,12 +34,8 @@ async fn two_dolt_stores_each_see_only_the_kinds_they_declare() {
         .expect("the second kind event");
     let first = TestStore::over_begun_log(&first_pool).await;
     let second = TestStore::over_begun_log(&second_pool).await;
-    let first_kinds = first.reads.declared_kinds().await.expect("the first reads");
-    let second_kinds = second
-        .reads
-        .declared_kinds()
-        .await
-        .expect("the second reads");
+    let first_kinds = first.reads.declared_kinds().expect("the first reads");
+    let second_kinds = second.reads.declared_kinds().expect("the second reads");
     assert_eq!(
         kinds::standing_in(&first_kinds, "sloth"),
         Ok(()),

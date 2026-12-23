@@ -59,12 +59,10 @@ async fn built_on_through_a_stale_address_finds_what_was_built_on_the_claim() {
     let by_current = ids(harness
         .reads
         .built_on(&FactAddress::new(now.clone(), source.id.clone()))
-        .await
         .expect("the current address reads"));
     let by_stale = ids(harness
         .reads
         .built_on(&stale_address)
-        .await
         .expect("an address written under a former handle reads"));
     assert_eq!(
         by_current,
@@ -120,7 +118,6 @@ async fn an_edit_through_a_stale_address_reaches_the_record_it_always_named() {
     let held = harness
         .reads
         .recall(&now)
-        .await
         .expect("the State answers under the current handle");
     assert_eq!(
         held.len(),
@@ -193,7 +190,6 @@ async fn a_retraction_through_a_stale_address_reaches_the_record_it_always_named
     let held = harness
         .reads
         .recall(&now)
-        .await
         .expect("the State answers under the current handle");
     let original = held
         .iter()

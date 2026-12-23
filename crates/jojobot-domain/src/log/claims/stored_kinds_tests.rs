@@ -64,18 +64,15 @@ async fn the_reads_of_a_stored_thing_decode_its_archived_kind() {
     let thing = EntityId(format!("{RETIRED}:morsel"));
     let address = FactAddress::new(thing.clone(), FactId("f1".into()));
 
-    not_a_kind_refusal("numbering_of", reads.numbering_of(&thing).await);
-    not_a_kind_refusal("thought_writers", reads.thought_writers(&thing).await);
-    not_a_kind_refusal("built_on", reads.built_on(&address).await);
-    not_a_kind_refusal("referring_to", reads.referring_to(&thing).await);
-    not_a_kind_refusal("children", reads.children(&thing).await);
+    not_a_kind_refusal("numbering_of", reads.numbering_of(&thing));
+    not_a_kind_refusal("thought_writers", reads.thought_writers(&thing));
+    not_a_kind_refusal("built_on", reads.built_on(&address));
+    not_a_kind_refusal("referring_to", reads.referring_to(&thing));
+    not_a_kind_refusal("children", reads.children(&thing));
 
     // The control for the needles above: a WRITE under the same archived kind, against the same
     // State, is refused with the very words the reads are checked not to say.
-    let kinds = reads
-        .kind_set()
-        .await
-        .expect("the State declares its kinds");
+    let kinds = reads.kind_set().expect("the State declares its kinds");
     let refused =
         crate::memory::validate_write_subject_in(&kinds, &EntityId(format!("{RETIRED}:another")))
             .expect_err("a write under an archived kind is refused");

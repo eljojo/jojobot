@@ -72,7 +72,6 @@ async fn current_and_former_handle_read_builds_stay_constant_when_the_world_doub
         let things = handler
             .reads
             .list_entities(Some(EntityKind::THING))
-            .await
             .unwrap();
         assert_eq!(things.len(), size, "the fixture really doubles");
         let mut costs = Vec::new();
@@ -155,7 +154,6 @@ async fn a_text_edit_at_a_merged_away_address_lands_on_the_moved_claim() {
     let survivor = jojobot
         .reads
         .recall(&EntityId("topic:pegs".into()))
-        .await
         .expect("readable");
     assert!(
         survivor
@@ -193,7 +191,6 @@ async fn a_text_edit_on_a_claim_of_a_supplied_record_is_answered() {
     let held = jojobot
         .reads
         .recall(&EntityId("view:colleagues".into()))
-        .await
         .expect("readable");
     assert!(
         held.iter()
@@ -219,7 +216,6 @@ async fn a_text_edit_whose_claim_cannot_be_read_is_refused_and_writes_nothing() 
     let held = healthy
         .reads
         .recall(&EntityId("person:alpha".into()))
-        .await
         .expect("readable");
     assert!(
         held.iter()

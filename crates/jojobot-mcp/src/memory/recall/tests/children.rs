@@ -163,7 +163,6 @@ async fn a_folded_child_is_neither_counted_nor_listed_and_a_live_sibling_is_both
     let read = jojobot
         .reads
         .children(&EntityId("project:atlas".into()))
-        .await
         .expect("children ok");
     let read: Vec<&str> = read.iter().map(EntityId::as_str).collect();
     assert_eq!(

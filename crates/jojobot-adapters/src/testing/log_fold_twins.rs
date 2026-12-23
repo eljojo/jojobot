@@ -94,11 +94,11 @@ async fn a_merge_moves_the_fields_to_the_survivor_over_the_log() {
     // Over the log the folded handle forwards to its survivor, so the fields read under it are
     // the survivor's: the key is not lost with the folded thing, and it is not held twice.
     assert_eq!(
-        port.reads.fields(&alpha).await.expect("fields ok"),
-        port.reads.fields(&beta).await.expect("fields ok"),
+        port.reads.fields(&alpha).expect("fields ok"),
+        port.reads.fields(&beta).expect("fields ok"),
         "the folded handle answers what its survivor holds"
     );
-    let listed = port.reads.list_entities(None).await.expect("lists");
+    let listed = port.reads.list_entities(None).expect("lists");
     assert_eq!(
         listed
             .iter()
@@ -108,11 +108,7 @@ async fn a_merge_moves_the_fields_to_the_survivor_over_the_log() {
         "the folded row forwards to its survivor"
     );
     assert_eq!(
-        port.reads
-            .fields(&beta)
-            .await
-            .expect("fields ok")
-            .get("due_on"),
+        port.reads.fields(&beta).expect("fields ok").get("due_on"),
         Some(&"2026-09-14".to_string()),
         "the survivor holds what moved"
     );
@@ -136,11 +132,7 @@ async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to_ov
     say(&port, &alpha, "lap one", 1, ("laps", "1")).await;
     say(&port, &alpha, "lap two", 2, ("laps", "1")).await;
     assert_eq!(
-        port.reads
-            .fields(&alpha)
-            .await
-            .expect("fields ok")
-            .get("laps"),
+        port.reads.fields(&alpha).expect("fields ok").get("laps"),
         Some(&"1".to_string()),
         "undeclared, laps folds newest-write-wins: the second write alone"
     );
@@ -152,11 +144,7 @@ async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to_ov
         .await
         .expect("declare ok");
     assert_eq!(
-        port.reads
-            .fields(&alpha)
-            .await
-            .expect("fields ok")
-            .get("laps"),
+        port.reads.fields(&alpha).expect("fields ok").get("laps"),
         Some(&"2".to_string()),
         "declared a counter, the same two writes sum to two"
     );
@@ -172,11 +160,7 @@ async fn an_old_handle_answers_current_data_after_a_rename_over_the_log() {
     add(&port, &alpha, "Alpha").await;
     say(&port, &alpha, "before the rename", 1, ("due_on", "before")).await;
     assert_eq!(
-        port.reads
-            .fields(&alpha)
-            .await
-            .expect("fields ok")
-            .get("due_on"),
+        port.reads.fields(&alpha).expect("fields ok").get("due_on"),
         Some(&"before".to_string())
     );
     port.writes
@@ -194,11 +178,7 @@ async fn an_old_handle_answers_current_data_after_a_rename_over_the_log() {
         .expect("not blocked");
     say(&port, &gamma, "after the rename", 3, ("due_on", "after")).await;
     assert_eq!(
-        port.reads
-            .fields(&alpha)
-            .await
-            .expect("fields ok")
-            .get("due_on"),
+        port.reads.fields(&alpha).expect("fields ok").get("due_on"),
         Some(&"after".to_string()),
         "the old handle resolves through history to current data"
     );
@@ -231,11 +211,7 @@ async fn a_field_naming_a_renamed_thing_reads_the_new_handle_over_the_log() {
     )
     .await;
     assert_eq!(
-        port.reads
-            .fields(&holder)
-            .await
-            .expect("fields ok")
-            .get("friend"),
+        port.reads.fields(&holder).expect("fields ok").get("friend"),
         Some(&alpha.to_string())
     );
     port.writes
@@ -252,11 +228,7 @@ async fn a_field_naming_a_renamed_thing_reads_the_new_handle_over_the_log() {
         .written()
         .expect("not blocked");
     assert_eq!(
-        port.reads
-            .fields(&holder)
-            .await
-            .expect("fields ok")
-            .get("friend"),
+        port.reads.fields(&holder).expect("fields ok").get("friend"),
         Some(&gamma.to_string()),
         "the holder names the friend by the handle it wears now"
     );
@@ -317,19 +289,10 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
         person("butters"),
         person("marjorine"),
     );
-    let baseline = port.reads.referring_to(&alpha).await.expect("answers");
+    let baseline = port.reads.referring_to(&alpha).expect("answers");
     assert_eq!(baseline.len(), 2, "two holders point at alpha");
-    assert_eq!(
-        port.reads.referring_to(&beta).await.expect("answers").len(),
-        1
-    );
-    assert!(
-        port.reads
-            .referring_to(&gamma)
-            .await
-            .expect("answers")
-            .is_empty()
-    );
+    assert_eq!(port.reads.referring_to(&beta).expect("answers").len(), 1);
+    assert!(port.reads.referring_to(&gamma).expect("answers").is_empty());
 
     add(&port, &milhouse, "Milhouse").await;
     port.writes
@@ -345,7 +308,7 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
         .written()
         .expect("update lands");
     assert_eq!(
-        port.reads.referring_to(&alpha).await.expect("answers"),
+        port.reads.referring_to(&alpha).expect("answers"),
         baseline,
         "an add and a metadata edit leave the holders and their order as they were"
     );
@@ -362,7 +325,7 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
         .await
         .expect("prose ok");
     assert_eq!(
-        port.reads.referring_to(&alpha).await.expect("answers"),
+        port.reads.referring_to(&alpha).expect("answers"),
         baseline,
         "an archive, a restore and a page leave the holders and their order as they were"
     );
@@ -380,11 +343,7 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
         .written()
         .expect("first claim lands");
     assert_eq!(
-        port.reads
-            .referring_to(&alpha)
-            .await
-            .expect("answers")
-            .len(),
+        port.reads.referring_to(&alpha).expect("answers").len(),
         3,
         "a creation with its first claim adds a holder"
     );
@@ -405,11 +364,7 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
         .written()
         .expect("edit with claim lands");
     assert_eq!(
-        port.reads
-            .referring_to(&gamma)
-            .await
-            .expect("answers")
-            .len(),
+        port.reads.referring_to(&gamma).expect("answers").len(),
         1,
         "an edit with a claim adds the claim's link"
     );
@@ -427,11 +382,7 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
         .written()
         .expect("rename lands");
     assert_eq!(
-        port.reads
-            .referring_to(&marjorine)
-            .await
-            .expect("answers")
-            .len(),
+        port.reads.referring_to(&marjorine).expect("answers").len(),
         1,
         "the holder follows the rename to the new handle"
     );
@@ -455,8 +406,8 @@ async fn a_prose_write_is_served_as_a_state_rebuilt_from_the_log_serves_it() {
 
     let restarted =
         LogHarness::boot_over(live.log().clone(), &Provisions::default(), &shipped).await;
-    let served = port.reads.scan_entity(&alpha).await.expect("scan ok");
-    let anew = restarted.reads.scan_entity(&alpha).await.expect("scan ok");
+    let served = port.reads.scan_entity(&alpha).expect("scan ok");
+    let anew = restarted.reads.scan_entity(&alpha).expect("scan ok");
     assert_eq!(
         served.as_ref().map(|doc| doc.prose.clone()),
         anew.as_ref().map(|doc| doc.prose.clone()),
@@ -532,7 +483,6 @@ async fn a_failed_holder_scan_still_publishes_the_rename() {
         world
             .reads
             .scan_entity(&new)
-            .await
             .expect("the State reads")
             .is_some(),
         "the failure belongs to the holder scan, not the committed rename"
@@ -765,7 +715,6 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
         "recall",
         reads
             .recall(&things[0])
-            .await
             .expect("recall")
             .into_iter()
             .flat_map(|fact| std::iter::once(fact.content).chain(fact.details))
@@ -775,7 +724,6 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
         "claim_history",
         reads
             .claim_history(&source)
-            .await
             .expect("chain")
             .into_iter()
             .flat_map(|write| std::iter::once(write.content).chain(write.details))
@@ -785,7 +733,6 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
         "claim_histories",
         reads
             .claim_histories(&things[0])
-            .await
             .expect("chains")
             .into_values()
             .flatten()
@@ -796,7 +743,6 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
         "history",
         reads
             .history(&things[0], "selector")
-            .await
             .expect("history")
             .into_iter()
             .filter_map(|write| write.note)
@@ -806,7 +752,6 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
         "key_trails",
         reads
             .key_trails(&things[0])
-            .await
             .expect("trails")
             .history
             .into_values()
@@ -818,7 +763,6 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
         "backing",
         reads
             .backing(&things[0])
-            .await
             .expect("backing")
             .into_values()
             .filter_map(|held| held.note)
@@ -826,14 +770,13 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
     );
     check(
         "fields",
-        vec![reads.fields(&things[0]).await.expect("fields")["selector"].clone()],
+        vec![reads.fields(&things[0]).expect("fields")["selector"].clone()],
     );
     check(
         "scan_entity",
         vec![
             reads
                 .scan_entity(&things[1])
-                .await
                 .expect("scan")
                 .expect("document")
                 .prose,
@@ -843,7 +786,6 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
         "scan",
         reads
             .scan()
-            .await
             .expect("corpus")
             .into_iter()
             .map(|doc| doc.prose)
@@ -854,7 +796,6 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
         "entity_history",
         reads
             .entity_history(&things[1])
-            .await
             .expect("versions")
             .into_iter()
             .filter_map(|version| version.snapshot.map(|snapshot| snapshot.prose))
@@ -865,7 +806,6 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
         "built_on",
         reads
             .built_on(&source)
-            .await
             .expect("derived")
             .into_iter()
             .map(|fact| fact.content)
@@ -875,13 +815,12 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
         "referring_to",
         reads
             .referring_to(&now)
-            .await
             .expect("referring")
             .into_iter()
             .map(|fact| fact.content)
             .collect(),
     );
-    let listed = reads.list_entities(None).await.expect("listing");
+    let listed = reads.list_entities(None).expect("listing");
     let reasons: Vec<&str> = listed
         .iter()
         .filter_map(|entity| entity.archived.as_ref())
@@ -920,12 +859,11 @@ async fn a_scan_serves_the_forwarding_document_of_a_folded_thing_once_over_the_l
         .await
         .expect("merge ok");
 
-    let scanned = world.reads.scan().await.expect("the corpus scans");
+    let scanned = world.reads.scan().expect("the corpus scans");
     for who in [&homer, &marge] {
         let alone = world
             .reads
             .scan_entity(who)
-            .await
             .expect("the document reads")
             .expect("the thing has a document");
         let in_the_scan: Vec<_> = scanned
@@ -978,14 +916,14 @@ async fn the_history_of_a_claim_serves_plain_words_and_mentions_over_the_log() {
         );
     }
 
-    let chains = port.reads.claim_histories(&plain).await.expect("histories");
+    let chains = port.reads.claim_histories(&plain).expect("histories");
     assert_eq!(chains.len(), 1, "{chains:?}");
     assert_eq!(
         chains[&written[0].id][0].content, "plays the saxophone",
         "plain words come back as written"
     );
     for (about, fact) in [(&mentioning, &written[1]), (&in_details, &written[2])] {
-        let chains = port.reads.claim_histories(about).await.expect("histories");
+        let chains = port.reads.claim_histories(about).expect("histories");
         let rendered = &chains[&fact.id][0];
         let text = format!(
             "{} {}",
@@ -1045,7 +983,6 @@ async fn a_holder_query_finds_a_role_a_survivor_and_a_plain_holder_over_the_log(
     let held = port
         .reads
         .keys_holding("agent", &Test::NotEquals(String::new()), None)
-        .await
         .expect("who holds");
     for id in [&role, &survivor, &plain] {
         assert!(held.contains(id), "{id:?} holds: {held:?}");
@@ -1063,14 +1000,13 @@ async fn the_children_of_a_thing_are_the_thing_filed_under_it_over_the_log() {
     let (world, port) = world().await;
     let (things, _) = a_graph_with_mentions(&port).await;
     assert_eq!(
-        world.reads.children(&things[0]).await.expect("children"),
+        world.reads.children(&things[0]).expect("children"),
         vec![EntityId("thing:alpha".into())]
     );
     assert!(
         world
             .reads
             .children(&things[1])
-            .await
             .expect("children")
             .is_empty(),
         "a thing with nothing filed under it has no children"
@@ -1097,7 +1033,7 @@ async fn the_writers_of_a_thread_are_the_bot_whose_thought_points_at_it_over_the
         .written()
         .expect("lands");
     assert_eq!(
-        world.reads.thought_writers(&thread).await.expect("writers"),
+        world.reads.thought_writers(&thread).expect("writers"),
         vec![bot]
     );
 }
@@ -1144,10 +1080,10 @@ async fn a_taken_back_number_is_not_issued_again_over_the_log() {
         .written()
         .expect("lands");
 
-    let numbering = world.reads.numbering_of(root).await.expect("numbering");
+    let numbering = world.reads.numbering_of(root).expect("numbering");
     assert_eq!(numbering.as_ref().map(|scope| scope.next_number), Some(8));
-    let all = port.reads.list_entities(None).await.expect("lists");
-    let scope = world.reads.numbered_scope(root, &all).await.expect("scope");
+    let all = port.reads.list_entities(None).expect("lists");
+    let scope = world.reads.numbered_scope(root, &all).expect("scope");
     assert!(
         scope.as_ref().is_some_and(|scope| scope
             .members
@@ -1155,7 +1091,7 @@ async fn a_taken_back_number_is_not_issued_again_over_the_log() {
             .any(|member| member.retired.contains(&7))),
         "the member keeps the taken-back number as retired: {scope:?}"
     );
-    let formers = world.reads.former_handles().await.expect("formers");
+    let formers = world.reads.former_handles().expect("formers");
     assert!(
         formers
             .iter()
@@ -1187,7 +1123,7 @@ async fn the_account_of_a_merge_names_the_survivor_in_the_receipt_and_in_a_later
         .await
         .expect("merge ok");
     assert_eq!(merged.record.content, "same as @person:marge");
-    let recalled = port.reads.recall(&marge).await.expect("recall ok");
+    let recalled = port.reads.recall(&marge).expect("recall ok");
     let account = recalled
         .iter()
         .find(|fact| fact.address() == merged.record.address())
@@ -1270,7 +1206,7 @@ async fn a_merge_that_landed_answers_when_the_state_cannot_be_read_after_the_com
     assert_eq!(merged.folded, homer);
     assert_eq!(merged.rehomed, 1, "the one claim of the folded thing moved");
 
-    let served = port.reads.recall(&marge).await.expect("recall ok");
+    let served = port.reads.recall(&marge).expect("recall ok");
     assert_eq!(
         served
             .iter()

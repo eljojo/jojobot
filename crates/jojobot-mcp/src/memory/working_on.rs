@@ -52,12 +52,11 @@ pub async fn working_on_of(
     bot: &EntityId,
     now: jiff::Timestamp,
 ) -> Result<WorkingOn, MemoryError> {
-    let Some(value) = reads.fields(bot).await?.remove(WORKING_ON) else {
+    let Some(value) = reads.fields(bot)?.remove(WORKING_ON) else {
         return Ok(WorkingOn::Unset);
     };
     let current = reads
-        .resolve(bot)
-        .await?
+        .resolve(bot)?
         .map_or_else(|| bot.clone(), |(_, handle)| handle);
     match sessions.read(|view| view.stale_working_on(now).contains(&current)) {
         Some(false) => Ok(WorkingOn::Live(value)),
@@ -180,7 +179,7 @@ impl Jojobot {
         if matches!(moved_to_now, Ok(false)) || thing.kind() != Some(EntityKind::WORK) {
             return;
         }
-        let owner = match self.reads.fields(thing).await {
+        let owner = match self.reads.fields(thing) {
             Ok(held) => held.get("owner").cloned(),
             Err(e) => {
                 tracing::warn!(error = %e, %thing, "could not read the owner of moved work");
@@ -227,7 +226,7 @@ async fn working_on_record_of(
     reads: &Reads,
     bot: &EntityId,
 ) -> Result<Option<FactAddress>, MemoryError> {
-    let facts = match reads.recall(bot).await {
+    let facts = match reads.recall(bot) {
         Ok(facts) => facts,
         Err(MemoryError::UnknownEntity { .. }) => return Ok(None),
         Err(e) => return Err(e),
@@ -256,7 +255,7 @@ pub async fn stale_working_on_bots(
     }
     // Without the sessions State every stored value is hidden, as before.
     let mut stale = BTreeSet::new();
-    let bots = match reads.list_entities(Some(EntityKind::BOT)).await {
+    let bots = match reads.list_entities(Some(EntityKind::BOT)) {
         Ok(bots) => bots,
         Err(e) => {
             tracing::warn!(error = %e, "could not list the bots to decide working_on");
@@ -264,7 +263,7 @@ pub async fn stale_working_on_bots(
         }
     };
     for bot in bots {
-        match reads.fields(&bot.id).await {
+        match reads.fields(&bot.id) {
             Ok(held) if held.contains_key(WORKING_ON) => {}
             _ => continue,
         }
@@ -373,10 +372,7 @@ mod tests {
             .capture(declared)
             .await
             .expect("the declaration is written");
-        let mut writes = reads
-            .history(&bot, WORKING_ON)
-            .await
-            .expect("the history reads");
+        let mut writes = reads.history(&bot, WORKING_ON).expect("the history reads");
         let pointed = writes.clone();
         for write in &mut writes {
             write.run = None;
@@ -384,9 +380,8 @@ mod tests {
         }
         let chain = reads
             .claim_history(&writes[0].fact)
-            .await
             .expect("the claim chain reads");
-        let known = reads.list_entities(None).await.expect("the index reads");
+        let known = reads.list_entities(None).expect("the index reads");
         let runs = vec![summary("s001", Some("s001"))];
         let of = BTreeSet::from([work.clone()]);
         let run_of = |writes: &[FieldWrite], record: &[ClaimWrite]| {
@@ -457,11 +452,8 @@ mod tests {
             .await
             .expect("the declaration is written");
 
-        let writes = reads
-            .history(&bot, WORKING_ON)
-            .await
-            .expect("the history reads");
-        let known = reads.list_entities(None).await.expect("the index reads");
+        let writes = reads.history(&bot, WORKING_ON).expect("the history reads");
+        let known = reads.list_entities(None).expect("the index reads");
 
         let runs = vec![run];
         let found = declarations_from(
@@ -512,11 +504,8 @@ mod tests {
             .capture(declared)
             .await
             .expect("the declaration is written");
-        let writes = reads
-            .history(&bot, WORKING_ON)
-            .await
-            .expect("the history reads");
-        let known = reads.list_entities(None).await.expect("the index reads");
+        let writes = reads.history(&bot, WORKING_ON).expect("the history reads");
+        let known = reads.list_entities(None).expect("the index reads");
 
         let runs: Vec<Summary> = Vec::new();
         let found = declarations_from(

@@ -16,13 +16,13 @@ mod merge_numbering;
 async fn a_pointer_into_a_loop_of_merged_things_is_an_error_and_not_an_answer() {
     let merged = LoopWorld::make().await;
     assert!(
-        merged.harness.reads.recall(&merged.pointing).await.is_ok(),
+        merged.harness.reads.recall(&merged.pointing).is_ok(),
         "the read answers while the merges end"
     );
 
     merged.event(&merged.survivor, &merged.folded).await;
 
-    let pointing = merged.harness.reads.recall(&merged.pointing).await;
+    let pointing = merged.harness.reads.recall(&merged.pointing);
     let what = damage_of(pointing, "a pointer into a loop is damage");
     assert!(
         what.contains(merged.folded.as_str()) && what.contains(merged.survivor.as_str()),
@@ -37,14 +37,13 @@ async fn things_folded_into_each_other_are_damage_and_not_an_empty_thing() {
         .harness
         .reads
         .recall(&merged.survivor)
-        .await
         .expect("the survivor reads while the merges end");
     assert!(!held.is_empty(), "the survivor holds its claims");
 
     merged.event(&merged.survivor, &merged.folded).await;
 
     let what = damage_of(
-        merged.harness.reads.recall(&merged.survivor).await,
+        merged.harness.reads.recall(&merged.survivor),
         "a pair folded into each other is damage",
     );
     assert!(
@@ -60,7 +59,6 @@ async fn a_loop_beneath_a_survivor_is_damage_naming_the_things_in_it() {
         .harness
         .reads
         .recall(&merged.survivor)
-        .await
         .expect("the survivor reads while the merges end");
     assert!(!held.is_empty(), "the survivor holds its claims");
 
@@ -68,7 +66,7 @@ async fn a_loop_beneath_a_survivor_is_damage_naming_the_things_in_it() {
     merged.event(&merged.folded, &merged.pointing).await;
 
     let what = damage_of(
-        merged.harness.reads.recall(&merged.survivor).await,
+        merged.harness.reads.recall(&merged.survivor),
         "a loop beneath a survivor is damage",
     );
     assert!(
@@ -287,7 +285,6 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
     let moved = harness
         .reads
         .merge_events(Some(&survivor))
-        .await
         .expect("events read")
         .pop()
         .expect("the merge left an event")
@@ -322,11 +319,10 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
     let went_to = harness
         .reads
         .moved_address(&old)
-        .await
         .expect("reads")
         .expect("the address moved");
     assert_eq!(went_to.local.as_str(), "f77", "the newest event decides");
-    let listed = harness.reads.recall(&survivor).await.expect("recall reads");
+    let listed = harness.reads.recall(&survivor).expect("recall reads");
     assert!(
         listed
             .iter()
@@ -411,7 +407,6 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
     let known = memory
         .reads()
         .list_entities(None)
-        .await
         .expect("the known rows read");
     let landed = known
         .iter()
@@ -609,7 +604,6 @@ async fn a_dropped_thought_is_archived_by_the_capturing_session_in_the_real_stor
 
     let history = reads
         .claim_history(&kept.address())
-        .await
         .expect("the history reads");
     let sessions: Vec<Option<&str>> = history.iter().map(|w| w.session.as_deref()).collect();
     assert_eq!(
@@ -876,7 +870,6 @@ async fn a_bot_folded_into_another_reads_as_the_survivor_in_the_real_stores_hist
 
     let history = reads
         .claim_history(&by_folded.address())
-        .await
         .expect("the history reads");
     assert_eq!(
         history[0].bot,
@@ -885,7 +878,6 @@ async fn a_bot_folded_into_another_reads_as_the_survivor_in_the_real_stores_hist
     );
     let history = reads
         .claim_history(&by_other.address())
-        .await
         .expect("the history reads");
     assert_eq!(
         history[0].bot,

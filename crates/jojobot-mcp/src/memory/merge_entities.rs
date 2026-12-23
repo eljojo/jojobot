@@ -109,7 +109,6 @@ impl Jojobot {
         let carried = self
             .reads
             .fields(&duplicate)
-            .await
             .map_err(|e| call.declined(e))?;
         let capacity = jojobot_domain::memory::capacity::RECORD_CAPACITY;
         if let Some(number) = carried.get(capacity) {
@@ -1172,11 +1171,7 @@ mod tests {
             if racing {
                 assert_eq!(answer["wrote"], false, "{answer}");
                 assert_eq!(
-                    world
-                        .reads
-                        .fields(&EntityId("bot:marge".into()))
-                        .await
-                        .unwrap()["reports_to"],
+                    world.reads.fields(&EntityId("bot:marge".into())).unwrap()["reports_to"],
                     "bot:lisa"
                 );
             } else {

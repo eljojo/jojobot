@@ -376,7 +376,6 @@ impl Served {
         }
         self.reads
             .recall(&bot)
-            .await
             .expect("the bot reads")
             .into_iter()
             .filter(|fact| written.contains(&fact.id))
@@ -1892,7 +1891,6 @@ mod log_boot_tests {
         let held: Vec<String> = harness
             .reads
             .list_entities(None)
-            .await
             .expect("the list answers")
             .into_iter()
             .map(|entity| entity.id.to_string())
@@ -1903,11 +1901,7 @@ mod log_boot_tests {
                 "{wanted} is seeded: {held:?}"
             );
         }
-        let declared = harness
-            .reads
-            .declared_types()
-            .await
-            .expect("the types answer");
+        let declared = harness.reads.declared_types().expect("the types answer");
         for shipped in crate::seed::shipped_types() {
             assert!(
                 declared.iter().any(|held| held.name == shipped.name),

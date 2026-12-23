@@ -192,7 +192,7 @@ async fn a_capture_over_the_real_store_spends_its_id_and_reads_back() {
         Some(format!(r#"{{"address":"{}"}}"#, fact.address()).as_str()),
         "the ledger holds the address the write landed"
     );
-    let held = world.reads().recall(&world.homer).await.expect("reads");
+    let held = world.reads().recall(&world.homer).expect("reads");
     assert_eq!(held.len(), 1, "{held:?}");
     assert_eq!(held[0].content, "likes donuts");
     assert_eq!(
@@ -240,7 +240,7 @@ async fn a_capture_group_over_the_real_store_spends_its_id_once_and_reads_back()
         Some(format!(r#"{{"addresses":[{}]}}"#, addresses.join(",")).as_str()),
         "the ledger holds both addresses"
     );
-    let held = world.reads().recall(&world.homer).await.expect("reads");
+    let held = world.reads().recall(&world.homer).expect("reads");
     assert_eq!(held.len(), 2, "{held:?}");
     assert_eq!(
         world.batches().await,
@@ -290,7 +290,7 @@ async fn an_edit_over_the_real_store_spends_its_id_and_reads_back() {
         world.landed_of("beta").is_some(),
         "the ledger holds the id the edit spent"
     );
-    let held = world.reads().recall(&world.homer).await.expect("reads");
+    let held = world.reads().recall(&world.homer).expect("reads");
     assert_eq!(held.len(), 1, "{held:?}");
     assert_eq!(held[0].content, "likes jam");
     world.finish().await;
@@ -403,11 +403,7 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
             )
         }))
     });
-    let served = world
-        .reads()
-        .fields(&world.role)
-        .await
-        .expect("the role reads");
+    let served = world.reads().fields(&world.role).expect("the role reads");
     assert_eq!(
         served.get(ROLE_CLAIMED_AT),
         Some(&renewed.to_string()),

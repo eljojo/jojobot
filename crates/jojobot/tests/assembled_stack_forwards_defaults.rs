@@ -35,7 +35,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     // A supplied record's own field is served by `fields`.
     let loops = reads
         .fields(&EntityId("view:loops".into()))
-        .await
         .expect("the reads answer");
     assert_eq!(
         loops.get("selects").map(String::as_str),
@@ -49,7 +48,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let defrag = EntityId(jojobot_mcp::seed::DEFRAG_BOT.to_string());
     let served = reads
         .fields(&defrag)
-        .await
         .expect("the reads answer")
         .get("one_liner")
         .cloned()
@@ -57,7 +55,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     assert_eq!(
         reads
             .echoed_defaults(&defrag, &fields(&[("one_liner", served.as_str())]))
-            .await
             .expect("the reads answer"),
         vec!["one_liner".to_string()],
         "a value equal to a shipped default is named"
@@ -65,7 +62,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     assert!(
         reads
             .echoed_defaults(&defrag, &fields(&[("one_liner", "something else")]))
-            .await
             .expect("the reads answer")
             .is_empty(),
         "a value that is not today's default is never named"
@@ -76,7 +72,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
                 &EntityId("view:loops".into()),
                 &fields(&[("selects", "rhythm")]),
             )
-            .await
             .expect("the reads answer"),
         vec!["selects".to_string()],
         "a shipped record's own field is named the same way"
@@ -208,7 +203,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let chains = booted
         .reads
         .claim_histories(&delta)
-        .await
         .expect("claim_histories answers");
     assert_eq!(
         chains.get(&derived.id).map(Vec::len),
@@ -247,7 +241,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let chains = booted
         .reads
         .claim_histories(&delta)
-        .await
         .expect("claim_histories answers");
     let content = &chains[&derived.id][0].content;
     assert_eq!(content, "delta boiled @thing:teapot");
@@ -262,7 +255,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let single = booted
         .reads
         .claim_history(&derived.address())
-        .await
         .expect("claim_history answers");
     assert_eq!(
         single
@@ -284,7 +276,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let versions = booted
         .reads
         .entity_history(&piano)
-        .await
         .expect("entity_history answers");
     assert_eq!(
         versions.len(),
@@ -317,7 +308,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         booted
             .reads
             .fields(&alpha)
-            .await
             .expect("fields answer")
             .get("due_on")
             .map(String::as_str),
@@ -340,7 +330,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         booted
             .reads
             .fields(&beta)
-            .await
             .expect("fields answer")
             .get("due_on")
             .map(String::as_str),
@@ -353,15 +342,13 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         booted
             .reads
             .fields(&alpha)
-            .await
             .expect("the merged-away handle still answers"),
-        booted.reads.fields(&beta).await.expect("fields answer"),
+        booted.reads.fields(&beta).expect("fields answer"),
         "the merged-away handle answers as the survivor does"
     );
     let events = booted
         .reads
         .merge_events(Some(&beta))
-        .await
         .expect("the events read");
     assert_eq!(events.len(), 1, "the event the merge kept: {events:?}");
     let withdrawn = booted
@@ -398,7 +385,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         booted
             .reads
             .fields(&piano)
-            .await
             .expect("fields")
             .get("pair_note")
             .map(String::as_str),
@@ -408,7 +394,7 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
 
     assert_eq!(taken_back.retracted.status, FactStatus::Archived);
     assert_eq!(beside.content, "the note, said again");
-    let pair = booted.reads.recall(&piano).await.expect("the pair reads");
+    let pair = booted.reads.recall(&piano).expect("the pair reads");
     assert!(
         pair.iter()
             .any(|claim| claim.id == withdrawn.id && claim.status == FactStatus::Archived)
@@ -436,11 +422,7 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     assert_eq!(made.id, cart);
     assert_eq!(first.content, "the handcart starts empty");
     assert_eq!(
-        booted
-            .reads
-            .fields(&cart)
-            .await
-            .expect("the first key reads")["pair_note"],
+        booted.reads.fields(&cart).expect("the first key reads")["pair_note"],
         "empty"
     );
     let (changed, next) = booted
@@ -466,7 +448,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let listed = booted
         .reads
         .list_entities(None)
-        .await
         .expect("the edited thing reads");
     assert_eq!(
         listed
@@ -477,18 +458,10 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         "Loaded handcart"
     );
     assert_eq!(
-        booted
-            .reads
-            .fields(&cart)
-            .await
-            .expect("the second key reads")["pair_note"],
+        booted.reads.fields(&cart).expect("the second key reads")["pair_note"],
         "loaded"
     );
-    let claims = booted
-        .reads
-        .recall(&cart)
-        .await
-        .expect("both companions read");
+    let claims = booted.reads.recall(&cart).expect("both companions read");
     assert!(
         claims
             .iter()

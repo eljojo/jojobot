@@ -166,7 +166,6 @@ async fn retained_fold_fields_keep_clears_and_class_membership() {
     let read = world
         .reads
         .recall(&home)
-        .await
         .expect("recall")
         .into_iter()
         .find(|read| read.id.as_str() == "f1")
@@ -190,11 +189,7 @@ async fn retained_fold_fields_keep_clears_and_class_membership() {
             .into_iter()
             .collect()
     );
-    let history = world
-        .reads
-        .history(&home, "cleared")
-        .await
-        .expect("history");
+    let history = world.reads.history(&home, "cleared").expect("history");
     assert_eq!(
         history
             .iter()
@@ -293,11 +288,7 @@ async fn retained_fold_history_keeps_the_winner_and_each_sides_order() {
             &before[..],
             "a logical merge must not rewrite retained batches"
         );
-        let history = world
-            .reads
-            .history(&survivor, "tone")
-            .await
-            .expect("history");
+        let history = world.reads.history(&survivor, "tone").expect("history");
         let values: Vec<_> = history
             .iter()
             .map(|write| write.value.as_deref().expect("value"))
@@ -307,7 +298,6 @@ async fn retained_fold_history_keeps_the_winner_and_each_sides_order() {
             world
                 .reads
                 .fields(&survivor)
-                .await
                 .expect("fields")
                 .get("tone")
                 .map(String::as_str),

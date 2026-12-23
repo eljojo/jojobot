@@ -250,10 +250,7 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
         (true, true),
         "the first call stores the claim and spends the id"
     );
-    assert_eq!(
-        memory.reads.recall(&milhouse).await.expect("recall").len(),
-        1
-    );
+    assert_eq!(memory.reads.recall(&milhouse).expect("recall").len(), 1);
     let held = ledger
         .lookup(&first.bot, &first.id)
         .await
@@ -293,7 +290,7 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
         "a spent id stores nothing"
     );
     assert_eq!(
-        memory.reads.recall(&milhouse).await.expect("recall").len(),
+        memory.reads.recall(&milhouse).expect("recall").len(),
         1,
         "the second claim was rolled back with its row"
     );
@@ -309,10 +306,7 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
         .await,
         (true, true)
     );
-    assert_eq!(
-        memory.reads.recall(&milhouse).await.expect("recall").len(),
-        2
-    );
+    assert_eq!(memory.reads.recall(&milhouse).expect("recall").len(), 2);
     assert_eq!(rows(&pool).await, 2);
 
     // ── a capture outside a scope spends nothing ────────────────────────────
@@ -788,7 +782,7 @@ async fn the_calls_that_lose_a_race_under_one_id_are_told_to_send_it_again() {
             "round {round}: exactly one call spent the id"
         );
         assert_eq!(
-            memory.reads.recall(&milhouse).await.expect("recall").len(),
+            memory.reads.recall(&milhouse).expect("recall").len(),
             round + 1,
             "round {round}: exactly one claim was stored"
         );
@@ -900,7 +894,7 @@ async fn a_call_that_loses_at_the_commit_under_one_id_is_told_to_send_it_again()
         }
         assert_eq!(winners, 1, "stop {stop}: exactly one call spent the id");
         assert_eq!(
-            memory.reads.recall(&milhouse).await.expect("recall").len(),
+            memory.reads.recall(&milhouse).expect("recall").len(),
             stop + 1,
             "stop {stop}: exactly one claim was stored"
         );
@@ -990,10 +984,7 @@ async fn an_id_is_a_repeat_only_while_it_is_kept() {
         (true, true),
         "a different write under an id past the window stores and spends it again"
     );
-    assert_eq!(
-        later.reads.recall(&milhouse).await.expect("recall").len(),
-        2
-    );
+    assert_eq!(later.reads.recall(&milhouse).expect("recall").len(), 2);
 
     // ── the reused id is a generation of its own, and the log says so ───────
     let generations: Vec<u64> = jojobot_adapters::testing::ledger_events(&pool)
@@ -1229,12 +1220,7 @@ async fn a_claim_that_fails_before_it_inserts_leaves_the_request_for_the_next_co
         .expect("the table comes back");
     assert_eq!(rows(&pool).await, 0, "the refused write left no event");
     assert!(
-        memory
-            .reads
-            .recall(&milhouse)
-            .await
-            .expect("recall")
-            .is_empty(),
+        memory.reads.recall(&milhouse).expect("recall").is_empty(),
         "and no claim"
     );
     // The same call, committing again: it can take the request, and spends it.
@@ -1294,11 +1280,10 @@ async fn two_merges_under_one_id_leave_one_event() {
     let events = memory
         .reads
         .merge_events(Some(&survivor))
-        .await
         .expect("the events read");
     assert_eq!(events.len(), 1, "one event: {events:?}");
     assert_eq!(events[0].folded, first);
-    let rows = memory.reads.list_entities(None).await.expect("lists");
+    let rows = memory.reads.list_entities(None).expect("lists");
     assert!(
         rows.iter()
             .any(|e| e.id == second && e.merged_into.is_none()),
@@ -1426,7 +1411,7 @@ async fn each_part_is_stored_with_its_own_row_and_the_id_is_spent_when_the_verb_
         "a part with a row stores nothing"
     );
     assert_eq!(
-        memory.reads.recall(&milhouse).await.expect("recall").len(),
+        memory.reads.recall(&milhouse).expect("recall").len(),
         2,
         "the repeated part was rolled back with its row"
     );
@@ -1966,7 +1951,7 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
     assert_eq!(parts[0].part, "entry");
 
     // The resend of each write is refused and stores nothing.
-    let facts_before = memory.reads.recall(&milhouse).await.expect("recall").len();
+    let facts_before = memory.reads.recall(&milhouse).expect("recall").len();
     let (refused, spent) = spending(
         "capture",
         "r-memory",
@@ -1975,7 +1960,7 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
     .await;
     assert!(refused.is_err() && !spent, "the memory resend is refused");
     assert_eq!(
-        memory.reads.recall(&milhouse).await.expect("recall").len(),
+        memory.reads.recall(&milhouse).expect("recall").len(),
         facts_before
     );
     let (refused, spent) =

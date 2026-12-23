@@ -18,7 +18,7 @@ impl ReadsLeft {
         &self,
         reads: &jojobot_domain::log::claims::Reads,
     ) -> jojobot_domain::memory::kinds::KindSet {
-        match reads.kind_set().await {
+        match reads.kind_set() {
             Ok(kinds) => kinds,
             Err(error) => {
                 self.left(RECEIPT_KINDS, "kind_set", &error);

@@ -428,7 +428,6 @@ async fn set_told_underneath(story: &Story, bot: &str, told: &[String], what: &s
     let reads = story.reads();
     let ledger = reads
         .recall(&handle)
-        .await
         .expect("delta reads")
         .into_iter()
         .find(|fact| is_release_notes_record(&fact.fields))
@@ -618,7 +617,7 @@ async fn archiving_a_bots_first_claim_leaves_its_ledger_and_it_is_sent_nothing()
 
     // The caller's claim carries no ledger key.
     let marge = EntityId("bot:marge".into());
-    let held = story.reads().recall(&marge).await.expect("marge reads");
+    let held = story.reads().recall(&marge).expect("marge reads");
     let first = held
         .iter()
         .find(|fact| fact.address().to_string() == claim)

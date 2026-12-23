@@ -209,7 +209,7 @@ impl Jojobot {
         &self,
         subject: &EntityId,
     ) -> Result<Vec<Fact>, Option<MemoryError>> {
-        match self.reads.recall(subject).await {
+        match self.reads.recall(subject) {
             Ok(held) => Ok(held),
             Err(failed) if refuses_on(&failed) => Err(Some(failed)),
             Err(unserved) => {
@@ -274,14 +274,14 @@ impl Jojobot {
             Ok(id) => id,
             Err(e) => return missed(e),
         };
-        let scanned = match self.reads.scan_entity(&id).await {
+        let scanned = match self.reads.scan_entity(&id) {
             Ok(Some(scanned)) => scanned,
             Ok(None) => {
                 let current = match self.current_handle(&id).await {
                     Ok(current) => current,
                     Err(e) => return missed(e),
                 };
-                match self.reads.scan_entity(&current).await {
+                match self.reads.scan_entity(&current) {
                     Ok(Some(scanned)) => scanned,
                     Ok(None) => return Ok(None),
                     Err(e) => return missed(e),
@@ -668,7 +668,7 @@ mod tests {
                 .expect("the record lands")
                 .written()
                 .expect("not blocked");
-            let scan = memory.reads.scan().await.expect("the stored records read");
+            let scan = memory.reads.scan().expect("the stored records read");
             let doc = scan
                 .iter()
                 .find(|doc| {
@@ -705,7 +705,7 @@ mod tests {
                 .expect("not blocked");
             addresses.push(fact.address().to_string());
         }
-        let scan = memory.reads.scan().await.expect("the stored records read");
+        let scan = memory.reads.scan().expect("the stored records read");
         let doc = scan
             .iter()
             .find(|doc| {
@@ -817,7 +817,6 @@ mod tests {
             memory
                 .reads
                 .list_entities(None)
-                .await
                 .expect("the roster reads")
                 .into_iter()
                 .find(|entity| &entity.id == id)

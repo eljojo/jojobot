@@ -107,26 +107,26 @@ impl LogMemory {
         &self,
         kind: Option<m::EntityKind>,
     ) -> Result<Vec<m::Entity>, MemoryError> {
-        self.reads.list_entities(kind).await
+        self.reads.list_entities(kind)
     }
 
     pub async fn former_handles(&self) -> Result<Vec<m::FormerHandle>, MemoryError> {
-        self.reads.former_handles().await
+        self.reads.former_handles()
     }
 
     pub async fn backing(
         &self,
         entity: &EntityId,
     ) -> Result<BTreeMap<String, m::FieldBacking>, MemoryError> {
-        self.reads.backing(entity).await
+        self.reads.backing(entity)
     }
 
     pub async fn built_on(&self, source: &m::FactAddress) -> Result<Vec<m::Fact>, MemoryError> {
-        self.reads.built_on(source).await
+        self.reads.built_on(source)
     }
 
     pub async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        self.reads.thought_writers(thread).await
+        self.reads.thought_writers(thread)
     }
 
     pub async fn keys_holding(
@@ -135,15 +135,15 @@ impl LogMemory {
         test: &m::filter::Test,
         kind: Option<m::EntityKind>,
     ) -> Result<Vec<EntityId>, MemoryError> {
-        self.reads.keys_holding(key, test, kind).await
+        self.reads.keys_holding(key, test, kind)
     }
 
     pub async fn referring_to(&self, target: &EntityId) -> Result<Vec<m::Fact>, MemoryError> {
-        self.reads.referring_to(target).await
+        self.reads.referring_to(target)
     }
 
     pub async fn children(&self, parent: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        self.reads.children(parent).await
+        self.reads.children(parent)
     }
 
     pub async fn update_entity(
@@ -199,7 +199,7 @@ impl LogMemory {
     }
 
     pub async fn recall(&self, subject: &EntityId) -> Result<Vec<m::Fact>, MemoryError> {
-        self.reads.recall(subject).await
+        self.reads.recall(subject)
     }
 
     pub async fn update_fact(
@@ -216,68 +216,68 @@ impl LogMemory {
         entity: &EntityId,
         key: &str,
     ) -> Result<Vec<m::FieldWrite>, MemoryError> {
-        self.reads.history(entity, key).await
+        self.reads.history(entity, key)
     }
 
     pub async fn claim_history(
         &self,
         address: &m::FactAddress,
     ) -> Result<Vec<m::ClaimWrite>, MemoryError> {
-        self.reads.claim_history(address).await
+        self.reads.claim_history(address)
     }
 
     pub async fn entity_history(
         &self,
         entity: &EntityId,
     ) -> Result<Vec<m::EntityVersion>, MemoryError> {
-        self.reads.entity_history(entity).await
+        self.reads.entity_history(entity)
     }
 
     pub async fn keys_kept_off_the_thing(
         &self,
         address: &m::FactAddress,
     ) -> Result<std::collections::BTreeSet<String>, MemoryError> {
-        self.reads.keys_kept_off_the_thing(address).await
+        self.reads.keys_kept_off_the_thing(address)
     }
 
     pub async fn claim_histories(
         &self,
         entity: &EntityId,
     ) -> Result<std::collections::HashMap<m::FactId, Vec<m::ClaimWrite>>, MemoryError> {
-        self.reads.claim_histories(entity).await
+        self.reads.claim_histories(entity)
     }
 
     pub async fn merge_events(
         &self,
         entity: Option<&EntityId>,
     ) -> Result<Vec<m::MergeEvent>, MemoryError> {
-        self.reads.merge_events(entity).await
+        self.reads.merge_events(entity)
     }
 
     pub async fn moved_address(
         &self,
         address: &m::FactAddress,
     ) -> Result<Option<m::FactAddress>, MemoryError> {
-        self.reads.moved_address(address).await
+        self.reads.moved_address(address)
     }
 
     pub async fn unmapped_claims(
         &self,
         entity: &EntityId,
     ) -> Result<Vec<m::unmapped::UnmappedClaim>, MemoryError> {
-        self.reads.unmapped_claims(entity).await
+        self.reads.unmapped_claims(entity)
     }
 
     pub async fn key_trails(&self, entity: &EntityId) -> Result<m::KeyTrails, MemoryError> {
-        self.reads.key_trails(entity).await
+        self.reads.key_trails(entity)
     }
 
     pub async fn fields(&self, entity: &EntityId) -> Result<BTreeMap<String, String>, MemoryError> {
-        self.reads.fields(entity).await
+        self.reads.fields(entity)
     }
 
     pub async fn field_ages(&self, entity: &EntityId) -> Result<m::FieldAges, MemoryError> {
-        self.reads.field_ages(entity).await
+        self.reads.field_ages(entity)
     }
 
     pub async fn record_app_event(
@@ -294,7 +294,6 @@ impl LogMemory {
     ) -> Vec<String> {
         self.reads
             .echoed_defaults(entity, fields)
-            .await
             .unwrap_or_default()
     }
 
@@ -335,18 +334,18 @@ impl LogMemory {
     }
 
     pub async fn scan(&self) -> Result<Vec<m::search::DocScan>, MemoryError> {
-        self.reads.scan().await
+        self.reads.scan()
     }
 
     pub async fn scan_entity(
         &self,
         entity: &EntityId,
     ) -> Result<Option<m::search::DocScan>, MemoryError> {
-        self.reads.scan_entity(entity).await
+        self.reads.scan_entity(entity)
     }
 
     pub async fn names(&self, wanted: &m::Wanted) -> Result<Option<m::Names>, MemoryError> {
-        self.reads.names(wanted).await
+        self.reads.names(wanted)
     }
 
     pub fn claims_lender(&self) -> Option<std::sync::Arc<dyn FamilyLender>> {
@@ -362,24 +361,24 @@ impl LogMemory {
     }
 
     pub async fn declared_types(&self) -> Result<Vec<m::types::DeclaredType>, MemoryError> {
-        self.reads.declared_types().await
+        self.reads.declared_types()
     }
 
     pub async fn declared_types_shared(
         &self,
     ) -> Result<std::sync::Arc<Vec<m::types::DeclaredType>>, MemoryError> {
-        self.reads.declared_types_shared().await
+        self.reads.declared_types_shared()
     }
 
     pub async fn displaced_type(
         &self,
         name: &str,
     ) -> Result<Option<m::types::Displaced>, MemoryError> {
-        self.reads.displaced_type(name).await
+        self.reads.displaced_type(name)
     }
 
     pub async fn declared_kinds(&self) -> Result<Vec<(String, m::types::Origin)>, MemoryError> {
-        self.reads.declared_kinds().await
+        self.reads.declared_kinds()
     }
 
     /// The renewals of a heartbeat home: the log world keeps none.

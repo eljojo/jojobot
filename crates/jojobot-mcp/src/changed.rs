@@ -599,7 +599,7 @@ impl crate::Jojobot {
         // for a thing's own handle, and a write that was sent a number would
         // otherwise see no thing before it and report an edit as a creation.
         let id = self.row_handle(id).await.map_err(|_| ())?;
-        self.reads.scan_entity(&id).await.map_err(|_| ())
+        self.reads.scan_entity(&id).map_err(|_| ())
     }
 
     /// **What a call changed on one thing**, given its state before the call.

@@ -86,10 +86,7 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
     let reads = booted.reads.clone();
 
     let stray = FactAddress::new(apu.clone(), FactId("f9".into()));
-    let named = reads
-        .unmapped_claims(&homer)
-        .await
-        .expect("the reads answer");
+    let named = reads.unmapped_claims(&homer).expect("the reads answer");
     assert_eq!(
         named.iter().map(|claim| &claim.address).collect::<Vec<_>>(),
         vec![&stray],
@@ -98,18 +95,16 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
     assert!(
         reads
             .unmapped_claims(&apu)
-            .await
             .expect("the reads answer")
             .is_empty(),
         "the folded thing names nothing of its own"
     );
     let history = reads
         .claim_history(&stray)
-        .await
         .expect("the address named reads the claim");
     assert_eq!(history.len(), 1, "{history:?}");
     // The positive half: what the survivor serves is untouched.
-    let served = reads.recall(&homer).await.expect("recall reads");
+    let served = reads.recall(&homer).expect("recall reads");
     assert!(
         served.iter().all(|fact| fact.content != "a stray claim"),
         "the stray claim is not served as a claim of the survivor: {served:?}"

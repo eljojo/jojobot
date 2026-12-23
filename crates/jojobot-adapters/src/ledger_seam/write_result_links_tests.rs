@@ -43,7 +43,6 @@ async fn a_capture_answers_the_links_a_later_read_serves() {
 
     let read = reads_of(&seam)
         .recall(&homer)
-        .await
         .expect("the State reads")
         .into_iter()
         .find(|fact| fact.id == answered.id)
@@ -93,7 +92,6 @@ async fn an_edit_answers_replaced_and_cleared_links_as_a_read_serves_them() {
 
     let read = reads_of(&seam)
         .recall(&homer)
-        .await
         .expect("the State reads")
         .into_iter()
         .find(|fact| fact.id == first.id)
@@ -142,7 +140,6 @@ async fn a_capture_naming_a_renamed_target_answers_the_current_handle() {
 
     let read = reads_of(&seam)
         .recall(&homer)
-        .await
         .expect("the State reads")
         .into_iter()
         .find(|fact| fact.id == answered.id)
@@ -173,7 +170,6 @@ async fn a_handle_listed_twice_in_a_field_is_one_link() {
 
     let read = reads_of(&seam)
         .recall(&homer)
-        .await
         .expect("the State reads")
         .into_iter()
         .find(|fact| fact.id == answered.id)
@@ -223,7 +219,6 @@ async fn field_writes_hold_exactly_the_named_links_and_no_loose_text_link() {
         );
         let read = reads_of(&seam)
             .recall(&homer)
-            .await
             .expect("the State reads")
             .into_iter()
             .find(|fact| fact.id == captured.id)

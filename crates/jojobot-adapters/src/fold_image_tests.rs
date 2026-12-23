@@ -72,18 +72,10 @@ async fn the_history_of_a_claim_with_no_mention_reads_no_roster() {
     }
 
     jojobot_domain::log::claims::State::reset_listings_examined();
-    harness
-        .reads
-        .list_entities(None)
-        .await
-        .expect("the roster reads");
+    harness.reads.list_entities(None).expect("the roster reads");
     assert!(jojobot_domain::log::claims::State::listings_examined() > 0);
     jojobot_domain::log::claims::State::reset_listings_examined();
-    let chains = harness
-        .reads
-        .claim_histories(&plain)
-        .await
-        .expect("histories");
+    let chains = harness.reads.claim_histories(&plain).expect("histories");
     assert_eq!(
         jojobot_domain::log::claims::State::listings_examined(),
         0,
@@ -97,7 +89,7 @@ async fn the_history_of_a_claim_with_no_mention_reads_no_roster() {
     for (about, fact) in [(&mentioning, &written[1]), (&in_details, &written[2])] {
         // A fresh read handle resolves the stored marks through the State reader.
         let fresh = harness.reads.clone();
-        let chains = fresh.claim_histories(about).await.expect("histories");
+        let chains = fresh.claim_histories(about).expect("histories");
         let rendered = &chains[&fact.id][0];
         let text = format!(
             "{} {}",
@@ -170,7 +162,6 @@ async fn a_holder_query_serves_every_thing_from_the_state() {
     let held = harness
         .reads
         .keys_holding("agent", &test, None)
-        .await
         .expect("who holds");
     for id in [&role, &survivor, &plain] {
         assert!(held.contains(id), "{id:?} holds: {held:?}");
@@ -181,7 +172,6 @@ async fn a_holder_query_serves_every_thing_from_the_state() {
     let held = replay
         .reads
         .keys_holding("agent", &test, None)
-        .await
         .expect("a thing the State serves is not read from the store");
     for id in [&role, &survivor, &plain] {
         assert!(held.contains(id), "{id:?} holds: {held:?}");

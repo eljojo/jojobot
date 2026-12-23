@@ -43,7 +43,6 @@ async fn a_boot_declares_the_kinds_before_the_permanent_id_pass_reads_them() {
     let declared = booted
         .reads
         .declared_kinds()
-        .await
         .expect("the State's kinds read");
     assert!(
         declared.contains(&("walrus".to_string(), Origin::Declared)),

@@ -49,7 +49,6 @@ async fn bake(memory: &LogHarness, handle: &str, said: &str, fields: &[(&str, &s
     if !memory
         .reads
         .list_entities(None)
-        .await
         .expect("listing")
         .iter()
         .any(|e| e.id == id)
@@ -113,7 +112,6 @@ async fn a_stored_counter_on_a_describing_key_does_not_fold_onto_the_thing() {
         let fields = memory
             .reads
             .fields(&EntityId(handle.clone()))
-            .await
             .expect("fields reads");
         assert!(
             !fields.contains_key(key),
@@ -154,7 +152,7 @@ async fn declaring_a_describing_key_is_refused_and_a_stored_type_redeclared_with
         .declare_type(redeclared, None)
         .await
         .expect("the stored type is re-declared without the key");
-    let held = memory.reads.declared_types().await.expect("types read");
+    let held = memory.reads.declared_types().expect("types read");
     let pantry = held
         .iter()
         .find(|t| t.name == "legacy-pantry")

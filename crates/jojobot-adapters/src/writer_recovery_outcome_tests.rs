@@ -122,7 +122,7 @@ async fn writer_recovery_a_capture_whose_receipt_was_lost_is_answered_and_served
     // The claims live in the log and the State, so the published image is what
     // holds them: the lost capture landed once and every other thing kept its ten.
     for id in &seeded {
-        let held = reads.recall(id).await.expect("published").len();
+        let held = reads.recall(id).expect("published").len();
         assert_eq!(held, if id == &seeded[0] { 11 } else { 10 }, "{id}");
     }
     assert_eq!(counted.calls(), 0, "recovery discarded the image");

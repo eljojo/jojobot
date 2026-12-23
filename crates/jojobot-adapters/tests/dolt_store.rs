@@ -457,7 +457,6 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
     let current = memory
         .reads
         .declared_types()
-        .await
         .expect("the declarations read")
         .into_iter()
         .find(|declared| declared.name == "recipe")
@@ -688,11 +687,7 @@ async fn an_alias_survives_a_rename_and_a_search_still_finds_it_by_nickname() {
         .written()
         .expect("nothing collides with it");
 
-    let entities = world
-        .reads
-        .list_entities(None)
-        .await
-        .expect("list_entities ok");
+    let entities = world.reads.list_entities(None).expect("list_entities ok");
     let renamed = entities
         .iter()
         .find(|e| e.id == now)
@@ -806,7 +801,6 @@ async fn a_merge_that_would_leave_a_bot_above_itself_is_refused_in_every_shape()
             let sigma = memory
                 .reads
                 .fields(&EntityId("bot:sigma".into()))
-                .await
                 .expect("the fields read");
             assert!(
                 sigma
@@ -872,7 +866,6 @@ async fn a_rename_near_the_handle_length_limit_still_lands() {
     let former = writer
         .reads
         .former_handles()
-        .await
         .expect("the former handles read");
     assert!(
         former.iter().any(|kept| kept.former == was),
@@ -964,7 +957,6 @@ async fn the_substrate_keeps_what_a_correction_overwrote() {
 
     let kept: Vec<String> = reads
         .claim_history(&claim.address())
-        .await
         .expect("the chain is readable")
         .into_iter()
         .map(|write| write.content)
@@ -981,7 +973,6 @@ async fn the_substrate_keeps_what_a_correction_overwrote() {
     // **The negative.** A claim nobody corrected carries one write.
     let alone = reads
         .claim_history(&alone_claim.address())
-        .await
         .expect("the chain is readable")
         .len();
     assert_eq!(
@@ -993,7 +984,6 @@ async fn the_substrate_keeps_what_a_correction_overwrote() {
     let read = memory
         .reads
         .recall(&subject)
-        .await
         .expect("a plain read")
         .into_iter()
         .map(|f| f.content)
@@ -1136,7 +1126,7 @@ async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_follows_a_renam
         .expect("the rename lands")
         .written()
         .expect("nothing collides with the new handle");
-    let fields = reads.fields(&holder).await.expect("fields reads");
+    let fields = reads.fields(&holder).expect("fields reads");
     assert_eq!(fields["blocks"], renamed.to_string(), "{fields:?}");
 }
 
@@ -1175,7 +1165,6 @@ async fn a_receipt_a_claim_settled_with_is_read_back_from_the_state() {
     let receipt = || async {
         reads
             .recall(&subject)
-            .await
             .expect("the claim reads")
             .remove(0)
             .receipt
@@ -1294,7 +1283,6 @@ async fn a_member_named_by_its_number_is_read_through_the_fold() {
     let read = folded
         .reads
         .fields(&EntityId(format!("{collection}/2")))
-        .await
         .expect("a number a member holds resolves through the fold");
     assert_eq!(
         read.get("title").map(String::as_str),
@@ -1475,7 +1463,6 @@ async fn a_write_keeps_its_references_and_marks_in_the_state() {
         .expect("nothing blocks it");
     let kept = reads
         .claim_history(&claim.address())
-        .await
         .expect("the writes read");
     assert_eq!(kept[0].refs, Some(vec![pointed]));
     assert_eq!(kept[0].stands_for, Some(Vec::new()));
@@ -1517,11 +1504,7 @@ async fn what_sits_under_a_supplied_record_answers_over_the_real_store() {
     let served = jojobot_adapters::testing::TestStore::knowing(&pool, supplied).await;
 
     assert_eq!(
-        served
-            .reads
-            .children(&shipped)
-            .await
-            .expect("the read answers"),
+        served.reads.children(&shipped).expect("the read answers"),
         Vec::<EntityId>::new(),
         "a supplied record nothing sits under answers with none rather than a miss",
     );
@@ -1536,11 +1519,7 @@ async fn what_sits_under_a_supplied_record_answers_over_the_real_store() {
         .written()
         .expect("nothing collides with it");
     assert_eq!(
-        served
-            .reads
-            .children(&shipped)
-            .await
-            .expect("the read answers"),
+        served.reads.children(&shipped).expect("the read answers"),
         vec![under],
         "the child under a supplied record came back empty over the real store",
     );
@@ -1662,7 +1641,6 @@ async fn an_edit_does_not_re_stamp_the_claims_own_moment() {
     let stamped_at = || async {
         reads
             .recall(&subject)
-            .await
             .expect("the State reads the thing")
             .into_iter()
             .find(|fact| fact.id == claim.id)
@@ -1750,7 +1728,7 @@ async fn a_folded_values_backing_carries_the_note_its_record_carries() {
         .written()
         .expect("the guard waves it through");
 
-    let backing = memory.reads.backing(&subject).await.expect("backing reads");
+    let backing = memory.reads.backing(&subject).expect("backing reads");
 
     let moved_in = backing
         .get("moved_in")
@@ -1819,7 +1797,6 @@ async fn a_store_acting_out_a_day_stamps_that_day() {
 
     let taken_in = reads
         .recall(&subject)
-        .await
         .expect("the State reads the thing")
         .into_iter()
         .find(|fact| fact.id == claim.id)
@@ -1833,7 +1810,6 @@ async fn a_store_acting_out_a_day_stamps_that_day() {
 
     let written_at = reads
         .claim_history(&claim.address())
-        .await
         .expect("the chain is readable")
         .into_iter()
         .next()
@@ -1953,7 +1929,6 @@ async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
     let lease_writes = || async {
         reads
             .history(&role, ROLE_CLAIMED_AT)
-            .await
             .expect("the writes of the lease moment read")
             .len()
     };
@@ -2017,7 +1992,6 @@ async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
         let asked = folded
             .reads
             .keys_holding(ROLE_CLAIMED_AT, &test, None)
-            .await
             .expect("who holds");
         let read = holding_by_reading(log_contract(&folded).reads(), ROLE_CLAIMED_AT, &test, None)
             .await
@@ -2027,7 +2001,6 @@ async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
     let claim_holders = folded
         .reads
         .keys_holding(ROLE_CLAIMED_AT, &Test::Equals(t0.to_string()), None)
-        .await
         .expect("who holds");
     assert!(
         claim_holders.contains(&survivor),
@@ -2036,7 +2009,6 @@ async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
     let renewed_holders = folded
         .reads
         .keys_holding(ROLE_CLAIMED_AT, &Test::Equals(t1.to_string()), None)
-        .await
         .expect("who holds");
     assert!(
         !renewed_holders.contains(&survivor),
@@ -2177,7 +2149,6 @@ impl LeaseWorld {
         self.folded
             .reads
             .fields(&EntityId(handle.into()))
-            .await
             .expect("fields")
             .get(jojobot_domain::session::ROLE_CLAIMED_AT)
             .cloned()
@@ -2269,7 +2240,7 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     .expect("not blocked");
 
     assert_eq!(
-        reads.fields(&role).await.expect("fields").get(ROLE_HOLDER),
+        reads.fields(&role).expect("fields").get(ROLE_HOLDER),
         Some(&"delta".to_string()),
         "the claim holds the seat before it is renewed"
     );
@@ -2279,7 +2250,6 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     let writes_of_the_moment = || async {
         reads
             .history(&role, ROLE_CLAIMED_AT)
-            .await
             .expect("the moment's writes read")
     };
     let before = writes_of_the_moment().await;
@@ -2321,7 +2291,7 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     );
     // The claim's own write is read off the State: its record holds the moment it was
     // made with, the renewal added no claim, and the thing serves the renewed moment.
-    let claims = memory.reads.recall(&role).await.expect("recall ok");
+    let claims = memory.reads.recall(&role).expect("recall ok");
     assert_eq!(claims.len(), 1, "the renewal added a claim");
     assert_eq!(
         claims[0].fields.get(ROLE_CLAIMED_AT),
@@ -2332,7 +2302,6 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
         memory
             .reads
             .fields(&role)
-            .await
             .expect("fields ok")
             .get(ROLE_CLAIMED_AT),
         Some(&(t0 + jiff::SignedDuration::from_mins(6)).to_string()),
@@ -2467,12 +2436,11 @@ async fn a_field_write_joins_its_holder_to_each_target_and_referring_to_reads_th
         facts.iter().map(|f| f.address().to_string()).collect()
     };
     assert!(
-        found(reads.referring_to(&alpha).await.expect("answers"))
-            .contains(&held.address().to_string()),
+        found(reads.referring_to(&alpha).expect("answers")).contains(&held.address().to_string()),
         "the holder is found from alpha",
     );
     assert!(
-        found(reads.referring_to(&gamma).await.expect("answers")).is_empty(),
+        found(reads.referring_to(&gamma).expect("answers")).is_empty(),
         "nothing points at gamma, though the holder points at others",
     );
     // The link rows this case once read, and the one test that took them away to see
@@ -2540,7 +2508,7 @@ async fn a_merge_carries_the_links_of_the_folded_thing_to_the_survivor() {
         .await
         .expect("the fold lands");
 
-    let pointing = reads.referring_to(&alpha).await.expect("answers");
+    let pointing = reads.referring_to(&alpha).expect("answers");
     assert!(
         pointing.iter().any(|fact| fact.home == survivor),
         "the claim now on the survivor is found from alpha: {:?}",
@@ -2564,7 +2532,7 @@ async fn a_merge_carries_the_links_of_the_folded_thing_to_the_survivor() {
         "and alpha is pointed at by the survivor alone"
     );
     assert_eq!(
-        reads.fields(&survivor).await.expect("the fields read")["blocks"],
+        reads.fields(&survivor).expect("the fields read")["blocks"],
         alpha.as_str(),
         "and the survivor serves what the duplicate's write pointed at"
     );
@@ -2643,7 +2611,6 @@ async fn a_merge_of_two_things_holding_the_same_key_keeps_both_writes() {
     let writes: Vec<Option<String>> = memory
         .reads
         .history(&survivor, "status")
-        .await
         .expect("the history reads")
         .into_iter()
         .map(|write| write.value)
@@ -2658,11 +2625,7 @@ async fn a_merge_of_two_things_holding_the_same_key_keeps_both_writes() {
         "the survivor's own writes keep their places and the duplicate's follows them",
     );
     assert_eq!(
-        memory
-            .reads
-            .fields(&survivor)
-            .await
-            .expect("the fields read")["status"],
+        memory.reads.fields(&survivor).expect("the fields read")["status"],
         "done",
         "the newest write is the one the survivor holds",
     );
@@ -2736,11 +2699,7 @@ async fn latest_write_wins(survivor_day: i8, duplicate_day: i8, holds: &str) {
         .expect("the fold lands");
 
     assert_eq!(
-        survivors
-            .reads
-            .fields(&survivor)
-            .await
-            .expect("the fields read")["status"],
+        survivors.reads.fields(&survivor).expect("the fields read")["status"],
         holds,
         "the survivor's write was stamped on the {survivor_day}th and the duplicate's on the \
          {duplicate_day}th",
@@ -2831,7 +2790,6 @@ async fn a_merge_places_a_keys_writes_by_the_stamp_the_store_gave_them() {
         let writes: Vec<Option<String>> = memory
             .reads
             .history(&survivor, "status")
-            .await
             .expect("the history reads")
             .into_iter()
             .map(|write| write.value)
@@ -2842,11 +2800,7 @@ async fn a_merge_places_a_keys_writes_by_the_stamp_the_store_gave_them() {
             "when {what}, the survivor serves the writes oldest first",
         );
         assert_eq!(
-            memory
-                .reads
-                .fields(&survivor)
-                .await
-                .expect("the fields read")["status"],
+            memory.reads.fields(&survivor).expect("the fields read")["status"],
             holds,
             "when {what}, the survivor holds the newest write",
         );
@@ -2931,14 +2885,13 @@ async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_
     );
     let served = reads
         .history(&survivor, "blocks")
-        .await
         .expect("the history reads");
     assert_eq!(
         served.len(),
         2,
         "the survivor serves both writes of the key: {served:?}"
     );
-    let pointing = reads.referring_to(&alpha).await.expect("answers");
+    let pointing = reads.referring_to(&alpha).expect("answers");
     assert_eq!(
         pointing.len(),
         2,
@@ -3040,7 +2993,6 @@ async fn dolt_keeps_the_session_that_wrote_a_claim_and_holds_a_rewrite_to_it() {
     for claim in &claims {
         let first = reads
             .claim_history(&FactAddress::new(home.clone(), claim.id.clone()))
-            .await
             .expect("the chain is readable")
             .into_iter()
             .next()
@@ -3089,7 +3041,6 @@ async fn dolt_keeps_own_fields_off_the_thing_when_they_stay() {
     // here (rule 289); this reads what the class decides.
     let trails = reads
         .key_trails(&EntityId("thing:contract-stays".into()))
-        .await
         .expect("the trails read");
     let reached = |key: &str| trails.history.get(key).map_or(0, Vec::len);
     let stayed = |key: &str| {
@@ -3204,7 +3155,6 @@ async fn dolt_keeps_the_bag_each_write_was_made_under() {
     // (rule 289).
     let trails = reads
         .key_trails(&EntityId("thing:contract-bags".into()))
-        .await
         .expect("the trails read");
     let reached = |key: &str| -> Vec<bool> {
         let kept = |ordinal: u64| {
@@ -3361,7 +3311,7 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
             .await,
         Err(MemoryError::InvalidFact(_))
     ));
-    let listed = served.reads.list_entities(None).await.expect("lists");
+    let listed = served.reads.list_entities(None).expect("lists");
     assert_eq!(
         listed.iter().find(|e| e.id == id).map(|e| e.name.as_str()),
         Some("The loops view")
@@ -3431,7 +3381,7 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log_supplying(&pool, &second_build)
         .await;
     let after = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
-    let listed = after.reads.list_entities(None).await.expect("lists");
+    let listed = after.reads.list_entities(None).expect("lists");
     let name_of = |handle: &str| {
         listed
             .iter()
@@ -3509,13 +3459,12 @@ async fn a_sets_only_edit_of_a_still_supplied_record_lands_over_the_real_store()
         served
             .reads
             .fields(&handle)
-            .await
             .expect("the keys read")
             .get("note_9"),
         Some(&"kept on top".to_string()),
         "the edit's key is not on the thing"
     );
-    let recalled = served.reads.recall(&handle).await.expect("recall answers");
+    let recalled = served.reads.recall(&handle).expect("recall answers");
     assert!(
         recalled.iter().any(|fact| fact.id == landed.id),
         "the edit's claim is not in the read: {recalled:?}"
@@ -3592,7 +3541,7 @@ async fn a_name_and_aliases_set_on_a_supplied_record_are_served_back_over_the_re
     };
     let wanted = Some(("Weekly rounds".to_string(), vec!["rounds".to_string()]));
     assert_eq!(
-        wears(served.reads.list_entities(None).await.expect("lists")),
+        wears(served.reads.list_entities(None).expect("lists")),
         wanted,
         "the listing does not wear the operator's name"
     );
@@ -3601,7 +3550,7 @@ async fn a_name_and_aliases_set_on_a_supplied_record_are_served_back_over_the_re
     drop(served);
     let again = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
     assert_eq!(
-        wears(again.reads.list_entities(None).await.expect("lists")),
+        wears(again.reads.list_entities(None).expect("lists")),
         wanted,
         "the listing does not wear the operator's name after a restart"
     );
@@ -3637,7 +3586,6 @@ async fn a_claim_captured_on_a_supplied_record_is_read_back_over_the_real_store(
         served
             .reads
             .fields(&handle)
-            .await
             .expect("the keys read")
             .get("answer_9"),
         Some(&"kept on top".to_string()),
@@ -3647,7 +3595,6 @@ async fn a_claim_captured_on_a_supplied_record_is_read_back_over_the_real_store(
         served
             .reads
             .recall(&handle)
-            .await
             .expect("recall answers")
             .iter()
             .any(|fact| fact.id == landed.id),
@@ -3702,7 +3649,6 @@ async fn a_claim_that_points_at_a_supplied_record_is_read_back_by_handle_over_th
     let read = served
         .reads
         .recall(&from)
-        .await
         .expect("recall answers")
         .into_iter()
         .find(|fact| fact.id == pointing.id)
@@ -3767,17 +3713,13 @@ async fn a_legacy_write_naming_a_supplied_record_files_its_pointers_on_its_ident
     .written()
     .expect("nothing blocks the creation");
 
-    let pointing = reads
-        .referring_to(&loops)
-        .await
-        .expect("referring_to answers");
+    let pointing = reads.referring_to(&loops).expect("referring_to answers");
     assert!(
         pointing.iter().any(|fact| fact.id == landed.id),
         "the supplied record's referring_to does not name the holder: {pointing:?}"
     );
     let read = reads
         .recall(&holder)
-        .await
         .expect("recall answers")
         .into_iter()
         .find(|fact| fact.id == landed.id)
@@ -3920,7 +3862,6 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
         async move {
             memory
                 .recall(&home)
-                .await
                 .expect("recall ok")
                 .into_iter()
                 .find(|fact| fact.id == id)
@@ -3938,7 +3879,6 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
     );
     let history = reads
         .claim_history(&own.address())
-        .await
         .expect("the history reads");
     assert_eq!(
         history[0].bot,
@@ -4047,11 +3987,7 @@ async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
             .expect("the merge lands");
     }
     let compared = if merged { beta.clone() } else { alpha.clone() };
-    let served_before = folded
-        .reads
-        .fields(&compared)
-        .await
-        .expect("a read answers");
+    let served_before = folded.reads.fields(&compared).expect("a read answers");
     drop(folded);
 
     // **The restart, as the boot does it**: the claims are imported, the new writer's
@@ -4132,7 +4068,6 @@ async fn a_restore_whose_history_claim_fails_leaves_the_entity_archived() {
             memory
                 .reads
                 .list_entities(None)
-                .await
                 .expect("the listing reads")
                 .iter()
                 .find(|entity| entity.id == milhouse)
@@ -4175,7 +4110,6 @@ async fn a_restore_whose_history_claim_fails_leaves_the_entity_archived() {
         memory
             .reads
             .recall(&milhouse)
-            .await
             .expect("the claims read")
             .is_empty(),
         "no claim was written"
@@ -4202,10 +4136,7 @@ async fn a_restore_whose_history_claim_fails_leaves_the_entity_archived() {
         recorded.content
     );
     assert!(!archived(&memory).await, "the entity is back");
-    assert_eq!(
-        memory.reads.recall(&milhouse).await.expect("claims").len(),
-        1
-    );
+    assert_eq!(memory.reads.recall(&milhouse).expect("claims").len(), 1);
 
     store.stop().await;
 }
@@ -4247,7 +4178,6 @@ async fn a_rename_whose_reason_claim_fails_leaves_the_entity_at_its_old_handle()
             memory
                 .reads
                 .list_entities(None)
-                .await
                 .expect("the listing reads")
                 .into_iter()
                 .map(|entity| entity.id)
@@ -4317,7 +4247,6 @@ async fn a_rename_whose_reason_claim_fails_leaves_the_entity_at_its_old_handle()
         memory
             .reads
             .recall(&selma)
-            .await
             .expect("the claims read")
             .is_empty(),
         "no claim was written"
@@ -4340,15 +4269,7 @@ async fn a_rename_whose_reason_claim_fails_leaves_the_entity_at_its_old_handle()
         ids.contains(&resembling) && !ids.contains(&selma),
         "{ids:?}"
     );
-    assert_eq!(
-        memory
-            .reads
-            .recall(&resembling)
-            .await
-            .expect("claims")
-            .len(),
-        1
-    );
+    assert_eq!(memory.reads.recall(&resembling).expect("claims").len(), 1);
 
     store.stop().await;
 }
@@ -4433,7 +4354,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         .expect("a claim another bot writes is not refused for a full room")
         .written()
         .expect("not blocked");
-    let read = memory.reads.recall(&milhouse).await.expect("recall ok");
+    let read = memory.reads.recall(&milhouse).expect("recall ok");
     let find = |id: &jojobot_domain::memory::FactId| {
         read.iter()
             .find(|f| &f.id == id)
@@ -4508,7 +4429,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         )
         .await
         .expect("the owner may edit the claim");
-    let read = memory.reads.recall(&milhouse).await.expect("recall ok");
+    let read = memory.reads.recall(&milhouse).expect("recall ok");
     assert!(
         read.iter()
             .find(|f| f.id == foreign.id)
@@ -4571,7 +4492,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         )
         .await
         .expect("another bot's claim on the duplicate takes no seat");
-    let read = memory.reads.recall(&milhouse).await.expect("recall ok");
+    let read = memory.reads.recall(&milhouse).expect("recall ok");
     assert_eq!(
         thought_room(&read).len(),
         2,
@@ -4622,11 +4543,7 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
         .written()
         .expect("not blocked");
     assert_eq!(
-        memory
-            .reads
-            .thought_writers(&thread)
-            .await
-            .expect("writers read"),
+        memory.reads.thought_writers(&thread).expect("writers read"),
         Vec::<EntityId>::new(),
         "another bot's claim makes no writer"
     );
@@ -4643,11 +4560,7 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
         .written()
         .expect("not blocked");
     assert_eq!(
-        memory
-            .reads
-            .thought_writers(&thread)
-            .await
-            .expect("writers read"),
+        memory.reads.thought_writers(&thread).expect("writers read"),
         vec![milhouse.clone()],
         "its own thought does"
     );

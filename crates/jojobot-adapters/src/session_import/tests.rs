@@ -118,7 +118,7 @@ async fn session_import_reader_keeps_the_rows_the_legacy_adapter_emits() {
             .written()
             .unwrap();
     }
-    let known = world.reads.list_entities(None).await.unwrap();
+    let known = world.reads.list_entities(None).unwrap();
     let events = map_rows(&rows, &known, &[]).unwrap();
     let state = jojobot_domain::log::sessions::State::replay(&events).unwrap();
     let imported = jojobot_domain::log::sessions::all_sessions(&state).unwrap();

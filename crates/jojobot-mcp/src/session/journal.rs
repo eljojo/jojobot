@@ -127,7 +127,7 @@ impl Jojobot {
                         )),
                     );
                 }
-                if let Err(e) = self.reads.recall(&thing).await {
+                if let Err(e) = self.reads.recall(&thing) {
                     return memory_declined("journal", e);
                 }
                 Some(crate::memory::working_on::Declared::At(thing))
@@ -1944,7 +1944,6 @@ mod tests {
             !jojobot
                 .reads
                 .scan()
-                .await
                 .expect("scan ok")
                 .iter()
                 .any(|doc| doc.title.trim() == "Journal"),
@@ -2022,7 +2021,6 @@ mod tests {
         let before = jojobot
             .reads
             .fields(&EntityId("role:dev-dispatch".into()))
-            .await
             .expect("fields ok");
         let claimed_at_before = before
             .get("claimed_at")
@@ -2038,7 +2036,6 @@ mod tests {
         let after = jojobot
             .reads
             .fields(&EntityId("role:dev-dispatch".into()))
-            .await
             .expect("fields ok");
         assert_ne!(
             after.get("claimed_at"),
@@ -2063,7 +2060,7 @@ mod tests {
         let (jojobot, _memory, sid) = holding_dev_dispatch().await;
         let role = EntityId("role:dev-dispatch".into());
         let key = "claimed_at";
-        let written_by_the_claim = jojobot.reads.history(&role, key).await.expect("history ok");
+        let written_by_the_claim = jojobot.reads.history(&role, key).expect("history ok");
         assert_eq!(
             written_by_the_claim.len(),
             1,
@@ -2082,13 +2079,13 @@ mod tests {
             .await;
         }
 
-        let writes = jojobot.reads.history(&role, key).await.expect("history ok");
+        let writes = jojobot.reads.history(&role, key).expect("history ok");
         assert_eq!(
             writes.len(),
             1,
             "forty writes inside the renewal age rewrote the lease moment: {writes:?}"
         );
-        let fields = jojobot.reads.fields(&role).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&role).expect("fields ok");
         assert_eq!(
             fields.get("holder"),
             Some(&run_name(&jojobot, &sid)),
@@ -2109,7 +2106,7 @@ mod tests {
         for n in 0..5 {
             age_role_lease(&memory, "dev-dispatch", 10);
             journal_entry(&jojobot, &sid, &format!("aged beat number {n}")).await;
-            let fields = jojobot.reads.fields(&role).await.expect("fields ok");
+            let fields = jojobot.reads.fields(&role).expect("fields ok");
             seen.push(fields.get("claimed_at").cloned().expect("a moment"));
         }
         let moved: std::collections::BTreeSet<_> = seen.iter().collect();
@@ -2118,11 +2115,7 @@ mod tests {
             5,
             "every aged beat renewed, so every moment is new: {seen:?}"
         );
-        let holder = jojobot
-            .reads
-            .history(&role, "holder")
-            .await
-            .expect("history ok");
+        let holder = jojobot.reads.history(&role, "holder").expect("history ok");
         assert_eq!(
             holder.len(),
             1,

@@ -46,10 +46,7 @@ impl Jojobot {
             crate::memory::capture_job::engine_capture_job(self.clock()),
             async {
                 let object = EntityId::new(EntityKind::ROLE, role);
-                jojobot_domain::memory::validate_subject_in(
-                    &self.reads.kind_set().await?,
-                    &object,
-                )?;
+                jojobot_domain::memory::validate_subject_in(&self.reads.kind_set()?, &object)?;
                 let record = match self.role_claim_record(&object, role).await? {
                     Some(record) => record,
                     None => {
@@ -129,11 +126,11 @@ impl Jojobot {
         role: &str,
     ) -> Result<Option<EntityId>, MemoryError> {
         let mut carriers: Vec<EntityId> = Vec::new();
-        for bot in self.reads.list_entities(Some(EntityKind::BOT)).await? {
+        for bot in self.reads.list_entities(Some(EntityKind::BOT))? {
             if bot.archived.is_some() {
                 continue;
             }
-            let fields = self.reads.fields(&bot.id).await?;
+            let fields = self.reads.fields(&bot.id)?;
             if fields
                 .get(jojobot_domain::memory::CLAIMS_ROLE)
                 .is_some_and(|carried| carried.trim() == role)
@@ -150,8 +147,7 @@ impl Jojobot {
         let object = EntityId::new(EntityKind::ROLE, role);
         let parent = self
             .reads
-            .list_entities(Some(EntityKind::ROLE))
-            .await?
+            .list_entities(Some(EntityKind::ROLE))?
             .into_iter()
             .find(|entity| entity.id == object && entity.archived.is_none())
             .and_then(|entity| entity.parent);
@@ -170,8 +166,7 @@ impl Jojobot {
         let object = EntityId::new(EntityKind::ROLE, role);
         Ok(self
             .reads
-            .list_entities(Some(EntityKind::ROLE))
-            .await?
+            .list_entities(Some(EntityKind::ROLE))?
             .into_iter()
             .find(|entity| entity.id == object && entity.archived.is_some())
             .map(|entity| entity.parent))
@@ -187,11 +182,11 @@ impl Jojobot {
     pub(crate) async fn live_chart_heads(&self) -> Result<Vec<EntityId>, MemoryError> {
         let mut managers: std::collections::BTreeSet<String> = Default::default();
         let mut unmanaged: Vec<EntityId> = Vec::new();
-        for entity in self.reads.list_entities(None).await? {
+        for entity in self.reads.list_entities(None)? {
             if entity.archived.is_some() {
                 continue;
             }
-            let held = self.reads.fields(&entity.id).await?;
+            let held = self.reads.fields(&entity.id)?;
             match held.get(jojobot_domain::memory::REPORTS_TO) {
                 Some(manager) => {
                     managers.insert(manager.trim().to_string());
@@ -227,8 +222,7 @@ impl Jojobot {
         let read = async {
             let parent = self
                 .reads
-                .list_entities(Some(EntityKind::ROLE))
-                .await?
+                .list_entities(Some(EntityKind::ROLE))?
                 .into_iter()
                 .find(|entity| &entity.id == handle)
                 .map(|entity| entity.parent);
@@ -296,7 +290,7 @@ impl Jojobot {
         object: &EntityId,
         role: &str,
     ) -> Result<Option<Option<jojobot_domain::memory::FactAddress>>, MemoryError> {
-        let facts = match self.reads.recall(object).await {
+        let facts = match self.reads.recall(object) {
             Ok(facts) => facts,
             Err(MemoryError::UnknownEntity { .. }) => return Ok(None),
             Err(e) => return Err(e),
@@ -330,10 +324,10 @@ impl Jojobot {
         bot: &EntityId,
         claimant: &str,
     ) -> Result<Vec<HeldRole>, MemoryError> {
-        let bot_fields = self.reads.fields(bot).await?;
+        let bot_fields = self.reads.fields(bot)?;
         let mut held: Vec<HeldRole> = Vec::new();
         let mut seen: Vec<String> = Vec::new();
-        for child in self.reads.children(bot).await? {
+        for child in self.reads.children(bot)? {
             let Some(role) = jojobot_domain::memory::role_named_by(&child) else {
                 continue;
             };
@@ -345,7 +339,7 @@ impl Jojobot {
             {
                 continue;
             }
-            let child_fields = self.reads.fields(&child).await?;
+            let child_fields = self.reads.fields(&child)?;
             let state = role_state(Some(&child_fields));
             if state.holder.as_deref() == Some(claimant) {
                 held.push(HeldRole {
@@ -366,7 +360,7 @@ impl Jojobot {
             .filter(|role| !role.is_empty() && !seen.iter().any(|s| s == role));
         if let Some(role) = carried {
             let object = EntityId::new(EntityKind::ROLE, role);
-            match self.reads.fields(&object).await {
+            match self.reads.fields(&object) {
                 Ok(object_fields) => {
                     let state = role_state(Some(&object_fields));
                     if state.holder.as_deref() == Some(claimant) {
@@ -453,7 +447,6 @@ mod tests {
             let fields = jojobot
                 .reads
                 .fields(&EntityId("role:gamma".into()))
-                .await
                 .expect("fields ok");
             assert_eq!(
                 fields.get("holder"),
@@ -528,10 +521,9 @@ mod tests {
         let children = jojobot
             .reads
             .children(&EntityId("bot:gamma".into()))
-            .await
             .expect("children ok");
         assert!(children.contains(&role), "{children:?}");
-        let fields = jojobot.reads.fields(&role).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&role).expect("fields ok");
         assert_eq!(
             fields.get("holder"),
             Some(&run_name(&jojobot, &sid)),
@@ -605,7 +597,6 @@ mod tests {
         let children = jojobot
             .reads
             .children(&EntityId("bot:gamma".into()))
-            .await
             .expect("children ok");
         for role in ["role:dev", "role:dev2", "role:dev3"] {
             assert!(
@@ -661,7 +652,6 @@ mod tests {
         let record = jojobot
             .reads
             .recall(&EntityId("role:dev-dispatch".into()))
-            .await
             .expect("recall ok")
             .into_iter()
             .find(|f| f.fields.contains_key("holder"))
@@ -688,7 +678,6 @@ mod tests {
         let fields = jojobot
             .reads
             .fields(&EntityId("role:dev-dispatch".into()))
-            .await
             .expect("fields ok");
         assert_eq!(
             fields.get("holder"),
@@ -883,7 +872,6 @@ mod tests {
             !jojobot
                 .reads
                 .children(&alpha)
-                .await
                 .expect("children")
                 .contains(&EntityId("role:kappa".into())),
             "the case rests on the object sitting under another bot"
@@ -899,12 +887,12 @@ mod tests {
             vec!["kappa"],
             "the carrier holds the role over the stray object"
         );
-        let before = jojobot.reads.fields(&object).await.expect("fields");
+        let before = jojobot.reads.fields(&object).expect("fields");
         let later = jiff::Timestamp::now() + jiff::SignedDuration::from_mins(10);
         jojobot
             .renew_role_claims(&alpha, &run_name(&jojobot, &sid), later)
             .await;
-        let after = jojobot.reads.fields(&object).await.expect("fields");
+        let after = jojobot.reads.fields(&object).expect("fields");
         assert_ne!(
             after.get("claimed_at"),
             before.get("claimed_at"),
@@ -916,7 +904,7 @@ mod tests {
         jojobot
             .release_role_claims(&alpha, &run_name(&jojobot, &sid))
             .await;
-        let released = jojobot.reads.fields(&object).await.expect("fields");
+        let released = jojobot.reads.fields(&object).expect("fields");
         assert_eq!(released.get("holder"), None, "{released:?}");
     }
 

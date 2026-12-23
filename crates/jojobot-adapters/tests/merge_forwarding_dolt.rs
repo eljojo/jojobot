@@ -113,7 +113,6 @@ async fn the_children_of_a_fold_are_served_under_its_survivor() {
     let next = memory
         .reads
         .numbering_of(&survivor)
-        .await
         .expect("reads")
         .expect("numbered")
         .next_number;
@@ -206,11 +205,7 @@ async fn an_adoption_moves_the_references_and_marks_a_write_kept_onto_the_badge(
     let adopted_now = rename(retired.clone(), "view:contract-succeeded").await;
     let plain_now = rename(plain.clone(), "person:lisa").await;
     for (pointing, thing_now) in [(&pointing_plain, &plain_now), (&pointing, &adopted_now)] {
-        let writes = later
-            .reads
-            .claim_history(pointing)
-            .await
-            .expect("history reads");
+        let writes = later.reads.claim_history(pointing).expect("history reads");
         let last = writes.last().expect("the claim has writes");
         assert_eq!(
             last.refs.as_deref(),

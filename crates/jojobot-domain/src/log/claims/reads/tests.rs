@@ -278,14 +278,13 @@ async fn count_read_handle(
     home: &EntityId,
 ) -> Result<usize, MemoryError> {
     match operation {
-        "fields" => reads.fields(home).await.map(|v| v.len()),
-        "recall" => reads.recall(home).await.map(|v| v.len()),
-        "history" => reads.history(home, "due_on").await.map(|v| v.len()),
-        "backing" => reads.backing(home).await.map(|v| v.len()),
-        "claim_histories" => reads.claim_histories(home).await.map(|v| v.len()),
+        "fields" => reads.fields(home).map(|v| v.len()),
+        "recall" => reads.recall(home).map(|v| v.len()),
+        "history" => reads.history(home, "due_on").map(|v| v.len()),
+        "backing" => reads.backing(home).map(|v| v.len()),
+        "claim_histories" => reads.claim_histories(home).map(|v| v.len()),
         "claim_history" => reads
             .claim_history(&FactAddress::new(home.clone(), FactId("f1".into())))
-            .await
             .map(|v| v.len()),
         _ => unreachable!(),
     }
@@ -311,11 +310,10 @@ async fn read_handle_case(operation: &str) {
         }
         other => panic!("{operation} returned {other:?}"),
     }
-    assert_eq!(reads.fields(&home).await.unwrap()["due_on"], "2026-09-14");
-    assert_eq!(reads.recall(&home).await.unwrap()[0].content, "seeded");
+    assert_eq!(reads.fields(&home).unwrap()["due_on"], "2026-09-14");
+    assert_eq!(reads.recall(&home).unwrap()[0].content, "seeded");
     let unknown_claim = reads
         .claim_history(&FactAddress::new(home, FactId("f99".into())))
-        .await
         .unwrap_err();
     assert!(
         matches!(unknown_claim, MemoryError::UnknownFact { .. }),
@@ -338,7 +336,7 @@ async fn read_handles_history_keeps_hits_and_candidates() {
     read_handle_case("history").await;
     // A key nobody wrote, on a thing that is there, is an answer and not a miss.
     let home = crate::memory::EntityId("work:alpha".into());
-    let unwritten = read_handle_fixture().history(&home, "height").await;
+    let unwritten = read_handle_fixture().history(&home, "height");
     assert!(unwritten.unwrap().is_empty());
 }
 
@@ -362,11 +360,10 @@ async fn read_handles_hit_and_unknown_claim_control() {
     use crate::memory::{EntityId, FactAddress, MemoryError};
     let reads = read_handle_fixture();
     let home = EntityId("work:alpha".into());
-    assert_eq!(reads.fields(&home).await.unwrap()["due_on"], "2026-09-14");
-    assert_eq!(reads.recall(&home).await.unwrap()[0].content, "seeded");
+    assert_eq!(reads.fields(&home).unwrap()["due_on"], "2026-09-14");
+    assert_eq!(reads.recall(&home).unwrap()[0].content, "seeded");
     let absent = reads
         .claim_history(&FactAddress::new(home, FactId("f99".into())))
-        .await
         .unwrap_err();
     assert!(
         matches!(absent, MemoryError::UnknownFact { .. }),
@@ -453,7 +450,6 @@ async fn every_gated_read_answers_alike_for_a_supplied_and_a_stored_thing_and_mi
     assert!(
         reads
             .declared_types()
-            .await
             .unwrap()
             .iter()
             .any(|t| t.name == "view"),
@@ -462,12 +458,11 @@ async fn every_gated_read_answers_alike_for_a_supplied_and_a_stored_thing_and_mi
     let first = FactId("f1".into());
     for home in ["view:loops", "work:alpha"].map(|h| EntityId(h.into())) {
         let at = FactAddress::new(home.clone(), first.clone());
-        let recalled = reads.recall(&home).await.unwrap();
+        let recalled = reads.recall(&home).unwrap();
         assert!(recalled.iter().any(|f| f.id == first), "recall of {home}");
         assert_eq!(
             reads
                 .fields(&home)
-                .await
                 .unwrap()
                 .get("holds")
                 .map(String::as_str),
@@ -475,49 +470,41 @@ async fn every_gated_read_answers_alike_for_a_supplied_and_a_stored_thing_and_mi
             "fields of {home}"
         );
         assert_eq!(
-            reads.history(&home, "holds").await.unwrap().len(),
+            reads.history(&home, "holds").unwrap().len(),
             1,
             "history of {home}"
         );
         assert_eq!(
-            reads.claim_history(&at).await.unwrap().len(),
+            reads.claim_history(&at).unwrap().len(),
             1,
             "claim_history of {home}"
         );
         assert!(
-            reads
-                .claim_histories(&home)
-                .await
-                .unwrap()
-                .contains_key(&first),
+            reads.claim_histories(&home).unwrap().contains_key(&first),
             "claim_histories of {home}"
         );
         assert!(
-            reads.backing(&home).await.unwrap().contains_key("holds"),
+            reads.backing(&home).unwrap().contains_key("holds"),
             "backing of {home}"
         );
     }
 
     let nobodys = EntityId("view:contract-no-such-view".into());
     let misses = [
-        ("recall", reads.recall(&nobodys).await.map(|_| ())),
-        ("fields", reads.fields(&nobodys).await.map(|_| ())),
-        (
-            "history",
-            reads.history(&nobodys, "holds").await.map(|_| ()),
-        ),
+        ("recall", reads.recall(&nobodys).map(|_| ())),
+        ("fields", reads.fields(&nobodys).map(|_| ())),
+        ("history", reads.history(&nobodys, "holds").map(|_| ())),
         (
             "claim_history",
             reads
                 .claim_history(&FactAddress::new(nobodys.clone(), first.clone()))
-                .await
                 .map(|_| ()),
         ),
         (
             "claim_histories",
-            reads.claim_histories(&nobodys).await.map(|_| ()),
+            reads.claim_histories(&nobodys).map(|_| ()),
         ),
-        ("backing", reads.backing(&nobodys).await.map(|_| ())),
+        ("backing", reads.backing(&nobodys).map(|_| ())),
     ];
     for (read, answer) in misses {
         assert!(
@@ -529,7 +516,6 @@ async fn every_gated_read_answers_alike_for_a_supplied_and_a_stored_thing_and_mi
     let supplied = EntityId("view:loops".into());
     let built = reads
         .built_on(&FactAddress::new(supplied.clone(), first.clone()))
-        .await
         .unwrap();
     assert!(
         built
@@ -540,14 +526,13 @@ async fn every_gated_read_answers_alike_for_a_supplied_and_a_stored_thing_and_mi
     assert!(
         reads
             .built_on(&FactAddress::new(nobodys.clone(), first))
-            .await
             .unwrap()
             .is_empty()
     );
-    let pointing = reads.referring_to(&supplied).await.unwrap();
+    let pointing = reads.referring_to(&supplied).unwrap();
     assert!(
         pointing.iter().any(|f| f.id == FactId("f2".into())),
         "referring_to a supplied record: {pointing:?}"
     );
-    assert!(reads.referring_to(&nobodys).await.unwrap().is_empty());
+    assert!(reads.referring_to(&nobodys).unwrap().is_empty());
 }

@@ -684,11 +684,7 @@ mod tests {
             .written()
             .expect("the claim is not blocked");
 
-        let recalled = harness
-            .reads
-            .recall(&homer)
-            .await
-            .expect("the read answers");
+        let recalled = harness.reads.recall(&homer).expect("the read answers");
         assert_eq!(
             recalled
                 .iter()
@@ -696,11 +692,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["likes donuts"]
         );
-        let listed = harness
-            .reads
-            .list_entities(None)
-            .await
-            .expect("the list answers");
+        let listed = harness.reads.list_entities(None).expect("the list answers");
         assert!(
             listed.iter().any(|entity| entity.id == homer),
             "the entity added through the harness is listed"
@@ -803,21 +795,13 @@ mod tests {
             )
             .await;
 
-        let fields = harness
-            .reads
-            .fields(&instance)
-            .await
-            .expect("the reads answer");
+        let fields = harness.reads.fields(&instance).expect("the reads answer");
         assert_eq!(
             fields.get("operator").map(String::as_str),
             Some("bot:gamma"),
             "the planted claim is what the thing holds: {fields:?}"
         );
-        let recalled = harness
-            .reads
-            .recall(&instance)
-            .await
-            .expect("the reads answer");
+        let recalled = harness.reads.recall(&instance).expect("the reads answer");
         assert!(
             recalled
                 .iter()
@@ -985,7 +969,6 @@ mod tests {
             harness
                 .reads
                 .list_entities(None)
-                .await
                 .expect("the list answers")
                 .iter()
                 .any(|entity| entity.id == marge),
@@ -1031,7 +1014,6 @@ mod tests {
             async move {
                 reads
                     .list_entities(None)
-                    .await
                     .expect("the list answers")
                     .iter()
                     .any(|entity| entity.id == marge)
@@ -1070,7 +1052,6 @@ mod tests {
             !harness
                 .reads
                 .list_entities(None)
-                .await
                 .expect("the list answers")
                 .iter()
                 .any(|entity| entity.id == marge),
@@ -1239,7 +1220,7 @@ mod tests {
     /// A person with a bot to write as.
     async fn a_person_and_a_writer(harness: &LogHarness, person: &str, name: &str) -> EntityId {
         for (handle, name) in [("bot:gamma", "Gamma"), (person, name)] {
-            if harness.reads.fields(&EntityId(handle.into())).await.is_ok() {
+            if harness.reads.fields(&EntityId(handle.into())).is_ok() {
                 continue;
             }
             harness
@@ -1286,7 +1267,7 @@ mod tests {
         let held = |harness: &LogHarness| {
             let reads = harness.reads.clone();
             let lisa = lisa.clone();
-            async move { reads.fields(&lisa).await.expect("the thing reads")["nickname"].clone() }
+            async move { reads.fields(&lisa).expect("the thing reads")["nickname"].clone() }
         };
         assert_eq!(
             held(&harness).await,
@@ -1420,7 +1401,7 @@ mod tests {
             "the write whose caller was dropped is told to the index: {hits:?}"
         );
         assert!(
-            harness.reads.fields(&marge).await.is_ok(),
+            harness.reads.fields(&marge).is_ok(),
             "and is served by the reads"
         );
     }
@@ -1577,7 +1558,6 @@ mod tests {
             harness
                 .reads
                 .fields(&lisa)
-                .await
                 .expect("the State reads")
                 .get("donuts")
                 .map(String::as_str),

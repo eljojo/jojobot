@@ -61,7 +61,7 @@ async fn capture_many_after_a_capture_keeps_the_earlier_claim() {
     .expect("capture_many")
     .written()
     .expect("not blocked");
-    let held = reads.recall(&homer).await.expect("recall");
+    let held = reads.recall(&homer).expect("recall");
     for what in ["keeps bees", "brews beer", "plays chess"] {
         assert!(
             held.iter().any(|fact| fact.content == what),
@@ -98,7 +98,7 @@ async fn update_fact_and_retract_change_the_claim() {
         .retract(&claim.address(), Some("a mistake"), day(), &homer, None)
         .await
         .expect("retract");
-    let held = reads.recall(&homer).await.expect("recall");
+    let held = reads.recall(&homer).expect("recall");
     assert!(
         held.iter()
             .filter(|fact| fact.address() == claim.address())
@@ -117,10 +117,7 @@ async fn merge_folds_one_thing_into_another() {
         .await
         .expect("merge");
     assert_eq!(merged.survivor.id, homer);
-    let listed = reads
-        .list_entities(Some(EntityKind::PERSON))
-        .await
-        .expect("list");
+    let listed = reads.list_entities(Some(EntityKind::PERSON)).expect("list");
     assert!(
         listed
             .iter()

@@ -1757,7 +1757,7 @@ async fn compare_grown_claims() -> Scratch {
     jojobot_adapters::testing::open_seam(&seam_writer, &pool).await;
     let memory = jojobot_adapters::served_state::ServedState::over(seam_writer.clone()).reads();
     let entity = EntityId("thing:kettle".into());
-    let facts = memory.recall(&entity).await.expect("the claims read");
+    let facts = memory.recall(&entity).expect("the claims read");
     let facts: Vec<_> = facts
         .iter()
         .filter(|fact| fact.content.starts_with("Load kettle sits on shelf"))
@@ -1795,7 +1795,6 @@ async fn compare_grown_claims() -> Scratch {
         assert_eq!(held.fact(&located.record).unwrap().content, fact.content);
         let history = memory
             .claim_history(&address)
-            .await
             .expect("the claim history reads");
         assert_eq!(history.len(), 1, "{address}: the seed wrote the claim once");
         assert_eq!(
@@ -1809,7 +1808,6 @@ async fn compare_grown_claims() -> Scratch {
         .expect("the held thing resolves");
     let rows = memory
         .history(&entity, "load_key_0")
-        .await
         .expect("the key history reads");
     assert_eq!(rows.len(), 1, "the seed wrote the key once");
     let mut state_rows = held

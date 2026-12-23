@@ -99,7 +99,7 @@ async fn a_live_clear_by_a_claim_that_does_not_hold_the_key_leaves_the_value() {
             .map(|claim| claim.fields.get("mood").cloned())
     };
     assert_eq!(
-        mood_of_the_older(memory.reads.recall(&thing).await.expect("recall")),
+        mood_of_the_older(memory.reads.recall(&thing).expect("recall")),
         Some(Some("calm".to_string())),
         "the older claim holds its own write before the clear"
     );
@@ -118,11 +118,11 @@ async fn a_live_clear_by_a_claim_that_does_not_hold_the_key_leaves_the_value() {
         .written()
         .expect("the clear lands");
     assert_eq!(
-        mood_of_the_older(memory.reads.recall(&thing).await.expect("recall")),
+        mood_of_the_older(memory.reads.recall(&thing).expect("recall")),
         Some(None),
         "the clear withdrew the older claim's own write"
     );
-    let fields = memory.reads.fields(&thing).await.expect("the fields read");
+    let fields = memory.reads.fields(&thing).expect("the fields read");
     assert_eq!(
         fields.get("mood").map(String::as_str),
         Some("queasy"),

@@ -213,8 +213,7 @@ pub async fn ensure_shipped_types(writes: &Writes) -> Result<usize, MemoryError>
 /// hold some, and the boot says so once.
 pub async fn types_holding_a_switched_off_rule(reads: &Reads) -> Result<Vec<String>, MemoryError> {
     Ok(reads
-        .declared_types()
-        .await?
+        .declared_types()?
         .into_iter()
         .filter(|declared| declared.must.is_some())
         .map(|declared| declared.name)
@@ -323,7 +322,7 @@ async fn ensure_identity(
     // **Read through the State, written through the port.** A read that fails is
     // `Unreachable`, never a bot that is not there: seeding on it would write over a
     // thing the State could not show.
-    match reads.list_entities(Some(EntityKind::BOT)).await {
+    match reads.list_entities(Some(EntityKind::BOT)) {
         // A bot folded into another is no identity (rule 466): it keeps its
         // handle, so nothing is created, and no box is opened for it.
         Ok(bots) if bots.iter().any(|b| b.id == id && b.merged_into.is_some()) => {
@@ -424,7 +423,7 @@ async fn open_box(
 pub async fn ensure_instance_record(writes: &Writes, reads: &Reads) -> Seeded {
     let id = EntityId(INSTANCE_RECORD.to_string());
 
-    match reads.list_entities(Some(EntityKind::TOPIC)).await {
+    match reads.list_entities(Some(EntityKind::TOPIC)) {
         Ok(topics) if topics.iter().any(|t| t.id == id) => return Seeded::AlreadyThere,
         Ok(_) => {}
         Err(e) => return Seeded::Unreachable(e.to_string()),
@@ -473,7 +472,6 @@ mod tests {
         memory
             .reads
             .declared_types()
-            .await
             .expect("the roster reads")
             .into_iter()
             .find(|t| t.name == name)
@@ -548,7 +546,6 @@ mod tests {
             memory
                 .reads
                 .declared_types()
-                .await
                 .expect("the roster reads")
                 .iter()
                 .all(|declared| declared.name != "trip"),
@@ -666,7 +663,6 @@ mod tests {
         let bots = memory
             .reads
             .list_entities(Some(EntityKind::BOT))
-            .await
             .expect("list ok");
         assert_eq!(
             bots.iter().map(|b| b.id.to_string()).collect::<Vec<_>>(),
@@ -787,7 +783,6 @@ mod tests {
         let bots = memory
             .reads
             .list_entities(Some(EntityKind::BOT))
-            .await
             .expect("list ok");
         assert!(bots.iter().any(|b| b.id == shipped), "the bot exists");
         let boxes = mailboxes.list_mailboxes().await.expect("list ok");
@@ -795,7 +790,7 @@ mod tests {
             boxes.iter().any(|b| b.name.0 == shipped.slug()),
             "the bot has its box: {boxes:?}"
         );
-        let facts = memory.reads.recall(&shipped).await.expect("recall ok");
+        let facts = memory.reads.recall(&shipped).expect("recall ok");
         assert!(
             facts.iter().any(|f| f
                 .fields
@@ -840,7 +835,6 @@ mod tests {
         let bots = memory
             .reads
             .list_entities(Some(EntityKind::BOT))
-            .await
             .expect("list ok");
         assert!(
             !bots.iter().any(|b| b.id.as_str() == DEFRAG_BOT),
@@ -1039,7 +1033,7 @@ mod tests {
         );
 
         // Paired: the identity is still there AND its facts are untouched.
-        let facts = memory.reads.recall(&id).await.expect("recall ok");
+        let facts = memory.reads.recall(&id).expect("recall ok");
         assert_eq!(
             facts.len(),
             1,
@@ -1050,7 +1044,6 @@ mod tests {
             memory
                 .reads
                 .list_entities(Some(EntityKind::BOT))
-                .await
                 .expect("list ok")
                 .len(),
             1,
@@ -1071,16 +1064,10 @@ mod tests {
         let held = memory
             .reads
             .list_entities(Some(EntityKind::TOPIC))
-            .await
             .expect("list ok");
         assert_eq!(held.iter().filter(|t| t.id == id).count(), 1, "{held:?}");
         assert!(
-            memory
-                .reads
-                .fields(&id)
-                .await
-                .expect("fields read")
-                .is_empty(),
+            memory.reads.fields(&id).expect("fields read").is_empty(),
             "the record holds no key until somebody writes one"
         );
     }
@@ -1107,7 +1094,7 @@ mod tests {
         fact.fields.insert("timezone".into(), "Etc/GMT+12".into());
         fact.sets.insert("timezone".into());
         memory.writes.capture(fact).await.expect("capture ok");
-        let before = memory.reads.fields(&id).await.expect("fields read");
+        let before = memory.reads.fields(&id).expect("fields read");
         assert_eq!(
             before.get("timezone").map(String::as_str),
             Some("Etc/GMT+12")
@@ -1119,14 +1106,13 @@ mod tests {
             "a seed recognises the record rather than remaking it"
         );
         assert_eq!(
-            memory.reads.fields(&id).await.expect("fields read"),
+            memory.reads.fields(&id).expect("fields read"),
             before,
             "what was written on the record survived the seed"
         );
         let topics = memory
             .reads
             .list_entities(Some(EntityKind::TOPIC))
-            .await
             .expect("list ok");
         assert_eq!(topics.len(), 1, "and no second record appeared: {topics:?}");
         assert_eq!(topics[0].name, "Our instance", "nor was it renamed");
@@ -1160,7 +1146,6 @@ mod tests {
             memory
                 .reads
                 .list_entities(Some(EntityKind::TOPIC))
-                .await
                 .expect("list ok")
                 .len(),
             1,
@@ -1243,7 +1228,6 @@ mod tests {
                 memory
                     .reads
                     .list_entities(Some(kind))
-                    .await
                     .expect("list ok")
                     .is_empty(),
                 "the seed wrote a {kind:?} over reads that could not answer"
@@ -1365,11 +1349,7 @@ mod tests {
         };
         assert!(why.contains("topic:rules-springfield"), "{why}");
         assert!(why.contains("topic:rules-shelbyville"), "{why}");
-        let bots = harness
-            .reads
-            .list_entities(Some(EntityKind::BOT))
-            .await
-            .unwrap();
+        let bots = harness.reads.list_entities(Some(EntityKind::BOT)).unwrap();
         assert!(
             !bots.iter().any(|bot| bot.id.as_str() == DEFRAG_BOT),
             "{bots:?}"

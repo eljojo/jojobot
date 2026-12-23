@@ -39,7 +39,6 @@ async fn a_second_provision_in_the_same_process_is_allowed() {
     state_a
         .reads
         .list_entities(None)
-        .await
         .expect("the first store answers reads");
 
     let (scratch_b, mut server_b) = a_real_store("b").await;
@@ -51,7 +50,6 @@ async fn a_second_provision_in_the_same_process_is_allowed() {
     state_b
         .reads
         .list_entities(None)
-        .await
         .expect("the second store answers reads");
 
     server_a.stop().await;

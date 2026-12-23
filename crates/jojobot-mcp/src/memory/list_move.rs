@@ -17,8 +17,8 @@ impl Jojobot {
         &self,
         list: &EntityId,
     ) -> Result<(Vec<Fact>, entries::Setting), MemoryError> {
-        let held = self.reads.recall(list).await?;
-        let setting = entries::Setting::of(&self.reads.fields(list).await?);
+        let held = self.reads.recall(list)?;
+        let setting = entries::Setting::of(&self.reads.fields(list)?);
         Ok((held, setting))
     }
 

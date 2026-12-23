@@ -264,7 +264,7 @@ impl Jojobot {
         // **A read of the thing that failed refuses the mark** (rule 130): taken as
         // "no standing record", it would write a second one beside it.
         let standing = if marks_only {
-            match self.reads.recall(&handle).await {
+            match self.reads.recall(&handle) {
                 Ok(facts) => facts.into_iter().find(|fact| {
                     fact.status == FactStatus::Active
                         && jojobot_domain::memory::review::is_review_mark(&fact.fields)
@@ -323,7 +323,7 @@ impl Jojobot {
                 // **Added beside the reason the thing already holds**, read in this
                 // write, never written over it. A read that fails refuses the call:
                 // taken as "none held", it would write the new reason over them.
-                let held = match self.reads.fields(&handle).await {
+                let held = match self.reads.fields(&handle) {
                     Ok(held) => held.get(guard::TOLD_APART_BY).cloned(),
                     Err(e) => return memory_declined("update_entity", e),
                 };
@@ -584,7 +584,6 @@ impl Jojobot {
         let Some(claim) = self
             .reads
             .recall(&address.home)
-            .await
             .ok()
             .and_then(|facts| facts.into_iter().find(|fact| fact.address() == address))
         else {
@@ -715,7 +714,7 @@ impl Jojobot {
         // that names nothing, and a handle no edit may reach, each refuse the call
         // with nothing marked. The second question is the single mark's own.
         for handle in &handles {
-            if let Err(missing) = self.reads.recall(&EntityId::person(handle)).await {
+            if let Err(missing) = self.reads.recall(&EntityId::person(handle)) {
                 return memory_declined("update_entity", missing);
             }
             if let Some(refused) = refuses_an_edit_of(&EntityId::person(handle)) {
@@ -803,7 +802,7 @@ impl Jojobot {
         // **The record holding a key's newest write is the store's answer about the
         // key**, never the last record a listing happens to end with: a store may
         // list records by id as text, where `f10` comes before `f9`.
-        let backing = self.reads.backing(handle).await.ok()?;
+        let backing = self.reads.backing(handle).ok()?;
         let newest = &backing.get(sets.keys().next()?)?.fact;
         if sets
             .keys()
@@ -815,9 +814,9 @@ impl Jojobot {
         // atomically, so a shape read across an intervening edit cannot borrow
         // that edit's newer revision and pass the guard.
         let address = FactAddress::new(handle.clone(), newest.clone());
-        let chain = self.reads.claim_history(&address).await.ok()?;
+        let chain = self.reads.claim_history(&address).ok()?;
         let revision = u32::try_from(chain.len()).ok()?;
-        let facts = self.reads.recall(handle).await.ok()?;
+        let facts = self.reads.recall(handle).ok()?;
         let candidate = facts
             .iter()
             .find(|fact| fact.status == FactStatus::Active && &fact.id == newest)?;
@@ -843,7 +842,7 @@ impl Jojobot {
         }
         // **A counter key always appends**: its value is the sum of its
         // records, so a rewrite would drop the earlier write from the total.
-        let declared = self.reads.declared_types().await.ok()?;
+        let declared = self.reads.declared_types().ok()?;
         if sets.keys().any(|key| {
             jojobot_domain::memory::types::fold_of(key, &declared)
                 == jojobot_domain::memory::types::Fold::Sum
@@ -916,7 +915,6 @@ mod tests {
             let held = jojobot
                 .reads
                 .recall(&EntityId("person:alpha".into()))
-                .await
                 .unwrap();
             let records: Vec<_> = held.iter().filter(|f| f.fields.contains_key(key)).collect();
             assert_eq!(
@@ -929,7 +927,6 @@ mod tests {
                     jojobot
                         .reads
                         .fields(&EntityId("person:alpha".into()))
-                        .await
                         .unwrap()[key],
                     "2"
                 );
@@ -1838,7 +1835,7 @@ mod tests {
                 );
                 assert_ne!(written["status"], "blocked", "{written}");
             }
-            let listed = world.reads.recall(&alpha).await.expect("the store answers");
+            let listed = world.reads.recall(&alpha).expect("the store answers");
             let mut ids: Vec<&str> = listed
                 .iter()
                 .filter(|fact| fact.fields.contains_key("mood"))
@@ -1854,7 +1851,7 @@ mod tests {
                     .expect("update_entity ok"),
             );
             assert_ne!(third["status"], "blocked", "{third}");
-            let held = world.reads.recall(&alpha).await.expect("the store answers");
+            let held = world.reads.recall(&alpha).expect("the store answers");
             let mut moods: Vec<(String, String)> = held
                 .iter()
                 .filter(|fact| fact.fields.contains_key("mood"))
@@ -2013,7 +2010,6 @@ mod tests {
                 healthy
                     .reads
                     .recall(&EntityId("thread:alpha".into()))
-                    .await
                     .expect("recall ok")
                     .into_iter()
                     .filter(|fact| {
@@ -2073,7 +2069,7 @@ mod unread_kinds_finish_the_entity_edit {
         );
         named(&told, &faults);
         same_fields(&told, well);
-        assert_eq!(healthy.reads.recall(&fact.subject).await.unwrap().len(), 1);
+        assert_eq!(healthy.reads.recall(&fact.subject).unwrap().len(), 1);
     }
 }
 

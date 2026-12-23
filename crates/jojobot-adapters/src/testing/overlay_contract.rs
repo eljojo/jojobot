@@ -65,7 +65,7 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
     reads: &Reads,
 ) {
     let id = EntityId("view:loops".into());
-    let before = reads.list_entities(None).await.expect("lists");
+    let before = reads.list_entities(None).expect("lists");
     assert_eq!(
         before.iter().find(|e| e.id == id).map(|e| e.name.as_str()),
         Some("The loops view"),
@@ -92,13 +92,12 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
         other => panic!("the operator's name lands on a supplied record: {other:?}"),
     }
 
-    let listed = reads.list_entities(None).await.expect("lists");
+    let listed = reads.list_entities(None).expect("lists");
     let there = listed.iter().find(|e| e.id == id).expect("still listed");
     assert_eq!(there.name, "Weekly rounds", "the listing shows it");
     assert_eq!(there.aliases, vec!["Rounds".to_string()]);
     let document = reads
         .scan_entity(&id)
-        .await
         .expect("scan_entity reads")
         .expect("the supplied record has a document");
     assert_eq!(document.title, "Weekly rounds", "the document's title");
@@ -107,7 +106,7 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
         Some(vec!["Rounds".to_string()]),
         "the document's entity"
     );
-    let scanned = reads.scan().await.expect("scan reads");
+    let scanned = reads.scan().expect("scan reads");
     assert!(
         scanned.iter().any(|d| d
             .entity
@@ -115,15 +114,15 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
             .is_some_and(|e| e.id == id && e.name == "Weekly rounds")),
         "the scan the index ingests carries it"
     );
-    let held = reads.fields(&id).await.expect("fields read");
+    let held = reads.fields(&id).expect("fields read");
     assert!(
         held.keys()
             .all(|key| !jojobot_domain::memory::owned::is_overlay_key(key)),
         "a reader never sees the keys the overlay is stored under: {held:?}"
     );
     assert_eq!(held.get("selects").map(String::as_str), Some("rhythm"));
-    let backing = reads.backing(&id).await.expect("backing reads");
-    let ages = reads.field_ages(&id).await.expect("ages read");
+    let backing = reads.backing(&id).expect("backing reads");
+    let ages = reads.field_ages(&id).expect("ages read");
     assert!(
         backing
             .keys()
@@ -132,7 +131,7 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
         "no read of the fields shows the keys the overlay is stored under: {backing:?} {ages:?}"
     );
     assert_eq!(
-        reads.recall(&id).await.expect("recall reads").len(),
+        reads.recall(&id).expect("recall reads").len(),
         1,
         "the overlay is one claim on the record"
     );
@@ -192,7 +191,7 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
         .expect("answers")
         .written()
         .expect("lands");
-    let again = reads.list_entities(None).await.expect("lists");
+    let again = reads.list_entities(None).expect("lists");
     let there = again.iter().find(|e| e.id == id).expect("listed");
     assert_eq!(
         (there.name.as_str(), there.aliases.clone()),

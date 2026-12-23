@@ -100,7 +100,7 @@ pub use jojobot_query_api::words::{
 pub async fn instance_fields_of(
     reads: &Reads,
 ) -> Result<std::collections::BTreeMap<String, String>, jojobot_domain::memory::MemoryError> {
-    match reads.fields(&EntityId(INSTANCE_RECORD.to_string())).await {
+    match reads.fields(&EntityId(INSTANCE_RECORD.to_string())) {
         Err(jojobot_domain::memory::MemoryError::UnknownEntity { .. }) => Ok(Default::default()),
         read => read,
     }

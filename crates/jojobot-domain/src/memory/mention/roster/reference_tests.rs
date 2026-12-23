@@ -11,7 +11,7 @@ pub async fn roster_for_whole(
 ) -> Result<Roster, crate::memory::MemoryError> {
     let mut known = render_roster(memory).await?;
     let mut offers = Offers::new();
-    let kinds = crate::memory::kinds::KindSet::new(memory.declared_kinds().await?);
+    let kinds = crate::memory::kinds::KindSet::new(memory.declared_kinds()?);
     let addresses = numbered_addresses(&kinds, texts);
     if addresses.is_empty() {
         return Ok(Roster {
@@ -20,7 +20,7 @@ pub async fn roster_for_whole(
             kinds,
         });
     }
-    let former = memory.former_handles().await?;
+    let former = memory.former_handles()?;
     for (collection, number) in addresses {
         let address = EntityId(format!("{collection}/{number}"));
         let Some(resolved) = crate::memory::resolve_handle(&collection, &known, &former) else {
@@ -28,7 +28,7 @@ pub async fn roster_for_whole(
         };
         let resolved_entity = resolved.clone();
         let resolved = resolved.id.clone();
-        let held = memory.fields(&resolved).await?;
+        let held = memory.fields(&resolved)?;
         let Some(key) = held
             .get(crate::memory::numbered::NUMBERS_BY)
             .map(|v| v.trim().to_string())
@@ -53,7 +53,7 @@ pub async fn roster_for_whole(
             .into_iter()
             .filter(|member| !is_synthetic(&member.id))
         {
-            let value = memory.fields(&member.id).await?;
+            let value = memory.fields(&member.id)?;
             let held_value = value
                 .get(&key)
                 .and_then(|v| crate::memory::numbered::whole_number(v));
@@ -117,14 +117,12 @@ pub async fn roster_for_whole(
 pub async fn render_roster(
     memory: &crate::log::claims::Reads,
 ) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    let mut known = memory.list_entities(None).await?;
-    let numbering = memory
-        .keys_holding(
-            crate::memory::numbered::NUMBERS_BY,
-            &crate::memory::filter::Test::NotEquals(String::new()),
-            None,
-        )
-        .await?;
+    let mut known = memory.list_entities(None)?;
+    let numbering = memory.keys_holding(
+        crate::memory::numbered::NUMBERS_BY,
+        &crate::memory::filter::Test::NotEquals(String::new()),
+        None,
+    )?;
     for collection in numbering {
         if let Some(entity) = known.iter().find(|e| e.id == collection).cloned() {
             known.push(Entity {

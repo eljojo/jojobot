@@ -265,7 +265,7 @@ impl Jojobot {
         args: DeclareTypeArgs,
         by_session: Option<&str>,
     ) -> Result<Answer, Halt> {
-        let kinds = self.reads.kind_set().await.map_err(memory_error)?;
+        let kinds = self.reads.kind_set().map_err(memory_error)?;
         let mut fields = Vec::with_capacity(args.fields.len());
         // **What each closed set was sent as**, taken before the values are
         // trimmed, because trimming is what the receipt below reports.
@@ -326,7 +326,6 @@ impl Jojobot {
         let before = self
             .reads
             .declared_types()
-            .await
             .map(|types| types.into_iter().find(|t| t.name == args.name.trim()));
         let change = jojobot_domain::request::armed(self.writes.declare_type_with_override(
             DeclaredType::new(&args.name, fields),
@@ -360,7 +359,7 @@ impl Jojobot {
         }
         // Read back from the store rather than echoed, so the answer is what a
         // later reader gets and not what this call believed it sent.
-        let known = self.reads.declared_types().await.map_err(memory_error)?;
+        let known = self.reads.declared_types().map_err(memory_error)?;
         let mut layers = Vec::new();
         let mut body = serde_json::json!({
             "type": declared_type_json(&declared),
@@ -680,7 +679,6 @@ mod tests {
         jojobot
             .reads
             .fields(&EntityId("thing:kettle".into()))
-            .await
             .expect("the kettle's fields read")
             .get("visits")
             .cloned()
@@ -716,7 +714,6 @@ mod tests {
         jojobot
             .reads
             .declared_types()
-            .await
             .expect("the types read")
             .into_iter()
             .map(|t| t.name)
@@ -827,7 +824,6 @@ mod tests {
             jojobot
                 .reads
                 .fields(&member)
-                .await
                 .unwrap()
                 .get("number")
                 .cloned()
@@ -1342,7 +1338,6 @@ mod tests {
         jojobot
             .reads
             .declared_types()
-            .await
             .expect("the roster reads")
             .into_iter()
             .find(|t| t.name == name)

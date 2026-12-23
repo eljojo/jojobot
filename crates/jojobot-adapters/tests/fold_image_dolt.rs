@@ -82,11 +82,7 @@ async fn loaded(pool: sqlx::MySqlPool) -> (HeartbeatHome, ServedState) {
     // **The shipped declarations the store holds are declared in the log**, as the
     // boot's reconcile makes them before anything is served, so the State holds the
     // declarations the store answers with.
-    let shipped = folded
-        .reads()
-        .declared_types()
-        .await
-        .expect("the store's types");
+    let shipped = folded.reads().declared_types().expect("the store's types");
     // Every name the build ships, kinds and types, as the boot hands the reconcile.
     let mut names: Vec<String> = shipped.iter().map(|held| held.name.clone()).collect();
     names.extend(
@@ -140,11 +136,7 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
     let role = EntityId("role:contract-renew-whole".into());
     let mut counter = pool.acquire().await.expect("the counter connection");
     let before = answered(&mut counter).await;
-    let live = folded
-        .reads()
-        .field_ages(&role)
-        .await
-        .expect("the live ages");
+    let live = folded.reads().field_ages(&role).expect("the live ages");
     assert!(
         live.newest.expect("the signal") >= live.keys[jojobot_domain::session::ROLE_CLAIMED_AT],
         "the signal follows the heartbeat: {live:?}"
@@ -160,7 +152,7 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
     let (_store, folded) = loaded(pool.clone()).await;
     let before = answered(&mut counter).await;
     assert_eq!(
-        folded.reads().field_ages(&role).await.unwrap(),
+        folded.reads().field_ages(&role).unwrap(),
         live,
         "after fill"
     );
@@ -256,13 +248,12 @@ async fn renewal(
     );
     let ages = reads
         .field_ages(&role)
-        .await
         .expect("ages after a worded renewal");
     assert!(
         ages.newest.expect("the signal") >= ages.keys[jojobot_domain::session::ROLE_CLAIMED_AT],
         "the worded renewal signal follows its heartbeat: {ages:?}"
     );
-    let recalled = reads.recall(&role).await.expect("recall");
+    let recalled = reads.recall(&role).expect("recall");
     let record = recalled
         .iter()
         .find(|f| f.id == claimed.id)
@@ -294,7 +285,7 @@ async fn renewal(
         matches!(keyed, Ok(Guarded::Written(_))),
         "a renewal with another key must land: {keyed:?}"
     );
-    let fields = reads.fields(&role).await.expect("fields");
+    let fields = reads.fields(&role).expect("fields");
     assert_eq!(
         fields.get("agent"),
         Some(&"an-agent-id".to_string()),
@@ -305,10 +296,7 @@ async fn renewal(
         Some(&at.to_string()),
         "and the lease moved with it: {fields:?}"
     );
-    let ages = reads
-        .field_ages(&role)
-        .await
-        .expect("ages after a keyed renewal");
+    let ages = reads.field_ages(&role).expect("ages after a keyed renewal");
     assert!(
         ages.newest.expect("the signal") >= ages.keys[jojobot_domain::session::ROLE_CLAIMED_AT],
         "the keyed renewal signal follows its heartbeat: {ages:?}"
@@ -317,7 +305,6 @@ async fn renewal(
     // The plain renewal still adds no write to the claim.
     let before = reads
         .claim_history(&claimed.address())
-        .await
         .expect("the claim's writes are readable")
         .len();
     let renewed = writes
@@ -333,7 +320,6 @@ async fn renewal(
     );
     let after = reads
         .claim_history(&claimed.address())
-        .await
         .expect("the claim's writes are readable")
         .len();
     assert_eq!(

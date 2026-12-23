@@ -14,7 +14,6 @@ impl Jojobot {
         let mut wanted: Vec<Held> = self
             .reads
             .list_entities(None)
-            .await
             .map_err(|error| error.to_string())?
             .into_iter()
             .map(|entity| Held::Entity(entity.id.to_string()))

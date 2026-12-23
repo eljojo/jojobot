@@ -458,45 +458,45 @@ mod driver {
             (
                 "list_entities",
                 "everything".to_string(),
-                format!("{:?}", memory.list_entities(None).await),
+                format!("{:?}", memory.list_entities(None)),
             ),
             (
                 "former_handles",
                 "everything".to_string(),
-                format!("{:?}", memory.former_handles().await),
+                format!("{:?}", memory.former_handles()),
             ),
             (
                 "merge_events",
                 "everything".to_string(),
-                format!("{:?}", memory.merge_events(None).await),
+                format!("{:?}", memory.merge_events(None)),
             ),
             (
                 "declared_types",
                 "everything".to_string(),
-                format!("{:?}", memory.declared_types().await),
+                format!("{:?}", memory.declared_types()),
             ),
         ];
-        for entity in memory.list_entities(None).await.unwrap_or_default() {
+        for entity in memory.list_entities(None).unwrap_or_default() {
             let thing = entity.id.to_string();
             reads.push((
                 "recall",
                 thing.clone(),
-                format!("{:?}", memory.recall(&entity.id).await),
+                format!("{:?}", memory.recall(&entity.id)),
             ));
             reads.push((
                 "fields",
                 thing.clone(),
-                format!("{:?}", memory.fields(&entity.id).await),
+                format!("{:?}", memory.fields(&entity.id)),
             ));
             reads.push((
                 "referring_to",
                 thing.clone(),
-                format!("{:?}", memory.referring_to(&entity.id).await),
+                format!("{:?}", memory.referring_to(&entity.id)),
             ));
             reads.push((
                 "children",
                 thing,
-                format!("{:?}", memory.children(&entity.id).await),
+                format!("{:?}", memory.children(&entity.id)),
             ));
         }
         reads

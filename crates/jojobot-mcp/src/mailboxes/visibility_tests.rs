@@ -406,7 +406,6 @@ async fn mail_visible_a_non_head_cannot_adopt_a_peer_and_read_its_mail() {
         !jojobot
             .reads
             .fields(&EntityId("bot:marge".into()))
-            .await
             .unwrap()
             .contains_key("reports_to")
     );

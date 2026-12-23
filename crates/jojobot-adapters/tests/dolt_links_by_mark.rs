@@ -35,7 +35,6 @@ async fn link_rule_leftovers_mixed_history_keeps_raw_rows_across_restarts() {
     let claim = store
         .reads
         .recall(&holder)
-        .await
         .unwrap()
         .into_iter()
         .find(|fact| fact.fields.contains_key("contract_link_history"))
@@ -44,7 +43,6 @@ async fn link_rule_leftovers_mixed_history_keeps_raw_rows_across_restarts() {
     let before = store
         .reads
         .history(&holder, "contract_link_history")
-        .await
         .unwrap();
     assert_eq!(before.len(), 2);
     drop(store);
@@ -61,19 +59,17 @@ async fn link_rule_leftovers_mixed_history_keeps_raw_rows_across_restarts() {
             memory
                 .reads
                 .history(&holder, "contract_link_history")
-                .await
                 .unwrap(),
             before,
             "boot {boot} keeps both versions and their repeated words"
         );
         assert_eq!(
-            memory.reads.fields(&holder).await.unwrap()["contract_link_history"],
+            memory.reads.fields(&holder).unwrap()["contract_link_history"],
             format!("pantry, {survivor}, pantry")
         );
         let referring: Vec<_> = memory
             .reads
             .referring_to(&survivor)
-            .await
             .unwrap()
             .into_iter()
             .filter(|fact| fact.fields.contains_key("contract_link_history"))
@@ -84,7 +80,6 @@ async fn link_rule_leftovers_mixed_history_keeps_raw_rows_across_restarts() {
             memory
                 .reads
                 .referring_to(&EntityId("work:omicron".into()))
-                .await
                 .unwrap()
                 .is_empty()
         );
@@ -162,8 +157,8 @@ async fn link_rule_leftovers_declarations_keep_rows_across_two_store_restarts() 
             memory = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
         }
         for owner in [&holder, &other] {
-            assert_eq!(memory.reads.fields(owner).await.unwrap()["labels"], value);
-            let facts = memory.reads.recall(owner).await.unwrap();
+            assert_eq!(memory.reads.fields(owner).unwrap()["labels"], value);
+            let facts = memory.reads.recall(owner).unwrap();
             let fact = facts
                 .iter()
                 .find(|fact| claims.contains(&fact.address().to_string()))
@@ -175,7 +170,6 @@ async fn link_rule_leftovers_declarations_keep_rows_across_two_store_restarts() 
             let answers: Vec<_> = memory
                 .reads
                 .referring_to(target)
-                .await
                 .unwrap()
                 .iter()
                 .map(|fact| fact.address().to_string())
@@ -235,7 +229,6 @@ async fn marked_engine_accounts_keep_their_rows_without_linking_or_warning() {
     let account = world
         .reads
         .recall(&survivor)
-        .await
         .unwrap()
         .into_iter()
         .find(|fact| fact.id == merged.record.id)
@@ -248,7 +241,7 @@ async fn marked_engine_accounts_keep_their_rows_without_linking_or_warning() {
         !account.field_links.contains_key("merged_from"),
         "{account:?}"
     );
-    let ordinary = world.reads.recall(&holder).await.unwrap();
+    let ordinary = world.reads.recall(&holder).unwrap();
     assert_eq!(ordinary.len(), 1);
     assert_eq!(ordinary[0].fields["owner_of"], "person:lisa");
     assert_eq!(
@@ -349,7 +342,6 @@ async fn a_mixed_list_links_its_handle_and_a_later_declaration_moves_no_link() {
         async move {
             reads
                 .referring_to(&target)
-                .await
                 .expect("answers")
                 .iter()
                 .map(|fact| fact.address().to_string())
@@ -418,7 +410,6 @@ async fn a_bare_id_under_a_declared_key_links_at_the_write() {
     );
     let pointing: Vec<String> = reads
         .referring_to(&alpha)
-        .await
         .expect("answers")
         .iter()
         .map(|fact| fact.address().to_string())

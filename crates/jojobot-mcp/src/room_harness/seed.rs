@@ -58,7 +58,6 @@ impl Harness {
             .handler
             .reads
             .list_entities(Some(EntityKind::BOT))
-            .await
             .map_err(err)?
             .iter()
             .any(|bot| bot.id == author)

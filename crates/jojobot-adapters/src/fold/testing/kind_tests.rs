@@ -14,8 +14,7 @@ async fn a_read_decodes_known_kinds_and_refuses_an_unknown_token() {
     harness.submit_events(declarations).await;
     let admitted = harness
         .reads
-        .referring_to(&EntityId("sloth:slow".to_string()))
-        .await;
+        .referring_to(&EntityId("sloth:slow".to_string()));
     assert!(
         admitted.is_ok(),
         "the fold refused a kind its store declares: {admitted:?}"
@@ -27,13 +26,11 @@ async fn a_read_decodes_known_kinds_and_refuses_an_unknown_token() {
     other.submit_events(other_kind).await;
     let decoded = harness
         .reads
-        .referring_to(&EntityId("walrus:tusky".to_string()))
-        .await;
+        .referring_to(&EntityId("walrus:tusky".to_string()));
     assert!(decoded.is_ok(), "a known kind still decodes: {decoded:?}");
     let refused = harness
         .reads
-        .referring_to(&EntityId("unknown-read-kind:alpha".to_string()))
-        .await;
+        .referring_to(&EntityId("unknown-read-kind:alpha".to_string()));
     assert!(
         matches!(&refused, Err(MemoryError::InvalidSubject(why)) if why.contains("no kind is named")),
         "the read decoded a kind no State declared: {refused:?}"

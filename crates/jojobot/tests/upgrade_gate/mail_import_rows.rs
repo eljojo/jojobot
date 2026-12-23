@@ -237,7 +237,7 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
     let writer = Writer::default();
     jojobot_adapters::testing::open_seam(&writer, pool).await;
     let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
-    let known = reads.list_entities(None).await.expect("entity world");
+    let known = reads.list_entities(None).expect("entity world");
     let kinds = jojobot_domain::memory::kinds::KindSet::new(
         known
             .iter()

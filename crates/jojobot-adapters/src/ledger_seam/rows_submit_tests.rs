@@ -179,11 +179,7 @@ async fn set_prose_through_the_writes_handle_commits_through_the_rows_log() {
 
     assert_eq!(stored, "Homer keeps bees.");
     assert!(
-        store
-            .reads
-            .has_prose(&homer)
-            .await
-            .expect("the State reads"),
+        store.reads.has_prose(&homer).expect("the State reads"),
         "the page the write committed is the one the State serves"
     );
     server.stop().await;

@@ -152,7 +152,6 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
     let events = memory
         .reads
         .list_entities(Some(EntityKind::EVENT))
-        .await
         .expect("lists");
     assert_eq!(events.len(), 1, "the repeat wrote no second event");
 
@@ -167,7 +166,6 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
         memory
             .reads
             .list_entities(Some(EntityKind::EVENT))
-            .await
             .expect("lists")
             .len(),
         2
@@ -236,7 +234,6 @@ async fn calls_racing_on_one_attempt_land_one_event() {
         let events = memory
             .reads
             .list_entities(Some(EntityKind::EVENT))
-            .await
             .expect("lists");
         assert_eq!(
             events.len(),
@@ -335,7 +332,7 @@ mod capture_done_gate {
                 .expect("the claim is admitted");
             assert_eq!(own.fields["status"], "done");
             assert!(own.sets.is_empty());
-            assert_eq!(reads.fields(&work).await.expect("reads")["status"], "now");
+            assert_eq!(reads.fields(&work).expect("reads")["status"], "now");
             let refused = writes
                 .capture(NewFact {
                     sets: ["status".to_string()].into_iter().collect(),
@@ -444,7 +441,7 @@ mod capture_done_gate {
             );
         }
         assert_eq!(
-            reads.fields(&work).await.expect("reads")["status"],
+            reads.fields(&work).expect("reads")["status"],
             "now",
             "a refused write leaves the status as it was"
         );
@@ -464,7 +461,7 @@ mod capture_done_gate {
 
         tick(&second, "dropped").await;
         capture(status(&work, "done")).await;
-        assert_eq!(reads.fields(&work).await.expect("reads")["status"], "done");
+        assert_eq!(reads.fields(&work).expect("reads")["status"], "done");
     }
 }
 
@@ -508,7 +505,7 @@ async fn an_app_events_first_claim_may_name_the_event_it_creates() {
         .expect("answered")
         .landed()
         .expect("a claim naming its own event lands");
-    let recalled = memory.reads.recall(&entity.id).await.expect("recalls");
+    let recalled = memory.reads.recall(&entity.id).expect("recalls");
     let held = recalled
         .iter()
         .find(|held| held.id == fact.id)

@@ -18,7 +18,7 @@ async fn known() -> Vec<Entity> {
         .unwrap()
         .written()
         .unwrap();
-    world.reads.list_entities(None).await.unwrap()
+    world.reads.list_entities(None).unwrap()
 }
 
 fn begun() -> Timestamp {

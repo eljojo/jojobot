@@ -593,14 +593,8 @@ impl TestStore {
             std::sync::Arc::new(|| Ok(())),
         );
         let writes = folded.writes(jojobot_domain::clock::Clock::Real, &home);
-        let known = reads
-            .list_entities(None)
-            .await
-            .expect("the mail owners read");
-        let former = reads
-            .former_handles()
-            .await
-            .expect("former mail handles read");
+        let known = reads.list_entities(None).expect("the mail owners read");
+        let former = reads.former_handles().expect("former mail handles read");
         crate::mail_import::import_mail_once(
             &folded.writer(),
             pool,

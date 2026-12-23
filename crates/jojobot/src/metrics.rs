@@ -501,8 +501,9 @@ impl Metrics {
     }
 
     /// **Fill the gauges a scrape reads, then encode everything.** Each read is
-    /// made once, under [`READ_TIMEOUT`]; a read that fails leaves its gauges
-    /// empty and says so on [`READ_OK`].
+    /// made once; only the mailbox read runs under [`READ_TIMEOUT`], because the
+    /// others read the in-memory State and have nothing to time out. A read that
+    /// fails leaves its gauges empty and says so on [`READ_OK`].
     async fn scrape(&self, ports: &Ports) -> String {
         let mut last_read = self.scraping.lock().await;
         self.uptime.set(self.started.elapsed().as_secs_f64());
@@ -610,15 +611,9 @@ impl Metrics {
         self.things.clear();
         // **A State that cannot answer gives the gauge no sample**, never a failed
         // scrape: the read is `Reads`', which answers an error when the fold is not
-        // filled or is behind the log. **The timeout is nominal here**: the lend, the
-        // listing and its sort run in one poll over an in-memory State, so it cannot
-        // fire; the fall-through to the store was the only slow path and is gone.
-        let things = match self.reads.get() {
-            Some(reads) => tokio::time::timeout(READ_TIMEOUT, reads.list_entities(None))
-                .await
-                .ok(),
-            None => None,
-        };
+        // filled or is behind the log. The lend, the listing and its sort run in one
+        // poll over an in-memory State, so no timeout bounds it.
+        let things = self.reads.get().map(|reads| reads.list_entities(None));
         let read = match things {
             Some(Ok(things)) => {
                 for thing in things.iter().filter(|thing| thing.browsable()) {

@@ -26,7 +26,6 @@ type Version = (
 async fn versions(reads: &jojobot_domain::log::claims::Reads, handle: &str) -> Vec<Version> {
     reads
         .entity_history(&EntityId(handle.into()))
-        .await
         .expect("the versions are readable")
         .into_iter()
         .map(|version| {
@@ -159,7 +158,6 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
     let after_the_move = versions(&memory, moved.as_str()).await;
     let current = memory
         .list_entities(None)
-        .await
         .expect("a current read")
         .into_iter()
         .find(|entity| entity.id == moved)
@@ -271,7 +269,7 @@ async fn a_fold_names_its_survivor_by_the_handle_it_wears_after_the_old_handle_i
         .expect("nothing collides");
     on_log(&writer, "person:homer", "Father").await;
 
-    let history = reads.entity_history(&folded).await.expect("history");
+    let history = reads.entity_history(&folded).expect("history");
     store.stop().await;
 
     let last = history

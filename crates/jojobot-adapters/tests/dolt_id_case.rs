@@ -85,11 +85,11 @@ async fn a_handle_spelled_with_a_capital_does_not_read_the_thing_the_lower_case_
 
     let upper = EntityId("thing:KETTLE".into());
     assert_eq!(
-        memory.reads.recall(&lower).await.expect("recall").len(),
+        memory.reads.recall(&lower).expect("recall").len(),
         1,
         "the lower-case handle reads its claim"
     );
-    match memory.reads.recall(&upper).await {
+    match memory.reads.recall(&upper) {
         Ok(found) => assert!(
             found.is_empty(),
             "the capital spelling must not read the lower-case thing's claims: {found:?}"

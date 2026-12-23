@@ -157,7 +157,7 @@ async fn stale_revision() {
         );
         // Read last, so a write sent around the writer fails on the outcome first.
         assert_eq!(jobs, 2, "both edits were accepted by the writer's queue");
-        let held = served.reads.recall(&thing).await.expect("recall ok");
+        let held = served.reads.recall(&thing).expect("recall ok");
         let claim = held
             .iter()
             .find(|fact| fact.id == captured.id)
@@ -270,7 +270,7 @@ async fn chain_change() {
             matches!(retracted, Err(MemoryError::KeyNotYours { .. })),
             "round {round}: the retraction is judged against the new chain: {retracted:?}"
         );
-        let fields = served.reads.fields(&bot).await.expect("the fields read");
+        let fields = served.reads.fields(&bot).expect("the fields read");
         assert_eq!(
             fields.get("reports_to").map(String::as_str),
             Some(otto.as_str()),

@@ -307,7 +307,7 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
         .expect("the seam opened with the first begin")
         .read_claims(|state| state.resolve(homer.as_str()).cloned())
         .expect("the State holds the thing");
-    let declared = memory.reads.declared_types().await.expect("declarations");
+    let declared = memory.reads.declared_types().expect("declarations");
     let seam = writer.seam().expect("the seam opened with the first begin");
     let (held, ages, backing) = seam.read_claims(|state| {
         (
@@ -342,7 +342,7 @@ async fn agrees(
         .expect("the seam opened with the first begin")
         .read_claims(|state| state.resolve(thing.as_str()).cloned())
         .expect("the State holds the thing");
-    let declared = memory.reads.declared_types().await.expect("declarations");
+    let declared = memory.reads.declared_types().expect("declarations");
     let seam = writer.seam().expect("the seam opened with the first begin");
     let (held, ages, backing) = seam.read_claims(|state| {
         (
@@ -351,17 +351,9 @@ async fn agrees(
             state.backing(&key, &declared),
         )
     });
-    let served_fields = memory.reads.fields(thing).await.expect("the served values");
-    let served = memory
-        .reads
-        .field_ages(thing)
-        .await
-        .expect("the served ages");
-    let served_backing = memory
-        .reads
-        .backing(thing)
-        .await
-        .expect("the served backing");
+    let served_fields = memory.reads.fields(thing).expect("the served values");
+    let served = memory.reads.field_ages(thing).expect("the served ages");
+    let served_backing = memory.reads.backing(thing).expect("the served backing");
     let events: Vec<_> = writer
         .shared_log(pool)
         .read_from(Position(0), 100)
@@ -567,7 +559,6 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
     let moved = memory
         .reads
         .merge_events(None)
-        .await
         .expect("the merge events")
         .into_iter()
         .flat_map(|event| event.claims)
@@ -684,7 +675,6 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     let served = memory
         .reads
         .merge_events(None)
-        .await
         .expect("the merge events")
         .into_iter()
         .flat_map(|event| event.claims)

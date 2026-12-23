@@ -200,7 +200,6 @@ impl Jojobot {
         let entity = self
             .reads
             .list_entities(None)
-            .await
             .ok()?
             .into_iter()
             .find(|entity| &entity.id == handle)?;
@@ -545,11 +544,7 @@ mod tests {
             if racing {
                 assert_eq!(answer["wrote"], false, "{answer}");
                 assert_eq!(
-                    world
-                        .reads
-                        .fields(&EntityId("bot:marge".into()))
-                        .await
-                        .unwrap()["reports_to"],
+                    world.reads.fields(&EntityId("bot:marge".into())).unwrap()["reports_to"],
                     "bot:lisa"
                 );
             } else {
@@ -558,7 +553,6 @@ mod tests {
             let roles = world
                 .reads
                 .list_entities(Some(jojobot_domain::memory::EntityKind::ROLE))
-                .await
                 .unwrap();
             let role = roles
                 .iter()

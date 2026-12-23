@@ -166,7 +166,7 @@ impl Jojobot {
     /// number a write is judged on is the one a later read reports.
     pub(crate) async fn ages_after_runs_of(&self, bot: &EntityId) -> Result<usize, MemoryError> {
         Ok(jojobot_domain::memory::ages_after_runs_of(
-            &self.reads.fields(bot).await?,
+            &self.reads.fields(bot)?,
         ))
     }
 
@@ -180,8 +180,7 @@ impl Jojobot {
     pub(crate) async fn current_handle(&self, id: &EntityId) -> Result<EntityId, MemoryError> {
         Ok(self
             .reads
-            .resolve(id)
-            .await?
+            .resolve(id)?
             .map_or_else(|| id.clone(), |(_, handle)| handle))
     }
 
@@ -253,7 +252,7 @@ impl Jojobot {
         &self,
         address: jojobot_domain::memory::FactAddress,
     ) -> Result<jojobot_domain::memory::FactAddress, MemoryError> {
-        match self.reads.moved_address(&address).await? {
+        match self.reads.moved_address(&address)? {
             Some(moved) => Ok(jojobot_domain::memory::FactAddress::new(
                 self.current_handle(&moved.home).await?,
                 moved.local,
@@ -264,7 +263,7 @@ impl Jojobot {
 
     /// The key a thing's placement lock is held under.
     pub(crate) async fn placing_key(&self, thing: &EntityId) -> Result<String, MemoryError> {
-        Ok(match self.reads.resolve(thing).await? {
+        Ok(match self.reads.resolve(thing)? {
             Some((object, _)) => format!("thing:{}", object.0),
             None => format!("handle:{}", thing.as_str()),
         })
@@ -292,7 +291,7 @@ impl Jojobot {
         wanted: &str,
         did: &'static str,
     ) -> Result<Result<(DeclaredType, Option<Displaced>), Answer>, McpError> {
-        let known = match self.reads.declared_types().await {
+        let known = match self.reads.declared_types() {
             Ok(known) => known,
             // **Not a name mistake — the store is down.** `declared_types` has
             // exactly one fallible step, so nothing else is reachable here, and
@@ -309,7 +308,7 @@ impl Jojobot {
             // the type this answers with, and if that used to be a caller's,
             // with different keys, silence here is the same silence
             // `declare_type`'s own refusal used to carry.
-            let displaced = match self.reads.displaced_type(&found.name).await {
+            let displaced = match self.reads.displaced_type(&found.name) {
                 Ok(displaced) => displaced,
                 Err(e) => return memory_declined(did, e).map(Err),
             };

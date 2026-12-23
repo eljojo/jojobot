@@ -661,7 +661,7 @@ impl Jojobot {
         if names_a_need || entity.kind() != Some(EntityKind::WORK) {
             return Vec::new();
         }
-        if !matches!(self.reads.needed_by(entity).await, Ok(needing) if needing.is_empty()) {
+        if !matches!(self.reads.needed_by(entity), Ok(needing) if needing.is_empty()) {
             return Vec::new();
         }
         vec![
@@ -692,7 +692,7 @@ impl Jojobot {
         let mut never = Vec::new();
         for handle in jojobot_domain::memory::types::list_items(held.map_or("", String::as_str)) {
             let id = EntityId(handle.to_string());
-            if let (Some(kind), Ok(fields)) = (id.kind(), self.reads.fields(&id).await)
+            if let (Some(kind), Ok(fields)) = (id.kind(), self.reads.fields(&id))
                 && completion(kind.as_token(), &fields, &instance) == Completion::Never
             {
                 never.push(handle);

@@ -87,7 +87,7 @@ impl Jojobot {
         if named != Some(EntityKind::CHALLENGE.as_token()) {
             return Ok(None);
         }
-        let facts = match self.reads.recall(handle).await {
+        let facts = match self.reads.recall(handle) {
             Ok(facts) => facts,
             Err(MemoryError::UnknownEntity { .. }) => return Ok(None),
             Err(e) => return Err(e),
@@ -153,7 +153,7 @@ impl Jojobot {
                 crate::orientation::instance_zone::no_operator_yet(),
             ));
         };
-        match self.reads.fields(bot).await {
+        match self.reads.fields(bot) {
             Ok(_) if bot.kind() == Some(EntityKind::BOT) => {}
             Ok(_) | Err(MemoryError::UnknownEntity { .. }) => {
                 return declined(format!(
@@ -170,7 +170,7 @@ impl Jojobot {
         let now = self.clock().now();
 
         // **One challenge stands per bot**: a new request replaces the old one.
-        let standing = match self.reads.list_entities(Some(EntityKind::CHALLENGE)).await {
+        let standing = match self.reads.list_entities(Some(EntityKind::CHALLENGE)) {
             Ok(standing) => standing,
             Err(e) => return Ok(self.ask_failed(bot, &e)),
         };
@@ -522,7 +522,7 @@ impl Jojobot {
     /// does not open again when the assistant's session ends. A store holding no
     /// voucher, as every store does before the first root, is open.
     pub(crate) async fn gate_is_on(&self) -> Result<bool, MemoryError> {
-        for entity in self.reads.list_entities(Some(EntityKind::VOUCHER)).await? {
+        for entity in self.reads.list_entities(Some(EntityKind::VOUCHER))? {
             let claim = self.voucher_claim(&entity.id).await?;
             if let Some((_, fields)) = claim
                 && fields.get(voucher::RIGHT).map(String::as_str) == Some(voucher::ROOT)
@@ -577,7 +577,7 @@ impl Jojobot {
         id: &EntityId,
     ) -> Result<Option<(FactAddress, std::collections::BTreeMap<String, String>)>, MemoryError>
     {
-        let facts = self.reads.recall(id).await?;
+        let facts = self.reads.recall(id)?;
         Ok(facts
             .iter()
             .find(|fact| fact.fields.contains_key(voucher::RIGHT))
@@ -606,7 +606,6 @@ impl Jojobot {
         let listed = self
             .reads
             .list_entities(Some(EntityKind::VOUCHER))
-            .await
             .map_err(|e| failed("list", 0, &e))?;
         let mut voided = 0;
         for entity in listed {
@@ -905,23 +904,19 @@ mod tests {
         assert!(text.contains("challenge could not be voided"), "{answer}");
         assert!(!text.contains("challenge was voided"), "{answer}");
         fault.lift();
-        let challenges = healthy
-            .list_entities(Some(EntityKind::CHALLENGE))
-            .await
-            .unwrap();
+        let challenges = healthy.list_entities(Some(EntityKind::CHALLENGE)).unwrap();
         assert_eq!(challenges.len(), 1);
         assert_eq!(
-            healthy.fields(&challenges[0].id).await.unwrap()["state"],
+            healthy.fields(&challenges[0].id).unwrap()["state"],
             "issued"
         );
         jojobot.mailboxes = delivered;
         let retry = json_of(&jojobot.ask_for_code(&gamma(), day()).await.unwrap());
         assert_eq!(retry["status"], "blocked", "{retry}");
         assert_eq!(retry["pending"]["challenge"], challenges[0].id.as_str());
-        let issued_at: jiff::Timestamp =
-            healthy.fields(&challenges[0].id).await.unwrap()["issued_at"]
-                .parse()
-                .unwrap();
+        let issued_at: jiff::Timestamp = healthy.fields(&challenges[0].id).unwrap()["issued_at"]
+            .parse()
+            .unwrap();
         let expires_at = (issued_at + WINDOW).to_string();
         assert_eq!(retry["pending"]["expires_at"], expires_at);
         assert!(!retry.to_string().contains("waiting"), "{retry}");
@@ -929,7 +924,6 @@ mod tests {
         assert_eq!(
             healthy
                 .list_entities(Some(EntityKind::CHALLENGE))
-                .await
                 .unwrap()
                 .len(),
             1
@@ -940,7 +934,7 @@ mod tests {
         assert!(renewed["challenge"]["handle"].is_string(), "{renewed}");
         assert_ne!(renewed["challenge"]["handle"], challenges[0].id.as_str());
         assert_eq!(
-            healthy.fields(&challenges[0].id).await.unwrap()["state"],
+            healthy.fields(&challenges[0].id).unwrap()["state"],
             "replaced"
         );
     }
@@ -959,7 +953,7 @@ mod tests {
             .await
             .expect("voided");
         assert_eq!(
-            jojobot.reads.recall(&id).await.expect("claims")[0].fields[challenge::STATE],
+            jojobot.reads.recall(&id).expect("claims")[0].fields[challenge::STATE],
             "void"
         );
     }
@@ -1134,10 +1128,9 @@ mod tests {
         let vouchers = jojobot
             .reads
             .list_entities(Some(EntityKind::VOUCHER))
-            .await
             .expect("list ok");
         assert!(vouchers.is_empty(), "{vouchers:?}");
-        let fields = jojobot.reads.fields(&handle).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&handle).expect("fields ok");
         assert_eq!(fields["state"], "replaced", "{fields:?}");
     }
 
@@ -1189,7 +1182,7 @@ mod tests {
                     && run.sid.as_deref() == Some(holder_run)),
             "the holder was displaced by a code that was not spent: {runs:?}"
         );
-        let fields = jojobot.reads.fields(&handle).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&handle).expect("fields ok");
         assert_eq!(fields["state"], "issued", "{fields:?}");
     }
 
@@ -1210,7 +1203,7 @@ mod tests {
             })
             .unwrap();
         world.damage_the_merge_chain_of(first.as_str());
-        assert!(jojobot.reads.recall(&first).await.is_err());
+        assert!(jojobot.reads.recall(&first).is_err());
         let refused = jojobot
             .ask_for_code(&gamma(), day())
             .await
@@ -1225,7 +1218,6 @@ mod tests {
         let standing = jojobot
             .reads
             .list_entities(Some(EntityKind::CHALLENGE))
-            .await
             .expect("list ok");
         assert_eq!(
             standing.len(),
@@ -1270,7 +1262,7 @@ mod tests {
         let wrapped = wrap(&jojobot, &sid).await;
         let mut states = Vec::new();
         for id in &ids {
-            states.push(jojobot.reads.fields(id).await.expect("fields")["state"].clone());
+            states.push(jojobot.reads.fields(id).expect("fields")["state"].clone());
         }
         assert_eq!(
             states,
@@ -1308,7 +1300,7 @@ mod tests {
         let wrapped = wrap(&jojobot, &sid).await;
         let mut states = Vec::new();
         for id in &ids {
-            states.push(jojobot.reads.fields(id).await.expect("fields")["state"].clone());
+            states.push(jojobot.reads.fields(id).expect("fields")["state"].clone());
         }
         assert_eq!(states, ["escrow", "void"], "{states:?}");
         assert_eq!(wrapped["trust"]["vouchers_voided"], 1, "{wrapped}");
@@ -1337,7 +1329,7 @@ mod tests {
         let refused = wrap(&blind, &sid).await;
         assert_eq!(refused["status"], "blocked", "{step}: {refused}");
         assert_eq!(refused["revocation"]["failed"], step, "{step}: {refused}");
-        let state = jojobot.reads.fields(&id).await.expect("fields")["state"].clone();
+        let state = jojobot.reads.fields(&id).expect("fields")["state"].clone();
         assert_eq!(state, "held", "{step}: the voucher cannot have ended");
         let runs = crate::session::probes::all_runs(&jojobot);
         assert!(
@@ -1346,7 +1338,7 @@ mod tests {
         );
         let wrapped = wrap(&jojobot, &sid).await;
         assert_eq!(wrapped["trust"]["vouchers_voided"], 1, "{step}: {wrapped}");
-        let state = jojobot.reads.fields(&id).await.expect("fields")["state"].clone();
+        let state = jojobot.reads.fields(&id).expect("fields")["state"].clone();
         assert_eq!(state, "void", "{step}");
     }
 
@@ -1385,7 +1377,7 @@ mod tests {
         let jojobot = instance().await;
         make_bot(&jojobot, "delta").await;
         let (first, code) = asked(&jojobot).await;
-        let issued_at = jojobot.reads.fields(&first).await.expect("fields")["issued_at"].clone();
+        let issued_at = jojobot.reads.fields(&first).expect("fields")["issued_at"].clone();
 
         let refused = jojobot
             .ask_for_code(&gamma(), day())
@@ -1403,7 +1395,6 @@ mod tests {
         let standing = jojobot
             .reads
             .list_entities(Some(EntityKind::CHALLENGE))
-            .await
             .expect("list ok");
         assert_eq!(
             standing.len(),
@@ -1433,7 +1424,7 @@ mod tests {
             .await
             .expect("ask answers");
         assert!(json_of(&renewed)["challenge"]["handle"].is_string());
-        let fields = jojobot.reads.fields(&first).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&first).expect("fields ok");
         assert_eq!(fields["state"], "replaced", "{fields:?}");
     }
 
@@ -1471,7 +1462,7 @@ mod tests {
             booted["session"]["trust"]["code"]["because"], "session_store_unavailable",
             "{booted}"
         );
-        let fields = jojobot.reads.fields(&handle).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&handle).expect("fields ok");
         assert_eq!(fields["state"], "issued", "nothing was spent: {fields:?}");
     }
 

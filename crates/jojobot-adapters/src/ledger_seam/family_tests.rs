@@ -169,7 +169,6 @@ async fn a_mailbox_owner_of_a_declared_kind_uses_the_states_vocabulary() {
         world
             .reads
             .declared_kinds()
-            .await
             .expect("the State's vocabulary reads")
             .contains(&("figurine".into(), Origin::Declared))
     );

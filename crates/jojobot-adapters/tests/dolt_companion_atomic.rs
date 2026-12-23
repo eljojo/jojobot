@@ -125,11 +125,7 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
         ),
         "the companion goes over the ceiling of one, inside the batch: {refused:?}"
     );
-    let roster = memory
-        .reads
-        .list_entities(None)
-        .await
-        .expect("the roster reads");
+    let roster = memory.reads.list_entities(None).expect("the roster reads");
     assert!(
         roster.iter().all(|entity| entity.id != thing),
         "a companion refused inside the batch left {thing} on the roster: {roster:?}"
@@ -177,17 +173,12 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
         memory
             .reads
             .list_entities(None)
-            .await
             .expect("the roster reads")
             .iter()
             .any(|entity| entity.id == roomy),
         "the thing is made when its companion fits"
     );
-    let stored = memory
-        .reads
-        .recall(&roomy)
-        .await
-        .expect("the claims read back");
+    let stored = memory.reads.recall(&roomy).expect("the claims read back");
     for words in ["the first claim", "the companion"] {
         assert!(
             stored.iter().any(|fact| fact.content == words),

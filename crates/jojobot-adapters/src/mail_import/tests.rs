@@ -15,7 +15,7 @@ async fn known() -> Vec<Entity> {
             .written()
             .unwrap();
     }
-    world.reads.list_entities(None).await.unwrap()
+    world.reads.list_entities(None).unwrap()
 }
 
 fn row(cells: &[(&str, &str)]) -> RawRow {
@@ -534,7 +534,7 @@ async fn mail_import_legacy_mention_pass_stays_settled() {
                 .unwrap();
         }
         let kinds = world.read_claims(|state| state.kind_set());
-        let before = world.reads.list_entities(None).await.unwrap();
+        let before = world.reads.list_entities(None).unwrap();
         let text = mention::resolved(&kinds, "@thing:gamma", &before).unwrap();
         assert_eq!(text, "@thing:gamma", "the old repair had no owner to bind");
 
@@ -570,7 +570,7 @@ async fn mail_import_legacy_mention_pass_stays_settled() {
             .unwrap()
             .written()
             .unwrap();
-        let known = world.reads.list_entities(None).await.unwrap();
+        let known = world.reads.list_entities(None).unwrap();
         let resolved = mention::resolved(&kinds, &text, &known).unwrap();
         assert_ne!(
             resolved, text,
@@ -608,7 +608,7 @@ async fn mail_import_legacy_mention_pass_stays_settled() {
             .unwrap()
             .written()
             .unwrap();
-        let renamed = world.reads.list_entities(None).await.unwrap();
+        let renamed = world.reads.list_entities(None).unwrap();
         let served = mention::rendered(&kinds, &posted.body, &renamed);
         if settled {
             assert!(served.contains("@thing:gamma"), "{served}");
@@ -634,7 +634,7 @@ async fn legacy_history_notes_stay_raw(settled: bool) {
             .unwrap();
     }
     let kinds = world.read_claims(|state| state.kind_set());
-    let before = world.reads.list_entities(None).await.unwrap();
+    let before = world.reads.list_entities(None).unwrap();
     let notes = mention::resolved(&kinds, "@thing:gamma", &before).unwrap();
     assert_eq!(
         notes, "@thing:gamma",
@@ -651,7 +651,7 @@ async fn legacy_history_notes_stay_raw(settled: bool) {
         .unwrap()
         .written()
         .unwrap();
-    let known = world.reads.list_entities(None).await.unwrap();
+    let known = world.reads.list_entities(None).unwrap();
     let resolved = mention::resolved(&kinds, &notes, &known).unwrap();
     assert_ne!(
         resolved, notes,

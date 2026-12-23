@@ -254,7 +254,7 @@ async fn the_served_state_says_whole_what_a_merge_left() {
     let state = ServedState::over(Writer::holding(seam));
     let reads = state.reads();
 
-    let claims = reads.recall(&thing).await.expect("served from the State");
+    let claims = reads.recall(&thing).expect("served from the State");
     assert!(
         claims
             .iter()
@@ -263,12 +263,8 @@ async fn the_served_state_says_whole_what_a_merge_left() {
     );
     reads
         .recall(&EntityId("role:alpha".into()))
-        .await
         .expect("a role is served from the State");
-    let documents = reads
-        .scan()
-        .await
-        .expect("the whole scan comes from the State");
+    let documents = reads.scan().expect("the whole scan comes from the State");
     let survivor = documents
         .iter()
         .find(|doc| doc.entity.as_ref().is_some_and(|entity| entity.id == thing))
@@ -276,7 +272,6 @@ async fn the_served_state_says_whole_what_a_merge_left() {
     assert!(survivor.facts.iter().any(|fact| fact.content == "assigned"));
     let holders = reads
         .keys_holding("agent", &Test::NotEquals(String::new()), None)
-        .await
         .expect("holders from the State");
     assert_eq!(holders, vec![thing]);
 }
@@ -294,7 +289,6 @@ async fn an_address_the_state_cannot_follow_is_refused() {
     state
         .reads()
         .moved_address(&asked)
-        .await
         .expect_err("a State that lends nothing answers no read");
 }
 

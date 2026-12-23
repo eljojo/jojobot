@@ -315,7 +315,6 @@ async fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather
         world
             .reads
             .recall(&subject)
-            .await
             .unwrap()
             .into_iter()
             .find(|fact| fact.id == first.local)

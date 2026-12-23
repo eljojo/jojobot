@@ -1679,7 +1679,6 @@ mod tests {
         let fields = jojobot
             .reads
             .fields(&EntityId("bot:gamma".into()))
-            .await
             .expect("fields ok");
         assert!(
             !fields.contains_key("role/dev-dispatch/holder"),
@@ -2555,7 +2554,7 @@ mod tests {
             );
             // The sitting that holds the key goes on, and the voucher is as it was.
             journal_entry(&jojobot, &key, "still here").await;
-            let state = world.reads.fields(&grant).await.expect("fields")["state"].clone();
+            let state = world.reads.fields(&grant).expect("fields")["state"].clone();
             assert_eq!(state, "held");
 
             // The positive: the same resume, once the store answers.
@@ -2565,7 +2564,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("the resume goes through: {taken}"))
                 .to_string();
             assert_ne!(new_key, key);
-            let state = world.reads.fields(&grant).await.expect("fields")["state"].clone();
+            let state = world.reads.fields(&grant).expect("fields")["state"].clone();
             assert_eq!(state, "void");
             assert!(
                 jojobot.caller(Some(&key)).is_err(),

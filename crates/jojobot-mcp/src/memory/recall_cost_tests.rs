@@ -159,7 +159,6 @@ async fn seed(memory: &Served, work: usize) -> World {
     let mut sample = memory
         .reads
         .recall(&sampled)
-        .await
         .expect("the sample reads")
         .remove(0);
     let at: jiff::Timestamp = "2026-11-02T12:00:00Z".parse().expect("a moment");
@@ -398,12 +397,7 @@ async fn recall_cost_by_shape_on_a_production_sized_world() {
     let seeded = seeding.elapsed();
     let mut lines = vec![format!(
         "recall cost: {} things seeded in {:.1}s, {RUNS} runs per shape",
-        memory
-            .reads
-            .list_entities(None)
-            .await
-            .expect("a listing")
-            .len(),
+        memory.reads.list_entities(None).expect("a listing").len(),
         seeded.as_secs_f64()
     )];
     let count = shapes(&world, &sid).len();

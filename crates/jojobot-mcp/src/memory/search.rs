@@ -311,7 +311,7 @@ impl Jojobot {
         } else {
             Default::default()
         };
-        let kinds = match self.reads.kind_set().await {
+        let kinds = match self.reads.kind_set() {
             Ok(kinds) => kinds,
             Err(e) => return memory_declined("search", e),
         };
@@ -473,7 +473,7 @@ impl Jojobot {
             // caller who then creates it makes a second. Naming them is all this
             // does: it asks the caller a question and never refuses anything.
             if let Some(text) = query.text.as_deref() {
-                let sharing = match self.reads.list_entities(query.kind).await {
+                let sharing = match self.reads.list_entities(query.kind) {
                     Ok(entities) => {
                         let found = jojobot_domain::memory::words::sharing_a_word(text, &entities);
                         if found.is_empty() {
@@ -713,7 +713,6 @@ impl Jojobot {
             if let Some(told) = self
                 .reads
                 .fields(&entity.id)
-                .await
                 .ok()
                 .and_then(|fields| {
                     fields
@@ -744,7 +743,6 @@ impl Jojobot {
             let one_liner = self
                 .reads
                 .fields(&home.id)
-                .await
                 .ok()
                 .and_then(|fields| fields.get("one_liner").cloned());
             let mut block = serde_json::json!({

@@ -160,7 +160,6 @@ async fn the_race() {
     // Read from the claims State, which the writes decided, and not from the rows.
     let live = reads
         .recall(&thread)
-        .await
         .expect("recall ok")
         .into_iter()
         .filter(|f| f.status == FactStatus::Active)

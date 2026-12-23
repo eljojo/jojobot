@@ -130,7 +130,6 @@ async fn prepare(store: &TestStore) {
         store
             .reads
             .numbering_of(collection)
-            .await
             .expect("the collection reads")
             .expect("it numbers its members")
             .next_number
@@ -175,14 +174,13 @@ async fn prepare(store: &TestStore) {
         !store
             .reads
             .fields(&signs)
-            .await
             .expect("the member reads")
             .contains_key("number"),
         "the retraction took the number off the member"
     );
     assert_eq!(next("retracted").await, 6, "the collection still issued 5");
 
-    let before = store.reads.fields(&banner).await.expect("banner reads");
+    let before = store.reads.fields(&banner).expect("banner reads");
     let refused = store
         .writes
         .capture(state(NewFact {
@@ -196,7 +194,7 @@ async fn prepare(store: &TestStore) {
         "a number issued and taken back is refused, naming the next: {refused:?}"
     );
     assert_eq!(
-        store.reads.fields(&banner).await.expect("banner reads"),
+        store.reads.fields(&banner).expect("banner reads"),
         before,
         "the refusal wrote nothing"
     );
@@ -238,7 +236,6 @@ async fn dolt_keeps_a_retracted_members_number_issued_across_a_restart() {
     let collection = EntityId("topic:contract-ordinances-retired".into());
     let numbering = reads
         .numbering_of(&collection)
-        .await
         .expect("the collection reads")
         .expect("it numbers its members");
     assert_eq!(numbering.next_number, 7, "1 to 4, the retracted 5, and 6");

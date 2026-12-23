@@ -515,7 +515,7 @@ async fn a_scan_over_a_state_that_lists_a_thing_it_cannot_place_says_the_state_c
     use std::sync::{Arc, Mutex};
     let state = state_of(made("k1", "person:alpha").into_iter().map(plain));
     let whole = super::super::Reads::new(Arc::new(Mutex::new(state.clone())), Arc::new(|| Ok(())));
-    let docs = whole.scan().await.expect("a sound State scans");
+    let docs = whole.scan().expect("a sound State scans");
     assert_eq!(
         docs.iter()
             .filter_map(|doc| doc.entity.as_ref().map(|entity| entity.id.0.as_str()))
@@ -534,7 +534,6 @@ async fn a_scan_over_a_state_that_lists_a_thing_it_cannot_place_says_the_state_c
     let blind = super::super::Reads::new(Arc::new(Mutex::new(damaged)), Arc::new(|| Ok(())));
     let refused = blind
         .scan()
-        .await
         .expect_err("a thing the State cannot place is not served");
     assert!(
         matches!(&refused, crate::memory::MemoryError::StoredDamage { what, things }
@@ -565,7 +564,7 @@ async fn a_claim_history_at_an_address_on_a_folded_thing_names_the_survivor() {
     ));
     let reads = super::super::Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())));
     let at = |home: &str| crate::memory::FactAddress::new(handle(home), FactId("f999".into()));
-    match reads.claim_history(&at("person:alpha")).await {
+    match reads.claim_history(&at("person:alpha")) {
         Err(crate::memory::MemoryError::AlreadyMerged { attempted, into }) => {
             assert_eq!(
                 (attempted.as_str(), into.as_str()),
@@ -576,7 +575,7 @@ async fn a_claim_history_at_an_address_on_a_folded_thing_names_the_survivor() {
     }
     assert!(
         matches!(
-            reads.claim_history(&at("person:beta")).await,
+            reads.claim_history(&at("person:beta")),
             Err(crate::memory::MemoryError::UnknownFact { .. })
         ),
         "a live thing with no such claim is a claim miss"

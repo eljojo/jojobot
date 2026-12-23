@@ -277,7 +277,6 @@ async fn alias_write_native(count: usize, folded: bool) {
     let stored = handler
         .reads
         .scan_entity(&created.id)
-        .await
         .unwrap()
         .unwrap()
         .entity
@@ -360,7 +359,6 @@ async fn alias_write_native(count: usize, folded: bool) {
     let after = handler
         .reads
         .scan_entity(&stored.id)
-        .await
         .unwrap()
         .unwrap()
         .entity
@@ -421,7 +419,6 @@ async fn s6_alias_write_single_write_normalization_adds_no_counts() {
     let stored = handler
         .reads
         .scan_entity(&EntityId::person("thing:alpha"))
-        .await
         .unwrap()
         .unwrap()
         .entity
@@ -1013,7 +1010,7 @@ async fn s6_slug_minting_boundary(rename: bool) {
             assert_eq!(body["status"], "blocked", "{body}");
             assert!(body.to_string().contains("64"), "{body}");
             let id = jojobot_domain::memory::EntityId(target);
-            assert!(handler.reads.scan_entity(&id).await.unwrap().is_none());
+            assert!(handler.reads.scan_entity(&id).unwrap().is_none());
             assert!(jojobot_domain::memory::validate_form(&id).is_ok());
         }
     }
@@ -1950,10 +1947,7 @@ async fn s7_entity_receipt_repeated_sets_keep_the_entity_core() {
     .await;
     let address =
         jojobot_domain::memory::FactAddress::parse(first["address"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        handler.reads.claim_history(&address).await.unwrap().len(),
-        2
-    );
+    assert_eq!(handler.reads.claim_history(&address).unwrap().len(), 2);
     entity_edit_receipt(&second, "work:alpha", &first["address"]);
 }
 
@@ -2011,10 +2005,7 @@ async fn s7_entity_receipt_repeated_review_keeps_the_entity_core() {
     let second = served(&handler, "update_entity", args).await;
     let address =
         jojobot_domain::memory::FactAddress::parse(first["address"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        handler.reads.claim_history(&address).await.unwrap().len(),
-        2
-    );
+    assert_eq!(handler.reads.claim_history(&address).unwrap().len(), 2);
     entity_edit_receipt(&second, "person:homer", &first["address"]);
 }
 

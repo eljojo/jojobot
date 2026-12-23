@@ -63,7 +63,6 @@ impl Harness {
             .handler
             .reads
             .list_entities(Some(EntityKind::BOT))
-            .await
             .map_err(|error| error.to_string())?;
         let today = crate::memory::parse::parse_day(arguments["today"].as_str())
             .map_err(|error| error.to_string())?;

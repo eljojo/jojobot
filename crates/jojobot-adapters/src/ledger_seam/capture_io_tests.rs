@@ -178,7 +178,6 @@ async fn a_capture_after_boot_calls_only_the_real_logs_append() {
         assert!(
             reads
                 .recall(home)
-                .await
                 .unwrap()
                 .iter()
                 .any(|fact| fact.content == body)

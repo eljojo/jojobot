@@ -2454,7 +2454,6 @@ async fn a_merge_names_the_duplicates_names_and_leaves_both_pages() {
     let kept_page = jojobot
         .reads
         .scan_entity(&EntityId("place:ocean-avenue".into()))
-        .await
         .expect("the folded row reads")
         .expect("the folded row is there")
         .prose;

@@ -9,7 +9,6 @@ use jojobot_domain::memory::{
 };
 use std::collections::BTreeMap;
 use std::fmt::Debug;
-use std::future::Future;
 
 /// Replay the durable member positions too: position zero would put native
 /// writes before ImportCompleted and give their kept marks imported meaning.
@@ -48,27 +47,27 @@ pub struct ReplayProbe<'a> {
     pub writer: jojobot_adapters::writer::Writer,
 }
 impl ReplayProbe<'_> {
-    async fn check<T: Debug, A: Future<Output = T>, B: Future<Output = T>>(
+    async fn check<T: Debug>(
         &self,
         when: &str,
         name: &str,
         subject: &str,
-        live: A,
-        cold: B,
+        live: impl FnOnce() -> T,
+        cold: impl FnOnce() -> T,
     ) {
         self.writer.drain().await;
         // Reacquiring the pool can open a connection and count its initialization
         // SET as the read's work. Both counter queries use this held connection.
         let mut counter = self.pool.acquire().await.expect("the counter connection");
         let before = super::answered(&mut counter).await;
-        let from_live = format!("{:?}", live.await);
+        let from_live = format!("{:?}", live());
         let after = super::answered(&mut counter).await;
         assert_eq!(
             after,
             before + 1,
             "{when}: {name}({subject}) read the serving store"
         );
-        let from_cold = format!("{:?}", cold.await);
+        let from_cold = format!("{:?}", cold());
         assert_eq!(
             from_live, from_cold,
             "{when}: {name}({subject}) differs from cold replay"
@@ -79,8 +78,8 @@ impl ReplayProbe<'_> {
         let f = self.reads;
         let d = &cold;
 
-        let all = d.list_entities(None).await.expect("the store lists");
-        let former = d.former_handles().await.expect("the store lists renames");
+        let all = d.list_entities(None).expect("the store lists");
+        let former = d.former_handles().expect("the store lists renames");
         let mut handles: Vec<EntityId> = all.iter().map(|e| e.id.clone()).collect();
         handles.extend(former.iter().map(|h| h.former.clone()));
         handles.push(EntityId("person:wendy".into()));
@@ -92,8 +91,8 @@ impl ReplayProbe<'_> {
             when,
             "list_entities",
             "None",
-            f.list_entities(None),
-            d.list_entities(None),
+            || f.list_entities(None),
+            || d.list_entities(None),
         )
         .await;
         let mut kinds: Vec<EntityKind> = all.iter().map(|e| e.kind).collect();
@@ -104,8 +103,8 @@ impl ReplayProbe<'_> {
                 when,
                 "list_entities",
                 &kind.to_string(),
-                f.list_entities(Some(kind)),
-                d.list_entities(Some(kind)),
+                || f.list_entities(Some(kind)),
+                || d.list_entities(Some(kind)),
             )
             .await;
         }
@@ -113,62 +112,73 @@ impl ReplayProbe<'_> {
             when,
             "former_handles",
             "",
-            f.former_handles(),
-            d.former_handles(),
+            || f.former_handles(),
+            || d.former_handles(),
         )
         .await;
         self.check(
             when,
             "declared_types",
             "",
-            f.declared_types(),
-            d.declared_types(),
+            || f.declared_types(),
+            || d.declared_types(),
         )
         .await;
         self.check(
             when,
             "declared_kinds",
             "",
-            f.declared_kinds(),
-            d.declared_kinds(),
+            || f.declared_kinds(),
+            || d.declared_kinds(),
         )
         .await;
-        self.check(when, "scan", "", f.scan(), d.scan()).await;
+        self.check(when, "scan", "", || f.scan(), || d.scan()).await;
         for h in &handles {
             let s = h.as_str();
-            self.check(when, "recall", s, f.recall(h), d.recall(h))
+            self.check(when, "recall", s, || f.recall(h), || d.recall(h))
                 .await;
-            self.check(when, "fields", s, f.fields(h), d.fields(h))
+            self.check(when, "fields", s, || f.fields(h), || d.fields(h))
                 .await;
             self.check(
                 when,
                 "merge_events",
                 s,
-                f.merge_events(Some(h)),
-                d.merge_events(Some(h)),
+                || f.merge_events(Some(h)),
+                || d.merge_events(Some(h)),
             )
             .await;
-            self.check(when, "field_ages", s, f.field_ages(h), d.field_ages(h))
-                .await;
+            self.check(
+                when,
+                "field_ages",
+                s,
+                || f.field_ages(h),
+                || d.field_ages(h),
+            )
+            .await;
             self.check(
                 when,
                 "claim_histories",
                 s,
-                sorted(f.claim_histories(h)),
-                sorted(d.claim_histories(h)),
+                || sorted(f.claim_histories(h)),
+                || sorted(d.claim_histories(h)),
             )
             .await;
-            self.check(when, "scan_entity", s, f.scan_entity(h), d.scan_entity(h))
-                .await;
+            self.check(
+                when,
+                "scan_entity",
+                s,
+                || f.scan_entity(h),
+                || d.scan_entity(h),
+            )
+            .await;
             // A forwarding document is empty. Recall follows it, so compare
             // those records with the survivor's document.
-            if let (Ok(Some(mut doc)), Ok(recalled)) = (d.scan_entity(h).await, d.recall(h).await) {
+            if let (Ok(Some(mut doc)), Ok(recalled)) = (d.scan_entity(h), d.recall(h)) {
                 while let Some(survivor) = doc.entity.as_ref().and_then(|e| e.merged_into.clone()) {
                     assert!(doc.facts.is_empty(), "{when}: forwarding facts at {s}");
                     assert!(doc.fields.is_empty(), "{when}: forwarding fields at {s}");
                     doc = d
                         .scan_entity(&survivor)
-                        .await
                         .expect("the survivor scan reads")
                         .expect("the survivor has a document");
                 }
@@ -178,52 +188,58 @@ impl ReplayProbe<'_> {
                     "{when}: scan_entity({s}) and recall({s}) answer with different records"
                 );
             }
-            self.check(when, "backing", s, f.backing(h), d.backing(h))
+            self.check(when, "backing", s, || f.backing(h), || d.backing(h))
                 .await;
-            self.check(when, "key_trails", s, f.key_trails(h), d.key_trails(h))
-                .await;
+            self.check(
+                when,
+                "key_trails",
+                s,
+                || f.key_trails(h),
+                || d.key_trails(h),
+            )
+            .await;
             self.check(
                 when,
                 "referring_to",
                 s,
-                f.referring_to(h),
-                d.referring_to(h),
+                || f.referring_to(h),
+                || d.referring_to(h),
             )
             .await;
-            self.check(when, "children", s, f.children(h), d.children(h))
+            self.check(when, "children", s, || f.children(h), || d.children(h))
                 .await;
             self.check(
                 when,
                 "thought_writers",
                 s,
-                f.thought_writers(h),
-                d.thought_writers(h),
+                || f.thought_writers(h),
+                || d.thought_writers(h),
             )
             .await;
             self.check(
                 when,
                 "entity_history",
                 s,
-                f.entity_history(h),
-                d.entity_history(h),
+                || f.entity_history(h),
+                || d.entity_history(h),
             )
             .await;
             self.check(
                 when,
                 "composed_prose",
                 s,
-                f.composed_prose(h, "own words"),
-                d.composed_prose(h, "own words"),
+                || f.composed_prose(h, "own words"),
+                || d.composed_prose(h, "own words"),
             )
             .await;
 
-            let held = d.fields(h).await.unwrap_or_default();
+            let held = d.fields(h).unwrap_or_default();
             self.check(
                 when,
                 "echoed_defaults",
                 s,
-                f.echoed_defaults(h, &held),
-                d.echoed_defaults(h, &held),
+                || f.echoed_defaults(h, &held),
+                || d.echoed_defaults(h, &held),
             )
             .await;
 
@@ -238,13 +254,13 @@ impl ReplayProbe<'_> {
                     when,
                     "history",
                     &subject,
-                    f.history(h, key),
-                    d.history(h, key),
+                    || f.history(h, key),
+                    || d.history(h, key),
                 )
                 .await;
             }
 
-            let facts = d.recall(h).await.unwrap_or_default();
+            let facts = d.recall(h).unwrap_or_default();
             let mut addresses: Vec<FactAddress> = facts.iter().map(|x| x.address()).collect();
             addresses.push(FactAddress {
                 home: h.clone(),
@@ -256,8 +272,8 @@ impl ReplayProbe<'_> {
                     when,
                     "claim_history",
                     &subject,
-                    f.claim_history(address),
-                    d.claim_history(address),
+                    || f.claim_history(address),
+                    || d.claim_history(address),
                 )
                 .await;
                 {
@@ -265,8 +281,8 @@ impl ReplayProbe<'_> {
                         when,
                         "keys_kept_off_the_thing",
                         &subject,
-                        f.keys_kept_off_the_thing(address),
-                        d.keys_kept_off_the_thing(address),
+                        || f.keys_kept_off_the_thing(address),
+                        || d.keys_kept_off_the_thing(address),
                     )
                     .await;
                 }
@@ -274,8 +290,8 @@ impl ReplayProbe<'_> {
                     when,
                     "built_on",
                     &subject,
-                    f.built_on(address),
-                    d.built_on(address),
+                    || f.built_on(address),
+                    || d.built_on(address),
                 )
                 .await;
             }
@@ -283,17 +299,13 @@ impl ReplayProbe<'_> {
     }
 }
 
-async fn sorted<F>(read: F) -> Result<BTreeMap<String, String>, MemoryError>
-where
-    F: Future<
-        Output = Result<
-            std::collections::HashMap<FactId, Vec<jojobot_domain::memory::ClaimWrite>>,
-            MemoryError,
-        >,
+fn sorted(
+    read: Result<
+        std::collections::HashMap<FactId, Vec<jojobot_domain::memory::ClaimWrite>>,
+        MemoryError,
     >,
-{
-    Ok(read
-        .await?
+) -> Result<BTreeMap<String, String>, MemoryError> {
+    Ok(read?
         .into_iter()
         .map(|(id, chain)| (id.to_string(), format!("{chain:?}")))
         .collect())
@@ -736,7 +748,7 @@ pub async fn walk_a_merge_among_holders_of_one_name(p: &ReplayProbe<'_>) {
     ] {
         add(w, handle, handle, None).await;
     }
-    let listed = p.reads.list_entities(None).await.expect("the store lists");
+    let listed = p.reads.list_entities(None).expect("the store lists");
     let mut keyed: Vec<(String, &str)> = [
         "thing:contract-moved-third",
         "thing:contract-moved-fourth",
@@ -791,15 +803,10 @@ pub async fn the_fold_answers_who_points_at_every_name_as_the_store_does(
 ) -> usize {
     use jojobot_domain::memory::capacity::ENGINE_RECORD;
     use jojobot_domain::memory::{kinds::KindSet, validate_subject_in};
-    let kinds = KindSet::new(
-        direct
-            .declared_kinds()
-            .await
-            .expect("the store lists its kinds"),
-    );
+    let kinds = KindSet::new(direct.declared_kinds().expect("the store lists its kinds"));
     let mut every = std::collections::BTreeSet::new();
     let mut by_engine = std::collections::BTreeSet::new();
-    for doc in direct.scan().await.expect("the store scans") {
+    for doc in direct.scan().expect("the store scans") {
         for fact in &doc.facts {
             let names: Vec<String> = fact
                 .field_links
@@ -823,8 +830,8 @@ pub async fn the_fold_answers_who_points_at_every_name_as_the_store_does(
     );
     for name in &every {
         let asked = id(name);
-        let from_the_fold = format!("{:?}", folded.referring_to(&asked).await);
-        let from_the_store = format!("{:?}", direct.referring_to(&asked).await);
+        let from_the_fold = format!("{:?}", folded.referring_to(&asked));
+        let from_the_store = format!("{:?}", direct.referring_to(&asked));
         assert_eq!(
             from_the_fold, from_the_store,
             "who points at {name} answered differently from the fold than from the store"
@@ -922,7 +929,7 @@ pub async fn walk_a_merge_and_a_rename_among_holders(p: &ReplayProbe<'_>) {
     // **The two things the caller sees right after the merge, said outright**:
     // the folded handle answers as merged into the survivor, and the survivor
     // holds the claim the folded thing held.
-    let listed = p.reads.list_entities(None).await.expect("the fold lists");
+    let listed = p.reads.list_entities(None).expect("the fold lists");
     let theta = listed
         .iter()
         .find(|entity| entity.id == id("thing:contract-moved-first"))
@@ -935,7 +942,6 @@ pub async fn walk_a_merge_and_a_rename_among_holders(p: &ReplayProbe<'_>) {
     let kept = p
         .reads
         .recall(&id("thing:contract-moved-second"))
-        .await
         .expect("the survivor reads");
     assert!(
         kept.iter()

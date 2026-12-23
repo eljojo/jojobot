@@ -76,7 +76,7 @@ async fn a_write_that_lands_and_a_refresh_that_fails_answers_landed_not_failed()
         .await
         .expect("the trusted State fills again");
     assert_eq!(coverage(&indexed), Coverage::Loaded);
-    let recalled = world.reads.recall(&alpha()).await.expect("recall ok");
+    let recalled = world.reads.recall(&alpha()).expect("recall ok");
     assert!(
         recalled.iter().any(|f| f.id == fact.id),
         "the write must be visible in the store even though the fold refresh failed: \

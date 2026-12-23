@@ -183,7 +183,7 @@ pub fn handle_on(
             &self,
             _asker: &jojobot_domain::actor::Actor,
         ) -> Result<Vec<jojobot_domain::memory::Entity>, MemoryError> {
-            self.reads.list_entities(None).await
+            self.reads.list_entities(None)
         }
 
         async fn counted(
@@ -194,8 +194,7 @@ pub fn handle_on(
         {
             Ok(self
                 .reads
-                .counted(things)
-                .await?
+                .counted(things)?
                 .into_iter()
                 .map(|(thing, (written, children))| {
                     (thing, jojobot_query_api::Counts { written, children })
@@ -208,7 +207,7 @@ pub fn handle_on(
             _asker: &jojobot_domain::actor::Actor,
             things: &[EntityId],
         ) -> Result<std::collections::HashMap<EntityId, Vec<EntityId>>, MemoryError> {
-            self.reads.ancestries(things).await
+            self.reads.ancestries(things)
         }
 
         async fn search(
@@ -220,7 +219,7 @@ pub fn handle_on(
                 query: Some(question.words),
                 ..Default::default()
             };
-            let kinds = self.reads.kind_set().await?;
+            let kinds = self.reads.kind_set()?;
             let query = super::search::prepared_query(
                 &kinds,
                 &args,
@@ -263,7 +262,7 @@ pub(crate) async fn backing_of(
 ) -> BTreeMap<EntityId, Result<jojobot_query_api::Backing, MemoryError>> {
     let mut all = BTreeMap::new();
     for object in objects {
-        let backing = reads.backing(&object.entity.id).await.map(|mut backing| {
+        let backing = reads.backing(&object.entity.id).map(|mut backing| {
             for key in masked.get(&object.entity.id).into_iter().flatten() {
                 backing.remove(key);
             }
@@ -392,7 +391,7 @@ pub async fn answer(
     let mut ticks = Vec::with_capacity(selected.objects.len());
     for object in &selected.objects {
         let read = match object.entity.id.kind() == Some(EntityKind::LIST) {
-            true => match reads.recall(&object.entity.id).await {
+            true => match reads.recall(&object.entity.id) {
                 Ok(held) => {
                     TickCell::Read(TickRead::of(&held, entries::Setting::of(&object.fields)))
                 }

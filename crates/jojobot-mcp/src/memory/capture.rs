@@ -1583,7 +1583,7 @@ impl Jojobot {
         // naming on the receipt (see `Memory::echoed_defaults`'s own doc for
         // why nothing here can tell a deliberate match from an accidental
         // echo, and does not try to).
-        let echoed_defaults = match self.reads.echoed_defaults(&new.subject, &new.fields).await {
+        let echoed_defaults = match self.reads.echoed_defaults(&new.subject, &new.fields) {
             Ok(echoed) => echoed,
             Err(e) => {
                 reads.left(super::reads_left::ECHOED_DEFAULTS, "echoed_defaults", &e);
@@ -1764,7 +1764,6 @@ impl Jojobot {
         let Some(fact) = self
             .reads
             .recall(&address.home)
-            .await
             .ok()
             .and_then(|facts| facts.into_iter().find(|fact| fact.address() == address))
         else {
@@ -1904,7 +1903,7 @@ impl Jojobot {
         subject: &EntityId,
         written: &std::collections::BTreeMap<String, String>,
     ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
-        let held = self.reads.fields(subject).await?;
+        let held = self.reads.fields(subject)?;
         let mut changing = std::collections::BTreeMap::new();
         for (key, value) in written {
             let guarded = jojobot_domain::memory::GUARDED_KEYS
@@ -1939,7 +1938,7 @@ impl Jojobot {
         &self,
         subject: &EntityId,
     ) -> Result<jojobot_domain::memory::Lineage, MemoryError> {
-        let held = self.reads.fields(subject).await?;
+        let held = self.reads.fields(subject)?;
         // **A request is judged by its target's chain**, not its own.
         let above = self
             .chain_above(&jojobot_domain::memory::bot_request::chain_start(
@@ -1955,7 +1954,7 @@ impl Jojobot {
         // **Who writes a thing is the domain's one answer**, the thoughts of a
         // thread and the fills of any thing together (rule 598).
         let thoughts = if subject.kind() == Some(jojobot_domain::memory::EntityKind::THREAD) {
-            self.reads.thought_writers(subject).await?
+            self.reads.thought_writers(subject)?
         } else {
             Vec::new()
         };
@@ -1988,8 +1987,8 @@ impl Jojobot {
     /// archived entities is [`Jojobot::live_chart_heads`], a different question.
     pub(crate) async fn chart_heads(&self) -> Result<Vec<EntityId>, MemoryError> {
         let mut managers = std::collections::BTreeSet::new();
-        for other in self.reads.list_entities(None).await? {
-            let held = self.reads.fields(&other.id).await?;
+        for other in self.reads.list_entities(None)? {
+            let held = self.reads.fields(&other.id)?;
             if let Some(manager) = held
                 .get(jojobot_domain::memory::REPORTS_TO)
                 .and_then(|value| jojobot_domain::memory::manager_in(value))
@@ -2010,7 +2009,7 @@ impl Jojobot {
     pub(crate) async fn chain_above(&self, start: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
         let mut walk = jojobot_domain::memory::ChainWalk::from(start);
         while let Some(at) = walk.at().cloned() {
-            let held = self.reads.fields(&at).await?;
+            let held = self.reads.fields(&at)?;
             walk.step(
                 held.get(jojobot_domain::memory::REPORTS_TO)
                     .map(String::as_str),
@@ -2060,7 +2059,7 @@ mod unread_kinds_capture_finished {
         );
         named(&told, &faults);
         same_fields(&told, well);
-        assert_eq!(healthy.reads.recall(&fact.subject).await.unwrap().len(), 1);
+        assert_eq!(healthy.reads.recall(&fact.subject).unwrap().len(), 1);
     }
 }
 

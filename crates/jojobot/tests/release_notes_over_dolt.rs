@@ -174,7 +174,6 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
     // start, over a box that no longer held the message.
     let told_on_the_bot = reads
         .fields(&EntityId("bot:marge".into()))
-        .await
         .expect("the bot's fields read");
     let ids = |list: &str| {
         let mut ids: Vec<String> = list.split(", ").map(str::to_string).collect();

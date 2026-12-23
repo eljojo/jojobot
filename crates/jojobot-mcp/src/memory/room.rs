@@ -71,7 +71,7 @@ impl Jojobot {
         }
         let mut touched = std::collections::HashMap::new();
         for fact in &nominal {
-            match self.reads.claim_history(&fact.address()).await {
+            match self.reads.claim_history(&fact.address()) {
                 Ok(chain) => {
                     if let Some(at) = chain.last().and_then(|w| w.written_at) {
                         touched.insert(fact.id.clone(), at);
@@ -114,7 +114,7 @@ impl Jojobot {
         {
             return true;
         }
-        match self.reads.recall(&address.home).await {
+        match self.reads.recall(&address.home) {
             Ok(held) => held
                 .iter()
                 .find(|fact| fact.id == address.local)

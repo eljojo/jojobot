@@ -111,7 +111,6 @@ async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
             .harness
             .reads
             .history(&id("person:homer"), "k")
-            .await
             .unwrap(),
     );
     assert_eq!(
@@ -130,7 +129,6 @@ async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
             .harness
             .reads
             .history(&id("person:marge"), "k")
-            .await
             .unwrap(),
     );
     assert_eq!(
@@ -308,7 +306,6 @@ async fn a_rewrite_after_a_merge_revises_the_moved_claim_and_not_the_survivors()
         .harness
         .reads
         .recall(&id("person:homer"))
-        .await
         .expect("the rows read");
     let by_content: Vec<&str> = read.iter().map(|held| held.content.as_str()).collect();
     assert!(

@@ -47,7 +47,7 @@ impl Jojobot {
         // **A State that cannot answer its kinds cannot say which words are citations**, so
         // the post is refused for a retry: an empty answer would send the citation out
         // unchecked and unexpanded and report that it landed.
-        let kinds = self.reads.kind_set().await.map_err(|err| {
+        let kinds = self.reads.kind_set().map_err(|err| {
             MailboxError::Store(format!(
                 "the kinds could not be read, so the citations of this post could not be \
                  checked: {err}"
@@ -63,7 +63,6 @@ impl Jojobot {
             let facts = self
                 .reads
                 .recall(&address.home)
-                .await
                 .map_err(|_| refused(address, "names no record jojobot can read"))?;
             let fact = facts
                 .iter()

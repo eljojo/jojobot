@@ -93,8 +93,8 @@ async fn every_way_a_name_can_answer_resolves_without_listing_every_thing() {
     set(&handler, "topic:phi", "part", "5").await;
     rename(&handler, "topic:lambda", "topic:omicron").await;
 
-    let known = handler.reads.list_entities(None).await.expect("a listing");
-    let former = handler.reads.former_handles().await.expect("the handles");
+    let known = handler.reads.list_entities(None).expect("a listing");
+    let former = handler.reads.former_handles().expect("the handles");
     State::reset_listings_examined();
     for (sent, now) in [
         ("thing:beta", "thing:beta"),
@@ -158,7 +158,7 @@ async fn a_number_through_a_merged_collection_is_the_member_the_survivor_holds()
         let sent = EntityId(sent.into());
         let now = handler.current_handle(&sent).await.expect("it resolves");
         assert_eq!(now.as_str(), "thing:gamma", "{sent}");
-        let read = handler.reads.fields(&sent).await.expect("the read answers");
+        let read = handler.reads.fields(&sent).expect("the read answers");
         assert_eq!(read.get("number").map(String::as_str), Some("5"), "{sent}");
     }
 }

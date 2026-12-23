@@ -311,7 +311,6 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
                 &jojobot_domain::memory::kinds::KindSet::shipped(),
                 &[text.as_str()],
             ))
-            .await
             .expect("names")
             .expect("the stack answers a names read");
         assert_eq!(
@@ -514,7 +513,6 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let missed = stack
         .reads
         .names(&missing)
-        .await
         .expect("names")
         .expect("the State answers");
     assert!(
@@ -531,7 +529,6 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let names = stack
         .reads
         .names(&wanted)
-        .await
         .expect("names")
         .expect("the stack answers a names read");
     assert_eq!(named(&names.known, &loops()), ["The shipped board"]);
@@ -559,7 +556,6 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let names = stack
         .reads
         .names(&wanted)
-        .await
         .expect("names")
         .expect("the stack answers a names read");
     assert_eq!(named(&names.known, &loops()), ["The operator's board"]);
@@ -584,7 +580,6 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let names = stack
         .reads
         .names(&wanted)
-        .await
         .expect("names")
         .expect("the stack answers a names read");
     assert_eq!(named(&names.known, &loops()), ["My rounds"]);
@@ -614,7 +609,6 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
     let names = stack
         .reads
         .names(&wanted)
-        .await
         .expect("names")
         .expect("the stack answers a names read");
     assert_eq!(named(&names.known, &renamed), ["My rounds"]);
@@ -641,12 +635,7 @@ async fn a_handle_outside_code_only_when_content_and_details_are_read_together_i
     let written = world
         .capture(&opening, Some(closing(&named)), "a capture of the pair")
         .await;
-    let served = world
-        .layer
-        .reads
-        .recall(&world.about)
-        .await
-        .expect("recalled");
+    let served = world.layer.reads.recall(&world.about).expect("recalled");
     assert_eq!(served.len(), 1);
     assert_eq!(served[0].content, opening);
     assert_eq!(
@@ -718,7 +707,6 @@ async fn a_scan_of_an_edited_supplied_record_carries_the_shipped_fields_once() {
     let one = stack
         .reads
         .scan_entity(&loops())
-        .await
         .expect("scan_entity")
         .expect("the record has a document");
     assert_eq!(
@@ -727,7 +715,7 @@ async fn a_scan_of_an_edited_supplied_record_carries_the_shipped_fields_once() {
         "{one:?}"
     );
     assert!(one.facts.iter().any(|fact| fact.content == "is pinned"));
-    let all = stack.reads.scan().await.expect("scan");
+    let all = stack.reads.scan().expect("scan");
     let ours: Vec<_> = all
         .iter()
         .filter(|doc| doc.entity.as_ref().is_some_and(|e| e.id == loops()))
@@ -901,7 +889,6 @@ async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
             let forwarded = stack
                 .reads
                 .keys_holding(key, &test, kind)
-                .await
                 .expect("who holds");
             let read = holding_by_reading(stack.memory.reads(), key, &test, kind)
                 .await
@@ -912,7 +899,6 @@ async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
     let rank = stack
         .reads
         .keys_holding("rank", &Test::Exists, None)
-        .await
         .expect("who holds");
     assert!(rank.contains(&with_default), "the default holds: {rank:?}");
     assert!(rank.contains(&with_own), "its own value holds: {rank:?}");
@@ -952,9 +938,9 @@ async fn a_supplied_record_the_operator_named_lists_and_scans_by_that_name_with_
         .written()
         .expect("not blocked");
     counted.reset();
-    let listed = stack.reads.list_entities(None).await.expect("lists");
+    let listed = stack.reads.list_entities(None).expect("lists");
     assert_eq!(named(&listed, &loops()), vec!["Weekly rounds".to_string()]);
-    let scanned = stack.reads.scan().await.expect("scans");
+    let scanned = stack.reads.scan().expect("scans");
     let scanned_names: Vec<String> = scanned
         .iter()
         .filter_map(|doc| doc.entity.as_ref())
@@ -986,14 +972,14 @@ async fn a_per_thing_read_of_a_supplied_record_reads_no_store() {
         .written()
         .expect("not blocked");
     counted.reset();
-    let fields = stack.reads.fields(&loops()).await.expect("fields");
+    let fields = stack.reads.fields(&loops()).expect("fields");
     assert_eq!(fields.get("selects").map(String::as_str), Some("work"));
     assert!(
         fields.keys().all(|key| !key.starts_with("overlay")),
         "{fields:?}"
     );
-    let claims = stack.reads.recall(&loops()).await.expect("recall");
-    let direct = _store.reads.recall(&loops()).await.expect("direct recall");
+    let claims = stack.reads.recall(&loops()).expect("recall");
+    let direct = _store.reads.recall(&loops()).expect("direct recall");
     assert!(
         claims.iter().any(|fact| fact.content == "is pinned"),
         "fold {claims:?} direct {direct:?}"
@@ -1032,7 +1018,7 @@ async fn a_sets_only_edit_of_a_supplied_record_lands_through_the_fold_and_reads_
     .written()
     .expect("nothing blocks it");
     counted.reset();
-    let fields = stack.reads.fields(&loops()).await.expect("fields");
+    let fields = stack.reads.fields(&loops()).expect("fields");
     assert_eq!(
         fields.get("note_9").map(String::as_str),
         Some("kept on top")

@@ -104,7 +104,7 @@ async fn a_merge_that_takes_a_bots_boot_over_the_ceiling_is_refused() {
     );
 
     // **Nothing moved**: the duplicate is no folded thing, and its claims are its own.
-    let listed = jojobot.reads.list_entities(None).await.expect("lists");
+    let listed = jojobot.reads.list_entities(None).expect("lists");
     let delta = listed
         .iter()
         .find(|entity| entity.id.as_str() == "bot:delta")
@@ -116,7 +116,6 @@ async fn a_merge_that_takes_a_bots_boot_over_the_ceiling_is_refused() {
     let claims = jojobot
         .reads
         .recall(&EntityId("bot:delta".into()))
-        .await
         .expect("recall reads");
     assert!(
         claims
@@ -173,7 +172,7 @@ async fn a_rename_that_takes_a_bots_boot_over_the_ceiling_is_refused() {
     );
 
     // **Nothing moved**: the old handle still answers and the new one names nothing.
-    let listed = jojobot.reads.list_entities(None).await.expect("lists");
+    let listed = jojobot.reads.list_entities(None).expect("lists");
     assert!(
         listed
             .iter()

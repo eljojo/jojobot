@@ -197,7 +197,6 @@ async fn a_childs_parent_pointer_follows_a_rename() {
     let held = harness
         .reads
         .list_entities(None)
-        .await
         .expect("the State answers")
         .into_iter()
         .find(|e| e.id == child)
@@ -210,7 +209,6 @@ async fn a_childs_parent_pointer_follows_a_rename() {
     let kids = harness
         .reads
         .children(&now)
-        .await
         .expect("children reads under the current handle");
     assert_eq!(
         kids,
@@ -251,7 +249,6 @@ async fn a_childs_parent_pointer_follows_a_rename() {
     let beside = harness
         .reads
         .list_entities(None)
-        .await
         .expect("the State answers")
         .into_iter()
         .find(|e| e.id == child)

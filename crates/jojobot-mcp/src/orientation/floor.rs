@@ -193,7 +193,7 @@ impl Jojobot {
     /// names the floor among the reads it left (`reads`); a boot that is over its
     /// ceiling says so itself.
     async fn seats_read(&self, bot: &EntityId, reads: &ReadsLeft) -> Option<usize> {
-        match self.reads.fields(bot).await {
+        match self.reads.fields(bot) {
             Ok(fields) => Some(rule_seats_of(&fields)),
             Err(e) => {
                 reads.left(BOOT_FLOOR, bot, &e);
@@ -205,7 +205,7 @@ impl Jojobot {
     /// **The claims a bot holds now, read for the floor check.** A read that fails
     /// is named on the answer with the floor, as the seats are.
     async fn held_for_the_floor(&self, bot: &EntityId, reads: &ReadsLeft) -> Option<Vec<Fact>> {
-        match self.reads.recall(bot).await {
+        match self.reads.recall(bot) {
             Ok(held) => Some(held),
             Err(e) => {
                 reads.left(BOOT_FLOOR, bot, &e);
@@ -218,7 +218,7 @@ impl Jojobot {
     /// named on the answer with the floor, as the claims and the seats are; a bot
     /// the store does not hold names nothing, because there is no boot to measure.
     async fn entity_for_the_floor(&self, bot: &EntityId, reads: &ReadsLeft) -> Option<Entity> {
-        match self.reads.scan_entity(bot).await {
+        match self.reads.scan_entity(bot) {
             Ok(scan) => scan?.entity,
             Err(e) => {
                 reads.left(BOOT_FLOOR, bot, &e);
@@ -569,7 +569,7 @@ impl Jojobot {
         {
             return None;
         }
-        let scanned = match self.reads.scan_entity(bot).await {
+        let scanned = match self.reads.scan_entity(bot) {
             Ok(scanned) => scanned,
             Err(e) => {
                 reads.left(BOOT_FLOOR, bot, &e);
@@ -605,7 +605,7 @@ impl Jojobot {
     /// and cannot be refused. A bot whose floor a store cannot measure is left
     /// out: an unmeasured bot is not a bot known to be over.
     pub(crate) async fn boot_floors_of_bots(&self, reads: &ReadsLeft) -> Vec<(EntityId, usize)> {
-        let index = match self.reads.list_entities(Some(EntityKind::BOT)).await {
+        let index = match self.reads.list_entities(Some(EntityKind::BOT)) {
             Ok(index) => index,
             Err(e) => {
                 reads.left(BOOT_FLOOR, "the list of bots", &e);
@@ -942,7 +942,7 @@ mod tests {
             jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
         );
         new.fields = [("starred".to_string(), "true".to_string())].into();
-        let current = jojobot.reads.recall(&bot).await.expect("held claims");
+        let current = jojobot.reads.recall(&bot).expect("held claims");
         let seats = jojobot
             .seats_read(&bot, &ReadsLeft::default())
             .await
@@ -977,13 +977,7 @@ mod tests {
                 .to_string();
             jojobot.writes.set_prose(&bot, &later, None).await.unwrap();
             assert_eq!(
-                jojobot
-                    .reads
-                    .scan_entity(&bot)
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .prose,
+                jojobot.reads.scan_entity(&bot).unwrap().unwrap().prose,
                 later,
                 "the live charter moved after the decision's State was taken"
             );
@@ -1016,7 +1010,6 @@ mod tests {
         let mut renamed = jojobot
             .reads
             .scan_entity(&from)
-            .await
             .unwrap()
             .unwrap()
             .entity
@@ -1027,7 +1020,7 @@ mod tests {
         let budget = jojobot_domain::text::BOOT_ANSWER.budget;
         let mut predicted = None;
         for _ in 0..4 {
-            let held = jojobot.reads.recall(&from).await.unwrap();
+            let held = jojobot.reads.recall(&from).unwrap();
             let mut rehomed = held.clone();
             for claim in &mut rehomed {
                 claim.home = to.clone();
@@ -1297,7 +1290,6 @@ mod tests {
             let held = jojobot
                 .reads
                 .recall(&EntityId("bot:gamma".into()))
-                .await
                 .expect("the bot's claims");
             let rules = jojobot_domain::memory::rules_in_force(&held);
             let total = jojobot

@@ -50,6 +50,11 @@ pub struct Reads {
     faults: faults::Faults,
 }
 
+/// What a counted read answers for each thing: when it was last written and what sits
+/// under it.
+pub type CountedThings =
+    HashMap<EntityId, (Option<jiff::Timestamp>, Option<memory::graph::ChildCounts>)>;
+
 impl Reads {
     pub fn new(lender: Arc<dyn FamilyLender>, gate: ReadGate) -> Reads {
         Reads {
@@ -122,7 +127,7 @@ impl Reads {
         read(state, object, &state.declared_types_shared())
     }
 
-    pub async fn merge_events(
+    pub fn merge_events(
         &self,
         entity: Option<&EntityId>,
     ) -> Result<Vec<memory::MergeEvent>, MemoryError> {
@@ -132,14 +137,11 @@ impl Reads {
         })
     }
 
-    pub async fn moved_address(
-        &self,
-        address: &FactAddress,
-    ) -> Result<Option<FactAddress>, MemoryError> {
+    pub fn moved_address(&self, address: &FactAddress) -> Result<Option<FactAddress>, MemoryError> {
         self.at(|state| moved_address_in(state, address))?
     }
 
-    pub async fn unmapped_claims(
+    pub fn unmapped_claims(
         &self,
         entity: &EntityId,
     ) -> Result<Vec<memory::unmapped::UnmappedClaim>, MemoryError> {
@@ -160,11 +162,7 @@ impl Reads {
     /// **What a read of the page would serve were `own` the caller's half**: the
     /// build's layer for the thing joined to `own`, as a read joins it, so a writer
     /// measures what a boot will serve.
-    pub async fn composed_prose(
-        &self,
-        entity: &EntityId,
-        own: &str,
-    ) -> Result<String, MemoryError> {
+    pub fn composed_prose(&self, entity: &EntityId, own: &str) -> Result<String, MemoryError> {
         self.at(|state| state.composed_prose(entity.as_str(), own))
     }
 
@@ -172,7 +170,7 @@ impl Reads {
     /// names. The build's defaults are in the State and nowhere else, so a State that
     /// cannot answer is an error and never an empty list: a receipt that names none
     /// would say that nothing matched.
-    pub async fn echoed_defaults(
+    pub fn echoed_defaults(
         &self,
         entity: &EntityId,
         fields: &std::collections::BTreeMap<String, String>,
@@ -203,7 +201,7 @@ impl Reads {
         Some(self.lender.clone())
     }
 
-    pub async fn numbering_of(
+    pub fn numbering_of(
         &self,
         entity: &EntityId,
     ) -> Result<Option<memory::numbered::Numbering>, MemoryError> {
@@ -218,7 +216,7 @@ impl Reads {
         })?
     }
 
-    pub async fn scan(&self) -> Result<Vec<DocScan>, MemoryError> {
+    pub fn scan(&self) -> Result<Vec<DocScan>, MemoryError> {
         self.at(Self::scan_from)?
     }
 
@@ -251,7 +249,7 @@ impl Reads {
         Ok(docs)
     }
 
-    pub async fn backing(
+    pub fn backing(
         &self,
         entity: &EntityId,
     ) -> Result<std::collections::BTreeMap<String, memory::FieldBacking>, MemoryError> {
@@ -276,7 +274,7 @@ impl Reads {
         })
     }
 
-    pub async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
+    pub fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
         self.at(|state| {
             read_subject(state, thread)?;
             Ok(state.thought_writers(thread))
@@ -291,7 +289,7 @@ impl Reads {
         self.at(|state| state.held_among(key, entities))
     }
 
-    pub async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
+    pub fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
         self.named_of("built_on", source.home.as_str())?;
         self.at(|state| {
             read_subject(state, &source.home)?;
@@ -300,14 +298,14 @@ impl Reads {
         })?
     }
 
-    pub async fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
+    pub fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.at(|state| {
             read_subject(state, target)?;
             rendered_facts(state, state.referring(target))
         })?
     }
 
-    pub async fn children(&self, parent: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
+    pub fn children(&self, parent: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
         self.at(|state| {
             read_subject(state, parent)?;
             let found = state
@@ -325,7 +323,7 @@ impl Reads {
         })?
     }
 
-    pub async fn keys_holding(
+    pub fn keys_holding(
         &self,
         key: &str,
         test: &memory::filter::Test,
@@ -342,7 +340,7 @@ impl Reads {
 
     /// **The things a tree over keys may keep**, read from the State ([`State::kept_by`]).
     /// `None` for a tree that may keep a thing holding nothing: its keys leave nobody out.
-    pub async fn kept_by(
+    pub fn kept_by(
         &self,
         tree: &memory::filter::Filter,
         kind: Option<memory::EntityKind>,
@@ -354,7 +352,7 @@ impl Reads {
     }
 
     /// **The claims on a thing, as a reader is served them.**
-    pub async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
+    pub fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.named_of("recall", subject.as_str())?;
         self.at(|state| Self::recall_from(state, subject))
             .and_then(std::convert::identity)
@@ -368,7 +366,7 @@ impl Reads {
 
     /// Read the graph's records and scan from one State position. A scan failure
     /// stays separate: graph answers can keep readable records and report the scan.
-    pub(crate) async fn graph_document(
+    pub(crate) fn graph_document(
         &self,
         entity: &EntityId,
         facts: bool,
@@ -417,7 +415,7 @@ impl Reads {
 
     /// **A thing's document, as a reader is served it.** `None` for a spelling that is
     /// not the thing's own handle.
-    pub async fn scan_entity(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
+    pub fn scan_entity(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
         self.named("scan_entity")?;
         self.named_of("scan_entity", entity.as_str())?;
         self.at(|state| Self::scan_entity_from(state, entity))?
@@ -473,7 +471,7 @@ impl Reads {
     }
 
     /// **A thing's fields, as `fields` serves them**: an expression unbound.
-    pub async fn fields(
+    pub fn fields(
         &self,
         entity: &EntityId,
     ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
@@ -534,7 +532,7 @@ impl Reads {
     /// by handle, in handle order. Read from the State's links, so the cost follows
     /// the pointers to the thing and not the size of the State. A thing the State
     /// does not know is needed by none.
-    pub async fn needed_by(&self, entity: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
+    pub fn needed_by(&self, entity: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
         self.at(|state| {
             let Some(object) = state.resolve(&entity.0) else {
                 return Vec::new();
@@ -553,7 +551,7 @@ impl Reads {
     }
 
     /// A changed image cannot acknowledge the document read before it.
-    pub async fn entity_held_at(
+    pub fn entity_held_at(
         &self,
         entity: &EntityId,
         revision: u64,
@@ -568,12 +566,12 @@ impl Reads {
     }
 
     /// The complete entity version, from one State position.
-    pub async fn entity_held(&self, entity: &EntityId) -> Result<EntityHeld, MemoryError> {
+    pub fn entity_held(&self, entity: &EntityId) -> Result<EntityHeld, MemoryError> {
         self.at(|state| state.entity_held(entity))?
     }
 
     /// **When each key of a thing was last written.**
-    pub async fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
+    pub fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
         self.served(entity, |state, object, declared| {
             Ok(state.field_ages_of(object, declared))
         })
@@ -584,13 +582,7 @@ impl Reads {
     /// gives the same things. The newest write is the one [`Reads::field_ages`]
     /// serves, so a thing the State cannot serve has none. A thing with nothing
     /// under it has no counts.
-    pub async fn counted(
-        &self,
-        things: &[EntityId],
-    ) -> Result<
-        HashMap<EntityId, (Option<jiff::Timestamp>, Option<memory::graph::ChildCounts>)>,
-        MemoryError,
-    > {
+    pub fn counted(&self, things: &[EntityId]) -> Result<CountedThings, MemoryError> {
         self.at(|state| {
             things
                 .iter()
@@ -609,7 +601,7 @@ impl Reads {
 
     /// **Where each of these things sits in the tree**, root first and the thing
     /// last. A handle that names nothing is not in the answer.
-    pub async fn ancestries(
+    pub fn ancestries(
         &self,
         things: &[EntityId],
     ) -> Result<HashMap<EntityId, Vec<EntityId>>, MemoryError> {
@@ -622,7 +614,7 @@ impl Reads {
     }
 
     /// **Whether a thing's page holds prose of its own.**
-    pub async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
+    pub fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
         self.named_of("has_prose", entity.as_str())?;
         self.at(|state| {
             let Some(found) = state.resolved_entity(entity) else {
@@ -640,7 +632,7 @@ impl Reads {
     }
 
     /// **The keys a claim kept off the thing.**
-    pub async fn keys_kept_off_the_thing(
+    pub fn keys_kept_off_the_thing(
         &self,
         address: &FactAddress,
     ) -> Result<std::collections::BTreeSet<String>, MemoryError> {
@@ -667,14 +659,14 @@ impl Reads {
     }
 
     /// **The declarations in force.**
-    pub async fn declared_types(&self) -> Result<Vec<DeclaredType>, MemoryError> {
+    pub fn declared_types(&self) -> Result<Vec<DeclaredType>, MemoryError> {
         self.named("declared_types")?;
         self.at(|state| state.declared_types_shared().as_ref().clone())
     }
 
     /// **What a caller's own declaration of `name` held before a shipped one took the
     /// name.** `None` when nothing was taken from the name.
-    pub async fn displaced_type(
+    pub fn displaced_type(
         &self,
         name: &str,
     ) -> Result<Option<crate::memory::types::Displaced>, MemoryError> {
@@ -683,7 +675,7 @@ impl Reads {
 
     /// **The kinds declared**, each with its origin. An empty list is a State that no
     /// reconcile has filled with kinds, which a caller must not read as "no kinds".
-    pub async fn declared_kinds(
+    pub fn declared_kinds(
         &self,
     ) -> Result<Vec<(String, crate::memory::types::Origin)>, MemoryError> {
         self.named("declared_kinds")?;
@@ -692,30 +684,27 @@ impl Reads {
 
     /// **The kinds declared, as the set a handle is judged against** (see
     /// [`State::kind_set`]).
-    pub async fn kind_set(&self) -> Result<memory::kinds::KindSet, MemoryError> {
+    pub fn kind_set(&self) -> Result<memory::kinds::KindSet, MemoryError> {
         self.named("kind_set")?;
         self.at(|state| state.kind_set())
     }
 
     /// **The declarations in force, as the State's one shared list.**
-    pub async fn declared_types_shared(&self) -> Result<Arc<Vec<DeclaredType>>, MemoryError> {
+    pub fn declared_types_shared(&self) -> Result<Arc<Vec<DeclaredType>>, MemoryError> {
         self.named("declared_types")?;
         self.at(|state| state.declared_types_shared())
     }
 
     /// **The names these texts and handles wear**, or `None` when the State cannot
     /// say (a numbered address through a merged or archived collection).
-    pub async fn names(
-        &self,
-        wanted: &crate::memory::Wanted,
-    ) -> Result<Option<Names>, MemoryError> {
+    pub fn names(&self, wanted: &crate::memory::Wanted) -> Result<Option<Names>, MemoryError> {
         self.at(|state| Some(state.names_read(wanted)))
     }
 
     /// **The handles things wore once, and the handles their numbers make.** A number
     /// that moves takes its handle with it, so the derived ones are read from the
     /// State when asked and stored nowhere.
-    pub async fn former_handles(&self) -> Result<Vec<FormerHandle>, MemoryError> {
+    pub fn former_handles(&self) -> Result<Vec<FormerHandle>, MemoryError> {
         self.at(|state| {
             let mut former: Vec<FormerHandle> = state
                 .former_handles()
@@ -744,10 +733,7 @@ impl Reads {
     /// **The thing a name answers to, folded or not**: its permanent id and the
     /// handle it wears now, for a handle it wears, one it wore or a member's number.
     /// Read from the State's addresses, so it lists nothing.
-    pub async fn resolve(
-        &self,
-        name: &EntityId,
-    ) -> Result<Option<(ObjectId, EntityId)>, MemoryError> {
+    pub fn resolve(&self, name: &EntityId) -> Result<Option<(ObjectId, EntityId)>, MemoryError> {
         self.named("resolve")?;
         self.at(|state| {
             state
@@ -758,14 +744,14 @@ impl Reads {
 
     /// **Every stored thing, optionally of one kind.** The reason an archived thing
     /// was archived for is served rendered.
-    pub async fn list_entities(
+    pub fn list_entities(
         &self,
         kind: Option<crate::memory::EntityKind>,
     ) -> Result<Vec<Entity>, MemoryError> {
-        self.list_entities_among(kind, None).await
+        self.list_entities_among(kind, None)
     }
 
-    pub(crate) async fn list_entities_among(
+    pub(crate) fn list_entities_among(
         &self,
         kind: Option<memory::EntityKind>,
         handles: Option<&[EntityId]>,
@@ -809,11 +795,7 @@ impl Reads {
     }
 
     /// **The writes of one key of a thing**, each note served rendered.
-    pub async fn history(
-        &self,
-        entity: &EntityId,
-        key: &str,
-    ) -> Result<Vec<FieldWrite>, MemoryError> {
+    pub fn history(&self, entity: &EntityId, key: &str) -> Result<Vec<FieldWrite>, MemoryError> {
         self.served(entity, |state, object, _| {
             let mut writes = state.key_history(object, key);
             if writes.iter().all(|w| w.note.is_none()) {
@@ -829,7 +811,7 @@ impl Reads {
     }
 
     /// **The trails of every key a thing holds**, each note served rendered.
-    pub async fn key_trails(&self, entity: &EntityId) -> Result<KeyTrails, MemoryError> {
+    pub fn key_trails(&self, entity: &EntityId) -> Result<KeyTrails, MemoryError> {
         self.served(entity, |state, object, _| {
             let mut trails = state.key_trails_served(object);
             // **The notes and the values a reader is served**: a value holding a stored mark
@@ -867,7 +849,7 @@ impl Reads {
     }
 
     /// **Every wording of every claim of a thing**, served rendered.
-    pub async fn claim_histories(
+    pub fn claim_histories(
         &self,
         entity: &EntityId,
     ) -> Result<HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
@@ -896,10 +878,7 @@ impl Reads {
 
     /// **Every wording of one claim**, served rendered. A claim the thing holds none
     /// of is the miss the port gives, naming the claims it does hold.
-    pub async fn claim_history(
-        &self,
-        address: &FactAddress,
-    ) -> Result<Vec<ClaimWrite>, MemoryError> {
+    pub fn claim_history(&self, address: &FactAddress) -> Result<Vec<ClaimWrite>, MemoryError> {
         self.named("claim_history")?;
         self.at(|state| Self::claim_history_from(state, address))?
     }
@@ -921,10 +900,7 @@ impl Reads {
     }
 
     /// **The versions of one thing's own row**, each page served rendered.
-    pub async fn entity_history(
-        &self,
-        entity: &EntityId,
-    ) -> Result<Vec<EntityVersion>, MemoryError> {
+    pub fn entity_history(&self, entity: &EntityId) -> Result<Vec<EntityVersion>, MemoryError> {
         self.named("entity_history")?;
         self.served(entity, |state, object, _| {
             let mut versions = state.entity_versions_of(object);

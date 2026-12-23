@@ -21,7 +21,6 @@ async fn mentionable(harness: &LogHarness, rider: &str) -> (EntityId, EntityId, 
     let badge = harness
         .reads
         .list_entities(None)
-        .await
         .expect("the State answers")
         .into_iter()
         .find(|e| e.id == rider)
@@ -317,12 +316,7 @@ async fn a_find_that_cuts_a_link_is_refused_and_one_that_covers_it_replaces_it()
         "a refused edit wrote something",
     );
     assert_eq!(
-        harness
-            .reads
-            .claim_history(&claim)
-            .await
-            .expect("history")
-            .len(),
+        harness.reads.claim_history(&claim).expect("history").len(),
         1,
         "a refused edit left a write behind",
     );

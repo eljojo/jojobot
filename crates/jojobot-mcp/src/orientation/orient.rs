@@ -541,7 +541,7 @@ impl Jojobot {
         let mut bound_request = None;
         if !by_wrap_code && let Some(bot) = bot {
             let role = claim.unwrap_or_else(|| bot.slug());
-            let held = match self.reads.fields(bot).await {
+            let held = match self.reads.fields(bot) {
                 Ok(fields) => Some(fields),
                 Err(jojobot_domain::memory::MemoryError::UnknownEntity { .. }) => None,
                 Err(error) => {
@@ -560,14 +560,12 @@ impl Jojobot {
                     &Test::Equals(bot.to_string()),
                     EntityKind::from_token(bot_request::KIND),
                 )
-                .await
                 .map_err(crate::memory::memory_error)?;
             let mut fields = Vec::new();
             for request in requests {
                 let held = self
                     .reads
                     .fields(&request)
-                    .await
                     .map_err(crate::memory::memory_error)?;
                 fields.push((request, held));
             }
@@ -612,7 +610,7 @@ impl Jojobot {
         //
         // Best-effort per world: orientation must land even when one world is
         // down — a fresh agent on a half-configured server still gets the map.
-        let index = self.reads.list_entities(None).await;
+        let index = self.reads.list_entities(None);
         let entities = entity_summary(&index);
         // **The moment an offer from this call is cut off at**, taken before the
         // identity reads the rules: a rule stamped after it was not shipped, so
@@ -1063,8 +1061,8 @@ impl Jojobot {
             bot,
             entities,
             self.mailboxes.list_mailboxes().await,
-            self.reads.declared_kinds().await.map(|kinds| kinds.len()),
-            self.reads.declared_types().await,
+            self.reads.declared_kinds().map(|kinds| kinds.len()),
+            self.reads.declared_types(),
         )
     }
 
@@ -1734,11 +1732,7 @@ mod tests {
             .archive_entity(&role, "the role is retired", None)
             .await
             .expect("archive the actual role");
-        let before = jojobot
-            .reads
-            .fields(&role)
-            .await
-            .expect("the archived role");
+        let before = jojobot.reads.fields(&role).expect("the archived role");
         let args = serde_json::from_value(serde_json::json!({
             "bot":"gamma", "claim":"dev-dispatch", "resume":"new"
         }))
@@ -1761,11 +1755,7 @@ mod tests {
             assert!(way.contains(named), "{claim}");
         }
         assert_eq!(
-            jojobot
-                .reads
-                .fields(&role)
-                .await
-                .expect("the role still reads"),
+            jojobot.reads.fields(&role).expect("the role still reads"),
             before
         );
     }

@@ -42,8 +42,8 @@ pub(crate) async fn reports_to_chart(
     reads: &jojobot_domain::log::claims::Reads,
 ) -> Result<BTreeMap<EntityId, String>, MemoryError> {
     let mut chart = BTreeMap::new();
-    for bot in reads.list_entities(Some(EntityKind::BOT)).await? {
-        if let Some(manager) = reads.fields(&bot.id).await?.get(REPORTS_TO) {
+    for bot in reads.list_entities(Some(EntityKind::BOT))? {
+        if let Some(manager) = reads.fields(&bot.id)?.get(REPORTS_TO) {
             chart.insert(bot.id, manager.clone());
         }
     }

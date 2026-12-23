@@ -360,19 +360,12 @@ async fn a_bots_page_leaves_out_the_record_of_the_release_notes_it_was_told() {
         .harness
         .reads
         .fields(&otto)
-        .await
         .expect("otto reads")
         .contains_key(jojobot_domain::memory::RELEASE_NOTES_TOLD);
     assert!(recorded, "the start recorded what it sent otto");
     // The control for the absences below: the record, with its words, is in the
     // store, so a page that showed it would carry them.
-    let held = board
-        .stack
-        .harness
-        .reads
-        .recall(&otto)
-        .await
-        .expect("otto reads");
+    let held = board.stack.harness.reads.recall(&otto).expect("otto reads");
     assert!(
         held.iter()
             .any(|fact| fact.content.contains("keeps here the release notes")),

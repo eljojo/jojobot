@@ -136,11 +136,7 @@ async fn a_missing_numbered_mention_in_a_collection_holding_no_number_is_screene
         panic!("a missing member must be refused: {refused:?}");
     };
     assert_eq!(attempted, numbered(&collection, 7));
-    let screen = guard::screen(
-        &attempted,
-        &[],
-        &harness.reads.list_entities(None).await.unwrap(),
-    );
+    let screen = guard::screen(&attempted, &[], &harness.reads.list_entities(None).unwrap());
     assert!(
         screen.iter().any(|candidate| candidate.handle == near),
         "the fixture must give the ordinary screen something to answer: {screen:?}"

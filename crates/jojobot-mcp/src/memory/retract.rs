@@ -101,7 +101,7 @@ impl Jojobot {
             .map_err(|e| call.declined(e))?;
         let date = call.day(args.recorded_at.as_deref()).await?;
 
-        let carried = match self.reads.recall(&address.home).await {
+        let carried = match self.reads.recall(&address.home) {
             Ok(carried) => carried,
             Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
             Err(e) => return Err(call.declined(e)),
@@ -141,7 +141,7 @@ impl Jojobot {
         // **The retraction landed, so a failed read of what rests on it is not a
         // failed retraction** (rule 130): it is named in `reads_left` and the
         // list is empty because it was not read.
-        let standing_on = match self.reads.built_on(&address).await {
+        let standing_on = match self.reads.built_on(&address) {
             Ok(standing_on) => standing_on,
             Err(e) => {
                 call.reads
@@ -535,7 +535,6 @@ mod tests {
             let kept = healthy
                 .reads
                 .recall(&EntityId("person:alpha".into()))
-                .await
                 .expect("reads");
             assert!(
                 kept.iter().any(|fact| fact.is_retraction()),
@@ -847,7 +846,6 @@ mod tests {
         let claim_address = jojobot
             .reads
             .recall(&EntityId("role:dev-dispatch".into()))
-            .await
             .expect("recall ok")
             .into_iter()
             .find(|fact| fact.fields.contains_key("holder"))
@@ -869,7 +867,6 @@ mod tests {
         let after = jojobot
             .reads
             .fields(&EntityId("role:dev-dispatch".into()))
-            .await
             .expect("fields ok");
         assert_eq!(
             after.get("holder"),
@@ -881,7 +878,6 @@ mod tests {
         let claimed_at_before = jojobot
             .reads
             .fields(&EntityId("role:dev-dispatch".into()))
-            .await
             .expect("fields ok")
             .get("claimed_at")
             .cloned()
@@ -891,7 +887,6 @@ mod tests {
         let renewed = jojobot
             .reads
             .fields(&EntityId("role:dev-dispatch".into()))
-            .await
             .expect("fields ok");
         assert_ne!(
             renewed.get("claimed_at"),
@@ -940,7 +935,6 @@ mod tests {
         let after = jojobot
             .reads
             .fields(&EntityId("role:dev-desk".into()))
-            .await
             .expect("fields ok");
         assert!(
             after.contains_key("holder"),

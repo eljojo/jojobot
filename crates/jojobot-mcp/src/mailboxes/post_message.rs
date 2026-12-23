@@ -140,7 +140,6 @@ impl Jojobot {
         let bots = self
             .reads
             .list_entities(Some(EntityKind::BOT))
-            .await
             .unwrap_or_default();
         let nearby = guard::screen(addressee, &[addressee.slug()], &bots);
         // **Which word the refusal wears is decided by what was found**: damage

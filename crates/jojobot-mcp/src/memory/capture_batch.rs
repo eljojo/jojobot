@@ -589,7 +589,7 @@ impl Jojobot {
                 if addresses.len() != count {
                     return unreadable();
                 }
-                let held = self.reads.recall(&subject).await.map_err(memory_error)?;
+                let held = self.reads.recall(&subject).map_err(memory_error)?;
                 let mut facts = Vec::with_capacity(count);
                 for named in addresses {
                     let address = match FactAddress::parse(&named) {
@@ -773,7 +773,6 @@ mod tests {
             world
                 .reads
                 .recall(&EntityId("list:alpha".into()))
-                .await
                 .unwrap()
                 .is_empty(),
             "a store refusal leaves no entry from its call"
@@ -851,7 +850,6 @@ mod tests {
             jojobot
                 .reads
                 .recall(&EntityId("list:alpha".into()))
-                .await
                 .unwrap()
                 .is_empty(),
             "a refused group writes none of its entries"
@@ -884,7 +882,6 @@ mod tests {
         let anchored = jojobot
             .reads
             .recall(&EntityId("document:alpha".into()))
-            .await
             .unwrap();
         assert_eq!(anchored.len(), 1);
         let markdown = "# Alpha\n\nfirst\n\n# Beta\n\nsecond\n";
@@ -952,7 +949,6 @@ mod tests {
         let before = jojobot
             .reads
             .recall(&EntityId("document:alpha".into()))
-            .await
             .unwrap();
         assert_eq!(before.len(), 2);
         let repeated = served(&jojobot, "put_document", args).await;
@@ -964,7 +960,6 @@ mod tests {
             jojobot
                 .reads
                 .recall(&EntityId("document:alpha".into()))
-                .await
                 .unwrap(),
             before,
             "a legacy receipt must never duplicate the document's first section"
@@ -1004,11 +999,7 @@ mod tests {
                 repeated.as_object_mut().unwrap().remove(key);
             }
             assert_eq!(repeated, first, "{verb} replays the receipt");
-            let facts = jojobot
-                .reads
-                .recall(&EntityId(subject.into()))
-                .await
-                .unwrap();
+            let facts = jojobot.reads.recall(&EntityId(subject.into())).unwrap();
             assert_eq!(facts.len(), 3, "{verb} writes once");
             let orders: std::collections::BTreeSet<_> = facts
                 .iter()
@@ -1048,7 +1039,6 @@ mod tests {
         let entries_before = world
             .reads
             .recall(&EntityId("list:alpha".into()))
-            .await
             .unwrap()
             .iter()
             .filter(|fact| entries::is_entry(fact))
@@ -1081,7 +1071,6 @@ mod tests {
         let after_group: std::collections::BTreeSet<_> = world
             .reads
             .recall(&EntityId("list:alpha".into()))
-            .await
             .unwrap()
             .into_iter()
             .map(|fact| fact.address().to_string())
@@ -1090,11 +1079,7 @@ mod tests {
         let finished = served(&healthy, "capture", args.clone()).await;
         assert_eq!(finished["count"], 3, "{finished}");
         assert_eq!(finished["finished_a_cut_batch"]["already_written"], 3);
-        let facts = world
-            .reads
-            .recall(&EntityId("list:alpha".into()))
-            .await
-            .unwrap();
+        let facts = world.reads.recall(&EntityId("list:alpha".into())).unwrap();
         assert_eq!(
             facts.iter().filter(|fact| entries::is_entry(fact)).count(),
             entries_before + 3
@@ -1111,7 +1096,6 @@ mod tests {
             !world
                 .reads
                 .fields(&EntityId("list:alpha".into()))
-                .await
                 .unwrap()
                 .contains_key("due_on")
         );
@@ -1237,7 +1221,6 @@ mod tests {
         let before = jojobot
             .reads
             .recall(&EntityId("document:alpha".into()))
-            .await
             .unwrap();
         assert_eq!(before.len(), 1);
         let count = || async {
@@ -1264,7 +1247,6 @@ mod tests {
             jojobot
                 .reads
                 .recall(&EntityId("document:alpha".into()))
-                .await
                 .unwrap(),
             before
         );
@@ -1285,7 +1267,6 @@ mod tests {
         let facts = jojobot
             .reads
             .recall(&EntityId("document:beta".into()))
-            .await
             .unwrap();
         assert_eq!(
             facts

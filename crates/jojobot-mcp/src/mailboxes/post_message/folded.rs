@@ -31,7 +31,7 @@ impl Jojobot {
         if addressee.kind() != Some(EntityKind::BOT) {
             return Ok(None);
         }
-        let bots = self.reads.list_entities(Some(EntityKind::BOT)).await?;
+        let bots = self.reads.list_entities(Some(EntityKind::BOT))?;
         if !bots
             .iter()
             .any(|bot| &bot.id == addressee && bot.merged_into.is_some())

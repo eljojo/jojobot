@@ -98,7 +98,6 @@ async fn retract_and_merge_screen_their_reason_and_write_nothing_on_a_miss() {
     let still_two = harness
         .reads
         .list_entities(None)
-        .await
         .expect("the State answers")
         .into_iter()
         .find(|e| e.id == folded)

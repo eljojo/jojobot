@@ -426,7 +426,7 @@ impl Jojobot {
         let mut claims = SearchClaims::new();
         for what in search_news_scope(results, served, &claims) {
             if let Held::Entity(handle) = what {
-                match self.reads.recall(&EntityId(handle.clone())).await {
+                match self.reads.recall(&EntityId(handle.clone())) {
                     Ok(facts) => {
                         claims.insert(
                             Held::Entity(handle),
@@ -501,14 +501,12 @@ impl Jojobot {
             Held::Entity(handle) => self
                 .reads
                 .entity_held(&EntityId(handle.clone()))
-                .await
                 .inspect_err(|error| unread(what, error))
                 .ok()
                 .map(entity_version),
             Held::Claim(address) => self
                 .reads
                 .claim_held(&FactAddress::parse(address).ok()?)
-                .await
                 .inspect_err(|error| unread(what, error))
                 .ok()
                 .map(|version| Version::Claim {
@@ -566,7 +564,6 @@ impl Jojobot {
                     Held::Entity(handle) if versions.contains_key(handle) => self
                         .reads
                         .entity_held_at(&EntityId(handle.clone()), versions[handle])
-                        .await
                         .inspect_err(|error| unread(what, error))
                         .ok()
                         .map(|version| version.map_or(Version::EntityStale, entity_version)),
@@ -675,7 +672,7 @@ impl Jojobot {
                 let Ok(parsed) = FactAddress::parse(address) else {
                     return Changed::Own;
                 };
-                let chain = match self.reads.claim_history(&parsed).await {
+                let chain = match self.reads.claim_history(&parsed) {
                     Ok(chain) => chain,
                     Err(e) => {
                         unread(what, &e);
@@ -732,7 +729,7 @@ impl Jojobot {
         let mut notice = Map::new();
         notice.insert("handle".into(), handle.into());
 
-        let histories = match self.reads.claim_histories(&id).await {
+        let histories = match self.reads.claim_histories(&id) {
             Ok(histories) => histories,
             Err(e) => {
                 unread(&Held::Entity(handle.to_string()), &e);
@@ -767,7 +764,7 @@ impl Jojobot {
         if !edited.is_empty() {
             notice.insert("claims_edited".into(), edited.into());
         }
-        if claims_moved && let Ok(ages) = self.reads.field_ages(&id).await {
+        if claims_moved && let Ok(ages) = self.reads.field_ages(&id) {
             let keys: Vec<&String> = ages
                 .keys
                 .iter()
@@ -779,7 +776,7 @@ impl Jojobot {
             }
         }
 
-        let versions = match self.reads.entity_history(&id).await {
+        let versions = match self.reads.entity_history(&id) {
             Ok(versions) => versions,
             Err(error) => {
                 unread(&Held::Entity(handle.to_string()), &error);
@@ -887,7 +884,6 @@ mod tests {
         jojobot
             .reads
             .recall(&EntityId("person:homer".into()))
-            .await
             .unwrap();
         assert_eq!(
             homes.load(Ordering::SeqCst),
@@ -926,7 +922,6 @@ mod tests {
         let history = jojobot
             .reads
             .claim_history(&FactAddress::parse(&source).unwrap())
-            .await
             .unwrap();
         assert_eq!(
             take_claim_writes_rendered(),
@@ -1337,7 +1332,7 @@ mod tests {
         use jojobot_domain::memory::graph::{self, GraphQuery};
         let healthy = handler();
         ensure(&healthy, "work:alpha").await;
-        let older = healthy.reads.list_entities(None).await.unwrap();
+        let older = healthy.reads.list_entities(None).unwrap();
         healthy
             .writes
             .add_entity(NewEntity {
@@ -1362,7 +1357,7 @@ mod tests {
         use jojobot_domain::memory::graph::{self, GraphQuery};
         let healthy = handler();
         ensure(&healthy, "work:alpha").await;
-        let older = healthy.reads.list_entities(None).await.unwrap();
+        let older = healthy.reads.list_entities(None).unwrap();
         ensure(&healthy, "work:beta").await;
         capture_ok(
             &healthy,
@@ -1431,7 +1426,7 @@ mod tests {
             },
         )
         .await;
-        let older = healthy.reads.list_entities(None).await.unwrap();
+        let older = healthy.reads.list_entities(None).unwrap();
         healthy
             .writes
             .add_entity(NewEntity {
@@ -1514,7 +1509,6 @@ mod tests {
         let fields = reader
             .reads
             .fields(&EntityId("topic:gamma".into()))
-            .await
             .unwrap();
         assert_eq!(fields.get("numbers_by").map(String::as_str), Some("number"));
         let answer = reader
@@ -1559,7 +1553,6 @@ mod tests {
         let error = reader
             .reads
             .fields(&EntityId("work:q-2742".into()))
-            .await
             .unwrap_err();
         let MemoryError::UnknownEntity { nearest, .. } = error else {
             panic!("{error}")

@@ -423,53 +423,53 @@ pub async fn disagreement(left: &Reads, right: &Reads) -> Option<String> {
     same!(
         "list_entities",
         "everything",
-        left.list_entities(None).await,
-        right.list_entities(None).await
+        left.list_entities(None),
+        right.list_entities(None)
     );
     same!(
         "former_handles",
         "everything",
-        left.former_handles().await,
-        right.former_handles().await
+        left.former_handles(),
+        right.former_handles()
     );
     same!(
         "merge_events",
         "everything",
-        left.merge_events(None).await,
-        right.merge_events(None).await
+        left.merge_events(None),
+        right.merge_events(None)
     );
     same!(
         "declared_types",
         "everything",
-        left.declared_types().await,
-        right.declared_types().await
+        left.declared_types(),
+        right.declared_types()
     );
-    let all = right.list_entities(None).await.unwrap_or_default();
+    let all = right.list_entities(None).unwrap_or_default();
     for entity in &all {
         let thing = entity.id.to_string();
         same!(
             "recall",
             thing,
-            left.recall(&entity.id).await,
-            right.recall(&entity.id).await
+            left.recall(&entity.id),
+            right.recall(&entity.id)
         );
         same!(
             "fields",
             thing,
-            left.fields(&entity.id).await,
-            right.fields(&entity.id).await
+            left.fields(&entity.id),
+            right.fields(&entity.id)
         );
         same!(
             "referring_to",
             thing,
-            left.referring_to(&entity.id).await,
-            right.referring_to(&entity.id).await
+            left.referring_to(&entity.id),
+            right.referring_to(&entity.id)
         );
         same!(
             "children",
             thing,
-            left.children(&entity.id).await,
-            right.children(&entity.id).await
+            left.children(&entity.id),
+            right.children(&entity.id)
         );
     }
     None

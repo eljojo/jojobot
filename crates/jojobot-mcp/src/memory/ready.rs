@@ -48,9 +48,9 @@ pub async fn verdicts_of(reads: &Reads, asked: &[Asked<'_>]) -> Result<Vec<Verdi
         .collect();
     let mut named = BTreeMap::new();
     if !wanted.is_empty() {
-        for entity in reads.list_entities(None).await? {
+        for entity in reads.list_entities(None)? {
             if wanted.contains(entity.id.as_str()) {
-                let fields = reads.fields(&entity.id).await?;
+                let fields = reads.fields(&entity.id)?;
                 named.insert(
                     entity.id.to_string(),
                     (

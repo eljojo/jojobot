@@ -25,7 +25,7 @@ pub(super) async fn parent(
     }
     let mut everything: Option<Vec<Entity>> = None;
     if kind_listing {
-        let mut all = store.list_entities(None).await?;
+        let mut all = store.list_entities(None)?;
         all.extend(sessions.iter().filter_map(|doc| doc.entity.clone()));
         everything = Some(all);
     }
@@ -44,5 +44,5 @@ pub(super) async fn current(
     if runs.any(|run| &run.id == name) {
         return Ok(Some(name.clone()));
     }
-    Ok(store.resolve(name).await?.map(|(_, handle)| handle))
+    Ok(store.resolve(name)?.map(|(_, handle)| handle))
 }

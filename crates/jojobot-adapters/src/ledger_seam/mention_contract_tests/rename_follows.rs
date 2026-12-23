@@ -95,8 +95,8 @@ async fn a_stale_handle_resolves_through_its_rename_history() {
         .expect("nothing collides with it");
     retype(&harness, &was, &now, date(2026, 4, 18)).await;
 
-    let known = harness.reads.list_entities(None).await.expect("listed");
-    let former = harness.reads.former_handles().await.expect("read");
+    let known = harness.reads.list_entities(None).expect("listed");
+    let former = harness.reads.former_handles().expect("read");
     let resolved = resolve_handle(&was, &known, &former);
     assert_eq!(
         resolved.map(|e| &e.id),
@@ -150,7 +150,6 @@ async fn an_edge_follows_a_thing_that_is_rehandled() {
     let history = harness
         .reads
         .claim_history(&written.address())
-        .await
         .expect("history reads");
     assert_eq!(
         history[0].edge.as_ref().map(|edge| &edge.object),
@@ -190,7 +189,6 @@ async fn an_edge_follows_a_thing_that_is_rehandled() {
     let history = harness
         .reads
         .claim_history(&written.address())
-        .await
         .expect("history reads");
     assert_eq!(
         history[0].edge.as_ref().map(|edge| &edge.object),
@@ -206,7 +204,6 @@ async fn an_edge_follows_a_thing_that_is_rehandled() {
     let history = harness
         .reads
         .claim_history(&written.address())
-        .await
         .expect("history reads");
     assert_eq!(
         history[0].edge, ordinary,
@@ -402,7 +399,6 @@ async fn a_reference_listing_field_is_lowered_and_a_served_write_back_does_not_t
     let stored_first = harness
         .reads
         .history(&pet, "friends")
-        .await
         .expect("history answers")
         .into_iter()
         .find(|w| w.fact == address)
@@ -416,7 +412,6 @@ async fn a_reference_listing_field_is_lowered_and_a_served_write_back_does_not_t
     let served_value = harness
         .reads
         .fields(&pet)
-        .await
         .expect("fields answers")
         .get("friends")
         .cloned()
@@ -450,7 +445,6 @@ async fn a_reference_listing_field_is_lowered_and_a_served_write_back_does_not_t
     let stored_second = harness
         .reads
         .history(&pet, "friends")
-        .await
         .expect("history answers")
         .into_iter()
         .last()

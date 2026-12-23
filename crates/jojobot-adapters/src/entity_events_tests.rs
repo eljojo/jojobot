@@ -197,18 +197,15 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
         );
         let walked = tokio::time::timeout(std::time::Duration::from_secs(20), async {
             if variant < 2 {
-                harness.reads.fields(&alpha).await.map(|_| ())
+                harness.reads.fields(&alpha).map(|_| ())
             } else {
-                harness.reads.moved_address(&held).await.map(|_| ())
+                harness.reads.moved_address(&held).map(|_| ())
             }
         })
         .await
         .expect("the walk of the loop ends");
         assert!(
-            matches!(
-                harness.reads.moved_address(&off_chain_claim).await,
-                Ok(None)
-            ),
+            matches!(harness.reads.moved_address(&off_chain_claim), Ok(None)),
             "variant {variant}: a claim on a thing off the loop still answers"
         );
         let expected: std::collections::BTreeSet<_> = if variant % 2 == 0 {
@@ -262,7 +259,6 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
     let held = || async {
         reads
             .list_entities(None)
-            .await
             .expect("the roster reads")
             .into_iter()
             .find(|entity| entity.id == homer)
@@ -404,7 +400,6 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
     );
     let page = reads
         .scan_entity(&homer)
-        .await
         .expect("the page reads")
         .expect("the thing has a page");
     assert_eq!(page.prose, "Lives next door.", "the prose is kept exactly");
@@ -623,9 +618,7 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
         .expect("admitted");
     let reads = the_fold_over(&world).await.reads();
     let memory = reads.clone();
-    let inside = world
-        .job(async move { memory.list_entities(None).await })
-        .await;
+    let inside = world.job(async move { memory.list_entities(None) }).await;
     let inside = inside.expect("the State's kinds read the row");
     assert_eq!(
         inside
@@ -637,7 +630,6 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
     );
     let outside = reads
         .list_entities(None)
-        .await
         .expect("a shipped kind reads outside a job too");
     assert_eq!(
         outside
@@ -738,9 +730,7 @@ const ARCHIVED_THING: &str = "retired-walrus-two:alpha";
 async fn a_stored_row_of_an_archived_kind_still_reads() {
     let mut world = a_world_with_an_archived_kind("entity-events-row-archived-kind").await;
     let memory = the_fold_over(&world).await.reads();
-    let read = world
-        .job(async move { memory.list_entities(None).await })
-        .await;
+    let read = world.job(async move { memory.list_entities(None) }).await;
     assert!(
         read.as_ref()
             .is_ok_and(|rows| rows.iter().any(|row| row.id.as_str() == ARCHIVED_THING)),
@@ -793,7 +783,7 @@ async fn built_on_a_claim_of_an_archived_kind_still_reads() {
     let memory = the_fold_over(&world).await.reads();
     let asking = source.clone();
     let read = world
-        .job(async move { memory.built_on(&asking).await })
+        .job(async move { memory.built_on(&asking) })
         .await
         .expect("the archived-kind source reads");
     assert_eq!(
@@ -872,7 +862,7 @@ async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
     );
     let memory = the_fold_over(&world).await.reads();
     let read = world
-        .job(async move { memory.referring_to(&id(ARCHIVED_THING)).await })
+        .job(async move { memory.referring_to(&id(ARCHIVED_THING)) })
         .await;
     let referring = read.expect("a reference to an archived kind reads");
     assert_eq!(
@@ -923,7 +913,7 @@ async fn the_thought_writers_of_a_thing_of_an_archived_kind_still_read() {
     retire_the_fixture_kind(&world).await;
     let memory = the_fold_over(&world).await.reads();
     let read = world
-        .job(async move { memory.thought_writers(&id(ARCHIVED_THING)).await })
+        .job(async move { memory.thought_writers(&id(ARCHIVED_THING)) })
         .await
         .expect("the archived-kind target's writers read");
     assert_eq!(
@@ -1018,7 +1008,6 @@ async fn the_fold_reads_what_was_built_on_a_claim_of_an_archived_kind() {
     let read = folded
         .reads()
         .built_on(&source)
-        .await
         .expect("the fold reads the archived-kind source");
     assert_eq!(
         read.iter().map(|fact| fact.address()).collect::<Vec<_>>(),
@@ -1064,7 +1053,6 @@ async fn the_fold_reads_who_points_at_a_thing_of_an_archived_kind() {
     let read = folded
         .reads()
         .referring_to(&id(ARCHIVED_THING))
-        .await
         .expect("the fold reads the archived-kind field target");
     assert_eq!(
         read.iter().map(|fact| fact.address()).collect::<Vec<_>>(),
@@ -1113,7 +1101,6 @@ async fn the_fold_reads_the_thought_writers_of_a_thing_of_an_archived_kind() {
     let read = folded
         .reads()
         .thought_writers(&id(ARCHIVED_THING))
-        .await
         .expect("the fold reads the archived-kind target's writers");
     assert_eq!(
         read,

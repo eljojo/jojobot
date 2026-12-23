@@ -66,8 +66,7 @@ pub(super) async fn check_whole_selection(
         }
         let held = scope == Scope::Thing
             && store
-                .keys_holding(key, &Test::Exists, select.kind)
-                .await?
+                .keys_holding(key, &Test::Exists, select.kind)?
                 .iter()
                 .any(|holder| selected.contains(holder));
         proven_selection &= held;
@@ -77,10 +76,7 @@ pub(super) async fn check_whole_selection(
         if declared(key) {
             continue;
         }
-        let held = !store
-            .keys_holding(key, &Test::Exists, None)
-            .await?
-            .is_empty();
+        let held = !store.keys_holding(key, &Test::Exists, None)?.is_empty();
         proven_world &= held;
     }
     if proven_selection && proven_world {
@@ -131,7 +127,7 @@ pub(super) async fn check_whole_selection(
             });
         }
     }
-    let kinds = store.kind_set().await?;
+    let kinds = store.kind_set()?;
     Ctx::of(&kinds, &scanned, declarations, None).check_expression_keys(query)
 }
 

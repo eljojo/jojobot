@@ -71,7 +71,6 @@ mod tests {
         let mut fact = jojobot
             .reads
             .recall(&EntityId("bot:gamma".into()))
-            .await
             .unwrap()
             .pop()
             .unwrap();

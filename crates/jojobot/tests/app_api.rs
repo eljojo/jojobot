@@ -172,7 +172,6 @@ async fn events(served: &Served) -> Vec<jojobot_domain::memory::Entity> {
     served
         .memory
         .list_entities(Some(EntityKind::EVENT))
-        .await
         .expect("lists")
 }
 
@@ -234,11 +233,11 @@ async fn an_app_records_one_event_and_a_fresh_read_finds_it() {
     assert_eq!(found[0].parent.as_ref().map(|p| p.as_str()), Some(THREAD));
     assert_eq!(receipt["handle"], found[0].id.to_string());
 
-    let facts = served.memory.recall(&found[0].id).await.expect("recall");
+    let facts = served.memory.recall(&found[0].id).expect("recall");
     let stamp = facts[0].app_stamp.as_ref().expect("the app's mark");
     assert_eq!(stamp.app, "springfield-ci");
     assert_eq!(stamp.grant, "record_deploy_event");
-    let fields = served.memory.fields(&found[0].id).await.expect("fields");
+    let fields = served.memory.fields(&found[0].id).expect("fields");
     assert_eq!(fields.get("host").map(String::as_str), Some("host-alpha"));
     assert_eq!(fields.get("commit").map(String::as_str), Some("abc1234"));
 }
@@ -502,7 +501,7 @@ async fn an_apps_event_is_dated_in_the_instances_zone() {
     let (status, receipt) = post_event(&served, &token, deploy("run-1", "host-alpha")).await;
     assert_eq!(status, 201, "{receipt}");
     let found = events(&served).await;
-    let facts = served.memory.recall(&found[0].id).await.expect("recall");
+    let facts = served.memory.recall(&found[0].id).expect("recall");
     assert_eq!(
         facts[0].recorded_at.to_string(),
         there.to_string(),
@@ -516,7 +515,7 @@ async fn an_apps_event_is_dated_in_the_instances_zone() {
     let (status, receipt) = post_event(&served, &token, deploy("run-1", "host-alpha")).await;
     assert_eq!(status, 201, "{receipt}");
     let found = events(&served).await;
-    let facts = served.memory.recall(&found[0].id).await.expect("recall");
+    let facts = served.memory.recall(&found[0].id).expect("recall");
     assert_eq!(facts[0].recorded_at, utc, "no zone, so the UTC day");
 }
 

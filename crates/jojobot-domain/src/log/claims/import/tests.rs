@@ -2594,7 +2594,7 @@ async fn reads_serves_the_declared_kinds_of_the_state_and_refuses_when_the_gate_
     ))));
     let open = crate::log::claims::Reads::new(held.clone(), Arc::new(|| Ok(())));
     assert_eq!(
-        open.declared_kinds().await.expect("the kinds read"),
+        open.declared_kinds().expect("the kinds read"),
         vec![
             ("person".to_string(), Origin::Shipped),
             ("thing".to_string(), Origin::Shipped),
@@ -2604,7 +2604,7 @@ async fn reads_serves_the_declared_kinds_of_the_state_and_refuses_when_the_gate_
         held,
         Arc::new(|| Err(crate::memory::MemoryError::Store("down".into()))),
     );
-    assert!(closed.declared_kinds().await.is_err());
+    assert!(closed.declared_kinds().is_err());
 }
 
 /// **The kinds a build ships become unbound objects, and a list the State holds

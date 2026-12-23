@@ -28,7 +28,6 @@ async fn scoped_names_are_served_from_the_state_a_write_landed_in() {
     let served = harness
         .reads
         .names(&asking("thing:alpha"))
-        .await
         .expect("the State answers")
         .expect("the State says what the handle wears");
     assert!(
@@ -48,7 +47,6 @@ async fn scoped_names_are_served_from_the_state_a_write_landed_in() {
     let scoped = harness
         .reads
         .names(&asking("thing:omega"))
-        .await
         .expect("the State answers")
         .expect("the State says what the handle wears");
     assert_eq!(

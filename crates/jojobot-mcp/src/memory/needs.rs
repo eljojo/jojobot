@@ -32,7 +32,7 @@ async fn load(reads: &Reads, root: &EntityId, bound: usize) -> Result<NeedsRead,
     let mut queue = VecDeque::from([root.0.clone()]);
     let mut entered = 0usize;
     while let Some(handle) = queue.pop_front() {
-        let Some(scan) = reads.scan_entity(&EntityId(handle.clone())).await? else {
+        let Some(scan) = reads.scan_entity(&EntityId(handle.clone()))? else {
             continue;
         };
         let Some(entity) = scan.entity else {
@@ -144,7 +144,7 @@ async fn ensure(
             completion(kind, fields, &loaded.instance) == Completion::Met,
         ));
     }
-    let Some(scan) = reads.scan_entity(&EntityId(handle.to_string())).await? else {
+    let Some(scan) = reads.scan_entity(&EntityId(handle.to_string()))? else {
         return Ok(None);
     };
     let Some(entity) = scan.entity else {
@@ -193,8 +193,7 @@ pub async fn unblocks_of(
     let mut entered = 0usize;
     while let Some(handle) = queue.pop_front() {
         let dependants: Vec<String> = reads
-            .needed_by(&EntityId(handle.clone()))
-            .await?
+            .needed_by(&EntityId(handle.clone()))?
             .into_iter()
             .map(|id| id.0)
             .collect();

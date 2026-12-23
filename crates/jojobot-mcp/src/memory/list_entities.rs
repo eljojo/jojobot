@@ -70,14 +70,14 @@ impl Jojobot {
         if let Err(refused) = self.attributable(args.sid.as_deref()) {
             return Ok(refused);
         }
-        let kinds = self.reads.kind_set().await.map_err(memory_error)?;
+        let kinds = self.reads.kind_set().map_err(memory_error)?;
         let kind = args
             .kind
             .as_deref()
             .map(|kind| parse_kind(&kinds, kind))
             .transpose()?;
         let entities = match args.parent.as_deref() {
-            None => self.reads.list_entities(kind).await.map_err(memory_error)?,
+            None => self.reads.list_entities(kind).map_err(memory_error)?,
             // **Direct children only — `Memory::children` already holds that
             // line**, so this wraps it rather than walking the tree itself.
             // An unresolved parent is `MemoryError::UnknownEntity`, which
@@ -85,14 +85,13 @@ impl Jojobot {
             // candidates — never an empty list, which would read as "nothing
             // is under it" rather than "that handle names nothing".
             Some(parent) => {
-                let child_ids = match self.reads.children(&EntityId::person(parent)).await {
+                let child_ids = match self.reads.children(&EntityId::person(parent)) {
                     Ok(ids) => ids,
                     Err(e) => return memory_declined("list_entities", e),
                 };
                 let child_ids: std::collections::HashSet<_> = child_ids.into_iter().collect();
                 self.reads
                     .list_entities(kind)
-                    .await
                     .map_err(memory_error)?
                     .into_iter()
                     .filter(|e| child_ids.contains(&e.id))

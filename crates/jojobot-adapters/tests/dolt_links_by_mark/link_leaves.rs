@@ -32,7 +32,6 @@ async fn names(store: &Store, target: &EntityId, claim: &str) -> bool {
     store
         .reads
         .referring_to(target)
-        .await
         .expect("a store answers who points here")
         .iter()
         .any(|fact| fact.address().to_string() == claim)
@@ -51,7 +50,7 @@ pub(super) async fn a_handle_in_a_mixed_list_links_at_the_write_and_a_later_type
         names(store, &target, &claim).await,
         "a handle among loose items is a link under a key nobody declared"
     );
-    let served = store.reads.fields(&holder).await.expect("the fields read");
+    let served = store.reads.fields(&holder).expect("the fields read");
     assert_eq!(
         served.get(KEY),
         Some(&value(&target)),
@@ -107,7 +106,7 @@ pub(super) async fn a_link_in_a_mixed_list_follows_a_rename_of_its_target(store:
         names(store, &renamed, &claim).await,
         "the claim is found from the target's new handle"
     );
-    let served = store.reads.fields(&holder).await.expect("the fields read");
+    let served = store.reads.fields(&holder).expect("the fields read");
     assert_eq!(
         served.get(RENAMED_KEY),
         Some(&value(&renamed)),
@@ -156,7 +155,7 @@ pub(super) async fn an_edit_decides_links_at_the_write_as_a_capture_does(store: 
                 "the capture links {target}"
             );
         }
-        let before = store.reads.recall(&holder).await.unwrap();
+        let before = store.reads.recall(&holder).unwrap();
         let captured = before
             .iter()
             .find(|fact| fact.address() == address)
@@ -184,7 +183,7 @@ pub(super) async fn an_edit_decides_links_at_the_write_as_a_capture_does(store: 
             "an unknown handle among words refuses the whole capture: {refused:?}"
         );
         assert_eq!(
-            store.reads.recall(&holder).await.unwrap(),
+            store.reads.recall(&holder).unwrap(),
             before,
             "no partial capture"
         );
@@ -202,7 +201,7 @@ pub(super) async fn an_edit_decides_links_at_the_write_as_a_capture_does(store: 
             .unwrap()
             .written()
             .unwrap();
-        let before = store.reads.recall(&holder).await.unwrap();
+        let before = store.reads.recall(&holder).unwrap();
         let changed = before
             .iter()
             .find(|fact| fact.address() == address)
@@ -214,10 +213,7 @@ pub(super) async fn an_edit_decides_links_at_the_write_as_a_capture_does(store: 
         );
         assert_eq!(changed.sets.contains(key), sets);
         if sets {
-            assert_eq!(
-                store.reads.fields(&holder).await.unwrap().get(key),
-                Some(&edited)
-            );
+            assert_eq!(store.reads.fields(&holder).unwrap().get(key), Some(&edited));
         }
         let patch = FactPatch {
             fields: BTreeMap::from([(key.into(), missing)]),
@@ -234,7 +230,7 @@ pub(super) async fn an_edit_decides_links_at_the_write_as_a_capture_does(store: 
             "an unknown handle among words refuses the whole edit: {refused:?}"
         );
         assert_eq!(
-            store.reads.recall(&holder).await.unwrap(),
+            store.reads.recall(&holder).unwrap(),
             before,
             "no partial edit"
         );
@@ -276,7 +272,7 @@ pub(super) async fn a_merge_names_the_survivor_once_in_a_mixed_list(store: &Stor
         )
         .await
         .expect("the merge lands");
-    let served = store.reads.fields(&holder).await.expect("the fields read");
+    let served = store.reads.fields(&holder).expect("the fields read");
     assert_eq!(
         served.get("contract_link_merged"),
         Some(&format!("kitchen, {survivor}")),
@@ -312,7 +308,6 @@ pub(super) async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &St
     let address = store
         .reads
         .recall(&holder)
-        .await
         .unwrap()
         .into_iter()
         .find(|fact| fact.address().to_string() == claim)
@@ -390,7 +385,7 @@ pub(super) async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &St
             format!("pantry, {current}, pantry, {survivor}")
         };
         assert_eq!(
-            store.reads.fields(&holder).await.unwrap().get(KEY),
+            store.reads.fields(&holder).unwrap().get(KEY),
             Some(&expected)
         );
         assert!(names(store, current, &claim).await);
@@ -409,13 +404,12 @@ pub(super) async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &St
         let fact = store
             .reads
             .recall(&holder)
-            .await
             .unwrap()
             .into_iter()
             .find(|fact| fact.address() == address)
             .unwrap();
         assert_eq!(fact.field_links.get(KEY), Some(&expected_links));
-        let history = store.reads.history(&holder, KEY).await.unwrap();
+        let history = store.reads.history(&holder, KEY).unwrap();
         assert_eq!(history.len(), 2, "the replaced value remains readable");
         assert!(history.iter().all(|write| write.fact.to_string() == claim));
         let expected_history: Vec<_> = ["kitchen", "pantry"]
@@ -479,7 +473,7 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
         names(store, &target, &linked).await,
         "under a declared reference key it links"
     );
-    let served = store.reads.fields(&holder).await.expect("the fields read");
+    let served = store.reads.fields(&holder).expect("the fields read");
     assert_eq!(served.get("contract_link_by_id"), Some(&target.to_string()));
     let words = written(
         store,
@@ -489,7 +483,7 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
         "pantry shelves".into(),
     )
     .await;
-    let read = store.reads.recall(&holder).await.unwrap();
+    let read = store.reads.recall(&holder).unwrap();
     let words = read
         .iter()
         .find(|fact| fact.address().to_string() == words)
@@ -512,7 +506,7 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
         .unwrap()
         .written()
         .unwrap();
-    let read = store.reads.recall(&holder).await.unwrap();
+    let read = store.reads.recall(&holder).unwrap();
     let edited = read
         .iter()
         .find(|fact| fact.address() == changed.address())
@@ -538,7 +532,7 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
     )
     .await;
     assert!(names(store, &archived, &claim).await);
-    let read = store.reads.recall(&holder).await.unwrap();
+    let read = store.reads.recall(&holder).unwrap();
     assert_eq!(
         read.iter()
             .find(|fact| fact.address().to_string() == claim)
@@ -562,8 +556,8 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
         .unwrap();
     let valid = written(store, &holder, "line", "names a line", bot.to_string()).await;
     assert!(names(store, &bot, &valid).await);
-    let before = store.reads.recall(&holder).await.unwrap();
-    let fields = store.reads.fields(&holder).await.unwrap();
+    let before = store.reads.recall(&holder).unwrap();
+    let fields = store.reads.fields(&holder).unwrap();
     let address = before
         .iter()
         .find(|fact| fact.address().to_string() == valid)
@@ -581,8 +575,8 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
         matches!(&result, Err(MemoryError::InvalidFact(_))),
         "a lone unknown reference name is refused: {result:?}"
     );
-    assert_eq!(store.reads.recall(&holder).await.unwrap(), before);
-    assert_eq!(store.reads.fields(&holder).await.unwrap(), fields);
+    assert_eq!(store.reads.recall(&holder).unwrap(), before);
+    assert_eq!(store.reads.fields(&holder).unwrap(), fields);
     let result = store
         .writes
         .capture(state(NewFact {
@@ -594,8 +588,8 @@ pub(super) async fn a_bare_id_links_only_under_a_declared_reference_key(store: &
         matches!(&result, Err(MemoryError::InvalidFact(_))),
         "a lone unknown reference name is refused: {result:?}"
     );
-    assert_eq!(store.reads.recall(&holder).await.unwrap(), before);
-    assert_eq!(store.reads.fields(&holder).await.unwrap(), fields);
+    assert_eq!(store.reads.recall(&holder).unwrap(), before);
+    assert_eq!(store.reads.fields(&holder).unwrap(), fields);
 }
 
 /// **A caller cannot send the mark.** The mark is how a store says an item was
@@ -630,7 +624,6 @@ pub(super) async fn a_caller_cannot_send_the_mark(store: &Store) {
     let address = store
         .reads
         .recall(&holder)
-        .await
         .expect("the claims read")
         .into_iter()
         .find(|fact| fact.address().to_string() == claim)
@@ -709,14 +702,10 @@ pub(super) async fn a_declaration_replacement_and_key_removal_change_no_link(sto
                 store.writes.declare_type(declared, None).await.unwrap();
             }
             for owner in [&holder, &other_holder] {
-                assert_eq!(
-                    store.reads.fields(owner).await.unwrap().get(key),
-                    Some(&value)
-                );
+                assert_eq!(store.reads.fields(owner).unwrap().get(key), Some(&value));
                 let fact = store
                     .reads
                     .recall(owner)
-                    .await
                     .unwrap()
                     .into_iter()
                     .find(|fact| claims.contains(&fact.address().to_string()))
@@ -732,7 +721,6 @@ pub(super) async fn a_declaration_replacement_and_key_removal_change_no_link(sto
                 let returned: Vec<String> = store
                     .reads
                     .referring_to(target)
-                    .await
                     .unwrap()
                     .iter()
                     .map(|fact| fact.address().to_string())

@@ -211,7 +211,6 @@ async fn unstable_a_granted_capture_lands_with_the_apps_mark_and_no_bot_writer()
     let facts = served
         .memory
         .recall(&EntityId("role:alpha".into()))
-        .await
         .expect("recall");
     let landed = facts
         .iter()
@@ -224,7 +223,6 @@ async fn unstable_a_granted_capture_lands_with_the_apps_mark_and_no_bot_writer()
     let fields = served
         .memory
         .fields(&EntityId("role:alpha".into()))
-        .await
         .expect("fields");
     assert_eq!(fields.get("watch_state").map(String::as_str), Some("ok"));
 }
@@ -250,7 +248,6 @@ async fn unstable_an_operation_outside_the_grant_is_refused_naming_it_and_writes
         served
             .memory
             .recall(&EntityId("thread:beta".into()))
-            .await
             .map(|f| f.is_empty())
             .unwrap_or(true),
         "nothing was made"
@@ -278,7 +275,6 @@ async fn unstable_a_key_outside_the_grant_or_one_no_app_may_set_is_refused_namin
     let facts = served
         .memory
         .recall(&EntityId("role:alpha".into()))
-        .await
         .expect("recall");
     assert!(
         facts.iter().all(|f| f.content != "Taken."),
@@ -450,7 +446,6 @@ async fn unstable_a_creation_sets_a_granted_key_and_lands_with_the_apps_mark() {
     let fields = served
         .memory
         .fields(&EntityId("role:delta".into()))
-        .await
         .expect("fields");
     assert_eq!(fields.get("watch_state").map(String::as_str), Some("ok"));
 }
@@ -482,7 +477,6 @@ async fn unstable_a_creation_with_a_key_outside_the_grant_or_one_no_app_may_set_
         let made = served
             .memory
             .recall(&EntityId(format!("{kind}:{handle}")))
-            .await
             .map(|f| !f.is_empty())
             .unwrap_or(false);
         assert!(!made, "{key}: nothing was made");
@@ -999,7 +993,6 @@ async fn unstable_a_capture_is_judged_by_the_kind_the_store_holds_and_not_the_sp
     let facts = served
         .memory
         .recall(&EntityId("thread:alpha".into()))
-        .await
         .expect("recall");
     assert!(
         facts.iter().all(|f| f.content != "Seen again."),
@@ -1042,7 +1035,6 @@ async fn unstable_a_creation_that_sets_nothing_is_refused_and_one_that_sets_a_ke
         served
             .memory
             .list_entities(None)
-            .await
             .expect("the listing reads")
             .iter()
             .all(|entity| entity.id.as_str() != "role:kappa"),
@@ -1062,7 +1054,6 @@ async fn unstable_a_creation_that_sets_nothing_is_refused_and_one_that_sets_a_ke
     let claims = served
         .memory
         .recall(&EntityId("role:kappa".into()))
-        .await
         .expect("recall");
     assert!(
         claims.iter().any(|claim| claim
@@ -1200,7 +1191,6 @@ async fn unstable_a_near_name_creation_is_refused_without_candidates_or_an_overr
         served
             .memory
             .list_entities(None)
-            .await
             .expect("the listing reads")
             .iter()
             .all(|entity| entity.id.as_str() != "role:lambda"),
@@ -1323,7 +1313,6 @@ async fn open_box(served: &Served, name: &str, owner: &str) {
     if served
         .memory
         .scan_entity(&owner)
-        .await
         .expect("the owner lookup reads")
         .is_none()
     {

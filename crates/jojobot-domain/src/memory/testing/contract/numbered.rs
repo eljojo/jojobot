@@ -130,7 +130,6 @@ pub async fn numbers_are_held_as_stored(store: &LogMemory) {
     let next = || async {
         crate::memory::testing::reads_of(store)
             .numbering_of(&o.collection)
-            .await
             .expect("the collection reads")
             .expect("it numbers its members")
             .next_number
@@ -298,7 +297,6 @@ pub async fn a_write_the_numbering_refuses_changes_nothing(store: &LogMemory) {
         }
         let next = crate::memory::testing::reads_of(store)
             .numbering_of(&o.collection)
-            .await
             .expect("the collection reads")
             .expect("it numbers its members")
             .next_number;

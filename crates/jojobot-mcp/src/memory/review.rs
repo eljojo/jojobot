@@ -78,11 +78,11 @@ impl Jojobot {
     /// so the boot and `recall` with `unreviewed` cannot disagree. A page, and the
     /// call that reads the rest, under the core key `review_queue`.
     pub(crate) async fn review_queue_layers(&self) -> Vec<crate::answer::compose::Layer> {
-        let things = match self.reads.list_entities(None).await {
+        let things = match self.reads.list_entities(None) {
             Ok(things) => {
                 let mut read = Vec::new();
                 for thing in things.into_iter().filter(|thing| thing.browsable()) {
-                    let ages = self.reads.field_ages(&thing.id).await;
+                    let ages = self.reads.field_ages(&thing.id);
                     read.push((thing, ages));
                 }
                 Ok(read)

@@ -1221,7 +1221,6 @@ async fn hit_on(jojobot: &Jojobot, thing: &str, first_line: &str) -> Hit {
     let fact = jojobot
         .reads
         .recall(&id)
-        .await
         .expect("the thing is there")
         .into_iter()
         .find(|fact| fact.content == first_line)
@@ -1229,7 +1228,6 @@ async fn hit_on(jojobot: &Jojobot, thing: &str, first_line: &str) -> Hit {
     let entity = jojobot
         .reads
         .list_entities(None)
-        .await
         .expect("entities")
         .into_iter()
         .find(|entity| entity.id == id)
@@ -1525,7 +1523,6 @@ async fn placed(world: &crate::harness::Served, document: &str) -> Vec<(String, 
     let facts = world
         .reads
         .recall(&EntityId::person(document))
-        .await
         .expect("the document reads");
     live_sections(&facts)
         .into_iter()
@@ -1904,7 +1901,6 @@ async fn an_unmarked_record_derived_from_a_version_is_never_taken_for_its_restor
     let facts = jojobot
         .reads
         .recall(&EntityId("document:homer".into()))
-        .await
         .expect("recall ok");
     let then = live_sections(&facts);
     let closing = then

@@ -257,7 +257,6 @@ async fn fields_from_apply_empty_damage_does_not_add_a_browse() {
     reset();
     let held = reads
         .keys_holding("mood", &Test::Exists, Some(EntityKind::WORK))
-        .await
         .unwrap();
     assert_eq!(held, vec![EntityId("work:alpha".into())]);
     assert!(

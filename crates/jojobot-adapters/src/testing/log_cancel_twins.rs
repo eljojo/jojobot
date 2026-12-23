@@ -200,7 +200,6 @@ impl Rows {
         self.world
             .reads
             .list_entities(None)
-            .await
             .expect("lists")
             .into_iter()
             .find(|entity| entity.id == id(handle))
@@ -210,7 +209,6 @@ impl Rows {
         self.world
             .reads
             .recall(&id(handle))
-            .await
             .expect("recall")
             .iter()
             .any(|fact| fact.content == content)
@@ -332,12 +330,7 @@ async fn every_claims_write_dropped_after_it_committed_is_served_over_the_log() 
             .await
     })
     .await;
-    let after = rows
-        .world
-        .reads
-        .recall(&id("person:bart"))
-        .await
-        .expect("recall");
+    let after = rows.world.reads.recall(&id("person:bart")).expect("recall");
     assert!(
         after.iter().any(|fact| fact.id == doomed.id
             && fact.status == jojobot_domain::memory::FactStatus::Archived),
@@ -404,7 +397,6 @@ async fn every_claims_write_dropped_after_it_committed_is_served_over_the_log() 
         .world
         .reads
         .scan_entity(&id("person:homer"))
-        .await
         .expect("scan")
         .expect("a document");
     assert_eq!(
@@ -435,7 +427,6 @@ async fn every_claims_write_dropped_after_it_committed_is_served_over_the_log() 
         rows.world
             .reads
             .former_handles()
-            .await
             .expect("formers")
             .iter()
             .any(|former| former.former == id("work:gamma")),
@@ -521,7 +512,6 @@ async fn every_claims_write_dropped_after_it_committed_is_served_over_the_log() 
         .world
         .reads
         .declared_types()
-        .await
         .expect("types")
         .into_iter()
         .find(|declared| declared.name == "fold-ranked")

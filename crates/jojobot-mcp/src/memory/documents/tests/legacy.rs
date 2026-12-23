@@ -87,7 +87,7 @@ async fn literal_legacy_section_records_keep_their_order_edges_and_continuation(
         .await
         .unwrap();
     assert_ne!(json_of(&archived)["status"], "blocked", "{archived:?}");
-    let held = jojobot.reads.recall(&document).await.unwrap();
+    let held = jojobot.reads.recall(&document).unwrap();
     assert_eq!(
         held.iter().find(|fact| fact.id == head.id).unwrap().status,
         FactStatus::Archived

@@ -1395,11 +1395,7 @@ async fn a_key_says_how_it_is_known_only_when_the_backing_names_a_write_for_it()
         .capture(claim)
         .await
         .expect("the claim is written");
-    let facts = memory
-        .reads
-        .recall(&thing)
-        .await
-        .expect("the claim is read back");
+    let facts = memory.reads.recall(&thing).expect("the claim is read back");
     let held = facts[0].id.clone();
 
     let backing = |fact: FactId| {

@@ -641,7 +641,7 @@ pub(crate) async fn record_told(
     day: jiff::civil::Date,
 ) -> Result<(), MemoryError> {
     let value = ledger_text(told);
-    let standing = reads.recall(bot).await?.into_iter().find(|fact| {
+    let standing = reads.recall(bot)?.into_iter().find(|fact| {
         fact.status == FactStatus::Active && review::is_release_notes_record(&fact.fields)
     });
     match standing {
@@ -739,7 +739,7 @@ async fn send_each(
     }
     // Every read is made once, and a failed one ends the pass: sending on a ledger
     // that could not be read would send twice.
-    let bots = match reads.list_entities(Some(EntityKind::BOT)).await {
+    let bots = match reads.list_entities(Some(EntityKind::BOT)) {
         Ok(bots) => bots,
         Err(e) => {
             tracing::warn!(error = %e, "RELEASE NOTES NOT SENT — the bots could not be listed");
@@ -775,7 +775,7 @@ async fn send_each(
             tracing::warn!(bot = %bot.id, "no release notes sent — the bot has no box yet");
             continue;
         };
-        let fields = match reads.fields(&bot.id).await {
+        let fields = match reads.fields(&bot.id) {
             Ok(fields) => fields,
             Err(e) => {
                 tracing::warn!(bot = %bot.id, error = %e, "no release notes sent — the bot could not be read");
@@ -987,7 +987,7 @@ mod tests {
             ["history".to_string()].into(),
             "only the note shipped after the bot was told"
         );
-        let fields = memory.reads.fields(&homer).await.expect("the bot reads");
+        let fields = memory.reads.fields(&homer).expect("the bot reads");
         assert_eq!(
             ledger_of(&fields),
             Some(["history".to_string(), "tick".to_string()].into())
@@ -1021,7 +1021,7 @@ mod tests {
 
         pass(&[("tick", ONE), ("history", TWO)], &memory, &mailboxes).await;
         assert_eq!(from_the_system(&mailboxes, "homer").await.len(), 1);
-        let held = memory.reads.fields(&homer).await.expect("the bot reads");
+        let held = memory.reads.fields(&homer).expect("the bot reads");
         assert_eq!(
             ledger_of(&held),
             Some(told.clone()),
@@ -1035,7 +1035,7 @@ mod tests {
         store.lift();
         pass(&[("tick", ONE), ("history", TWO)], &memory, &mailboxes).await;
         assert_eq!(from_the_system(&mailboxes, "homer").await.len(), 1);
-        let held = memory.reads.fields(&homer).await.expect("the bot reads");
+        let held = memory.reads.fields(&homer).expect("the bot reads");
         assert_eq!(
             ledger_of(&held),
             Some(["history".to_string(), "tick".to_string()].into())
@@ -1162,7 +1162,7 @@ mod tests {
             "every note arrives: {every:?}"
         );
         assert_eq!(every.len(), 3, "and none twice: {every:?}");
-        let fields = memory.reads.fields(&homer).await.expect("the bot reads");
+        let fields = memory.reads.fields(&homer).expect("the bot reads");
         assert_eq!(
             ledger_of(&fields),
             Some(BTreeSet::from(["a".into(), "b".into(), "c".into()])),

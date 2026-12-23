@@ -22,7 +22,7 @@ impl Jojobot {
         if by_wrap_code {
             return None;
         }
-        match self.reads.fields(bot).await {
+        match self.reads.fields(bot) {
             Ok(fields) => fields
                 .get(jojobot_domain::memory::CLAIMS_ROLE)
                 .map(|role| role.trim().to_string())

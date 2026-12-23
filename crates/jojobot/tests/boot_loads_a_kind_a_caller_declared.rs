@@ -107,7 +107,6 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_thing_of_it() {
     let held = booted
         .reads
         .list_entities(None)
-        .await
         .expect("the entities can be listed");
     for handle in [
         "bot:assistant",

@@ -20,18 +20,18 @@ async fn legacy_is_text(
     unlinked: &[&EntityId],
     expected_keys: &[&str],
 ) {
-    let fields = memory.reads.fields(holder).await.unwrap();
+    let fields = memory.reads.fields(holder).unwrap();
     assert_eq!(fields["owner_of"], plain.to_string());
     assert_eq!(fields["legacy"], format!("kitchen, {plain}, {marked}"));
-    let claims = memory.reads.recall(holder).await.unwrap();
+    let claims = memory.reads.recall(holder).unwrap();
     let links: Vec<_> = claims
         .iter()
         .flat_map(|fact| fact.field_handles())
         .collect();
     assert_eq!(links, vec![marked.clone(), marked.clone()]);
-    let referring = memory.reads.referring_to(marked).await.unwrap();
+    let referring = memory.reads.referring_to(marked).unwrap();
     assert_eq!(referring.len(), 2);
-    let declarations = memory.reads.declared_types().await.unwrap();
+    let declarations = memory.reads.declared_types().unwrap();
     let keys = jojobot_domain::memory::graph::reference_keys(&declarations);
     assert_eq!(
         keys, expected_keys,
@@ -55,7 +55,7 @@ async fn legacy_is_text(
     );
     for target in unlinked {
         assert!(
-            memory.reads.referring_to(target).await.unwrap().is_empty(),
+            memory.reads.referring_to(target).unwrap().is_empty(),
             "unmarked text links to neither the former nor the current owner: {target}"
         );
     }
@@ -129,7 +129,6 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
     let badge = memory
         .reads
         .list_entities(None)
-        .await
         .unwrap()
         .into_iter()
         .find(|entity| entity.id == beta)

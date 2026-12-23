@@ -144,7 +144,7 @@ impl Jojobot {
         fact: &Fact,
         caller: &Caller,
     ) -> Result<Option<PossibleSubject>, jojobot_domain::memory::MemoryError> {
-        let known = self.reads.list_entities(None).await?;
+        let known = self.reads.list_entities(None)?;
         let text = claim_text(fact);
         // **The subject's parent is where a claim on its child belongs**: a
         // check-in on a rhythm says what was done to the thing the rhythm keeps
@@ -481,7 +481,7 @@ mod tests {
     #[tokio::test]
     async fn a_thing_the_build_supplies_is_never_named() {
         let jojobot = handler_shipped();
-        let listed = jojobot.reads.list_entities(None).await.expect("list");
+        let listed = jojobot.reads.list_entities(None).expect("list");
         assert!(
             listed.iter().any(|e| e.id.as_str() == "view:ready"),
             "the build supplies view:ready: {listed:?}"

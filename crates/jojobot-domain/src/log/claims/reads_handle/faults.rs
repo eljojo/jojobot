@@ -53,7 +53,7 @@ impl Reads {
     }
 
     /// The scope a collection numbers, over the things a case lists.
-    pub async fn numbered_scope(
+    pub fn numbered_scope(
         &self,
         collection: &EntityId,
         all: &[Entity],

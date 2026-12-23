@@ -146,10 +146,7 @@ mod tests {
                 .expect("revoked"),
             1
         );
-        assert_eq!(
-            jojobot.reads.fields(&id).await.expect("fields")["state"],
-            "void"
-        );
+        assert_eq!(jojobot.reads.fields(&id).expect("fields")["state"], "void");
     }
 
     /// **A bot's working-on declaration is written under the caller's run**, read back,
@@ -169,14 +166,14 @@ mod tests {
             .await
             .expect("declared");
         assert_eq!(
-            jojobot.reads.fields(&caller.bot).await.expect("fields")["working_on"],
+            jojobot.reads.fields(&caller.bot).expect("fields")["working_on"],
             caller.bot.as_str()
         );
         jojobot
             .set_working_on(&caller, Declared::Nothing, today())
             .await
             .expect("cleared");
-        let records = jojobot.reads.recall(&caller.bot).await.expect("records");
+        let records = jojobot.reads.recall(&caller.bot).expect("records");
         let record = records
             .iter()
             .find(|record| record.content == jojobot_domain::memory::review::WORKING_ON_RECORD)
@@ -184,7 +181,6 @@ mod tests {
         let history = jojobot
             .reads
             .claim_history(&record.address())
-            .await
             .expect("history");
         assert_eq!(
             history.last().expect("a write").session.as_deref(),
@@ -194,7 +190,6 @@ mod tests {
             !jojobot
                 .reads
                 .fields(&caller.bot)
-                .await
                 .expect("fields")
                 .contains_key("working_on")
         );
@@ -233,7 +228,7 @@ mod tests {
                 .await
                 .unwrap_or_else(|e| panic!("{state:?}: {e}"));
             assert_eq!(id.kind(), Some(EntityKind::VOUCHER), "{state:?}: {id}");
-            let fields = jojobot.reads.fields(&id).await.expect("fields ok");
+            let fields = jojobot.reads.fields(&id).expect("fields ok");
             assert_eq!(
                 fields.get("state").map(String::as_str),
                 Some(state.as_token())
@@ -250,7 +245,6 @@ mod tests {
         let all = jojobot
             .reads
             .list_entities(Some(EntityKind::VOUCHER))
-            .await
             .expect("list ok");
         assert_eq!(all.len(), VoucherState::ALL.len(), "{all:?}");
     }
@@ -277,7 +271,7 @@ mod tests {
             .issue_voucher(&child, today())
             .await
             .expect("the child is written");
-        let fields = jojobot.reads.fields(&passed).await.expect("fields ok");
+        let fields = jojobot.reads.fields(&passed).expect("fields ok");
         assert_eq!(
             fields.get("parent").map(String::as_str),
             Some(first.as_str()),
@@ -297,7 +291,6 @@ mod tests {
         let all = jojobot
             .reads
             .list_entities(Some(EntityKind::VOUCHER))
-            .await
             .expect("list ok");
         assert_eq!(all.len(), 2, "the refused one left nothing: {all:?}");
     }
@@ -338,7 +331,6 @@ mod tests {
             async move {
                 reads
                     .list_entities(Some(EntityKind::VOUCHER))
-                    .await
                     .expect("list ok")
                     .len()
             }

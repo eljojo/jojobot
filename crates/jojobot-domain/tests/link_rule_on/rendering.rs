@@ -33,7 +33,6 @@ async fn link_rule_r2_production_mentioning_keeps_unmarked_text_after_a_rename()
     let badge = memory
         .reads
         .list_entities(None)
-        .await
         .unwrap()
         .into_iter()
         .find(|entity| entity.id == alpha)
@@ -83,7 +82,7 @@ async fn link_rule_r2_production_mentioning_keeps_unmarked_text_after_a_rename()
         .unwrap()
         .written()
         .unwrap();
-    let facts = memory.reads.recall(&holder).await.unwrap();
+    let facts = memory.reads.recall(&holder).unwrap();
     let marked = facts
         .iter()
         .find(|fact| fact.fields.contains_key("marked"))
@@ -99,7 +98,7 @@ async fn link_rule_r2_production_mentioning_keeps_unmarked_text_after_a_rename()
         format!("kitchen, {alpha}, {renamed}"),
         "{legacy:?}"
     );
-    let fields = memory.reads.fields(&holder).await.unwrap();
+    let fields = memory.reads.fields(&holder).unwrap();
     assert_eq!(fields["legacy"], alpha.to_string());
     assert_eq!(fields["marked"], renamed.to_string());
     assert_eq!(fields["mixed"], format!("kitchen, {alpha}, {renamed}"));

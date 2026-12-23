@@ -64,7 +64,6 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
 
     let written: Vec<String> = reads
         .history(&request, GENERATION)
-        .await
         .expect("the history reads")
         .into_iter()
         .filter_map(|write| write.value)
@@ -80,7 +79,6 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
     assert_eq!(
         reads
             .fields(&request)
-            .await
             .expect("readable")
             .get(GENERATION)
             .map(String::as_str),

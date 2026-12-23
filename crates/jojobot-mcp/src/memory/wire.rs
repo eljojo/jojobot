@@ -839,7 +839,6 @@ mod tests {
         let mut fact = served
             .reads
             .recall(&EntityId::person("person:alpha"))
-            .await
             .expect("recall")
             .pop()
             .expect("the claim");

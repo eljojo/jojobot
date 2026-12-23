@@ -34,7 +34,7 @@ impl Jojobot {
         }
         // **A read that fails says the check was not made** (rule 130), so a receipt
         // with no note is never one whose check found nothing.
-        let known = match self.reads.list_entities(None).await {
+        let known = match self.reads.list_entities(None) {
             Ok(known) => known,
             Err(e) => {
                 unread.left(super::reads_left::KEYS_MISSED_NOTE, "list_entities", &e);
@@ -59,7 +59,7 @@ impl Jojobot {
             if id == &fact.subject || missed.iter().any(|(seen, _)| *seen == id) {
                 continue;
             }
-            let held = match self.reads.fields(id).await {
+            let held = match self.reads.fields(id) {
                 Ok(held) => held,
                 Err(e) => {
                     unread.left(super::reads_left::KEYS_MISSED_NOTE, "fields", &e);

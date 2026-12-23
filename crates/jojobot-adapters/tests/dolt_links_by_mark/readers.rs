@@ -40,7 +40,6 @@ async fn link_rule_leftovers_search_and_walk_read_marked_own_and_held_fields() {
     let badge = world
         .reads
         .list_entities(None)
-        .await
         .unwrap()
         .into_iter()
         .find(|entity| entity.id == marked)
@@ -211,7 +210,7 @@ pub(super) async fn assert_log_links(
     marked: &EntityId,
     search: bool,
 ) {
-    let claims = memory.recall(holder).await.unwrap();
+    let claims = memory.recall(holder).unwrap();
     let linked: Vec<_> = claims
         .iter()
         .filter(|fact| fact.fields.contains_key("labels") || fact.fields.contains_key("legacy"))
@@ -226,13 +225,13 @@ pub(super) async fn assert_log_links(
         vec![&plain.to_string()]
     );
     assert_eq!(
-        memory.fields(holder).await.unwrap()["labels"],
+        memory.fields(holder).unwrap()["labels"],
         format!("kitchen, {marked}")
     );
-    let doc = memory.scan_entity(holder).await.unwrap().unwrap();
+    let doc = memory.scan_entity(holder).unwrap().unwrap();
     assert_eq!(doc.field_links.get("labels"), Some(&vec![marked.clone()]));
     assert!(!doc.field_links.contains_key("owner_of"));
-    let referring = memory.referring_to(marked).await.unwrap();
+    let referring = memory.referring_to(marked).unwrap();
     assert_eq!(
         referring
             .iter()
@@ -240,8 +239,8 @@ pub(super) async fn assert_log_links(
             .collect::<Vec<_>>(),
         expected
     );
-    assert!(memory.referring_to(plain).await.unwrap().is_empty());
-    let declared = memory.declared_types().await.unwrap();
+    assert!(memory.referring_to(plain).unwrap().is_empty());
+    let declared = memory.declared_types().unwrap();
     let keys = graph::reference_keys(&declared);
     let held = jojobot_domain::memory::entitlement::ranked(
         &referring,

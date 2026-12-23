@@ -209,9 +209,9 @@ impl World {
 async fn served(reads: &Reads) -> String {
     format!(
         "{:?}|{:?}|{:?}",
-        reads.scan().await,
-        reads.list_entities(None).await,
-        reads.declared_types().await,
+        reads.scan(),
+        reads.list_entities(None),
+        reads.declared_types(),
     )
 }
 

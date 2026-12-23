@@ -165,7 +165,7 @@ async fn a_bot_over_the_ceiling_by_the_warning_can_still_file_its_rules() {
         floor > budget,
         "the floor is not over the ceiling, so the case proves nothing: {floor} of {budget}"
     );
-    let held = jojobot.reads.recall(&bot).await.expect("the bot's claims");
+    let held = jojobot.reads.recall(&bot).expect("the bot's claims");
     let address_of = |content: &str| {
         held.iter()
             .find(|fact| fact.content == content)
@@ -247,7 +247,7 @@ async fn a_bot_over_the_ceiling_by_the_warning_can_still_file_its_rules() {
         filing["status"], "blocked",
         "the filing the warning asks for was refused: {filing}"
     );
-    let filed = jojobot.reads.recall(&bot).await.expect("the bot's claims");
+    let filed = jojobot.reads.recall(&bot).expect("the bot's claims");
     assert!(
         filed.iter().any(|fact| {
             fact.content == "a second rule that names no purpose"
@@ -291,7 +291,7 @@ async fn a_filing_that_also_changes_another_attribute_is_refused_over_the_ceilin
         floor > budget,
         "the floor is not over the ceiling, so the case proves nothing: {floor} of {budget}"
     );
-    let held = jojobot.reads.recall(&bot).await.expect("the bot's claims");
+    let held = jojobot.reads.recall(&bot).expect("the bot's claims");
     let rule = held
         .iter()
         .find(|fact| fact.content == "a second rule that names no purpose")
@@ -350,7 +350,7 @@ async fn a_filing_that_also_changes_another_attribute_is_refused_over_the_ceilin
             "a filing beside {what} was taken for a filing: {answer}"
         );
     }
-    let after = jojobot.reads.recall(&bot).await.expect("the bot's claims");
+    let after = jojobot.reads.recall(&bot).expect("the bot's claims");
     let kept = after
         .iter()
         .find(|fact| fact.id == rule.id)

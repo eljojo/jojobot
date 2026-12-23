@@ -436,20 +436,16 @@ async fn rendered() -> String {
             .await
             .expect("the claim is written");
     }
-    let entities = memory
-        .reads
-        .list_entities(None)
-        .await
-        .expect("the index reads");
+    let entities = memory.reads.list_entities(None).expect("the index reads");
     let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
     let children: Vec<&Entity> = entities
         .iter()
         .filter(|e| e.parent.as_ref() == Some(&atlas))
         .collect();
     project_rest(
-        &memory.reads.fields(&atlas).await.expect("fields read"),
-        &memory.reads.backing(&atlas).await.expect("backing reads"),
-        &memory.reads.recall(&atlas).await.expect("facts read"),
+        &memory.reads.fields(&atlas).expect("fields read"),
+        &memory.reads.backing(&atlas).expect("backing reads"),
+        &memory.reads.recall(&atlas).expect("facts read"),
         &children,
         &by_id,
     )

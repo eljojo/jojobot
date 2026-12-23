@@ -64,7 +64,6 @@ async fn capture_preflight_uses_domain_admission_without_writing() {
             .recall(&jojobot_domain::memory::EntityId::person(
                 "list:homer-chores"
             ))
-            .await
             .expect("read claims")
             .is_empty()
     );
@@ -95,7 +94,6 @@ async fn capture_preflight_uses_domain_admission_without_writing() {
             .recall(&jojobot_domain::memory::EntityId::person(
                 "list:homer-chores"
             ))
-            .await
             .expect("read claims")
             .len(),
         1

@@ -50,24 +50,16 @@ async fn a_capture_dropped_after_the_store_committed_is_in_the_image() {
         &[],
     )
     .await;
-    let in_store = replay
-        .reads
-        .fields(&alpha())
-        .await
-        .expect("the store answers");
+    let in_store = replay.reads.fields(&alpha()).expect("the store answers");
     assert_eq!(
         in_store.get("due_on").map(String::as_str),
         Some("2026-09-14"),
         "the capture committed in the store"
     );
 
-    let in_image = world
-        .reads
-        .fields(&alpha())
-        .await
-        .expect("the image answers");
+    let in_image = world.reads.fields(&alpha()).expect("the image answers");
     assert_eq!(in_image, in_store, "the image misses a committed capture");
-    let claims = world.reads.recall(&alpha()).await.expect("recall ok");
+    let claims = world.reads.recall(&alpha()).expect("recall ok");
     assert!(
         claims.iter().any(|f| f.content.contains("the caller left")),
         "the image does not hold the claim: {claims:?}"
@@ -146,28 +138,17 @@ async fn the_writes_of_a_claim_a_survivor_cannot_serve_are_read_from_the_state()
     )
     .await;
     assert!(
-        world
-            .reads
-            .unmapped_claims(&alpha())
-            .await
-            .expect("reads")
-            .len()
-            == 1,
+        world.reads.unmapped_claims(&alpha()).expect("reads").len() == 1,
         "the survivor names the stray claim, so the case reaches the branch"
     );
 
     let from_image = world
         .reads
         .claim_history(&stray)
-        .await
         .expect("the address reads");
     assert_eq!(
         from_image,
-        replay
-            .reads
-            .claim_history(&stray)
-            .await
-            .expect("the store reads"),
+        replay.reads.claim_history(&stray).expect("the store reads"),
         "the fold answers what the store answers"
     );
     assert_eq!(from_image.len(), 1, "the claim has its one write");
@@ -175,7 +156,6 @@ async fn the_writes_of_a_claim_a_survivor_cannot_serve_are_read_from_the_state()
     let survivor = world
         .reads
         .claim_history(&FactAddress::new(alpha(), stray.local))
-        .await
         .expect("survivor history");
     assert_eq!(survivor[0].content, "a survivor claim");
 }
@@ -234,11 +214,10 @@ async fn merge_moves_the_fold_to_the_survivor() {
         .await
         .expect("merge ok");
 
-    let survivor = world.reads.fields(&beta()).await.expect("fields ok");
+    let survivor = world.reads.fields(&beta()).expect("fields ok");
     let duplicate = world
         .reads
         .scan_entity(&alpha())
-        .await
         .expect("scan ok")
         .expect("the duplicate document");
     assert!(
@@ -250,7 +229,7 @@ async fn merge_moves_the_fold_to_the_survivor() {
         "the duplicate has no own fields"
     );
     assert_eq!(
-        world.reads.fields(&alpha()).await.expect("fields ok"),
+        world.reads.fields(&alpha()).expect("fields ok"),
         survivor,
         "the duplicate handle serves the survivor's fields"
     );
@@ -264,19 +243,18 @@ async fn merge_moves_the_fold_to_the_survivor() {
         world
             .reads
             .scan_entity(&beta())
-            .await
             .expect("scan ok")
             .expect("the survivor document")
             .fields,
         "the folded answer must equal the scanned answer"
     );
     assert_eq!(
-        world.reads.children(&beta()).await.expect("children read"),
+        world.reads.children(&beta()).expect("children read"),
         vec![child]
     );
     assert_eq!(
-        world.reads.children(&alpha()).await.expect("children read"),
-        world.reads.children(&beta()).await.expect("children read"),
+        world.reads.children(&alpha()).expect("children read"),
+        world.reads.children(&beta()).expect("children read"),
         "the duplicate handle serves the survivor's children"
     );
 }
@@ -380,7 +358,6 @@ async fn a_second_write_waits_for_the_first_and_the_image_ends_at_the_later_valu
         world
             .reads
             .fields(&alpha())
-            .await
             .expect("fields ok")
             .get("due_on"),
         None,
@@ -401,8 +378,8 @@ async fn a_second_write_waits_for_the_first_and_the_image_ends_at_the_later_valu
     )
     .await;
     for (who, fields) in [
-        ("the image", world.reads.fields(&alpha()).await),
-        ("the store", replay.reads.fields(&alpha()).await),
+        ("the image", world.reads.fields(&alpha())),
+        ("the store", replay.reads.fields(&alpha())),
     ] {
         assert_eq!(
             fields.expect("fields ok").get("due_on"),
@@ -456,12 +433,7 @@ async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to() 
         .expect("not blocked");
 
     assert_eq!(
-        world
-            .reads
-            .fields(&alpha())
-            .await
-            .expect("fields ok")
-            .get("laps"),
+        world.reads.fields(&alpha()).expect("fields ok").get("laps"),
         Some(&"1".to_string()),
         "undeclared, laps folds newest-write-wins: the second write alone",
     );
@@ -476,12 +448,7 @@ async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to() 
         .expect("declare ok");
 
     assert_eq!(
-        world
-            .reads
-            .fields(&alpha())
-            .await
-            .expect("fields ok")
-            .get("laps"),
+        world.reads.fields(&alpha()).expect("fields ok").get("laps"),
         Some(&"2".to_string()),
         "declared a counter, the same two writes now sum to two",
     );
@@ -523,7 +490,6 @@ async fn a_rename_drops_the_old_handles_entry_so_it_answers_current_data() {
         world
             .reads
             .fields(&alpha())
-            .await
             .expect("fields ok")
             .get("due_on"),
         Some(&"before".to_string()),
@@ -561,7 +527,6 @@ async fn a_rename_drops_the_old_handles_entry_so_it_answers_current_data() {
         world
             .reads
             .fields(&alpha())
-            .await
             .expect("fields ok")
             .get("due_on"),
         Some(&"after".to_string()),
@@ -616,7 +581,6 @@ async fn a_rename_drops_the_cached_fields_that_name_the_old_handle() {
         world
             .reads
             .fields(&holder)
-            .await
             .expect("fields ok")
             .get("friend"),
         Some(&alpha().to_string()),
@@ -641,7 +605,6 @@ async fn a_rename_drops_the_cached_fields_that_name_the_old_handle() {
         world
             .reads
             .fields(&holder)
-            .await
             .expect("fields ok")
             .get("friend"),
         Some(&gamma.to_string()),
@@ -654,11 +617,7 @@ async fn a_rename_drops_the_cached_fields_that_name_the_old_handle() {
 #[tokio::test]
 async fn entity_writes_patch_referring_without_asking_for_unchanged_names() {
     let world = a_store_with_links().await;
-    let before = world
-        .reads
-        .referring_to(&alpha())
-        .await
-        .expect("store answers");
+    let before = world.reads.referring_to(&alpha()).expect("store answers");
 
     world
         .writes
@@ -674,11 +633,7 @@ async fn entity_writes_patch_referring_without_asking_for_unchanged_names() {
         .written()
         .expect("not blocked");
     assert_eq!(
-        world
-            .reads
-            .referring_to(&alpha())
-            .await
-            .expect("fold answers"),
+        world.reads.referring_to(&alpha()).expect("fold answers"),
         before,
         "the holders and their order stay the same"
     );
@@ -715,21 +670,13 @@ async fn entity_writes_keep_referring_lists_equal_to_the_store() {
         .await;
         for target in targets {
             assert_eq!(
-                world
-                    .reads
-                    .referring_to(target)
-                    .await
-                    .expect("fold answers"),
-                replay
-                    .reads
-                    .referring_to(target)
-                    .await
-                    .expect("store answers"),
+                world.reads.referring_to(target).expect("fold answers"),
+                replay.reads.referring_to(target).expect("store answers"),
                 "{target} after {after}"
             );
         }
     }
-    assert_eq!(world.reads.referring_to(&alpha()).await.unwrap().len(), 2);
+    assert_eq!(world.reads.referring_to(&alpha()).unwrap().len(), 2);
     check(&world, &targets, "fill").await;
     world
         .writes
@@ -785,7 +732,7 @@ async fn entity_writes_keep_referring_lists_equal_to_the_store() {
         .written()
         .expect("first claim lands");
     check(&world, &targets, "add with first claim").await;
-    assert_eq!(world.reads.referring_to(&alpha()).await.unwrap().len(), 3);
+    assert_eq!(world.reads.referring_to(&alpha()).unwrap().len(), 3);
     world
         .writes
         .update_entity_with_claim(
@@ -804,7 +751,7 @@ async fn entity_writes_keep_referring_lists_equal_to_the_store() {
         .written()
         .expect("edit with claim lands");
     check(&world, &targets, "update with claim").await;
-    assert_eq!(world.reads.referring_to(&gamma).await.unwrap().len(), 1);
+    assert_eq!(world.reads.referring_to(&gamma).unwrap().len(), 1);
     world
         .writes
         .rename_entity(

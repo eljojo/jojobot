@@ -84,7 +84,6 @@ async fn read_keys_written_back_tick_account() {
     let facts = jojobot
         .reads
         .recall(&EntityId("list:packing".into()))
-        .await
         .expect("claims");
     let tick = facts
         .iter()
@@ -106,7 +105,6 @@ async fn read_keys_written_back_tick_account() {
     let facts = jojobot
         .reads
         .recall(&EntityId("list:packing".into()))
-        .await
         .expect("claims");
     let copy = facts
         .iter()
@@ -151,7 +149,6 @@ async fn read_keys_written_back_account_bookkeeping() {
     let held = jojobot
         .reads
         .recall(&EntityId("thing:kettle".into()))
-        .await
         .expect("claims");
     let copy = held
         .iter()
@@ -193,7 +190,6 @@ async fn read_keys_written_back_other_write_doors() {
         jojobot
             .reads
             .recall(&EntityId("list:packing".into()))
-            .await
             .expect("entries")
             .is_empty(),
         "creation with no remaining settings invents no entry: {added}"
@@ -219,7 +215,6 @@ async fn read_keys_written_back_other_write_doors() {
         jojobot
             .reads
             .recall(&EntityId("list:packing".into()))
-            .await
             .expect("entries")
             .is_empty(),
         "an empty setting edit invents no entry: {updated}"
@@ -259,7 +254,6 @@ async fn read_keys_written_back_other_write_doors() {
     let read = jojobot
         .reads
         .recall(&EntityId("list:packing".into()))
-        .await
         .expect("entries");
     assert!(
         read[0].fields.contains_key("order"),
@@ -279,7 +273,6 @@ async fn read_keys_written_back_preserves_setting_reuse() {
             let facts = jojobot
                 .reads
                 .recall(&EntityId("thing:kettle".into()))
-                .await
                 .expect("settings read");
             sets["settings_record"] = facts[0].fields["settings_record"].clone().into();
         }
@@ -298,7 +291,6 @@ async fn read_keys_written_back_preserves_setting_reuse() {
         let facts = jojobot
             .reads
             .recall(&EntityId("thing:kettle".into()))
-            .await
             .expect("settings read");
         assert_eq!(facts.len(), 1, "the setting record was reused: {facts:?}");
         if copied {
@@ -3724,11 +3716,11 @@ async fn a_supplied_record_does_not_refuse_a_write_that_walks_the_chart() {
     make_bot(&jojobot, "otto").await;
     // The case is not vacuous: the listing holds a record the build supplies, and the
     // answer for its fields is the one the guard meets.
-    let listed = jojobot.reads.list_entities(None).await.expect("listing");
+    let listed = jojobot.reads.list_entities(None).expect("listing");
     let supplied: Vec<_> = listed.iter().filter(|e| e.badge.is_none()).collect();
     assert!(!supplied.is_empty(), "the listing holds a supplied record");
     for record in &supplied {
-        let answer = jojobot.reads.fields(&record.id).await;
+        let answer = jojobot.reads.fields(&record.id);
         assert!(
             answer.is_ok(),
             "PROBE supplied {} -> {:?}",
@@ -3777,10 +3769,7 @@ async fn a_merged_thing_does_not_refuse_a_write_that_walks_the_chart() {
             .expect("merge answers"),
     );
     assert_ne!(merged["status"], "blocked", "{merged}");
-    let folded = jojobot
-        .reads
-        .fields(&EntityId::person("person:alpha"))
-        .await;
+    let folded = jojobot.reads.fields(&EntityId::person("person:alpha"));
     assert!(folded.is_ok(), "the folded thing's fields read: {folded:?}");
     let assistant = writing_as_bot(&jojobot, "bot:assistant");
     let landed = capture_as(
@@ -4279,7 +4268,6 @@ async fn two_items_added_to_a_list_at_the_same_moment_both_survive() {
     let held = memory
         .reads
         .fields(&EntityId::person("work:tau"))
-        .await
         .expect("the thing reads");
     let items: std::collections::BTreeSet<&str> =
         jojobot_domain::memory::types::list_items(&held["depends_on"])
@@ -4349,7 +4337,6 @@ async fn two_items_added_through_update_fact_at_the_same_moment_both_survive() {
     let held = memory
         .reads
         .fields(&EntityId::person("work:tau"))
-        .await
         .expect("the thing reads");
     let items: std::collections::BTreeSet<&str> =
         jojobot_domain::memory::types::list_items(&held["depends_on"])
@@ -4370,7 +4357,6 @@ async fn order_keys_of(memory: &crate::harness::Served, list: &str) -> Vec<Strin
     memory
         .reads
         .recall(&EntityId::person(list))
-        .await
         .expect("the list reads")
         .iter()
         .filter(|fact| fact.status == FactStatus::Active)
@@ -4600,7 +4586,6 @@ async fn two_specs_written_at_the_same_moment_get_two_generations() {
             &EntityId("bot-request:theta".into()),
             jojobot_domain::memory::bot_request::GENERATION,
         )
-        .await
         .expect("the history reads")
         .iter()
         .filter_map(|write| write.value.as_deref()?.parse().ok())

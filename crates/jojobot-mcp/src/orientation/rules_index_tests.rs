@@ -199,7 +199,7 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
     );
     assert_ne!(created["status"], "blocked", "{created}");
     let gamma = EntityId("bot:gamma".into());
-    let records = memory.reads.recall(&gamma).await.unwrap();
+    let records = memory.reads.recall(&gamma).unwrap();
     let first = records
         .iter()
         .find(|f| f.content == "Gamma rule index fixture")
@@ -218,7 +218,7 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
         let answer = json_of(&jojobot.update_entity(Parameters(args)).await.unwrap());
         assert_ne!(answer["status"], "blocked", "{answer}");
     }
-    let records = memory.reads.recall(&gamma).await.unwrap();
+    let records = memory.reads.recall(&gamma).unwrap();
     let updates: Vec<_> = records
         .iter()
         .filter(|f| f.content == "Set example_mode on @bot:gamma.")
@@ -243,7 +243,7 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
         },
     )
     .await;
-    let records = memory.reads.recall(&gamma).await.unwrap();
+    let records = memory.reads.recall(&gamma).unwrap();
     let rules = jojobot_domain::memory::rules_in_force(&records);
     assert_eq!(rules.len(), 1, "{rules:?}");
     assert_eq!(
@@ -254,7 +254,6 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
         !memory
             .reads
             .fields(&gamma)
-            .await
             .unwrap()
             .contains_key("settings_record")
     );

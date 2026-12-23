@@ -61,13 +61,13 @@ async fn a_rename_and_a_merge_reach_the_next_listing_with_no_read_of_the_stores_
     rename(&harness.writes, &alpha, &lisa).await;
     merge(&harness.writes, &homer, &marge).await;
 
-    let listed = harness.reads.list_entities(None).await.expect("lists");
+    let listed = harness.reads.list_entities(None).expect("lists");
     let ids: Vec<&EntityId> = listed.iter().map(|row| &row.id).collect();
     assert!(ids.contains(&&lisa), "the renamed thing is listed: {ids:?}");
     assert!(!ids.contains(&&alpha), "the old handle is not: {ids:?}");
     let folded_row = listed.iter().find(|row| row.id == homer).expect("kept");
     assert_eq!(folded_row.merged_into.as_ref(), Some(&marge));
-    let former = harness.reads.former_handles().await.expect("history");
+    let former = harness.reads.former_handles().expect("history");
     assert!(
         former.iter().any(|f| f.former == alpha),
         "the rename history names the old handle: {former:?}"
@@ -104,11 +104,10 @@ async fn an_address_under_a_former_handle_follows_the_thing_through_a_merge() {
     let moved = harness
         .reads
         .moved_address(&asked)
-        .await
         .expect("followed")
         .expect("the claim was moved by the merge");
     assert_eq!(moved.home, survivor, "the claim is on the survivor now");
-    let served = harness.reads.recall(&survivor).await.expect("recall ok");
+    let served = harness.reads.recall(&survivor).expect("recall ok");
     assert!(
         served.iter().any(|fact| fact.address() == moved),
         "the moved address names a claim the survivor serves: {served:?}"

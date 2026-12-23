@@ -107,7 +107,7 @@ async fn a_live_merge_keeps_six_literal_versions_after_a_later_claim() {
         .unwrap()
         .written()
         .unwrap();
-    let versions = reads.entity_history(&homer).await.unwrap();
+    let versions = reads.entity_history(&homer).unwrap();
     let actual: Vec<_> = versions
         .iter()
         .map(|version| {
@@ -246,7 +246,7 @@ async fn a_second_fold_versions_the_child_the_first_one_moved() {
         )
     };
 
-    let survivor = reads.entity_history(&id("person:homer")).await.unwrap();
+    let survivor = reads.entity_history(&id("person:homer")).unwrap();
     assert_eq!(
         rows(&survivor),
         vec![
@@ -258,7 +258,7 @@ async fn a_second_fold_versions_the_child_the_first_one_moved() {
             row(6, "person:bart", "run-second-fold", None),
         ]
     );
-    let child = reads.entity_history(&id("work:gamma")).await.unwrap();
+    let child = reads.entity_history(&id("work:gamma")).unwrap();
     assert_eq!(
         rows(&child),
         vec![
@@ -267,7 +267,7 @@ async fn a_second_fold_versions_the_child_the_first_one_moved() {
             row(3, "work:gamma", "run-second-fold", Some("person:homer")),
         ]
     );
-    let lone = reads.entity_history(&id("work:delta")).await.unwrap();
+    let lone = reads.entity_history(&id("work:delta")).unwrap();
     assert_eq!(rows(&lone), vec![row(1, "work:delta", "run-lone", None)]);
 }
 
@@ -938,7 +938,7 @@ async fn newest_claim_wording_is_held_once_and_history_keeps_edits() {
         .unwrap()
         .written()
         .unwrap();
-    let history = reads.claim_history(&fact.address()).await.unwrap();
+    let history = reads.claim_history(&fact.address()).unwrap();
     assert_eq!(
         history
             .iter()
@@ -946,10 +946,7 @@ async fn newest_claim_wording_is_held_once_and_history_keeps_edits() {
             .collect::<Vec<_>>(),
         ["first wording", "new wording"]
     );
-    assert_eq!(
-        reads.claim_histories(&subject).await.unwrap()[&fact.id],
-        history
-    );
+    assert_eq!(reads.claim_histories(&subject).unwrap()[&fact.id], history);
     assert_eq!(
         bytes() - baseline,
         13,
@@ -958,5 +955,5 @@ async fn newest_claim_wording_is_held_once_and_history_keeps_edits() {
     let encoded = serde_json::to_vec(&*port.0.lock().unwrap()).unwrap();
     *port.0.lock().unwrap() = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(bytes() - baseline, 13);
-    assert_eq!(reads.claim_history(&fact.address()).await.unwrap(), history);
+    assert_eq!(reads.claim_history(&fact.address()).unwrap(), history);
 }

@@ -139,7 +139,7 @@ async fn scan_entity_part(part: usize) {
         let memory = opened.reads.clone();
         let ran = memory::run_part(&opened.port(), part, memory::PARTS).await;
 
-        let whole = memory.scan().await.expect("the full scan answers");
+        let whole = memory.scan().expect("the full scan answers");
         // The floor of the whole run was fifty documents; each part holds its
         // share, so the parts together hold at least that.
         let floor = SCAN_ENTITY_DOCUMENTS.div_ceil(memory::PARTS);
@@ -154,7 +154,6 @@ async fn scan_entity_part(part: usize) {
             compared += 1;
             let by_id = memory
                 .scan_entity(&entity.id)
-                .await
                 .expect("scan_entity answers for a row scan just found");
             assert_eq!(
                 by_id.as_ref(),
@@ -172,10 +171,7 @@ async fn scan_entity_part(part: usize) {
         );
         let missing = EntityId("person:contract-nobody".into());
         assert_eq!(
-            memory
-                .scan_entity(&missing)
-                .await
-                .expect("the read answers"),
+            memory.scan_entity(&missing).expect("the read answers"),
             None,
             "an entity scan never heard of is a miss, not an error",
         );

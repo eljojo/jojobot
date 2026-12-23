@@ -347,7 +347,6 @@ impl Jojobot {
         let entity = self
             .reads
             .list_entities(None)
-            .await
             .ok()
             .and_then(|known| {
                 known
@@ -368,7 +367,6 @@ impl Jojobot {
     ) -> Option<jojobot_domain::memory::Entity> {
         self.reads
             .list_entities(None)
-            .await
             .ok()?
             .into_iter()
             .find(|entity| &entity.id == id)

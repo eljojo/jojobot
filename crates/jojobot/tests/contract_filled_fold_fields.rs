@@ -109,7 +109,7 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
     assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
     let role = EntityId("role:gamma".into());
     assert_eq!(
-        harness.reads.fields(&role).await.unwrap()["holder"],
+        harness.reads.fields(&role).unwrap()["holder"],
         claimed["session"]["run"].as_str().unwrap()
     );
     let foreign = call(&surface, "start_here", json!({"bot":"gamma", "resume":"new", "claim":"alpha", "agent":"alpha-agent", "brief":true})).await;
@@ -117,7 +117,7 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
     let foreign_run = foreign["session"]["run"].as_str().unwrap();
     assert_ne!(foreign_run, claimed["session"]["run"].as_str().unwrap());
     let foreign_role = EntityId("role:alpha".into());
-    let address = harness.reads.recall(&foreign_role).await.unwrap()[0].address();
+    let address = harness.reads.recall(&foreign_role).unwrap()[0].address();
     let now = jiff::Timestamp::now();
     let mut foreign_fields = Default::default();
     for at in [
@@ -146,7 +146,7 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
         .unwrap()
         .written()
         .unwrap();
-        foreign_fields = harness.reads.fields(&foreign_role).await.unwrap();
+        foreign_fields = harness.reads.fields(&foreign_role).unwrap();
         assert_eq!(foreign_fields["holder"], foreign_run);
         assert_eq!(foreign_fields["claimed_at"], at.to_string());
         let captured = call(
@@ -163,12 +163,9 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
         )
         .await;
         assert!(read.to_string().contains("@thing:beta"), "{read}");
+        assert_eq!(harness.reads.fields(&foreign_role).unwrap(), foreign_fields);
         assert_eq!(
-            harness.reads.fields(&foreign_role).await.unwrap(),
-            foreign_fields
-        );
-        assert_eq!(
-            harness.reads.fields(&role).await.unwrap()["holder"],
+            harness.reads.fields(&role).unwrap()["holder"],
             claimed["session"]["run"].as_str().unwrap()
         );
     }
@@ -178,15 +175,12 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
         json!({"sid":sid, "story":"The fixture run finished."}),
     )
     .await;
-    let own = harness.reads.fields(&role).await.unwrap();
+    let own = harness.reads.fields(&role).unwrap();
     assert!(
         own.get("holder").is_none_or(|holder| holder.is_empty()),
         "{wrapped}"
     );
-    assert_eq!(
-        harness.reads.fields(&foreign_role).await.unwrap(),
-        foreign_fields
-    );
+    assert_eq!(harness.reads.fields(&foreign_role).unwrap(), foreign_fields);
     surface.finish().await;
     stop.cancel();
     serving.await.unwrap();

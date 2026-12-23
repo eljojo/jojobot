@@ -33,7 +33,6 @@ async fn unmarked_person_alpha_links_nowhere_in_the_fake_after_rename_and_reuse(
     let badge = world
         .reads
         .list_entities(None)
-        .await
         .unwrap()
         .into_iter()
         .find(|entity| entity.id == marked)
@@ -88,7 +87,6 @@ async fn unmarked_person_alpha_links_nowhere_in_the_fake_after_rename_and_reuse(
     let before_reuse = world
         .reads
         .recall(&holder)
-        .await
         .unwrap()
         .into_iter()
         .find_map(|fact| fact.fields.get("legacy").cloned());
@@ -107,7 +105,6 @@ async fn unmarked_person_alpha_links_nowhere_in_the_fake_after_rename_and_reuse(
     let legacy = world
         .reads
         .recall(&holder)
-        .await
         .unwrap()
         .into_iter()
         .find_map(|fact| fact.fields.get("legacy").cloned());

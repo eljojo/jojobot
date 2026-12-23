@@ -104,7 +104,6 @@ impl Jojobot {
             candidate.told_apart_by = self
                 .reads
                 .fields(&candidate.handle)
-                .await
                 .ok()
                 .and_then(|fields| fields.get(guard::TOLD_APART_BY).cloned())
                 .filter(|reason| !reason.trim().is_empty());

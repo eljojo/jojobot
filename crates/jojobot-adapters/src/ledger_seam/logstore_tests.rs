@@ -151,7 +151,7 @@ async fn a_write_decided_over_the_state_commits_as_one_append_and_reads_back() {
     .await
     .expect("the claim commits");
 
-    let held = reads.recall(&homer).await.expect("the State reads");
+    let held = reads.recall(&homer).expect("the State reads");
     assert_eq!(held.len(), 1, "{held:?}");
     assert_eq!(held[0].content, "likes donuts");
     let batches = log.read_from(Position(0), 10).await.expect("the log reads");
@@ -170,7 +170,7 @@ async fn a_write_that_landed_behind_no_fence_is_settled_by_the_next_write() {
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
     let held = async || -> Vec<String> {
-        let entities = reads.list_entities(None).await.expect("the State reads");
+        let entities = reads.list_entities(None).expect("the State reads");
         entities.into_iter().map(|e| e.id.to_string()).collect()
     };
     let before = held().await;
@@ -226,7 +226,6 @@ async fn the_writer_settles_a_write_of_unknown_outcome_before_its_next_job() {
     assert!(!seam.behind(), "the writer's job read the tail");
     let held: Vec<String> = reads
         .list_entities(None)
-        .await
         .expect("the State reads")
         .into_iter()
         .map(|e| e.id.to_string())
@@ -301,7 +300,6 @@ async fn a_head_that_a_claims_batch_moved_is_a_conflict_the_caller_decides_again
     assert!(matches!(refused, Err(LedgerError::Conflict)), "{refused:?}");
     let handles: Vec<String> = reads
         .list_entities(None)
-        .await
         .expect("the State reads")
         .into_iter()
         .map(|entity| entity.id.to_string())
@@ -347,7 +345,6 @@ async fn a_write_the_log_does_not_commit_changes_nothing_and_the_next_write_comm
     assert!(
         reads
             .list_entities(None)
-            .await
             .expect("the State reads")
             .iter()
             .all(|entity| entity.id.as_str() != "person:marge"),
@@ -368,7 +365,6 @@ async fn a_write_the_log_does_not_commit_changes_nothing_and_the_next_write_comm
     assert!(
         reads
             .list_entities(None)
-            .await
             .expect("the State reads")
             .iter()
             .any(|entity| entity.id.as_str() == "person:marge"),
@@ -440,7 +436,7 @@ async fn set_prose_through_the_writes_handle_commits_one_append_and_reads_back()
 
     assert_eq!(stored, "Homer keeps bees.");
     assert!(
-        reads.has_prose(&homer).await.expect("the State reads"),
+        reads.has_prose(&homer).expect("the State reads"),
         "the page the write committed is the one the State serves"
     );
     let batches = log.read_from(Position(0), 10).await.expect("the log reads");
@@ -639,7 +635,7 @@ async fn capture_through_the_writes_handle_commits_one_append_and_reads_back() {
         .expect("nothing blocks it");
 
     assert_eq!(written.content, "likes donuts");
-    let held = reads.recall(&homer).await.expect("the State reads");
+    let held = reads.recall(&homer).expect("the State reads");
     assert!(
         held.iter().any(|fact| fact.id == written.id),
         "the State serves the claim the write committed: {held:?}"
@@ -692,7 +688,7 @@ async fn citation_writes_preserve_links_and_refuse_without_an_append() {
         .unwrap()
         .written()
         .unwrap();
-    let before = reads.recall(&homer).await.unwrap();
+    let before = reads.recall(&homer).unwrap();
     for written in [&derived, &edited] {
         assert_eq!(written.derived_from, Some(source.address()));
         assert_eq!(
@@ -730,7 +726,7 @@ async fn citation_writes_preserve_links_and_refuse_without_an_append() {
                 "edit={edit}, source={missing}: {refused:?}"
             );
             assert_eq!(log.read_from(Position(0), 32).await.unwrap().len(), batches);
-            assert_eq!(reads.recall(&homer).await.unwrap(), before);
+            assert_eq!(reads.recall(&homer).unwrap(), before);
         }
     }
 }
@@ -760,14 +756,13 @@ async fn happened_span_captures_preserve_optional_dates_and_refuse_an_orphan_end
         assert_eq!(
             reads
                 .recall(&homer)
-                .await
                 .unwrap()
                 .iter()
                 .find(|fact| fact.id == written.id),
             Some(&written)
         );
     }
-    let before = reads.recall(&homer).await.unwrap();
+    let before = reads.recall(&homer).unwrap();
     let batches = log.read_from(Position(0), 32).await.unwrap();
     let refused = writes
         .capture(NewFact {
@@ -780,7 +775,7 @@ async fn happened_span_captures_preserve_optional_dates_and_refuse_an_orphan_end
         "{refused:?}"
     );
     assert_eq!(log.read_from(Position(0), 32).await.unwrap(), batches);
-    assert_eq!(reads.recall(&homer).await.unwrap(), before);
+    assert_eq!(reads.recall(&homer).unwrap(), before);
 }
 
 #[tokio::test]
@@ -824,9 +819,9 @@ async fn happened_span_edits_preserve_history_and_refuse_an_orphan_end() {
         assert_eq!(written.happened_at, expected_start);
         assert_eq!(written.happened_through, None);
         assert_eq!(written.recorded_at, recorded);
-        assert_eq!(reads.recall(&homer).await.unwrap(), vec![written]);
+        assert_eq!(reads.recall(&homer).unwrap(), vec![written]);
     }
-    let history = reads.claim_history(&address).await.unwrap();
+    let history = reads.claim_history(&address).unwrap();
     assert_eq!(
         history
             .iter()
@@ -854,12 +849,12 @@ async fn happened_span_edits_preserve_history_and_refuse_an_orphan_end() {
             .written()
             .unwrap();
     }
-    let before = reads.recall(&homer).await.unwrap();
+    let before = reads.recall(&homer).unwrap();
     assert_eq!(
         (before[0].happened_at, before[0].happened_through),
         (start, end)
     );
-    let history = reads.claim_history(&address).await.unwrap();
+    let history = reads.claim_history(&address).unwrap();
     let batches = log.read_from(Position(0), 32).await.unwrap();
     let refused = writes
         .update_fact(
@@ -876,8 +871,8 @@ async fn happened_span_edits_preserve_history_and_refuse_an_orphan_end() {
         "{refused:?}"
     );
     assert_eq!(log.read_from(Position(0), 32).await.unwrap(), batches);
-    assert_eq!(reads.recall(&homer).await.unwrap(), before);
-    assert_eq!(reads.claim_history(&address).await.unwrap(), history);
+    assert_eq!(reads.recall(&homer).unwrap(), before);
+    assert_eq!(reads.claim_history(&address).unwrap(), history);
 }
 
 #[tokio::test]
@@ -919,7 +914,6 @@ async fn text_bytes_captures_keep_words_details_and_provenance() {
             assert_eq!(
                 reads
                     .recall(&homer)
-                    .await
                     .unwrap()
                     .iter()
                     .find(|fact| fact.id == written.id),
@@ -948,7 +942,7 @@ async fn text_bytes_details_keep_capture_edit_history_and_refuse_multiline_conte
         .unwrap();
     assert_eq!(initial.details.as_deref(), Some(first));
     assert_eq!(initial.content, "keeps its reasoning in paragraphs");
-    assert_eq!(reads.recall(&homer).await.unwrap(), vec![initial.clone()]);
+    assert_eq!(reads.recall(&homer).unwrap(), vec![initial.clone()]);
 
     let edited = writes
         .update_fact(
@@ -968,9 +962,9 @@ async fn text_bytes_details_keep_capture_edit_history_and_refuse_multiline_conte
     let second = "Edited.\r\n\r\nA windows break above, and a trailing break below.";
     assert_eq!(edited.details.as_deref(), Some(second));
     assert_eq!(edited.content, initial.content);
-    let before = reads.recall(&homer).await.unwrap();
+    let before = reads.recall(&homer).unwrap();
     assert_eq!(before, vec![edited]);
-    let history = reads.claim_history(&initial.address()).await.unwrap();
+    let history = reads.claim_history(&initial.address()).unwrap();
     assert_eq!(
         history
             .iter()
@@ -992,11 +986,8 @@ async fn text_bytes_details_keep_capture_edit_history_and_refuse_multiline_conte
         "{refused:?}"
     );
     assert_eq!(log.read_from(Position(0), 32).await.unwrap(), batches);
-    assert_eq!(reads.recall(&homer).await.unwrap(), before);
-    assert_eq!(
-        reads.claim_history(&initial.address()).await.unwrap(),
-        history
-    );
+    assert_eq!(reads.recall(&homer).unwrap(), before);
+    assert_eq!(reads.claim_history(&initial.address()).unwrap(), history);
 }
 
 /// **A capture of a thing the State does not hold is refused and appends nothing.**
@@ -1053,7 +1044,7 @@ async fn capture_many_through_the_writes_handle_commits_one_append_with_its_cont
         Some(&written[0].id.0),
         "the second claim continues the first"
     );
-    let held = reads.recall(&homer).await.expect("the State reads");
+    let held = reads.recall(&homer).expect("the State reads");
     assert!(written.iter().all(|w| held.iter().any(|f| f.id == w.id)));
     let batches = log.read_from(Position(0), 10).await.expect("the log reads");
     assert_eq!(batches.len(), 3, "the group is one batch");
@@ -1114,7 +1105,7 @@ async fn update_fact_through_the_writes_handle_commits_one_append_and_reads_back
         .expect("nothing blocks it");
 
     assert_eq!(edited.content, "likes pearls");
-    let held = reads.recall(&homer).await.expect("the State reads");
+    let held = reads.recall(&homer).expect("the State reads");
     assert!(
         held.iter()
             .any(|fact| fact.id == claim.id && fact.content == "likes pearls"),
@@ -1763,7 +1754,6 @@ async fn a_role_claimed_renewed_and_claimed_again_tells_the_home_in_that_order()
     );
     let served = reads
         .fields(&EntityId("role:alpha".into()))
-        .await
         .expect("the State reads");
     assert_eq!(
         served.get(jojobot_domain::session::ROLE_CLAIMED_AT),
@@ -1819,7 +1809,6 @@ async fn a_home_that_cannot_be_cleared_after_the_claim_landed_does_not_fail_the_
     assert_eq!(home.told(), ["clear:badge-r"], "the home was tried");
     let held = reads
         .recall(&EntityId("role:alpha".into()))
-        .await
         .expect("the State reads");
     assert!(
         held.iter().any(|fact| fact.id == claim.id),
@@ -1916,7 +1905,7 @@ async fn merge_through_the_writes_handle_folds_one_thing_into_another_and_reads_
     assert_eq!(merged.survivor.id, homer);
     assert_eq!(merged.rehomed, 1);
     assert_eq!(merged.record.subject, homer);
-    let served = reads.recall(&homer).await.expect("the State reads");
+    let served = reads.recall(&homer).expect("the State reads");
     assert!(
         served.iter().any(|fact| fact.content == "likes jazz"),
         "the duplicate's claim is served from the survivor: {served:?}"
@@ -2034,7 +2023,7 @@ async fn retract_with_claim_through_the_writes_handle_commits_both_in_one_append
 
     assert_eq!(taken_back.retracted.id, first.id);
     assert_eq!(companion.content, "likes bagels");
-    let served = reads.recall(&homer).await.expect("the State reads");
+    let served = reads.recall(&homer).expect("the State reads");
     assert!(
         served.iter().any(|fact| fact.id == taken_back.record.id),
         "the account of the retraction is served: {served:?}"
@@ -2133,7 +2122,7 @@ async fn a_retraction_with_a_companion_claim_settles_the_state_before_it_reads_t
         .expect("admitted");
 
     assert_eq!(retracted.1.content, "likes bagels");
-    let served = reads.recall(&homer).await.expect("the State reads");
+    let served = reads.recall(&homer).expect("the State reads");
     assert!(
         served.iter().any(|fact| fact.content == "likes bagels"),
         "the companion claim is served: {served:?}"
@@ -2200,7 +2189,7 @@ async fn add_entity_through_the_writes_handle_commits_one_append_and_reads_back(
         entity.badge.is_some(),
         "the thing wears the key the handle minted"
     );
-    let listed = reads.list_entities(None).await.expect("the State reads");
+    let listed = reads.list_entities(None).expect("the State reads");
     assert!(
         listed.iter().any(|row| row.id == entity.id),
         "the State serves what the write committed"
@@ -2305,7 +2294,7 @@ async fn update_entity_through_the_writes_handle_edits_the_labels_and_reads_back
         panic!("the edit is admitted: {edited:?}");
     };
     assert_eq!(entity.name, "Homer J");
-    let listed = reads.list_entities(None).await.expect("the State reads");
+    let listed = reads.list_entities(None).expect("the State reads");
     assert_eq!(
         listed
             .iter()
@@ -2350,7 +2339,7 @@ async fn archive_entity_through_the_writes_handle_archives_and_reads_back() {
         entity.archived.as_ref().map(|a| a.reason.as_str()),
         Some("a duplicate")
     );
-    let listed = reads.list_entities(None).await.expect("the State reads");
+    let listed = reads.list_entities(None).expect("the State reads");
     assert!(
         listed
             .iter()
@@ -2387,7 +2376,7 @@ async fn restore_entity_through_the_writes_handle_restores_and_reads_back() {
     assert!(entity.archived.is_none(), "{entity:?}");
     assert_eq!(was.reason, "a duplicate");
     assert!(fact.is_none(), "no history asked, no claim written");
-    let listed = reads.list_entities(None).await.expect("the State reads");
+    let listed = reads.list_entities(None).expect("the State reads");
     assert!(
         listed
             .iter()
@@ -2438,7 +2427,7 @@ async fn rename_entity_through_the_writes_handle_moves_the_handle_and_reads_back
         panic!("the rename is admitted: {moved:?}");
     };
     assert_eq!(entity.id, bart);
-    let listed = reads.list_entities(None).await.expect("the State reads");
+    let listed = reads.list_entities(None).expect("the State reads");
     assert!(listed.iter().any(|row| row.id == bart));
     assert!(
         !listed.iter().any(|row| row.id == krusty),
@@ -2566,14 +2555,14 @@ async fn merge_into_a_bot_request_numbers_the_generation_in_its_own_batch() {
         .await
         .expect("the merge commits");
 
-    let held = reads.fields(&request).await.expect("the State reads");
+    let held = reads.fields(&request).expect("the State reads");
     assert_eq!(
         held.get(GENERATION).map(String::as_str),
         Some("2"),
         "the merge raised the generation: {held:?}"
     );
     assert_eq!(held.get(MODEL).map(String::as_str), Some("model-b"));
-    let served = reads.recall(&request).await.expect("the State reads");
+    let served = reads.recall(&request).expect("the State reads");
     let numbering = served
         .iter()
         .filter(|fact| fact.fields.contains_key(GENERATION))
@@ -2642,7 +2631,7 @@ async fn merge_of_two_lists_keeps_each_order_through_the_writes_handle() {
         .await
         .expect("the lists merge");
 
-    let served = reads.recall(&into).await.expect("the State reads");
+    let served = reads.recall(&into).expect("the State reads");
     let words: Vec<&str> = entries::open_entries(&served)
         .into_iter()
         .map(|fact| fact.content.as_str())
@@ -2918,7 +2907,7 @@ async fn a_merge_numbers_the_generation_on_its_account_dated_by_the_callers_day(
         .expect("the merge commits");
 
     assert_eq!(merged.record.recorded_at, callers_day, "the account");
-    let served = reads.recall(&request).await.expect("the State reads");
+    let served = reads.recall(&request).expect("the State reads");
     let numbered: Vec<_> = served
         .iter()
         .filter(|fact| {
@@ -3152,7 +3141,6 @@ async fn rebooted(log: &InMemoryLog, home: &HomeDouble) -> Arc<Seam> {
 async fn served_moment(seam: &Arc<Seam>) -> String {
     reads_of(seam)
         .fields(&EntityId("role:alpha".into()))
-        .await
         .expect("the State reads")
         .get(jojobot_domain::session::ROLE_CLAIMED_AT)
         .cloned()
@@ -3515,10 +3503,7 @@ async fn two_merges_into_one_survivor_made_at_once_are_decided_one_after_the_oth
     first.expect("the first merge answers");
     second.expect("the second merge answers");
 
-    let held = reads_of(&seam)
-        .recall(&homer)
-        .await
-        .expect("the State reads");
+    let held = reads_of(&seam).recall(&homer).expect("the State reads");
     let mut labels: Vec<String> = held.iter().map(|fact| fact.id.0.clone()).collect();
     let all = labels.len();
     labels.sort();
@@ -3572,7 +3557,6 @@ async fn a_landed_renewal_with_a_failed_answer_is_written() {
     assert_eq!(
         reads
             .fields(&EntityId("role:alpha".into()))
-            .await
             .expect("the role reads")["claimed_at"],
         "2026-11-25T01:30:00Z"
     );
@@ -3607,7 +3591,7 @@ async fn an_unconfirmed_renewal_keeps_the_write_error_and_lease() {
             home.keep_row(&EntityId("badge-r".into()), moment);
         }
         let role = EntityId("role:alpha".into());
-        let before = reads.fields(&role).await.expect("the role reads");
+        let before = reads.fields(&role).expect("the role reads");
         let batches = log
             .read_from(Position(0), 100)
             .await
@@ -3636,7 +3620,7 @@ async fn an_unconfirmed_renewal_keeps_the_write_error_and_lease() {
             matches!(&renewed, Err(MemoryError::Store(error)) if error == expected),
             "prior={prior:?}, lands={lands}, unreadable={unreadable}: {renewed:?}"
         );
-        assert_eq!(reads.fields(&role).await.expect("the role reads"), before);
+        assert_eq!(reads.fields(&role).expect("the role reads"), before);
         assert_eq!(
             log.read_from(Position(0), 100)
                 .await

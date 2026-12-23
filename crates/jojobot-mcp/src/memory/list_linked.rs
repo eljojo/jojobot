@@ -143,7 +143,7 @@ impl Jojobot {
         &self,
         bundle: &EntityId,
     ) -> Result<Vec<serde_json::Value>, MemoryError> {
-        let lists = self.reads.list_entities(Some(EntityKind::LIST)).await?;
+        let lists = self.reads.list_entities(Some(EntityKind::LIST))?;
         let mut under: Vec<&Entity> = jojobot_domain::memory::children_in(&lists, bundle)
             .into_iter()
             .filter(|list| list.archived.is_none())
@@ -176,7 +176,7 @@ impl Jojobot {
                 continue;
             }
             if let Some(entity) = self.reads.at(|state| state.entity(handle))? {
-                let fields = self.reads.fields(&entity.id).await?;
+                let fields = self.reads.fields(&entity.id)?;
                 found.push((entity, fields));
             }
         }

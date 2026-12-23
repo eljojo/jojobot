@@ -112,7 +112,6 @@ pub(crate) async fn ensure_bot(jojobot: &Jojobot, bot: &str) {
     if jojobot
         .reads
         .list_entities(Some(EntityKind::BOT))
-        .await
         .expect("fixture identities read")
         .iter()
         .any(|entity| entity.id == id)
@@ -204,7 +203,6 @@ pub(crate) async fn name_the_operator_as(jojobot: &Jojobot, sid: &str, person: &
         let bots = jojobot
             .reads
             .list_entities(Some(EntityKind::BOT))
-            .await
             .expect("bots read");
         let mut setting = jojobot_domain::memory::NewFact::about(
             EntityId("topic:instance".into()),

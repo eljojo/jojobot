@@ -70,7 +70,7 @@ impl Jojobot {
         if allowed {
             return Ok(None);
         }
-        let fields = match self.reads.fields(bot).await {
+        let fields = match self.reads.fields(bot) {
             Ok(fields) => fields,
             Err(error) => {
                 return crate::memory::declined::memory_declined("post_message", error).map(Some);

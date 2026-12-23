@@ -71,7 +71,6 @@ async fn set_prose_through_the_writes_handle_stores_a_mention_as_a_mark_and_answ
     );
     let served = reads
         .scan_entity(&homer)
-        .await
         .expect("the State reads")
         .expect("a document")
         .prose;
@@ -456,7 +455,6 @@ async fn a_forged_mark_is_refused_in_every_text_a_claim_carries() {
     );
     let listed = reads_of(&seam)
         .list_entities(None)
-        .await
         .expect("the State reads");
     assert!(
         listed.iter().any(|entity| entity.id == homer),

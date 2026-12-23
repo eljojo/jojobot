@@ -91,14 +91,7 @@ async fn a_bare_line_name_is_refused_without_a_dangling_link() {
         "{refused}"
     );
     assert!(refused.to_string().contains("line"), "{refused}");
-    assert!(
-        memory
-            .reads
-            .recall(&work)
-            .await
-            .expect("records")
-            .is_empty()
-    );
+    assert!(memory.reads.recall(&work).expect("records").is_empty());
     memory
         .writes
         .capture(line(bot.as_str()))
@@ -107,7 +100,7 @@ async fn a_bare_line_name_is_refused_without_a_dangling_link() {
         .written()
         .expect("the handle lands");
     assert_eq!(
-        memory.reads.fields(&work).await.expect("fields")["line"],
+        memory.reads.fields(&work).expect("fields")["line"],
         bot.as_str()
     );
     assert_eq!(
@@ -161,7 +154,7 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
         .expect("capture")
         .written()
         .expect("the initial handle lands");
-    let before = memory.reads.recall(&work).await.expect("records");
+    let before = memory.reads.recall(&work).expect("records");
     let links_before = state_links::links_from(&reads, &work, &[&first, &next]);
     let patch = |value: &str| FactPatch {
         fields: [("line".into(), value.into())].into_iter().collect(),
@@ -189,7 +182,7 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
         )),
         "{refused}"
     );
-    assert_eq!(memory.reads.recall(&work).await.expect("records"), before);
+    assert_eq!(memory.reads.recall(&work).expect("records"), before);
     assert_eq!(
         state_links::links_from(&reads, &work, &[&first, &next]),
         links_before,
@@ -208,7 +201,7 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
         .expect("the corrected handle lands");
     assert_eq!(edited.fields["line"], next.as_str());
     assert_eq!(
-        memory.reads.fields(&work).await.expect("fields")["line"],
+        memory.reads.fields(&work).expect("fields")["line"],
         next.as_str()
     );
     assert_eq!(

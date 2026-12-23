@@ -234,7 +234,6 @@ impl Jojobot {
         let manager = self
             .reads
             .fields(&asking.bot)
-            .await
             .ok()
             .and_then(|fields| fields.get(jojobot_domain::memory::REPORTS_TO).cloned());
         pile_notice(owed, manager.as_deref())

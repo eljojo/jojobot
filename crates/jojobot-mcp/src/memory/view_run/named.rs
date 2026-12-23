@@ -3,8 +3,8 @@ use jojobot_domain::memory::{kinds, types::DeclaredType, view_inputs};
 use jojobot_query_api::{Board, ViewAnswer, ViewOutcome, ViewRequest};
 
 pub(crate) async fn read_view(reads: &Reads, view: &EntityId) -> Result<graph::Asked, MemoryError> {
-    let held = reads.fields(view).await?;
-    let facts = reads.recall(view).await?;
+    let held = reads.fields(view)?;
+    let facts = reads.recall(view)?;
     Ok(graph::asked_by_view(&held, &facts))
 }
 
@@ -53,7 +53,7 @@ pub(super) async fn prepare(
     };
     let question = async {
         let (asked, parent) = filled.map_err(|e| MemoryError::InvalidQuery(e.words))?;
-        let set = reads.kind_set().await?;
+        let set = reads.kind_set()?;
         let kind = asked
             .selects
             .as_deref()
@@ -68,7 +68,7 @@ pub(super) async fn prepare(
         let answers_type = match asked.answers_type.as_deref() {
             None => None,
             Some(name) => Some(
-                DeclaredType::named(&reads.declared_types().await?, name)
+                DeclaredType::named(&reads.declared_types()?, name)
                     .cloned()
                     .ok_or_else(|| {
                         MemoryError::InvalidQuery(format!("no declared type is called '{name}'"))
@@ -120,7 +120,7 @@ pub(crate) async fn board_of(
     // An unreadable instance is not an instance that mapped no status words (rule 130).
     let instance = crate::orientation::instance_zone::instance_fields_of(reads).await?;
     let project = match parent {
-        Some(id) => Some(reads.fields(id).await?),
+        Some(id) => Some(reads.fields(id)?),
         None => None,
     };
     let mut status_words = kinds::accepted_words(&instance, project.as_ref());

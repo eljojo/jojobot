@@ -123,7 +123,7 @@ async fn a_rename_moves_the_handle_and_every_reference_still_resolves() {
     let own_by =
         |facts: Vec<jojobot_domain::memory::Fact>| facts.into_iter().find(|f| f.id == own.id);
     assert!(
-        own_by(harness.reads.recall(&now).await.expect("answers")).is_some(),
+        own_by(harness.reads.recall(&now).expect("answers")).is_some(),
         "the renamed thing's own claim did not resolve under its new handle",
     );
     assert!(
@@ -131,7 +131,6 @@ async fn a_rename_moves_the_handle_and_every_reference_still_resolves() {
             harness
                 .reads
                 .recall(&was)
-                .await
                 .expect("a stale handle still resolves")
         )
         .is_some(),
@@ -139,7 +138,7 @@ async fn a_rename_moves_the_handle_and_every_reference_still_resolves() {
     );
     let never = EntityId("thing:contract-rename-never-existed".into());
     assert!(
-        harness.reads.recall(&never).await.is_err(),
+        harness.reads.recall(&never).is_err(),
         "a handle nothing ever answered to must still miss",
     );
 
@@ -386,7 +385,6 @@ async fn a_retype_and_a_reparent_are_each_a_rename() {
     let read_back = harness
         .reads
         .list_entities(None)
-        .await
         .expect("the State answers")
         .into_iter()
         .find(|e| e.id == now)
@@ -397,7 +395,6 @@ async fn a_retype_and_a_reparent_are_each_a_rename() {
     let kids = harness
         .reads
         .children(&parent)
-        .await
         .expect("children reads under the current handle");
     assert!(
         kids.contains(&now),
@@ -406,7 +403,6 @@ async fn a_retype_and_a_reparent_are_each_a_rename() {
     let grandkids = harness
         .reads
         .children(&now)
-        .await
         .expect("children reads under the current handle");
     assert_eq!(
         grandkids,
@@ -416,7 +412,6 @@ async fn a_retype_and_a_reparent_are_each_a_rename() {
     let kids_by_old_name = harness
         .reads
         .children(&was)
-        .await
         .expect("a stale-but-renamed handle must still resolve");
     assert_eq!(
         kids_by_old_name, grandkids,
@@ -470,7 +465,6 @@ async fn a_stale_address_resolves_to_the_same_claim_after_a_rename() {
     let chain = harness
         .reads
         .claim_history(&stale_address)
-        .await
         .unwrap_or_else(|e| panic!("the address minted before the rename must still resolve: {e}"));
     assert_eq!(
         chain.last().map(|w| w.content.as_str()),
@@ -479,7 +473,7 @@ async fn a_stale_address_resolves_to_the_same_claim_after_a_rename() {
     );
     let never = FactAddress::new(was, FactId("f99".into()));
     assert!(
-        harness.reads.claim_history(&never).await.is_err(),
+        harness.reads.claim_history(&never).is_err(),
         "a local id this thing never held must still miss, whichever of its handles is asked",
     );
 }

@@ -1667,7 +1667,7 @@ async fn an_edit_answers_refs_under_the_handles_they_answer_to() {
         .unwrap();
     assert_eq!(edited.refs, named, "the edit's answer: {edited:?}");
 
-    let read = reads.recall(&subject).await.unwrap();
+    let read = reads.recall(&subject).unwrap();
     assert_eq!(read.len(), 1, "{read:?}");
     assert_eq!(read[0].refs, named, "the read after the edit: {read:?}");
 }

@@ -110,15 +110,15 @@ async fn a_claim_written_twice_holds_what_its_last_write_set() {
         .written()
         .expect("not blocked");
 
-    let held = world.reads.fields(&homer).await.expect("the values");
+    let held = world.reads.fields(&homer).expect("the values");
     assert_eq!(held["mood"], "grumpy");
     assert_eq!(held["hair"], "none");
-    let ages = world.reads.field_ages(&homer).await.expect("the ages").keys;
+    let ages = world.reads.field_ages(&homer).expect("the ages").keys;
     assert!(
         ages["mood"] >= ages["hair"],
         "the rewritten key was taken in after the one it left alone: {ages:?}"
     );
-    let backing = world.reads.backing(&homer).await.expect("the backing");
+    let backing = world.reads.backing(&homer).expect("the backing");
     assert_eq!(backing["mood"].fact, made.local, "{backing:?}");
     assert_eq!(backing["hair"].fact, made.local, "{backing:?}");
 }
@@ -161,13 +161,13 @@ async fn a_merge_and_the_writes_after_it_hold_the_newest_write_of_each_key() {
         .await
         .expect("the fold lands");
 
-    let held = world.reads.fields(&homer).await.expect("the values");
+    let held = world.reads.fields(&homer).expect("the values");
     assert_eq!(held["mood"], "grumpy");
     assert_eq!(
         held["hat"], "red",
         "the survivor holds a key only the fold held"
     );
-    let backing = world.reads.backing(&homer).await.expect("the backing");
+    let backing = world.reads.backing(&homer).expect("the backing");
     assert_eq!(backing["mood"].fact, grumpy.local, "{backing:?}");
 
     // Both sides' claims are written again after the merge; the moved claim is named by the id
@@ -175,7 +175,6 @@ async fn a_merge_and_the_writes_after_it_hold_the_newest_write_of_each_key() {
     let moved = world
         .reads
         .merge_events(None)
-        .await
         .expect("the merge events")
         .into_iter()
         .flat_map(|event| event.claims)
@@ -184,7 +183,7 @@ async fn a_merge_and_the_writes_after_it_hold_the_newest_write_of_each_key() {
         .expect("the merge mapped the claim");
     rewritten(&world, &grumpy, "restless", &sigma).await;
     assert_eq!(
-        world.reads.fields(&homer).await.expect("the values")["mood"],
+        world.reads.fields(&homer).expect("the values")["mood"],
         "restless"
     );
     rewritten(
@@ -194,9 +193,9 @@ async fn a_merge_and_the_writes_after_it_hold_the_newest_write_of_each_key() {
         &sigma,
     )
     .await;
-    let held = world.reads.fields(&homer).await.expect("the values");
+    let held = world.reads.fields(&homer).expect("the values");
     assert_eq!(held["mood"], "serene", "the newest write holds the key");
-    let backing = world.reads.backing(&homer).await.expect("the backing");
+    let backing = world.reads.backing(&homer).expect("the backing");
     assert_eq!(backing["mood"].fact, moved, "{backing:?}");
 }
 
@@ -229,7 +228,7 @@ async fn a_clear_and_a_retraction_leave_the_key_the_newest_live_write_holds() {
                 .expect("not blocked");
         }
     };
-    let held = || async { world.reads.fields(&homer).await.expect("the values") };
+    let held = || async { world.reads.fields(&homer).expect("the values") };
     let older = captured(&world, said(&homer, "felt content", &[("mood", "content")])).await;
     let newer = captured(&world, said(&homer, "felt queasy", &[("mood", "queasy")])).await;
 
@@ -242,7 +241,7 @@ async fn a_clear_and_a_retraction_leave_the_key_the_newest_live_write_holds() {
     let retracted = captured(&world, said(&homer, "felt giddy", &[("mood", "giddy")])).await;
     assert_eq!(held().await["mood"], "giddy");
     assert_eq!(
-        world.reads.backing(&homer).await.expect("backing")["mood"].fact,
+        world.reads.backing(&homer).expect("backing")["mood"].fact,
         retracted.local
     );
     world
@@ -261,7 +260,6 @@ async fn a_clear_and_a_retraction_leave_the_key_the_newest_live_write_holds() {
         !world
             .reads
             .backing(&homer)
-            .await
             .expect("backing")
             .contains_key("mood")
     );
@@ -270,11 +268,10 @@ async fn a_clear_and_a_retraction_leave_the_key_the_newest_live_write_holds() {
 /// The bot of every write of every claim of `home`, as the claim histories serve them.
 async fn writers_of(world: &LogHarness, home: &EntityId) -> Vec<Vec<Option<EntityId>>> {
     let mut writers = Vec::new();
-    for fact in world.reads.recall(home).await.expect("the claims") {
+    for fact in world.reads.recall(home).expect("the claims") {
         let history = world
             .reads
             .claim_history(&fact.address())
-            .await
             .expect("the history");
         writers.push(history.iter().map(|write| write.bot.clone()).collect());
     }
@@ -484,12 +481,11 @@ async fn a_bare_line_name_is_refused_over_the_log() {
         "{refused}"
     );
     assert!(refused.to_string().contains("line"), "{refused}");
-    assert!(world.reads.recall(&work).await.expect("records").is_empty());
+    assert!(world.reads.recall(&work).expect("records").is_empty());
     assert!(
         !world
             .reads
             .fields(&work)
-            .await
             .expect("fields")
             .contains_key("line")
     );
@@ -502,14 +498,13 @@ async fn a_bare_line_name_is_refused_over_the_log() {
         .expect("the handle lands");
     assert_eq!(captured.fields["line"], bot.as_str());
     assert_eq!(
-        world.reads.fields(&work).await.expect("fields")["line"],
+        world.reads.fields(&work).expect("fields")["line"],
         bot.as_str()
     );
     assert_eq!(
         world
             .reads
             .referring_to(&bot)
-            .await
             .expect("links")
             .iter()
             .map(Fact::address)
@@ -532,7 +527,6 @@ async fn a_page_survives_two_renames_and_the_writes_after_each() {
             world
                 .reads
                 .scan_entity(&EntityId(spelling.into()))
-                .await
                 .expect("the scan reads")
                 .map(|scan| scan.prose)
         }

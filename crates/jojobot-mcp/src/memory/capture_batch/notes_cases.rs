@@ -221,7 +221,6 @@ async fn a_batch_that_loses_one_note_row_ships_the_other_note() {
     let badge = jojobot
         .reads
         .scan_entity(&EntityId::person("person:marge"))
-        .await
         .unwrap()
         .unwrap()
         .entity

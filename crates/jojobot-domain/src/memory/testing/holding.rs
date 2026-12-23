@@ -13,8 +13,8 @@ pub async fn holding_by_reading(
 ) -> Result<Vec<EntityId>, MemoryError> {
     let leaf = Filter::leaf(Some(key), test.clone());
     let mut held = Vec::new();
-    for entity in store.list_entities(kind).await? {
-        if entity.browsable() && leaf.holds(&store.fields(&entity.id).await?) {
+    for entity in store.list_entities(kind)? {
+        if entity.browsable() && leaf.holds(&store.fields(&entity.id)?) {
             held.push(entity.id);
         }
     }

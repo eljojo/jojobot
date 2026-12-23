@@ -114,7 +114,6 @@ async fn finishing_a_cut_edit_over_a_state_that_cannot_answer_is_refused() {
         healthy
             .reads
             .moved_address(&FactAddress::parse(address).unwrap())
-            .await
             .is_err()
     );
     assert_eq!(

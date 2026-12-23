@@ -29,7 +29,6 @@ impl Jojobot {
         let held = self
             .reads
             .recall(&written.subject)
-            .await
             .inspect_err(|error| {
                 tracing::warn!(%error, subject = %written.subject, "a receipt could not read the claims of its thing");
             })
