@@ -1,9 +1,9 @@
-//! **`scripts/production-p95` prints production's p95 and p50 of the four main verbs
-//! beside the 9.3.2.3 baseline, from VictoriaMetrics, and names its environment variable
+//! **`scripts/production-p95` prints production's latency distribution for every observed
+//! verb beside the 9.3.2.3 baseline, from VictoriaMetrics, and names its environment variable
 //! when it cannot read.**
 //!
 //! Every case runs the tool against a stand-in store on a local port. The answer has the
-//! shape the live store gave for the same two queries: `status`, `data.resultType`
+//! shape the live store gave for the same quantile queries: `status`, `data.resultType`
 //! `vector`, and one `{metric: {verb}, value: [timestamp, "seconds"]}` for each verb the
 //! store holds. The stand-in answers each quantile by the number in the query it is asked.
 
@@ -36,6 +36,15 @@ fn vector(held: &[(&str, &str)]) -> String {
 /// A stand-in store: `p95` answers a query asking 0.95, `p50` one asking 0.5. Returns its
 /// address and the queries it was asked.
 fn store(p95: String, p50: String) -> (String, Arc<Mutex<Vec<String>>>) {
+    store_distribution(p95.clone(), p50, p95, all_verbs("0.75"))
+}
+
+fn store_distribution(
+    p95: String,
+    p50: String,
+    p99: String,
+    share: String,
+) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let addr = format!("http://{}", listener.local_addr().unwrap());
     let asked = Arc::new(Mutex::new(Vec::new()));
@@ -57,6 +66,10 @@ fn store(p95: String, p50: String) -> (String, Arc<Mutex<Vec<String>>>) {
                 &p95
             } else if decoded.contains("histogram_quantile(0.5,") {
                 &p50
+            } else if decoded.contains("histogram_quantile(0.99,") {
+                &p99
+            } else if decoded.contains("le=\"0.1\"") {
+                &share
             } else {
                 ""
             };
@@ -113,6 +126,135 @@ fn all_verbs(seconds: &str) -> String {
 }
 
 #[test]
+fn production_p95_reports_every_observed_verb_without_filtering_queries() {
+    let with_mail = |value| {
+        vector(&[
+            ("capture", value),
+            ("recall", value),
+            ("search", value),
+            ("start_here", value),
+            ("read_mailbox", value),
+        ])
+    };
+    let (api, asked) = store_distribution(
+        with_mail("0.2"),
+        with_mail("0.05"),
+        with_mail("0.3"),
+        with_mail("0.95"),
+    );
+    let (code, out, err) = run(Some(&api));
+    assert_eq!(code, 0, "{out}{err}");
+    let row = out
+        .lines()
+        .find(|line| line.starts_with("  read_mailbox:"))
+        .expect("the fifth observed verb");
+    assert!(row.contains("p95 0.20 s"), "{row}");
+    assert!(row.contains("p50 0.05 s"), "{row}");
+    assert!(row.contains("p99 0.30 s"), "{row}");
+    assert!(row.contains("<=100ms 95.00%"), "{row}");
+    assert!(
+        asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|query| !query.contains("verb=~"))
+    );
+    let (api, _) = store_distribution(
+        all_verbs("0.2"),
+        all_verbs("0.05"),
+        with_mail("0.3"),
+        all_verbs("1"),
+    );
+    let (code, out, err) = run(Some(&api));
+    assert_eq!(code, 3, "{out}{err}");
+    let row = out
+        .lines()
+        .find(|line| line.starts_with("  read_mailbox:"))
+        .expect("a verb observed only at p99");
+    assert!(row.contains("p95 no reading"), "{row}");
+    let (api, _) = store_distribution(
+        with_mail("NaN"),
+        with_mail("NaN"),
+        with_mail("NaN"),
+        with_mail("NaN"),
+    );
+    let (code, out, err) = run(Some(&api));
+    assert_eq!(code, 3, "{out}{err}");
+    let row = out
+        .lines()
+        .find(|line| line.starts_with("  read_mailbox:"))
+        .expect("an observed verb with no calls in the window");
+    assert!(row.contains("p99 no reading"), "{row}");
+    assert!(row.contains("<=100ms no reading"), "{row}");
+}
+
+#[test]
+fn production_p95_reads_p99_and_the_share_at_100ms_in_the_named_window() {
+    let (api, asked) = store_distribution(
+        all_verbs("0.2"),
+        all_verbs("0.05"),
+        all_verbs("0.3"),
+        vector(&[
+            ("capture", "0.96"),
+            ("recall", "0.75"),
+            ("search", "1"),
+            ("start_here", "0"),
+        ]),
+    );
+    let (code, out, err) = run_with(Some(&api), &["--window", "3h"]);
+    assert_eq!(code, 0, "{out}{err}");
+    for (verb, percent) in [
+        ("capture", "96.00"),
+        ("recall", "75.00"),
+        ("search", "100.00"),
+        ("start_here", "0.00"),
+    ] {
+        let row = out
+            .lines()
+            .find(|line| line.starts_with(&format!("  {verb}:")))
+            .unwrap();
+        assert!(row.contains("p99 0.30 s"), "{row}");
+        assert!(row.contains(&format!("<=100ms {percent}%")), "{row}");
+    }
+    let asked = asked.lock().unwrap();
+    assert!(
+        asked
+            .iter()
+            .any(|query| query.contains("histogram_quantile(0.99,")),
+        "{asked:?}"
+    );
+    let share = asked
+        .iter()
+        .find(|query| query.contains("le=\"0.1\""))
+        .expect("a share query");
+    assert!(
+        share.contains("sum by (verb)(increase(jojobot_mcp_call_duration_seconds_bucket"),
+        "{share}"
+    );
+    assert!(
+        share.contains("/ sum by (verb)(increase(jojobot_mcp_call_duration_seconds_count"),
+        "{share}"
+    );
+    assert!(
+        asked.iter().all(|query| query.contains("[3h]")),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn production_p95_a_missing_p99_or_share_is_a_hole_in_the_reading() {
+    for (p99, share, missing) in [
+        (vector(&[]), all_verbs("1"), "p99 no reading"),
+        (all_verbs("0.3"), vector(&[]), "<=100ms no reading"),
+    ] {
+        let (api, _) = store_distribution(all_verbs("0.2"), all_verbs("0.05"), p99, share);
+        let (code, out, err) = run(Some(&api));
+        assert_eq!(code, 3, "{out}{err}");
+        assert_eq!(out.matches(missing).count(), 4, "{out}");
+    }
+}
+
+#[test]
 fn production_p95_it_prints_p95_and_p50_for_each_verb_beside_the_baseline() {
     let (api, asked) = store(
         vector(&[
@@ -133,32 +275,34 @@ fn production_p95_it_prints_p95_and_p50_for_each_verb_beside_the_baseline() {
     let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("  ")).collect();
     assert_eq!(lines.len(), 4, "{out}");
     assert_eq!(
-        lines[0], "  capture: p95 13.38 s (6.12 s), p50 2.50 s (1.41 s)",
+        lines[0],
+        "  capture: p95 13.38 s (6.12 s), p50 2.50 s (1.41 s), p99 13.38 s, <=100ms 75.00%",
         "{out}"
     );
     assert_eq!(
-        lines[1], "  recall: p95 26.50 s (7.56 s), p50 0.50 s (0.28 s)",
+        lines[1],
+        "  recall: p95 26.50 s (7.56 s), p50 0.50 s (0.28 s), p99 26.50 s, <=100ms 75.00%",
         "{out}"
     );
     assert_eq!(
-        lines[2], "  search: p95 7.17 s (0.88 s), p50 0.25 s (0.12 s)",
+        lines[2], "  search: p95 7.17 s (0.88 s), p50 0.25 s (0.12 s), p99 7.17 s, <=100ms 75.00%",
         "{out}"
     );
     assert_eq!(
-        lines[3], "  start_here: p95 4.92 s (1.95 s), p50 0.12 s (0.11 s)",
+        lines[3],
+        "  start_here: p95 4.92 s (1.95 s), p50 0.12 s (0.11 s), p99 4.92 s, <=100ms 75.00%",
         "{out}"
     );
-    // One window, asked for all four verbs at both quantiles.
+    // One window, asked for all four verbs at all three quantiles and the 100 ms edge.
     let asked = asked.lock().unwrap().clone();
-    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked.len(), 4, "{asked:?}");
     // The whole query text, pinned once: the series, the grouping, the counter's increase.
-    for (query, quantile) in asked.iter().zip(["0.95", "0.5"]) {
+    for (query, quantile) in asked.iter().zip(["0.95", "0.5", "0.99"]) {
         assert_eq!(
             query,
             &format!(
                 "/api/v1/query?query=histogram_quantile({quantile}, sum by (verb,le)\
-                 (increase(jojobot_mcp_call_duration_seconds_bucket\
-                 {{verb=~\"capture|recall|search|start_here\"}}[24h])))"
+                 (increase(jojobot_mcp_call_duration_seconds_bucket[24h])))"
             )
         );
     }
@@ -271,7 +415,7 @@ fn production_p95_a_named_window_is_asked_and_printed() {
     assert_eq!(code, 0, "{out}{err}");
     assert!(out.starts_with("production p95 and p50 over 3h,"), "{out}");
     let asked = asked.lock().unwrap().clone();
-    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked.len(), 4, "{asked:?}");
     for query in &asked {
         assert!(query.contains("[3h]"), "{query}");
         assert!(!query.contains("[24h]"), "{query}");
@@ -358,10 +502,10 @@ fn production_p95_the_ready_line_prints_the_table_the_tool_printed() {
         lines,
         [
             "production p95 and p50 over 24h, with the 9.3.2.3 baseline in brackets",
-            "  capture: p95 13.38 s (6.12 s), p50 2.50 s (1.41 s)",
-            "  recall: p95 26.50 s (7.56 s), p50 0.50 s (0.28 s)",
-            "  search: p95 7.17 s (0.88 s), p50 0.25 s (0.12 s)",
-            "  start_here: p95 4.92 s (1.95 s), p50 0.12 s (0.11 s)",
+            "  capture: p95 13.38 s (6.12 s), p50 2.50 s (1.41 s), p99 13.38 s, <=100ms 75.00%",
+            "  recall: p95 26.50 s (7.56 s), p50 0.50 s (0.28 s), p99 26.50 s, <=100ms 75.00%",
+            "  search: p95 7.17 s (0.88 s), p50 0.25 s (0.12 s), p99 7.17 s, <=100ms 75.00%",
+            "  start_here: p95 4.92 s (1.95 s), p50 0.12 s (0.11 s), p99 4.92 s, <=100ms 75.00%",
         ]
     );
 }

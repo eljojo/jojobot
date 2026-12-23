@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Read production's p95 and p50 of the four main verbs and print them beside the
-9.3.2.3 baseline. Read-only: it asks VictoriaMetrics for two instant queries and writes
+"""Read production's p95, p50, p99 and 100 ms share of every observed verb beside the
+9.3.2.3 baseline. Read-only: it asks VictoriaMetrics for four instant queries and writes
 nothing.
 
     PRODUCTION_P95_API=<VictoriaMetrics root> scripts/production-p95
@@ -8,7 +8,7 @@ nothing.
 The root is the address the metrics hub document gives for the store, with no path
 after it. It comes from the environment only, so no host name sits in this repository.
 When the variable is unset, or the store does not answer with a vector, the script
-prints which of the two it was on stderr, prints no number, and exits 4. It exits 3 after
+prints which failure it was on stderr, prints no number, and exits 4. It exits 3 after
 printing the table when any verb has no reading, so a caller that reads the exit code does
 not take a table with a hole for a reading. Exit 2 is a window it refuses or a usage
 error.
@@ -19,7 +19,9 @@ The baseline is a 24 hour window. The p95 is histogram_quantile over the
 per-verb bucket counters of jojobot_mcp_call_duration_seconds. A verb the store holds
 no series for reads `no reading`. The window mixes sessions that wait on the single
 writer's queue, so a high p95 may be queueing and not the verb's own work: read the p50
-beside it. The bucket edges double, with one more edge at 0.1 s, and a value at the top
+beside it. The 100 ms share divides the increase of the 0.1 s bucket by the call count
+for the same window. The bucket includes calls exactly at 100 ms.
+The bucket edges double, with one more edge at 0.1 s, and a value at the top
 finite bucket reads as "at or above".
 """
 import http.client
@@ -33,7 +35,6 @@ import urllib.parse
 import urllib.request
 
 API_VARIABLE = "PRODUCTION_P95_API"
-VERBS = ("capture", "recall", "search", "start_here")
 DEFAULT_WINDOW = "24h"
 # 9.3.2.3's last production day (11-11 UTC, window 24h), seconds as (p95, p50).
 BASELINE = {
@@ -45,16 +46,24 @@ BASELINE = {
 
 
 def query_of(quantile, window):
-    verbs = "|".join(VERBS)
     return (
         f"histogram_quantile({quantile}, sum by (verb,le)"
-        f'(increase(jojobot_mcp_call_duration_seconds_bucket{{verb=~"{verbs}"}}[{window}])))'
+        f'(increase(jojobot_mcp_call_duration_seconds_bucket[{window}])))'
     )
 
 
-def read(api, quantile, window):
-    """The seconds each verb holds at this quantile; a verb with no series is absent."""
-    url = api.rstrip("/") + "/api/v1/query?" + urllib.parse.urlencode({"query": query_of(quantile, window)})
+def share_query(window):
+    return (
+        'sum by (verb)(increase(jojobot_mcp_call_duration_seconds_bucket'
+        f'{{le="0.1"}}[{window}])) / '
+        'sum by (verb)(increase(jojobot_mcp_call_duration_seconds_count'
+        f'[{window}]))'
+    )
+
+
+def read(api, query):
+    """Each verb's finite reading; an absent series or empty window has none."""
+    url = api.rstrip("/") + "/api/v1/query?" + urllib.parse.urlencode({"query": query})
     with urllib.request.urlopen(url, timeout=30) as answer:
         body = json.load(answer)
     if body.get("status") != "success" or body["data"].get("resultType") != "vector":
@@ -62,8 +71,8 @@ def read(api, quantile, window):
     found = {}
     for series in body["data"]["result"]:
         seconds = float(series["value"][1])
-        if math.isfinite(seconds):  # NaN: a window with no calls; infinite: not a reading
-            found[series["metric"]["verb"]] = seconds
+        # Keep the verb when its window has no calls, but never print NaN or infinity.
+        found[series["metric"]["verb"]] = seconds if math.isfinite(seconds) else None
     return found
 
 
@@ -86,8 +95,10 @@ def main():
         print(f"{API_VARIABLE} is not set: set it to the VictoriaMetrics root", file=sys.stderr)
         return 4
     try:
-        p95 = read(api, 0.95, window)
-        p50 = read(api, 0.5, window)
+        p95 = read(api, query_of(0.95, window))
+        p50 = read(api, query_of(0.5, window))
+        p99 = read(api, query_of(0.99, window))
+        share = read(api, share_query(window))
     except (
         OSError,
         ValueError,
@@ -102,12 +113,16 @@ def main():
         return 4
     print(f"production p95 and p50 over {window}, with the 9.3.2.3 baseline in brackets")
     missing = False
-    for verb in VERBS:
-        base95, base50 = BASELINE[verb]
-        missing |= verb not in p95 or verb not in p50
+    for verb in sorted(set(BASELINE).union(p95, p50, p99, share)):
+        baseline = BASELINE.get(verb)
+        base95 = f" ({baseline[0]:.2f} s)" if baseline else ""
+        base50 = f" ({baseline[1]:.2f} s)" if baseline else ""
+        missing |= any(readings.get(verb) is None for readings in (p95, p50, p99, share))
+        percent = "no reading" if share.get(verb) is None else f"{share[verb] * 100:.2f}%"
         print(
-            f"  {verb}: p95 {cell(p95.get(verb))} ({base95:.2f} s), "
-            f"p50 {cell(p50.get(verb))} ({base50:.2f} s)"
+            f"  {verb}: p95 {cell(p95.get(verb))}{base95}, "
+            f"p50 {cell(p50.get(verb))}{base50}, "
+            f"p99 {cell(p99.get(verb))}, <=100ms {percent}"
         )
     # A caller that reads the exit code must not take a table with a hole for a reading.
     return 3 if missing else 0

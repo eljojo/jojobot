@@ -431,6 +431,63 @@ fn day_overhead_line(scrape: &str) -> String {
     )
 }
 
+/// Interpolates like production's histogram quantiles; the infinite bucket reads
+/// the last finite edge.
+fn call_quantile(buckets: &[(f64, f64)], quantile: f64) -> f64 {
+    let rank = quantile * buckets.last().expect("a histogram has buckets").1;
+    let (mut lower, mut before) = (0.0, 0.0);
+    for &(upper, count) in buckets {
+        if !upper.is_finite() {
+            return lower;
+        }
+        if count >= rank {
+            return lower + (upper - lower) * (rank - before) / (count - before);
+        }
+        (lower, before) = (upper, count);
+    }
+    lower
+}
+
+fn call_latency_lines(scrape: &str) -> Option<Vec<String>> {
+    let mut verbs = std::collections::BTreeMap::<String, Vec<(f64, f64)>>::new();
+    for line in scrape.lines() {
+        let Some((labels, value)) = line
+            .strip_prefix("jojobot_mcp_call_duration_seconds_bucket{")
+            .and_then(|rest| rest.split_once("} "))
+        else {
+            continue;
+        };
+        let label = |key: &str| {
+            labels
+                .split(',')
+                .find_map(|label| label.strip_prefix(&format!("{key}=\""))?.strip_suffix('"'))
+        };
+        let verb = label("verb")?;
+        let edge = label("le")?.parse().ok()?;
+        let count = value.split_whitespace().next()?.parse().ok()?;
+        verbs
+            .entry(verb.to_string())
+            .or_default()
+            .push((edge, count));
+    }
+    if verbs.is_empty() {
+        return None;
+    }
+    verbs.into_iter().map(|(verb, mut buckets)| {
+        buckets.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let total = buckets.last()?.1;
+        if total <= 0.0 {
+            return None;
+        }
+        let under = buckets.iter().find(|(edge, _)| *edge == 0.1)?.1;
+        let [p50, p95, p99] = [0.5, 0.95, 0.99].map(|q| call_quantile(&buckets, q) * 1000.0);
+        Some(format!(
+            "memory-report latency: verb={verb} calls={total:.0} p50={p50:.3}ms p95={p95:.3}ms p99={p99:.3}ms <=100ms={:.2}% (histogram estimates)",
+            under * 100.0 / total,
+        ))
+    }).collect()
+}
+
 /// The body of `GET /metrics` from the server's metrics listener, or nothing when the
 /// listener does not answer in two minutes: a scrape that hangs must not cost the rest
 /// of the report.
@@ -1563,7 +1620,11 @@ async fn the_servers_memory_after_a_replayed_day() {
     // of the State would otherwise land in the high-water mark the verdict gates on.
     let (server_peak_after, store_peak_after) = served.peaks_kib();
     // **The gauges after the last entry**: the first scrape reads the State afresh.
-    record(&day_overhead_line(&scrape_metrics(served.metrics_port)));
+    let metrics = scrape_metrics(served.metrics_port);
+    record(&day_overhead_line(&metrics));
+    for line in call_latency_lines(&metrics).expect("the replay emitted MCP call histograms") {
+        record(&line);
+    }
     record(&format!(
         "memory-report day: all {} entries of a day made, which is {} tool calls before any \
          retry, in {} s; server resident {} at the end, {} at the most; peak {}",
@@ -2378,5 +2439,65 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         assert_eq!(field_of(&lines, "runs"), Some(1_560));
         assert_eq!(field_of(&lines, "elapsed_ms"), Some(300));
         assert_eq!(field_of(&lines, "messages"), None);
+    }
+
+    #[tokio::test]
+    async fn memory_report_call_latencies_read_each_verbs_real_histogram() {
+        use axum::body::{Body, to_bytes};
+        use axum::http::Request;
+        use jojobot::metrics::{Metrics, Ports, router};
+        use jojobot_mcp::observe::{CallEnd, CallObserver};
+        use std::sync::Arc;
+        use tower::ServiceExt;
+
+        let world =
+            jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[])
+                .await;
+        let metrics = Arc::new(Metrics::new());
+        for (verb, millis) in [
+            ("recall", 50),
+            ("recall", 150),
+            ("read_mailbox", 100),
+            ("search", 40_000),
+        ] {
+            metrics.call_answered(verb, CallEnd::Answered, "", Duration::from_millis(millis));
+        }
+        let response = router(
+            metrics,
+            Ports {
+                clock: jojobot_domain::clock::Clock::default(),
+                sessions: world.mail.sessions(),
+                mailboxes: world.mail.clone(),
+            },
+        )
+        .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let lines = call_latency_lines(core::str::from_utf8(&body).unwrap()).unwrap();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        let row = |verb: &str| {
+            lines
+                .iter()
+                .find(|line| line.contains(&format!("verb={verb} ")))
+                .unwrap()
+        };
+        for (verb, want) in [
+            (
+                "recall",
+                "calls=2 p50=64.000ms p95=243.200ms p99=253.440ms <=100ms=50.00%",
+            ),
+            (
+                "read_mailbox",
+                "calls=1 p50=82.000ms p95=98.200ms p99=99.640ms <=100ms=100.00%",
+            ),
+            ("search", "p99=32768.000ms <=100ms=0.00%"),
+        ] {
+            assert!(row(verb).contains(want), "{lines:?}");
+        }
+        assert!(lines.iter().all(|line| line.starts_with("memory-report ")
+            && !line.contains("  ")
+            && !line.contains('\n')));
+        assert!(call_latency_lines("").is_none());
     }
 }
