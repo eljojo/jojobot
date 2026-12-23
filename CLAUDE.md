@@ -360,7 +360,9 @@ verb outside these grants is a ticket to the EM.
   leaving a reader to guess which parts ran. **A dev line never runs `make
   check`, `make report`, a whole suite, the real-store suites, the upgrade gate,
   `make nix-build` or `make flake-check` locally:** between edits it runs its own cases
-  (`make narrow CRATE=<crate> [FILTER=<substring>]`), a suite only when it
+  (`nix develop -c make narrow CRATE=<crate> [FILTER=<substring>]`: every
+  project command runs through this repo's devShell, see CONTRIBUTING.md
+  § Build and check), a suite only when it
   expects that suite to fail or is debugging a red, then pushes its branch,
   asks the EM to dispatch the branch run on that exact head (a push starts no
   run), and cites that run by id and sha. The full bar runs once per change,

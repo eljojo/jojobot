@@ -34,7 +34,8 @@ import sys
 
 
 MESSAGE = (
-    "REFUSED: use make dev, make static or make narrow CRATE=<crate> [FILTER=<one substring>]; "
+    "REFUSED: use nix develop -c make dev, nix develop -c make static or "
+    "nix develop -c make narrow CRATE=<crate> [FILTER=<one substring>]; "
     "keep the checkout and inherited CARGO_TARGET_DIR."
 )
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z_0-9]*\+?=")
