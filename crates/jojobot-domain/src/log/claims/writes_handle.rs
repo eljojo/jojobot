@@ -107,6 +107,46 @@ pub struct WithCompanions<T> {
     pub companions: CompanionOutcomes,
 }
 
+impl CompanionOutcomes {
+    /// The lost-answer receipt keeps the same outcomes as the immediate answer.
+    fn landed(&self, mut primary: String) -> String {
+        let mut outcomes = Vec::new();
+        for (name, outcome) in [
+            ("schedule", &self.schedule),
+            ("clear_due", &self.clear_due),
+            ("review_mark", &self.review_mark),
+        ] {
+            let Some(outcome) = outcome else { continue };
+            let value = match outcome {
+                CompanionOutcome::Written(fact) => format!(
+                    "{{\"status\":\"written\",\"address\":{}}}",
+                    json_text(&fact.address().to_string())
+                ),
+                CompanionOutcome::NoOp => "{\"status\":\"no-op\"}".to_string(),
+            };
+            outcomes.push(format!("{}:{value}", json_text(name)));
+        }
+        if !outcomes.is_empty() {
+            primary.pop();
+            primary.push_str(&format!(",\"companions\":{{{}}}}}", outcomes.join(",")));
+        }
+        primary
+    }
+
+    fn render(&mut self, state: &State) -> Result<(), MemoryError> {
+        for outcome in [
+            &mut self.schedule,
+            &mut self.clear_due,
+            &mut self.review_mark,
+        ] {
+            if let Some(CompanionOutcome::Written(fact)) = outcome {
+                mention::rendered_fact_after(state, fact)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// What a case runs once a verb has done its reads and has not yet entered the queue.
 #[cfg(feature = "testing")]
 type BeforeWrite =
@@ -388,13 +428,110 @@ impl Writes {
         Ok(batch)
     }
 
+    /// Admit each companion against the events staged before it. Nothing reaches
+    /// the log until every companion has been admitted.
     async fn accompany(
         &self,
-        _batch: &mut Batch,
-        _primary: &Fact,
-        _companions: Companions,
+        batch: &mut Batch,
+        primary: &Fact,
+        companions: Companions,
     ) -> Result<CompanionOutcomes, MemoryError> {
-        Ok(CompanionOutcomes::default())
+        let mut outcomes = CompanionOutcomes::default();
+        if let Some(mut schedule) = companions.schedule {
+            schedule.derived_from = Some(primary.address());
+            outcomes.schedule = Some(self.companion_capture(batch, schedule).await?);
+        }
+        if let Some(clear) = companions.clear_due {
+            let state = &batch.working.claims;
+            let facts = super::Reads::recall_from(state, &clear.subject)?;
+            let object = state
+                .resolved_object(&clear.subject)
+                .ok_or_else(|| state.unknown_entity(&clear.subject))?;
+            let backing = state.backing(object, &state.declared_types());
+            let carrier = backing.get(crate::attention::DUE_ON).and_then(|held| {
+                facts.into_iter().find(|fact| {
+                    fact.status == memory::FactStatus::Active
+                        && fact.id == held.fact
+                        && fact.fields.contains_key(crate::attention::DUE_ON)
+                })
+            });
+            outcomes.clear_due = Some(match carrier {
+                None => CompanionOutcome::NoOp,
+                Some(carrier) => {
+                    let patch = FactPatch {
+                        clear_fields: vec![crate::attention::DUE_ON.to_string()],
+                        session: clear.session,
+                        ..Default::default()
+                    };
+                    let fact = self
+                        .companion_patch(batch, &carrier.address(), patch, job::current_actor())
+                        .await?;
+                    CompanionOutcome::Written(Box::new(fact))
+                }
+            });
+        }
+        if let Some(mark) = companions.review_mark {
+            outcomes.review_mark = Some(match mark {
+                ReviewMark::First(fact) => self.companion_capture(batch, fact).await?,
+                ReviewMark::Patch {
+                    address,
+                    patch,
+                    caller,
+                } => {
+                    let actor =
+                        job::current().map_or(crate::actor::Actor::Bot(caller), |job| job.actor);
+                    let fact = self.companion_patch(batch, &address, patch, actor).await?;
+                    CompanionOutcome::Written(Box::new(fact))
+                }
+            });
+        }
+        Ok(outcomes)
+    }
+
+    async fn companion_capture(
+        &self,
+        batch: &mut Batch,
+        fact: NewFact,
+    ) -> Result<CompanionOutcome, MemoryError> {
+        memory::owned::refuse_overlay_keys(fact.fields.keys())?;
+        let admitted = self
+            .decide_capture(&batch.working, &self.kinds()?, fact, batch.at)
+            .await?;
+        batch.stage(admitted.events);
+        Ok(CompanionOutcome::Written(Box::new(
+            batch.fact(&admitted.record)?,
+        )))
+    }
+
+    async fn companion_patch(
+        &self,
+        batch: &mut Batch,
+        address: &FactAddress,
+        patch: FactPatch,
+        actor: crate::actor::Actor,
+    ) -> Result<Fact, MemoryError> {
+        memory::owned::refuse_overlay_keys_in_patch(&patch)?;
+        let (patch, _) = unblocked(mention::prepare_edit(
+            &batch.working.claims,
+            address,
+            patch,
+        )?)?;
+        let mut runs = batch.working.claims.first_runs_on(address.home.as_str());
+        runs.extend(
+            patch
+                .session
+                .as_ref()
+                .map(|run| crate::log::RunId(run.clone())),
+        );
+        let runs = job::run_bots(&batch.working.view(), runs)?;
+        if let Some(home) = &self.lease_home {
+            check_claim(home.as_ref(), &batch.working, &address.home, &patch.fields).await?;
+        }
+        let mut request = patch_write::request_of(address, patch, &address.home, runs);
+        request.door.actor = actor;
+        let admitted = patch_write::admit_patch(&batch.working, request, batch.at)?;
+        batch.stage(admitted.staged.events);
+        batch.fact(&admitted.edited)
     }
 
     /// **Append the claims events of one write**, with the id it spends.
@@ -451,7 +588,7 @@ impl Writes {
         at: jiff::Timestamp,
     ) -> Result<Admission, MemoryError> {
         memory::validate_new_fact_in(kinds, &fact)?;
-        let (fact, _) = unblocked(self.read(|state| mention::prepare_fact(state, fact))??)?;
+        let (fact, _) = unblocked(view.view(|state| mention::prepare_fact(state, fact))??)?;
         let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&fact)));
         let admitted = Box::pin(admit_fact(view, &fact, &job, at)).await?;
         if let Some(home) = &self.lease_home {
@@ -474,13 +611,16 @@ impl Writes {
         let mut batch = self.begin(Vec::new(), at, None)?;
         batch.stage(admitted.events);
         let mut stored = batch.fact(&admitted.record)?;
-        let companions = self.accompany(&mut batch, &stored, companions).await?;
+        let mut companions = self.accompany(&mut batch, &stored, companions).await?;
         let landed = format!(
             "{{\"address\":{}}}",
             json_text(&stored.address().to_string())
         );
-        self.commit(&batch.events, at, landed, None).await?;
+        self.commit(&batch.events, at, companions.landed(landed), None)
+            .await?;
+        stored = batch.fact(&admitted.record)?;
         self.read(|state| mention::rendered_fact_after(state, &mut stored))??;
+        self.read(|state| companions.render(state))??;
         Ok(WithCompanions {
             primary: stored,
             companions,
@@ -753,10 +893,13 @@ impl Writes {
             let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&claim)));
             let record = Box::pin(batch.admit(&claim, &job)).await?;
             let mut fact = batch.fact(&record)?;
-            let companions = me.accompany(&mut batch, &fact, companions).await?;
+            let mut companions = me.accompany(&mut batch, &fact, companions).await?;
             let landed = crate::request::entity_claim_landed(&entity, &fact);
-            me.commit(&batch.events, at, landed, None).await?;
+            me.commit(&batch.events, at, companions.landed(landed), None)
+                .await?;
+            fact = batch.fact(&record)?;
             me.read(|state| mention::rendered_fact_after(state, &mut fact))??;
+            me.read(|state| companions.render(state))??;
             Ok(WithCompanions {
                 primary: (entity, fact),
                 companions,
@@ -1232,10 +1375,17 @@ impl Writes {
             let mut batch = me.begin(Vec::new(), at, None)?;
             batch.stage(patched.staged.events);
             let mut stored = batch.fact(&patched.edited)?;
-            let companions = me.accompany(&mut batch, &stored, companions).await?;
-            me.commit(&batch.events, at, landed, renewal.as_deref())
-                .await?;
+            let mut companions = me.accompany(&mut batch, &stored, companions).await?;
+            me.commit(
+                &batch.events,
+                at,
+                companions.landed(landed),
+                renewal.as_deref(),
+            )
+            .await?;
+            stored = batch.fact(&patched.edited)?;
             me.read(|state| mention::rendered_fact_after(state, &mut stored))??;
+            me.read(|state| companions.render(state))??;
             Ok(WithCompanions {
                 primary: stored,
                 companions,
