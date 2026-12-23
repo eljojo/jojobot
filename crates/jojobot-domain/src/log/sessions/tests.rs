@@ -283,21 +283,31 @@ fn stated_clock_session_sources() {
                 }
             }
             "unreadable" => {
-                state
-                    .apply(&SessionEvent::UnreadableSessionImported(Unreadable {
-                        run: run.clone(),
-                        ordinal: 1,
-                        at: Some(late),
-                        raw: ["changed", "value", "written_at"]
-                            .into_iter()
-                            .map(|column| RawCell {
-                                column: column.into(),
-                                value: (column == "written_at").then(|| late.to_string()),
-                            })
-                            .collect(),
-                        why: "the legacy change has no readable kind and time".into(),
-                    }))
-                    .unwrap();
+                let SessionEvent::SessionImported(mut image) =
+                    super::check_tests::imported("abc123", "alpha")
+                else {
+                    unreachable!()
+                };
+                image.unreadable.push(Unreadable {
+                    run: image.started.run.clone(),
+                    ordinal: 1,
+                    at: Some(late),
+                    raw: [
+                        ("changed", None),
+                        ("ordinal", Some("1".into())),
+                        ("session", Some(image.started.card.0.clone())),
+                        ("value", None),
+                        ("written_at", Some(late.to_string())),
+                    ]
+                    .into_iter()
+                    .map(|(column, value)| RawCell {
+                        column: column.into(),
+                        value,
+                    })
+                    .collect(),
+                    why: "the legacy change has no readable kind and time".into(),
+                });
+                state.apply(&SessionEvent::SessionImported(image)).unwrap();
             }
             _ => {
                 state.apply(&SessionEvent::SessionsImportCompleted).unwrap();
