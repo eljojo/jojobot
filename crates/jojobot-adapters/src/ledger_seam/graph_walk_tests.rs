@@ -307,7 +307,7 @@ async fn a_windowed_browse_reads_what_fits_and_counts_what_it_did_not() {
     };
 
     let reads = reads_of(&seam);
-    let read = walk_in_window(&reads, &[], &query, Some(window(0)))
+    let read = walk_in_window(&reads, &[], &query, Some(window(0)), None)
         .await
         .expect("a kind selects");
     assert_eq!(
@@ -341,7 +341,7 @@ async fn a_windowed_browse_reads_what_fits_and_counts_what_it_did_not() {
         "what the selection counted does not depend on what was read"
     );
 
-    let later = walk_in_window(&reads, &[], &query, Some(window(10)))
+    let later = walk_in_window(&reads, &[], &query, Some(window(10)), None)
         .await
         .expect("a kind selects");
     assert_eq!(
@@ -414,7 +414,7 @@ async fn an_ordered_window_is_the_full_order_in_its_place() {
     };
 
     // Five fit, and the sixth is the one that overflows.
-    let inside = walk_in_window(reads, &[], &query, Some(window(0, 500)))
+    let inside = walk_in_window(reads, &[], &query, Some(window(0, 500)), None)
         .await
         .expect("a kind selects");
     assert_eq!(
@@ -426,7 +426,7 @@ async fn an_ordered_window_is_the_full_order_in_its_place() {
     same_as_full(&inside, 0);
 
     for (offset, budget, read, left_over) in [(0, 4_000, 41, 19), (30, 500, 6, 24)] {
-        let served = walk_in_window(reads, &[], &query, Some(window(offset, budget)))
+        let served = walk_in_window(reads, &[], &query, Some(window(offset, budget)), None)
             .await
             .expect("a kind selects");
         assert_eq!(served.objects.len(), read, "the window from {offset}");
@@ -434,7 +434,7 @@ async fn an_ordered_window_is_the_full_order_in_its_place() {
         same_as_full(&served, offset);
     }
 
-    let all = walk_in_window(reads, &[], &query, Some(window(0, 100_000)))
+    let all = walk_in_window(reads, &[], &query, Some(window(0, 100_000)), None)
         .await
         .expect("a kind selects");
     assert_eq!(all.objects.len(), 60);
@@ -485,7 +485,7 @@ async fn a_roots_question_over_decided_candidates_finds_a_parent_outside_them() 
         size_of: &cost,
     };
 
-    let found = walk_in_window(&reads_of(&seam), &[], &query, Some(window))
+    let found = walk_in_window(&reads_of(&seam), &[], &query, Some(window), None)
         .await
         .expect("roots select");
     assert_eq!(

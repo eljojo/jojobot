@@ -456,6 +456,7 @@ async fn fields_from_apply_restricted_recall_visits_ten_and_sorts_the_head() {
                         budget: 2,
                         size_of: &|_| 1,
                     }),
+                    None,
                 )
                 .await
                 .unwrap();

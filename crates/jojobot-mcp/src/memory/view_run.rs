@@ -289,8 +289,20 @@ pub async fn select(
     sessions: &[DocScan],
     query: &graph::GraphQuery,
     window: Option<graph::Window<'_>>,
+    due: Option<(jiff::civil::Date, &Context<'_>)>,
 ) -> Result<graph::Selected, MemoryError> {
-    graph::walk_in_window(reads, sessions, query, window).await
+    match due {
+        // The owed pass reads the kind and the fields of a thing and nothing else, so
+        // what it will drop is not read whole first.
+        Some((as_of, context)) => {
+            let drops = |kind: EntityKind, fields: &BTreeMap<String, String>| {
+                !attention::owed_as(kind.as_token(), context.carriers, fields, context.instance)
+                    .owed_on(as_of)
+            };
+            graph::walk_in_window(reads, sessions, query, window, Some(&drops)).await
+        }
+        None => graph::walk_in_window(reads, sessions, query, window, None).await,
+    }
 }
 
 /// **The narrowings a selection cannot express**, run in the order the verb
@@ -372,18 +384,14 @@ pub async fn answer(
     question: &Question,
     context: &Context<'_>,
 ) -> Result<Answered, Failed> {
-    let mut selected = match question.asks.overdue {
-        // The owed pass reads the kind and the fields of a thing and nothing else, so
-        // what it will drop is not read whole first.
-        Some(as_of) => {
-            let drops = |kind: EntityKind, fields: &BTreeMap<String, String>| {
-                !attention::owed_as(kind.as_token(), context.carriers, fields, context.instance)
-                    .owed_on(as_of)
-            };
-            graph::walk_for_a_pass(reads, &question.query, &drops).await
-        }
-        None => select(reads, &[], &question.query, None).await,
-    }
+    let mut selected = select(
+        reads,
+        &[],
+        &question.query,
+        None,
+        question.asks.overdue.map(|day| (day, context)),
+    )
+    .await
     .map_err(Failed::Selection)?;
     let narrowed = narrow(reads, &mut selected.objects, &question.asks, context)
         .await

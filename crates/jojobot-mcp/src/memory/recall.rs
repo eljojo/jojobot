@@ -2474,6 +2474,24 @@ impl Jojobot {
             } else {
                 (window, None)
             };
+        let asks = question_asks;
+        let carriers = self.carriers();
+        // **What the operator mapped their status words to**, read once and
+        // only for an overdue question: a word mapped to `done` finishes a work
+        // item or project here too.
+        let instance = match as_of {
+            Some(_) => match self.instance_fields().await {
+                Ok(instance) => instance,
+                // **A record that cannot be read is the verb's store failure**, never
+                // an instance that mapped no words (rule 130).
+                Err(e) => return memory_declined("recall", e),
+            },
+            None => Default::default(),
+        };
+        let context = view_run::Context {
+            carriers: &carriers,
+            instance: &instance,
+        };
         let graph::Selected {
             objects: mut found,
             unreadable_scans,
@@ -2489,7 +2507,15 @@ impl Jojobot {
             skipped: walked_past,
             subject_children,
             left_over: walked_left,
-        } = match view_run::select(&self.reads, &projected_docs, &query, walk_window).await {
+        } = match view_run::select(
+            &self.reads,
+            &projected_docs,
+            &query,
+            walk_window,
+            as_of.map(|day| (day, &context)),
+        )
+        .await
+        {
             Ok(answer) => answer,
             // **Stored damage names the damaged things themselves under
             // `unreadable`**, whichever argument met them: the answer a damaged
@@ -2624,31 +2650,7 @@ impl Jojobot {
         // ready is left out and counted, **except the one thing a call named**,
         // which always comes back so a caller can read why. The count names the
         // call that does.
-        let asks = question_asks;
-        let carriers = self.carriers();
-        // **What the operator mapped their status words to**, read once and
-        // only for an overdue question: a word mapped to `done` finishes a work
-        // item or project here too.
-        let instance = match as_of {
-            Some(_) => match self.instance_fields().await {
-                Ok(instance) => instance,
-                // **A record that cannot be read is the verb's store failure**, never
-                // an instance that mapped no words (rule 130).
-                Err(e) => return memory_declined("recall", e),
-            },
-            None => Default::default(),
-        };
-        let narrowed = match view_run::narrow(
-            &self.reads,
-            &mut found,
-            &asks,
-            &view_run::Context {
-                carriers: &carriers,
-                instance: &instance,
-            },
-        )
-        .await
-        {
+        let narrowed = match view_run::narrow(&self.reads, &mut found, &asks, &context).await {
             Ok(narrowed) => narrowed,
             Err(e) => return memory_declined("recall", e),
         };

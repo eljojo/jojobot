@@ -434,7 +434,7 @@ async fn the_owed_pass_marks_every_object_it_was_asked_of_whether_or_not_it_keep
         None,
         None,
     );
-    let mut selected = view_run::select(&served.reads, &[], &question.query, None)
+    let mut selected = view_run::select(&served.reads, &[], &question.query, None, None)
         .await
         .unwrap_or_else(|_| panic!("the rhythms are selected"));
     let carriers = attention::shipped();
@@ -565,7 +565,7 @@ async fn an_overdue_question_answers_what_the_whole_read_narrowed_answers() {
     let answered = view_run::answer(&served.reads, &question, &context)
         .await
         .unwrap_or_else(|_| panic!("the question is answered"));
-    let mut whole = view_run::select(&served.reads, &[], &question.query, None)
+    let mut whole = view_run::select(&served.reads, &[], &question.query, None, None)
         .await
         .unwrap_or_else(|_| panic!("the selection is read whole"));
     let read_whole = whole.objects.len();

@@ -222,7 +222,7 @@ async fn a_read_of_a_named_thing_lists_no_second_time_to_find_it() {
             ..Default::default()
         };
         State::reset_listings_examined();
-        let walked = walk_in_window(&handler.reads, &[], &query, None)
+        let walked = walk_in_window(&handler.reads, &[], &query, None, None)
             .await
             .expect("the read answers");
         let listed = State::listings_examined();

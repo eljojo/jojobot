@@ -3001,7 +3001,7 @@ pub async fn walk(
     sessions: &[DocScan],
     query: &GraphQuery,
 ) -> Result<Selected, MemoryError> {
-    let selected = walk_in_window(store, sessions, query, None).await?;
+    let selected = walk_in_window(store, sessions, query, None, None).await?;
     if let Some(error) = unreadable_scan(&selected).or_else(|| unreadable_revisions(&selected)) {
         return Err(error);
     }
@@ -3351,19 +3351,6 @@ async fn replacement_chain(
 /// read afterwards, in answer order, until the window's room is spent. Other
 /// ordered questions read their documents before the same selector cuts the
 /// window. A caller paging one subject's records passes no object window.
-pub async fn walk_in_window(
-    store: &Reads,
-    sessions: &[DocScan],
-    query: &GraphQuery,
-    window: Option<Window<'_>>,
-) -> Result<Selected, MemoryError> {
-    walk_past(store, sessions, query, window, None, None).await
-}
-
-/// **Whether a pass that runs on the answer drops a thing**, decided by its kind and
-/// what it holds and by nothing else.
-pub type Drops<'a> = &'a (dyn Fn(super::EntityKind, &BTreeMap<String, String>) -> bool + Sync);
-
 /// **The whole selection, for a caller whose next pass drops what `drops` names.**
 ///
 /// A thing the pass will drop is answered with its entity and its fields alone: no
@@ -3373,10 +3360,12 @@ pub type Drops<'a> = &'a (dyn Fn(super::EntityKind, &BTreeMap<String, String>) -
 ///
 /// A question that reads more than the fields of a thing to choose it, or that reaches
 /// things from it, is walked as [`walk`] walks it.
-pub async fn walk_for_a_pass(
+pub async fn walk_in_window(
     store: &Reads,
+    sessions: &[DocScan],
     query: &GraphQuery,
-    drops: Drops<'_>,
+    window: Option<Window<'_>>,
+    drops: Option<Drops<'_>>,
 ) -> Result<Selected, MemoryError> {
     let select = &query.select;
     let by_entity_alone = select.subject.is_none()
@@ -3386,14 +3375,18 @@ pub async fn walk_for_a_pass(
         && query.history.is_none();
     walk_past(
         store,
-        &[],
+        sessions,
         query,
-        None,
-        by_entity_alone.then_some(drops),
+        window,
+        drops.filter(|_| by_entity_alone),
         None,
     )
     .await
 }
+
+/// **Whether a pass that runs on the answer drops a thing**, decided by its kind and
+/// what it holds and by nothing else.
+pub type Drops<'a> = &'a (dyn Fn(super::EntityKind, &BTreeMap<String, String>) -> bool + Sync);
 
 /// **The walk over an entity inventory taken earlier**, so a case can prove what the walk
 /// answers when the index it read is older than the records it reads after it.
