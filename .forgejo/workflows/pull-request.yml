@@ -162,12 +162,6 @@ jobs:
           name: test-bundle
           path: target/bundle.tar.gz
           retention-days: 1
-      # The experiment must not change the binaries delivered to the other jobs.
-      - name: Benchmark story
-        if: ${{ steps.plan.outputs.fast != 'true' }}
-        run: |
-          git apply -- crates/jojobot-bar/benchmark/one-field.patch
-          nix develop -c make narrow CRATE=jojobot FILTER=a_claim_carries_a_kiln_label
       # The bar's own log, kept a week, also covers successful runs whose
       # output is not printed above. v3: v4 refuses any host
       # but GitHub. A failed upload never changes the bar's verdict.
@@ -180,6 +174,46 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
       # Samples are secondary evidence; collection and delivery cannot change the verdict.
+      - if: ${{ always() }}
+        continue-on-error: true
+        run: nix develop -c python3 scripts/build-metrics ci
+        env:
+          JOJOBOT_METRICS_OUTCOME: ${{ job.status }}
+
+  # The benchmark changes the source, so it has its own checkout and cannot
+  # delay delivery of the bundle to check, rooms and year.
+  benchmark:
+    needs: static
+    runs-on: nix-x86_64
+    steps:
+      - name: Runner cleanup
+        run: |
+          [ -z "${JOJOBOT_PRE_JOB:-}" ] || "$JOJOBOT_PRE_JOB"
+      - name: Level
+        run: |
+          echo "level: boundary; workflow jobs: $BAR_WORKFLOW_JOBS; left to boundary: none"
+      - uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Job plan
+        id: plan
+        run: |
+          mkdir -p target/bar
+          nix develop -c cargo run -q --locked -p jojobot-bar -- plan build 2>target/bar/plan.log || { cat target/bar/plan.log >&2; exit 1; }
+      # The experiment must not change the binaries delivered to the other jobs.
+      - name: Benchmark story
+        if: ${{ steps.plan.outputs.fast != 'true' }}
+        run: |
+          git apply -- crates/jojobot-bar/benchmark/one-field.patch
+          nix develop -c make narrow CRATE=jojobot FILTER=a_claim_carries_a_kiln_label
+      - if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
+        with:
+          name: bar-logs-benchmark
+          path: target/bar/*.log
+          retention-days: 7
+          if-no-files-found: ignore
       - if: ${{ always() }}
         continue-on-error: true
         run: nix develop -c python3 scripts/build-metrics ci
@@ -500,7 +534,7 @@ jobs:
   # reach it: the scheduled artifact-sweep workflow deletes what such a run
   # leaves. A refused deletion never changes the run's verdict.
   artifact-cleanup:
-    needs: [build, boot-store, check, rooms, year, memory]
+    needs: [build, benchmark, boot-store, check, rooms, year, memory]
     if: ${{ always() }}
     runs-on: nix
     timeout-minutes: 10

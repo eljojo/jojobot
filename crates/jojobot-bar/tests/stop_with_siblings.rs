@@ -160,8 +160,8 @@ fn watcher_ignores_its_own_jobs_failure() {
 
 /// **A red own-crates job stops no sibling.** It runs a branch's touched crates
 /// only, and the sibling that runs the whole report must still give its verdict
-/// when own-crates is red. **Paired**: the same red under any other name stops the
-/// job, as the first case above shows for `report`.
+/// when own-crates is red. Memory is also independent. **Paired**: the same red
+/// under `report` stops the job, as the first case above shows.
 #[test]
 fn watcher_does_not_stop_its_job_for_a_failed_own_crates_job() {
     for name in ["own-crates", "memory"] {
@@ -173,7 +173,7 @@ fn watcher_does_not_stop_its_job_for_a_failed_own_crates_job() {
         assert_eq!(posts, "", "the run was cancelled: {posts:?}");
         assert_eq!(
             code, 0,
-            "a red own-crates job stopped its sibling: {stderr:?}"
+            "a red {name} job stopped its sibling: {stderr:?}"
         );
     }
 }

@@ -5,8 +5,9 @@
 
 With --code-proof, the target must be a full SHA. The tool reads once, without
 polling or logs, and exits 0 only for a successful pull-request/full-dispatch
-run with static, build, check, rooms and year green. Only the two release-only jobs
-may be skipped. This licenses the docs-only base; it is not release readiness.
+run with static, build, check, rooms and year green. Only the two release-only
+jobs may be skipped. Memory and artifact cleanup do not hold the code proof.
+This licenses the docs-only base; it is not release readiness.
 
 A line starts this after the EM dispatches a run on its exact head, as one
 background command. A push alone starts no work-branch run. The tool finds the
@@ -26,13 +27,14 @@ phase and the names that FAILED, and nothing else of the log.
   block nor such a line says it holds no block. A block wins over a runner line:
   a job that reached its verdict did not die.
 
-  THE WAIT ENDS ON THE VERDICT, NOT ON THE CLEANUP JOB. Every run ends with a job that
-  deletes its large artifacts (CLEANUP below). It holds no check, but the forge keeps the
+  THE WAIT ENDS ON THE VERDICT JOBS. Memory is a release measurement: its state
+  and log remain visible, but it does not hold a landing or change the exit code.
+  Every run also ends with a job that deletes its large artifacts (CLEANUP below). It holds no check, but the forge keeps the
   run going until it ends, so waiting on the run's status waited 8 to 24 seconds more. The
-  tool reads the run's jobs while the run is going: when every job but a cleanup job has
+  tool reads the run's jobs while the run is going: when every job but memory and cleanup has
   ended, the run's verdict is the verdict of those jobs (a failure, else a cancel, else
-  a success), the cleanup job is named with the status it has, and the tool exits. A job
-  of the run that is still going keeps the wait open, whatever the cleanup job reads.
+  a success), the cleanup job is named with the status it has, and the tool exits. Any other job
+  still going keeps the wait open.
 
   A BRANCH is resolved to the head the forge holds for it, and the run is the one
   on that ref. A COMMIT is a full hash or the first seven or more characters of
@@ -138,6 +140,8 @@ FINAL = {"success": 0, "failure": 1, "cancelled": 2, "skipped": 2}
 # The job every workflow ends with: it deletes the run's large artifacts and holds no
 # check. Its status is never part of a run's verdict.
 CLEANUP = {"artifact-cleanup"}
+# Memory is a release measurement. Its result stays visible without holding a landing.
+NON_GATING = CLEANUP | {"memory"}
 PAGE = 50
 PAGES = 40
 
@@ -182,13 +186,17 @@ def code_runs(sha):
         if not (run.get("commit_sha") == sha
                 and run.get("workflow_id") == "pull-request.yml"
                 and (run.get("event") or run.get("trigger_event"))
-                in {"pull_request", "workflow_dispatch"}
-                and run.get("status") == "success"):
+                in {"pull_request", "workflow_dispatch"}):
             continue
         jobs = json.loads(fetch(f"/actions/runs/{run['id']}/jobs"))
+        if run.get("status") != "success" and not (
+            any(j["name"] == "memory" for j in jobs)
+            and verdict_without_cleanup(run, jobs) == "success"
+        ):
+            continue
         green = {j["name"] for j in jobs if j["status"] == "success"}
         if required <= green and all(
-            j["status"] == "success"
+            j["name"] in NON_GATING or j["status"] == "success"
             or (j["name"] in optional and j["status"] == "skipped")
             for j in jobs
         ):
@@ -246,16 +254,17 @@ def resolve(target):
     return head["commit"]["id"], target
 
 
-def verdict_without_cleanup(run):
-    """**The status a run that is still going has once only its cleanup job is left**, or
-    None while any other job is going, or when the run has no other job. A failed job
+def verdict_without_cleanup(run, jobs=None):
+    """**The verdict once only memory and cleanup are left**, or
+    None while a verdict job is going, or when the run has no verdict job. A failed job
     makes it `failure`, else a cancelled one `cancelled`, else a succeeded one `success`,
     else `skipped`: the same order the forge uses for a run."""
-    try:
-        jobs = json.loads(fetch(f"/actions/runs/{run['id']}/jobs"))
-    except Gone:
-        return None
-    others = [job["status"] for job in jobs if job["name"] not in CLEANUP]
+    if jobs is None:
+        try:
+            jobs = json.loads(fetch(f"/actions/runs/{run['id']}/jobs"))
+        except Gone:
+            return None
+    others = [job["status"] for job in jobs if job["name"] not in NON_GATING]
     if not others or any(status not in FINAL for status in others):
         return None
     for status in ("failure", "cancelled", "success"):
@@ -265,10 +274,14 @@ def verdict_without_cleanup(run):
 
 
 def settled_status(run):
-    """**The status to read for a run**: its own once it is final; while it is going, the
-    status [`verdict_without_cleanup`] gives it, which is None while a job other than a
-    cleanup job is going. The checks that read a run's verdict (the report's RUN, the
-    landing gate) read it here, so they and the wait agree on when a run has its verdict."""
+    """**The status to read for a run.** Memory can leave the forge status failed
+    after the verdict jobs succeed. Pending runs and such failures are judged
+    by the verdict jobs; a cancelled run keeps its status. The report and landing
+    gate read it here, so they and the wait agree on when a run has its verdict."""
+    if run["status"] == "failure":
+        jobs = json.loads(fetch(f"/actions/runs/{run['id']}/jobs"))
+        if any(job["name"] == "memory" for job in jobs):
+            return verdict_without_cleanup(run, jobs)
     if run["status"] in FINAL:
         return run["status"]
     return verdict_without_cleanup(run)
@@ -380,9 +393,8 @@ def report(run):
     red = died = False
     for job in jobs:
         print(f"job {job['name']}  {job['status']}")
-        # **A cleanup job that is still going has no verdict to read**: the run ended
-        # without it.
-        if run.get("cleanup_going") and job["name"] in CLEANUP and job["status"] not in FINAL:
+        # A measurement still running has no final log; its state above is the answer.
+        if job["name"] in NON_GATING and job["status"] not in FINAL:
             print()
             continue
         # **A skipped job never ran, so the forge keeps no log for it** and answers 404.
@@ -400,10 +412,10 @@ def report(run):
             continue
         if kind in {"block", "red"}:
             print("\n".join(found))
-            red = red or found[0] not in {"verdict: GREEN", "verdict: GREEN-PARTIAL"}
+            red = red or (job["name"] not in NON_GATING and found[0] not in {"verdict: GREEN", "verdict: GREEN-PARTIAL"})
         elif kind == "died":
             print(f"RUNNER DIED: {found}")
-            died = True
+            died = died or job["name"] not in NON_GATING
         else:
             print(f"no verdict block in the log of the {job['name']} job")
         print()
@@ -441,9 +453,9 @@ def main():
             if sha is None:
                 sha, ref = resolve(args.target)
             found = find(sha, ref, args.workflow, args.run)
-            if found and found[0]["status"] not in FINAL:
-                ended = verdict_without_cleanup(found[0])
-                if ended:
+            if found:
+                ended = settled_status(found[0])
+                if ended and ended != found[0]["status"]:
                     found = ({**found[0], "status": ended, "cleanup_going": True}, found[1])
         except Gone as err:
             stop(4, f"the forge has nothing at {err}: is WAIT_RUN_API the repository's API root?")
@@ -454,7 +466,7 @@ def main():
             run, others = found
             if seen != (run["id"], run["status"]):
                 seen = (run["id"], run["status"])
-                tail = " (only its cleanup job is still going)" if run.get("cleanup_going") else ""
+                tail = " (verdict jobs finished; memory and cleanup do not gate)" if run.get("cleanup_going") else ""
                 print(f"{named(run)} is {run['status']}{tail}", file=sys.stderr)
             if run["status"] in FINAL:
                 break
