@@ -344,6 +344,7 @@ impl FullTextIndex {
         }
         excluded.extend(parent);
         excluded.extend(self.reads.children(subject)?);
+        excluded.extend(mention::served_names(&kinds, &scan.prose, None));
         for fact in &facts {
             excluded.extend(fact.edge.iter().map(|e| e.object.clone()));
             let mentions = mention::served_names(&kinds, &fact.content, fact.details.as_deref());

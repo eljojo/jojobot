@@ -832,6 +832,25 @@ async fn a_short_index_offers_nothing_as_related() {
     assert!(named.is_empty(), "stale words named a thing: {named:?}");
 }
 
+/// **A thing the subject's own page mentions is already linked**, so it is not offered.
+#[tokio::test]
+async fn a_thing_the_page_mentions_is_not_offered_as_related() {
+    let (world, _port, retrieval) = an_index_over_the_log().await;
+    let (fair, college, _) = a_fair_and_a_college_sharing_a_word(&world).await;
+    let named = retrieval.related(&fair).await.expect("related");
+    assert_eq!(named.len(), 1, "the control: {named:?}");
+
+    world
+        .harness
+        .writes
+        .set_prose(&fair, &format!("ask @{college}"), None)
+        .await
+        .expect("prose lands");
+
+    let named = retrieval.related(&fair).await.expect("related");
+    assert!(named.is_empty(), "already on the page: {named:?}");
+}
+
 /// A blocked write indexes nothing — the guard said nothing was written, and
 /// the projection has to agree.
 #[tokio::test]
