@@ -838,6 +838,11 @@ mod tests {
     #[test]
     fn latency_recall_shape_histogram_is_exported() {
         let metrics = Metrics::new();
+        // A family with no series writes no descriptor, so one shape is observed first.
+        metrics.recall_answered(
+            jojobot_mcp::observe::RecallShape::Subject,
+            Duration::from_millis(50),
+        );
         let mut text = String::new();
         prometheus_client::encoding::text::encode(&mut text, &metrics.registry).unwrap();
         assert!(
