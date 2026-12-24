@@ -499,7 +499,7 @@ async fn a_recall_that_found_a_trip_or_asked_a_declared_type_does_not_teach_an_e
         json!({"name":"loan", "fields":[{"key":"due_back", "holds":"date"}]}),
     )
     .await;
-    let reader = story.session().await;
+    let (_, reader) = story.boot_sending_no_zone(Some("new")).await;
     let found = reader
         .call("recall", json!({"answers_type":"trip"}))
         .await
