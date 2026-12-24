@@ -2222,7 +2222,6 @@ Unlike search, recall returns claims of EVERY status unless you pass `status`.
 Your own past runs are kind session.
 AN ANSWER STOPS AT THE CEILING, never mid-record: `limit` sizes pages; not_shown names the next offset.
 Empty answers name what they searched.
-A single subject read offers up to three `related` things that share its rare words and are not linked to it; link one with capture using an edge or a ref.
 ```
 
 #### `recall` — structure
@@ -3080,6 +3079,9 @@ its claims: naming a handle asks for that object, and a filter asks
 which objects. **`overdue` and `unreviewed` also filter a named subject**.
 A handle naming nothing is blocked with nearest handles, never an empty answer.
 A missing `work:q-N` offers work holding number N first.
+A single subject read offers up to three `related` things that share its
+rare words and are not linked to it; link one with `capture` using an edge
+or a ref.
 ```
 
 #### `recall` — argument `/inputSchema.ticks`

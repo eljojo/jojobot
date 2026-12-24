@@ -210,6 +210,9 @@ pub struct RecallArgs {
     /// which objects. **`overdue` and `unreviewed` also filter a named subject**.
     /// A handle naming nothing is blocked with nearest handles, never an empty answer.
     /// A missing `work:q-N` offers work holding number N first.
+    /// A single subject read offers up to three `related` things that share its
+    /// rare words and are not linked to it; link one with `capture` using an edge
+    /// or a ref.
     #[serde(default)]
     pub(crate) subject: Option<String>,
     #[doc = descriptions::kind!()]
