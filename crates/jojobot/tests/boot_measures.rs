@@ -166,8 +166,9 @@ fn recording(state: Scratch) -> Running {
 }
 
 fn recording_from(state: Scratch, binary: &str) -> Running {
-    // Older builds log the configured port instead of the bound port.
-    spawn_binary(state, binary, free_port(), 0)
+    // Port 0: a port picked before the spawn can be taken before the server binds
+    // it. The serving line names the port the server holds.
+    spawn_binary(state, binary, 0, 0)
 }
 
 fn spawn_binary(state: Scratch, binary: &str, http_port: u16, metrics_port: u16) -> Running {
