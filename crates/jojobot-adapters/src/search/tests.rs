@@ -769,6 +769,69 @@ async fn an_edit_leaves_one_indexed_copy_saying_the_new_thing() {
     );
 }
 
+/// A fair and a college that share a rare word and nothing else, with the college's claim.
+async fn a_fair_and_a_college_sharing_a_word(
+    world: &LogIndexWorld,
+) -> (EntityId, EntityId, FactAddress) {
+    let fair = EntityId("event:wagstaff-fair".into());
+    let college = EntityId("org:quahog-community-college".into());
+    let mut claims = Vec::new();
+    for (id, name) in [(&fair, "Wagstaff Fair"), (&college, "Quahog College")] {
+        world
+            .harness
+            .writes
+            .add_entity(NewEntity::new(id.clone(), name, "user-named"))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("not blocked");
+        let captured = world
+            .harness
+            .writes
+            .capture(NewFact::about(id.clone(), "certificate", date(2026, 7, 1)))
+            .await
+            .expect("capture ok")
+            .written()
+            .expect("not blocked");
+        claims.push(captured.address());
+    }
+    (fair, college, claims.remove(1))
+}
+
+/// **An index that is short names nothing as related.** The write landed and its re-read failed,
+/// so the index still holds the old words of the college's claim.
+#[tokio::test]
+async fn a_short_index_offers_nothing_as_related() {
+    let (world, _port, retrieval) = an_index_over_the_log().await;
+    let (fair, _, claim) = a_fair_and_a_college_sharing_a_word(&world).await;
+    let named = retrieval.related(&fair).await.expect("related");
+    assert_eq!(named.len(), 1, "the control: {named:?}");
+
+    world.indexed.index().fail_next_commit();
+    world
+        .harness
+        .writes
+        .update_fact(
+            &claim,
+            FactPatch {
+                content: Some("axolotl".into()),
+                provenance: Some(Provenance::Inference),
+                ..Default::default()
+            },
+            &EntityId("bot:sigma".into()),
+        )
+        .await
+        .expect("the write lands though the index does not")
+        .written()
+        .expect("not blocked");
+
+    let named = retrieval
+        .related(&fair)
+        .await
+        .expect("related still answers");
+    assert!(named.is_empty(), "stale words named a thing: {named:?}");
+}
+
 /// A blocked write indexes nothing — the guard said nothing was written, and
 /// the projection has to agree.
 #[tokio::test]

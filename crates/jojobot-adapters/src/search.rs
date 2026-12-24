@@ -304,6 +304,10 @@ pub struct FullTextIndex {
 impl FullTextIndex {
     /// Unlinked entities whose active records share the subject's rare words.
     pub fn related(&self, subject: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
+        // A short index can match words the State no longer holds, so it offers nothing.
+        if !self.memory_is_loaded() {
+            return Ok(Vec::new());
+        }
         let (scan, kinds, parent) = self.reads.over(|view| {
             Ok::<_, MemoryError>((
                 Reads::scan_entity_from(view.claims, subject)?,
@@ -1471,8 +1475,8 @@ impl Retrieval {
 
 #[async_trait]
 impl Search for Retrieval {
-    /// **Not refreshed first**: the State keeps the things current, a hit is checked against it
-    /// before it is named, and a hint that lags only names less.
+    /// **Not refreshed first**: a hit is checked against the State before it is named, and an
+    /// index that is short offers nothing until a search reads the State again.
     async fn related(&self, subject: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
         self.index.related(subject)
     }
