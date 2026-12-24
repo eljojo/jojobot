@@ -874,12 +874,6 @@ impl Jojobot {
         {
             return (Ok(self.finish_answer(refused, call).await), true);
         }
-        // **One readiness check per call, at its entry** (decision 292): a State that
-        // cannot answer refuses the call before any verb reads, so a read inside a verb
-        // has no failure to report. `ping` reads nothing and stays answerable.
-        if let Some(refused) = self.unready_refusal(&request.name) {
-            return (Err(refused), true);
-        }
         // **A call that carries a `request_id` is looked up before the verb runs**,
         // ahead of its beat, its teaching and its accounting. A spent id answers
         // from the ledger and runs none of them.
@@ -893,6 +887,14 @@ impl Jojobot {
             }
             request::Begun::Fresh(scope, flight) => Some((scope, flight)),
         };
+        // **One readiness check per call, at its entry** (decision 292): a State that
+        // cannot answer refuses the call before any verb reads, so a read inside a verb
+        // has no failure to report. It follows the request lookup, because a spent id
+        // answers from the ledger of request ids, a store apart from the State. `ping`
+        // reads nothing and stays answerable.
+        if let Some(refused) = self.unready_refusal(&request.name) {
+            return (Err(refused), true);
+        }
         if call.caller().is_some() {
             self.read_teaching_snapshot().await;
         }

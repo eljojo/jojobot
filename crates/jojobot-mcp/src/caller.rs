@@ -782,45 +782,110 @@ mod tests {
         assert!(blind.unready_refusal("ping").is_none());
     }
 
+    /// One call through the router of `server`, as the wire sends it.
+    async fn served(
+        server: &Jojobot,
+        verb: &str,
+        arguments: serde_json::Value,
+    ) -> serde_json::Value {
+        use rmcp::{RoleServer, model::*, service::serve_directly, transport::OneshotTransport};
+        let request = serde_json::from_value(serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": verb, "arguments": arguments}
+        }))
+        .unwrap();
+        let (transport, mut replies) = OneshotTransport::<RoleServer>::new(request);
+        let running = serve_directly(server.clone(), transport, Some(ClientInfo::default()));
+        let response = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let reply = replies.recv().await.expect("the router answers");
+                let value = serde_json::to_value(reply).unwrap();
+                if value.get("result").is_some() || value.get("error").is_some() {
+                    break value;
+                }
+            }
+        })
+        .await
+        .expect("one in-memory call finishes");
+        running.cancel().await.unwrap();
+        response
+    }
+
+    /// **A resend of a spent id is answered from the ledger of request ids, a store
+    /// apart from the State**, so a State that cannot answer does not turn it into an
+    /// outage. A fresh call to the same State is still refused.
+    #[tokio::test]
+    async fn a_resend_of_a_spent_id_is_answered_while_the_state_cannot_answer() {
+        let world = crate::harness::Served::bare();
+        let healthy = crate::harness::handler_on(&world).with_requests(world.requests());
+        let blind = healthy
+            .clone()
+            .with_reads(jojobot_domain::log::claims::Reads::new(
+                healthy
+                    .reads
+                    .claims_lender()
+                    .expect("the fake lends a State"),
+                Arc::new(|| {
+                    Err(jojobot_domain::memory::MemoryError::Store(
+                        "the rail is uncertain".into(),
+                    ))
+                }),
+            ));
+        let sid = writing_as(&healthy);
+        let _ = writing_as(&blind);
+        crate::memory::testing::ensure(&healthy, "bot:otto").await;
+        let call = serde_json::json!({
+            "sid": sid, "request_id": "spent-once", "kind": "thing",
+            "handle": "alpha", "name": "alpha", "source": "user-named"
+        });
+        let first = served(&healthy, "add_entity", call.clone()).await;
+        assert!(
+            first.get("result").is_some(),
+            "the first call wrote: {first}"
+        );
+        let resent = served(&blind, "add_entity", call).await;
+        assert!(
+            resent.get("result").is_some(),
+            "a spent id is answered from the ledger: {resent}"
+        );
+        let fresh = serde_json::json!({
+            "sid": sid, "request_id": "never-spent", "kind": "thing",
+            "handle": "beta", "name": "beta", "source": "user-named"
+        });
+        assert!(
+            served(&blind, "add_entity", fresh)
+                .await
+                .get("error")
+                .is_some(),
+            "a fresh call to a State that cannot answer is refused"
+        );
+    }
+
     /// **The entry check is on the served path**: a call through the router, not the
     /// check called beside it, is refused on a State that cannot answer and runs on a
     /// filled one. `ping` answers on both.
     #[tokio::test]
     async fn a_served_call_to_a_state_that_cannot_answer_is_refused() {
-        use rmcp::{RoleServer, model::*, service::serve_directly, transport::OneshotTransport};
-        async fn served(server: &Jojobot, verb: &str) -> serde_json::Value {
-            let request = serde_json::from_value(serde_json::json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": {"name": verb, "arguments": {"sid": TEST_SID}}
-            }))
-            .unwrap();
-            let (transport, mut replies) = OneshotTransport::<RoleServer>::new(request);
-            let running = serve_directly(server.clone(), transport, Some(ClientInfo::default()));
-            let response = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                loop {
-                    let reply = replies.recv().await.expect("the router answers");
-                    let value = serde_json::to_value(reply).unwrap();
-                    if value.get("result").is_some() || value.get("error").is_some() {
-                        break value;
-                    }
-                }
-            })
-            .await
-            .expect("one in-memory call finishes");
-            running.cancel().await.unwrap();
-            response
-        }
         let (healthy, blind) = healthy_and_blind();
         assert!(
-            served(&blind, "recall").await.get("error").is_some(),
+            served(&blind, "recall", serde_json::json!({"sid": TEST_SID}))
+                .await
+                .get("error")
+                .is_some(),
             "a blind State refuses a served recall"
         );
         assert!(
-            served(&blind, "ping").await.get("result").is_some(),
+            served(&blind, "ping", serde_json::json!({"sid": TEST_SID}))
+                .await
+                .get("result")
+                .is_some(),
             "ping stays answerable"
         );
         assert!(
-            served(&healthy, "recall").await.get("error").is_none(),
+            served(&healthy, "recall", serde_json::json!({"sid": TEST_SID}))
+                .await
+                .get("error")
+                .is_none(),
             "a filled State does not refuse"
         );
     }
