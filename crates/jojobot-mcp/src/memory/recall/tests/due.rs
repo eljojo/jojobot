@@ -261,3 +261,42 @@ async fn an_ended_thing_is_left_out_as_finished_and_a_keyless_one_as_no_schedule
         "the keyless thing stays unscheduled, and the ended one is not counted there: {due}",
     );
 }
+
+/// Selection leaves future and unscheduled things unread; the due object still
+/// travels through the served recall path and is read once.
+#[tokio::test]
+async fn the_due_view_does_not_read_documents_it_will_drop() {
+    let mut jojobot = crate::harness::handler_shipped();
+    let acting = run_on(&jojobot, "2026-03-15").await;
+    a_promise_due(&jojobot, "delta", "2026-03-18").await;
+    a_promise_due(&jojobot, "gamma", "2026-04-20").await;
+    let reads = Arc::new(std::sync::Mutex::new(BTreeMap::<String, usize>::new()));
+    jojobot.reads = jojobot.reads.clone().with_subject_fault({
+        let reads = reads.clone();
+        move |name, subject| {
+            if name == "recall" {
+                *reads
+                    .lock()
+                    .unwrap()
+                    .entry(subject.to_string())
+                    .or_default() += 1;
+            }
+            Ok(())
+        }
+    });
+    let due = view_asked(&jojobot, "due", &acting, &[]).await;
+    assert_eq!(handles(&due), ["promise:delta"], "{due}");
+    assert_eq!(listed_object(&due, "promise:delta")["due_in_days"], 3);
+    let reads = reads.lock().unwrap();
+    for (subject, expected) in [
+        ("promise:delta", 1),
+        ("promise:gamma", 0),
+        ("thing:kettle", 0),
+    ] {
+        assert_eq!(
+            reads.get(subject).copied().unwrap_or_default(),
+            expected,
+            "documents read for {subject}: {reads:?}"
+        );
+    }
+}
