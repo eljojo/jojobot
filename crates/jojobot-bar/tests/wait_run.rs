@@ -1258,7 +1258,7 @@ fn landing_gate_accepts_only_a_fully_green_descendant_of_the_red_tip() {
             }
             "cancelled-extra" | "running-extra" => forge.more_jobs.push((
                 997,
-                "memory",
+                "benchmark",
                 if case == "cancelled-extra" {
                     "cancelled"
                 } else {
