@@ -332,6 +332,8 @@ verb outside these grants is a ticket to the EM.
   for this" carries nothing. Never cite a message id — mailbox traffic is
   ephemeral and a later reader cannot resolve it. Never write a pronoun for the
   operator; this repo names roles.
+- A commit on a work branch ends with the line `Card: work:q-<slug>`, naming
+  its card; the bar refuses a commit without it.
 - **A diagnostic is not a test and is never committed.** Something run once to
   answer a question — a probe, a scan, a count — is a script. It guards
   nothing and will never fail meaningfully again. Run it, put the *answer*
