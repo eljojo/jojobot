@@ -102,7 +102,7 @@ async fn two_accounts_of_one_evening_and_the_receipt_that_says_both_stand() {
         .call(
             "add_entity",
             json!({
-                "kind": "thing", "handle": "record-crate", "name": "Record Crate",
+                "kind": "thing", "handle": "handcart", "name": "The Handcart",
                 "source": "user-named", "parent": "barney-gumble",
             }),
         )
