@@ -565,6 +565,7 @@ fn build_metrics_every_workflow_job_ends_with_a_non_gating_push() {
             &[
                 "static",
                 "build",
+                "benchmark",
                 "check",
                 "rooms",
                 "year",
