@@ -564,6 +564,11 @@ impl Seam {
                 held.apply(&batch)
                     .map_err(|error| LedgerError::Store(error.to_string()))?;
                 if let Some(writer) = Writer::current() {
+                    // No write tells what a recovered batch touched.
+                    writer.publish(PublishedChange::Things {
+                        touched: Vec::new(),
+                        names_changed: true,
+                    });
                     writer.publish(PublishedChange::Appended(Arc::new(batch)));
                 }
             }

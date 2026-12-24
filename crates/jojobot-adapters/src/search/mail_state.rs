@@ -533,7 +533,8 @@ async fn mail_numbered_reader_keeps_a_merged_collection_spelling() {
 }
 
 /// **A rename whose outcome the store could not say reaches the mail** once a later write has
-/// recovered it, though the rename itself was answered as an error.
+/// recovered it, though the rename itself was answered as an error. A claim recovered the same
+/// way is a search hit.
 #[tokio::test]
 async fn a_recovered_rename_reaches_the_message_that_names_the_thing() {
     use jojobot_domain::log::testing::{Fault, FaultLog};
@@ -561,6 +562,27 @@ async fn a_recovered_rename_reaches_the_message_that_names_the_thing() {
     assert_eq!(
         board.hits("teapot").await[0].body,
         "the glaze is for @thing:teapot"
+    );
+
+    board.world.log().inject(Fault::LandedWithNoFence).await;
+    board
+        .world
+        .writes
+        .capture(NewFact::about(
+            EntityId("thing:teapot".into()),
+            "carries a zeppelin",
+            jiff::civil::date(2026, 7, 2),
+        ))
+        .await
+        .expect_err("the store cannot say what became of the claim");
+    let found = board
+        .search
+        .search(&mail_fixtures::asking_everywhere("zeppelin"))
+        .await
+        .unwrap();
+    assert!(
+        found.iter().any(|hit| matches!(hit, Hit::Fact { .. })),
+        "{found:?}"
     );
 }
 

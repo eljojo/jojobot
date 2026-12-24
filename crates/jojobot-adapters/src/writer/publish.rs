@@ -18,7 +18,7 @@ pub enum Change {
     Appended(Arc<crate::replica::StoredBatch>),
     /// These things changed in the memory State, each to be read again from it.
     /// `names_changed` says a handle moved, so dependents re-read under the new
-    /// names.
+    /// names, and with nothing in `touched` the reach is unknown.
     Things {
         touched: Vec<EntityId>,
         names_changed: bool,

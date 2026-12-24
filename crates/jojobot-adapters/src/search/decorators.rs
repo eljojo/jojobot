@@ -125,16 +125,8 @@ impl IndexedMemory {
         self.rebuild_scanned().await.map(|scan| scan.len())
     }
 
-    /// [`rebuild`](IndexedMemory::rebuild), handing back the scan it indexed, so
-    /// the boot can ask more of the corpus it already holds in memory without
-    /// reading the store again.
+    /// [`rebuild`](IndexedMemory::rebuild) with its scan: the boot fill and a failed one's retry.
     pub async fn rebuild_scanned(&self) -> Result<Vec<DocScan>, MemoryError> {
-        self.fill().await
-    }
-
-    /// **Bring the index level with the whole State**, and hand back what the read saw: the
-    /// boot fill, and the retry of a reading that failed. Nothing else scans the corpus.
-    async fn fill(&self) -> Result<Vec<DocScan>, MemoryError> {
         // **A process that loaded no kinds reads no thing, so its scan is empty by
         // that fault and not by the corpus.** Ingesting it would empty an intact
         // index; the refusal names the fault and the index stays as it was.
@@ -249,6 +241,9 @@ impl crate::writer::publish::Subscriber for IndexedMemory {
                 } => (touched, names_changed),
             };
             if *names_changed {
+                if touched.is_empty() {
+                    self.index.memory_is_short();
+                }
                 // Their words name things, so they are read again under the new names.
                 self.index.owe(|owed| owed.every = true);
             }
@@ -284,7 +279,7 @@ pub trait Refresh: Send + Sync {
 impl Refresh for IndexedMemory {
     async fn refresh(&self) -> Result<(), MemoryError> {
         if !self.index.memory_is_loaded() {
-            self.fill().await?;
+            self.rebuild_scanned().await?;
         }
         self.index.read_words()
     }
