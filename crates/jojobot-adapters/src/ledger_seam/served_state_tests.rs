@@ -385,3 +385,44 @@ async fn replay_writer_map_refreshes_once_and_matches_live_writes() {
     log.replace_snapshot(None);
     check(crate::log_snapshot::boot(&log).await.unwrap());
 }
+
+/// A refused batch does not leave the preceding claims with an old writer map.
+#[tokio::test]
+async fn replay_page_error_refreshes_the_applied_claims() {
+    use jojobot_domain::log::{BatchId, LogStore, SealedBatch};
+    use jojobot_domain::memory::{EntityId, NewFact};
+    let (writes, live, log, person) = super::logstore_tests::writes_with_a_bot_and_homer().await;
+    let reader = super::Seam::over(std::sync::Arc::new(log.clone()))
+        .await
+        .unwrap();
+    let bot = EntityId("bot:homer".into());
+    let mut fact = NewFact::about(bot.clone(), "working", jiff::civil::date(2026, 9, 1));
+    fact.fields = [("working_on".into(), person.to_string())].into();
+    fact.sets = ["working_on".into()].into();
+    fact.session = Some("run-a".into());
+    writes.capture(fact).await.unwrap().written().unwrap();
+    let head = live.applied().unwrap();
+    let tail = log.read_from(reader.applied().unwrap(), 1).await.unwrap();
+    // Keep the emitted envelope and replace its kind with an unknown mail kind.
+    let mut future: serde_json::Value = serde_json::from_slice(&tail[0].members()[0]).unwrap();
+    future["event_kind"] = "MailSomethingNew".into();
+    let refused = SealedBatch::seal(
+        BatchId("future-mail".into()),
+        head,
+        super::fixtures::at(3),
+        crate::ledger_log::REPRESENTATION_VERSION,
+        vec![serde_json::to_vec(&future).unwrap()],
+    )
+    .unwrap();
+    log.append(head, &refused).await.unwrap();
+    assert!(reader.catch_up().await.is_err());
+    let mut served = None;
+    assert!(reader.lend_families(&mut |state| {
+        served = Some(state.working_on_writers.clone());
+    }));
+    assert_eq!(
+        served.unwrap(),
+        live.lock("test").0.projection.working_on_writers
+    );
+    assert_eq!(reader.applied(), Some(head));
+}
