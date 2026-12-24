@@ -1,6 +1,8 @@
-//! **The recommend skill's text**, served as it is written.
-
-pub(super) const RECOMMEND: &str = r#"# recommend
+---
+position: 10
+when_to_use: Before you give the operator a real-world recommendation that they will act on. This includes where to eat, where to go, what to buy, and which product, place or service to choose.
+---
+# recommend
 
 Do not say that something is the best choice unless you have read its own
 source in this turn. Memory is not a source. A search-result summary is not
@@ -33,4 +35,3 @@ a source.
 This procedure is a behaviour. No mechanism enforces it. It removes the step
 that fails, and it puts the source in the operator's hands each time. The
 operator can then find a bad recommendation before they act on it.
-"#;

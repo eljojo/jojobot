@@ -1,18 +1,8 @@
-//! **The organizing skill** (rule 593): how a bot carries more than its rule
-//! seats, its room of thoughts or a thread hold. It lives in its own file so the
-//! index of skills stays an index.
-
-/// **The name of the skill that shows a bot how to fit more than its seats,
-/// its room or a thread holds** (rule 593). Every full container's refusal
-/// names it through [`ORGANIZING_POINTER`].
-pub(crate) const ORGANIZING_SKILL: &str = "organizing";
-
-/// **The sentence a full container's refusal ends with**: the skill, as the
-/// call that reads it.
-pub(crate) const ORGANIZING_POINTER: &str =
-    "To fit more than this holds, read start_here skill: organizing.";
-
-pub(crate) const ORGANIZING: &str = r#"# organizing
+---
+position: 50
+when_to_use: When a write comes back refused because your rule seats, your room of thoughts or a thread is full, and before you star a rule.
+---
+# organizing
 
 **What you carry into a session is bounded: your rule seats, your thought
 room, the records a thread holds. The bound does not limit what you can know.
@@ -113,4 +103,3 @@ they hold. Choose what gives, then write again:
 
 **The check that you are done:** could a session that reads only what you
 carry reach everything else at the moment it is needed?
-"#;

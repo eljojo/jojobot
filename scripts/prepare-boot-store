@@ -58,6 +58,7 @@ GROWER_INPUTS = (
     "crates/jojobot-mcp/build.rs",
     "crates/jojobot-mcp/src/**/*",
     "crates/jojobot-mcp/release-notes/**/*.md",
+    "crates/jojobot-mcp/skills/**/*.md",
     "crates/jojobot-mcp/served-texts/**/*",
     "crates/jojobot-ports/Cargo.toml",
     "crates/jojobot-ports/src/**/*",

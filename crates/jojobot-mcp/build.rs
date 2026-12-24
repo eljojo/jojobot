@@ -10,6 +10,7 @@
 
 fn main() {
     release_notes();
+    skills();
     println!("cargo:rerun-if-env-changed=JOJOBOT_BUILD");
 
     let build = std::env::var("JOJOBOT_BUILD")
@@ -61,4 +62,62 @@ fn release_notes() {
         source,
     )
     .expect("the shipped notes table writes");
+}
+
+// Each page is one skill, named by its file. The header is read here and the
+// rest of the file is the body, byte for byte.
+fn skills() {
+    use std::{env, fs, path::PathBuf};
+
+    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("skills");
+    println!("cargo:rerun-if-changed={}", root.display());
+    let mut pages: Vec<(u32, String, String)> = fs::read_dir(&root)
+        .expect("the skills directory reads")
+        .map(|entry| entry.expect("a skill page reads").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+        .map(|path| {
+            let name = path.file_stem().unwrap().to_str().unwrap().to_string();
+            let page = fs::read_to_string(&path).expect("a skill page is text");
+            let (header, body) = page
+                .strip_prefix("---\n")
+                .and_then(|rest| rest.split_once("\n---\n"))
+                .unwrap_or_else(|| panic!("{name}: a page opens with a header between --- lines"));
+            let (mut position, mut when_to_use) = (None, None);
+            let (mut covers, mut for_bots) = (String::new(), Vec::new());
+            for line in header.lines() {
+                let (key, value) = line
+                    .split_once(": ")
+                    .unwrap_or_else(|| panic!("{name}: `{line}` is not `key: value`"));
+                match key {
+                    "position" => position = Some(value.parse().expect("a position is a number")),
+                    "when_to_use" => when_to_use = Some(value),
+                    "offers" => {
+                        let (act, line) = value.split_once(' ').expect("an act and its line");
+                        covers.push_str(&format!("(Act::{act}, crate::teaching::{line}),"));
+                    }
+                    "for_bots" => for_bots.extend(value.split(", ")),
+                    _ => panic!("{name}: `{key}` is not a key of a skill page"),
+                }
+            }
+            let position = position.unwrap_or_else(|| panic!("{name}: no position"));
+            let when_to_use = when_to_use.unwrap_or_else(|| panic!("{name}: no when_to_use"));
+            let skill = format!(
+                "Skill {{ name: {name:?}, when_to_use: {when_to_use:?}, body: {body:?}, \
+                 covers: &[{covers}], for_bots: &{for_bots:?} }},\n"
+            );
+            (position, name, skill)
+        })
+        .collect();
+    pages.sort();
+    let mut source = String::from(
+        "/// Every skill this build ships, in the order the index lists them.\n\
+         pub const SKILLS: &[Skill] = &[\n",
+    );
+    source.extend(pages.into_iter().map(|(_, _, skill)| skill));
+    source.push_str("];\n");
+    fs::write(
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("skills.rs"),
+        source,
+    )
+    .expect("the shipped skills table writes");
 }
