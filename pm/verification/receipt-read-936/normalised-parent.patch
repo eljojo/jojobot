@@ -1,6 +1,7 @@
 --- a/crates/jojobot-mcp/src/memory/receipt_core.rs
 +++ b/crates/jojobot-mcp/src/memory/receipt_core.rs
-@@ -168,3 +168,2 @@
-             ("crm", "crm"),
--            ("parent", "parent"),
-         ] {
+@@ -255,3 +255,3 @@
+         // the write's arithmetic or normalisation, rather than an echo.
+-        derived.retain(|key, value| sent(self.args, key) != Some(value));
++        derived.retain(|key, value| key != "parent" && sent(self.args, key) != Some(value));
+         for key in ["dropped_keys", "dropped_keys_note", "revision"] {
