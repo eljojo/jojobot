@@ -283,7 +283,7 @@ async fn a_slash_number_after_a_thing_that_numbers_nothing_is_words_in_every_tex
 #[tokio::test]
 async fn a_reason_naming_a_members_number_follows_it_through_a_rename() {
     let story = Story::begin("bot:otto").await;
-    let s = story.session().await.asking_whole();
+    let s = story.session().await;
     ordinances(&s).await;
     s.add("thing:kettle", "Kettle").await;
     s.call(
