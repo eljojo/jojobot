@@ -453,6 +453,91 @@ def heredocs(command):
     return "\n".join(kept), judged
 
 
+def parens_end(command, start):
+    """The index past the `)` that closes a `$(` whose text starts at `start`, counting
+    every parenthesis, or None."""
+    depth, i = 1, start
+    while i < len(command):
+        if command[i] == "\\":
+            i += 2
+            continue
+        depth += (command[i] == "(") - (command[i] == ")")
+        i += 1
+        if not depth:
+            return i
+    return None
+
+
+def quoted_end(command, start):
+    """As `parens_end`, with the parentheses inside quotes not counted. None also for a
+    backquote, a comment, a here-document, `$'..'`, `${..}` and `case`, which this
+    does not model: a `)` they hold would end the substitution early."""
+    depth, i, quote, n = 1, start, None, len(command)
+    while i < n:
+        c = command[i]
+        if quote == "'":
+            quote = None if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif c == "`":
+            return None
+        elif c == "$" and command[i + 1 : i + 2] == "(":
+            end = quoted_end(command, i + 2)
+            if end is None:
+                return None
+            i = end
+            continue
+        elif quote == '"':
+            quote = None if c == '"' else quote
+        elif c == '"' or (c == "'" and command[i - 1] != "$"):
+            quote = c
+        elif c == "'" or command.startswith(("<<", "${"), i) or (c == "#" and command[i - 1] in " \t\n;&|("):
+            return None
+        else:
+            depth += (c == "(") - (c == ")")
+            if not depth:
+                return None if re.search(r"\bcase\b", command[start:i]) else i + 1
+        i += 1
+    return None
+
+
+def cut_quoted_parentheses(command):
+    """Takes out each `$(...)` that only reads as closed when its quotes are read, such as
+    `$(grep 'a(' file)`. Its text is returned to be judged, and a plain word stands in
+    its place: the quotes inside it would mislead the passes that follow."""
+    kept, inners = [], []
+    quote = None
+    i, last, n = 0, 0, len(command)
+    while i < n:
+        c = command[i]
+        if quote == "'":
+            quote = None if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif c == "`" or (quote is None and c == "#" and (not i or command[i - 1] in " \t\n;&|(")):
+            # Skip a backquote span or a comment: neither opens a quote.
+            close = command.find("`" if c == "`" else "\n", i + 1)
+            i = n if close < 0 else close
+        elif c == "$" and command[i + 1 : i + 2] == "(":
+            end = parens_end(command, i + 2)
+            if end is None:
+                end = quoted_end(command, i + 2)
+                if end is None:
+                    break
+                inners.append(command[i + 2 : end - 1])
+                kept.append(command[last:i] + "$_")
+                last = end
+            i = end
+            continue
+        elif c == '"':
+            quote = None if quote else c
+        elif c == "'" and quote is None:
+            quote = c
+        i += 1
+    kept.append(command[last:])
+    return "".join(kept), inners
+
+
 def judge(command, depth=0):
     """Whether this command text runs something the gate refuses. A backslash and a
     newline join two lines, as the shell reads them; a substitution, a string given
@@ -465,8 +550,9 @@ def judge(command, depth=0):
     command, bodies = heredocs(command)
     if any(judge(body, depth + 1) for body in bodies):
         return True
+    command, cut = cut_quoted_parentheses(command)
     found, masked = substitutions(strip_redirections(command))
-    if any(judge(inner, depth + 1) for inner in found):
+    if any(judge(inner, depth + 1) for inner in cut + found):
         return True
     lexer = shlex.shlex(masked, posix=True, punctuation_chars=";&|()\n")
     lexer.whitespace = " \t\r"

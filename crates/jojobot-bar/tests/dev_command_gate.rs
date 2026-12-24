@@ -358,3 +358,72 @@ fn dev_command_gate_reads_a_heredoc_body_only_where_a_shell_runs_it() {
         .collect();
     assert!(wrongly_allowed.is_empty(), "{wrongly_allowed:?}");
 }
+
+/// The first is a command as it was typed: it ran no cargo and was refused.
+#[test]
+fn dev_command_gate_allows_commands_that_run_no_build() {
+    let commands = [
+        r##"cd /tmp/dev8-art.ZLbOMP/x; for f in moved-*.log falsify-check.log; do echo "== $f"; grep -oE '(MissingFile \{ path: "[^"]*"|RerunIfChangedOutputPathsChanged \{[^}]*\}|stale: changed "[^"]*"|ChangedEnv[^}]*\}|EnvVarChanged \{[^}]*\})' $f | sort | uniq -c | head -12; done
+echo; grep -E '^ *Compiling' moved-check.log
+cd /home/claude/lines/dev8-ci-build-cost-936-work; for c in adapters domain ui exercise mcp bar; do echo "== $c: $(grep -rl 'env!("CARGO_MANIFEST_DIR")\|env!("CARGO_BIN_EXE\|env!("OUT_DIR")' crates/jojobot-$c/src crates/jojobot-$c/tests 2>/dev/null | wc -l) files embed a build path"; done"##,
+        "echo \"$(grep 'a(' alpha)\"",
+        "grep CARGO_TARGET_DIR alpha.sh",
+        "grep -r 'CARGO_TARGET_DIR=' scripts",
+    ];
+    let failures: Vec<_> = commands
+        .iter()
+        .filter(|command| !direct(command).status.success())
+        .collect();
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn dev_command_gate_still_refuses_a_target_directory_and_hidden_builds() {
+    let commands = [
+        r##"python3 - <<'PY'
+p='.forgejo/workflows/targeted.yml'
+s=open(p).read()
+a='''still name {old_root}: {holding}")
+'''
+assert s.count(a)==1
+s=s.replace(a,a+'''          here = (os.getcwd() + "/").encode()
+          print(f"control: {sum(here in p.read_bytes() for p in staged)} of {len(staged)} stripped files name the current root {os.getcwd()}")
+''')
+open(p,'w').write(s)
+PY
+d=$(mktemp -d) && python3 - "$d" <<'PY'
+import sys,textwrap,json,pathlib
+d=pathlib.Path(sys.argv[1])
+s=open('.forgejo/workflows/targeted.yml').read()
+b=textwrap.dedent(s.split('      - name: Measure\n')[1].split('      - if: ${{ !cancelled()')[0].split('run: |\n',1)[1])
+for n in ('units','archive'):
+    (d/f'{n}.py').write_text(b.split(f"cat > {n}.py <<'PY'\n")[1].split('\nPY\n')[0]+'\n')
+m=d/'target/bar/measure'; m.mkdir(parents=True)
+(d/'ct/debug/deps').mkdir(parents=True)
+(d/'main.c').write_text(f'#include <stdio.h>\nint main(){{puts("{d}/x");puts("/old/root/y");return 0;}}\n')
+line=json.dumps({"reason":"compiler-artifact","fresh":False,"target":{"name":"t"},"executable":str(d/'ct/debug/deps/t-1')})
+for n in ('moved-check','moved-rooms','moved-year'): (m/f'{n}.json').write_text(line+'\n')
+PY
+cd "$d" && nix develop /home/claude/lines/dev8-ci-build-cost-936-work -c sh -c 'cc -g main.c -o ct/debug/deps/t-1 && cp ct/debug/deps/t-1 ct/debug/server && CARGO_TARGET_DIR=$PWD/ct nix shell --inputs-from /home/claude/lines/dev8-ci-build-cost-936-work nixpkgs#pigz nixpkgs#zstd -c python3 archive.py /old/root && python3 units.py' 2>&1 | grep -vE 'fetching|warning'; rm -rf "$d""##,
+        "CARGO_TARGET_DIR=/tmp/alpha python3 alpha.py",
+        "CARGO_TARGET_DIR=/tmp/alpha",
+        "CARGO_TARGET_DIR=/tmp/alpha; make dev",
+        "CARGO_TARGET_DIR=/tmp/alpha bash alpha.sh",
+        "CARGO_TARGET_DIR=/tmp/alpha sh -c 'make dev'",
+        "CARGO_TARGET_DIR=/tmp/alpha eval make dev",
+        "CARGO_TARGET_DIR=/tmp/alpha env -S 'make dev'",
+        "CARGO_TARGET_DIR=/tmp/alpha bash <<'E'\nmake dev\nE\n",
+        "CARGO_TARGET_DIR=/tmp/alpha nix develop -c make dev",
+        "CARGO_TARGET_DIR=/tmp/alpha scripts/sabotage file before after -- make narrow CRATE=jojobot-bar",
+        "echo \"$(grep 'a(' alpha)\"; cargo test",
+        "echo \"$(grep 'a(' alpha; cargo test)\"",
+        "echo \"$(grep 'a(\"' alpha)\"; cargo test; echo \"beta\"",
+        "echo \"$(grep 'a(' \"$(cargo test)\")\"",
+        "echo \"$(grep '((' alpha; case beta in a) cargo test;; esac)\"",
+    ];
+    let failures: Vec<_> = commands
+        .iter()
+        .filter(|command| !refused(&direct(command)))
+        .collect();
+    assert!(failures.is_empty(), "{failures:#?}");
+}
