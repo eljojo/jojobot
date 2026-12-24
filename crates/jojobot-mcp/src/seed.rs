@@ -211,13 +211,13 @@ pub async fn ensure_shipped_types(writes: &Writes) -> Result<usize, MemoryError>
 /// **The types a store holds a `must` for.** No write is refused by a type's rule
 /// (rules 634 and 636). A store written before that, or an upgraded one, can still
 /// hold some, and the boot says so once.
-pub async fn types_holding_a_switched_off_rule(reads: &Reads) -> Result<Vec<String>, MemoryError> {
-    Ok(reads
+pub fn types_holding_a_switched_off_rule(reads: &Reads) -> Vec<String> {
+    reads
         .declared_types()
         .into_iter()
         .filter(|declared| declared.must.is_some())
         .map(|declared| declared.name)
-        .collect())
+        .collect()
 }
 
 /// What a seeding attempt did, for the caller to log. Nothing here is an error
@@ -1156,12 +1156,7 @@ mod tests {
     #[tokio::test]
     async fn the_types_that_hold_a_switched_off_rule_are_named() {
         let (memory, _) = ports();
-        assert!(
-            types_holding_a_switched_off_rule(&reads_for(&memory))
-                .await
-                .expect("read")
-                .is_empty()
-        );
+        assert!(types_holding_a_switched_off_rule(&reads_for(&memory)).is_empty());
         let field = jojobot_domain::memory::types::Field::new(
             "witness",
             jojobot_domain::memory::types::ValueType::Text,
@@ -1180,13 +1175,52 @@ mod tests {
             .await
             .expect("declared");
         assert_eq!(
-            types_holding_a_switched_off_rule(&reads_for(&memory))
-                .await
-                .expect("read"),
+            types_holding_a_switched_off_rule(&reads_for(&memory)),
             ["pledge"]
         );
     }
 
+    /// **A seed whose reads cannot be answered says so and writes nothing** (rule 130).
+    /// The State is the reader here: when its rail cannot answer, a bot or the instance
+    /// record that exists is not "missing", so seeding on it would write over what the
+    /// State could not show. Each is told as unreachable, and the store holds nothing
+    /// the seed made.
+    #[tokio::test]
+    async fn a_seed_over_reads_that_cannot_answer_is_unreachable_and_writes_nothing() {
+        let (memory, mailboxes) = ports();
+        let closed = Reads::new(
+            memory
+                .reads
+                .claims_lender()
+                .expect("the world lends a State"),
+            Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
+        );
+
+        assert!(
+            matches!(
+                ensure_default_identity(&writes_for(&memory), &closed, &mailboxes).await,
+                Seeded::Unreachable(_)
+            ),
+            "a bot the State could not show is not a bot that is missing"
+        );
+        assert!(
+            matches!(
+                ensure_instance_record(&writes_for(&memory), &closed).await,
+                Seeded::Unreachable(_)
+            ),
+            "an instance record the State could not show is not a record that is missing"
+        );
+        for kind in [EntityKind::BOT, EntityKind::TOPIC] {
+            assert!(
+                memory
+                    .reads
+                    .list_entities(Some(kind))
+                    .expect("list ok")
+                    .is_empty(),
+                "the seed wrote a {kind:?} over reads that could not answer"
+            );
+        }
+    }
     struct ResemblerBeforeOverride {
         inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
         harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
