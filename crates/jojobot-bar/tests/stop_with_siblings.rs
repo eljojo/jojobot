@@ -171,10 +171,7 @@ fn watcher_does_not_stop_its_job_for_a_failed_own_crates_job() {
         ];
         let (posts, _, stderr, code) = watched(name, &jobs, "sleep 3");
         assert_eq!(posts, "", "the run was cancelled: {posts:?}");
-        assert_eq!(
-            code, 0,
-            "a red {name} job stopped its sibling: {stderr:?}"
-        );
+        assert_eq!(code, 0, "a red {name} job stopped its sibling: {stderr:?}");
     }
 }
 

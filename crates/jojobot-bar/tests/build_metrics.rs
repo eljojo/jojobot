@@ -111,6 +111,7 @@ fn samples(text: &str) -> Vec<(String, BTreeMap<String, String>, f64)> {
                         "nix-build",
                         "flake-check",
                         "build",
+                        "benchmark",
                         "check",
                         "year",
                         "dev",
@@ -172,14 +173,15 @@ fn samples(text: &str) -> Vec<(String, BTreeMap<String, String>, f64)> {
 
 #[test]
 fn build_metrics_exposition_is_parseable_and_every_label_is_from_a_closed_set() {
-    let text = render(&serde_json::json!({
+    let mut payload = serde_json::json!({
         "workflow": "branch", "job": "report", "ref": "refs/heads/dev-sol3-slos-923-work",
         "runner": "homer.example.invalid",
         "samples": [
             {"metric": "duration", "step": "job", "outcome": "success", "seconds": 12.5},
             {"metric": "first_failure", "step": "test", "outcome": "failure", "seconds": 23.25}
         ]
-    }));
+    });
+    let text = render(&payload);
     let parsed = samples(&text);
     assert_eq!(
         parsed.len(),
@@ -192,6 +194,9 @@ fn build_metrics_exposition_is_parseable_and_every_label_is_from_a_closed_set() 
     assert_eq!(parsed[0].2, 12.5);
     assert_eq!(parsed[1].0, "jojobot_build_first_failure_seconds");
     assert_eq!(parsed[1].2, 23.25);
+
+    payload["job"] = serde_json::json!("benchmark");
+    assert_eq!(samples(&render(&payload))[0].1["job"], "benchmark");
 
     let hostile = render(&serde_json::json!({
         "workflow": "a-new-workflow", "job": "private-card", "ref": "a-private-branch",
