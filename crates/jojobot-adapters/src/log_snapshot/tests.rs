@@ -229,6 +229,54 @@ fn projection(state: &State) -> Vec<u8> {
     serde_json::to_vec(state).unwrap()
 }
 
+#[tokio::test]
+async fn compressed_snapshots_restore_and_replay_when_damaged() {
+    let _counting = FINGERPRINT_SKIPS.lock().await;
+    let log = InMemoryLog::default();
+    prefix(&log, "homer").await;
+    let replayed = boot(&log).await.unwrap();
+    let expected = projection(&replayed.replica.projection);
+    // Both replay publication and publication from the serving State use the format.
+    for serving in [false, true] {
+        if serving {
+            take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
+                .await
+                .unwrap();
+        }
+        let good = log.load_snapshot().await.unwrap().unwrap();
+        assert!(
+            good.blob.len() < expected.len(),
+            "snapshot is not compressed"
+        );
+        assert_eq!(good.snapshot_format_version, 2);
+        let restored = boot(&log).await.unwrap();
+        assert!(restored.report.from_snapshot);
+        assert_eq!(projection(&restored.replica.projection), expected);
+
+        for (damage, reason) in [
+            (0, Skip::Length),
+            (1, Skip::Checksum),
+            (2, Skip::Unreadable),
+        ] {
+            let mut broken = good.clone();
+            if damage == 0 {
+                broken.blob.truncate(broken.blob.len() / 2);
+            } else {
+                broken.blob[0] ^= 0xff;
+                if damage == 2 {
+                    broken.checksum = Sha256::digest(&broken.blob).into();
+                }
+            }
+            log.replace_snapshot(Some(broken));
+            assert_eq!(reason_of(&log).await, Some(reason));
+            let recovered = boot(&log).await.unwrap();
+            assert!(!recovered.report.from_snapshot);
+            assert_eq!(projection(&recovered.replica.projection), expected);
+        }
+        log.replace_snapshot(Some(good));
+    }
+}
+
 /// Actual snapshots from two different prefixes make accepting a bad snapshot
 /// observably wrong. Every refusal row must replay the whole log, while the
 /// valid row must skip its prefix and preserve both families and their tail.
