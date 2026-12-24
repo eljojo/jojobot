@@ -1272,6 +1272,10 @@ fn release_gate_retires_the_second_workflow_and_bar_arm_skip() {
 /// job that downloads one (a delete under a reader would fail it), runs whether
 /// they passed or not, and never changes the run's verdict. **Every large upload
 /// is kept one day at most**, the fallback if the job never runs.
+///
+/// **Two records are small and are kept longer:** the bar's logs, and
+/// `served-texts`, the run's only copy of the texts a model reads, because the
+/// repository keeps none.
 #[test]
 fn a_run_ends_by_deleting_the_large_artifacts_it_uploaded() {
     for workflow in ["pull-request", "branch"] {
@@ -1338,7 +1342,7 @@ fn a_run_ends_by_deleting_the_large_artifacts_it_uploaded() {
                 .lines()
                 .find_map(|l| l.trim().strip_prefix("name: "))
                 .unwrap();
-            if name.starts_with("bar-logs-") {
+            if name.starts_with("bar-logs-") || name == "served-texts" {
                 continue;
             }
             let sweep = std::fs::read_to_string(root().join("scripts/artifact-sweep")).unwrap();
