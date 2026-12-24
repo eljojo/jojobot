@@ -1,0 +1,11 @@
+--- a/crates/jojobot-mcp/src/memory/put_document.rs
++++ b/crates/jojobot-mcp/src/memory/put_document.rs
+@@ -395,7 +395,7 @@
+             }
+             let last = facts.len() - 1;
+             if let Some(mut edges) = edges_of(&facts[last]) {
+-                edges.tail = document::tail_before(&edges.tail, next_lead.as_deref());
++                let _ = next_lead;
+                 facts[last]
+                     .fields
+                     .insert(document::EDGES.to_string(), edges.encode());

@@ -1,0 +1,11 @@
+--- a/crates/jojobot-mcp/src/memory/recall.rs
++++ b/crates/jojobot-mcp/src/memory/recall.rs
+@@ -3864,7 +3864,7 @@
+         // again finds nothing, and where to keep what the session worked out.**
+         // Shared with `search`, so the ledger row is spent once across both.
+         let mut empty_type_layers = Vec::new();
+-        if nothing_selected && let Some(declared) = asked_answers.as_ref() {
++        if let Some(declared) = asked_answers.as_ref() {
+             let select = &query.select;
+             let only_narrowing = select.subject.is_none()
+                 && select.kind.is_none()

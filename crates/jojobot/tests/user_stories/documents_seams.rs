@@ -85,3 +85,15 @@ async fn a_move_that_closes_a_gap_leaves_the_neighbours_joined() {
     );
     assert_resplits(&session, "document:homer", 3).await;
 }
+
+/// An inserted section with no final line feed keeps the next heading apart.
+#[tokio::test]
+async fn a_put_between_two_sections_keeps_the_next_heading_apart() {
+    let (_story, session) = Story::begin_with_session("bot:gamma").await;
+    session.add("document:homer", "Fryer manual").await;
+    put(&session, "document:homer", None, "# A\ntext\n\n## B\nb").await;
+    let a = addresses(&session, "document:homer").await[0].clone();
+    put(&session, "document:homer", Some(&a), "## X\nx").await;
+    assert_eq!(text(&session, "document:homer").await, "# A\ntext\n\n## X\nx\n\n## B\nb");
+    assert_resplits(&session, "document:homer", 3).await;
+}

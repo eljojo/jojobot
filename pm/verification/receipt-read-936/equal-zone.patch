@@ -1,0 +1,10 @@
+--- a/crates/jojobot-mcp/src/orientation/instance_zone.rs
++++ b/crates/jojobot-mcp/src/orientation/instance_zone.rs
+@@ -252,7 +252,6 @@
+     // whole run and nothing else would show it. The boot is not refused for it.
+     if let (ZoneFrom::Session, Some(sent), Some(held), Some(object)) =
+         (from, zone, instance.name(), answer.as_object_mut())
+-        && sent != held
+     {
+         object.insert(
+             "note".into(),

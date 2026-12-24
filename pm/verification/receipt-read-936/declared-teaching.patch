@@ -1,0 +1,10 @@
+--- a/crates/jojobot-mcp/src/teaching.rs
++++ b/crates/jojobot-mcp/src/teaching.rs
+@@ -603,7 +603,6 @@
+ ) -> Vec<crate::answer::compose::Layer> {
+     if caller.is_none()
+         || !only_narrowing
+-        || declared.origin != jojobot_domain::memory::types::Origin::Shipped
+     {
+         return Vec::new();
+     }

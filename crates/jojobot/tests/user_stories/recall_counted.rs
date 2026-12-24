@@ -72,6 +72,9 @@ async fn a_counted_selection_says_what_sits_under_each_object_and_when_it_was_wr
         .await
         .json();
     let board = object(&counted, BOARD);
+    assert_eq!(board["children"]["count"], 1, "{board}");
+    assert_eq!(board["children"]["archived"], 1, "{board}");
+    assert_eq!(board["children"]["subtree"], 2, "{board}");
     let board_written = instant(board);
     assert!(
         board_written < before_the_capture,
