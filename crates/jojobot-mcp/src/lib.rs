@@ -644,6 +644,7 @@ impl ServerHandler for Jojobot {
         request: CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        let started = std::time::Instant::now();
         // Read before dispatch consumes the request. **The verb is counted under
         // its own name or under none**: a name the router does not serve is
         // text a caller chose, and a counter keyed by it would grow with it.
@@ -671,7 +672,6 @@ impl ServerHandler for Jojobot {
             .then(|| argument("bot").and_then(|bot| bot.as_str()))
             .flatten()
             .and_then(|bot| crate::memory::parse::named_bot(Some(bot)).ok().flatten());
-        let started = std::time::Instant::now();
         let setting = self.token_saving(call.caller());
         #[cfg(test)]
         let setting = setting.with_composition_counter(self.compositions);
@@ -684,11 +684,12 @@ impl ServerHandler for Jojobot {
                 ),
             )
             .await;
-        self.observe_call(&verb, &result, started.elapsed());
         if counted {
             let caller = call.resolved.ok().flatten();
-            self.count_call(verb, caller, named_bot, &result).await;
+            self.count_call(verb.clone(), caller, named_bot, &result)
+                .await;
         }
+        self.observe_call(&verb, &result, started.elapsed());
         result
     }
 

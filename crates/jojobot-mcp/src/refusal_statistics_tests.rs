@@ -366,3 +366,56 @@ async fn latency_repeated_and_concurrent_calls_sample_each_answer_once() {
         1
     );
 }
+
+/// Date preparation is awaited before answering, so it belongs inside the sample.
+#[tokio::test]
+async fn latency_awaited_date_preparation_is_in_the_sample() {
+    use crate::observe::{CallEnd, CallObserver};
+    use std::{
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+    #[derive(Default)]
+    struct Observed(Mutex<Vec<(Duration, Instant)>>);
+    impl CallObserver for Observed {
+        fn call_answered(&self, _: &str, _: CallEnd, _: &str, elapsed: Duration) {
+            self.0.lock().unwrap().push((elapsed, Instant::now()));
+        }
+    }
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::new(Observed::default());
+    let server = served_by_otto().await;
+    let server = server
+        .clone()
+        .with_reads(server.reads.clone().with_subject_fault({
+            let reads = reads.clone();
+            move |read, subject| {
+                if read == "fields" && subject == "topic:instance" {
+                    let started = Instant::now();
+                    std::thread::sleep(Duration::from_millis(10));
+                    reads.lock().unwrap().push((started, Instant::now()));
+                }
+                Ok(())
+            }
+        }))
+        .with_call_observer(observed.clone());
+    let body = call(&server, "ping", json!({})).await;
+    assert_eq!(body["status"], "ok", "{body}");
+    let reads = reads.lock().unwrap();
+    assert!(
+        !reads.is_empty(),
+        "the unstated day reads the instance zone"
+    );
+    let samples = observed.0.lock().unwrap();
+    let [(elapsed, answered)] = samples.as_slice() else {
+        panic!("one sample: {samples:?}")
+    };
+    assert!(
+        *answered >= reads.last().unwrap().1,
+        "the sample was taken before the awaited date read finished"
+    );
+    assert!(
+        answered.checked_sub(*elapsed).unwrap() <= reads[0].0,
+        "the sample excludes awaited date preparation"
+    );
+}
