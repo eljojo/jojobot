@@ -712,19 +712,24 @@ impl CallObserver for Metrics {
     }
 }
 
-impl jojobot_adapters::observe::Observer for Metrics {
-    fn finished(
+impl jojobot_domain::log::watch::Watch for Metrics {
+    fn ended(
         &self,
-        operation: jojobot_adapters::observe::Operation,
-        outcome: jojobot_adapters::observe::Outcome,
+        rail: jojobot_domain::log::watch::Rail,
+        operation: jojobot_domain::log::watch::Operation,
+        outcome: jojobot_domain::log::watch::End,
         elapsed: Duration,
     ) {
         let labels = StoreEnd {
-            rail: operation.rail(),
-            operation: operation.name(),
-            outcome: outcome.as_str(),
+            rail: rail.as_str(),
+            operation: operation.as_str(),
+            outcome: match outcome {
+                jojobot_domain::log::watch::End::Ok => "ok",
+                jojobot_domain::log::watch::End::Refused => "refused",
+                jojobot_domain::log::watch::End::StoreError => "store_error",
+            },
         };
-        if outcome == jojobot_adapters::observe::Outcome::StoreError {
+        if outcome == jojobot_domain::log::watch::End::StoreError {
             self.store_errors.get_or_create(&labels).inc();
         }
         self.store_duration

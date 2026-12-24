@@ -167,7 +167,7 @@ impl Teachings for CountedTeachings {
         at: Timestamp,
     ) -> Result<std::collections::BTreeSet<String>, TeachingError> {
         self.calls.hit(
-            super::observe::TeachingOperation::FirstContacts.as_str(),
+            jojobot_domain::log::watch::Operation::FirstContacts.as_str(),
             Kind::Write,
         );
         let landed = self.inner.first_contacts(sid, domains, at).await;
@@ -183,7 +183,7 @@ impl Teachings for CountedTeachings {
         at: Timestamp,
     ) -> Result<std::collections::BTreeSet<String>, TeachingError> {
         self.calls.hit(
-            super::observe::TeachingOperation::SelectContacts.as_str(),
+            jojobot_domain::log::watch::Operation::SelectContacts.as_str(),
             Kind::Write,
         );
         let landed = self.inner.select_contacts(sid, domains, select, at).await;

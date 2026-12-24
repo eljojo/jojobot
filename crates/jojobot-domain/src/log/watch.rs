@@ -18,14 +18,16 @@ pub enum Rail {
     Mailboxes,
     Sessions,
     Requests,
+    Teachings,
 }
 
 impl Rail {
-    pub const ALL: [Rail; 4] = [
+    pub const ALL: [Rail; 5] = [
         Rail::Memory,
         Rail::Mailboxes,
         Rail::Sessions,
         Rail::Requests,
+        Rail::Teachings,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -34,6 +36,7 @@ impl Rail {
             Rail::Mailboxes => "mailboxes",
             Rail::Sessions => "sessions",
             Rail::Requests => "requests",
+            Rail::Teachings => "teachings",
         }
     }
 
@@ -58,16 +61,28 @@ pub enum Operation {
     Parts,
     Fill,
     Finish,
+    FirstContact,
+    FirstContacts,
+    SelectContacts,
+    HasContact,
+    Forget,
+    Taught,
 }
 
 impl Operation {
-    pub const ALL: [Operation; 6] = [
+    pub const ALL: [Operation; 12] = [
         Operation::Read,
         Operation::Write,
         Operation::Lookup,
         Operation::Parts,
         Operation::Fill,
         Operation::Finish,
+        Operation::FirstContact,
+        Operation::FirstContacts,
+        Operation::SelectContacts,
+        Operation::HasContact,
+        Operation::Forget,
+        Operation::Taught,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -78,6 +93,12 @@ impl Operation {
             Operation::Parts => "parts",
             Operation::Fill => "fill",
             Operation::Finish => "finish",
+            Operation::FirstContact => "first_contact",
+            Operation::FirstContacts => "first_contacts",
+            Operation::SelectContacts => "select_contacts",
+            Operation::HasContact => "has_contact",
+            Operation::Forget => "forget",
+            Operation::Taught => "taught",
         }
     }
 }
@@ -150,13 +171,7 @@ impl Watched {
         }
     }
 
-    pub(crate) fn ended(
-        &self,
-        rail: Option<Rail>,
-        operation: Operation,
-        end: End,
-        started: Instant,
-    ) {
+    pub fn ended(&self, rail: Option<Rail>, operation: Operation, end: End, started: Instant) {
         let Some(rail) = rail else { return };
         let elapsed = started.elapsed();
         for watch in &self.0 {

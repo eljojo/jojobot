@@ -160,7 +160,7 @@ async fn main() -> anyhow::Result<()> {
     });
     let observation = metrics
         .as_ref()
-        .map(|metrics| jojobot_adapters::observe::Observation::new(metrics.clone()))
+        .map(|metrics| jojobot_domain::log::watch::Watched::by(metrics.clone()))
         .unwrap_or_default();
     let booted = Box::pin(jojobot::wiring::boot_store_observed(
         &dir,

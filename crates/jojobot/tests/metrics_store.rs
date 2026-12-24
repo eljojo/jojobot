@@ -165,39 +165,42 @@ async fn session_write(
 }
 
 /// Both successful and failed calls pass through the assembly's observation
-/// boundary. A State that cannot be lent and a closed pool reproduce real adapter
-/// errors without a server.
+/// boundary. A State that cannot be lent and an unsettled append reproduce real
+/// adapter errors without a server.
 async fn observed_calls() -> String {
-    use jojobot_adapters::observe::Observation;
+    use jojobot_domain::log::watch::Watched;
     use jojobot_domain::request::{Receipt, Request as Asked, RequestId};
+    use jojobot_domain::teaching::Teachings;
 
     let metrics = Arc::new(Metrics::new());
-    let observation = Observation::new(metrics.clone());
+    let observation = Watched::by(metrics.clone());
     let memory =
         jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     let mailboxes = memory.mail.clone();
-    let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
+    let teachings = jojobot_adapters::teaching_log::LoggedTeachings::on_writer(memory.writer())
+        .watched_by(observation.clone());
     let sid = Sid("hmr1".into());
-
+    assert!(!teachings.has_contact(&sid, "quartzite").await.unwrap());
+    use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
+    let log = InMemoryLog::default();
+    let failed = jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(log.clone()), &[])
+        .await
+        .unwrap();
+    log.inject(Fault::DelayedCommit).await;
     assert!(
-        !observation
-            .teachings(teachings)
-            .has_contact(&sid, "quartzite")
+        failed
+            .first_contact(&sid, "quartzite", jiff::Timestamp::UNIX_EPOCH)
             .await
-            .unwrap()
+            .is_err()
     );
-
-    let failed_teachings = jojobot_adapters::counted_rails::CountedTeachings::new(Arc::new(
-        jojobot_domain::teaching::testing::InMemoryTeachings::new(),
-    ));
-    failed_teachings.calls.set_unreachable(true);
     assert!(
-        observation
-            .teachings(Arc::new(failed_teachings))
+        failed
+            .watched_by(observation.clone())
             .has_contact(&sid, "quartzite")
             .await
             .is_err()
     );
+    log.finish_delayed(false).await;
 
     let marge = EntityId("bot:marge".into());
     for (writes, answers) in [
@@ -210,7 +213,7 @@ async fn observed_calls() -> String {
         ),
     ] {
         let made = writes
-            .watched_by(observation.watched())
+            .watched_by(observation.clone())
             .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
             .await;
         assert_eq!(made.is_ok_and(|made| made.written().is_some()), answers);
@@ -219,7 +222,7 @@ async fn observed_calls() -> String {
         ((*memory.mail).clone(), true),
         (jojobot_domain::log::testing::unlent_mail(), false),
     ] {
-        let mail = mail.watched_by(observation.watched());
+        let mail = mail.watched_by(observation.clone());
         assert_eq!(mail.list_mailboxes().await.is_ok(), answers);
         assert_eq!(
             mail.create_mailbox(&MailboxName("quartzite".into()), &marge, None)
@@ -245,7 +248,7 @@ async fn observed_calls() -> String {
         ((*memory.requests()).clone(), true),
         (jojobot_domain::log::testing::unlent_requests(), false),
     ] {
-        let ledger = ledger.watched_by(observation.watched());
+        let ledger = ledger.watched_by(observation.clone());
         let id = &asked.request.id;
         assert_eq!(ledger.lookup(&marge, id).await.is_ok(), answers);
         assert_eq!(ledger.parts(&marge, id).await.is_ok(), answers);
@@ -377,10 +380,10 @@ async fn metrics_store_observer_times_the_requests_rail() {
 #[tokio::test]
 async fn metrics_store_observer_tells_a_refused_write_from_a_store_error() {
     let metrics = Arc::new(Metrics::new());
-    let observation = jojobot_adapters::observe::Observation::new(metrics.clone());
+    let observation = jojobot_domain::log::watch::Watched::by(metrics.clone());
     let mail = (*mail_fixture().await)
         .clone()
-        .watched_by(observation.watched());
+        .watched_by(observation.clone());
     session_write(&mail.sessions(), true)
         .await
         .expect_err("the write is refused");
@@ -397,6 +400,41 @@ async fn metrics_store_observer_tells_a_refused_write_from_a_store_error() {
         )
     });
     assert_eq!(ends, [None, Some(1.0), None], "{text}");
+}
+
+#[tokio::test]
+async fn metrics_store_first_contact_keeps_its_inner_lookup_untimed() {
+    use jojobot_domain::teaching::Teachings;
+    let metrics = Arc::new(Metrics::new());
+    let ledger = jojobot_adapters::teaching_log::LoggedTeachings::open(
+        Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+        &[],
+    )
+    .await
+    .unwrap();
+    let ledger = ledger.watched_by(jojobot_domain::log::watch::Watched::by(metrics.clone()));
+    let sid = Sid("hmr1".into());
+    for expected in [true, false] {
+        assert_eq!(
+            ledger
+                .first_contact(&sid, "quartzite", jiff::Timestamp::UNIX_EPOCH)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    let text = scrape(metrics.clone(), ports().await).await;
+    assert_eq!(
+        timed(&text, "teachings", "first_contact"),
+        [Some(2.0), None, None]
+    );
+    assert_eq!(timed(&text, "teachings", "has_contact"), [None, None, None]);
+    assert!(ledger.has_contact(&sid, "quartzite").await.unwrap());
+    let text = scrape(metrics, ports().await).await;
+    assert_eq!(
+        timed(&text, "teachings", "has_contact"),
+        [Some(1.0), None, None]
+    );
 }
 
 /// How many operations of `rail` were timed at each end: ok, refused, store error.
@@ -439,9 +477,9 @@ async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_stor
     let mut miscounted = Vec::new();
     for error in [LogError::Indeterminate, LogError::Conflict] {
         let metrics = Arc::new(Metrics::new());
-        let observation = jojobot_adapters::observe::Observation::new(metrics.clone());
+        let observation = jojobot_domain::log::watch::Watched::by(metrics.clone());
 
-        let mail = unsettled_mail(error.clone()).watched_by(observation.watched());
+        let mail = unsettled_mail(error.clone()).watched_by(observation.clone());
         let made = mail
             .create_mailbox(&MailboxName("quartzite".into()), &marge, None)
             .await;
@@ -462,13 +500,13 @@ async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_stor
             "{error:?}: {written:?}"
         );
 
-        let ledger = unsettled_requests(error.clone()).watched_by(observation.watched());
+        let ledger = unsettled_requests(error.clone()).watched_by(observation.clone());
         assert!(ledger.lookup(&marge, id).await.is_err());
         assert!(ledger.parts(&marge, id).await.is_err());
         assert!(ledger.fill(&asked, "marble").await.is_err());
         assert!(ledger.finish(&asked, "marble").await.is_err());
 
-        let writes = unsettled_writes(error.clone()).watched_by(observation.watched());
+        let writes = unsettled_writes(error.clone()).watched_by(observation.clone());
         let made = writes
             .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
             .await;
@@ -542,8 +580,8 @@ async fn metrics_store_observer_counts_one_read_of_a_mailbox_once() {
     // The first read takes the message; the second finds nothing to take.
     let mut counted = Vec::new();
     let metrics = Arc::new(Metrics::new());
-    let observation = jojobot_adapters::observe::Observation::new(metrics.clone());
-    let mail = (*memory.mail).clone().watched_by(observation.watched());
+    let observation = jojobot_domain::log::watch::Watched::by(metrics.clone());
+    let mail = (*memory.mail).clone().watched_by(observation.clone());
     assert!(mail.changes().is_some());
     for seen_before in [false, true] {
         let delivery = mail

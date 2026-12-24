@@ -335,7 +335,7 @@ pub async fn boot_store_pushing(
         port,
         clock,
         pushing,
-        jojobot_adapters::observe::Observation::default(),
+        jojobot_domain::log::watch::Watched::default(),
     ))
     .await
 }
@@ -346,7 +346,7 @@ pub async fn boot_store_observed(
     port: u16,
     clock: Clock,
     pushing: bool,
-    observation: jojobot_adapters::observe::Observation,
+    observation: jojobot_domain::log::watch::Watched,
 ) -> anyhow::Result<Booted> {
     // **The SQL store jojobot runs itself**, brought up and migrated before
     // anything else is wired.
@@ -561,7 +561,7 @@ pub async fn boot_store_observed(
     .map_err(|error| anyhow::anyhow!("SESSIONS IMPORT UNAVAILABLE — {error}"))?;
     let mail = Mail::over_log(served.writer().family_port(), clock)
         .serialised_by(served.writer().serial())
-        .watched_by(observation.watched());
+        .watched_by(observation.clone());
     let bare_mail_store = Arc::new(if pushing { mail.pushing() } else { mail });
     // **Teaching is served from the event log.** The log's connection holds the
     // one-writer lock, so a second process cannot start beside this one.
@@ -570,7 +570,7 @@ pub async fn boot_store_observed(
             .await
             .map_err(|e| anyhow::anyhow!("TEACHING LEDGER UNAVAILABLE — {e}"))?;
     tracing::info!("teaching ledger: open over the event log");
-    let teachings: Arc<dyn Teachings> = observation.teachings(Arc::new(logged_teachings));
+    let teachings: Arc<dyn Teachings> = Arc::new(logged_teachings.watched_by(observation.clone()));
 
     // **Wrapped in the same decorators the story harness shares** — see this
     // module's own doc.
@@ -601,7 +601,7 @@ pub async fn boot_store_observed(
     // the mcp layer times the verb a caller named.
     let writes = served
         .writes(clock, &heartbeat)
-        .watched_by(observation.watched());
+        .watched_by(observation.clone());
 
     let registry = timed(
         "startup-passes",
@@ -658,7 +658,7 @@ pub async fn boot_store_observed(
             served
                 .writer()
                 .requests(clock)
-                .watched_by(observation.watched()),
+                .watched_by(observation.clone()),
         ),
         clock,
         writer: served.writer(),

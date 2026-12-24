@@ -321,10 +321,8 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
                 "rail" => STORE_RAILS.contains(&value.as_str()),
                 "site" => SEAM_SITES.contains(&value.as_str()),
                 "operation" => {
-                    use jojobot_adapters::observe::TeachingOperation;
                     use jojobot_domain::log::watch::Operation;
-                    TeachingOperation::ALL.iter().any(|op| op.as_str() == value)
-                        || Operation::ALL.iter().any(|op| op.as_str() == value)
+                    Operation::ALL.iter().any(|op| op.as_str() == value)
                 }
                 "kind" => {
                     jojobot_domain::memory::kinds::SHIPPED.contains(&value.as_str())

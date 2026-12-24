@@ -12,6 +12,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use jojobot_domain::log::Position;
 use jojobot_domain::log::projection::Member;
+use jojobot_domain::log::watch::{End, Operation, Rail, Watched};
 use jojobot_domain::session::Sid;
 use jojobot_domain::teaching::events::{Prepared, Refused, RunId, State, TeachingEvent};
 use jojobot_domain::teaching::{TeachingError, Teachings};
@@ -102,6 +103,7 @@ pub async fn import_marks(pool: &sqlx::MySqlPool) -> Result<Vec<Mark>, TeachingE
 pub struct LoggedTeachings {
     writer: Writer,
     seam: Arc<Seam>,
+    watched: Watched,
 }
 
 fn run(sid: &Sid) -> RunId {
@@ -117,11 +119,37 @@ fn refused(error: LedgerError) -> TeachingError {
 }
 
 impl LoggedTeachings {
+    pub fn watched_by(mut self, watched: Watched) -> Self {
+        self.watched = watched;
+        self
+    }
+
+    async fn observed<T>(
+        &self,
+        operation: Operation,
+        future: impl std::future::Future<Output = Result<T, TeachingError>>,
+    ) -> Result<T, TeachingError> {
+        let started = std::time::Instant::now();
+        let result = future.await;
+        let end = match &result {
+            Ok(_) => End::Ok,
+            Err(TeachingError::Refused(_)) => End::Refused,
+            Err(_) => End::StoreError,
+        };
+        self.watched
+            .ended(Some(Rail::Teachings), operation, end, started);
+        result
+    }
+
     /// The same State and queue as the case's other handles, as in production.
     #[cfg(any(test, feature = "testing"))]
     pub fn on_writer(writer: Writer) -> Self {
         let seam = writer.seam().expect("the writer's log is open");
-        Self { writer, seam }
+        Self {
+            writer,
+            seam,
+            watched: Watched::default(),
+        }
     }
 
     /// **Open over a log of its own**, for a case that has no writer's seam.
@@ -144,7 +172,11 @@ impl LoggedTeachings {
     /// Serve from `seam`. When its log holds no batch, append `marks` as the first one, in
     /// `(sid, domain)` order, each with its own `taught_at`.
     async fn over(writer: Writer, seam: Arc<Seam>, marks: &[Mark]) -> Result<Self, TeachingError> {
-        let this = Self { writer, seam };
+        let this = Self {
+            writer,
+            seam,
+            watched: Watched::default(),
+        };
         if this.seam.applied() == Some(Position::default()) && !marks.is_empty() {
             let mut marks = marks.to_vec();
             marks.sort_by(|a, b| (&a.sid, &a.domain).cmp(&(&b.sid, &b.domain)));
@@ -161,6 +193,44 @@ impl LoggedTeachings {
                 .await?;
         }
         Ok(this)
+    }
+
+    async fn select(
+        &self,
+        sid: &Sid,
+        domains: &[String],
+        select: jojobot_domain::teaching::ContactSelection,
+        at: Timestamp,
+    ) -> Result<BTreeSet<String>, TeachingError> {
+        let (run, domains) = (run(sid), domains.to_vec());
+        let untaught: Option<BTreeSet<String>> = self.seam.read_teaching(|state| {
+            let untaught = domains.iter().filter(|d| !state.has_contact(&run, d));
+            untaught.cloned().collect()
+        });
+        let select = match untaught {
+            Some(untaught) => {
+                // **A selection that keeps nothing writes nothing**, so it does not wait
+                // behind an unrelated write on the shared writer.
+                let kept = select(&untaught);
+                if kept.is_empty() {
+                    return Ok(kept);
+                }
+                // Another call may teach a kept domain before the writer admits this one, so
+                // the choice stands only over the same candidates.
+                Box::new(move |current: &BTreeSet<String>| {
+                    if *current == untaught {
+                        kept.clone()
+                    } else {
+                        select(current)
+                    }
+                })
+            }
+            None => select,
+        };
+        self.write(Some(at), move |state| {
+            state.select_contacts(&run, &domains, select, at)
+        })
+        .await
     }
 
     /// **Decide over the State and append what was decided**, in the writer's queue. The
@@ -204,15 +274,35 @@ impl Teachings for LoggedTeachings {
         domain: &str,
         at: Timestamp,
     ) -> Result<bool, TeachingError> {
-        // **A pair already held writes nothing**, so it does not wait behind an unrelated
-        // write on the shared writer.
-        if let Ok(true) = self.has_contact(sid, domain).await {
-            return Ok(false);
-        }
-        let (run, domain) = (run(sid), domain.to_string());
-        self.write(Some(at), move |state| {
-            state.first_contact(&run, &domain, at)
+        self.observed(Operation::FirstContact, async {
+            // **A pair already held writes nothing**, so it does not wait behind an unrelated
+            // write on the shared writer.
+            if self
+                .seam
+                .read_teaching(|state| state.has_contact(&run(sid), domain))
+                == Some(true)
+            {
+                return Ok(false);
+            }
+            let (run, domain) = (run(sid), domain.to_string());
+            self.write(Some(at), move |state| {
+                state.first_contact(&run, &domain, at)
+            })
+            .await
         })
+        .await
+    }
+
+    async fn first_contacts(
+        &self,
+        sid: &Sid,
+        domains: &[String],
+        at: Timestamp,
+    ) -> Result<BTreeSet<String>, TeachingError> {
+        self.observed(
+            Operation::FirstContacts,
+            self.select(sid, domains, Box::new(|untaught| untaught.clone()), at),
+        )
         .await
     }
 
@@ -223,57 +313,42 @@ impl Teachings for LoggedTeachings {
         select: jojobot_domain::teaching::ContactSelection,
         at: Timestamp,
     ) -> Result<BTreeSet<String>, TeachingError> {
-        let (run, domains) = (run(sid), domains.to_vec());
-        let untaught: Option<BTreeSet<String>> = self.seam.read_teaching(|state| {
-            let untaught = domains.iter().filter(|d| !state.has_contact(&run, d));
-            untaught.cloned().collect()
-        });
-        let select = match untaught {
-            Some(untaught) => {
-                // **A selection that keeps nothing writes nothing**, so it does not wait
-                // behind an unrelated write on the shared writer.
-                let kept = select(&untaught);
-                if kept.is_empty() {
-                    return Ok(kept);
-                }
-                // Another call may teach a kept domain before the writer admits this one, so
-                // the choice stands only over the same candidates.
-                Box::new(move |current: &BTreeSet<String>| {
-                    if *current == untaught {
-                        kept.clone()
-                    } else {
-                        select(current)
-                    }
-                })
-            }
-            None => select,
-        };
-        self.write(Some(at), move |state| {
-            state.select_contacts(&run, &domains, select, at)
-        })
+        self.observed(
+            Operation::SelectContacts,
+            self.select(sid, domains, select, at),
+        )
         .await
     }
 
     async fn has_contact(&self, sid: &Sid, domain: &str) -> Result<bool, TeachingError> {
-        self.seam
-            .read_teaching(|state| state.has_contact(&run(sid), domain))
-            .ok_or(TeachingError::Indeterminate)
+        self.observed(Operation::HasContact, async {
+            self.seam
+                .read_teaching(|state| state.has_contact(&run(sid), domain))
+                .ok_or(TeachingError::Indeterminate)
+        })
+        .await
     }
 
     async fn forget(&self, sid: &Sid) -> Result<(), TeachingError> {
-        let run = run(sid);
-        self.write(None, move |state| Ok(state.forget(&run))).await
+        self.observed(Operation::Forget, async {
+            let run = run(sid);
+            self.write(None, move |state| Ok(state.forget(&run))).await
+        })
+        .await
     }
 
     async fn taught(&self) -> Result<Option<Vec<(Sid, String)>>, TeachingError> {
-        self.seam
-            .read_teaching(|state| {
-                state
-                    .taught()
-                    .map(|(run, domain)| (Sid(run.0.clone()), domain.clone()))
-                    .collect()
-            })
-            .map(Some)
-            .ok_or(TeachingError::Indeterminate)
+        self.observed(Operation::Taught, async {
+            self.seam
+                .read_teaching(|state| {
+                    state
+                        .taught()
+                        .map(|(run, domain)| (Sid(run.0.clone()), domain.clone()))
+                        .collect()
+                })
+                .map(Some)
+                .ok_or(TeachingError::Indeterminate)
+        })
+        .await
     }
 }
