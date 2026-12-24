@@ -44,19 +44,6 @@ index 0000000..3cc4dd6
 +        .says("\"kiln_label\":\"second-glaze\"")
 +        .never_says("first-glaze");
 +}
-diff --git a/crates/jojobot/tests/user_stories.rs b/crates/jojobot/tests/user_stories.rs
-index 68b2392..ac7bc78 100644
---- a/crates/jojobot/tests/user_stories.rs
-+++ b/crates/jojobot/tests/user_stories.rs
-@@ -208,6 +208,8 @@ mod kept_marks;
- /// A question over the values things hold, answered from the values kept by key.
- #[path = "user_stories/keys_by_value.rs"]
- mod keys_by_value;
-+#[path = "user_stories/kiln_label.rs"]
-+mod kiln_label;
- /// A listing leads with each claim; details come when asked.
- #[path = "user_stories/lean_defaults.rs"]
- mod lean_defaults;
 diff --git a/crates/jojobot-adapters/src/claims_log/codec_tests.rs b/crates/jojobot-adapters/src/claims_log/codec_tests.rs
 index 6230150..56f31de 100644
 --- a/crates/jojobot-adapters/src/claims_log/codec_tests.rs

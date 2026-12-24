@@ -34,6 +34,7 @@ use std::process::Command;
 use crate::Summary;
 
 mod markers;
+pub(crate) use markers::STORIES;
 pub mod series;
 
 /// The checked-in file, at the repo root. It holds the cap and the byte limit of

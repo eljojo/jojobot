@@ -1,3 +1,6 @@
+//! A numbered mention walks to its member and a miss writes nothing. An argument
+//! the verb does not have is named and nothing is written.
+
 use serde_json::json;
 
 use super::dsl::Story;

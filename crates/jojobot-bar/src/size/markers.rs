@@ -9,7 +9,7 @@
 use super::Measured;
 use std::collections::BTreeMap;
 
-const STORIES: &str = "crates/jojobot/tests/user_stories/";
+pub(crate) const STORIES: &str = "crates/jojobot/tests/user_stories/";
 
 /// The needles are built here so that this file never matches its own scan.
 fn temporary() -> String {

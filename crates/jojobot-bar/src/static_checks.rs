@@ -32,12 +32,43 @@ pub fn size_and_roster(summary: &mut Summary) {
     roster(summary);
 }
 
+/// The arguments of the format check, from the repository root `root`.
+///
+/// `cargo fmt` follows `mod` lines, and no `mod` line names a story file, so
+/// each one is named here. A tree with no stories folder has none to name.
+pub fn format_check_args(root: &Path) -> std::io::Result<Vec<String>> {
+    let mut args = ["fmt", "--all", "--check", "--"].map(String::from).to_vec();
+    let entries = match std::fs::read_dir(root.join(size::STORIES)) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(args),
+        Err(error) => return Err(error),
+    };
+    let mut stories = Vec::new();
+    for entry in entries {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".rs") {
+            stories.push(format!("{}{name}", size::STORIES));
+        }
+    }
+    stories.sort();
+    args.extend(stories);
+    Ok(args)
+}
+
 pub fn format_and_allowlist(summary: &mut Summary) -> Option<serde_json::Value> {
     // These read-only calls inherit TMPDIR; the build/test phases own the stores.
     let started = std::time::Instant::now();
-    let args = ["fmt", "--all", "--check"];
+    let listed = format_check_args(Path::new("."));
+    let args: Vec<&str> = match &listed {
+        Ok(args) => args.iter().map(String::as_str).collect(),
+        Err(error) => {
+            summary.phase_failed_in("fmt-check", "not run", started.elapsed());
+            summary.note(&error.to_string());
+            return None;
+        }
+    };
     let output = Command::new(crate::cargo_bin())
-        .args(args)
+        .args(&args)
         .env_remove("BAR_BUNDLE")
         .output();
     let took = started.elapsed();

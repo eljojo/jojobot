@@ -1,3 +1,6 @@
+//! A recall of a card number that no work item is named for names the work item
+//! that holds the number.
+
 use serde_json::json;
 
 use super::dsl::Story;

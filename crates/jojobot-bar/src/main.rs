@@ -1681,12 +1681,9 @@ fn run_check_phases(known: &KnownReds, level: Level) -> std::io::Result<ExitCode
     jojobot_bar::size::phase(&mut summary);
 
     let started = std::time::Instant::now();
-    let (ok, _) = run_phase(
-        &log_path,
-        "cargo fmt --all --check",
-        &cargo,
-        &["fmt", "--all", "--check"],
-    )?;
+    let format = jojobot_bar::static_checks::format_check_args(Path::new("."))?;
+    let format: Vec<&str> = format.iter().map(String::as_str).collect();
+    let (ok, _) = run_phase(&log_path, "cargo fmt --all --check", &cargo, &format)?;
     let took = started.elapsed();
     if !ok {
         summary.phase_failed_in("fmt-check", "not formatted — see log", took);

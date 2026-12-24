@@ -244,11 +244,14 @@ test: ## Every fast suite (no network)
 lint: ## Clippy, warnings fatal
 	$(CARGO_BUILD) clippy --workspace --all-targets --locked -- -D warnings -D clippy::large_futures
 
+# `cargo fmt` follows `mod` lines, and no `mod` line names a story file.
+STORIES = $(wildcard crates/jojobot/tests/user_stories/*.rs)
+
 fmt: ## Reformat the workspace
-	$(CARGO) fmt --all
+	$(CARGO) fmt --all -- $(STORIES)
 
 fmt-check: ## Assert the workspace is formatted, rewriting nothing
-	$(CARGO) fmt --all --check
+	$(CARGO) fmt --all --check -- $(STORIES)
 
 build: ## Build the workspace
 	$(CARGO_BUILD) build --workspace --locked
