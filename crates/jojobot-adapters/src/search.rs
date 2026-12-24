@@ -32,10 +32,9 @@ use std::collections::HashSet;
 use jojobot_domain::log::claims::{Reads, State};
 use jojobot_domain::log::projection::FamilyView;
 use jojobot_domain::memory::{
-    ASSISTANT, Edge, EdgeShape, Entity, EntityId, Fact, FactAddress, FactId, FactStatus,
-    MemoryError,
+    Edge, EdgeShape, Entity, EntityId, Fact, FactAddress, FactId, FactStatus, MemoryError,
     guard::{self, MatchReason},
-    kinds, mention, review,
+    kinds, mention,
     search::{
         Behind, Coverage, DocScan, EdgeFilter, EntityRef, Hit, RankClock, RankedPage, Search,
         SearchQuery, SourceStanding, relevance,
@@ -273,6 +272,20 @@ pub fn is_the_benign_merge_race(metadata: &tracing::Metadata<'_>) -> bool {
         && *metadata.level() == tracing::Level::WARN
 }
 
+/// How many documents hold a word that is rare enough to relate two things.
+const RARE_WORD_HOLDERS: std::ops::RangeInclusive<u64> = 2..=3;
+
+/// **What the instance wrote on a page that also carries shipped text**, or `None` for a page
+/// with none. The shipped half is the software's text, not a record of the thing.
+fn written_half(state: &State, id: &EntityId) -> Option<String> {
+    let object = state.resolve(id.as_str())?;
+    if state.supplied_prose(object).trim().is_empty() {
+        return None;
+    }
+    let body = state.object(object)?;
+    Some(body.metadata.get("prose").cloned().unwrap_or_default())
+}
+
 /// The in-RAM full-text index over entities, facts and prose.
 pub struct FullTextIndex {
     /// How many documents have been written, whichever half wrote them.
@@ -303,6 +316,17 @@ pub struct FullTextIndex {
 }
 
 impl FullTextIndex {
+    /// The words of a text as the index holds them.
+    fn words_of(&self, text: &str) -> HashSet<String> {
+        let mut words = HashSet::new();
+        if let Some(mut analyzer) = self.index.tokenizers().get(ANALYZER) {
+            analyzer.token_stream(text).process(&mut |token| {
+                words.insert(token.text.clone());
+            });
+        }
+        words
+    }
+
     /// Unlinked entities whose active records share the subject's rare words.
     pub fn related(&self, subject: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
         // A short index can match words the State no longer holds, so it offers nothing.
@@ -356,12 +380,24 @@ impl FullTextIndex {
             .filter(|f| f.status == FactStatus::Active)
             .flat_map(|f| [f.content.clone(), f.details.clone().unwrap_or_default()])
             .collect();
-        words.push(scan.prose.clone());
+        let written = self.reads.over(|view| written_half(view.claims, subject))?;
+        words.push(written.unwrap_or_else(|| scan.prose.clone()));
         excluded.extend(scan.field_links.values().flatten().cloned());
-        let values = vec![OwnedValue::Str(words.join(" "))];
+        let words = words.join(" ");
+        let searcher = self.reader.searcher();
+        let mut rare = HashSet::new();
+        for word in self.words_of(&words) {
+            let holders = searcher
+                .doc_freq(&Term::from_field_text(self.fields.text, &word))
+                .map_err(store_err)?;
+            if (RARE_WORD_HOLDERS).contains(&holders) {
+                rare.insert(word);
+            }
+        }
+        let values = vec![OwnedValue::Str(words)];
         let query = MoreLikeThisQuery::builder()
-            .with_min_doc_frequency(2)
-            .with_max_doc_frequency(3)
+            .with_min_doc_frequency(*RARE_WORD_HOLDERS.start())
+            .with_max_doc_frequency(*RARE_WORD_HOLDERS.end())
             .with_min_term_frequency(1)
             .with_max_query_terms(8)
             .with_document_fields(vec![(self.fields.text, values)]);
@@ -378,9 +414,11 @@ impl FullTextIndex {
                             Some(fact) if fact.status == FactStatus::Active => fact.subject,
                             _ => continue,
                         },
-                        // A shipped bot's charter is the software's text, not a record.
+                        // A page with shipped text matches by the words the instance wrote.
                         Payload::Prose(id)
-                            if ![ASSISTANT, review::DEFRAG].contains(&id.as_str()) =>
+                            if written_half(state, &id).is_none_or(|written| {
+                                !self.words_of(&written).is_disjoint(&rare)
+                            }) =>
                         {
                             id
                         }

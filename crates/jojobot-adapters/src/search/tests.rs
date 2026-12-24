@@ -851,6 +851,61 @@ async fn a_thing_the_page_mentions_is_not_offered_as_related() {
     assert!(named.is_empty(), "already on the page: {named:?}");
 }
 
+/// **The build's charter is the software's text**, so its words relate nothing, from either
+/// end. What the instance wrote on the same page is a record.
+#[tokio::test]
+async fn a_shipped_charter_relates_nothing_and_a_written_one_does() {
+    let fair = EntityId("event:wagstaff-fair".into());
+    let mut wrong = Vec::new();
+    for (case, shipped, written, from_bot, expected) in [
+        ("shipped, from the fair", "certificate", "", false, 0),
+        ("shipped, from the bot", "certificate", "", true, 0),
+        ("written, from the fair", "axolotl", "certificate", false, 1),
+        ("written, from the bot", "axolotl", "certificate", true, 1),
+    ] {
+        let bot = EntityId("bot:assistant".into());
+        let supplied = jojobot_domain::memory::owned::Provisions::new(vec![
+            jojobot_domain::memory::owned::Provision::prose(bot.clone(), shipped),
+        ]);
+        let harness = crate::testing::log_harness::LogHarness::boot(&supplied, &[]).await;
+        let indexed = Arc::new(harness.indexed().await);
+        let retrieval = Retrieval::new(indexed.index(), vec![]);
+        for (id, name) in [(&fair, "Wagstaff Fair"), (&bot, "Helper")] {
+            harness
+                .writes
+                .add_entity(NewEntity::new(id.clone(), name, "user-named"))
+                .await
+                .expect("add ok")
+                .written()
+                .expect("not blocked");
+        }
+        harness
+            .writes
+            .capture(NewFact::about(
+                fair.clone(),
+                "certificate",
+                date(2026, 7, 1),
+            ))
+            .await
+            .expect("capture ok")
+            .written()
+            .expect("not blocked");
+        if !written.is_empty() {
+            harness
+                .writes
+                .set_prose(&bot, written, None)
+                .await
+                .expect("prose lands");
+        }
+        let subject = if from_bot { &bot } else { &fair };
+        let named = retrieval.related(subject).await.expect("related");
+        if named.len() != expected {
+            wrong.push(format!("{case}: {} named", named.len()));
+        }
+    }
+    assert!(wrong.is_empty(), "rows that went wrong: {wrong:?}");
+}
+
 /// A blocked write indexes nothing — the guard said nothing was written, and
 /// the projection has to agree.
 #[tokio::test]

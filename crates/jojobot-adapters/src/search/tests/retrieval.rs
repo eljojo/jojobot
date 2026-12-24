@@ -1640,36 +1640,6 @@ fn related_uses_rare_active_words_only() {
     assert!(wrong.is_empty(), "rows that went wrong: {wrong:?}");
 }
 
-/// **A shipped bot's charter is the software's text**, so a word it shares makes nothing
-/// related. A claim somebody recorded on the same bot still does.
-#[test]
-fn related_does_not_read_a_shipped_charter() {
-    let mut wrong = Vec::new();
-    let fair = "event:wagstaff-fair";
-    for bot in ["bot:assistant", "bot:defrag"] {
-        for (where_said, expected) in [("charter", 0), ("claim", 1)] {
-            let (charter, claims) = match where_said {
-                "charter" => ("certificate", vec![]),
-                _ => ("", vec![fact(bot, "f1", "certificate", date(2026, 6, 1))]),
-            };
-            let index = index_of(vec![
-                scan(
-                    "fair",
-                    entity(fair, "Wagstaff Fair"),
-                    "",
-                    vec![fact(fair, "f1", "certificate", date(2026, 4, 1))],
-                ),
-                scan("bot", entity(bot, "Shipped"), charter, claims),
-            ]);
-            let hits = index.related(&EntityId(fair.into())).unwrap();
-            if hits.len() != expected {
-                wrong.push(format!("{bot} {where_said}: {} named", hits.len()));
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "rows that went wrong: {wrong:?}");
-}
-
 /// A thing that is joined to the subject from its own end, or by the tree, is already linked.
 #[test]
 fn related_skips_what_is_joined_from_the_other_end() {
