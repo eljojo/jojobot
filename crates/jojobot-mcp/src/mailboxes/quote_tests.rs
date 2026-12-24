@@ -1,7 +1,6 @@
-//! **A post to the operator that cites a claim never goes out unchecked.** When the
-//! kinds cannot be read, the citation cannot be told from plain text, so the post is
-//! refused with a retry and nothing is written; it is never read as "no address is
-//! quoted".
+//! **A post to the operator expands a cited claim before writing the message.**
+//! Citation parsing uses the kinds held in memory. The stored body includes the
+//! claim's words beside its address.
 
 use super::post_message::PostMessageArgs;
 use super::testing::*;

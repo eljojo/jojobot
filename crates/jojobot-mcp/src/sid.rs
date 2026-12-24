@@ -21,12 +21,10 @@
 //! one handler per MCP session and most clients open a fresh one per tool call,
 //! so a map living on the handler would forget every run it ever issued.
 //!
-//! **A restart empties it, and the board fills it back**: every run's name and
-//! key hash are written on the card the run created, so
-//! [`SessionRegistry::rebuild_from`] recovers them at startup. What does NOT
-//! come back is a run that never wrote a card — there is nothing on the board
-//! carrying it — and that one is *gone*: blocked, never silently swapped for a
-//! new session.
+//! **A restart empties it, and the log's State fills it back**:
+//! [`SessionRegistry::rebuild_from_log`] recovers runs and their key hashes,
+//! including keys issued at boot to runs that have not written a card yet.
+//! Those keys still open their runs after a restart; no new run replaces them.
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -132,7 +130,7 @@ pub struct Handle {
     pub(crate) last_retired: Option<jojobot_domain::session::RetiredKey>,
 }
 
-/// What [`SessionRegistry::rebuild_from`] found on the board.
+/// What [`SessionRegistry::rebuild_from_log`] recovered from the log's State.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rebuilt {
     /// How many runs were put back.
@@ -738,9 +736,9 @@ impl SessionRegistry {
         Some((handle.bot.0, handle.name.0))
     }
 
-    /// What this name addresses, or `None` for one this registry is not holding
-    /// — a typo, or a run that never wrote a card for a restart to rebuild it
-    /// from. **A name is not a credential**: this is for the callers that
+    /// What this name addresses, or `None` for one this registry is not holding.
+    /// A run need not have written a card: its boot key record also restores it.
+    /// **A name is not a credential**: this is for the callers that
     /// already know which run they mean.
     pub fn lookup_name(&self, name: &str) -> Option<Handle> {
         self.held
@@ -917,7 +915,7 @@ impl SessionRegistry {
     }
 
     /// **Put back the runs a boot handed a key and that have not written yet.**
-    /// A run with a card is put back by [`rebuild_from`](Self::rebuild_from), so a
+    /// A run with a card is put back by [`rebuild_from_log`](Self::rebuild_from_log), so a
     /// name the registry already holds is left as it is. Returns how many it put
     /// back.
     pub fn rebuild_minted(&self, runs: &[MintedRun]) -> usize {
