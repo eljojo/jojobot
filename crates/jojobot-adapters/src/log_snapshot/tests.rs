@@ -257,15 +257,17 @@ async fn compressed_snapshots_restore_and_replay_when_damaged() {
             (0, Skip::Length),
             (1, Skip::Checksum),
             (2, Skip::Unreadable),
+            (3, Skip::Unreadable),
         ] {
             let mut broken = good.clone();
-            if damage == 0 {
+            if damage == 0 || damage == 3 {
                 broken.blob.truncate(broken.blob.len() / 2);
             } else {
                 broken.blob[0] ^= 0xff;
-                if damage == 2 {
-                    broken.checksum = Sha256::digest(&broken.blob).into();
-                }
+            }
+            if damage >= 2 {
+                broken.serialized_length = broken.blob.len() as u64;
+                broken.checksum = Sha256::digest(&broken.blob).into();
             }
             log.replace_snapshot(Some(broken));
             assert_eq!(reason_of(&log).await, Some(reason));
@@ -274,6 +276,45 @@ async fn compressed_snapshots_restore_and_replay_when_damaged() {
             assert_eq!(projection(&recovered.replica.projection), expected);
         }
         log.replace_snapshot(Some(good));
+    }
+}
+
+#[tokio::test]
+async fn snapshot_format_levels_keep_shape_changes_and_damage_distinct() {
+    use tracing::instrument::WithSubscriber;
+    let _counting = FINGERPRINT_SKIPS.lock().await;
+    let log = InMemoryLog::default();
+    prefix(&log, "homer").await;
+    let expected = projection(&boot(&log).await.unwrap().replica.projection);
+    let good = log.load_snapshot().await.unwrap().unwrap();
+    for (format, fingerprint, reason, level) in [
+        (1, PROJECTION_FINGERPRINT ^ 1, "fingerprint", "INFO"),
+        (FORMAT + 1, PROJECTION_FINGERPRINT, "format", "WARN"),
+        (0, 0, "format", "WARN"),
+    ] {
+        let mut snapshot = good.clone();
+        snapshot.snapshot_format_version = format;
+        snapshot.projection_version = fingerprint;
+        log.replace_snapshot(Some(snapshot));
+        let captured = crate::log_capture::Captured::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(captured.clone())
+            .with_max_level(tracing::Level::INFO)
+            .finish();
+        let replayed = boot(&log).with_subscriber(subscriber).await.unwrap();
+        assert!(!replayed.report.from_snapshot);
+        assert_eq!(projection(&replayed.replica.projection), expected);
+        let said = captured.text();
+        let reasons: Vec<_> = said
+            .lines()
+            .filter(|line| line.contains("reason="))
+            .collect();
+        assert_eq!(reasons.len(), 1, "{said}");
+        assert!(
+            reasons[0].contains(reason) && reasons[0].contains(level),
+            "{said}"
+        );
     }
 }
 
@@ -328,7 +369,8 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
         Some("beta")
     );
     let expected = projection(&full.replica.projection);
-    let wire: serde_json::Value = serde_json::from_slice(&good.blob).unwrap();
+    let wire: serde_json::Value =
+        serde_json::from_slice(&zstd::stream::decode_all(&good.blob[..]).unwrap()).unwrap();
     assert!(
         wire["ledger"].get("history").is_none(),
         "the ledger's old event copy is not a projection"
@@ -713,7 +755,7 @@ async fn each_defect_of_a_snapshot_has_its_own_named_reason() {
     log.replace_snapshot(Some(untied));
     assert_eq!(reason_of(&log).await, Some(Skip::Boundary));
     let mut unreadable = good.clone();
-    unreadable.blob = b"not a state".to_vec();
+    unreadable.blob = zstd::stream::encode_all(&b"not a state"[..], 1).unwrap();
     unreadable.serialized_length = unreadable.blob.len() as u64;
     unreadable.checksum = Sha256::digest(&unreadable.blob).into();
     log.replace_snapshot(Some(unreadable));
@@ -775,13 +817,14 @@ async fn each_defect_of_a_snapshot_has_its_own_named_reason() {
         .await
         .unwrap();
     let good = claiming.load_snapshot().await.unwrap().unwrap();
-    let mut parsed: serde_json::Value = serde_json::from_slice(&good.blob).unwrap();
+    let mut parsed: serde_json::Value =
+        serde_json::from_slice(&zstd::stream::decode_all(&good.blob[..]).unwrap()).unwrap();
     assert!(
         zero_first(&mut parsed["claims"]),
         "the control State keeps a claims position to zero"
     );
     let mut zeroed = good.clone();
-    zeroed.blob = serde_json::to_vec(&parsed).unwrap();
+    zeroed.blob = zstd::stream::encode_all(&serde_json::to_vec(&parsed).unwrap()[..], 1).unwrap();
     zeroed.serialized_length = zeroed.blob.len() as u64;
     zeroed.checksum = Sha256::digest(&zeroed.blob).into();
     claiming.replace_snapshot(Some(zeroed));

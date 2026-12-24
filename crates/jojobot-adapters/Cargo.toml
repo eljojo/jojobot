@@ -17,6 +17,7 @@ async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"
+zstd = "0.13"
 jiff = { workspace = true }
 prometheus-client = "0.25"
 # The search projection: an in-RAM full-text index over facts, entities and prose.

@@ -496,17 +496,13 @@ impl Seam {
             during(self);
         }
         let began = Instant::now();
-        match serde_json::to_vec(&state) {
-            Ok(blob) => {
-                tracing::info!(
-                    encoded_bytes = blob.len(),
-                    encode_ms = began.elapsed().as_millis() as u64,
-                    "served State encoded"
-                );
-                Ok((blob, applied))
-            }
-            Err(error) => refuse(error.to_string()),
-        }
+        let blob = crate::log_snapshot::encode(&state)?;
+        tracing::info!(
+            encoded_bytes = blob.len(),
+            encode_ms = began.elapsed().as_millis() as u64,
+            "served State encoded"
+        );
+        Ok((blob, applied))
     }
 
     /// What the boot that opened the seam did.

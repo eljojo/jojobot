@@ -540,7 +540,8 @@ async fn the_served_state_is_the_state_a_replay_of_the_log_builds() {
         "the control is a full replay"
     );
     assert_eq!(covered, replayed.replica.applied);
-    let served: serde_json::Value = serde_json::from_slice(&blob).unwrap();
+    let served: serde_json::Value =
+        serde_json::from_slice(&zstd::stream::decode_all(&blob[..]).unwrap()).unwrap();
     let replayed = serde_json::to_value(&replayed.replica.projection).unwrap();
     let differing: Vec<_> = [
         "teaching",

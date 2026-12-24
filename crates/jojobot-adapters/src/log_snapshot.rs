@@ -11,7 +11,19 @@ use crate::replica::{READ_BOUND, Replica, StoredBatch};
 
 include!(concat!(env!("OUT_DIR"), "/snapshot_shape.rs"));
 
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
+
+/// Stream the JSON through compression so publication never holds the whole JSON value.
+pub(crate) fn encode(state: &State) -> Result<Vec<u8>, LogError> {
+    let encoder = zstd::stream::Encoder::new(Vec::new(), 1).map_err(unreadable)?;
+    let mut buffered = std::io::BufWriter::new(encoder);
+    serde_json::to_writer(&mut buffered, state).map_err(unreadable)?;
+    buffered
+        .into_inner()
+        .map_err(unreadable)?
+        .finish()
+        .map_err(unreadable)
+}
 
 /// The process-wide count tests and foreign-shape boot tests share this lock.
 #[cfg(test)]
@@ -190,11 +202,12 @@ pub(crate) fn is_this_builds(snapshot: &ValidatedSnapshot) -> bool {
 /// **The reason `snapshot` cannot be used against `validity`**, or none when it
 /// can. The checks run in a fixed order, so one defect has one name.
 fn refusal(snapshot: &ValidatedSnapshot, validity: &Validity) -> Option<Skip> {
+    // Format zero stands for an unreadable row, not a changed State shape.
+    if snapshot.snapshot_format_version != 0 && !is_this_builds(snapshot) {
+        return Some(Skip::Fingerprint);
+    }
     if snapshot.snapshot_format_version != FORMAT {
         return Some(Skip::Format);
-    }
-    if !is_this_builds(snapshot) {
-        return Some(Skip::Fingerprint);
     }
     if snapshot.log_identity != validity.log_identity {
         return Some(Skip::Identity);
@@ -233,8 +246,14 @@ async fn restored(log: &dyn LogStore, validity: &Validity) -> Result<Result<Boot
         return Ok(Err(Skip::Boundary));
     }
     let decoding = std::time::Instant::now();
-    let Ok(state) = serde_json::from_slice::<State>(&snapshot.blob) else {
-        return Ok(Err(Skip::Unreadable));
+    let state = {
+        let Ok(json) = zstd::stream::decode_all(&snapshot.blob[..]) else {
+            return Ok(Err(Skip::Unreadable));
+        };
+        let Ok(state) = serde_json::from_slice::<State>(&json) else {
+            return Ok(Err(Skip::Unreadable));
+        };
+        state
     };
     // **The one door a loaded State comes through**: what a family leaves out of its
     // serialized form is made again here.
@@ -298,9 +317,9 @@ pub async fn boot(log: &dyn LogStore) -> Result<Boot, LogError> {
             {
                 let (position, checksum) = (boot.replica.applied, boot.batch_checksum);
                 let now = jiff::Timestamp::now();
-                let published = match serde_json::to_vec(&boot.replica.projection) {
+                let published = match encode(&boot.replica.projection) {
                     Ok(blob) => publish(log, validity, blob, position, checksum, now).await,
-                    Err(error) => Err(unreadable(error)),
+                    Err(error) => Err(error),
                 };
                 match published {
                     Ok(position) => boot.report.published_at = position.0,

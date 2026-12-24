@@ -328,6 +328,7 @@ async fn a_write_lands_while_a_snapshot_is_encoded_and_the_snapshot_does_not_hol
         Position(0),
         "the snapshot covers the State it took"
     );
-    let taken: super::Projection = serde_json::from_slice(&blob).unwrap();
+    let taken: super::Projection =
+        serde_json::from_slice(&zstd::stream::decode_all(&blob[..]).unwrap()).unwrap();
     assert!(!taken.ledger_seen, "the snapshot holds the later write");
 }
