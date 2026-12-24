@@ -40,7 +40,7 @@
 
 **A migration that somebody has pushed has run somewhere, and it is frozen.** Editing one creates a new migration. *Pushed* is the test because it is the question anybody can answer. The repository does not know which instances are live.
 
-**The deploying machine supplies the engine as a parameter.** It pins the version there, not here, so one tool has one source.
+**The deploying machine supplies the engine as a parameter.** The nix module takes the Dolt package from the host and pins no version. This repository pins one only for its own build and tests.
 
 ## Moving
 

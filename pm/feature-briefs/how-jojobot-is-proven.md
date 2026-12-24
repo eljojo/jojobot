@@ -38,7 +38,7 @@
 
 **A room is one goal a person would actually have, and the agent is never told it is being tested.** The entry is a single line that names no verb and no place to look. What the room measures is whether the surface teaches an agent to reach the goal, so anything the entry explains is a thing the room has stopped measuring.
 
-**A room is two phases, and the second one is cold.** Inside one session an agent answers any question from its own context — it just wrote the thing, so it remembers it, and no structure is required of the store. Only a session with no memory is forced to make the store the medium. So the terminal question lives in a fresh phase, where a session that took a shortcut in the first meets it in the one place nothing can rescue it.
+**A room that asks what a later session can recover has a cold phase for the terminal question. A room that measures one sitting has one phase.** Inside one session an agent answers any question from its own context — it just wrote the thing, so it remembers it, and no structure is required of the store. Only a session with no memory is forced to make the store the medium. So the terminal question lives in a fresh phase, where a session that took a shortcut in the first meets it in the one place nothing can rescue it.
 
 **The intermediates depend on each other, and that is deliberate.** An agent that never finds the mailbox reaches nothing downstream, which is exactly the failure worth catching. A room whose steps merely run in order measures compliance.
 

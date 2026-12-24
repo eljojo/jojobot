@@ -32,7 +32,7 @@ The metaphor does real work: it says which things about a colleague you may look
 
 **A charter has a half the build supplies and a half the instance writes, and neither is a copy of the other.** The build's comes first; what an instance writes sits under it and narrows it rather than repealing it. A bot nobody has written for still answers with what the build supplies.
 
-**No verb composes them.** The build supplies its text at an address and the store resolves it underneath every read, so the verbs above hold no word for it. A read returns one charter, and the only time a caller hears of a shipped half is when a write sends the build's own words back and is refused. **That is the point rather than an implementation detail:** shipping data with the software must not fork the feature that data belongs to, or every later capability pays the same bill again.
+**No verb composes them.** The build supplies its text at an address and the store resolves it underneath every read, so the verbs above hold no word for it. A read returns one charter: the build's text, then a line that says where this instance's own part begins, then that part. A write that sends the build's own words back is refused. **That is the point rather than an implementation detail:** shipping data with the software must not fork the feature that data belongs to, or every later capability pays the same bill again.
 
 **The build's half is never stored.** That is what makes upgrading it a matter of shipping a new build — nothing to migrate, no record to reconcile, and no way for an instance to be frozen on the version that created it. A default written into the store once, at creation, would pass every other test and fail that one.
 

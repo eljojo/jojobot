@@ -26,7 +26,7 @@ Using a generic link instead would record that we knew a connection existed and 
 
 ## What comes back, and why it arrives unasked
 
-**A read about a person or an event carries what they hold, ranked: what is live as of the day asked about, what has lapsed, and what is merely related.**
+**A read about an event, a place or an organisation carries who holds what admits them, ranked: what is live as of the day asked about, what has lapsed, and what is merely related. What a person holds is read from that person's own claims.**
 
 ⭐ **It attaches to a read the caller already made.** That is the whole design. A read somebody has to remember to issue is a read that will not be issued at the moment it mattered — which is the failure above, rebuilt.
 

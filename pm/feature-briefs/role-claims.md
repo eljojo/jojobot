@@ -30,7 +30,7 @@
 
 **A claim binds the booting runtime agent to the role together with its holder**: the agent the run named at boot is written on the role with the holder and the moment, and a release clears all three. An agent id written by hand on a role is not the claim's, and the next claim or release replaces it, because a stale one once ran two copies of one line.
 
-**Only a claim, a renewal or a release writes the holder keys.** A caller cannot edit a role's holder, its claim time or its agent, because a hand-written holder is a seat taken without a lease.
+**Only a claim, a renewal or a release writes the holder keys.** A caller cannot edit a role's holder or its claim time, because a hand-written holder is a seat taken without a lease.
 
 ## How a role changes hands
 
