@@ -79,6 +79,10 @@ async fn a_batch_carries_every_teaching_its_items_earned_once() {
                                "stove"]}),
         )
         .await;
+    let first = batch.teachings().join("\n");
+    for verb in ["update_fact", "archive", "retract"] {
+        assert!(first.contains(verb), "{verb}: {}", batch.raw());
+    }
     let direction = jojobot_mcp::CLAIM_DIRECTION_TEACHING;
     assert_eq!(
         batch
@@ -202,4 +206,16 @@ async fn a_batch_too_big_for_the_budget_names_its_dropped_note_and_spends_nothin
         "nothing was spent for the dropped note: {}",
         later.raw()
     );
+}
+
+/// Copied placement keys are named even when the entries were sent as a group.
+#[tokio::test]
+async fn a_batch_names_the_placement_keys_it_dropped() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
+    let batch = s.call("capture", json!({"subject":"list:packing",
+        "fields":{"order":"n"}, "entries":["tent", "stove"]})).await.json();
+    assert_eq!(batch["count"], 2, "{batch}");
+    assert_eq!(batch["dropped_keys"], json!(["order"]), "{batch}");
+    assert!(batch["dropped_keys_note"].as_str().is_some_and(|note| note.contains("order")), "{batch}");
 }

@@ -1,0 +1,11 @@
+--- a/crates/jojobot-mcp/src/memory/update_fact.rs
++++ b/crates/jojobot-mcp/src/memory/update_fact.rs
+@@ -1062,7 +1062,7 @@
+                     body["moved_to_sets"] = serde_json::json!(moved_to_sets);
+                 }
+                 layers.extend(
+-                    self.reach_and_hint_layers(&fact, &own_sent, &sets_named, &call.reads)
++                    self.reach_and_hint_layers(&fact, &[], &sets_named, &call.reads)
+                         .await,
+                 );
+                 layers.extend(self.view_narrows_nothing_layers(&fact.subject).await);

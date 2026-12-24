@@ -1050,6 +1050,7 @@ async fn a_heading_captured_onto_a_document_points_to_put_document() {
         .json();
     assert_eq!(after["markdown"], before["markdown"], "{after}");
 
+    assert!(captured["hint"].as_str().is_some_and(|hint| hint.contains("put_document")), "{captured}");
     let loose = captured["address"].as_str().expect("the claim's address");
     let section =
         session.recall("document:homer").await.json()["objects"][0]["facts"][1]["address"]

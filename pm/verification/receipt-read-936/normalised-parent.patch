@@ -1,0 +1,10 @@
+--- a/crates/jojobot-mcp/src/memory/receipt_core.rs
++++ b/crates/jojobot-mcp/src/memory/receipt_core.rs
+@@ -166,7 +166,6 @@
+             ("aliases", "alternateName"),
+             ("source", "source"),
+             ("crm", "crm"),
+-            ("parent", "parent"),
+         ] {
+             if let (Some(sent), Some(stored)) = (self.args.get(argument), body.get(returned))
+                 && sent != stored

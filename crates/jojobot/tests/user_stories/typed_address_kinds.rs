@@ -75,7 +75,7 @@ async fn b5_story_list_single_tick_uses_the_member() {
     let story = Story::begin("bot:gamma").await;
     let s = list_world(&story).await;
     let tent = super::lists::add_entry(&s, "list:packing", "tent", None).await;
-    super::lists::add_entry(&s, "list:packing", "stove", None).await;
+    let stove = super::lists::add_entry(&s, "list:packing", "stove", None).await;
     s.call(
         "capture",
         json!({"subject": "list:packing", "content": "packed the tent",
@@ -85,6 +85,16 @@ async fn b5_story_list_single_tick_uses_the_member() {
     assert_eq!(
         super::list_ticks::read_states(&s, "list:packing").await,
         ["stove:open", "tent:done"]
+    );
+    s.call(
+        "capture",
+        json!({"subject": format!("{RULES}/20"), "content": "packed the stove",
+        "tick": {"entry": stove, "act": "done"}}),
+    )
+    .await;
+    assert_eq!(
+        super::list_ticks::read_states(&s, "list:packing").await,
+        ["tent:done", "stove:done"]
     );
 }
 

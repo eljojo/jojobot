@@ -134,6 +134,39 @@ async fn lean_receipts_keep_derivations_and_changed_keys_without_echoes() {
     for lean in [false, true] {
         let receipts = fixed_set(lean).await;
         for (label, body) in &receipts {
+            for old in [
+                "content_head",
+                "content_bytes",
+                "content_elided",
+                "details_head",
+                "details_bytes",
+                "details_elided",
+                "fields_count",
+                "fields_elided",
+                "sets_count",
+                "sets_elided",
+                "inserted_at",
+            ] {
+                assert!(
+                    !body.to_string().contains(&format!("\"{old}\"")),
+                    "{label}: echoed {old}: {body}"
+                );
+            }
+            for old in [
+                "name",
+                "source",
+                "type",
+                "boot",
+                "alternateName",
+                "parent",
+                "edge",
+                "refs",
+                "subject",
+            ] {
+                assert!(body.get(old).is_none(), "{label}: {old}: {body}");
+            }
+        }
+        for (label, body) in &receipts {
             if let Some(changes) = body["changed"].as_array() {
                 let mut handles = std::collections::BTreeSet::new();
                 for change in changes {
@@ -407,6 +440,9 @@ async fn lean_receipts_keep_archived_source_warnings_on_normal_writes() {
     assert_eq!(lean["id"], "person:beta", "{lean}");
     assert_eq!(lean["success"], true, "{lean}");
     assert!(lean["address"].is_string(), "{lean}");
+    let edited = s.call("update_fact", json!({"address":lean["address"], "content":"read the roster"})).await.json();
+    assert!(edited["warnings"].as_array().is_some_and(|lines| lines.iter().any(|line|
+        line.as_str().is_some_and(|line| line.contains(source["address"].as_str().unwrap())))), "{edited}");
     assert!(
         lean["warnings"].as_array().is_some_and(|lines| {
             lines.iter().any(|line| {
@@ -545,4 +581,13 @@ async fn a_receipt_names_what_the_write_changed_beside_its_own_thing() {
         .unwrap_or_else(|| panic!("the derived focus is named: {beat}"));
     assert_eq!(focus["to"], "read the standup notice", "{beat}");
     assert!(focus.get("from").is_none(), "nothing was held: {beat}");
+}
+
+#[tokio::test]
+async fn an_order_key_on_an_ordinary_thing_is_reported_as_reached() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("thing:handcart", "The Handcart").await;
+    let receipt = s.call("capture", json!({"subject":"thing:handcart", "content":"load first", "sets":{"order":"n"}})).await.json();
+    assert_eq!(receipt["reached_the_thing"], json!(["order"]), "{receipt}");
+    assert_eq!(s.recall("thing:handcart").await.json()["objects"][0]["fields"]["order"], "n");
 }

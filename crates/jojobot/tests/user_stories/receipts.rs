@@ -91,6 +91,35 @@ async fn two_accounts_of_one_evening_and_the_receipt_that_says_both_stand() {
         .await;
     assert_eq!(corrected.json()["success"], true);
     assert_eq!(corrected.json()["address"], address);
+    // ── ⑤ the same courtesy on the verbs that were silent about it ──────────
+    //
+    // A bare handle is read as a person. `capture` announced that on its
+    // subject and the entity verbs did not, so one conversion was documented on
+    // one verb and invisible on two others — which is the whole defect one
+    // costume over: a caller that has to diff its own call against the answer
+    // learns to distrust every write.
+    let named = s
+        .call(
+            "add_entity",
+            json!({
+                "kind": "thing", "handle": "record-crate", "name": "Record Crate",
+                "source": "user-named", "parent": "barney-gumble",
+            }),
+        )
+        .await;
+    let receipt = named.json();
+    assert!(receipt.get("parent").is_none(), "{receipt}");
+    assert_eq!(
+        receipt["derived"]["parent"], "person:barney-gumble",
+        "the handle was read and the receipt has to say how: {receipt}",
+    );
+    // No reason, and that is honest: reading a bare handle as a person is what
+    // the argument means, where a check-in's substitution has a cause behind it
+    // worth a sentence.
+    assert!(
+        receipt.get("warnings").is_none(),
+        "a difference with nothing to explain carries no explanation: {receipt}",
+    );
 }
 
 /// **Taking a record back says which keys the thing lost.** Archiving a record
@@ -230,4 +259,70 @@ async fn an_archive_with_keys_beside_it_reaches_nothing() {
         "{archived_first}"
     );
     assert!(held("reviewed_by").await.is_null());
+    // ── an own field: advice to resend in `sets` only while the record stands
+    let third = capture("moved twice").await;
+    let own_on_active = s
+        .call(
+            "update_fact",
+            json!({"address": third["address"], "fields": {"mood": "calm"}}),
+        )
+        .await
+        .json();
+    assert!(
+        own_on_active["a_key_stayed_off_the_thing"].is_string(),
+        "{own_on_active}"
+    );
+    let own_on_archive = s
+        .call(
+            "update_fact",
+            json!({"address": third["address"], "status": "archived",
+                   "details": "not twice", "fields": {"tone": "flat"}}),
+        )
+        .await
+        .json();
+    assert!(
+        own_on_archive.get("a_key_stayed_off_the_thing").is_none(),
+        "an archived record reaches nothing, so sets is no route: {own_on_archive}"
+    );
+    assert_eq!(
+        own_on_archive["reached_the_thing"],
+        json!([]),
+        "{own_on_archive}"
+    );
+
+    // ── a key the kind reads off the thing: the `sets` hint, only while it stands
+    s.add("project:backyard-shed", "Backyard shed").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "work", "handle": "sigma", "name": "Sigma", "source": "user-named",
+               "parent": "project:backyard-shed"}),
+    )
+    .await;
+    let note = s
+        .call(
+            "capture",
+            json!({"subject": "work:sigma", "content": "the roof", "provenance": "testimony"}),
+        )
+        .await
+        .json();
+    let hinted = s
+        .call(
+            "update_fact",
+            json!({"address": note["address"], "fields": {"owner": "person:homer"}}),
+        )
+        .await
+        .json();
+    assert!(hinted["hint"].is_string(), "{hinted}");
+    let archived_hint = s
+        .call(
+            "update_fact",
+            json!({"address": note["address"], "status": "archived",
+                   "details": "not the roof", "fields": {"owner": "person:lisa"}}),
+        )
+        .await
+        .json();
+    assert!(
+        archived_hint.get("hint").is_none(),
+        "an archived record reaches nothing, so sets is no route: {archived_hint}"
+    );
 }
