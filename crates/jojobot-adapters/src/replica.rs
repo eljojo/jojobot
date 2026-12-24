@@ -71,6 +71,8 @@ pub struct Replica {
     /// Every family's State. One replay of the log fills them all, because a batch may carry
     /// members of several.
     pub projection: State,
+    #[cfg(test)]
+    pub(crate) writer_refreshes: usize,
     /// The position of the last batch applied.
     pub applied: Position,
     /// **The position of the last batch whose claims members were applied.** It follows
@@ -97,6 +99,8 @@ impl Replica {
         Self {
             // A State restored from a snapshot that covers the import holds its event.
             claims_import: projection.claims.import_completed(),
+            #[cfg(test)]
+            writer_refreshes: 0,
             projection,
             applied: position,
             claims_applied: position,
@@ -109,6 +113,15 @@ impl Replica {
     /// The State of a log with no history.
     pub(crate) fn empty() -> Self {
         Self::at(State::default(), Position(0))
+    }
+
+    /// Finish the writer map before the State is lent to readers.
+    pub(crate) fn refresh_working_on_writers(&mut self) {
+        #[cfg(test)]
+        {
+            self.writer_refreshes += 1;
+        }
+        self.projection.refresh_working_on_writers();
     }
 
     /// **Apply one batch.** A member its family refuses is an error that leaves the batch
@@ -144,7 +157,7 @@ impl Replica {
             }
         }
         if applied_claim {
-            self.projection.refresh_working_on_writers();
+            self.refresh_working_on_writers();
         }
         self.claims_applied = batch.range.last;
         self.claims_import |= self.projection.claims.import_completed();

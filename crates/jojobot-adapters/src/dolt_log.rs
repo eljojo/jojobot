@@ -17,6 +17,8 @@ use crate::writer::{Writer, sql};
 /// old connection that ends its COMMIT slowly holds the first wait past its time.
 const FENCE_TRIES: usize = 2;
 
+const PAGE_READ: &str = "SELECT first_position, last_position, payload FROM event_log WHERE first_position IS NOT NULL AND last_position > ? ORDER BY first_position LIMIT ?";
+
 /// **The columns of a stored snapshot**, in the order [`decode_snapshot`] reads them by name.
 /// A macro, because the store takes only SQL that is a literal.
 macro_rules! snapshot_columns {
@@ -416,8 +418,12 @@ impl DoltLog {
         bound: usize,
     ) -> Result<Vec<UndecodedBatch>, LogError> {
         let mut reader = self.reader().await?;
-        let rows = sqlx::query("SELECT first_position, last_position, payload FROM event_log WHERE first_position IS NOT NULL AND last_position > ? ORDER BY first_position LIMIT ?")
-            .bind(position.0).bind(bound as u64).fetch_all(&mut reader).await.map_err(failed)?;
+        let rows = sqlx::query(PAGE_READ)
+            .bind(position.0)
+            .bind(bound as u64)
+            .fetch_all(&mut reader)
+            .await
+            .map_err(failed)?;
         rows.into_iter()
             .map(|row| {
                 Ok(UndecodedBatch {

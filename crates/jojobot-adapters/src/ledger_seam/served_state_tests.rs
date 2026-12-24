@@ -332,3 +332,56 @@ async fn a_write_lands_while_a_snapshot_is_encoded_and_the_snapshot_does_not_hol
         serde_json::from_slice(&zstd::stream::decode_all(&blob[..]).unwrap()).unwrap();
     assert!(!taken.ledger_seen, "the snapshot holds the later write");
 }
+
+/// Live writes refresh immediately; replay rebuilds once after its last batch.
+#[tokio::test]
+async fn replay_writer_map_refreshes_once_and_matches_live_writes() {
+    use jojobot_domain::memory::{EntityId, FactPatch, NewFact};
+    let (writes, seam, log, person) = super::logstore_tests::writes_with_a_bot_and_homer().await;
+    let bot = EntityId("bot:homer".into());
+    let map = || seam.lock("test").0.projection.working_on_writers.clone();
+    let before = seam.lock("test").0.writer_refreshes;
+    let mut fact = NewFact::about(bot.clone(), "working", jiff::civil::date(2026, 9, 1));
+    fact.fields = [("working_on".into(), person.to_string())].into();
+    fact.sets = ["working_on".into()].into();
+    fact.session = Some("run-a".into());
+    let address = writes
+        .capture(fact)
+        .await
+        .unwrap()
+        .written()
+        .unwrap()
+        .address();
+    assert_eq!(map(), [(bot.clone(), Some("run-a".into()))].into());
+    assert_eq!(seam.lock("test").0.writer_refreshes, before + 1);
+    let check = |boot: crate::log_snapshot::Boot| {
+        assert_eq!(
+            serde_json::to_value(&boot.replica.projection).unwrap(),
+            serde_json::to_value(&seam.lock("test").0.projection).unwrap(),
+        );
+        assert_eq!(boot.replica.projection.working_on_writers, map());
+        assert_eq!(boot.replica.writer_refreshes, 1, "replay rebuilds once");
+    };
+    check(crate::log_snapshot::boot(&log).await.unwrap());
+    // A second boot restores the snapshot that the full replay published.
+    check(crate::log_snapshot::boot(&log).await.unwrap());
+    writes
+        .update_fact(
+            &address,
+            FactPatch {
+                clear_fields: vec!["working_on".into()],
+                session: Some("run-b".into()),
+                ..Default::default()
+            },
+            &bot,
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert!(map().is_empty());
+    assert_eq!(seam.lock("test").0.writer_refreshes, before + 2);
+    check(crate::log_snapshot::boot(&log).await.unwrap());
+    log.replace_snapshot(None);
+    check(crate::log_snapshot::boot(&log).await.unwrap());
+}

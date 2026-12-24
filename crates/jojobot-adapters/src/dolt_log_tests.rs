@@ -823,3 +823,47 @@ async fn one_slot_upgrade_boot() {
     drop(writer);
     server.stop().await;
 }
+
+/// A page uses the tail index without sorting the remaining log.
+#[tokio::test]
+async fn replay_page_uses_the_tail_index_without_topn() {
+    let (_scratch, mut server, pool, log) = fixture().await;
+    let mut head = Position(0);
+    let mut expected = Vec::new();
+    for (id, size) in [("alpha", 1), ("beta", 4), ("gamma", 2)] {
+        let batch = SealedBatch::seal(
+            BatchId(id.into()),
+            head,
+            jiff::Timestamp::UNIX_EPOCH,
+            1,
+            vec![b"{}".to_vec(); size],
+        )
+        .unwrap();
+        appended(&log, &pool, head, &batch).await;
+        head = batch.range().last;
+        expected.push(batch);
+    }
+    let mut cursor = Position(0);
+    for batch in &expected {
+        assert_eq!(
+            log.read_from(cursor, 1).await.unwrap(),
+            std::slice::from_ref(batch)
+        );
+        cursor = batch.range().last;
+    }
+    assert!(log.read_from(cursor, 1).await.unwrap().is_empty());
+    // PAGE_READ is the fixed statement the adapter sends; it carries no input.
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN {PAGE_READ}")))
+        .bind(0u64)
+        .bind(1u64)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    let plan = rows
+        .iter()
+        .map(|row| row.get::<String, _>(0))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!plan.contains("TopN") && !plan.contains("Sort"), "{plan}");
+    server.stop().await;
+}
