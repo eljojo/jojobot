@@ -148,16 +148,11 @@ impl Replica {
         if let Some(why) = &batch.unreadable_claim {
             return Err(why.clone());
         }
-        let mut applied_claim = false;
         for (position, member) in &batch.members {
             if matches!(member, Member::Claims(_)) {
                 crate::claims_log::apply(&mut self.projection, member, *position)
                     .map_err(|error| error.to_string())?;
-                applied_claim = true;
             }
-        }
-        if applied_claim {
-            self.refresh_working_on_writers();
         }
         self.claims_applied = batch.range.last;
         self.claims_import |= self.projection.claims.import_completed();

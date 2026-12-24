@@ -244,6 +244,13 @@ impl Seam {
             held.behind = true;
             return batch;
         }
+        if batch
+            .members
+            .iter()
+            .any(|(_, member)| matches!(member, Member::Claims(_)))
+        {
+            held.refresh_working_on_writers();
+        }
         drop((held, hold));
         if let Some(writer) = Writer::current() {
             writer.publish(PublishedChange::Appended(batch.clone()));
@@ -568,6 +575,7 @@ impl Seam {
                     writer.publish(PublishedChange::Appended(Arc::new(batch)));
                 }
             }
+            held.refresh_working_on_writers();
         }
     }
 
@@ -778,6 +786,7 @@ impl Seam {
                     return Err(LedgerError::Store(why));
                 }
             }
+            held.refresh_working_on_writers();
         }
     }
 

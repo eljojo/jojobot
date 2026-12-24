@@ -294,6 +294,7 @@ pub async fn boot(log: &dyn LogStore) -> Result<Boot, LogError> {
     loop {
         let batches = log.read_from(boot.replica.applied, READ_BOUND).await?;
         if batches.is_empty() {
+            boot.replica.refresh_working_on_writers();
             if let Some(skip) = skip_to_report {
                 skipped(skip, boot.replica.applied == Position(0));
             }
