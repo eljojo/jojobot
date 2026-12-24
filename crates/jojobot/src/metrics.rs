@@ -266,6 +266,11 @@ impl Default for Metrics {
 impl Metrics {
     pub fn new() -> Self {
         let mut registry = Registry::default();
+        registry.register(
+            "jojobot_writer_queue_wait_seconds",
+            "Time from writer submission to job execution",
+            jojobot_adapters::writer::QUEUE_WAIT_SECONDS.clone(),
+        );
         for (name, histogram) in ["wait", "hold"].into_iter().zip(&*SEAM_LOCK_HISTOGRAMS) {
             registry.register(
                 format!("jojobot_seam_lock_{name}_seconds"),
@@ -796,6 +801,18 @@ mod tests {
     use jojobot_adapters::testing::log_harness::LogHarness;
     use jojobot_domain::mailbox::{MailboxName, StateCounts};
     use jojobot_domain::memory::{EntityId, NewEntity};
+
+    #[test]
+    fn latency_writer_queue_wait_is_exported() {
+        let metrics = Metrics::new();
+        let mut text = String::new();
+        prometheus_client::encoding::text::encode(&mut text, &metrics.registry).unwrap();
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with("jojobot_writer_queue_wait_seconds_count ")),
+            "writer admission has a histogram in the served registry: {text}"
+        );
+    }
 
     /// The reads over the State this log fixture serves.
     fn reads_of(memory: &LogHarness) -> jojobot_domain::log::claims::Reads {

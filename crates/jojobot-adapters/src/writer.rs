@@ -4,7 +4,7 @@ use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
 
 use futures_util::FutureExt;
 use jojobot_domain::request::context::Context;
@@ -31,6 +31,14 @@ mod publish_tests;
 #[cfg(test)]
 mod serial_tests;
 
+/// Time admitted jobs wait before execution, without caller-controlled labels.
+pub static QUEUE_WAIT_SECONDS: LazyLock<prometheus_client::metrics::histogram::Histogram> =
+    LazyLock::new(|| {
+        prometheus_client::metrics::histogram::Histogram::new(
+            prometheus_client::metrics::histogram::exponential_buckets(0.001, 2.0, 16),
+        )
+    });
+
 type Job = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 tokio::task_local! {
@@ -39,6 +47,7 @@ tokio::task_local! {
 }
 
 struct Driver {
+    queue_wait: prometheus_client::metrics::histogram::Histogram,
     id: u64,
     /// The queue, until the last operation is in it.
     sender: OnceLock<Mutex<Option<mpsc::UnboundedSender<Job>>>>,
@@ -66,6 +75,7 @@ impl Default for Writer {
     fn default() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(Arc::new(Driver {
+            queue_wait: QUEUE_WAIT_SECONDS.clone(),
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             sender: OnceLock::new(),
             sql: OnceLock::new(),
@@ -219,6 +229,7 @@ impl Writer {
         if self.inside() {
             return work.await;
         }
+        let submitted = std::time::Instant::now();
         let sender = self.0.sender.get_or_init(|| {
             let (sender, mut jobs) = mpsc::unbounded_channel::<Job>();
             let id = self.0.id;
@@ -245,6 +256,10 @@ impl Writer {
         #[cfg(any(test, feature = "testing"))]
         self.0.submitted.fetch_add(1, Ordering::SeqCst);
         let job: Job = Box::pin(async move {
+            owner
+                .0
+                .queue_wait
+                .observe(submitted.elapsed().as_secs_f64());
             let result = sql::job(&owner, context.run(work))
                 .instrument(span.clone())
                 .await;

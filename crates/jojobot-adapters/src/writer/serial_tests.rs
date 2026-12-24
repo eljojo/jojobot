@@ -74,3 +74,84 @@ async fn a_second_job_waits_while_the_first_holds_the_queue() {
         "two jobs were inside the writer at once"
     );
 }
+
+/// Waiting ends when execution starts; nested work and execution add no queue samples.
+#[tokio::test]
+async fn latency_writer_queue_samples_admission_not_execution_or_nested_work() {
+    use prometheus_client::metrics::histogram::Histogram;
+    use std::time::Duration;
+    fn samples(histogram: &Histogram) -> (u64, f64) {
+        let mut registry = prometheus_client::registry::Registry::default();
+        registry.register("wait", "", histogram.clone());
+        let mut text = String::new();
+        prometheus_client::encoding::text::encode(&mut text, &registry).unwrap();
+        let value = |prefix: &str| {
+            text.lines()
+                .find_map(|line| line.strip_prefix(prefix))
+                .unwrap()
+        };
+        (
+            value("wait_count ").parse().unwrap(),
+            value("wait_sum ").parse().unwrap(),
+        )
+    }
+    let histogram = Histogram::new([0.001, 0.1]);
+    let mut writer = Writer::default();
+    Arc::get_mut(&mut writer.0).unwrap().queue_wait = histogram.clone();
+    let first_in = Arc::new(Notify::new());
+    let release_first = Arc::new(Notify::new());
+    let first = tokio::spawn({
+        let (writer, first_in, release_first) =
+            (writer.clone(), first_in.clone(), release_first.clone());
+        async move {
+            writer
+                .run(async move {
+                    first_in.notify_one();
+                    release_first.notified().await;
+                })
+                .await
+        }
+    });
+    first_in.notified().await;
+    assert_eq!(
+        samples(&histogram).0,
+        1,
+        "the first admission is sampled at entry"
+    );
+    let second_in = Arc::new(Notify::new());
+    let release_second = Arc::new(Notify::new());
+    let second = tokio::spawn({
+        let (writer, second_in, release_second) =
+            (writer.clone(), second_in.clone(), release_second.clone());
+        async move {
+            let nested = writer.clone();
+            writer
+                .run(async move {
+                    second_in.notify_one();
+                    release_second.notified().await;
+                    nested.run(async {}).await;
+                })
+                .await
+        }
+    });
+    while writer.submitted_jobs() < 2 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert_eq!(samples(&histogram).0, 1, "queued work has not started");
+    release_first.notify_one();
+    second_in.notified().await;
+    assert_eq!(samples(&histogram).0, 2);
+    let waiting = samples(&histogram).1;
+    assert!(waiting >= 0.025, "the second job waited: {waiting}");
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert_eq!(
+        samples(&histogram).1,
+        waiting,
+        "executing work adds no wait time"
+    );
+    release_second.notify_one();
+    first.await.unwrap();
+    second.await.unwrap();
+    assert_eq!(samples(&histogram).0, 2, "nested work was never queued");
+}
