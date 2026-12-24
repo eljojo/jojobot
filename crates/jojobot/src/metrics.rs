@@ -190,15 +190,17 @@ fn call_latency() -> Histogram {
     Histogram::new(edges)
 }
 
+type LabelHistogram<V> = Family<[(&'static str, V); 1], Histogram, fn() -> Histogram>;
+
 /// **What this process counts**, and the registry the scrape encodes.
 pub struct Metrics {
     registry: Registry,
     started: Instant,
     http_requests: Family<RouteStatus, Counter>,
-    http_duration: Family<[(&'static str, String); 1], Histogram, fn() -> Histogram>,
+    http_duration: LabelHistogram<String>,
     calls: Family<VerbEnd, Counter>,
-    call_duration: Family<[(&'static str, String); 1], Histogram, fn() -> Histogram>,
-    recall_duration: Family<[(&'static str, &'static str); 1], Histogram, fn() -> Histogram>,
+    call_duration: LabelHistogram<String>,
+    recall_duration: LabelHistogram<&'static str>,
     store_errors: Family<StoreEnd, Counter>,
     store_duration: Family<StoreEnd, Histogram, fn() -> Histogram>,
     app_writes: Family<AppStatus, Counter>,
@@ -260,8 +262,7 @@ impl Metrics {
             "HTTP requests on the main listener, by route template and status",
             http_requests.clone(),
         );
-        let http_duration: Family<[(&'static str, String); 1], Histogram, fn() -> Histogram> =
-            Family::new_with_constructor(latency);
+        let http_duration: LabelHistogram<String> = Family::new_with_constructor(latency);
         registry.register(
             "jojobot_http_request_duration_seconds",
             "Time to the response head on the main listener, by route template",
@@ -273,18 +274,14 @@ impl Metrics {
             "MCP tool calls by verb and how they ended: answered, or refused with who fixes it",
             calls.clone(),
         );
-        let call_duration: Family<[(&'static str, String); 1], Histogram, fn() -> Histogram> =
-            Family::new_with_constructor(call_latency);
+        let call_duration: LabelHistogram<String> = Family::new_with_constructor(call_latency);
         registry.register(
             "jojobot_mcp_call_duration_seconds",
             "Time an MCP tool call took to answer, by verb",
             call_duration.clone(),
         );
-        let recall_duration: Family<
-            [(&'static str, &'static str); 1],
-            Histogram,
-            fn() -> Histogram,
-        > = Family::new_with_constructor(call_latency);
+        let recall_duration: LabelHistogram<&'static str> =
+            Family::new_with_constructor(call_latency);
         registry.register(
             "jojobot_mcp_recall_duration_seconds",
             "Time to answer recall by requested shape",
