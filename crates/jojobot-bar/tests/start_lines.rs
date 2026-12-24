@@ -149,11 +149,7 @@ fn the_startup_workflow_banner_precedes_checkout_and_its_plan_follows_checkout()
 fn the_benchmark_story_step_applies_the_patch_and_keeps_the_story_exit_code() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = fs::read_to_string(root.join(".forgejo/workflows/pull-request.yml")).unwrap();
-    let build = workflow_job(&text, "build");
-    let step = workflow_step(&build, "Benchmark story");
-    assert!(
-        build.find("name: test-bundle").unwrap() < build.find("- name: Benchmark story").unwrap()
-    );
+    let step = workflow_step(&workflow_job(&text, "benchmark"), "Benchmark story");
     for exit in [0, 7] {
         let dir = scratch();
         fs::create_dir_all(dir.join("crates/jojobot-bar/benchmark")).unwrap();
