@@ -1,11 +1,7 @@
 --- a/crates/jojobot-mcp/src/memory/update_fact.rs
 +++ b/crates/jojobot-mcp/src/memory/update_fact.rs
-@@ -1407,7 +1407,7 @@
-             None => String::new(),
-         };
+@@ -1409,3 +1409,3 @@
          if !source_note.is_empty() {
 -            super::receipt_core::warnings(body, [source_note.trim().into()]);
 +            let _ = body;
          }
-         format!(
-             "{address} now states what this call sent, in place of what it said before.{kept}\

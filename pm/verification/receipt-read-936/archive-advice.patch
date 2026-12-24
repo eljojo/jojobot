@@ -1,11 +1,7 @@
 --- a/crates/jojobot-mcp/src/memory/due.rs
 +++ b/crates/jojobot-mcp/src/memory/due.rs
-@@ -508,7 +508,7 @@
-         let read = self.keys_read_off_a_thing(&fact.subject);
-         // **No advice on a record that is not active**: `sets` would not reach
+@@ -510,3 +510,3 @@
          // the thing from it either.
 -        let active = fact.status == FactStatus::Active;
 +        let active = true;
          let to_move: Vec<String> = own_sent
-             .iter()
-             .filter(|key| active && reach.kept.contains(*key) && read.contains(*key))

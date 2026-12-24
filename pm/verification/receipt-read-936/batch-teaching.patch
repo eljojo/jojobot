@@ -1,10 +1,6 @@
 --- a/crates/jojobot-mcp/src/memory/capture_batch.rs
 +++ b/crates/jojobot-mcp/src/memory/capture_batch.rs
-@@ -222,6 +222,7 @@
-                     seen.extend(layer.teaching_domains().map(str::to_string));
-                     if layer.slot == Some("teaching") {
+@@ -224,2 +224,3 @@
                          if !teachings.contains(&layer.body) {
 +                            teachings.clear();
                              teachings.push(layer.body.clone());
-                         }
-                         teaching_domains.extend(layer.teaching_domains().map(str::to_string));

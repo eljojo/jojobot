@@ -1,12 +1,9 @@
 --- a/crates/jojobot-mcp/src/memory/due.rs
 +++ b/crates/jojobot-mcp/src/memory/due.rs
-@@ -661,8 +661,7 @@
-             // A key the server minted was not sent by the caller, so it is in no
-             // group the receipt reports. Only a list or a document mints one; on
+@@ -663,5 +663,3 @@
              // any other kind the same spelling is the caller's own key.
 -            if jojobot_domain::memory::entries::places_its_records(fact.home.kind())
 -                && jojobot_domain::memory::entries::is_minted_key(key)
-+            if jojobot_domain::memory::entries::is_minted_key(key)
-             {
+-            {
++            if jojobot_domain::memory::entries::is_minted_key(key) {
                  continue;
-             }

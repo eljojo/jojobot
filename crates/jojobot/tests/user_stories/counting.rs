@@ -204,11 +204,25 @@ async fn a_counter_adds_its_writes_up_and_still_lists_them() {
     moods.says("\"value\":\"queasy\"");
     moods.says("\"value\":\"smug\"");
 
-
-    let capped = s.call("recall", json!({"kind":"person", "values":"mood", "values_most":1})).await.json();
+    let capped = s
+        .call(
+            "recall",
+            json!({"kind":"person", "values":"mood", "values_most":1}),
+        )
+        .await
+        .json();
     assert_eq!(capped["values"]["distinct"], 3, "{capped}");
     assert_eq!(capped["values"]["left_out"], 2, "{capped}");
-    assert_eq!(capped["values"]["in_use"].as_array().map(Vec::len), Some(1), "{capped}");
-    assert!(capped["values"]["note"].as_str().is_some_and(|note| note.contains("values_most")), "{capped}");
+    assert_eq!(
+        capped["values"]["in_use"].as_array().map(Vec::len),
+        Some(1),
+        "{capped}"
+    );
+    assert!(
+        capped["values"]["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("values_most")),
+        "{capped}"
+    );
     s.wrap("counted the donuts").await;
 }

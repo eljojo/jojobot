@@ -1,11 +1,8 @@
 --- a/crates/jojobot-mcp/src/memory/recall.rs
 +++ b/crates/jojobot-mcp/src/memory/recall.rs
-@@ -1818,7 +1818,7 @@
-             fields.insert("fields_as_of".into(), older.into());
-         }
+@@ -1820,3 +1820,4 @@
      }
 -    if include.counted
-+    if false && include.counted
++    if false
++        && include.counted
          && let Some(children) = &object.children
-     {
-         fields.insert(

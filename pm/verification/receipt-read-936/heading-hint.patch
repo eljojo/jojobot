@@ -1,12 +1,8 @@
 --- a/crates/jojobot-mcp/src/memory/capture.rs
 +++ b/crates/jojobot-mcp/src/memory/capture.rs
-@@ -960,7 +960,8 @@
-                 "recall",
-             ));
+@@ -962,3 +962,4 @@
          }
 -        if fact.subject.as_str().starts_with("document:")
 +        if false
 +            && fact.subject.as_str().starts_with("document:")
              && fact.content.trim_start().starts_with('#')
-             && !super::receipt::holds_a_hint(&body, &layers)
-         {

@@ -94,6 +94,9 @@ async fn a_put_between_two_sections_keeps_the_next_heading_apart() {
     put(&session, "document:homer", None, "# A\ntext\n\n## B\nb").await;
     let a = addresses(&session, "document:homer").await[0].clone();
     put(&session, "document:homer", Some(&a), "## X\nx").await;
-    assert_eq!(text(&session, "document:homer").await, "# A\ntext\n\n## X\nx\n\n## B\nb");
+    assert_eq!(
+        text(&session, "document:homer").await,
+        "# A\ntext\n\n## X\nx\n\n## B\nb"
+    );
     assert_resplits(&session, "document:homer", 3).await;
 }

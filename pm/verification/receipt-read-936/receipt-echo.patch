@@ -1,10 +1,6 @@
 --- a/crates/jojobot-mcp/src/memory/receipt_core.rs
 +++ b/crates/jojobot-mcp/src/memory/receipt_core.rs
-@@ -318,7 +318,6 @@
-         "sets_count",
-         "fields_elided",
+@@ -320,3 +320,2 @@
          "sets_elided",
 -        "inserted_at",
          "provenance",
-         "standing",
-         "status",

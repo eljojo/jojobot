@@ -440,9 +440,21 @@ async fn lean_receipts_keep_archived_source_warnings_on_normal_writes() {
     assert_eq!(lean["id"], "person:beta", "{lean}");
     assert_eq!(lean["success"], true, "{lean}");
     assert!(lean["address"].is_string(), "{lean}");
-    let edited = s.call("update_fact", json!({"address":lean["address"], "content":"read the roster"})).await.json();
-    assert!(edited["warnings"].as_array().is_some_and(|lines| lines.iter().any(|line|
-        line.as_str().is_some_and(|line| line.contains(source["address"].as_str().unwrap())))), "{edited}");
+    let edited = s
+        .call(
+            "update_fact",
+            json!({"address":lean["address"], "content":"read the roster"}),
+        )
+        .await
+        .json();
+    assert!(
+        edited["warnings"]
+            .as_array()
+            .is_some_and(|lines| lines.iter().any(|line| line
+                .as_str()
+                .is_some_and(|line| line.contains(source["address"].as_str().unwrap())))),
+        "{edited}"
+    );
     assert!(
         lean["warnings"].as_array().is_some_and(|lines| {
             lines.iter().any(|line| {
@@ -587,7 +599,16 @@ async fn a_receipt_names_what_the_write_changed_beside_its_own_thing() {
 async fn an_order_key_on_an_ordinary_thing_is_reported_as_reached() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
     s.add("thing:handcart", "The Handcart").await;
-    let receipt = s.call("capture", json!({"subject":"thing:handcart", "content":"load first", "sets":{"order":"n"}})).await.json();
+    let receipt = s
+        .call(
+            "capture",
+            json!({"subject":"thing:handcart", "content":"load first", "sets":{"order":"n"}}),
+        )
+        .await
+        .json();
     assert_eq!(receipt["reached_the_thing"], json!(["order"]), "{receipt}");
-    assert_eq!(s.recall("thing:handcart").await.json()["objects"][0]["fields"]["order"], "n");
+    assert_eq!(
+        s.recall("thing:handcart").await.json()["objects"][0]["fields"]["order"],
+        "n"
+    );
 }

@@ -1,7 +1,9 @@
 --- a/crates/jojobot-mcp/src/memory/capture_batch.rs
 +++ b/crates/jojobot-mcp/src/memory/capture_batch.rs
-@@ -66,3 +66,3 @@
+@@ -66,3 +66,5 @@
  fn item_owns(key: &str) -> bool {
 -    ITEM_OWN.contains(&key) || is_attribute(key)
-+    ITEM_OWN.contains(&key) || is_attribute(key) || matches!(key, "dropped_keys" | "dropped_keys_note")
++    ITEM_OWN.contains(&key)
++        || is_attribute(key)
++        || matches!(key, "dropped_keys" | "dropped_keys_note")
  }

@@ -1,11 +1,7 @@
 --- a/crates/jojobot-mcp/src/memory/recall/question.rs
 +++ b/crates/jojobot-mcp/src/memory/recall/question.rs
-@@ -258,7 +258,7 @@
-         // asked one narrow question.
-         let most_values = args
+@@ -260,3 +260,3 @@
              .values_most
 -            .map_or(graph::WRITES_SHOWN, |most| most as usize);
 +            .map_or(graph::WRITES_SHOWN, |_| graph::WRITES_SHOWN);
          // **A charter IS the page**, so asking for one asks the walk for prose
-         // whether or not the caller wanted it under that name. What the caller
-         // asked for is what is SHIPPED: the charter replaces the page rather

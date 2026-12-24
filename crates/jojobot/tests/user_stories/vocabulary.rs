@@ -483,19 +483,43 @@ async fn an_empty_read_narrowed_a_second_way_names_the_keys_but_teaches_nothing_
 
 /// A fresh reader is taught only when a shipped type found nothing.
 #[tokio::test]
-async fn a_recall_that_found_a_trip_or_asked_a_declared_type_does_not_teach_an_empty_shipped_type() {
+async fn a_recall_that_found_a_trip_or_asked_a_declared_type_does_not_teach_an_empty_shipped_type()
+{
     let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("event:krusty-fest", "The Krusty Fest").await;
-    s.event_with("event:krusty-fest", "dates chosen", json!({"leaves_on":"2026-09-03"}), &[]).await;
-    s.call("declare_type", json!({"name":"loan", "fields":[{"key":"due_back", "holds":"date"}]})).await;
+    s.event_with(
+        "event:krusty-fest",
+        "dates chosen",
+        json!({"leaves_on":"2026-09-03"}),
+        &[],
+    )
+    .await;
+    s.call(
+        "declare_type",
+        json!({"name":"loan", "fields":[{"key":"due_back", "holds":"date"}]}),
+    )
+    .await;
     let reader = story.session().await;
-    let found = reader.call("recall", json!({"answers_type":"trip"})).await.json();
+    let found = reader
+        .call("recall", json!({"answers_type":"trip"}))
+        .await
+        .json();
     assert_eq!(found["count"], 1, "{found}");
     assert!(found.get("teaching").is_none(), "{found}");
-    let declared = reader.call("recall", json!({"answers_type":"loan"})).await.json();
+    let declared = reader
+        .call("recall", json!({"answers_type":"loan"}))
+        .await
+        .json();
     assert_eq!(declared["count"], 0, "{declared}");
     assert_eq!(declared["type_keys"][0]["name"], "loan", "{declared}");
     assert!(declared.get("teaching").is_none(), "{declared}");
-    let empty = reader.call("recall", json!({"answers_type":"entitlement"})).await.json();
-    assert_eq!(empty["teaching"].as_array().map(Vec::len), Some(1), "{empty}");
+    let empty = reader
+        .call("recall", json!({"answers_type":"entitlement"}))
+        .await
+        .json();
+    assert_eq!(
+        empty["teaching"].as_array().map(Vec::len),
+        Some(1),
+        "{empty}"
+    );
 }
