@@ -130,6 +130,36 @@ async fn no_served_text_says_a_boot_leaves_nothing_behind() {
         tool_description("start_here").contains("key"),
         "start_here's account of what a boot writes does not name the key's note"
     );
+
+    // **A quiet run keeps its stored role through a boot**, so the account of a
+    // boot's writes names no release.
+    crate::harness::make_bot(&jojobot, "delta").await;
+    for args in [
+        serde_json::json!({"bot": "delta", "claim": "delta", "today": "2026-01-12"}),
+        serde_json::json!({"bot": "delta", "resume": "new", "today": "2026-06-01"}),
+    ] {
+        let args = serde_json::from_value(args).expect("boot arguments");
+        jojobot
+            .start_here(rmcp::handler::server::wrapper::Parameters(args))
+            .await
+            .expect("start_here ok");
+    }
+    let role = jojobot
+        .reads
+        .fields(&jojobot_domain::memory::EntityId("role:delta".into()))
+        .expect("fields ok");
+    assert!(
+        role.contains_key("holder"),
+        "the role keeps its holder: {role:?}"
+    );
+    let described = tool_description("start_here");
+    let (_, writes) = described
+        .split_once("A boot writes")
+        .expect("the description says what a boot writes");
+    assert!(
+        !writes.contains("release"),
+        "a boot releases no role, so its writes name no release: {writes}"
+    );
 }
 
 #[test]

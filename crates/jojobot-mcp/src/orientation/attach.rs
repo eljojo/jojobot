@@ -73,12 +73,9 @@ impl Jojobot {
             return self.resume_by_wrap_code(bot, code).await;
         }
         // **A boot is a read-the-board → decide → write-the-registry span like
-        // the write verbs, so it takes the same gate, on the same key.** Its
-        // span is full of awaits — releasing a quiet run's roles is one — and a
-        // first write running inside them commits a card the boot then sees
-        // with no handle against it yet, which is a second handle minted for a
-        // run that already has one. See [`Jojobot::gate_key`] for why the key
-        // is the identity: it is the only name a boot and a write share.
+        // the write verbs, so it takes the same gate, on the same key** (see
+        // [`Jojobot::gate_key`]). A first write inside its awaits would commit a
+        // card the boot sees with no handle yet, and the boot would mint a second.
         let gate = self.registry.gate(bot.as_str());
         let _serialized = gate.lock().await;
         // The clock is read HERE and handed down: the judgement is domain policy
