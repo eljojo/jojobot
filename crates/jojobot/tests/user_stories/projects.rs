@@ -622,9 +622,12 @@ async fn an_operators_own_status_word_lands_and_is_named_until_it_is_mapped() {
         note.contains("considering") && note.contains("columns") && note.contains("status_word/"),
         "the note names the word and the two writes that bind it: {note}"
     );
-    s.call("recall", json!({"subject": "project:atlas"}))
-        .await
-        .says("\"status\":\"considering\"");
+    s.call(
+        "recall",
+        json!({"subject": "project:atlas", "reship": true}),
+    )
+    .await
+    .says("\"status\":\"considering\"");
 
     s.call(
         "capture",
@@ -632,9 +635,12 @@ async fn an_operators_own_status_word_lands_and_is_named_until_it_is_mapped() {
                "sets": {"status": "closed"}}),
     )
     .await;
-    s.call("recall", json!({"subject": "project:atlas"}))
-        .await
-        .says("due_on");
+    s.call(
+        "recall",
+        json!({"subject": "project:atlas", "reship": true}),
+    )
+    .await
+    .says("due_on");
     s.call(
         "recall",
         json!({"kind": "project", "overdue": {"as_of": "2026-02-01"}}),
@@ -651,9 +657,12 @@ async fn an_operators_own_status_word_lands_and_is_named_until_it_is_mapped() {
     )
     .await;
     // Mapping changes the overdue answer even before another project write.
-    s.call("recall", json!({"subject": "project:atlas"}))
-        .await
-        .says("due_on");
+    s.call(
+        "recall",
+        json!({"subject": "project:atlas", "reship": true}),
+    )
+    .await
+    .says("due_on");
     s.call(
         "recall",
         json!({"kind": "project", "overdue": {"as_of": "2026-02-01"}}),
@@ -675,18 +684,24 @@ async fn an_operators_own_status_word_lands_and_is_named_until_it_is_mapped() {
         "a mapped word is named no more: {}",
         mapped.json()
     );
-    s.call("recall", json!({"subject": "project:atlas"}))
-        .await
-        .says("due_on");
+    s.call(
+        "recall",
+        json!({"subject": "project:atlas", "reship": true}),
+    )
+    .await
+    .says("due_on");
     s.call(
         "capture",
         json!({"subject": "project:atlas", "content": "finished again",
                "sets": {"status": "closed"}}),
     )
     .await;
-    s.call("recall", json!({"subject": "project:atlas"}))
-        .await
-        .never_says("due_on");
+    s.call(
+        "recall",
+        json!({"subject": "project:atlas", "reship": true}),
+    )
+    .await
+    .never_says("due_on");
 }
 
 /// **A word the instance lists is quiet even before it is mapped**, and a shipped

@@ -121,7 +121,7 @@ async fn keeping_track_of_bikes() {
 
     s.call(
         "update_fact",
-        json!({"address": trip, "clear_happened_through": true}),
+        json!({"address": trip, "clear_happened_through": true, "keep": true}),
     )
     .await;
     s.recall("thing:gravel-bike")
@@ -131,7 +131,7 @@ async fn keeping_track_of_bikes() {
         .says("\"happened_at\":\"2024-05-24\"");
     s.call(
         "update_fact",
-        json!({"address": trip, "clear_happened_at": true}),
+        json!({"address": trip, "clear_happened_at": true, "keep": true}),
     )
     .await;
     s.recall("thing:gravel-bike")
@@ -177,7 +177,7 @@ async fn keeping_track_of_bikes() {
         .says("\"stale_after\":\"2029-04-11\"");
     s.call(
         "update_fact",
-        json!({"address": warranty, "clear_stale_after": true}),
+        json!({"address": warranty, "clear_stale_after": true, "keep": true}),
     )
     .await;
     s.recall("thing:gravel-bike")

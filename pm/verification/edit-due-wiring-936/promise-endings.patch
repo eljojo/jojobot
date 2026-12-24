@@ -5,7 +5,7 @@
                   how it stops falling due, and jojobot removes '{key}' with it.",
                  ending.key,
 -                ending.words.join(", "),
-+                "",
++                ending.words[..0].join(", "),
              ),
              None => format!(
                  "To remove it, clear the one it came from, and jojobot removes '{key}' with it."
