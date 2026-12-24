@@ -299,6 +299,48 @@ async fn an_archive_under_an_id_on_a_thing_already_marked_answers_and_marks_once
     );
 }
 
+/// **Defrag can archive a thing's own review mark record.** The archive lands,
+/// and the thing is left with one standing mark, which is a new one.
+#[tokio::test]
+async fn an_archive_of_the_review_mark_itself_lands_and_marks_once() {
+    let memory = Served::plain();
+    let address = a_thread_with_a_claim(&memory).await;
+    let jojobot = healthy(memory.clone());
+    defrag_archives(&jojobot, &address, None)
+        .await
+        .expect("the first archive marks the thing");
+    let standing_marks = || {
+        memory
+            .reads
+            .recall(&EntityId("thread:alpha".into()))
+            .expect("recall ok")
+            .into_iter()
+            .filter(|fact| {
+                fact.status == FactStatus::Active
+                    && jojobot_domain::memory::review::is_review_mark(&fact.fields)
+            })
+            .map(|fact| fact.address().to_string())
+            .collect::<Vec<_>>()
+    };
+    let before = standing_marks();
+    assert_eq!(before.len(), 1, "the thing holds a standing mark");
+
+    let answered = json_of(
+        &defrag_archives(&jojobot, &before[0], None)
+            .await
+            .expect("the archive of the mark answers"),
+    );
+    assert_eq!(answered["reviewed"], true, "{answered}");
+    let after = standing_marks();
+    assert_eq!(after.len(), 1, "one standing mark: {after:?}");
+    assert_ne!(after, before, "the archived mark no longer stands");
+    assert!(
+        !the_queue(&jojobot)
+            .await
+            .contains(&"thread:alpha".to_string())
+    );
+}
+
 /// **A section a defrag archive moves is marked in the section's append.** The
 /// archive of a document section behind another is a move; its review mark commits
 /// with the section, before any chunk that follows it.

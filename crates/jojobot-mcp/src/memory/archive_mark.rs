@@ -10,13 +10,11 @@ use jojobot_domain::memory::review;
 use super::*;
 
 impl Jojobot {
-    /// **The mark an archive by defrag earns on `subject`**: a rewrite of the
-    /// standing mark when the thing holds one, the first mark otherwise. A read of
-    /// the thing that fails refuses the archive (rule 130): taken as "no standing
-    /// record", it would write a second one beside it.
+    /// **The mark an archive of `archived` by defrag earns**: a rewrite of the thing's other standing
+    /// mark, else a first one. A failed read refuses (rule 130), or a second mark is written.
     pub(crate) async fn review_mark_for(
         &self,
-        subject: &EntityId,
+        archived: &FactAddress,
         caller: &EntityId,
         session: &str,
         day: jiff::civil::Date,
@@ -24,9 +22,11 @@ impl Jojobot {
         let Some((key, moment)) = self.review_stamp(caller) else {
             return Ok(None);
         };
-        let standing = match self.reads.recall(subject) {
+        let standing = match self.reads.recall(&archived.home) {
             Ok(facts) => facts.into_iter().find(|fact| {
-                fact.status == FactStatus::Active && review::is_review_mark(&fact.fields)
+                fact.id != archived.local
+                    && fact.status == FactStatus::Active
+                    && review::is_review_mark(&fact.fields)
             }),
             Err(MemoryError::UnknownEntity { .. }) => None,
             Err(error) => return Err(error),
@@ -56,8 +56,8 @@ impl Jojobot {
                     fields,
                     session: Some(session.to_string()),
                     ..NewFact::about(
-                        subject.clone(),
-                        format!("Reviewed @{}.", subject.as_str()),
+                        archived.home.clone(),
+                        format!("Reviewed @{}.", archived.home.as_str()),
                         day,
                     )
                 })

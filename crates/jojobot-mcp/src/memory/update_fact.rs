@@ -878,7 +878,7 @@ impl Jojobot {
         let review_mark = match defrag_archive {
             true => self
                 .review_mark_for(
-                    &address.home,
+                    &address,
                     &call.caller.bot,
                     call.caller.sid.as_str(),
                     call.day(None).await?,
