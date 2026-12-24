@@ -158,29 +158,20 @@ impl RecordingSurface {
     }
 }
 
-#[tokio::test]
-#[ignore = "run through `make refresh-upgrade-fixture`, never by `make check`"]
-async fn record_the_upgrade_fixture() {
-    let binary = std::env::var("UPGRADE_FIXTURE_BINARY")
-        .expect("UPGRADE_FIXTURE_BINARY names the binary to record from");
-    let git_ref = std::env::var("UPGRADE_FIXTURE_REF")
-        .expect("UPGRADE_FIXTURE_REF names the ref that binary was built at");
-
-    let scratch = Scratch::new("state");
-    let state_dir = scratch.0.clone();
-    let store_port = free_port();
-    // **A port picked here, never port 0.** The binary this records is an older
-    // release, and a release before the serving line named the bound address logs
-    // the configured port, so a bind on port 0 would be reported as port 0.
-    let http_port = free_port();
-    let sink = mail::Sink::start().await;
-
-    let mut child = tokio::process::Command::new(&binary)
-        .env("STATE_DIRECTORY", &state_dir)
+/// The server of the older release, started the way the recording starts it.
+fn old_binary(
+    binary: &str,
+    state_dir: &std::path::Path,
+    store_port: u16,
+    http_port: u16,
+    sink_url: &str,
+) -> tokio::process::Child {
+    tokio::process::Command::new(binary)
+        .env("STATE_DIRECTORY", state_dir)
         .env("JOJOBOT_STORE_PORT", store_port.to_string())
         .env("JOJOBOT_BIND", format!("127.0.0.1:{http_port}"))
         .env("JOJOBOT_ALLOW_NO_AUTH", "1")
-        .env("JOJOBOT_NTFY_URL", &sink.url)
+        .env("JOJOBOT_NTFY_URL", sink_url)
         .env("JOJOBOT_NTFY_TOPIC", "alpha")
         .env("JOJOBOT_PUSH_RETRY_WINDOW_SECS", "120")
         .env_remove("JOJOBOT_NTFY_TOKEN")
@@ -192,7 +183,24 @@ async fn record_the_upgrade_fixture() {
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .expect("the old binary runs");
+        .expect("the old binary runs")
+}
+
+#[tokio::test]
+#[ignore = "run through `make refresh-upgrade-fixture`, never by `make check`"]
+async fn record_the_upgrade_fixture() {
+    let binary = std::env::var("UPGRADE_FIXTURE_BINARY")
+        .expect("UPGRADE_FIXTURE_BINARY names the binary to record from");
+    let git_ref = std::env::var("UPGRADE_FIXTURE_REF")
+        .expect("UPGRADE_FIXTURE_REF names the ref that binary was built at");
+
+    let scratch = Scratch::new("state");
+    let state_dir = scratch.0.clone();
+    let store_port = free_port();
+    let http_port = free_port();
+    let sink = mail::Sink::start().await;
+
+    let mut child = old_binary(&binary, &state_dir, store_port, http_port, &sink.url);
 
     let serving = match jojobot_adapters::testing::wait_for_serving_line(
         &mut child,
@@ -1847,4 +1855,39 @@ fn only_a_landed_declaration_or_the_shipped_type_refusal_reaches_the_starting_st
     assert!(!a_declaration_reached_its_starting_state(&other_refusal));
     assert!(!a_declaration_reached_its_starting_state(&transport));
     assert!(!a_declaration_reached_its_starting_state("not json at all"));
+}
+
+/// **The older release starts when any port picked for it is taken.** A port
+/// picked before the spawn is free for others until the server binds it. The
+/// stand-in refuses such a port in the server's own words.
+#[tokio::test]
+async fn the_old_binary_starts_when_a_picked_port_is_taken() {
+    use std::os::unix::fs::PermissionsExt;
+    let state = Scratch::new("recorder-delta");
+    std::fs::create_dir_all(&state.0).expect("the scratch directory");
+    let binary = state.0.join("recorder");
+    let script = "#!/bin/sh\n\
+        case \"$JOJOBOT_BIND\" in\n\
+        *:0) echo 'serving http://127.0.0.1:1/mcp' ;;\n\
+        *) printf 'Error: binding %s\\n\\nCaused by:\\n    Address already in use (os error 98)\\n' \
+        \"$JOJOBOT_BIND\" >&2; exit 1 ;;\n\
+        esac\n";
+    std::fs::write(&binary, script).unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut child = old_binary(
+        binary.to_str().unwrap(),
+        &state.0,
+        free_port(),
+        free_port(),
+        "http://127.0.0.1:1",
+    );
+    let serving = jojobot_adapters::testing::wait_for_serving_line(
+        &mut child,
+        jojobot_exercise::room::READY_TIMEOUT,
+        "serving http://",
+    )
+    .await
+    .unwrap_or_else(|failure| panic!("the old binary {failure}"));
+    assert_eq!(serving.port(), 1);
 }
