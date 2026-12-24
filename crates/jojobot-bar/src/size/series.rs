@@ -1074,7 +1074,6 @@ mod real;
         // Real production files and the entry each belongs to, read through
         // `held_from`'s gating. A file with no entry belongs to no pool.
         let files: Vec<(String, Option<usize>)> = [
-            ("observe/teachings.rs", Some(0)),
             ("search/decorators.rs", Some(0)),
             ("writer/requests.rs", None),
             ("fold/mod.rs", None),
@@ -1109,7 +1108,7 @@ mod real;
         // The counts above come from the code under test, so a wrong count would
         // agree with itself. These are counted by another method (`wc -l` less the
         // gated lines, found with `awk`): two files with no test code.
-        for (path, lines) in [("observe/teachings.rs", 71), ("writer/requests.rs", 208)] {
+        for (path, lines) in [("observe.rs", 16), ("writer/requests.rs", 208)] {
             assert_eq!(now.get(&format!("{a}/{path}")), Some(&lines), "{path}");
         }
         let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
