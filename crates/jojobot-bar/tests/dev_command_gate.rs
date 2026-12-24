@@ -427,3 +427,13 @@ cd "$d" && nix develop /home/claude/lines/dev8-ci-build-cost-936-work -c sh -c '
         .collect();
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+#[test]
+fn dev_command_gate_names_the_redirect_target_as_the_reason() {
+    let out =
+        direct("for r in alpha beta; do make narrow CRATE=jojobot-bar FILTER=foo > m$r.log; done");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains("redirect-target"), "{text}");
+}

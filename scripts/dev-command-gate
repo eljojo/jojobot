@@ -38,6 +38,17 @@ MESSAGE = (
     "nix develop -c make narrow CRATE=<crate> [FILTER=<one substring>]; "
     "keep the checkout and inherited CARGO_TARGET_DIR."
 )
+REDIRECT_MESSAGE = MESSAGE.replace(
+    "REFUSED:",
+    "REFUSED (redirect-target): the gate cannot read this redirect target. "
+    "Write the file name out, and",
+)
+
+
+class RedirectTarget(ValueError):
+    """A redirection target whose text could hide a command."""
+
+
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z_0-9]*\+?=")
 
 
@@ -135,14 +146,14 @@ def strip_redirections(command):
             if i < n and command[i] in "'\"":
                 close = command.find(command[i], i + 1)
                 if close < 0 or any(ch in command[i + 1 : close] for ch in "\\$`'\""):
-                    raise ValueError("a redirection target this gate does not read")
+                    raise RedirectTarget
                 i = close + 1
                 if i < n and command[i] not in " \t\n;&|()<>":
-                    raise ValueError("a redirection target this gate does not read")
+                    raise RedirectTarget
             else:
                 while i < n and command[i] not in " \t\n;&|()<>":
                     if command[i] in "\\$`'\"":
-                        raise ValueError("a redirection target this gate does not read")
+                        raise RedirectTarget
                     i += 1
         else:
             out.append(c)
@@ -579,6 +590,9 @@ def main():
         if judge(command):
             print(MESSAGE, file=sys.stderr)
             return 2
+    except RedirectTarget:
+        print(REDIRECT_MESSAGE, file=sys.stderr)
+        return 2
     except (ValueError, KeyError, TypeError):
         print(MESSAGE, file=sys.stderr)
         return 2
