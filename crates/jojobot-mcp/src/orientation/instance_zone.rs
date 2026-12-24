@@ -80,11 +80,7 @@ pub(crate) fn instance_zone_from(
 /// answer for every unzoned read, public so the operator's window reads the day
 /// the same way the verbs do.
 pub async fn unzoned_frame(reads: &Reads) -> jiff::tz::TimeZone {
-    instance_zone_of(reads)
-        .await
-        .name()
-        .and_then(|name| jiff::tz::TimeZone::get(name).ok())
-        .unwrap_or(jiff::tz::TimeZone::UTC)
+    frame_of_fields(&instance_fields_of(reads).await.unwrap_or_default())
 }
 
 pub use jojobot_query_api::words::{
