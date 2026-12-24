@@ -76,11 +76,68 @@ impl CallEnd {
     }
 }
 
+/// The requested shape of recall. Argument values never become labels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecallShape {
+    Subject,
+    SubjectFacts,
+    Kind,
+    View,
+    Follow,
+    Records,
+    Selection,
+}
+
+impl RecallShape {
+    pub(crate) fn of(args: Option<&serde_json::Map<String, serde_json::Value>>) -> Self {
+        let present = |name| {
+            args.and_then(|args| args.get(name))
+                .is_some_and(|value| !value.is_null())
+        };
+        if present("follow") {
+            Self::Follow
+        } else if present("history_record") || present("records") {
+            Self::Records
+        } else if present("view") {
+            Self::View
+        } else if present("subject") {
+            if args
+                .and_then(|args| args.get("facts"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+            {
+                Self::SubjectFacts
+            } else {
+                Self::Subject
+            }
+        } else if present("kind") {
+            Self::Kind
+        } else {
+            Self::Selection
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Subject => "subject",
+            Self::SubjectFacts => "subject_facts",
+            Self::Kind => "kind",
+            Self::View => "view",
+            Self::Follow => "follow",
+            Self::Records => "records",
+            Self::Selection => "selection",
+        }
+    }
+}
+
 /// **Told once for every answered request**, including a stored receipt replay.
 pub trait CallObserver: Send + Sync {
     /// `verb` is the name the call is counted under, which the router bounds:
     /// a name it serves, or `unserved`.
     fn call_answered(&self, verb: &str, end: CallEnd, refusal_code: &str, elapsed: Duration);
+
+    /// The same duration sample, classified without any caller-selected text.
+    fn recall_answered(&self, _shape: RecallShape, _elapsed: Duration) {}
 }
 
 /// The bounded label on the same event the weekly and run counts keep.

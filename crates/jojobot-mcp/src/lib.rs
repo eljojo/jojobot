@@ -649,6 +649,8 @@ impl ServerHandler for Jojobot {
         // its own name or under none**: a name the router does not serve is
         // text a caller chose, and a counter keyed by it would grow with it.
         let verb = self.counted_verb(&request.name);
+        let recall_shape =
+            (verb == "recall").then(|| observe::RecallShape::of(request.arguments.as_ref()));
         let argument = |name| request.arguments.as_ref().and_then(|args| args.get(name));
         // Every verb on this surface publishes `sid`, so this reaches the caller
         // without any verb having to hand it over. **Who is calling is resolved
@@ -689,7 +691,7 @@ impl ServerHandler for Jojobot {
             self.count_call(verb.clone(), caller, named_bot, &result)
                 .await;
         }
-        self.observe_call(&verb, &result, started.elapsed());
+        self.observe_call(&verb, recall_shape, &result, started.elapsed());
         result
     }
 

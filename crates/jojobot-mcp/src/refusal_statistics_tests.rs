@@ -419,3 +419,73 @@ async fn latency_awaited_date_preparation_is_in_the_sample() {
         "the sample excludes awaited date preparation"
     );
 }
+
+/// Shape samples cross the served router, including refused reads and a non-recall control.
+#[tokio::test]
+async fn latency_recall_shapes_follow_the_served_requests() {
+    use crate::observe::{CallEnd, CallObserver, RecallShape};
+    use RecallShape::*;
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+    #[derive(Default)]
+    struct Observed {
+        calls: Mutex<Vec<Duration>>,
+        shapes: Mutex<Vec<(RecallShape, Duration)>>,
+    }
+    impl CallObserver for Observed {
+        fn call_answered(&self, verb: &str, _: CallEnd, _: &str, elapsed: Duration) {
+            if verb == "recall" {
+                self.calls.lock().unwrap().push(elapsed);
+            }
+        }
+        fn recall_answered(&self, shape: RecallShape, elapsed: Duration) {
+            self.shapes.lock().unwrap().push((shape, elapsed));
+        }
+    }
+    let observed = Arc::new(Observed::default());
+    let server = served_by_otto().await.with_call_observer(observed.clone());
+    crate::memory::testing::ensure(&server, "person:alpha").await;
+    let written = call(
+        &server,
+        "capture",
+        json!({"subject":"person:alpha", "content":"Reads the map"}),
+    )
+    .await;
+    assert!(written["address"].is_string(), "{written}");
+    let requests = [
+        (json!({"subject":"person:alpha"}), Subject),
+        (
+            json!({"subject":"person:alpha", "facts":true}),
+            SubjectFacts,
+        ),
+        (json!({"kind":"person"}), Kind),
+        (json!({"view":"alpha"}), View),
+        (
+            json!({"subject":"person:alpha", "follow":{"depth":1}}),
+            Follow,
+        ),
+        (json!({"records":[written["address"]]}), Records),
+        (json!({"parent":"bot:otto"}), Selection),
+    ];
+    for (args, _) in &requests {
+        let body = call(&server, "recall", args.clone()).await;
+        assert!(body.is_object(), "{body}");
+    }
+    let ping = call(&server, "ping", json!({})).await;
+    assert_eq!(ping["status"], "ok", "{ping}");
+    let shapes = observed.shapes.lock().unwrap();
+    assert_eq!(
+        shapes.iter().map(|(shape, _)| *shape).collect::<Vec<_>>(),
+        requests.iter().map(|(_, shape)| *shape).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        shapes
+            .iter()
+            .map(|(_, elapsed)| *elapsed)
+            .collect::<Vec<_>>(),
+        *observed.calls.lock().unwrap(),
+        "each shape uses the total call's own sample"
+    );
+}

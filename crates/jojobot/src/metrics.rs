@@ -153,6 +153,11 @@ struct Verb {
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct RecallShape {
+    shape: &'static str,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct StoreEnd {
     rail: &'static str,
     operation: &'static str,
@@ -223,6 +228,7 @@ pub struct Metrics {
     http_duration: Family<Route, Histogram, fn() -> Histogram>,
     calls: Family<VerbEnd, Counter>,
     call_duration: Family<Verb, Histogram, fn() -> Histogram>,
+    recall_duration: Family<RecallShape, Histogram, fn() -> Histogram>,
     store_errors: Family<StoreEnd, Counter>,
     store_duration: Family<StoreEnd, Histogram, fn() -> Histogram>,
     app_writes: Family<AppStatus, Counter>,
@@ -303,6 +309,13 @@ impl Metrics {
             "jojobot_mcp_call_duration_seconds",
             "Time an MCP tool call took to answer, by verb",
             call_duration.clone(),
+        );
+        let recall_duration: Family<RecallShape, Histogram, fn() -> Histogram> =
+            Family::new_with_constructor(call_latency);
+        registry.register(
+            "jojobot_mcp_recall_duration_seconds",
+            "Time to answer recall by requested shape",
+            recall_duration.clone(),
         );
         let app_writes = Family::<AppStatus, Counter>::default();
         let store_errors = Family::<StoreEnd, Counter>::default();
@@ -418,6 +431,7 @@ impl Metrics {
             http_duration,
             calls,
             call_duration,
+            recall_duration,
             store_errors,
             store_duration,
             app_writes,
@@ -689,6 +703,13 @@ impl CallObserver for Metrics {
             })
             .observe(elapsed.as_secs_f64());
     }
+    fn recall_answered(&self, shape: jojobot_mcp::observe::RecallShape, elapsed: Duration) {
+        self.recall_duration
+            .get_or_create(&RecallShape {
+                shape: shape.as_str(),
+            })
+            .observe(elapsed.as_secs_f64());
+    }
 }
 
 impl jojobot_adapters::observe::Observer for Metrics {
@@ -812,6 +833,42 @@ mod tests {
                 .any(|line| line.starts_with("jojobot_writer_queue_wait_seconds_count ")),
             "writer admission has a histogram in the served registry: {text}"
         );
+    }
+
+    #[test]
+    fn latency_recall_shape_histogram_is_exported() {
+        let metrics = Metrics::new();
+        let mut text = String::new();
+        prometheus_client::encoding::text::encode(&mut text, &metrics.registry).unwrap();
+        assert!(
+            text.lines()
+                .any(|line| line == "# TYPE jojobot_mcp_recall_duration_seconds histogram"),
+            "recall shape timing has a histogram in the served registry: {text}"
+        );
+    }
+
+    #[test]
+    fn latency_recall_shapes_are_exported_with_closed_labels() {
+        use jojobot_mcp::observe::RecallShape::*;
+        let metrics = Metrics::new();
+        for (shape, label) in [
+            (Subject, "subject"),
+            (SubjectFacts, "subject_facts"),
+            (Kind, "kind"),
+            (View, "view"),
+            (Follow, "follow"),
+            (Records, "records"),
+            (Selection, "selection"),
+        ] {
+            metrics.recall_answered(shape, Duration::from_millis(50));
+            let mut text = String::new();
+            prometheus_client::encoding::text::encode(&mut text, &metrics.registry).unwrap();
+            assert!(
+                text.lines().any(|line| line
+                    == format!("jojobot_mcp_recall_duration_seconds_count{{shape=\"{label}\"}} 1")),
+                "{text}"
+            );
+        }
     }
 
     /// The reads over the State this log fixture serves.

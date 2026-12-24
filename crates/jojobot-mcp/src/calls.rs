@@ -115,6 +115,7 @@ impl Jojobot {
     pub(crate) fn observe_call(
         &self,
         verb: &str,
+        recall_shape: Option<crate::observe::RecallShape>,
         result: &Result<CallToolResponse, McpError>,
         elapsed: std::time::Duration,
     ) {
@@ -126,6 +127,9 @@ impl Jojobot {
                 crate::observe::refusal_code(&outcome),
                 elapsed,
             );
+            if let Some(shape) = recall_shape {
+                observer.recall_answered(shape, elapsed);
+            }
         }
     }
 
