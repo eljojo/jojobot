@@ -1,0 +1,11 @@
+--- a/crates/jojobot-mcp/src/memory/update_fact.rs
++++ b/crates/jojobot-mcp/src/memory/update_fact.rs
+@@ -636,7 +636,7 @@
+             happened_at: parse_date(args.happened_at.as_deref())?,
+             clear_happened_at: args.clear_happened_at.unwrap_or(false),
+             happened_through: parse_date(args.happened_through.as_deref())?,
+-            clear_happened_through: args.clear_happened_through.unwrap_or(false),
++            clear_happened_through: false,
+             status: args.status.as_deref().map(parse_status).transpose()?,
+             // **jojobot's own arithmetic is jojobot's, exactly as a
+             // check-in's is on `capture`.** A moved due moment overrides

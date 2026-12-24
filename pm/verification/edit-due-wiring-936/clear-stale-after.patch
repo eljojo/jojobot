@@ -1,0 +1,11 @@
+--- a/crates/jojobot-mcp/src/memory/update_fact.rs
++++ b/crates/jojobot-mcp/src/memory/update_fact.rs
+@@ -660,7 +660,7 @@
+             fields,
+             clear_fields: cleared.clone(),
+             stale_after: parse_date(args.stale_after.as_deref())?,
+-            clear_stale_after: args.clear_stale_after.unwrap_or(false),
++            clear_stale_after: false,
+             derived_from: args
+                 .derived_from
+                 .as_deref()

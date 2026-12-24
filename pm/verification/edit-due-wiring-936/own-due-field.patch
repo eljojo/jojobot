@@ -1,0 +1,10 @@
+--- a/crates/jojobot-mcp/src/memory/update_fact.rs
++++ b/crates/jojobot-mcp/src/memory/update_fact.rs
+@@ -609,6 +609,7 @@
+             .await
+             .map_err(|e| call.declined(e))?;
+         let mut derived: std::collections::BTreeSet<String> = Default::default();
++        let set_keys = fields.keys().cloned().collect();
+         let (due_on_computed, due_on_set) = self
+             .derive_keys(
+                 &address.home,

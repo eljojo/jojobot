@@ -372,4 +372,26 @@ async fn a_day_sent_as_an_own_field_does_not_make_the_thing_fall_due() {
         .await
         .never_says("due_on");
     owed().await.never_says("work:phi");
+
+    let address = own["address"]
+        .as_str()
+        .expect("the own-field claim has an address");
+    let edited = s
+        .call(
+            "update_fact",
+            json!({"address": address, "fields": {"decide_by": "2026-12-01"}}),
+        )
+        .await
+        .json();
+    assert!(
+        edited["reached_the_thing"]
+            .as_array()
+            .is_none_or(|keys| keys.is_empty()),
+        "{edited}"
+    );
+    s.recall("work:phi").await.claim(address).says("2026-12-01");
+    s.call("recall", json!({"subject": "work:phi"}))
+        .await
+        .never_says("due_on");
+    owed().await.never_says("work:phi");
 }

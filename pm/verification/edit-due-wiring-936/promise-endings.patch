@@ -1,0 +1,11 @@
+--- a/crates/jojobot-mcp/src/memory/due.rs
++++ b/crates/jojobot-mcp/src/memory/due.rs
+@@ -790,7 +790,7 @@
+                 "To remove it, write '{}' as one of {}: this one keeps its day, so ending it is \
+                  how it stops falling due, and jojobot removes '{key}' with it.",
+                 ending.key,
+-                ending.words.join(", "),
++                "",
+             ),
+             None => format!(
+                 "To remove it, clear the one it came from, and jojobot removes '{key}' with it."

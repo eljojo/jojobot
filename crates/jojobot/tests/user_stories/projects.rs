@@ -626,6 +626,22 @@ async fn an_operators_own_status_word_lands_and_is_named_until_it_is_mapped() {
         .await
         .says("\"status\":\"considering\"");
 
+    s.call(
+        "capture",
+        json!({"subject": "project:atlas", "content": "finished",
+               "sets": {"status": "closed"}}),
+    )
+    .await;
+    s.call("recall", json!({"subject": "project:atlas"}))
+        .await
+        .says("due_on");
+    s.call(
+        "recall",
+        json!({"kind": "project", "overdue": {"as_of": "2026-02-01"}}),
+    )
+    .await
+    .says("project:atlas");
+
     // ── the instance maps it: the receipt goes quiet, the thing still falls due
     s.event_with(
         "topic:instance",
@@ -634,6 +650,17 @@ async fn an_operators_own_status_word_lands_and_is_named_until_it_is_mapped() {
         &[],
     )
     .await;
+    // Mapping changes the overdue answer even before another project write.
+    s.call("recall", json!({"subject": "project:atlas"}))
+        .await
+        .says("due_on");
+    s.call(
+        "recall",
+        json!({"kind": "project", "overdue": {"as_of": "2026-02-01"}}),
+    )
+    .await
+    .never_says("project:atlas");
+
     let mapped = s
         .call(
             "capture",
@@ -648,6 +675,18 @@ async fn an_operators_own_status_word_lands_and_is_named_until_it_is_mapped() {
         "a mapped word is named no more: {}",
         mapped.json()
     );
+    s.call("recall", json!({"subject": "project:atlas"}))
+        .await
+        .says("due_on");
+    s.call(
+        "capture",
+        json!({"subject": "project:atlas", "content": "finished again",
+               "sets": {"status": "closed"}}),
+    )
+    .await;
+    s.call("recall", json!({"subject": "project:atlas"}))
+        .await
+        .never_says("due_on");
 }
 
 /// **A word the instance lists is quiet even before it is mapped**, and a shipped
@@ -665,6 +704,19 @@ async fn a_shipped_word_cannot_be_remapped_and_the_refusal_leaves_the_instance_a
         &[],
     )
     .await;
+
+    let listed = s
+        .call(
+            "capture",
+            json!({"subject": "project:atlas", "content": "weighing it up",
+               "sets": {"status": "considering"}}),
+        )
+        .await
+        .json();
+    assert!(listed.get("status_word_note").is_none(), "{listed}");
+    s.call("recall", json!({"subject": "project:atlas"}))
+        .await
+        .says("\"status\":\"considering\"");
 
     // The first recall of a session also carries what is taught once.
     s.recall("topic:instance").await;

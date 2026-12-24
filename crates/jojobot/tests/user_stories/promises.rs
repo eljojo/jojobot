@@ -274,6 +274,16 @@ async fn a_promises_refusal_names_ended_and_ending_it_stops_it_falling_due() {
         .await
         .says("promise:return-the-wrench");
 
+    for args in [
+        json!({"address": address, "clear_fields": ["due_on"]}),
+        json!({"address": address, "fields": {"due_on": "2026-07-02"}}),
+    ] {
+        let refused = s.refused("update_fact", args).await;
+        for word in ["ended", "delivered", "withdrawn", "overtaken"] {
+            refused.says(word);
+        }
+    }
+
     // ── following it ends the promise, which keeps its day ──────────────────
     s.call(
         "update_fact",

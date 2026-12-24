@@ -1,0 +1,11 @@
+--- a/crates/jojobot-mcp/src/memory/due.rs
++++ b/crates/jojobot-mcp/src/memory/due.rs
+@@ -336,7 +336,7 @@
+         let projected = projected_due_fields(&held, incoming, cleared);
+         let derived = attention::due_is_derived(&carriers, &projected);
+         let instance = match self.instance_fields().await {
+-            Ok(instance) => instance,
++            Ok(_) => Default::default(),
+             // **A write is never refused for a record it could not read** (rule 130, rule 598). A
+             // word the instance may have mapped to `done` stores no day and takes none off.
+             Err(error)

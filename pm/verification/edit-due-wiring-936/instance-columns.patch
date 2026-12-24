@@ -1,0 +1,11 @@
+--- a/crates/jojobot-mcp/src/memory/status_words.rs
++++ b/crates/jojobot-mcp/src/memory/status_words.rs
+@@ -69,7 +69,7 @@
+             },
+             None => None,
+         };
+-        let accepted = kinds::accepted_words(&instance, project_fields.as_ref());
++        let accepted = kinds::accepted_words(&Default::default(), project_fields.as_ref());
+         if accepted.iter().any(|held| held == word) {
+             return Vec::new();
+         }

@@ -538,6 +538,19 @@ async fn clearing_an_older_desired_claim_keeps_the_generation() {
     assert_eq!(after["desired"], "stopped", "{after}");
     assert_eq!(after["generation"], "2", "{after}");
     assert_eq!(after["observed_generation"], after["generation"], "{after}");
+
+    // The model on the creation claim still supplies the held spec.
+    assert_eq!(after["model"], "model-a", "{after}");
+    marge
+        .call(
+            "update_fact",
+            json!({"address": older, "clear_fields": ["model"]}),
+        )
+        .await;
+    let cleared = read().await;
+    assert!(cleared.get("model").is_none(), "{cleared}");
+    assert_eq!(cleared["generation"], "3", "{cleared}");
+    assert_eq!(cleared["observed_generation"], "2", "{cleared}");
 }
 
 /// **An entity update that changes the spec raises the generation too.** The

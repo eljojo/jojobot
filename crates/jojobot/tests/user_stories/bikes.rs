@@ -119,6 +119,26 @@ async fn keeping_track_of_bikes() {
         .collect();
     assert_eq!(ends, [Some("2024-05-26".into()), Some("2024-05-27".into())]);
 
+    s.call(
+        "update_fact",
+        json!({"address": trip, "clear_happened_through": true}),
+    )
+    .await;
+    s.recall("thing:gravel-bike")
+        .await
+        .claim(&trip)
+        .never_says("\"happened_through\":")
+        .says("\"happened_at\":\"2024-05-24\"");
+    s.call(
+        "update_fact",
+        json!({"address": trip, "clear_happened_at": true}),
+    )
+    .await;
+    s.recall("thing:gravel-bike")
+        .await
+        .claim(&trip)
+        .never_says("\"happened_at\":");
+
     // ── when the claim was made, corrected after the fact ────────────────────
     //
     // The warranty sentence below was actually worked out from the receipt
@@ -155,6 +175,15 @@ async fn keeping_track_of_bikes() {
         .await
         .claim(&warranty)
         .says("\"stale_after\":\"2029-04-11\"");
+    s.call(
+        "update_fact",
+        json!({"address": warranty, "clear_stale_after": true}),
+    )
+    .await;
+    s.recall("thing:gravel-bike")
+        .await
+        .claim(&warranty)
+        .never_says("\"stale_after\":");
 
     // An occurrence can also go under a key of its own on a typed record, where
     // its meaning is the key name; the service in session 2 goes in that way.

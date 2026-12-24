@@ -1,0 +1,11 @@
+--- a/crates/jojobot-mcp/src/memory/update_fact.rs
++++ b/crates/jojobot-mcp/src/memory/update_fact.rs
+@@ -634,7 +634,7 @@
+             text_edit: text_edit.clone(),
+             recorded_at: parse_date(args.recorded_at.as_deref())?,
+             happened_at: parse_date(args.happened_at.as_deref())?,
+-            clear_happened_at: args.clear_happened_at.unwrap_or(false),
++            clear_happened_at: false,
+             happened_through: parse_date(args.happened_through.as_deref())?,
+             clear_happened_through: args.clear_happened_through.unwrap_or(false),
+             status: args.status.as_deref().map(parse_status).transpose()?,

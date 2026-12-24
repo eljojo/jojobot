@@ -1,0 +1,11 @@
+--- a/crates/jojobot-mcp/src/memory/recall.rs
++++ b/crates/jojobot-mcp/src/memory/recall.rs
+@@ -2630,7 +2630,7 @@
+         // item or project here too.
+         let instance = match as_of {
+             Some(_) => match self.instance_fields().await {
+-                Ok(instance) => instance,
++                Ok(_) => Default::default(),
+                 // **A record that cannot be read is the verb's store failure**, never
+                 // an instance that mapped no words (rule 130).
+                 Err(e) => return memory_declined("recall", e),
