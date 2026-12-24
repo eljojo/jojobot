@@ -17,7 +17,7 @@ use crate::writer::{Writer, sql};
 /// old connection that ends its COMMIT slowly holds the first wait past its time.
 const FENCE_TRIES: usize = 2;
 
-const PAGE_READ: &str = "SELECT first_position, last_position, payload FROM event_log WHERE first_position IS NOT NULL AND last_position > ? ORDER BY first_position LIMIT ?";
+const PAGE_READ: &str = "SELECT first_position, last_position, payload FROM event_log WHERE first_position IS NOT NULL AND last_position > ? ORDER BY last_position LIMIT ?";
 
 /// **The columns of a stored snapshot**, in the order [`decode_snapshot`] reads them by name.
 /// A macro, because the store takes only SQL that is a literal.
