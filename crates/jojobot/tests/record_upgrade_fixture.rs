@@ -163,13 +163,14 @@ fn old_binary(
     binary: &str,
     state_dir: &std::path::Path,
     store_port: u16,
-    http_port: u16,
     sink_url: &str,
 ) -> tokio::process::Child {
     tokio::process::Command::new(binary)
         .env("STATE_DIRECTORY", state_dir)
         .env("JOJOBOT_STORE_PORT", store_port.to_string())
-        .env("JOJOBOT_BIND", format!("127.0.0.1:{http_port}"))
+        // Port 0: a port picked before the spawn can be taken before the server
+        // binds it. The serving line names the port the server holds.
+        .env("JOJOBOT_BIND", "127.0.0.1:0")
         .env("JOJOBOT_ALLOW_NO_AUTH", "1")
         .env("JOJOBOT_NTFY_URL", sink_url)
         .env("JOJOBOT_NTFY_TOPIC", "alpha")
@@ -197,10 +198,9 @@ async fn record_the_upgrade_fixture() {
     let scratch = Scratch::new("state");
     let state_dir = scratch.0.clone();
     let store_port = free_port();
-    let http_port = free_port();
     let sink = mail::Sink::start().await;
 
-    let mut child = old_binary(&binary, &state_dir, store_port, http_port, &sink.url);
+    let mut child = old_binary(&binary, &state_dir, store_port, &sink.url);
 
     let serving = match jojobot_adapters::testing::wait_for_serving_line(
         &mut child,
@@ -215,6 +215,7 @@ async fn record_the_upgrade_fixture() {
             jojobot_exercise::room::READY_TIMEOUT
         ),
     };
+    let http_port = serving.port();
     // **Keep reading.** The binary logs to the pipe for as long as it runs, and
     // a pipe nobody reads fills, after which the binary blocks inside a write
     // and every call to it hangs.
@@ -1878,7 +1879,6 @@ async fn the_old_binary_starts_when_a_picked_port_is_taken() {
     let mut child = old_binary(
         binary.to_str().unwrap(),
         &state.0,
-        free_port(),
         free_port(),
         "http://127.0.0.1:1",
     );
