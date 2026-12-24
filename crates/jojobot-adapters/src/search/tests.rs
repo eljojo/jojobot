@@ -24,6 +24,9 @@ use jojobot_domain::memory::{
 pub(super) use super::mail_fixtures::asking_for_mail;
 use super::*;
 
+const ASSISTANT: &str = jojobot_domain::memory::ASSISTANT;
+const DEFRAG: &str = jojobot_domain::memory::review::DEFRAG;
+
 /// **The shared searchable cases over a log world**: the contract-shaped search cases, with
 /// the writes through the write handle and the index filled from the State of the world.
 #[tokio::test]
@@ -857,13 +860,81 @@ async fn a_thing_the_page_mentions_is_not_offered_as_related() {
 async fn a_shipped_charter_relates_nothing_and_a_written_one_does() {
     let fair = EntityId("event:wagstaff-fair".into());
     let mut wrong = Vec::new();
-    for (case, shipped, written, from_bot, expected) in [
-        ("shipped, from the fair", "certificate", "", false, 0),
-        ("shipped, from the bot", "certificate", "", true, 0),
-        ("written, from the fair", "axolotl", "certificate", false, 1),
-        ("written, from the bot", "axolotl", "certificate", true, 1),
+    for (case, handle, shipped, written, claim, from_bot, expected) in [
+        (
+            "shipped, from the fair",
+            ASSISTANT,
+            "certificate",
+            "",
+            "",
+            false,
+            0,
+        ),
+        (
+            "shipped, from the bot",
+            ASSISTANT,
+            "certificate",
+            "",
+            "",
+            true,
+            0,
+        ),
+        (
+            "written, from the fair",
+            ASSISTANT,
+            "axolotl",
+            "certificate",
+            "",
+            false,
+            1,
+        ),
+        (
+            "written, from the bot",
+            ASSISTANT,
+            "axolotl",
+            "certificate",
+            "",
+            true,
+            1,
+        ),
+        (
+            "claim on the bot",
+            ASSISTANT,
+            "axolotl",
+            "",
+            "certificate",
+            false,
+            1,
+        ),
+        (
+            "claim on defrag",
+            DEFRAG,
+            "axolotl",
+            "",
+            "certificate",
+            false,
+            1,
+        ),
+        (
+            "shipped beside other words, from the fair",
+            ASSISTANT,
+            "certificate",
+            "walrus",
+            "",
+            false,
+            0,
+        ),
+        (
+            "shipped beside other words, from the bot",
+            ASSISTANT,
+            "certificate",
+            "walrus",
+            "",
+            true,
+            0,
+        ),
     ] {
-        let bot = EntityId("bot:assistant".into());
+        let bot = EntityId(handle.into());
         let supplied = jojobot_domain::memory::owned::Provisions::new(vec![
             jojobot_domain::memory::owned::Provision::prose(bot.clone(), shipped),
         ]);
@@ -890,6 +961,15 @@ async fn a_shipped_charter_relates_nothing_and_a_written_one_does() {
             .expect("capture ok")
             .written()
             .expect("not blocked");
+        if !claim.is_empty() {
+            harness
+                .writes
+                .capture(NewFact::about(bot.clone(), claim, date(2026, 7, 1)))
+                .await
+                .expect("capture ok")
+                .written()
+                .expect("not blocked");
+        }
         if !written.is_empty() {
             harness
                 .writes
