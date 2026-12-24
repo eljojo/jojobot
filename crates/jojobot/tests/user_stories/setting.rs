@@ -390,7 +390,7 @@ async fn a_day_sent_as_an_own_field_does_not_make_the_thing_fall_due() {
         "{edited}"
     );
     s.recall("work:phi").await.claim(address).says("2026-12-01");
-    s.call("recall", json!({"subject": "work:phi"}))
+    s.call("recall", json!({"subject": "work:phi", "reship": true}))
         .await
         .never_says("due_on");
     owed().await.never_says("work:phi");
