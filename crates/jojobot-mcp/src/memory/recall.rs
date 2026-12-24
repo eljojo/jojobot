@@ -2263,6 +2263,7 @@ impl Jojobot {
                 let subject_named = query.select.subject.is_some();
                 let ask = jojobot_query_api::RunsAsk {
                     bot: caller.as_ref().map(|caller| caller.bot.clone()),
+                    day: caller.as_ref().and_then(|caller| caller.day),
                     counts: browses_runs,
                     served: subject_named,
                     calls: subject_named,

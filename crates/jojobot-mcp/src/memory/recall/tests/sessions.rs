@@ -859,3 +859,30 @@ async fn a_quiet_run_named_by_its_handle_is_recalled_as_abandoned() {
         "{answer}"
     );
 }
+
+/// **The caller's stated day decides a recalled run's state**, not the run's own.
+#[tokio::test]
+async fn recall_reads_a_quiet_active_run_in_the_callers_stated_day() {
+    use crate::harness::{boot_answering_dated, boot_on, make_bot, sid_of};
+    use crate::session::testing::{journal_entry, with_sessions};
+    let jojobot = with_sessions();
+    make_bot(&jojobot, "gamma").await;
+    let january = sid_of(&boot_on(&jojobot, "gamma", "2026-01-12").await).expect("a sid");
+    let beat = journal_entry(&jojobot, &january, "reading the hand-off").await;
+    let handle = format!("session:{}", beat["session"].as_str().expect("the run"));
+    for (day, expected) in [("2026-01-13", "active"), ("2026-06-01", "abandoned")] {
+        let caller = boot_answering_dated(&jojobot, "gamma", "new", Some(day), None).await;
+        let answer = recall_json(
+            &jojobot,
+            RecallArgs {
+                sid: sid_of(&caller),
+                ..recall_args(&handle)
+            },
+        )
+        .await;
+        assert_eq!(
+            answer["objects"][0]["fields"]["state"], expected,
+            "from {day}: {answer}"
+        );
+    }
+}

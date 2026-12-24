@@ -83,16 +83,16 @@ impl Jojobot {
                     .to_string(),
             ));
         }
-        // **A read that begins, closes and sweeps nothing.** It names which runs, in
-        // what state, and two numbers about their beats, never the chronology; a
-        // caller asking what it has run is not the caller starting one. Read by the
-        // shared reader, which says who may read a bot's runs (rule 444).
+        // **A read that begins, closes and sweeps nothing**, and never the chronology:
+        // which runs, in what state on the caller's day, and two numbers about their
+        // beats. The shared reader says who may read a bot's runs (rule 444).
         // Run totals reflect the last count flush.
         let read = match crate::memory::view_run::read_runs(
             &self.session_log,
             &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
             &jojobot_query_api::RunsAsk {
                 bot: Some(caller.bot.clone()),
+                day: caller.day,
                 ..Default::default()
             },
             self.clock().now(),
@@ -139,7 +139,6 @@ impl Jojobot {
             .concat();
 
         // **Rendered first, so the page can be filled against the ceiling.**
-        let now = self.clock().now();
         let rendered: Vec<PageItem> = page
             .iter()
             .map(|listed| {
@@ -154,7 +153,7 @@ impl Jojobot {
                     // by its own id.
                     "run": session.run_name(),
                     "working_on": session.focus,
-                    "state": session.read_state(now, None).as_token(),
+                    "state": session.state.as_token(),
                     "started_at": session.started_at.to_string(),
                     "last_beat": session.last_beat.to_string(),
                     "entry_count": session.entry_count,
@@ -497,6 +496,25 @@ mod tests {
             SessionState::Active,
             "…and the record itself must be untouched"
         );
+
+        // **The caller's stated day decides, not the listed run's own.**
+        make_bot(&jojobot, "delta").await;
+        let january = sid_of(&boot_on(&jojobot, "delta", "2026-01-12").await).expect("a sid");
+        journal_entry(&jojobot, &january, "the January beat").await;
+        for (day, expected) in [("2026-01-13", "active"), ("2026-06-01", "abandoned")] {
+            let caller = boot_answering_dated(&jojobot, "delta", "new", Some(day), None).await;
+            let body = json_of(
+                &jojobot
+                    .list_runs(Parameters(ListRunsArgs {
+                        limit: None,
+                        offset: None,
+                        sid: sid_of(&caller),
+                    }))
+                    .await
+                    .expect("list_runs ok"),
+            );
+            assert_eq!(body["runs"][0]["state"], expected, "from {day}: {body}");
+        }
     }
 
     /// **Own runs only.** The bot is derived from the `sid`'s own binding —

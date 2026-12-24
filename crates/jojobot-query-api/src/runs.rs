@@ -20,6 +20,8 @@ pub struct RunsAsk {
     /// Whose runs are wanted. `None` reads no run: only the counts a caller asks
     /// for come back, which is what a caller with no identity is owed.
     pub bot: Option<EntityId>,
+    /// The day the caller states, the frame each run's state is read in.
+    pub day: Option<jiff::civil::Date>,
     /// How many runs each bot has, for a browse that is told how many it was
     /// not shown.
     pub counts: bool,

@@ -478,7 +478,7 @@ fn runs_in(
     // Stored as badges, served as the handles the things wear today.
     for summary in &mut read.summaries {
         // A run that went quiet is served as abandoned, as every other reader reads it.
-        summary.state = summary.read_state(now, None);
+        summary.state = summary.read_state(now, ask.day);
         summary.focus = jojobot_domain::session::mention::rendered_in(view.claims, &summary.focus);
     }
     read.unreadable = reads::unreadable_of(view.sessions, owner)
