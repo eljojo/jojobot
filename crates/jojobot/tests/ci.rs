@@ -896,6 +896,16 @@ fn the_pull_request_builds_once_and_runs_the_three_bars_side_by_side() {
 
     let build = lines_under(&jobs, "build:", 2).join("\n");
     assert!(
+        !build.contains("Benchmark story"),
+        "benchmark delays the bars: {build}"
+    );
+    let benchmark = lines_under(&jobs, "benchmark:", 2).join("\n");
+    assert!(
+        benchmark.contains("one-field.patch")
+            && benchmark.contains("FILTER=a_claim_carries_a_kiln_label"),
+        "benchmark must still run: {benchmark}"
+    );
+    assert!(
         build.contains("make bundle CI_ROOT="),
         "the build job does not compile the bundle at the shared path:\n{build}"
     );
@@ -1152,6 +1162,7 @@ fn release_gate_dispatch_adds_two_independent_checks_only_when_requested() {
         [
             "  static:",
             "  build:",
+            "  benchmark:",
             "  boot-store:",
             "  check:",
             "  rooms:",

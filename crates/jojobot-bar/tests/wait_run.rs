@@ -64,6 +64,21 @@ fn code_proof_accepts_exact_pr_and_dispatch_with_only_release_jobs_skipped() {
             assert_eq!(standing.asked_for("/logs"), 0);
         }
     }
+    for memory in ["failure", "running"] {
+        let mut forge = code_forge();
+        forge.primary_status = Some("success");
+        forge.runs[0].0["status"] = json!(if memory == "failure" {
+            "failure"
+        } else {
+            "running"
+        });
+        forge
+            .more_jobs
+            .push((997, "memory", memory, fixture("wait-run-red-job.txt")));
+        let standing = stand(forge);
+        let (code, out, err) = wait(&standing, &[GREEN_SHA, "--code-proof"]);
+        assert_eq!(code, 0, "memory={memory}: {out}{err}");
+    }
 }
 
 #[test]
@@ -686,33 +701,49 @@ fn landing_gate_uses_the_newest_finished_verdict_without_waiting() {
 #[test]
 #[cfg(not(jojobot_sandbox))]
 fn landing_gate_reads_a_gate_whose_only_unfinished_job_is_its_cleanup_job() {
-    for (jobs, log, code, number) in [
-        (
-            "success",
-            "wait-run-green-job.txt",
-            0,
-            "#100 (forge id 102)",
-        ),
-        ("failure", "wait-run-red-job.txt", 1, "#100 (forge id 102)"),
-        (
-            "cancelled",
-            "wait-run-green-job.txt",
-            0,
-            "#99 (forge id 101)",
-        ),
+    for (job, status) in [
+        ("artifact-cleanup", "running"),
+        ("memory", "running"),
+        ("memory", "failure"),
     ] {
-        let standing = stand(Forge {
-            runs: vec![
-                (trunk_gate(102, "running"), fixture(log)),
-                (trunk_gate(101, "success"), String::new()),
-            ],
-            primary_status: Some(jobs),
-            more_jobs: vec![(102, "artifact-cleanup", "running", String::new())],
-            ..Default::default()
-        });
-        let (got, output) = landing(&standing);
-        assert_eq!(got, code, "{jobs}: {output}");
-        assert!(output.contains(number), "{jobs}: {output}");
+        for (jobs, log, code, number) in [
+            (
+                "success",
+                "wait-run-green-job.txt",
+                0,
+                "#100 (forge id 102)",
+            ),
+            ("failure", "wait-run-red-job.txt", 1, "#100 (forge id 102)"),
+            (
+                "cancelled",
+                "wait-run-green-job.txt",
+                0,
+                "#99 (forge id 101)",
+            ),
+        ] {
+            let standing = stand(Forge {
+                runs: vec![
+                    (
+                        trunk_gate(
+                            102,
+                            if status == "failure" {
+                                "failure"
+                            } else {
+                                "running"
+                            },
+                        ),
+                        fixture(log),
+                    ),
+                    (trunk_gate(101, "success"), String::new()),
+                ],
+                primary_status: Some(jobs),
+                more_jobs: vec![(102, job, status, String::new())],
+                ..Default::default()
+            });
+            let (got, output) = landing(&standing);
+            assert_eq!(got, code, "{jobs}: {output}");
+            assert!(output.contains(number), "{jobs}: {output}");
+        }
     }
 }
 
@@ -1843,6 +1874,33 @@ fn a_run_ends_on_its_verdict_while_only_its_cleanup_job_is_still_going() {
         out.contains("job artifact-cleanup  running"),
         "the cleanup job is named with the status it has: {out}"
     );
+    for memory in ["failure", "running"] {
+        for check in ["success", "failure"] {
+            let log = if check == "success" {
+                "wait-run-green-job.txt"
+            } else {
+                "wait-run-red-job.txt"
+            };
+            let mut forge = cleanup_beside(check, log, "waiting");
+            forge.runs[0].0["status"] = json!(if memory == "failure" {
+                "failure"
+            } else {
+                "running"
+            });
+            forge.job_name = Some("check");
+            forge
+                .more_jobs
+                .push((260, "memory", memory, fixture("wait-run-red-job.txt")));
+            let standing = stand(forge);
+            let (code, out, err) = wait(&standing, &["dev9-3000-work"]);
+            assert_eq!(
+                code,
+                i32::from(check == "failure"),
+                "memory={memory}, check={check}: {out}{err}"
+            );
+            assert!(out.contains(&format!("job memory  {memory}")), "{out}");
+        }
+    }
 }
 
 /// **A red job ends the wait the same way**, with its verdict and exit one, while
