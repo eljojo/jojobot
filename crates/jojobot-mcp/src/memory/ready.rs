@@ -105,12 +105,18 @@ fn blocker_json(blocker: &Blocker) -> serde_json::Value {
     }
 }
 
-/// **The count of blockers left out, and the way to read them.**
-fn left_out_marker(count: usize) -> serde_json::Value {
+/// **The count of blockers left out, and the keys that hold them.** `waiting_on` is last.
+fn left_out_marker(count: usize, waits: bool) -> serde_json::Value {
+    let held_in: &[&str] = match (waits, count) {
+        (true, 1) => &["waiting_on"],
+        (true, _) => &["depends_on", "waiting_on"],
+        (false, _) => &["depends_on"],
+    };
     serde_json::json!({
         "count": count,
-        "how_to_read": "this object's depends_on lists every dependency; recall any of \
-                        them to read whether it is finished",
+        "held_in": held_in,
+        "how_to_read": "this object's `held_in` keys list them; recall any dependency \
+                        to read whether it is finished",
     })
 }
 
@@ -134,7 +140,7 @@ pub fn render(rendered: &mut serde_json::Value, verdict: &Verdict) {
         .iter()
         .map(blocker_json)
         .take_while(|entry| {
-            let first = spent == 0;
+            let first = spent == 1;
             spent += cost_of(entry);
             first || spent <= BLOCKED_BY_ROOM
         })
@@ -142,7 +148,8 @@ pub fn render(rendered: &mut serde_json::Value, verdict: &Verdict) {
     let left_out = blockers.len() - shown.len();
     rendered["blocked_by"] = shown.into();
     if left_out > 0 {
-        rendered["blocked_by_left_out"] = left_out_marker(left_out);
+        let waits = matches!(blockers.last(), Some(Blocker::WaitingOn(_)));
+        rendered["blocked_by_left_out"] = left_out_marker(left_out, waits);
     }
 }
 
@@ -194,6 +201,11 @@ fn fit_objects(body: &mut serde_json::Value, measure: &dyn Fn(&serde_json::Value
         };
         let already_left_out =
             object["blocked_by_left_out"]["count"].as_u64().unwrap_or(0) as usize;
+        let waits = blockers
+            .last()
+            .is_some_and(|last| last["blocker"] == "waiting_on")
+            || (object["blocked_by_left_out"]["held_in"].as_array())
+                .is_some_and(|keys| keys.contains(&"waiting_on".into()));
         object
             .as_object_mut()
             .expect("a ready object")
@@ -203,7 +215,7 @@ fn fit_objects(body: &mut serde_json::Value, measure: &dyn Fn(&serde_json::Value
             object["blocked_by"] = blockers[..kept].to_vec().into();
             let left = already_left_out + blockers.len() - kept;
             if left > 0 {
-                object["blocked_by_left_out"] = left_out_marker(left);
+                object["blocked_by_left_out"] = left_out_marker(left, waits);
             }
             object
         };
@@ -218,15 +230,8 @@ fn fit_objects(body: &mut serde_json::Value, measure: &dyn Fn(&serde_json::Value
         let kept = if fits(blockers.len()) {
             blockers.len()
         } else {
-            let mut kept = 0;
-            for count in 1..=blockers.len() {
-                if count == 1 || fits(count) {
-                    kept = count;
-                } else {
-                    break;
-                }
-            }
-            kept
+            let more = (2..=blockers.len()).take_while(|&count| fits(count));
+            blockers.len().min(1) + more.count()
         };
         *object = render(kept);
     }
@@ -282,6 +287,34 @@ mod tests {
             .collect();
         assert_eq!(written, listed);
     }
+    /// **The marker names every key that holds an entry it left out**: the
+    /// dependencies alone, or with them what the work waits on.
+    #[test]
+    fn the_left_out_marker_names_each_key_that_holds_a_left_out_entry() {
+        let mut verdict = Verdict {
+            ready: false,
+            blockers: (0..60)
+                .map(|n| Blocker::Dependency {
+                    handle: format!("work:{}", "d".repeat(60 + n % 7)),
+                    why: Why::Unfinished,
+                })
+                .collect(),
+        };
+        let held_in = |verdict: &Verdict| {
+            let mut object = serde_json::json!({});
+            render(&mut object, verdict);
+            object["blocked_by_left_out"]["held_in"].clone()
+        };
+        assert_eq!(held_in(&verdict), serde_json::json!(["depends_on"]));
+        verdict
+            .blockers
+            .push(Blocker::WaitingOn("person:milhouse".into()));
+        assert_eq!(
+            held_in(&verdict),
+            serde_json::json!(["depends_on", "waiting_on"])
+        );
+    }
+
     /// **The room the cut keeps for its marker is the marker as it rides the
     /// answer, key included.** A read whose other content leaves the blockers
     /// less than their own bound is cut to what is left, and the marker that

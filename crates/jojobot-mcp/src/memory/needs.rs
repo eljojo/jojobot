@@ -26,36 +26,29 @@ pub const BOUND: usize = 40;
 /// work the walk will enter. Finished work is read to learn that it is finished and is not walked
 /// through. The expansion stops where the domain's does, at `bound` pieces of work.
 async fn load(reads: &Reads, root: &EntityId, bound: usize) -> Result<NeedsRead, MemoryError> {
-    let instance = instance_fields_of(reads).await?;
-    let mut named = BTreeMap::new();
+    let mut loaded = NeedsRead {
+        named: BTreeMap::new(),
+        instance: instance_fields_of(reads).await?,
+    };
     let mut seen = BTreeSet::from([root.0.clone()]);
     let mut queue = VecDeque::from([root.0.clone()]);
     let mut entered = 0usize;
     while let Some(handle) = queue.pop_front() {
-        let Some(scan) = reads.scan_entity(&EntityId(handle.clone()))? else {
+        let Some(finished) = ensure(reads, &mut loaded, &handle).await? else {
             continue;
         };
-        let Some(entity) = scan.entity else {
-            continue;
-        };
-        let kind = entity.kind.as_token().to_string();
-        let finished = completion(&kind, &scan.fields, &instance) == Completion::Met;
-        let held = scan.fields.get(DEPENDS_ON).cloned().unwrap_or_default();
-        named.insert(
-            handle.clone(),
-            (kind, scan.fields, entity.archived.is_some()),
-        );
         if (finished && handle != root.0) || entered >= bound {
             continue;
         }
         entered += 1;
-        for dependency in list_items(&held) {
+        let held = loaded.named[&handle].1.get(DEPENDS_ON);
+        for dependency in held.into_iter().flat_map(|held| list_items(held)) {
             if seen.insert(dependency.to_string()) {
                 queue.push_back(dependency.to_string());
             }
         }
     }
-    Ok(NeedsRead { named, instance })
+    Ok(loaded)
 }
 
 /// **The picture of one piece of work**, or `None` when the handle names nothing.

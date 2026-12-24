@@ -262,6 +262,68 @@ async fn a_dependency_finished_by_a_mapped_status_word_does_not_block() {
     assert_eq!(listed(&after), ["work:phi"], "{after}");
 }
 
+/// **A blocked answer keeps its first blocker when that entry alone is larger
+/// than the blockers' room.** A thing that is not work holds any sentence in
+/// `waiting_on`, and naming it asks the view about it. The pair holds a short
+/// blocker first, so the oversized second one is left out and counted.
+#[tokio::test]
+async fn one_blocker_larger_than_the_room_is_still_named() {
+    let jojobot = crate::harness::handler_shipped();
+    work_with(&jojobot, "work:sigma", &[("status", "next")]).await;
+    let waits_on = "the signed form ".repeat(200).trim().to_string();
+    assert!(waits_on.len() > crate::memory::ready::BLOCKED_BY_ROOM);
+    thing_with(&jojobot, "tau", &[("waiting_on", &waits_on)]).await;
+    thing_with(
+        &jojobot,
+        "phi",
+        &[("depends_on", "work:sigma"), ("waiting_on", &waits_on)],
+    )
+    .await;
+
+    let alone = ready_view(&jojobot, Some("thing:tau")).await;
+    assert_eq!(
+        alone["objects"][0]["blocked_by"],
+        serde_json::json!([{"blocker": "waiting_on", "handle": waits_on}]),
+        "{alone}"
+    );
+    assert!(
+        alone["objects"][0]["blocked_by_left_out"].is_null(),
+        "{alone}"
+    );
+    let behind = ready_view(&jojobot, Some("thing:phi")).await;
+    assert_eq!(
+        behind["objects"][0]["blocked_by"][0]["handle"], "work:sigma",
+        "{behind}"
+    );
+    assert_eq!(
+        behind["objects"][0]["blocked_by_left_out"]["count"], 1,
+        "{behind}"
+    );
+    assert_eq!(
+        behind["objects"][0]["blocked_by_left_out"]["held_in"],
+        serde_json::json!(["waiting_on"]),
+        "{behind}"
+    );
+}
+
+/// A thing with its first fields, made through the surface.
+async fn thing_with(jojobot: &Jojobot, slug: &str, sets: &[(&str, &str)]) {
+    let made = jojobot
+        .add_entity(Parameters(AddEntityArgs {
+            sets: Some(
+                sets.iter()
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+                    .collect(),
+            ),
+            sid: Some(writing_as(jojobot)),
+            ..add_args("thing", slug, slug)
+        }))
+        .await
+        .expect("add_entity call ok");
+    let made = json_of(&made);
+    assert_ne!(made["status"], "blocked", "{made}");
+}
+
 /// **The blockers' room comes out of the answer ceiling, not on top of it.** A
 /// piece of work whose own row nearly fills the answer gets the blockers that
 /// still fit, and the rest are counted; the same dependencies on a piece of work
