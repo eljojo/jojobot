@@ -230,6 +230,16 @@ jobs:
           path: target/boot-store
           retention-days: 1
 
+      - name: Keep recorder stderr
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
+        with:
+          name: bar-logs-boot-store
+          path: target/bar/boot-server-*.stderr.log
+          retention-days: 7
+          if-no-files-found: ignore
+
   check:
     needs: [static, build, boot-store]
     if: ${{ always() }}

@@ -281,12 +281,38 @@ impl Running {
                         return;
                     }
                 }
-                Err(error) => panic!(
-                    "{error}: the server never said {needle:?}. What it said:\n{}",
-                    self.seen.join("\n")
-                ),
+                Err(error) => panic!("{}", self.startup_failure(needle, error)),
             }
         }
+    }
+
+    fn startup_failure(&mut self, needle: &str, error: mpsc::RecvTimeoutError) -> String {
+        let status = self
+            .child
+            .as_mut()
+            .expect("the child has not been collected")
+            .try_wait()
+            .expect("read the server's exit status")
+            .map_or_else(|| "still running".to_string(), |status| status.to_string());
+        // Scratch is removed during unwinding; the job must keep the full stderr.
+        let artifact = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../target/bar/boot-server-{}.stderr.log",
+            self.pid
+        ));
+        std::fs::create_dir_all(artifact.parent().expect("the artifact directory"))
+            .expect("create the failure log directory");
+        std::fs::copy(self.state.0.join("server.stderr"), &artifact)
+            .expect("keep the server's stderr");
+        let stderr = std::fs::read(&artifact).expect("read the kept stderr");
+        let text = String::from_utf8_lossy(&stderr);
+        let lines: Vec<_> = text.lines().collect();
+        let tail = lines[lines.len().saturating_sub(80)..].join("\n");
+        format!(
+            "{error}: the server never said {needle:?}. Child status: {status}.\n\
+             What it said (last 80 lines):\n{}\nStderr: {} (last 80 lines):\n{tail}",
+            self.seen[self.seen.len().saturating_sub(80)..].join("\n"),
+            artifact.display()
+        )
     }
 
     /// Wait for the serving line, then ask `/healthz`. Returns the time from the
