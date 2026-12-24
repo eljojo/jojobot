@@ -625,13 +625,7 @@ impl Jojobot {
                 );
                 let work = jojobot_domain::log::claims::job::within(
                     job,
-                    super::needs_override::capture_many_lifting(
-                        &self.writes,
-                        facts,
-                        Default::default(),
-                        args.override_token.as_deref(),
-                        args.override_reason.as_deref(),
-                    ),
+                    self.writes.capture_many(facts, Default::default()),
                 );
                 let result = if ends_later.load(std::sync::atomic::Ordering::SeqCst) {
                     jojobot_domain::request::armed_part(

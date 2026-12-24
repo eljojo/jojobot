@@ -1580,12 +1580,7 @@ impl Jojobot {
             let job = self.capture_job(actor, std::sync::Arc::clone(&reads));
             match jojobot_domain::log::claims::job::within(
                 job,
-                super::needs_override::check_capture_lifting(
-                    &self.writes,
-                    new.clone(),
-                    override_token.as_deref(),
-                    override_reason.as_deref(),
-                ),
+                self.writes.check_capture(new.clone()),
             )
             .await
             {

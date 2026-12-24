@@ -66,16 +66,6 @@ pub(crate) async fn capture_with_companions_lifting(
     .await
 }
 
-/// Check the same override without committing the candidate claim.
-pub(crate) async fn check_capture_lifting(
-    writes: &Writes,
-    new: NewFact,
-    token: Option<&str>,
-    reason: Option<&str>,
-) -> Result<Guarded<()>, MemoryError> {
-    capture_deciding(new, token, reason, |fact| writes.check_capture(fact)).await
-}
-
 async fn capture_deciding<T, F, Fut>(
     new: NewFact,
     token: Option<&str>,
@@ -97,36 +87,6 @@ where
     again.needs_override = Some(insisting);
     again.fields.insert(NEEDS_OVERRIDDEN.to_string(), label);
     decide(again).await
-}
-
-/// **`capture_many`, asking again with the token and the written reason** when the first
-/// answer is an unmet-needs refusal the call's token answers for, as [`capture_with_companions_lifting`]
-/// does for one claim. The override rides on every entry of the group, and the store
-/// matches the token against the refusal each entry earns.
-pub(crate) async fn capture_many_lifting(
-    writes: &Writes,
-    facts: Vec<NewFact>,
-    continuation_of: std::collections::BTreeMap<usize, usize>,
-    token: Option<&str>,
-    reason: Option<&str>,
-) -> Result<Guarded<Vec<Fact>>, MemoryError> {
-    let first = writes
-        .capture_many(facts.clone(), continuation_of.clone())
-        .await;
-    let Err(refused) = &first else {
-        return first;
-    };
-    let Some((insisting, _)) = lifting(token, reason, refused) else {
-        return first;
-    };
-    let again = facts
-        .into_iter()
-        .map(|mut fact| {
-            fact.needs_override = Some(insisting.clone());
-            fact
-        })
-        .collect();
-    writes.capture_many(again, continuation_of).await
 }
 
 /// **`update_fact`, asking again with the token and the written reason**, as
