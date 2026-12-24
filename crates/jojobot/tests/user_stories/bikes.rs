@@ -119,25 +119,35 @@ async fn keeping_track_of_bikes() {
         .collect();
     assert_eq!(ends, [Some("2024-05-26".into()), Some("2024-05-27".into())]);
 
+    // The details edit keeps the call an ordinary edit if a clear argument is lost.
+    let end_details = "The end day was estimated.";
     s.call(
         "update_fact",
-        json!({"address": trip, "clear_happened_through": true, "keep": true}),
+        json!({"address": trip, "clear_happened_through": true, "details": end_details}),
     )
     .await;
-    s.recall("thing:gravel-bike")
+    let cleared = s
+        .recall_with_details("thing:gravel-bike")
         .await
         .claim(&trip)
-        .never_says("\"happened_through\":")
-        .says("\"happened_at\":\"2024-05-24\"");
+        .json();
+    assert_eq!(cleared["details"], end_details, "{cleared}");
+    assert!(cleared.get("happened_through").is_none(), "{cleared}");
+    assert_eq!(cleared["happened_at"], "2024-05-24", "{cleared}");
+
+    let start_details = "Neither day was recorded.";
     s.call(
         "update_fact",
-        json!({"address": trip, "clear_happened_at": true, "keep": true}),
+        json!({"address": trip, "clear_happened_at": true, "details": start_details}),
     )
     .await;
-    s.recall("thing:gravel-bike")
+    let cleared = s
+        .recall_with_details("thing:gravel-bike")
         .await
         .claim(&trip)
-        .never_says("\"happened_at\":");
+        .json();
+    assert_eq!(cleared["details"], start_details, "{cleared}");
+    assert!(cleared.get("happened_at").is_none(), "{cleared}");
 
     // ── when the claim was made, corrected after the fact ────────────────────
     //
@@ -175,15 +185,19 @@ async fn keeping_track_of_bikes() {
         .await
         .claim(&warranty)
         .says("\"stale_after\":\"2029-04-11\"");
+    let warranty_details = "The terms have no scheduled review day.";
     s.call(
         "update_fact",
-        json!({"address": warranty, "clear_stale_after": true, "keep": true}),
+        json!({"address": warranty, "clear_stale_after": true, "details": warranty_details}),
     )
     .await;
-    s.recall("thing:gravel-bike")
+    let cleared = s
+        .recall_with_details("thing:gravel-bike")
         .await
         .claim(&warranty)
-        .never_says("\"stale_after\":");
+        .json();
+    assert_eq!(cleared["details"], warranty_details, "{cleared}");
+    assert!(cleared.get("stale_after").is_none(), "{cleared}");
 
     // An occurrence can also go under a key of its own on a typed record, where
     // its meaning is the key name; the service in session 2 goes in that way.
