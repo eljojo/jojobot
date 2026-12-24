@@ -13,20 +13,7 @@ const INSTANCE_RECORD: &str = jojobot_domain::memory::INSTANCE_RECORD;
 /// person.
 const INSTANCE_OPERATOR_KEY: &str = jojobot_domain::memory::OPERATOR;
 
-/// The key on the instance record that holds the zone, as an IANA name.
-pub const ZONE_KEY: &str = "timezone";
-
-/// **The frame an unzoned read is answered in, from the instance's folded
-/// fields** a reader already holds: UTC when they hold no zone or one this build
-/// cannot resolve. The same frame [`unzoned_frame`] answers.
-pub fn frame_of_fields(fields: &std::collections::BTreeMap<String, String>) -> jiff::tz::TimeZone {
-    fields
-        .get(ZONE_KEY)
-        .map(|raw| raw.trim())
-        .filter(|raw| !raw.is_empty())
-        .and_then(|raw| jiff::tz::TimeZone::get(raw).ok())
-        .unwrap_or(jiff::tz::TimeZone::UTC)
-}
+pub use jojobot_domain::memory::instance::{ZONE_KEY, frame_of_fields};
 
 /// **The sentence for a record that names something other than a person as the
 /// operator.** The operator is a person, so the handle the record holds does not

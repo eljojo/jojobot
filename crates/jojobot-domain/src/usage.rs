@@ -130,15 +130,31 @@ pub struct CallKey {
     pub run: Option<String>,
 }
 
+/// A call queued for accounting, before its day is prepared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    pub bot: Option<EntityId>,
+    pub verb: String,
+    pub outcome: CallOutcome,
+    pub run: Option<String>,
+}
+
+/// The run's known day, or the moment answered in the instance's frame by the lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountDay {
+    Known(Date),
+    Answered(Timestamp),
+}
+
 /// **Where a call's count and what it served are queued.** Both answer at once; the reads that
 /// show a count wait for what was queued with [`Counter::settle`], so a count is never read
 /// before it lands.
 #[async_trait::async_trait]
 pub trait Counter: Send + Sync {
     /// Count one call.
-    fn count_call(&self, key: CallKey);
+    fn count_call(&self, call: Call, day: CountDay);
     /// Add what a run's answer served on `day`; `run` is the run's public name.
-    fn add_served(&self, run: &str, chars: u64, day: Date);
+    fn add_served(&self, run: &str, chars: u64, day: CountDay);
     /// Wait until everything queued so far has been written.
     async fn settle(&self);
 }

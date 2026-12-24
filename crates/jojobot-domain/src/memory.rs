@@ -43,6 +43,7 @@ pub mod completion;
 pub mod dependencies;
 pub mod graph;
 pub mod guard;
+pub mod instance;
 pub use guard::Override;
 pub mod kinds;
 pub mod likeness;

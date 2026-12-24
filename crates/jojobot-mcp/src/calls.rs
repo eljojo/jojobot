@@ -6,7 +6,7 @@
 //! text, no handle. A store that cannot take the count never fails the call; the
 //! failure is logged and the call goes on.
 
-use jojobot_domain::usage::{CallKey, CallOutcome};
+use jojobot_domain::usage::{Call, CallOutcome, CountDay};
 use rmcp::model::CallToolResponse;
 
 use super::*;
@@ -133,6 +133,17 @@ impl Jojobot {
         }
     }
 
+    /// Own frames need only arithmetic; the instance's frame is read by the counting lane.
+    pub(crate) fn accounting_day(&self, caller: Option<&Caller>) -> CountDay {
+        if let Some(day) = caller.and_then(|caller| caller.day) {
+            CountDay::Known(day)
+        } else if let Some(zone) = caller.and_then(Caller::zone) {
+            CountDay::Known(self.clock().today_in(&zone))
+        } else {
+            CountDay::Answered(self.clock().now())
+        }
+    }
+
     /// **Count the call that was just answered**, under the caller resolved
     /// before the verb ran: a verb may void the handle (wrapping a run does), and
     /// a lookup after it would count the call that ends a run under nobody. The
@@ -175,21 +186,16 @@ impl Jojobot {
             .as_ref()
             .map(|caller| caller.bot.clone())
             .or_else(|| named_bot.filter(|_| landed));
-        let day = match self.dated_as(caller.as_ref(), None).await {
-            Ok(day) => day,
-            Err(error) => {
-                tracing::warn!(%verb, %error, "a call was not counted: its day could not be read");
-                return;
-            }
-        };
-        let key = CallKey {
-            bot,
+        let day = self.accounting_day(caller.as_ref());
+        self.counting.count_call(
+            Call {
+                bot,
+                verb,
+                outcome,
+                run,
+            },
             day,
-            verb,
-            outcome,
-            run,
-        };
-        self.counting.count_call(key);
+        );
     }
 }
 

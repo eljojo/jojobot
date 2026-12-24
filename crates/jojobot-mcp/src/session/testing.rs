@@ -1014,8 +1014,8 @@ pub(crate) async fn import_legacy_run_on_card(
 /// meets the counts queued before it only afterwards.
 pub(crate) struct HeldUntilSettled {
     inner: Arc<dyn jojobot_domain::usage::Counter>,
-    calls: std::sync::Mutex<Vec<jojobot_domain::usage::CallKey>>,
-    served: std::sync::Mutex<Vec<(String, u64, jiff::civil::Date)>>,
+    calls: std::sync::Mutex<Vec<(jojobot_domain::usage::Call, jojobot_domain::usage::CountDay)>>,
+    served: std::sync::Mutex<Vec<(String, u64, jojobot_domain::usage::CountDay)>>,
 }
 
 impl HeldUntilSettled {
@@ -1033,11 +1033,11 @@ impl HeldUntilSettled {
 
 #[async_trait::async_trait]
 impl jojobot_domain::usage::Counter for HeldUntilSettled {
-    fn count_call(&self, key: jojobot_domain::usage::CallKey) {
-        self.calls.lock().expect("the calls").push(key);
+    fn count_call(&self, call: jojobot_domain::usage::Call, day: jojobot_domain::usage::CountDay) {
+        self.calls.lock().expect("the calls").push((call, day));
     }
 
-    fn add_served(&self, run: &str, chars: u64, day: jiff::civil::Date) {
+    fn add_served(&self, run: &str, chars: u64, day: jojobot_domain::usage::CountDay) {
         self.served
             .lock()
             .expect("the served")
@@ -1045,8 +1045,8 @@ impl jojobot_domain::usage::Counter for HeldUntilSettled {
     }
 
     async fn settle(&self) {
-        for key in std::mem::take(&mut *self.calls.lock().expect("the calls")) {
-            self.inner.count_call(key);
+        for (call, day) in std::mem::take(&mut *self.calls.lock().expect("the calls")) {
+            self.inner.count_call(call, day);
         }
         for (run, chars, day) in std::mem::take(&mut *self.served.lock().expect("the served")) {
             self.inner.add_served(&run, chars, day);

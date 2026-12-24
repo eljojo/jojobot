@@ -646,9 +646,7 @@ impl Jojobot {
         }
         // **The day is the run's own**, read the way every day-grained write reads
         // it, and never the machine's clock.
-        let Ok(day) = self.dated_as(Some(caller), None).await else {
-            return;
-        };
+        let day = self.accounting_day(Some(caller));
         self.counting.add_served(caller.sid.as_str(), chars, day);
     }
 }

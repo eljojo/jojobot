@@ -367,10 +367,11 @@ async fn latency_repeated_and_concurrent_calls_sample_each_answer_once() {
     );
 }
 
-/// Date preparation is awaited before answering, so it belongs inside the sample.
+/// The accounting enqueue is part of the call's sampled interval.
 #[tokio::test]
-async fn latency_awaited_date_preparation_is_in_the_sample() {
+async fn latency_accounting_enqueue_is_in_the_sample() {
     use crate::observe::{CallEnd, CallObserver};
+    use jojobot_domain::usage::{Call, CountDay, Counter};
     use std::{
         sync::{Arc, Mutex},
         time::{Duration, Instant},
@@ -382,41 +383,48 @@ async fn latency_awaited_date_preparation_is_in_the_sample() {
             self.0.lock().unwrap().push((elapsed, Instant::now()));
         }
     }
-    let reads = Arc::new(Mutex::new(Vec::new()));
+    struct Timed {
+        inner: Arc<dyn Counter>,
+        queued: Arc<Mutex<Vec<(Instant, Instant)>>>,
+    }
+    #[async_trait::async_trait]
+    impl Counter for Timed {
+        fn count_call(&self, call: Call, day: CountDay) {
+            let started = Instant::now();
+            self.inner.count_call(call, day);
+            self.queued.lock().unwrap().push((started, Instant::now()));
+        }
+        fn add_served(&self, run: &str, chars: u64, day: CountDay) {
+            self.inner.add_served(run, chars, day);
+        }
+        async fn settle(&self) {
+            self.inner.settle().await;
+        }
+    }
+    let queued = Arc::new(Mutex::new(Vec::new()));
     let observed = Arc::new(Observed::default());
-    let server = served_by_otto().await;
-    let server = server
-        .clone()
-        .with_reads(server.reads.clone().with_subject_fault({
-            let reads = reads.clone();
-            move |read, subject| {
-                if read == "fields" && subject == "topic:instance" {
-                    let started = Instant::now();
-                    std::thread::sleep(Duration::from_millis(10));
-                    reads.lock().unwrap().push((started, Instant::now()));
-                }
-                Ok(())
-            }
-        }))
-        .with_call_observer(observed.clone());
+    let mut server = served_by_otto().await.with_call_observer(observed.clone());
+    server.counting = Arc::new(Timed {
+        inner: server.counting.clone(),
+        queued: queued.clone(),
+    });
     let body = call(&server, "ping", json!({})).await;
     assert_eq!(body["status"], "ok", "{body}");
-    let reads = reads.lock().unwrap();
-    assert!(
-        !reads.is_empty(),
-        "the unstated day reads the instance zone"
-    );
+    let queued = queued.lock().unwrap();
+    let [(began, ended)] = queued.as_slice() else {
+        panic!("one enqueue: {queued:?}")
+    };
     let samples = observed.0.lock().unwrap();
     let [(elapsed, answered)] = samples.as_slice() else {
         panic!("one sample: {samples:?}")
     };
     assert!(
-        *answered >= reads.last().unwrap().1,
-        "the sample was taken before the awaited date read finished"
+        *answered >= *ended,
+        "the sample precedes the accounting enqueue"
     );
     assert!(
-        answered.checked_sub(*elapsed).unwrap() <= reads[0].0,
-        "the sample excludes awaited date preparation"
+        answered.checked_sub(*elapsed).unwrap() <= *began,
+        "the sample excludes the accounting enqueue"
     );
 }
 
@@ -487,5 +495,54 @@ async fn latency_recall_shapes_follow_the_served_requests() {
             .collect::<Vec<_>>(),
         *observed.calls.lock().unwrap(),
         "each shape uses the total call's own sample"
+    );
+}
+
+/// Accounting queues the answer moment without reading the instance on the answer path.
+#[tokio::test]
+async fn latency_accounting_does_not_read_instance_on_answer_path() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let reads = Arc::new(AtomicUsize::new(0));
+    let server = served_by_otto().await;
+    crate::memory::testing::ensure(&server, "person:alpha").await;
+    let written = call(
+        &server,
+        "capture",
+        json!({"subject":"person:alpha", "content":"Reads the map"}),
+    )
+    .await;
+    assert!(written["address"].is_string(), "{written}");
+    server.counting.settle().await;
+    let before = crate::session::testing::run_named(&server, TEST_RUN).served_chars;
+    let held = server.registry.lookup_key(TEST_SID).unwrap();
+    assert!(
+        held.card.is_some() && held.zone.is_none() && held.day.is_none(),
+        "this run needs the instance frame for both call and served counts"
+    );
+    let server = server
+        .clone()
+        .with_reads(server.reads.clone().with_subject_fault({
+            let reads = reads.clone();
+            move |read, subject| {
+                if read == "fields" && subject == "topic:instance" {
+                    reads.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(())
+            }
+        }));
+    let body = call(&server, "ping", json!({})).await;
+    assert_eq!(body["status"], "ok", "{body}");
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        0,
+        "date preparation reads the instance before handing back the answer"
+    );
+    server.counting.settle().await;
+    assert!(
+        crate::session::testing::run_named(&server, TEST_RUN).served_chars > before,
+        "the served-character accounting path ran as well as the call counter"
     );
 }

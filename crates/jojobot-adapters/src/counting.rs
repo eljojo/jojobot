@@ -13,17 +13,21 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use futures_util::FutureExt;
-use jiff::civil::Date;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::sessions::{Counted, Sessions};
-use jojobot_domain::usage::{CallKey, Counter};
+use jojobot_domain::usage::{Call, CallKey, CountDay, Counter};
 use tokio::sync::{mpsc, oneshot};
 
 /// The most one batch holds, so a long lane cannot hold the writer for long.
 const BATCH: usize = 256;
 
 enum Work {
-    Count(Counted),
+    Call(Call, CountDay),
+    Served {
+        run: String,
+        chars: u64,
+        day: CountDay,
+    },
     Settle(oneshot::Sender<()>),
 }
 
@@ -75,13 +79,13 @@ impl Counting {
 
 #[async_trait::async_trait]
 impl Counter for Counting {
-    fn count_call(&self, key: CallKey) {
-        self.queue(Work::Count(Counted::Call(key)));
+    fn count_call(&self, call: Call, day: CountDay) {
+        self.queue(Work::Call(call, day));
     }
 
-    fn add_served(&self, run: &str, chars: u64, day: Date) {
+    fn add_served(&self, run: &str, chars: u64, day: CountDay) {
         let run = run.to_string();
-        self.queue(Work::Count(Counted::Served { run, chars, day }));
+        self.queue(Work::Served { run, chars, day });
     }
 
     /// Wait until every count queued so far has reached the log.
@@ -98,10 +102,29 @@ impl Counter for Counting {
 
 /// Write the counts of one batch as one append, then release the waiters it holds.
 async fn flush(log: &Sessions, clock: Clock, batch: Vec<Work>) {
+    let zone = log
+        .read(|view| jojobot_domain::memory::instance::frame_of_state(view.claims))
+        .unwrap_or(jiff::tz::TimeZone::UTC);
+    // A backlog may cross midnight; the answer's moment fixes its accounting day.
+    let date_of = |when| match when {
+        CountDay::Known(day) => day,
+        CountDay::Answered(moment) => clock.day_of(moment, &zone),
+    };
     let (mut counts, mut settled) = (Vec::new(), Vec::new());
     for work in batch {
         match work {
-            Work::Count(counted) => counts.push(counted),
+            Work::Call(call, when) => counts.push(Counted::Call(CallKey {
+                bot: call.bot,
+                day: date_of(when),
+                verb: call.verb,
+                outcome: call.outcome,
+                run: call.run,
+            })),
+            Work::Served { run, chars, day } => counts.push(Counted::Served {
+                run,
+                chars,
+                day: date_of(day),
+            }),
             Work::Settle(done) => settled.push(done),
         }
     }
@@ -128,10 +151,9 @@ mod tests {
     use jojobot_domain::usage::CallOutcome;
     use std::sync::Arc;
 
-    fn a_call() -> CallKey {
-        CallKey {
+    fn a_call() -> Call {
+        Call {
             bot: None,
-            day: jiff::civil::date(2026, 11, 1),
             verb: "recall".into(),
             outcome: CallOutcome::Landed,
             run: None,
@@ -169,7 +191,7 @@ mod tests {
             let counting = Counting::new(world.sessions.clone(), Clock::Real);
             tokio::time::pause();
             let before = world.writer().submitted_jobs();
-            counting.count_call(a_call());
+            counting.count_call(a_call(), CountDay::Known(jiff::civil::date(2026, 11, 1)));
             for _ in 0..20 {
                 tokio::task::yield_now().await;
             }
@@ -186,13 +208,14 @@ mod tests {
                     1
                 }
                 "barrier" => {
-                    counting.count_call(a_call());
+                    counting.count_call(a_call(), CountDay::Known(jiff::civil::date(2026, 11, 1)));
                     counting.settle().await;
                     2
                 }
                 "capacity" => {
                     for _ in 1..BATCH {
-                        counting.count_call(a_call());
+                        counting
+                            .count_call(a_call(), CountDay::Known(jiff::civil::date(2026, 11, 1)));
                     }
                     BATCH as u64
                 }
@@ -232,7 +255,7 @@ mod tests {
     async fn a_counted_call_does_not_wait_behind_a_slow_write_and_is_counted_exactly() {
         let (counting, world, held, release) = behind_a_held_write().await;
         tokio::time::timeout(Duration::from_secs(1), async {
-            counting.count_call(a_call())
+            counting.count_call(a_call(), CountDay::Known(jiff::civil::date(2026, 11, 1)))
         })
         .await
         .expect("counting a call waited for the writer");
@@ -246,5 +269,122 @@ mod tests {
         held.await.expect("the slow write ends");
         counting.settle().await;
         assert_eq!(counted(&world), vec![1]);
+    }
+    /// A queued answer retains its instance-local day even when the lane flushes later.
+    #[tokio::test]
+    async fn latency_counting_keeps_the_answer_day_across_midnight() {
+        use jojobot_domain::log::{
+            RunId,
+            sessions::{Begin, served_days},
+        };
+        use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+        let world = LogHarness::boot(&Default::default(), &[]).await;
+        let instance = EntityId("topic:instance".into());
+        let bot = EntityId("bot:otto".into());
+        for (id, name) in [(instance.clone(), "Instance"), (bot.clone(), "Otto")] {
+            world
+                .writes
+                .add_entity(NewEntity::new(id, name, "fixture"))
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+        }
+        let zone = jiff::tz::TimeZone::get("Etc/GMT+5").unwrap();
+        let clock = Clock::Real;
+        let flushed_on = clock.today_in(&zone);
+        let answered_on = flushed_on.yesterday().unwrap();
+        let answered_at = answered_on
+            .at(23, 59, 59, 0)
+            .to_zoned(zone.clone())
+            .unwrap()
+            .timestamp();
+        assert!(
+            clock.now() > answered_at,
+            "the flush is after the answer's midnight"
+        );
+        let mut frame = NewFact::about(instance.clone(), "Use the instance frame", answered_on);
+        frame.fields.insert("timezone".into(), "Etc/GMT+5".into());
+        frame.sets.insert("timezone".into());
+        world
+            .writes
+            .capture(frame)
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        world
+            .sessions
+            .begin(
+                Begin {
+                    run: RunId("tsttst".into()),
+                    bot,
+                    focus: "working".into(),
+                    started_at: answered_at,
+                    timezone: None,
+                    started_on: None,
+                    charter_told: None,
+                },
+                clock.now(),
+            )
+            .await
+            .unwrap();
+        let selected = world
+            .sessions
+            .read(|view| jojobot_domain::memory::instance::frame_of_state(view.claims))
+            .unwrap();
+        assert_eq!(
+            selected.iana_name(),
+            Some("Etc/GMT+5"),
+            "the actual folded record selects the frame"
+        );
+        let counting = Counting::new(world.sessions.clone(), clock);
+        counting.count_call(a_call(), CountDay::Answered(answered_at));
+        let mut known = a_call();
+        known.verb = "search".into();
+        let stated = answered_on.yesterday().unwrap();
+        counting.count_call(known, CountDay::Known(stated));
+        counting.add_served("tsttst", 17, CountDay::Answered(answered_at));
+        counting.settle().await;
+        let (calls, served) = world
+            .sessions
+            .read(|view| {
+                (
+                    call_counts(view.sessions).unwrap(),
+                    served_days(view.sessions),
+                )
+            })
+            .unwrap();
+        assert_eq!(calls.len(), 2);
+        let recall = calls
+            .iter()
+            .find(|count| count.key.verb == "recall")
+            .unwrap();
+        assert_eq!(recall.key.day, answered_on);
+        assert_eq!(recall.count, 1);
+        let search = calls
+            .iter()
+            .find(|count| count.key.verb == "search")
+            .unwrap();
+        assert_eq!(search.key.day, stated, "a known day never changes at flush");
+        assert_eq!(search.count, 1);
+        assert_eq!(served.len(), 1);
+        assert_eq!(served[0].day, answered_on);
+        assert_eq!(served[0].chars, 17);
+    }
+    /// A stated day is independent of the lane's clock and of moment conversion.
+    #[tokio::test]
+    async fn latency_counting_keeps_a_known_day() {
+        let world = LogHarness::boot(&Default::default(), &[]).await;
+        let counting = Counting::new(world.sessions.clone(), Clock::Real);
+        counting.count_call(a_call(), CountDay::Known(jiff::civil::date(2000, 1, 1)));
+        counting.settle().await;
+        let counts = world
+            .sessions
+            .read(|view| call_counts(view.sessions).unwrap())
+            .unwrap();
+        assert_eq!(counts.len(), 1);
+        assert_eq!(counts[0].key.day, jiff::civil::date(2000, 1, 1));
+        assert_eq!(counts[0].count, 1);
     }
 }
