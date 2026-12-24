@@ -1087,6 +1087,7 @@ mod tests {
     }
 
     /// A misspelt key in an `or_null` list is refused rather than ignored.
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "or_null names a key")]
     fn a_misspelt_or_null_key_is_refused() {
