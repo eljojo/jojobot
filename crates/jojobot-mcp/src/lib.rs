@@ -684,10 +684,10 @@ impl ServerHandler for Jojobot {
                 ),
             )
             .await;
+        self.observe_call(&verb, &result, started.elapsed());
         if counted {
             let caller = call.resolved.ok().flatten();
-            self.count_call(verb, caller, named_bot, &result, started.elapsed())
-                .await;
+            self.count_call(verb, caller, named_bot, &result).await;
         }
         result
     }

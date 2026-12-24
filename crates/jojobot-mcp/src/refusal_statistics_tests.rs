@@ -161,7 +161,6 @@ async fn refusal_statistics_unlisted_code_never_becomes_a_count_key() {
             server.caller(Some(TEST_SID)).unwrap(),
             None,
             &result,
-            Default::default(),
         )
         .await;
     counted(&server, "capture", "unlisted").await;
@@ -312,5 +311,58 @@ async fn refusal_statistics_sdk_type_errors_are_served_counted_and_observed() {
                 "InvalidArguments".into()
             ),
         ]
+    );
+}
+
+/// Replays have their own latency sample but spend no second usage count.
+#[tokio::test]
+async fn latency_repeated_and_concurrent_calls_sample_each_answer_once() {
+    use crate::observe::{CallEnd, CallObserver};
+    use std::sync::{Arc, Mutex};
+    #[derive(Default)]
+    struct Observed(Mutex<Vec<String>>);
+    impl CallObserver for Observed {
+        fn call_answered(&self, verb: &str, _: CallEnd, _: &str, _: std::time::Duration) {
+            self.0.lock().unwrap().push(verb.into());
+        }
+    }
+    let world = Served::plain();
+    let observed = Arc::new(Observed::default());
+    let server = handler_on(&world)
+        .with_requests(world.requests())
+        .with_call_observer(observed.clone());
+    crate::memory::testing::ensure(&server, "bot:otto").await;
+    crate::memory::testing::ensure(&server, "person:alpha").await;
+    let args = json!({"subject":"person:alpha", "content":"Reads the map", "request_id":"alpha"});
+    let (first, second) = tokio::join!(
+        call(&server, "capture", args.clone()),
+        call(&server, "capture", args.clone()),
+    );
+    assert!(first["address"].is_string(), "{first}");
+    assert_eq!(first["address"], second["address"], "{second}");
+    let repeat = call(&server, "capture", args).await;
+    assert_eq!(repeat["repeat"], true, "{repeat}");
+    assert_eq!(
+        observed.0.lock().unwrap().as_slice(),
+        ["capture", "capture", "capture"]
+    );
+    server.counting.settle().await;
+    let calls = server
+        .session_log
+        .read(|view| {
+            jojobot_domain::log::sessions::run_calls(
+                view.sessions,
+                &jojobot_domain::log::RunId(TEST_RUN.into()),
+            )
+            .unwrap()
+        })
+        .unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|count| count.verb == "capture")
+            .map(|count| count.count)
+            .sum::<u64>(),
+        1
     );
 }

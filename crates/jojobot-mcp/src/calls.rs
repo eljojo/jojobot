@@ -111,6 +111,24 @@ impl Jojobot {
         }
     }
 
+    /// Observe every answered request, including a replay that spends no usage count.
+    pub(crate) fn observe_call(
+        &self,
+        verb: &str,
+        result: &Result<CallToolResponse, McpError>,
+        elapsed: std::time::Duration,
+    ) {
+        if let Some(observer) = &self.observer {
+            let outcome = outcome_of(result);
+            observer.call_answered(
+                verb,
+                crate::observe::CallEnd::of(&outcome),
+                crate::observe::refusal_code(&outcome),
+                elapsed,
+            );
+        }
+    }
+
     /// **Count the call that was just answered**, under the caller resolved
     /// before the verb ran: a verb may void the handle (wrapping a run does), and
     /// a lookup after it would count the call that ends a run under nobody. The
@@ -131,20 +149,8 @@ impl Jojobot {
         resolved: Option<Caller>,
         named_bot: Option<EntityId>,
         result: &Result<CallToolResponse, McpError>,
-        elapsed: std::time::Duration,
     ) {
         let outcome = outcome_of(result);
-        // **The process's own numbers come from this same event**, before
-        // anything below can return early, so a call the store fails to count
-        // is still seen by the scraper.
-        if let Some(observer) = &self.observer {
-            observer.call_answered(
-                &verb,
-                crate::observe::CallEnd::of(&outcome),
-                crate::observe::refusal_code(&outcome),
-                elapsed,
-            );
-        }
         let caller = match resolved {
             Some(caller) => Some(caller),
             None => {

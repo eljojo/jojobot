@@ -2,9 +2,9 @@
 //!
 //! The handler counts every call it answers in the store, under the bot and the
 //! day (see [`crate::calls`]). A process can also keep its own numbers, for a
-//! scraper to read, and those come from the SAME event: the observer is told at
-//! the one point where the call is counted, so the two counts cannot disagree
-//! about which calls happened (rule 498).
+//! scraper to read. Each answered request is observed, including a replay of a
+//! stored receipt. Persisted usage counts the original call only; replaying it
+//! spends no second accounting entry.
 //!
 //! What the observer is told is closed: the verb's name, which the router
 //! bounds, a word from [`CallEnd`], and how long the call took. No argument, no
@@ -76,7 +76,7 @@ impl CallEnd {
     }
 }
 
-/// **Told once for every call the store counts**, after its answer is known.
+/// **Told once for every answered request**, including a stored receipt replay.
 pub trait CallObserver: Send + Sync {
     /// `verb` is the name the call is counted under, which the router bounds:
     /// a name it serves, or `unserved`.
