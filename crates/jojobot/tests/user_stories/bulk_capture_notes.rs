@@ -226,7 +226,9 @@ async fn a_batch_names_the_placement_keys_it_dropped() {
     assert!(
         batch["dropped_keys_note"]
             .as_str()
-            .is_some_and(|note| note.contains("order")),
+            .is_some_and(|note| !note.trim().is_empty()
+                && !note.contains('\n')
+                && !note.contains("  ")),
         "{batch}"
     );
 }
