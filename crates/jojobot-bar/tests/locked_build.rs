@@ -16,6 +16,7 @@ fn write_recording_cargo(dir: &std::path::Path) -> std::path::PathBuf {
     let path = dir.join("cargo");
     let script = r#"#!/bin/sh
 echo "$*" >> "$(dirname "$0")/argv.log"
+printf '%s|%s\n' "$*" "${CARGO_TARGET_DIR:-}" >> "$(dirname "$0")/targets.log"
 case " $* " in
   *" --list "*)
     case " $* " in
@@ -79,6 +80,79 @@ fn the_check_build_phase_is_locked() {
             call.split_whitespace().any(|a| a == "--locked"),
             "an unlocked build can rewrite Cargo.lock: {call}"
         );
+    }
+}
+
+#[test]
+fn the_ci_root_keeps_only_doc_and_lint_compilation_in_the_runner_target() {
+    use std::process::Command;
+
+    for kept in [false, true] {
+        let dir = scratch_dir("kept-target");
+        let cargo = write_recording_cargo(&dir);
+        let bin = dir.join("bin");
+        fs::create_dir(&bin).unwrap();
+        support::write_executable(&bin.join("mount"), "#!/bin/sh\nexit 0\n");
+        support::write_executable(
+            &bin.join("unshare"),
+            "#!/bin/sh\nwhile [ \"${1#--}\" != \"$1\" ]; do shift; done\nexec \"$@\"\n",
+        );
+        let exe = "cargo-target/debug/deps/jojobot_domain-1";
+        fs::create_dir_all(dir.join("cargo-target/debug/deps")).unwrap();
+        support::write_executable(
+            &dir.join(exe),
+            "#!/bin/sh\nprintf '%s\\n' \"$CARGO_TARGET_DIR\" > bundled-target\necho 'test result: ok. 1 passed; 0 failed;'\n",
+        );
+        let bundle = dir.join("bundle.json");
+        fs::write(&bundle, serde_json::json!({
+            "root": dir, "arch": std::env::consts::ARCH,
+            "exes": [{"lane": "check", "describes": "unittests src/lib.rs", "path": exe, "dir": "."}]
+        }).to_string()).unwrap();
+        let target = dir.join("kept");
+        let mut command = Command::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ci-root"),
+        );
+        command
+            .arg(&dir)
+            .arg(env!("CARGO_BIN_EXE_jojobot-bar"))
+            .arg("check")
+            .current_dir(&dir)
+            .env("CARGO", cargo)
+            .env("BAR_BUNDLE", bundle)
+            .env_remove("JOJOBOT_CI_CACHE")
+            .env_remove("JOJOBOT_KEPT_TARGET")
+            .env_remove("CARGO_TARGET_DIR")
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            );
+        if kept {
+            command.env("CARGO_TARGET_DIR", &target);
+        }
+        let out = support::output_fenced(&mut command).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let calls = fs::read_to_string(dir.join("targets.log")).unwrap();
+        for (args, found) in calls.lines().map(|line| line.split_once('|').unwrap()) {
+            let compiles =
+                args.starts_with("clippy ") || args.split_whitespace().any(|arg| arg == "--doc");
+            let expected = if kept && compiles {
+                target.clone()
+            } else {
+                dir.join("cargo-target")
+            };
+            assert_eq!(found, expected.to_str().unwrap(), "kept={kept}, {args}");
+        }
+        assert!(
+            calls.contains("--doc") && calls.contains("clippy "),
+            "{calls}"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("bundled-target"))
+                .unwrap()
+                .trim(),
+            dir.join("cargo-target").to_str().unwrap()
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 }
 
