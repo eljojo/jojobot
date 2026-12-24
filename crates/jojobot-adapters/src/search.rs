@@ -32,9 +32,10 @@ use std::collections::HashSet;
 use jojobot_domain::log::claims::{Reads, State};
 use jojobot_domain::log::projection::FamilyView;
 use jojobot_domain::memory::{
-    Edge, EdgeShape, Entity, EntityId, Fact, FactAddress, FactId, FactStatus, MemoryError,
+    ASSISTANT, Edge, EdgeShape, Entity, EntityId, Fact, FactAddress, FactId, FactStatus,
+    MemoryError,
     guard::{self, MatchReason},
-    kinds, mention,
+    kinds, mention, review,
     search::{
         Behind, Coverage, DocScan, EdgeFilter, EntityRef, Hit, RankClock, RankedPage, Search,
         SearchQuery, SourceStanding, relevance,
@@ -377,7 +378,12 @@ impl FullTextIndex {
                             Some(fact) if fact.status == FactStatus::Active => fact.subject,
                             _ => continue,
                         },
-                        Payload::Prose(id) => id,
+                        // A shipped bot's charter is the software's text, not a record.
+                        Payload::Prose(id)
+                            if ![ASSISTANT, review::DEFRAG].contains(&id.as_str()) =>
+                        {
+                            id
+                        }
                         _ => continue,
                     };
                     if !excluded.insert(id.clone()) {
