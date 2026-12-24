@@ -136,25 +136,10 @@ struct RouteStatus {
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
-struct Route {
-    route: String,
-}
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct VerbEnd {
     verb: String,
     outcome: &'static str,
     refusal_code: String,
-}
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
-struct Verb {
-    verb: String,
-}
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
-struct RecallShape {
-    shape: &'static str,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
@@ -174,21 +159,6 @@ struct AppStatus {
 struct BoxState {
     mailbox: String,
     state: &'static str,
-}
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
-struct Kind {
-    kind: String,
-}
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
-struct SnapshotSkip {
-    reason: &'static str,
-}
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
-struct Read {
-    read: &'static str,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
@@ -225,10 +195,10 @@ pub struct Metrics {
     registry: Registry,
     started: Instant,
     http_requests: Family<RouteStatus, Counter>,
-    http_duration: Family<Route, Histogram, fn() -> Histogram>,
+    http_duration: Family<[(&'static str, String); 1], Histogram, fn() -> Histogram>,
     calls: Family<VerbEnd, Counter>,
-    call_duration: Family<Verb, Histogram, fn() -> Histogram>,
-    recall_duration: Family<RecallShape, Histogram, fn() -> Histogram>,
+    call_duration: Family<[(&'static str, String); 1], Histogram, fn() -> Histogram>,
+    recall_duration: Family<[(&'static str, &'static str); 1], Histogram, fn() -> Histogram>,
     store_errors: Family<StoreEnd, Counter>,
     store_duration: Family<StoreEnd, Histogram, fn() -> Histogram>,
     app_writes: Family<AppStatus, Counter>,
@@ -249,9 +219,9 @@ pub struct Metrics {
     allocator: Option<(Gauge, Gauge, AllocatorReader)>,
     sessions_live: Family<[(&'static str, &'static str); 0], Gauge>,
     mail: Family<BoxState, Gauge>,
-    things: Family<Kind, Gauge>,
-    snapshot_skips: Family<SnapshotSkip, Gauge>,
-    read_ok: Family<Read, Gauge>,
+    things: Family<[(&'static str, String); 1], Gauge>,
+    snapshot_skips: Family<[(&'static str, &'static str); 1], Gauge>,
+    read_ok: Family<[(&'static str, &'static str); 1], Gauge>,
     /// The reads over the State a scrape counts the entities and the payload of, set once
     /// the store is wired.
     reads: std::sync::OnceLock<jojobot_domain::log::claims::Reads>,
@@ -290,7 +260,7 @@ impl Metrics {
             "HTTP requests on the main listener, by route template and status",
             http_requests.clone(),
         );
-        let http_duration: Family<Route, Histogram, fn() -> Histogram> =
+        let http_duration: Family<[(&'static str, String); 1], Histogram, fn() -> Histogram> =
             Family::new_with_constructor(latency);
         registry.register(
             "jojobot_http_request_duration_seconds",
@@ -303,15 +273,18 @@ impl Metrics {
             "MCP tool calls by verb and how they ended: answered, or refused with who fixes it",
             calls.clone(),
         );
-        let call_duration: Family<Verb, Histogram, fn() -> Histogram> =
+        let call_duration: Family<[(&'static str, String); 1], Histogram, fn() -> Histogram> =
             Family::new_with_constructor(call_latency);
         registry.register(
             "jojobot_mcp_call_duration_seconds",
             "Time an MCP tool call took to answer, by verb",
             call_duration.clone(),
         );
-        let recall_duration: Family<RecallShape, Histogram, fn() -> Histogram> =
-            Family::new_with_constructor(call_latency);
+        let recall_duration: Family<
+            [(&'static str, &'static str); 1],
+            Histogram,
+            fn() -> Histogram,
+        > = Family::new_with_constructor(call_latency);
         registry.register(
             "jojobot_mcp_recall_duration_seconds",
             "Time to answer recall by requested shape",
@@ -398,19 +371,19 @@ impl Metrics {
             "Messages in each box by state: a shipped bot's box by name, a person's as operator, every other as other",
             mail.clone(),
         );
-        let things = Family::<Kind, Gauge>::default();
+        let things = Family::<[(&'static str, String); 1], Gauge>::default();
         registry.register(
             "jojobot_things",
             "Things that are not archived or folded into another, by kind: a shipped kind by name, every other as other",
             things.clone(),
         );
-        let snapshot_skips = Family::<SnapshotSkip, Gauge>::default();
+        let snapshot_skips = Family::<[(&'static str, &'static str); 1], Gauge>::default();
         registry.register(
             "jojobot_snapshot_skips",
             "Boots of this process that did not use the snapshot the log held, by reason; a boot that skipped one replayed the log and was not a fast boot",
             snapshot_skips.clone(),
         );
-        let read_ok = Family::<Read, Gauge>::default();
+        let read_ok = Family::<[(&'static str, &'static str); 1], Gauge>::default();
         registry.register(
             READ_OK,
             "1 when the store read a scrape makes for its gauges answered in time, else 0",
@@ -506,7 +479,7 @@ impl Metrics {
             })
             .inc();
         self.http_duration
-            .get_or_create(&Route { route })
+            .get_or_create(&[("route", route)])
             .observe(elapsed.as_secs_f64());
     }
 
@@ -549,7 +522,7 @@ impl Metrics {
         // Read from the process, not the store: every scrape serves them.
         for (reason, count) in jojobot_adapters::log_snapshot::skip_counts() {
             self.snapshot_skips
-                .get_or_create(&SnapshotSkip { reason })
+                .get_or_create(&[("reason", reason)])
                 .set(i64::try_from(count).unwrap_or(i64::MAX));
         }
         if last_read.is_none_or(|at| at.elapsed() >= self.refresh_every) {
@@ -637,9 +610,7 @@ impl Metrics {
             Some(Ok(things)) => {
                 for thing in things.iter().filter(|thing| thing.browsable()) {
                     self.things
-                        .get_or_create(&Kind {
-                            kind: kind_label(thing.id.kind_token()),
-                        })
+                        .get_or_create(&[("kind", kind_label(thing.id.kind_token()))])
                         .inc();
                 }
                 true
@@ -678,7 +649,7 @@ impl Metrics {
 
     fn answered(&self, read: &'static str, ok: bool) {
         self.read_ok
-            .get_or_create(&Read { read })
+            .get_or_create(&[("read", read)])
             .set(i64::from(ok));
     }
 }
@@ -698,16 +669,12 @@ impl CallObserver for Metrics {
             })
             .inc();
         self.call_duration
-            .get_or_create(&Verb {
-                verb: verb.to_string(),
-            })
+            .get_or_create(&[("verb", verb.to_string())])
             .observe(elapsed.as_secs_f64());
     }
     fn recall_answered(&self, shape: jojobot_mcp::observe::RecallShape, elapsed: Duration) {
         self.recall_duration
-            .get_or_create(&RecallShape {
-                shape: shape.as_str(),
-            })
+            .get_or_create(&[("shape", shape.as_str())])
             .observe(elapsed.as_secs_f64());
     }
 }
