@@ -853,9 +853,8 @@ async fn replay_page_uses_the_tail_index_without_topn() {
     }
     assert!(log.read_from(cursor, 1).await.unwrap().is_empty());
     // PAGE_READ is the fixed statement the adapter sends; it carries no input.
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN {PAGE_READ}")))
-        .bind(0u64)
-        .bind(1u64)
+    let statement = PAGE_READ.replacen('?', "0", 1).replacen('?', "1", 1);
+    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("EXPLAIN {statement}")))
         .fetch_all(&pool)
         .await
         .unwrap();
