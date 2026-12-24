@@ -358,8 +358,10 @@ fn with_slot_bound<'a>(
 /// **A child never sees [`BUNDLE_VARIABLE`].** It names the bundle for this bar
 /// alone. A test that starts a bar of its own, in a directory of its own, would
 /// otherwise run that bar on this run's binaries and fail to read the manifest.
+/// The kept target also belongs to this bar; nested bars use their own targets.
 fn in_the_run_root(command: &mut Command) -> &mut Command {
     command.env_remove(BUNDLE_VARIABLE);
+    command.env_remove("JOJOBOT_KEPT_TARGET");
     if let Some(sink) = ROOM_TIMING_SINK.get() {
         command.env(ROOM_TIMING_VARIABLE, sink);
     }
@@ -369,6 +371,14 @@ fn in_the_run_root(command: &mut Command) -> &mut Command {
         Some(root) => command.env("TMPDIR", root),
         None => command,
     }
+}
+
+/// Doc-tests and lint compile into the slot's target; bundle paths stay fixed.
+fn in_kept_target(command: &mut Command) -> &mut Command {
+    if let Some(target) = std::env::var_os("JOJOBOT_KEPT_TARGET").filter(|v| !v.is_empty()) {
+        command.env("CARGO_TARGET_DIR", target);
+    }
+    command
 }
 
 /// **One phase's own slice of the log** — written and read back so the
@@ -391,7 +401,11 @@ fn run_phase(
     let out = OpenOptions::new().append(true).open(log_path)?;
     let err = out.try_clone()?;
     let started = std::time::Instant::now();
-    let status = in_the_run_root(&mut Command::new(program))
+    let mut command = Command::new(program);
+    if args.first() == Some(&"clippy") {
+        in_kept_target(&mut command);
+    }
+    let status = in_the_run_root(&mut command)
         .args(args)
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err))
@@ -594,6 +608,10 @@ fn run_test_jobs(
                             // Shares the output's offset, so a line written through it
                             // stays in the file when the next writer goes on.
                             let note = out.try_clone()?;
+                            let mut cargo_command = Command::new(cargo);
+                            if job.as_slice() == ["--doc"] {
+                                in_kept_target(&mut cargo_command);
+                            }
                             // `None` is a job killed because another one was red.
                             let success = match by_bundle {
                                 Some(commands) if commands.is_empty() => {
@@ -629,7 +647,7 @@ fn run_test_jobs(
                                 }
                                 None => jojobot_bar::deadline::run_job(
                                     jojobot_bar::metrics::time_tests(
-                                        in_the_run_root(&mut Command::new(cargo))
+                                        in_the_run_root(&mut cargo_command)
                                             .env_remove("BAR_SELECT_BY_CRATE")
                                             .arg("test")
                                             .args(job_args(prefix, job))

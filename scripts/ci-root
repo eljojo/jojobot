@@ -26,6 +26,10 @@ root=$1
 shift
 here=$(pwd)
 mkdir -p "$root"
+# Keep compilation outside the unpacked bundle's target directory.
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    export JOJOBOT_KEPT_TARGET="$CARGO_TARGET_DIR"
+fi
 
 # The directory <root> stays behind, empty. Removing it from here would also
 # unmount it in the namespace of another job that holds it open.

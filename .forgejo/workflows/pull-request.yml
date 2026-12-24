@@ -330,6 +330,10 @@ jobs:
         with:
           name: boot-store
           path: target/boot-store
+      - name: Kept target size before check (KiB)
+        if: ${{ steps.plan.outputs.fast != 'true' }}
+        continue-on-error: true
+        run: nix develop -c sh -c 'du -sk "$CARGO_TARGET_DIR" || echo "kept target size unavailable"'
       - if: ${{ steps.plan.outputs.fast != 'true' }}
         run: scripts/stop-with-siblings nix develop -c make check CI_ROOT=${{ env.CI_ROOT }}
         env:
@@ -338,6 +342,10 @@ jobs:
           UPGRADE_FIXTURE_DIR: target/upgrade-fixture
           BOOT_STORE_DIR: target/boot-store
           SIZE_BASE: ${{ forgejo.event.pull_request.base.sha || 'origin/deploy-9' }}
+      - name: Kept target size after check (KiB)
+        if: ${{ !cancelled() && steps.plan.outputs.fast != 'true' }}
+        continue-on-error: true
+        run: nix develop -c sh -c 'du -sk "$CARGO_TARGET_DIR" || echo "kept target size unavailable"'
       - name: Print failed test output
         if: ${{ failure() }}
         run: |

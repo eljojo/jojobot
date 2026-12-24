@@ -92,7 +92,10 @@ fn the_ci_root_keeps_only_doc_and_lint_compilation_in_the_runner_target() {
         let cargo = write_recording_cargo(&dir);
         let bin = dir.join("bin");
         fs::create_dir(&bin).unwrap();
-        support::write_executable(&bin.join("mount"), "#!/bin/sh\nexit 0\n");
+        support::write_executable(
+            &bin.join("mount"),
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/../mounts.log\"\n",
+        );
         support::write_executable(
             &bin.join("unshare"),
             "#!/bin/sh\nwhile [ \"${1#--}\" != \"$1\" ]; do shift; done\nexec \"$@\"\n",
@@ -131,6 +134,11 @@ fn the_ci_root_keeps_only_doc_and_lint_compilation_in_the_runner_target() {
         }
         let out = support::output_fenced(&mut command).unwrap();
         assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            fs::read_to_string(dir.join("mounts.log")).unwrap().trim(),
+            format!("--bind {} {}", dir.display(), dir.display()),
+            "the slot cache must not hide the bundle"
+        );
         let calls = fs::read_to_string(dir.join("targets.log")).unwrap();
         for (args, found) in calls.lines().map(|line| line.split_once('|').unwrap()) {
             let compiles =
