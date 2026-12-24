@@ -89,13 +89,22 @@ jobs:
           exit "$status"
         env:
           BAR_RELEASE: ${{ forgejo.event_name == 'workflow_dispatch' && forgejo.event.inputs.release || '' }}
-      - name: Served text snapshot
+      - name: Served text changes
         run: |
           mkdir -p target/bar
           status=0
-          nix develop -c env SNAPSHOT_UPDATE=0 make narrow CRATE=jojobot-mcp FILTER=snapshot::every_text_a_model_reads_matches_the_snapshot >target/bar/snapshot.log 2>&1 || status=$?
-          cat target/bar/snapshot.log
+          nix develop -c python3 scripts/served-texts changes "$SIZE_BASE" >target/bar/served-texts.log 2>&1 || status=$?
+          cat target/bar/served-texts.log
           exit "$status"
+      # The repository keeps no copy of the texts, so the run does.
+      - if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
+        with:
+          name: served-texts
+          path: target/served-texts/head/*
+          retention-days: 90
+          if-no-files-found: ignore
       - if: ${{ !cancelled() }}
         continue-on-error: true
         uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5

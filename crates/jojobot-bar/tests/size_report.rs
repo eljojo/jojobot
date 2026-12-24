@@ -996,17 +996,10 @@ case "$1" in
       *" --list "*)
         case " $* " in
           *" --ignored "*) ;;
-          *) echo 'every_text_a_model_reads_matches_the_snapshot: test' ;;
+          *) echo 'every_text_a_model_reads_is_written: test' ;;
         esac
         exit 0 ;;
     esac
-    if [ "$SNAPSHOT_CASE" = grow ]; then
-      printf 'x\n' >> crates/jojobot-mcp/served-texts/tools.md
-    fi
-    if [ "$SNAPSHOT_CASE" = fail ]; then
-      echo 'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
-      exit 101
-    fi
     echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s' ;;
 esac
 "#,
@@ -1014,13 +1007,7 @@ esac
     (dir, cargo, base, path)
 }
 
-fn make_target(
-    dir: &Path,
-    cargo: &Path,
-    base: &str,
-    target: &str,
-    mode: &str,
-) -> std::process::Output {
+fn make_target(dir: &Path, cargo: &Path, base: &str, target: &str) -> std::process::Output {
     support::output_fenced(
         Command::new("make")
             .arg(target)
@@ -1030,7 +1017,6 @@ fn make_target(
             .env("BAR_CASE_BINARY", env!("CARGO_BIN_EXE_jojobot-bar"))
             .env("SIZE_BASE", base)
             .env("CRATE", "jojobot-bar")
-            .env("SNAPSHOT_CASE", mode)
             .env("BUILD_GUARD", "")
             .env_remove("JOJOBOT_DEV_METRICS_URL"),
     )
@@ -1038,27 +1024,9 @@ fn make_target(
 }
 
 #[test]
-fn snapshot_judges_rewritten_texts_and_keeps_a_generator_failure_red() {
-    let (dir, cargo, base, path) = makefile_repo("snapshot");
-    for (mode, green) in [("same", true), ("grow", true), ("fail", false)] {
-        fs::write(dir.join(path), lines_of(5001)).unwrap();
-        let output = make_target(&dir, &cargo, &base, "snapshot", mode);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert_eq!(output.status.success(), green, "{mode}: {stdout}");
-        if mode == "grow" {
-            assert!(
-                stdout.contains(&format!("{path}: red file grew from 5001 to 5002")),
-                "{stdout}"
-            );
-        }
-    }
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn make_static_checks_size_sources_and_branch_commit_messages() {
     let (dir, cargo, base, _) = makefile_repo("static");
-    let run = || make_target(&dir, &cargo, &base, "static", "same");
+    let run = || make_target(&dir, &cargo, &base, "static");
     let clean = run();
     assert!(clean.status.success(), "{clean:?}");
     let calls = fs::read_to_string(dir.join("argv.log")).unwrap();
@@ -1097,7 +1065,7 @@ fn make_static_checks_size_sources_and_branch_commit_messages() {
 
 fn cheap_gate_refuses(target: &str, file: &str, phase: &str) {
     let (dir, cargo, base, _) = makefile_repo("cheap-gate");
-    let run = || make_target(&dir, &cargo, &base, target, "same");
+    let run = || make_target(&dir, &cargo, &base, target);
     let clean = run();
     assert!(clean.status.success(), "{clean:?}");
     fs::remove_file(dir.join("argv.log")).unwrap();
@@ -1346,10 +1314,8 @@ fn the_weekly_number_prints_the_fixed_boot_load_beside_last_weeks() {
     let dir = repo("boot-load");
     for (path, text) in [
         ("size-ratchet.toml", ratchet("")),
-        (TOOLS, "t".repeat(400)),
         ("CLAUDE.md", "c".repeat(100)),
     ] {
-        fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
         fs::write(dir.join(path), text).unwrap();
         git(&dir, &["add", path]);
     }
@@ -1361,12 +1327,17 @@ fn the_weekly_number_prints_the_fixed_boot_load_beside_last_weeks() {
         .status()
         .expect("run git");
     assert!(long_ago.success());
-    commit_files(
-        &dir,
-        &[(TOOLS, "t".repeat(800)), ("CLAUDE.md", "c".repeat(201))],
-    );
+    commit_files(&dir, &[("CLAUDE.md", "c".repeat(201))]);
+    // The repository keeps neither copy of the tools text: the run renders them.
+    fs::create_dir_all(dir.join(TOOLS).parent().unwrap()).unwrap();
+    fs::write(dir.join(TOOLS), "t".repeat(800)).unwrap();
+    fs::write(dir.join("last-tools.md"), "t".repeat(400)).unwrap();
 
-    let weekly = bar_with(&dir, &["size", "--weekly"], None);
+    let weekly = bar_with(
+        &dir,
+        &["size", "--weekly", "--last-tools", "last-tools.md"],
+        None,
+    );
     assert_eq!(weekly.code, Some(0), "{}", weekly.stdout);
     let line = weekly
         .stdout
@@ -1377,6 +1348,14 @@ fn the_weekly_number_prints_the_fixed_boot_load_beside_last_weeks() {
     assert!(line.contains("tools snapshot 800"), "{line}");
     assert!(line.contains("CLAUDE.md 201"), "{line}");
     assert!(line.contains("last week 500 bytes, 125 tokens"), "{line}");
+
+    let unsent = bar_with(&dir, &["size", "--weekly"], None);
+    assert_eq!(unsent.code, Some(0), "{}", unsent.stdout);
+    assert!(
+        unsent.stdout.contains("last week none"),
+        "{}",
+        unsent.stdout
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

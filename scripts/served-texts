@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Render the texts a model reads, and print what a change does to them.
+
+The repository keeps none of these texts: `jojobot-mcp` renders them from the
+code that serves them. A reviewer reads the difference here.
+
+    scripts/served-texts render DIR [REV]   # the texts of this checkout, or of REV
+    scripts/served-texts changes BASE       # what differs from the merge base with BASE
+
+`changes` leaves the texts of the two sides in `target/served-texts/head` and
+`target/served-texts/base`. A changed text is not a failure. A side that cannot
+be built is one.
+
+Run it at the root of the checkout.
+"""
+import difflib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+# Where the render case writes, under the root of the tree it was built from.
+TEXTS = "crates/jojobot-mcp/served-texts"
+RENDER = (
+    "test", "--locked", "-q", "-p", "jojobot-mcp", "--lib", "--",
+    "--exact", "snapshot::every_text_a_model_reads_is_written",
+)
+
+
+def git(*args):
+    return subprocess.check_output(("git", *args))
+
+
+def build(tree, out, env):
+    """Render the texts of `tree` into `out`."""
+    written = tree / TEXTS
+    # A file of an earlier run must not stand in for one this run did not write.
+    shutil.rmtree(written, ignore_errors=True)
+    sys.stdout.flush()
+    command = (os.environ.get("CARGO", "cargo"), *RENDER)
+    if subprocess.run(command, cwd=tree, env=env).returncode:
+        raise SystemExit(f"served texts: the build in {tree} failed")
+    # `cargo` passes a filter that selects no case, so the files are the proof.
+    if not written.is_dir() or not any(written.iterdir()):
+        raise SystemExit(f"served texts: the build in {tree} wrote no text")
+    shutil.copytree(written, out)
+
+
+def render(out, rev=None):
+    out = Path(out)
+    shutil.rmtree(out, ignore_errors=True)
+    if rev is None:
+        build(Path.cwd(), out, None)
+        return
+    # A commit from before the texts left the repository holds them.
+    tracked = git("ls-tree", "-r", "--name-only", rev, "--", TEXTS).decode().split()
+    if tracked:
+        out.mkdir(parents=True)
+        for path in tracked:
+            (out / Path(path).name).write_bytes(git("show", f"{rev}:{path}"))
+        return
+    # Its own target directory: two copies of one workspace in one directory
+    # overwrite each other's artifacts.
+    target = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
+    env = dict(os.environ, CARGO_TARGET_DIR=str(target / "served-texts-base"))
+    with tempfile.TemporaryDirectory() as directory:
+        tree = Path(directory) / "tree"
+        tree.mkdir()
+        archive = subprocess.Popen(("git", "archive", rev), stdout=subprocess.PIPE)
+        # `-m` dates each file now. With the commit's date, an older commit
+        # would look already built in a target directory a newer one used.
+        subprocess.run(("tar", "-xm", "-C", tree), stdin=archive.stdout, check=True)
+        if archive.wait():
+            raise SystemExit(f"served texts: git archive {rev} failed")
+        build(tree, out, env)
+
+
+def lines(path):
+    return path.read_text().splitlines(keepends=True) if path.is_file() else []
+
+
+def changes(base):
+    # A tracked text would be read as the base of every later run, so a change
+    # to it could go unprinted.
+    tracked = git("ls-files", "--", TEXTS).decode().split()
+    if tracked:
+        raise SystemExit(f"served texts: the repository keeps no copy, remove: {' '.join(tracked)}")
+    merge_base = git("merge-base", base, "HEAD").decode().strip()
+    head_dir = Path("target/served-texts/head").resolve()
+    base_dir = Path("target/served-texts/base").resolve()
+    render(head_dir)
+    render(base_dir, merge_base)
+    names = sorted({p.name for d in (head_dir, base_dir) for p in d.iterdir()})
+    changed = [n for n in names if lines(base_dir / n) != lines(head_dir / n)]
+    if not changed:
+        print(f"served texts: no served text changed since {merge_base}")
+        return
+    print(f"served texts: what changed since {merge_base}")
+    for name in changed:
+        print(f"changed: {name}")
+    for name in changed:
+        sys.stdout.writelines(
+            difflib.unified_diff(
+                lines(base_dir / name), lines(head_dir / name), f"base/{name}", f"head/{name}"
+            )
+        )
+
+
+def main(args):
+    match args:
+        case ["render", out]:
+            render(out)
+        case ["render", out, rev]:
+            render(out, rev)
+        case ["changes", base]:
+            changes(base)
+        case _:
+            raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

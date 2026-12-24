@@ -1,5 +1,7 @@
 /target
 /cargo-target
+# The texts a model reads are rendered from the code; `make snapshot` writes them.
+/crates/jojobot-mcp/served-texts
 /.ci
 /.cargo/target
 result

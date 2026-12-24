@@ -432,7 +432,6 @@ inputs = [
     'crates/jojobot/src/main.rs',
     'crates/jojobot-adapters/build.rs',
     'crates/jojobot-exercise/Cargo.toml',
-    'crates/jojobot-mcp/served-texts/tools.md',
     'crates/jojobot-domain/data/nicknames.txt',
     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'flake.nix', 'flake.lock',
     'scripts/prepare-boot-store',

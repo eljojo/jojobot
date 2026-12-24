@@ -61,8 +61,9 @@ in doubt, it doesn't cross.
   feature before you reason about that feature**: it usually already answers what
   looks like a fresh design finding. The coordinator session owns all of them and
   reconciles them after every slice. There is no architecture document and no
-  capability list: as-built detail is the code and the served texts in
-  `crates/jojobot-mcp/served-texts`, which are exactly what a model reads. What
+  capability list: as-built detail is the code and the served texts it renders,
+  which are exactly what a model reads: `make snapshot` writes them to
+  `crates/jojobot-mcp/served-texts`, and the repository keeps no copy. What
   ships in which release lives on the release items in jojobot.
 - **The README's "Where it is" rows** say which features work, partly work or
   are not built, measured against `main`; a slice that moves a feature between
@@ -425,9 +426,10 @@ verb outside these grants is a ticket to the EM.
   and throws away, and it costs money. **It must never run by accident**, which
   is why it stands apart rather than hiding behind an ignore marker. It needs
   the agent CLI on the PATH; this repo does not provision one.
-- **A change to served text commits the files `make snapshot` rewrites**
-  (`crates/jojobot-mcp/served-texts`): `make check` fails on any difference
-  between them and what a model reads. It also lints the migrations:
+- **The repository keeps no copy of the served texts.** CI prints what a change
+  does to every text a model reads (`scripts/served-texts changes`), and the
+  step goes red when it cannot render them. The reviewer reads that difference
+  and says so in the read. `make check` also lints the migrations:
   `baseline-1.sql` is the whole starting schema, and each later file holds one
   change.
 - **A test must travel the path it claims to exercise.** Calling a function

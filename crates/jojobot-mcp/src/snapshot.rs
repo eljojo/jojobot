@@ -1,21 +1,15 @@
-//! **Every text a model reads, in one checked-in file.**
+//! **Every text a model reads, rendered to files.**
 //!
 //! A change to a text a model reads changes what the model does, and a review
 //! of the code that produced the text does not show the change: the words sit in
 //! a string literal, a schema derived from a doc comment, a table of refusals
-//! built far from the verb that raises them. This renders them all into
-//! `served-texts.md` beside this crate's manifest and fails on any difference,
-//! so a commit that changes a served text changes that file in the same commit
-//! and the change is read, and accepted, by name.
+//! built far from the verb that raises them. This renders them all, and
+//! `scripts/served-texts` shows a reviewer what a change does to them.
 //!
-//! It does not judge whether a change is good. It makes the change visible.
-//!
-//! **One file per surface**, in `served-texts/` beside this crate's manifest, so
-//! two commits that change two surfaces never touch one file: `instructions.md`,
-//! `tools.md`, `orientation.md`, `skills.md`, `teachings.md`, `refusals.md`.
-//!
-//! **To accept a change**, run the test with `SNAPSHOT_UPDATE=1` (`make
-//! snapshot` does) and commit the files it rewrote.
+//! **One file per surface**, in `served-texts/` beside this crate's manifest:
+//! `instructions.md`, `tools.md`, `orientation.md`, `skills.md`,
+//! `teachings.md`, `refusals.md`. The repository keeps none of them, and `make
+//! snapshot` writes them.
 //!
 //! # Rendered by the production code, and only by it
 //!
@@ -59,11 +53,9 @@ use super::*;
 use crate::served::corpus::{Doc, lift_descriptions, rendered, served_text, tools};
 use std::path::{Path, PathBuf};
 
-/// The directory of checked-in files, beside this crate's manifest.
+/// The directory the files are written to, beside this crate's manifest.
+/// `scripts/served-texts` reads it.
 const SNAPSHOT_DIRECTORY: &str = "served-texts";
-
-/// **The variable that rewrites the file instead of comparing with it.**
-const UPDATE_VARIABLE: &str = "SNAPSHOT_UPDATE";
 
 fn snapshot_directory() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(SNAPSHOT_DIRECTORY)
@@ -74,73 +66,45 @@ fn snapshot_directory() -> PathBuf {
 fn first_difference(held: &str, now: &str) -> String {
     for (n, (a, b)) in held.lines().zip(now.lines()).enumerate() {
         if a != b {
-            return format!("line {}:\n- checked in: {a}\n- rendered: {b}", n + 1);
+            return format!("line {}:\n- first: {a}\n- second: {b}", n + 1);
         }
     }
     format!(
-        "the files agree for {} lines, then one is longer ({} lines checked in, {} rendered)",
+        "the files agree for {} lines, then one is longer ({} lines first, {} second)",
         held.lines().count().min(now.lines().count()),
         held.lines().count(),
         now.lines().count()
     )
 }
 
-/// **The snapshot holds every text a model reads, and a change to one fails
-/// until the snapshot is updated with it.** The directory holds exactly the files
-/// rendered: one left over from a surface that no longer exists is a difference
-/// too.
+/// **Every text a model reads is written to its file.** The directory holds
+/// exactly the files rendered: one left over from a surface that no longer
+/// exists is removed.
 #[tokio::test]
-async fn every_text_a_model_reads_matches_the_snapshot() {
+async fn every_text_a_model_reads_is_written() {
     let now = rendered().await;
     let directory = snapshot_directory();
-    if std::env::var(UPDATE_VARIABLE).is_ok_and(|v| !v.is_empty() && v != "0") {
-        std::fs::create_dir_all(&directory).expect("the snapshot directory is writable");
-        for stale in held_files(&directory) {
-            if !now.iter().any(|(name, _)| *name == stale) {
-                std::fs::remove_file(directory.join(&stale)).expect("a stale file goes");
-            }
-        }
-        for (name, text) in &now {
-            std::fs::write(directory.join(name), text).expect("the snapshot is writable");
-        }
-        return;
-    }
-    let mut changed = Vec::new();
-    for (name, text) in &now {
-        match std::fs::read_to_string(directory.join(name)) {
-            Ok(held) if held == *text => {}
-            Ok(held) => changed.push(format!(
-                "{name}: first difference at {}",
-                first_difference(&held, text)
-            )),
-            Err(_) => changed.push(format!("{name}: there is no such file")),
-        }
-    }
+    std::fs::create_dir_all(&directory).expect("the snapshot directory is writable");
     for stale in held_files(&directory) {
         if !now.iter().any(|(name, _)| *name == stale) {
-            changed.push(format!("{stale}: no surface renders it any more"));
+            std::fs::remove_file(directory.join(&stale)).expect("a stale file goes");
         }
     }
-    assert!(
-        changed.is_empty(),
-        "a text a model reads changed.\n\n{}\n\nIf the change is meant, update the snapshot with \
-         {UPDATE_VARIABLE}=1 (make snapshot) and commit the files with it.",
-        changed.join("\n\n")
-    );
+    for (name, text) in &now {
+        std::fs::write(directory.join(name), text).expect("the snapshot is writable");
+    }
 }
 
 /// The names of the files the snapshot directory holds now.
 fn held_files(directory: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(directory)
+    std::fs::read_dir(directory)
         .map(|entries| {
             entries
                 .flatten()
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
                 .collect()
         })
-        .unwrap_or_default();
-    names.sort();
-    names
+        .unwrap_or_default()
 }
 
 /// **The file is the same on every render**: no clock, no path, no drawn id and
@@ -324,27 +288,19 @@ fn every_argument_that_teaches_a_link_in_text_says_code_is_literal() {
     }
 }
 
-/// **The Makefile rewrites the file through the variable, by the test's own
-/// name.** A rename of the test or of the variable breaks the target without a
-/// word, so the target is held to both.
+/// **The Makefile and the script render through this module's case, by its
+/// name.** `cargo` passes a name that selects no case, so a rename would break
+/// both without a word.
 #[test]
-fn the_makefile_updates_the_snapshot_through_the_variable() {
-    let makefile =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Makefile"))
-            .expect("the Makefile");
-    let recipe: Vec<&str> = makefile
-        .lines()
-        .skip_while(|line| !line.starts_with("snapshot:"))
-        .skip(1)
-        .take_while(|line| line.starts_with('\t'))
-        .collect();
-    assert!(!recipe.is_empty(), "the Makefile has no snapshot target");
-    let recipe = recipe.join("\n");
-    assert!(recipe.contains(&format!("{UPDATE_VARIABLE}=1")), "{recipe}");
-    assert!(
-        recipe.contains("every_text_a_model_reads_matches_the_snapshot"),
-        "{recipe}"
-    );
+fn the_makefile_and_the_script_name_the_case_that_writes_the_files() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for file in ["Makefile", "scripts/served-texts"] {
+        let text = std::fs::read_to_string(root.join(file)).expect("a file of the repository");
+        assert!(
+            text.contains("every_text_a_model_reads_is_written"),
+            "{file} does not name the case"
+        );
+    }
 }
 
 /// **Journal and mail keep a missing numbered mention and mark it unresolved
@@ -471,4 +427,107 @@ fn start_here_compacted_says_it_is_refused_beside_a_skill_or_a_section() {
     for fetch in ["`skill`", "`section`"] {
         assert!(text.contains(fetch), "{fetch} is not named: {text}");
     }
+}
+
+/// `(file, the word as written, why it is not a run-on)`. Empty: no served text
+/// needs one today.
+const RUN_ONS_ALLOWED: [(&str, &str, &str); 0] = [];
+
+/// Every run-on in `text`, as `line N: the word`.
+fn run_ons(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        // The snapshot puts every served text in a fenced block, so a fence is
+        // layout and never a reason to skip what is inside it.
+        if line.trim_start().starts_with("```") {
+            continue;
+        }
+        // Inline code spans carry code, not sentences.
+        let mut outside = String::new();
+        let mut in_span = false;
+        for c in line.chars() {
+            if c == '`' {
+                in_span = !in_span;
+                outside.push(' ');
+            } else if in_span {
+                outside.push(' ');
+            } else {
+                outside.push(c);
+            }
+        }
+        for word in outside.split_whitespace() {
+            if word.contains(['/', ':', '_']) {
+                continue;
+            }
+            let chars: Vec<char> = word.chars().collect();
+            let broken = chars.windows(3).any(|w| {
+                matches!(w[1], '.' | '!' | '?')
+                    && (w[0].is_ascii_lowercase() || matches!(w[0], ')' | ']'))
+                    && w[2].is_ascii_uppercase()
+            });
+            if broken {
+                found.push(format!("line {}: {word}", number + 1));
+            }
+        }
+    }
+    found
+}
+
+/// **No sentence runs into the next.** A full stop, `!` or `?` straight after a
+/// lowercase letter or a closing bracket and straight before a capital is two
+/// sentences with no space between them: a string written across two source
+/// lines without a space at the join. The shape is asserted over the rendered
+/// texts a model reads, because that is where the join shows whichever source
+/// line wrote it.
+///
+/// An inline code span is skipped, and so is a word that
+/// holds a `/`, a `:` or a `_`, which is a path, a handle or an identifier. A
+/// full stop before a capital that is no sentence break needs an entry in
+/// [`RUN_ONS_ALLOWED`], with its reason.
+#[tokio::test]
+async fn no_served_text_runs_one_sentence_into_the_next() {
+    let files = rendered().await;
+    assert!(
+        files.len() >= 6,
+        "the scan reached {} files, so it is not reading the served texts",
+        files.len()
+    );
+    let mut violations = Vec::new();
+    for (name, text) in &files {
+        for run in run_ons(text) {
+            let word = run.split_once(": ").map_or("", |(_, word)| word);
+            if RUN_ONS_ALLOWED
+                .iter()
+                .any(|(f, w, _)| f == name && *w == word)
+            {
+                continue;
+            }
+            violations.push(format!("{name} {run}"));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "a served text runs one sentence into the next with no space after the full stop:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// The scanner finds the defect it exists for and passes the shapes that are no
+/// defect, so a green corpus case means the texts are clean and not that the
+/// scanner reads nothing.
+#[test]
+fn the_run_on_scanner_flags_a_join_and_passes_the_ordinary_shapes() {
+    assert_eq!(
+        run_ons("one\nwith no box, id or sender.Newest first"),
+        ["line 2: sender.Newest"]
+    );
+    assert_eq!(run_ons("is it done?Next"), ["line 1: done?Next"]);
+    assert_eq!(run_ons("(see the note).Then"), ["line 1: note).Then"]);
+    // A sentence break, a version, a path, a handle, an identifier, an initialism.
+    assert!(
+        run_ons("done. Next 9.3.2 crates/jojobot/Foo.rs bot:alpha.Next a_b.C U.S.A").is_empty()
+    );
+    // A code span; the text inside a fence is read like any other.
+    assert!(run_ons("see `done.Next` here").is_empty());
+    assert_eq!(run_ons("```text\ndone.Next\n```"), ["line 2: done.Next"]);
 }

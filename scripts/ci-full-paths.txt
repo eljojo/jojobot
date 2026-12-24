@@ -8,7 +8,6 @@ size-ratchet.toml
 .forgejo/**
 scripts/**
 **/Cargo.toml
-**/served-texts/**
 **/migrations/**
 **/fixtures/**
 **/snapshots/**

@@ -109,53 +109,6 @@ index 31d3e32..da4cba0 100644
      /// **The day after which this reading stops being good**, if anybody said.
      ///
      /// **A fact about our KNOWLEDGE, not about the world.** A pass that runs
-diff --git a/crates/jojobot-mcp/served-texts/tools.md b/crates/jojobot-mcp/served-texts/tools.md
-index 16090dc..1b1d9a5 100644
---- a/crates/jojobot-mcp/served-texts/tools.md
-+++ b/crates/jojobot-mcp/served-texts/tools.md
-@@ -392,6 +392,7 @@ The receipt's `changed` lists changes, or is `nothing` or `not_read`.
- {"/inputSchema/properties/fields":{"additionalProperties":{"type":"string"},"default":null,"type":["object","null"]}}
- {"/inputSchema/properties/happened_at":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/happened_through":{"default":null,"type":["string","null"]}}
-+{"/inputSchema/properties/kiln_label":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/object":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/override_reason":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/override_token":{"default":null,"type":["string","null"]}}
-@@ -702,6 +703,12 @@ than one** — a festival, a course — `YYYY-MM-DD`. Send it alongside
- nobody can read.
- ```
- 
-+#### `capture` — argument `/inputSchema.kiln_label`
-+
-+```text
-+A free-text label for the claim, when the caller gives one.
-+```
-+
- #### `capture` — argument `/inputSchema.object`
- 
- ```text
-@@ -4282,6 +4289,7 @@ A receipt says `success` when the write landed; `changed` lists what moved.
- {"/inputSchema/properties/happened_at":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/happened_through":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/keep":{"default":null,"type":["boolean","null"]}}
-+{"/inputSchema/properties/kiln_label":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/object":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/override_reason":{"default":null,"type":["string","null"]}}
- {"/inputSchema/properties/override_token":{"default":null,"type":["string","null"]}}
-@@ -4595,6 +4603,13 @@ else here would actually change the claim. There is no partial keep —
- it is this alone, or an ordinary edit naming what changes.
- ```
- 
-+#### `update_fact` — argument `/inputSchema.kiln_label`
-+
-+```text
-+A free-text label for the claim. Leaving it off keeps whatever the
-+record says.
-+```
-+
- #### `update_fact` — argument `/inputSchema.object`
- 
- ```text
 diff --git a/crates/jojobot-mcp/src/memory/capture.rs b/crates/jojobot-mcp/src/memory/capture.rs
 index 228efa1..925b3ce 100644
 --- a/crates/jojobot-mcp/src/memory/capture.rs

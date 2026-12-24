@@ -107,16 +107,10 @@ static: ## Build-free checks: format, size, roster, commit messages, metrics all
 # **The files of every text a model reads.** A tool's description, an argument's
 # description, the instructions, the orientation essay, a skill, a teaching and
 # the refusal of each error kind are rendered into `crates/jojobot-mcp/served-texts/`,
-# one file to a surface, and `make check` fails when the files and the texts
-# differ. A commit that changes one of those texts runs this and commits the
-# rewritten files with it, so the diff of what models read is in the commit and
-# is accepted by name. Size is judged again after the generation attempt, even
-# if its narrow run failed; a clean size verdict never erases that failure.
-snapshot: ## Rewrite the checked-in files of every text a model reads
-	@status=0; \
-	SNAPSHOT_UPDATE=1 $(MAKE) narrow CRATE=jojobot-mcp FILTER=every_text_a_model_reads_matches_the_snapshot || status=$$?; \
-	SIZE_BASE=$(or $(SIZE_BASE),$(BASE),main) $(MAKE) size || status=$$?; \
-	exit $$status
+# one file to a surface. The repository keeps none of them. The pull request
+# shows what a change does to them (`scripts/served-texts changes`).
+snapshot: ## Write the files of every text a model reads
+	$(MAKE) narrow CRATE=jojobot-mcp FILTER=every_text_a_model_reads_is_written
 
 # **The dev bar.** The everyday loop, a level below the report: the cheap size,
 # source-roster and commit-message gates, then format, a build and the fast tests

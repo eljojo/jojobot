@@ -918,18 +918,24 @@ const BOOT_LOAD_FILES: [&str; 2] = ["crates/jojobot-mcp/served-texts/tools.md", 
 /// The token estimate: one token for every four bytes, rounded up.
 const BYTES_PER_TOKEN: usize = 4;
 
-/// The size in bytes of each boot-load file, in the working tree or at `rev`; none
-/// when a file cannot be read there.
-fn boot_load_sizes(rev: Option<&str>) -> Option<[usize; 2]> {
-    let mut sizes = [0; 2];
-    for (size, path) in sizes.iter_mut().zip(BOOT_LOAD_FILES) {
-        *size = match rev {
-            None => usize::try_from(std::fs::metadata(path).ok()?.len()).ok()?,
-            Some(rev) => git_output(&["cat-file", "-s", &format!("{rev}:{path}")])
-                .and_then(|out| String::from_utf8_lossy(&out).trim().parse().ok())?,
-        };
-    }
-    Some(sizes)
+/// The size in bytes of a file in the working tree.
+fn size_of(path: &str) -> Option<usize> {
+    usize::try_from(std::fs::metadata(path).ok()?.len()).ok()
+}
+
+/// The size in bytes of each boot-load file in the working tree; none when a
+/// file cannot be read.
+fn boot_load_sizes() -> Option<[usize; 2]> {
+    let [tools, rules] = BOOT_LOAD_FILES;
+    Some([size_of(tools)?, size_of(rules)?])
+}
+
+/// The boot load of `rev`. The repository keeps no tools text, so the caller
+/// hands in the one rendered from that commit.
+fn boot_load_at(rev: &str, tools: &str) -> Option<[usize; 2]> {
+    let rules = git_output(&["cat-file", "-s", &format!("{rev}:{}", BOOT_LOAD_FILES[1])])?;
+    let rules = String::from_utf8_lossy(&rules).trim().parse().ok()?;
+    Some([size_of(tools)?, rules])
 }
 
 /// The bytes and the estimated tokens of a boot load, for a line.
@@ -939,15 +945,16 @@ fn bytes_and_tokens(sizes: [usize; 2]) -> String {
 }
 
 /// **The fixed boot load, now and at the last commit a week old.** A file the
-/// tree cannot read is a failure; last week's load is `none` when no commit that
-/// old holds both files.
-fn boot_load_line() -> Result<String, String> {
-    let now = boot_load_sizes(None).ok_or("the boot load cannot be read: a file is missing")?;
+/// tree cannot read is a failure; last week's load is `none` when no commit is
+/// that old or the run hands in no tools text for it.
+fn boot_load_line(last_tools: Option<&str>) -> Result<String, String> {
+    let now = boot_load_sizes().ok_or("the boot load cannot be read: a file is missing")?;
     let week_old = git_output(&["rev-list", "-1", "--before=1 week ago", "HEAD"])
         .map(|out| String::from_utf8_lossy(&out).trim().to_string())
         .filter(|rev| !rev.is_empty());
     let before = week_old
-        .and_then(|rev| boot_load_sizes(Some(&rev)))
+        .zip(last_tools)
+        .and_then(|(rev, tools)| boot_load_at(&rev, tools))
         .map_or_else(|| "none".to_string(), bytes_and_tokens);
     Ok(format!(
         "boot load: {} (a token is {BYTES_PER_TOKEN} bytes, rounded up): tools snapshot {}, \
@@ -965,7 +972,7 @@ pub fn run(args: &[String]) -> std::io::Result<std::process::ExitCode> {
     use std::process::ExitCode;
     let usage = || {
         eprintln!(
-            "usage: bar size [--weekly [--tasks FILE] [--slow FILE] | --net [--reason-file FILE]]"
+            "usage: bar size [--weekly [--tasks FILE] [--slow FILE] [--last-tools FILE] | --net [--reason-file FILE]]"
         );
         Ok(ExitCode::from(2))
     };
@@ -985,12 +992,13 @@ pub fn run(args: &[String]) -> std::io::Result<std::process::ExitCode> {
             })
         }
         [weekly, rest @ ..] if weekly == "--weekly" => {
-            let (mut tasks, mut slow) = (None, None);
+            let (mut tasks, mut slow, mut last_tools) = (None, None, None);
             let mut rest = rest.iter();
             while let Some(flag) = rest.next() {
                 match (flag.as_str(), rest.next()) {
                     ("--tasks", Some(file)) if tasks.is_none() => tasks = Some(file),
                     ("--slow", Some(file)) if slow.is_none() => slow = Some(file),
+                    ("--last-tools", Some(file)) if last_tools.is_none() => last_tools = Some(file),
                     _ => return usage(),
                 }
             }
@@ -1023,7 +1031,7 @@ pub fn run(args: &[String]) -> std::io::Result<std::process::ExitCode> {
             for (area, lines) in &areas {
                 println!("{lines:>8}  {area}");
             }
-            match boot_load_line() {
+            match boot_load_line(last_tools.map(String::as_str)) {
                 Ok(line) => println!("{line}"),
                 Err(e) => return fail(e),
             }

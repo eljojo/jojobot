@@ -497,7 +497,6 @@ fn ci_crate_test_only_change_selects_its_crate() {
 #[test]
 fn ci_crate_non_code_behaviour_paths_force_full_tests() {
     for path in [
-        "crates/pa/served-texts/read.txt",
         "crates/pa/migrations/001.sql",
         "crates/pa/tests/fixtures/input.json",
         "crates/pa/tests/snapshots/read.snap",

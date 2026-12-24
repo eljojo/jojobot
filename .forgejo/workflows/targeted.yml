@@ -29,7 +29,7 @@ on:
         description: 'Optional sabotage patch in this branch, applied before the targeted run'
         required: false
       snapshot_update:
-        description: 'true regenerates and returns served-text snapshots; use jojobot-mcp and FILTER=every_text_a_model_reads_matches_the_snapshot'
+        description: 'true returns the served texts; use jojobot-mcp and FILTER=every_text_a_model_reads_is_written'
         required: false
         default: 'false'
       ledger_update:
@@ -56,7 +56,6 @@ jobs:
       FILTER: ${{ forgejo.event.inputs.FILTER }}
       LIST: ${{ forgejo.event.inputs.LIST }}
       PATCH_PATH: ${{ forgejo.event.inputs.patch_path }}
-      SNAPSHOT_UPDATE: ${{ forgejo.event.inputs.snapshot_update == 'true' && '1' || '0' }}
       # The ledger test rewrites its file when LEDGER_UPDATE is present at all, so the
       # job carries this flag and the step exports the switch only when it is 1.
       LEDGER_REQUESTED: ${{ forgejo.event.inputs.ledger_update == 'true' && '1' || '0' }}

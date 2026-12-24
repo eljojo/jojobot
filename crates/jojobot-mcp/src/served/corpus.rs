@@ -600,10 +600,9 @@ fn file(origin: Origin, title: &str, covers: &str) -> Doc {
     doc.origin = origin;
     doc.heading(1, title);
     doc.prose(&format!(
-        "{covers}\n\nWritten by `every_text_a_model_reads_matches_the_snapshot` in \
-         `crates/jojobot-mcp/src/snapshot.rs` and compared with it at every `make check`. A commit \
-         that changes one of these texts updates this file in the same commit: `make snapshot` \
-         rewrites it. What the whole snapshot cannot reach is written at the top of that source \
+        "{covers}\n\nWritten by `every_text_a_model_reads_is_written` in \
+         `crates/jojobot-mcp/src/snapshot.rs`; the repository keeps no copy. What the whole \
+         snapshot cannot reach is written at the top of that source \
          file."
     ));
     doc

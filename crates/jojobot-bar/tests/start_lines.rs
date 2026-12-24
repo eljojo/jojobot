@@ -367,8 +367,8 @@ fn the_startup_static_gate_stops_expensive_jobs_before_they_start() {
         assert!(!gate.contains("id: plan"), "{workflow}: {gate}");
         let cheap = gate.find("make static").expect("the build-free gate");
         let oracle = gate
-            .find("name: Served text snapshot")
-            .expect("the existing oracle");
+            .find("name: Served text changes")
+            .expect("the served text step");
         assert!(cheap < oracle, "{workflow}: {gate}");
         assert!(!gate[..cheap].contains("cargo test"), "{workflow}: {gate}");
         for name in dependents {
@@ -421,61 +421,55 @@ fn the_startup_static_gate_stops_expensive_jobs_before_they_start() {
     }
 }
 
-/// **The snapshot step runs its one case through the bar**, so the run leaves the
-/// bar's machine verdict and a case that no filter selects is refused by the bar's
-/// own guard. The step keeps the bar's exit code, never updates the snapshot
-/// whatever the caller's environment says, and both workflows run the same step.
+/// **The served text step renders against the base the job measures from**, and
+/// prints what the script said with the script's exit code, so a text that cannot
+/// be built is red. Both workflows run the same step and keep the head's texts.
 #[test]
-fn the_startup_snapshot_step_runs_its_case_through_the_bar_and_keeps_its_exit_code() {
+fn the_served_text_step_runs_the_script_and_keeps_its_exit_code() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut same_step = None;
     for workflow in ["branch", "pull-request"] {
         let text =
             fs::read_to_string(root.join(format!(".forgejo/workflows/{workflow}.yml"))).unwrap();
         let gate = workflow_job(&text, "static");
-        let step = workflow_step(&gate, "Served text snapshot");
+        assert!(
+            gate.contains("path: target/served-texts/head/*"),
+            "{workflow}: {gate}"
+        );
+        let step = workflow_step(&gate, "Served text changes");
         if let Some(previous) = &same_step {
-            assert_eq!(
-                previous, &step,
-                "the two workflows must run the same oracle"
-            );
+            assert_eq!(previous, &step, "the two workflows must show the same");
         }
         same_step = Some(step.clone());
-        assert!(!step.contains("cargo test"), "{workflow}: {step}");
         let dir = scratch();
         support::write_executable(&dir.join("nix"), "#!/bin/sh\nshift 2\nexec \"$@\"\n");
         support::write_executable(
-            &dir.join("make"),
-            "#!/bin/sh\necho \"$SNAPSHOT_UPDATE $*\" >> argv.log\necho 'the bar ran'\nexit \"$BAR_EXIT\"\n",
+            &dir.join("python3"),
+            "#!/bin/sh\necho \"$*\" >> argv.log\necho 'the script ran'\nexit \"$SCRIPT_EXIT\"\n",
         );
-        for (exit, success) in [("0", true), ("2", false), ("1", false)] {
+        for exit in [0, 1] {
             fs::write(dir.join("argv.log"), "").unwrap();
             let out = support::output_fenced(
                 Command::new("bash")
                     .args(["-euc", &step])
                     .current_dir(&dir)
-                    .env("BAR_EXIT", exit)
-                    .env("SNAPSHOT_UPDATE", "1")
+                    .env("SCRIPT_EXIT", exit.to_string())
+                    .env("SIZE_BASE", "alpha-base")
                     .env(
                         "PATH",
                         format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
                     ),
             )
             .unwrap();
-            assert_eq!(out.status.success(), success, "{workflow}/{exit}: {out:?}");
-            assert_eq!(
-                out.status.code(),
-                exit.parse::<i32>().ok(),
-                "{workflow}: the step keeps the bar's exit code: {out:?}"
-            );
+            assert_eq!(out.status.code(), Some(exit), "{workflow}: {out:?}");
             assert!(
-                String::from_utf8_lossy(&out.stdout).contains("the bar ran"),
+                String::from_utf8_lossy(&out.stdout).contains("the script ran"),
                 "the log is printed: {out:?}"
             );
             let calls = fs::read_to_string(dir.join("argv.log")).unwrap();
             assert_eq!(
                 calls.trim(),
-                "0 narrow CRATE=jojobot-mcp FILTER=snapshot::every_text_a_model_reads_matches_the_snapshot",
+                "scripts/served-texts changes alpha-base",
                 "{workflow}: {calls}"
             );
         }
