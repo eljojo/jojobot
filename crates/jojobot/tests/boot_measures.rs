@@ -162,8 +162,12 @@ fn spawn(state: Scratch) -> Running {
 fn recording(state: Scratch) -> Running {
     let binary = std::env::var("UPGRADE_FIXTURE_BINARY")
         .expect("the recording runs while the deployed binary is available");
+    recording_from(state, &binary)
+}
+
+fn recording_from(state: Scratch, binary: &str) -> Running {
     // Older builds log the configured port instead of the bound port.
-    spawn_binary(state, &binary, free_port(), 0)
+    spawn_binary(state, binary, free_port(), 0)
 }
 
 fn spawn_binary(state: Scratch, binary: &str, http_port: u16, metrics_port: u16) -> Running {

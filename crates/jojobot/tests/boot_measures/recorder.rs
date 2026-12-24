@@ -81,3 +81,22 @@ impl Running {
         )
     }
 }
+
+/// **The recorder's server starts when any port picked for it is taken.** A port
+/// picked before the spawn is free for others until the server binds it. The
+/// stand-in refuses such a port in the server's own words.
+#[test]
+fn the_recorder_starts_when_a_picked_port_is_taken() {
+    use std::os::unix::fs::PermissionsExt;
+    let state = Scratch::new("recorder-gamma");
+    let binary = state.0.join("recorder");
+    let script = "#!/bin/sh\n\
+        case \"$JOJOBOT_BIND\" in\n\
+        *:0) echo 'serving http://127.0.0.1:1/mcp' ;;\n\
+        *) printf 'Error: binding %s\\n\\nCaused by:\\n    Address already in use (os error 98)\\n' \
+        \"$JOJOBOT_BIND\" >&2; exit 1 ;;\n\
+        esac\n";
+    std::fs::write(&binary, script).unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    recording_from(state, binary.to_str().unwrap()).wait_for_line("serving http://");
+}
