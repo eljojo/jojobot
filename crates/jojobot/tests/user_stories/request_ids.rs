@@ -210,6 +210,12 @@ async fn an_id_needs_a_session_and_a_good_shape() {
         .await;
     anonymous.says("request_id");
     assert_eq!(claims(&s).await, 0);
+
+    // A shape no id has: refused, and nothing written.
+    for bad in ["", " r1", &"x".repeat(129)] {
+        s.refused("capture", capture("wears glasses", bad)).await;
+    }
+    assert_eq!(claims(&s).await, 0);
 }
 
 /// A write sent twice under one id leaves one write behind, and the second

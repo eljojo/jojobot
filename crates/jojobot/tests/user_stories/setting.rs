@@ -129,6 +129,20 @@ async fn an_edit_sets_the_thing_and_a_key_stays_in_its_bag() {
     )
     .await
     .says("\"colour\":\"green\"");
+    // A key named in both bags of one call.
+    for (tool, args) in [
+        (
+            "update_fact",
+            json!({"address": claim, "fields": {"painter": "x"}, "sets": {"painter": "x"}}),
+        ),
+        (
+            "capture",
+            json!({"subject": "thing:handcart", "content": "repainted", "provenance": "testimony",
+                   "fields": {"painter": "x"}, "sets": {"painter": "x"}}),
+        ),
+    ] {
+        s.refused(tool, args).await.says("painter");
+    }
     // The way: take it off, then write it under the other bag.
     s.call(
         "update_fact",

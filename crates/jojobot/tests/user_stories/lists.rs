@@ -27,7 +27,10 @@ pub(super) async fn a_list_on_the_trip(s: &Session, handle: &str, sets: serde_js
 
 /// The texts of a list's open entries, in the order `recall` serves them.
 pub(super) async fn read_back(s: &Session, list: &str) -> Vec<String> {
-    let answer = s.call("recall", json!({"subject": list})).await;
+    // `reship`: a second read of an unchanged list is otherwise collapsed.
+    let answer = s
+        .call("recall", json!({"subject": list, "reship": true}))
+        .await;
     answer.json()["objects"][0]["entries"]
         .as_array()
         .unwrap_or_else(|| panic!("a list answers with its entries: {}", answer.raw()))
@@ -71,6 +74,26 @@ async fn entries_read_back_in_the_order_added_and_one_placed_after_the_first_sit
         read_back(&s, "list:packing").await,
         ["tent poles", "lantern", "sleeping bags", "stove"]
     );
+
+    // `after` must name an open entry: an unknown one, a done one and a word
+    // that is no place are each refused, and nothing lands.
+    s.call(
+        "capture",
+        json!({"subject": "list:packing", "content": "packed",
+               "provenance": "testimony", "tick": {"entry": tent, "act": "done"}}),
+    )
+    .await;
+    let held = read_back(&s, "list:packing").await;
+    for after in ["list:packing#f99", tent.as_str(), "banana"] {
+        s.refused(
+            "capture",
+            json!({"subject": "list:packing", "content": "kettle",
+                   "provenance": "testimony", "after": after}),
+        )
+        .await
+        .says("\"wrote\":false");
+    }
+    assert_eq!(read_back(&s, "list:packing").await, held);
 }
 
 /// **An entry may be a claim with an edge to a thing, and it reads back with the

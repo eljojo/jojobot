@@ -74,6 +74,13 @@ async fn a_refused_field_refuses_the_whole_call_and_creates_nothing() {
         .says("waiting_on");
     s.list("work").await.never_says("work:sigma");
 
+    // A handle nobody holds is blamed on the field, not on the parent.
+    s.refused("add_entity", sent("waiting_on", "person:contract-nobody"))
+        .await
+        .says("person:contract-nobody")
+        .never_says("parent");
+    s.list("work").await.never_says("work:sigma");
+
     // The same call with a handle that exists lands: nothing was left in the way.
     s.add("person:lisa", "Lisa").await;
     let made = s

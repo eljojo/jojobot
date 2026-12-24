@@ -68,6 +68,15 @@ async fn what_was_recorded_around_a_day() {
     // were far from the day rather than because nothing could be looked at.
     august.says("\"near_unplaced\":0");
 
+    // A clock nobody serves is refused, and the refusal names one that is.
+    s.refused(
+        "recall",
+        json!({"subject": "person:milhouse",
+               "near": {"day": "2026-08-18", "clock": "whenever"}}),
+    )
+    .await
+    .says("recorded_on");
+
     // ── the other clock, and the honest empty ───────────────────────────────
 
     // These records were captured just now, so on the day they are true OF

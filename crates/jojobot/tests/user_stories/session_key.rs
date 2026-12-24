@@ -295,6 +295,21 @@ async fn a_live_key_or_an_unspent_wrap_code_in_text_is_refused_and_a_digest_land
         .await
         .says("topic:widgets");
 
+    // ── and nested: a value in `sets`, and an item of a batch ───────────────
+    s.add("list:kappa", "Kappa").await;
+    for nested in [
+        json!({"subject": "topic:widgets", "content": "fine",
+               "provenance": "inference", "sets": {"memo": text}}),
+        json!({"subject": "list:kappa", "entries": [text], "provenance": "inference"}),
+    ] {
+        other
+            .refused("capture", nested)
+            .await
+            .says("\"wrote\":false")
+            .says(&name)
+            .never_says(&key);
+    }
+
     // ── an unspent wrap code is live too, and a spent one is not ────────────
     let code = gamma
         .call("wrap_session", json!({"story": "done for now"}))

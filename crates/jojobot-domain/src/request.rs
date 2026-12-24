@@ -568,6 +568,8 @@ mod tests {
             "r\n1",
             "r\u{0}1",
             &"x".repeat(MAX_ID_BYTES + 1),
+            // Fewer characters than the limit, and more bytes.
+            &"é".repeat(MAX_ID_BYTES / 2 + 1),
         ] {
             assert!(RequestId::parse(bad).is_err(), "{bad:?} must be refused");
         }

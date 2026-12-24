@@ -264,6 +264,21 @@ async fn a_bot_cannot_rename_merge_or_archive_a_voucher_nor_rename_into_one() {
         .await
         .says("issued");
 
+    marge
+        .refused(
+            "merge_entities",
+            json!({"duplicate": "bot:nelson", "survivor": "voucher:boot-as-nelson"}),
+        )
+        .await
+        .says("issued");
+    marge
+        .refused(
+            "update_entity",
+            json!({"handle": "voucher:boot-as-patty", "name": "Boot as anybody"}),
+        )
+        .await
+        .says("issued");
+
     // ── archiving and restoring are refused ─────────────────────────────────
     marge
         .refused(

@@ -58,6 +58,15 @@ async fn an_archive_with_a_reason_keeps_the_details_the_claim_held() {
     assert_eq!(held["details"], "Marge said it at the fair", "{held}");
     assert!(held["fields"].get("archive_reason").is_none(), "{held}");
 
+    // A caller cannot clear the engine's key: the edit has no change left.
+    let standing = said(&s, "Marge said the picnic moved").await;
+    s.refused(
+        "update_fact",
+        json!({"address": standing, "clear_fields": ["archive_reason"]}),
+    )
+    .await
+    .says("keep");
+
     // The archive that carries a reason keeps the details and adds the reason.
     let reasoned = said(&s, "Marge said the picnic is off").await;
     let archived = s

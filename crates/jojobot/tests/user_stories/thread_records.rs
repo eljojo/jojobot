@@ -397,6 +397,13 @@ async fn a_merge_refusal_names_the_archive_route_only_to_a_caller_who_may_make_i
         .await;
     refused.says("thought_capacity").says("bot:otto");
     refused.never_says("clear_fields");
+    // The assistant's exemption is a record ceiling, never a thought ceiling.
+    story
+        .as_bot("bot:assistant")
+        .await
+        .refused("merge_entities", merge("thread:simpson-kitchen"))
+        .await
+        .says("thought_capacity");
     // ── the pair: a duplicate marge does not write into, and archiving lands ─
     marge
         .refused("merge_entities", merge("thread:krusty-telethon"))
