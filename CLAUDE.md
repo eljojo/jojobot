@@ -118,7 +118,9 @@ Every other file, charter and document points here and does not restate it.
 Each grant is the user's standing say-so, every time: nobody approves a
 granted verb again, and nobody holds one. `forgejo` here means the internal
 Forgejo remote; its name differs by host, so check `git remote -v` before the
-first push.
+first push. The grants override [git-push], [git-rewrite] and [deploy], the
+named permissions of the user's global CLAUDE.md, for the bot each one names
+and for no other.
 
 - **A dev line**, without asking:
   - on its own work branches (`<line>-<card>-…-work`, cut from its release
@@ -141,7 +143,8 @@ first push.
     target at the expected sha (rule 759);
   - a release's annotated `deploy-N` and `reviewed-N` tags, pushed to
     `forgejo`, and the release's deploy, once its release gate is green on
-    the exact head and the architect has approved it (rules 749, 754).
+    the exact head and the architect has approved it (rules 749, 754);
+  - writes to Forgejo as needed (override [remote-write] for the pm bot).
 - **The EM and the PM**: undoing an agent's git damage that changes no
   file, for example putting a detached checkout back on its branch at the
   same commit with the uncommitted work intact. A restore that changes or
