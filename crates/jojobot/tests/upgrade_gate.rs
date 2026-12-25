@@ -2485,9 +2485,9 @@ async fn assert_every_recorded_record_reads_back(
     let runs = parsed["runs"]
         .as_array()
         .unwrap_or_else(|| fail("the wrapped session's own runs list", &read));
-    // The recording wrapped its own run and left a second one open, so the
-    // list holds both states.
-    if !runs.iter().any(|run| run["state"] == "wrapped") {
+    // The recording wraps two runs of this bot, a helper's and its own, and leaves
+    // others open. One wrapped run alone means the recording's own lost its state.
+    if runs.iter().filter(|run| run["state"] == "wrapped").count() < 2 {
         fail("the wrapped session's own state", &read);
     }
     // **The starred rule rides the boot** of the identity it was written on.
