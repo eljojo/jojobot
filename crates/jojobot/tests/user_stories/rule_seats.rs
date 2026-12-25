@@ -265,6 +265,55 @@ pub(super) async fn fill_the_ceiling_with_a_charter(s: &super::dsl::Session, bot
     fits
 }
 
+#[tokio::test]
+async fn a_charter_keeps_trimmed_mentions_and_checks_both_sides_of_its_boot_limit() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    s.add("thing:alpha", "Alpha").await;
+    s.call(
+        "set_charter",
+        json!({"bot":"bot:gamma","prose":"  Read @thing:alpha.  "}),
+    )
+    .await;
+    let read = async |s: &super::dsl::Session| {
+        s.call(
+            "recall",
+            json!({"subject":"bot:gamma","prose":true,"reship":true}),
+        )
+        .await
+        .json()["objects"][0]["prose"]
+            .clone()
+    };
+    assert_eq!(read(&s).await, "Read @thing:alpha.");
+    s.call(
+        "rename_entity",
+        json!({"handle":"thing:alpha","to":"thing:epsilon"}),
+    )
+    .await;
+    assert_eq!(read(&s).await, "Read @thing:epsilon.");
+    let gamma = story.as_bot("bot:gamma").await;
+    let fits = fill_the_ceiling_with_a_charter(&s, "bot:gamma").await;
+    let under = charter_of(fits - 1);
+    gamma
+        .call("set_charter", json!({"bot":"bot:gamma","prose":under}))
+        .await;
+    assert_eq!(read(&s).await, under);
+    let refused = gamma
+        .refused(
+            "set_charter",
+            json!({"bot":"bot:gamma","prose":charter_of(fits + 1)}),
+        )
+        .await
+        .json();
+    assert_eq!(
+        refused["floor"].as_u64(),
+        Some(BOOT_CEILING + 1),
+        "{refused}"
+    );
+    assert_eq!(refused["budget"], BOOT_CEILING, "{refused}");
+    assert_eq!(read(&s).await, under);
+}
+
 /// How many bots the instance holds, as the boot's snapshot counts them.
 async fn bots_on_the_instance(story: &Story) -> u64 {
     let (booted, _) = story.call("start_here", json!({})).await;
