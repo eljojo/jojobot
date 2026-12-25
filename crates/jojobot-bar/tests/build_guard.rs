@@ -109,6 +109,50 @@ fn a_target_dir_that_is_not_the_lines_own_refuses_before_the_command_starts() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// The name a line host gives the target dir of the checkout at `checkout`: the
+/// dir's name and the first 8 hex digits of `printf %s "$path" | sha256sum`,
+/// computed with the tool the host's shell hook runs.
+fn host_key(checkout: &Path) -> String {
+    let path = checkout.canonicalize().expect("the checkout exists");
+    let out = Command::new("sh")
+        .args(["-c", "printf %s \"$1\" | sha256sum", "sh"])
+        .arg(&path)
+        .output()
+        .expect("sha256sum runs");
+    assert!(out.status.success(), "{}", said(&out));
+    let hash = String::from_utf8(out.stdout).expect("hex");
+    format!(
+        "{}-{}",
+        path.file_name().unwrap().to_str().unwrap(),
+        &hash[..8]
+    )
+}
+
+/// **A line host keys a checkout's target dir by its name and a hash of its
+/// path**, and that dir runs the command. A hash of another path, such as a
+/// second checkout of the same name, and this hash under another name refuse.
+#[test]
+fn a_target_dir_keyed_by_the_checkouts_path_runs_and_another_checkouts_key_refuses() {
+    let root = scratch("keyed");
+    let started = root.join("started");
+    let command = format!("touch {}", started.display());
+    for checkout in ["own", "twin/own"] {
+        fs::create_dir_all(root.join("checkouts").join(checkout)).unwrap();
+    }
+    let mine = host_key(&root.join("checkouts/own"));
+    let twins = host_key(&root.join("checkouts/twin/own"));
+    let renamed = mine.replacen("own-", "other-", 1);
+    for foreign in [&twins, &renamed] {
+        let out = guard(&root, &root.join(foreign), "own", &command);
+        assert_eq!(out.status.code(), Some(2), "{foreign}: {}", said(&out));
+        assert!(!started.exists(), "the command started: {}", said(&out));
+    }
+    let out = guard(&root, &root.join(&mine), "own", &command);
+    assert_eq!(out.status.code(), Some(0), "{mine}: {}", said(&out));
+    assert!(started.exists());
+    let _ = fs::remove_dir_all(root);
+}
+
 /// **A forge runner's job owns the target dir its runner sets**, a shared one
 /// named after neither the checkout nor a line. The same dir refuses off a runner,
 /// and for any value of `GITHUB_ACTIONS` but `true`.
