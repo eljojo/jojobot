@@ -587,20 +587,30 @@ async fn a_full_room_can_drop_a_thought_carrying_its_homes_number_without_reusin
     let full = gamma.recall("bot:gamma").await.json();
     let bot = the_object(&full, "bot:gamma");
     assert_eq!(bot["fields"]["number"], "1");
-    assert_eq!(bot["room"]["live"], 1);
-    assert_eq!(bot["room"]["capacity"], 1);
-    gamma
+    assert_eq!(bot["fields"]["thought_capacity"], "1");
+    let refused = gamma
+        .refused(
+            "capture",
+            json!({"subject":"bot:gamma","content":"New thought",
+            "provenance":"testimony","shape":"connection","object":COLLECTION}),
+        )
+        .await
+        .json();
+    assert_eq!(refused["room"].as_array().unwrap().len(), 1);
+    assert_eq!(refused["room"][0]["address"], old);
+    let new = gamma
         .call(
             "capture",
             json!({"subject":"bot:gamma","content":"New thought",
             "provenance":"testimony","shape":"connection","object":COLLECTION,
             "drop":old,"drop_because":"Replaced by the new thought"}),
         )
-        .await;
+        .await
+        .field("address");
     let after = gamma.recall("bot:gamma").await.json();
     let bot = the_object(&after, "bot:gamma");
     assert!(bot["fields"].get("number").is_none());
-    assert_eq!(bot["room"]["live"], 1);
+    assert_eq!(bot["fields"]["thought_capacity"], "1");
     let dropped = bot["facts"]
         .as_array()
         .unwrap()
@@ -608,6 +618,13 @@ async fn a_full_room_can_drop_a_thought_carrying_its_homes_number_without_reusin
         .find(|fact| fact["address"] == old)
         .expect("the dropped thought stays readable");
     assert_eq!(dropped["status"], "archived");
+    let replacement = bot["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fact| fact["address"] == new)
+        .expect("the replacement thought is stored");
+    assert_eq!(replacement["status"], "active");
     let collection = s.recall(COLLECTION).await.json();
     assert_eq!(the_object(&collection, COLLECTION)["next_number"], 2);
     let (kind, slug) = PARKING.split_once(':').unwrap();
