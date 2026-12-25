@@ -483,11 +483,9 @@ fn ci_static_jobs_have_a_bounded_timeout() {
     for workflow in ["branch", "pull-request"] {
         let text =
             fs::read_to_string(root.join(format!(".forgejo/workflows/{workflow}.yml"))).unwrap();
-        assert!(
-            workflow_job(&text, "static")
-                .lines()
-                .any(|line| line == "    timeout-minutes: 120")
-        );
+        assert!(workflow_job(&text, "static")
+            .lines()
+            .any(|line| line == "    timeout-minutes: 120"));
     }
 }
 
@@ -1001,6 +999,63 @@ fn targeted_dispatch_plan_prepares_only_selected_deployed_store_cases() {
             "{krate} {filter}"
         );
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// **A targeted run builds no grown store, so its plan refuses a selection that
+/// restores one**, naming the cases, and hands the later steps nothing. The names are
+/// read from the measures' own source: a case added there is refused too.
+#[test]
+fn targeted_dispatch_plan_refuses_the_cases_that_restore_the_grown_store() {
+    let source = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../jojobot/tests/boot_measures.rs"),
+    )
+    .unwrap();
+    let mut current = None;
+    let mut stored = Vec::new();
+    for line in source.lines() {
+        if let Some(rest) = line.strip_prefix("async fn ") {
+            current = rest.split('(').next();
+        } else if line.starts_with("    case(\"")
+            || line.contains("restored_store(\"jojobot-measure-")
+        {
+            stored.extend(current.take());
+        }
+    }
+    assert_eq!(stored.len(), 6, "{stored:?}");
+
+    let dir = scratch();
+    let other = "a_case_that_restores_nothing";
+    let plan = |filter: &str| {
+        let env = dir.join("github_env");
+        let _ = fs::remove_file(&env);
+        let mut command = bar(&dir, &["plan", "targeted", "jojobot", filter]);
+        let listing: Vec<String> = stored
+            .iter()
+            .copied()
+            .chain([other])
+            .map(|name| format!("'{name}: test'"))
+            .collect();
+        support::write_loop_cargo(
+            &dir.join("cargo"),
+            &format!("#!/bin/sh\nprintf '%s\\n' {}\n", listing.join(" ")),
+        );
+        command.env("GITHUB_ENV", &env);
+        let output = support::output_fenced(&mut command).unwrap();
+        (
+            output.status.success(),
+            fs::read_to_string(&env).unwrap_or_default(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    for name in &stored {
+        let (ok, env, stderr) = plan(&format!("{other} {name}"));
+        assert!(!ok && env.is_empty(), "{name}: {env:?}");
+        assert!(stderr.contains(name), "{name}: {stderr}");
+        assert!(!stderr.contains(other), "{name}: {stderr}");
+    }
+    let (ok, env, stderr) = plan(other);
+    assert!(ok && !env.is_empty(), "{stderr}");
     fs::remove_dir_all(dir).unwrap();
 }
 
