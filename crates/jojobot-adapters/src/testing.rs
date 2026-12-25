@@ -1188,6 +1188,43 @@ pub fn split_sql_statements(dump: &str) -> Vec<String> {
 
 /// **What an earlier release put in the log**, for a case about a store it served.
 pub mod legacy {
+    /// **A log as release 9.3.6 leaves it when it stops partway through its first
+    /// start**: the claims import is complete, mail is complete when `mail` is set, and
+    /// sessions are not.
+    pub async fn begin_an_unfinished_log(pool: &sqlx::MySqlPool, mail: bool) {
+        use jojobot_domain::log::claims::import::import_completed;
+        use jojobot_domain::log::mail::MailEvent;
+        use jojobot_domain::log::projection::Member;
+        use jojobot_domain::log::{BatchId, Event, LogStore, Position, SealedBatch};
+
+        let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
+        let mut members = vec![Member::Claims(import_completed(0))];
+        if mail {
+            members.push(Member::Mail(Event {
+                written_at: Some(at),
+                ..Event::new("", 0, None, MailEvent::MailImportCompleted)
+            }));
+        }
+        let batch = SealedBatch::seal(
+            BatchId(format!("{}0:0", crate::ledger_seam::CLAIMS_IMPORT_PREFIX)),
+            Position(0),
+            at,
+            crate::ledger_log::REPRESENTATION_VERSION,
+            members
+                .iter()
+                .map(|member| crate::family_codec::encode_member(member).expect("it encodes"))
+                .collect(),
+        )
+        .expect("the batch seals");
+        let writer = crate::writer::Writer::default();
+        let log = writer.shared_log(pool);
+        writer
+            .run(async move { log.append(Position(0), &batch).await })
+            .await
+            .expect("the unfinished log lands");
+        writer.drain().await;
+    }
+
     /// Put the kind object a preceding release already wrote into the log.
     pub async fn seed_kind_in_log(
         pool: &sqlx::MySqlPool,

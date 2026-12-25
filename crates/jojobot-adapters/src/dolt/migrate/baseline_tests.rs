@@ -45,18 +45,14 @@ fn final_golden() -> serde_json::Value {
     golden
 }
 
-/// A store as release 9.3.6 leaves it: the recorded schema without the table its one
-/// migration drops, and a ledger that holds the ladder. `complete` leaves out the last
-/// version when it is false.
+/// A store as release 9.3.6 leaves it when `complete`: the recorded schema without the
+/// table its one migration drops, and a ledger that holds the ladder. Otherwise a store
+/// as release 9.3.5 leaves it.
 async fn cut(pool: &MySqlPool, complete: bool) {
     sqlx::raw_sql(crate::testing::RECORDED_CUT_SCHEMA)
         .execute(pool)
         .await
         .expect("the independent recorded cut schema");
-    sqlx::raw_sql("DROP TABLE kind")
-        .execute(pool)
-        .await
-        .unwrap();
     sqlx::raw_sql(LEDGER).execute(pool).await.unwrap();
     sqlx::raw_sql(BEGUN).execute(pool).await.unwrap();
     let manifest: serde_json::Value =
@@ -65,6 +61,10 @@ async fn cut(pool: &MySqlPool, complete: bool) {
         record(pool, version.as_str().unwrap()).await.unwrap();
     }
     if complete {
+        sqlx::raw_sql("DROP TABLE kind")
+            .execute(pool)
+            .await
+            .unwrap();
         record(pool, "0132_kind_leaves").await.unwrap();
     }
 }
@@ -126,10 +126,19 @@ async fn a_restart_over_a_store_at_the_baseline_changes_nothing() {
 async fn a_partial_ladder_is_refused_naming_the_release_to_run_first() {
     let (_scratch, _dolt, pool) = store("baseline-partial").await;
     cut(&pool, false).await;
+    sqlx::query("INSERT INTO mailbox (name, owner) VALUES ('alpha', 'bot:alpha')")
+        .execute(&pool)
+        .await
+        .unwrap();
     let before = crate::testing::schema_metadata(&pool).await;
     let held = ledger(&pool).await;
     let refused = run(&pool).await.expect_err("the cut is incomplete");
     assert!(refused.to_string().contains("9.3.6"), "{refused}");
+    let owner: String = sqlx::query_scalar("SELECT owner FROM mailbox WHERE name = 'alpha'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(owner, "bot:alpha");
     assert_eq!(ledger(&pool).await, held);
     assert_eq!(crate::testing::schema_metadata(&pool).await, before);
     assert!(markers(&pool).await.is_empty());
