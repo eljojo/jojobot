@@ -229,6 +229,136 @@ fn enveloped(payload: ClaimEvent) -> Event<ClaimEvent> {
     }
 }
 
+/// **Retire a supplied view that carries the operator's name.** The State
+/// replayed through the codec must equal the live one after the retirement. The
+/// operator then renames the retired thing back to the shipped name and the build
+/// supplies it again: no overlay left behind may return over that rename.
+/// With `cleared`, a second claim clears the name before the retirement, so the
+/// newest write of the key is not the claim that holds it.
+fn retire_an_overlaid_view(cleared: bool) {
+    use jojobot_domain::log::claims::{State, supplied};
+    use jojobot_domain::memory::owned::{OVERLAY_NAME, Provision, Provisions};
+    use jojobot_domain::memory::{Entity, EntityId, EntityKind};
+
+    let provisions = Provisions::new(vec![Provision::record(
+        Entity {
+            id: EntityId("view:loops".into()),
+            kind: EntityKind::VIEW,
+            name: "Loops".into(),
+            source: "shipped".into(),
+            aliases: vec![],
+            folded_names: vec![],
+            parent: None,
+            boot: Default::default(),
+            badge: None,
+            archived: None,
+            merged_into: None,
+            crm: None,
+        },
+        BTreeMap::new(),
+    )]);
+    let mut events = supplied::reconcile(&State::default(), &provisions, date(2026, 4, 1));
+    let mut live = State::replay(&events);
+    let identity = live.resolve("view:loops").expect("supplied handle").clone();
+    let mut note = claim();
+    note.home = identity.clone();
+    note.edge = None;
+    note.refs.clear();
+    note.stands_for.clear();
+    note.derived_from = None;
+    let mut overlay = vec![
+        enveloped(ClaimEvent::RecordCreated {
+            record: record("operator-note"),
+            claim: note,
+        }),
+        enveloped(ClaimEvent::FieldWritten {
+            record: record("operator-note"),
+            subject: identity.clone(),
+            key: KeyId(OVERLAY_NAME.into()),
+            ordinal: 1,
+            class: WriteClass::Sets,
+            write: FieldValue::Set("Weekly rounds".into()),
+            targets: vec![],
+        }),
+    ];
+    if cleared {
+        let mut second = claim();
+        second.label = "f2".into();
+        second.home = identity.clone();
+        second.edge = None;
+        second.refs.clear();
+        second.stands_for.clear();
+        second.derived_from = None;
+        overlay.push(enveloped(ClaimEvent::RecordCreated {
+            record: record("second-note"),
+            claim: second,
+        }));
+        overlay.push(enveloped(ClaimEvent::FieldWritten {
+            record: record("second-note"),
+            subject: identity,
+            key: KeyId(OVERLAY_NAME.into()),
+            ordinal: 2,
+            class: WriteClass::Sets,
+            write: FieldValue::Clear,
+            targets: vec![],
+        }));
+    }
+    for event in &overlay {
+        live.apply(event);
+    }
+    events.extend(overlay);
+    let retired = supplied::reconcile(&live, &Provisions::default(), date(2026, 4, 2));
+    assert!(
+        retired.iter().any(|event| matches!(
+            &event.payload,
+            ClaimEvent::FieldWritten { key, .. } if key.0 == OVERLAY_NAME
+        )),
+        "the retirement must take the overlay off"
+    );
+    for event in &retired {
+        live.apply(event);
+    }
+    events.extend(retired);
+    let stored: Vec<_> = events
+        .iter()
+        .map(|event| decode(&encode(event)).expect("stored event"))
+        .collect();
+    let replayed = State::replay(&stored);
+    assert_eq!(
+        serde_json::to_value(&replayed).unwrap(),
+        serde_json::to_value(&live).unwrap(),
+        "replay through the log codec must preserve the live State after removal"
+    );
+    let identity = live.resolve("view:loops").expect("retired handle").clone();
+    let mut renamed = live.object(&identity).expect("the retired thing").clone();
+    assert_eq!(renamed.name, "Weekly rounds", "retirement keeps the name");
+    renamed.name = "Loops".into();
+    live.apply(&enveloped(ClaimEvent::ObjectRevised {
+        object: identity,
+        body: renamed,
+    }));
+    for event in &supplied::reconcile(&live, &provisions, date(2026, 4, 3)) {
+        live.apply(event);
+    }
+    let back = live
+        .entity(&EntityId("view:loops".into()))
+        .expect("the view is supplied again");
+    assert_eq!(
+        back.name, "Loops",
+        "a retired overlay returned over the rename"
+    );
+}
+
+#[test]
+fn replay_after_supplied_overlay_removal_matches_the_live_state() {
+    retire_an_overlaid_view(false);
+}
+
+#[test]
+fn replay_matches_when_a_second_claim_cleared_the_overlay_before_retirement() {
+    retire_an_overlaid_view(true);
+}
+
 /// **Every kind of claims event comes back as it went in**, the envelope's actor,
 /// run and moments with it. The State reads those off the envelope, so a codec
 /// that dropped one would change what the State says. The kind and the meaning
