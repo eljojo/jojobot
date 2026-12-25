@@ -1,0 +1,39 @@
+{
+  "covered_versions": [
+    "0132_kind_leaves",
+    "baseline-1"
+  ],
+  "cut_commit": "0eff09ad66324cc5002be771afcf5bee7f478da3",
+  "cut_ref": "0eff09ad66324cc5002be771afcf5bee7f478da3",
+  "engine": "dolt version 2.5.0\nWarning: you are on an old version of Dolt. The newest version is 2.9.1.",
+  "source_dump_sha256": "072a085e12543239ba041e8b72e9569c52bf46d0ddfda2d3ed14e917919a5eb3",
+  "stage": "deployed-cut",
+  "tables": [
+    "displaced_type_field",
+    "entity",
+    "entity_alias",
+    "entity_former_handle",
+    "entity_write",
+    "event_log",
+    "fact",
+    "fact_event_metadata",
+    "fact_event_ref",
+    "fact_stands_for",
+    "fact_write",
+    "field_link",
+    "field_write",
+    "ledger_rows_unparsed",
+    "log_snapshot",
+    "merge_event",
+    "role_lease_heartbeat",
+    "session_teaching",
+    "store_pass",
+    "supplied_handle",
+    "type_field",
+    "type_write"
+  ],
+  "files": {
+    "cut-schema.sql": "93616c0cfeaf53b1bb253da5e3ba10f8abe12bae029be0219e7421ae9a66fc9b",
+    "information-schema.json": "48ddcea9585a6b6a1ff4d94fe813e54fbee21ed61527c5d45676b05be27b9780"
+  }
+}

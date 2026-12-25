@@ -1172,26 +1172,6 @@
     },
     {
       "COLLATION_NAME": "utf8mb4_0900_bin",
-      "COLUMN_NAME": "token",
-      "COLUMN_TYPE": "varchar(64)",
-      "EXTRA": "",
-      "IS_NULLABLE": "NO",
-      "TABLE_NAME": "kind",
-      "column_default": null,
-      "ordinal_position": "1"
-    },
-    {
-      "COLLATION_NAME": "utf8mb4_0900_bin",
-      "COLUMN_NAME": "origin",
-      "COLUMN_TYPE": "varchar(16)",
-      "EXTRA": "",
-      "IS_NULLABLE": "NO",
-      "TABLE_NAME": "kind",
-      "column_default": "declared",
-      "ordinal_position": "2"
-    },
-    {
-      "COLLATION_NAME": "utf8mb4_0900_bin",
       "COLUMN_NAME": "source_table",
       "COLUMN_TYPE": "varchar(32)",
       "EXTRA": "",
@@ -2114,16 +2094,6 @@
     },
     {
       "COLLATION": "A",
-      "COLUMN_NAME": "token",
-      "INDEX_NAME": "PRIMARY",
-      "INDEX_TYPE": "BTREE",
-      "TABLE_NAME": "kind",
-      "non_unique": "0",
-      "seq_in_index": "1",
-      "sub_part": null
-    },
-    {
-      "COLLATION": "A",
       "COLUMN_NAME": "source_table",
       "INDEX_NAME": "PRIMARY",
       "INDEX_TYPE": "BTREE",
@@ -2368,11 +2338,6 @@
       "ENGINE": "InnoDB",
       "TABLE_COLLATION": "utf8mb4_0900_bin",
       "TABLE_NAME": "field_write"
-    },
-    {
-      "ENGINE": "InnoDB",
-      "TABLE_COLLATION": "utf8mb4_0900_bin",
-      "TABLE_NAME": "kind"
     },
     {
       "ENGINE": "InnoDB",

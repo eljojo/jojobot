@@ -35,7 +35,7 @@ const KEPT: [&str; 3] = ["event_log", "log_snapshot", "role_lease_heartbeat"];
 
 fn final_golden() -> serde_json::Value {
     let mut golden: serde_json::Value =
-        serde_json::from_str(include_str!("fixtures/baseline-1.golden.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/baseline-2.golden.json")).unwrap();
     for section in ["tables", "columns", "indexes"] {
         golden[section]
             .as_array_mut()
