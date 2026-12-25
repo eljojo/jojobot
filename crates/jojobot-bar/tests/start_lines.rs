@@ -483,9 +483,11 @@ fn ci_static_jobs_have_a_bounded_timeout() {
     for workflow in ["branch", "pull-request"] {
         let text =
             fs::read_to_string(root.join(format!(".forgejo/workflows/{workflow}.yml"))).unwrap();
-        assert!(workflow_job(&text, "static")
-            .lines()
-            .any(|line| line == "    timeout-minutes: 120"));
+        assert!(
+            workflow_job(&text, "static")
+                .lines()
+                .any(|line| line == "    timeout-minutes: 120")
+        );
     }
 }
 
