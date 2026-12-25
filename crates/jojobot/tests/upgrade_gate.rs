@@ -11,6 +11,8 @@ use std::time::Duration;
 mod deaths;
 #[path = "upgrade_gate/fixture.rs"]
 mod fixture;
+#[path = "upgrade_gate/log_store.rs"]
+mod log_store;
 #[path = "upgrade_gate/oracle.rs"]
 mod oracle;
 #[path = "upgrade_gate/recorded_r1.rs"]
@@ -248,6 +250,37 @@ async fn age_the_recording(pool: &sqlx::MySqlPool, hours: i64) {
     age_the_event_log(pool, hours).await;
 }
 
+/// Every moment inside `value` moved back by `earlier`. The epoch stays.
+fn move_moments(value: &mut serde_json::Value, earlier: jiff::SignedDuration) {
+    match value {
+        serde_json::Value::String(text) => {
+            let shaped =
+                text.len() > 11 && text.ends_with('Z') && text.as_bytes().get(10) == Some(&b'T');
+            if let Some(moment) = shaped
+                .then(|| text.parse::<jiff::Timestamp>().ok())
+                .flatten()
+                .filter(|moment| *moment > jiff::Timestamp::UNIX_EPOCH)
+            {
+                *text = moment
+                    .checked_sub(earlier)
+                    .expect("an aged moment is in range")
+                    .to_string();
+            }
+        }
+        serde_json::Value::Array(items) => {
+            items
+                .iter_mut()
+                .for_each(|item| move_moments(item, earlier));
+        }
+        serde_json::Value::Object(fields) => {
+            fields
+                .values_mut()
+                .for_each(|item| move_moments(item, earlier));
+        }
+        _ => {}
+    }
+}
+
 /// **One claims-family event, every moment in it moved back by `earlier`**, or
 /// `None` for an event of another family. A moment is a text of the form the
 /// store's columns hold, a full date and time ending in `Z`, which is what the
@@ -259,36 +292,6 @@ fn aged_claim_member(member: &[u8], earlier: jiff::SignedDuration) -> Option<Vec
     codec::decode_own(member).unwrap_or_else(|e| {
         panic!("the ageing cannot decode a claims event of the recording's log: {e}")
     })?;
-    fn move_moments(value: &mut serde_json::Value, earlier: jiff::SignedDuration) {
-        match value {
-            serde_json::Value::String(text) => {
-                let shaped = text.len() > 11
-                    && text.ends_with('Z')
-                    && text.as_bytes().get(10) == Some(&b'T');
-                if let Some(moment) = shaped
-                    .then(|| text.parse::<jiff::Timestamp>().ok())
-                    .flatten()
-                    .filter(|moment| *moment > jiff::Timestamp::UNIX_EPOCH)
-                {
-                    *text = moment
-                        .checked_sub(earlier)
-                        .expect("an aged moment is in range")
-                        .to_string();
-                }
-            }
-            serde_json::Value::Array(items) => {
-                items
-                    .iter_mut()
-                    .for_each(|item| move_moments(item, earlier));
-            }
-            serde_json::Value::Object(fields) => {
-                fields
-                    .values_mut()
-                    .for_each(|item| move_moments(item, earlier));
-            }
-            _ => {}
-        }
-    }
     let mut value: serde_json::Value =
         serde_json::from_slice(member).expect("a claims event is plain JSON");
     move_moments(&mut value, earlier);
@@ -391,7 +394,10 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
                     // move with the rest. The ledger family's events: opening the
                     // log imports the old ledger tables, whose moments the column
                     // loop above has already aged, so these carry the aged moments.
-                    return aged_claim_member(member, earlier).unwrap_or_else(|| member.clone());
+                    // The sessions and mail families' events move with the claims.
+                    return aged_claim_member(member, earlier)
+                        .or_else(|| log_store::aged_run_or_mail_member(member, earlier))
+                        .unwrap_or_else(|| member.clone());
                 };
                 assert_eq!(
                     &codec::encode(&event),
@@ -489,6 +495,134 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
     }
 }
 
+/// Whether the old `session` table holds the run of this name.
+async fn has_a_session_row(pool: &sqlx::MySqlPool, sid: &str) -> bool {
+    if !has_column(pool, "session", "sid").await {
+        return false;
+    }
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session WHERE sid = ?")
+        .bind(sid)
+        .fetch_one(pool)
+        .await
+        .expect("the holder run's row counts");
+    rows > 0
+}
+
+/// **The holder run of a recording that keeps its runs in rows**, moved to ten minutes
+/// ago and given a key the gate holds, when the recording kept one.
+async fn move_the_holder_row(
+    pool: &sqlx::MySqlPool,
+    holder_sid: &str,
+    git_ref: &str,
+) -> Option<String> {
+    // **The holder's run is moved to ten minutes ago too, so the sweep that runs
+    // when the binary boots does not find it silent for a day.** A session with
+    // no entry has nothing to measure but its own start, and the recording's
+    // holder wrote none. The recording is a day old once the date moves on, and
+    // the sweep then marks the run abandoned and refuses its write: the cases
+    // below passed on the day they were recorded and failed on the next. Like the
+    // claim, it is one edit to a moment and changes no shape.
+    sqlx::query("UPDATE session SET started_at = ? WHERE sid = ?")
+        .bind((jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10)).to_string())
+        .bind(holder_sid)
+        .execute(pool)
+        .await
+        .expect("the holder run's moment is moved to now");
+    // **A run a keyed build began keeps the hash of its key and nothing else**, so
+    // the gate cannot act as it. The hash is set to the hash of a key the gate
+    // minted, which changes the secret and no shape.
+    let keyed: Option<String> = if has_column(pool, "session", "key_hash").await {
+        sqlx::query_scalar("SELECT key_hash FROM session WHERE sid = ?")
+            .bind(holder_sid)
+            .fetch_optional(pool)
+            .await
+            .expect("the holder run's key reads")
+            .flatten()
+    } else {
+        None
+    };
+    let holder_key = if keyed.is_some() {
+        let key = jojobot_domain::session::mint_key();
+        sqlx::query("UPDATE session SET key_hash = ? WHERE sid = ?")
+            .bind(jojobot_domain::session::hash_key(&key))
+            .bind(holder_sid)
+            .execute(pool)
+            .await
+            .expect("the holder run's key hash is set to a key the gate holds");
+        Some(key)
+    } else {
+        None
+    };
+    // **The holder's entries are moved with its start, all by the same amount.**
+    // The sweep measures a run by its newest entry, and a recording whose holder
+    // wrote entries (the closing and the beats of a later build) stamps them at
+    // the hour it was recorded, so moving only the start left the run reading as
+    // gone quiet an hour after the recording and for ever after. The newest entry
+    // lands ten minutes ago and each of the others keeps its distance from it, so
+    // the chronology keeps its order and its gaps. A holder with no entry moves
+    // nothing here.
+    let entries: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT j.id, j.at, j.touched FROM journal_entry j
+         JOIN session s ON s.id = j.session WHERE s.sid = ?",
+    )
+    .bind(holder_sid)
+    .fetch_all(pool)
+    .await
+    .expect("the holder run's entries read");
+    let moment = |text: &str| -> jiff::Timestamp {
+        text.parse()
+            .unwrap_or_else(|e| panic!("a recorded moment {text:?} does not parse: {e}"))
+    };
+    let newest = entries
+        .iter()
+        .flat_map(|(_, at, touched)| [Some(at.as_str()), touched.as_deref()])
+        .flatten()
+        .map(moment)
+        .max();
+    if let Some(newest) = newest {
+        let shift =
+            (jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10)).duration_since(newest);
+        let moved = |text: &str| {
+            moment(text)
+                .checked_add(shift)
+                .expect("a moved moment is in range")
+                .to_string()
+        };
+        for (id, at, touched) in &entries {
+            sqlx::query(
+                "UPDATE journal_entry SET at = ?, touched = ?
+                 WHERE id = ? AND session = (SELECT id FROM session WHERE sid = ?)",
+            )
+            .bind(moved(at))
+            .bind(touched.as_deref().map(moved))
+            .bind(id)
+            .bind(holder_sid)
+            .execute(pool)
+            .await
+            .expect("the holder run's entry moment is moved");
+        }
+    }
+    // **Stated here so the fixture's age cannot hide.** The sweep measures a run
+    // by its newest entry, or its start when it has none; the holder must read as
+    // recent whatever day the gate runs on.
+    let last_beat: String = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(GREATEST(j.at, COALESCE(j.touched, j.at))), s.started_at)
+         FROM session s LEFT JOIN journal_entry j ON j.session = s.id
+         WHERE s.sid = ? GROUP BY s.id, s.started_at",
+    )
+    .bind(holder_sid)
+    .fetch_one(pool)
+    .await
+    .expect("the holder run's last moment reads");
+    let last_beat: jiff::Timestamp = last_beat.parse().expect("a moment");
+    assert!(
+        jiff::Timestamp::now().duration_since(last_beat) < jiff::SignedDuration::from_hours(1),
+        "the holder run in the fixture recorded at {git_ref} was last active at {last_beat}, \
+         which the sweep reads as a run gone quiet"
+    );
+    holder_key
+}
+
 /// **A fixture directory restored with its log and snapshot as the last deployed
 /// build left them, and aged** by `earlier_hours` before the gate moves the moments
 /// it pins: the store the next release really boots over. The last deployed build
@@ -580,6 +714,17 @@ async fn restore_a_fixture_recorded_earlier(
     // **Seeded through the log after the ageing**, so these marks keep their
     // fixed test times while the recording's rows and log have moved earlier.
     seed_the_teaching_marks_through_the_log(restoring.pool()).await;
+    let holder_sid = std::fs::read_to_string(format!("{fixture_dir}/role_holder.txt"))
+        .unwrap_or_else(|e| panic!("reading {fixture_dir}/role_holder.txt: {e}"))
+        .trim()
+        .to_string();
+    // **A build that keeps its runs in the log writes no session row**, so the
+    // holder of such a recording is re-keyed through the log.
+    let key_in_the_log = if has_a_session_row(restoring.pool(), &holder_sid).await {
+        None
+    } else {
+        Some(log_store::rekey_the_holder(restoring.pool(), &holder_sid).await)
+    };
     take_the_writers_column_away(restoring.pool(), column_added_for_the_writer).await;
     // **The old claim is moved to ten minutes ago, as the store of a deploy a
     // little while ago holds it.** The recording is hours old and its lease has
@@ -596,115 +741,10 @@ async fn restore_a_fixture_recorded_earlier(
         .execute(restoring.pool())
         .await
         .expect("the recorded claim's moment is moved to now");
-    // **The holder's run is moved to ten minutes ago too, so the sweep that runs
-    // when the binary boots does not find it silent for a day.** A session with
-    // no entry has nothing to measure but its own start, and the recording's
-    // holder wrote none. The recording is a day old once the date moves on, and
-    // the sweep then marks the run abandoned and refuses its write: the cases
-    // below passed on the day they were recorded and failed on the next. Like the
-    // claim, it is one edit to a moment and changes no shape.
-    let holder_sid = std::fs::read_to_string(format!("{fixture_dir}/role_holder.txt"))
-        .unwrap_or_else(|e| panic!("reading {fixture_dir}/role_holder.txt: {e}"))
-        .trim()
-        .to_string();
-    sqlx::query("UPDATE session SET started_at = ? WHERE sid = ?")
-        .bind((jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10)).to_string())
-        .bind(&holder_sid)
-        .execute(restoring.pool())
-        .await
-        .expect("the holder run's moment is moved to now");
-    // **A run a keyed build began keeps the hash of its key and nothing else**, so
-    // the gate cannot act as it. The hash is set to the hash of a key the gate
-    // minted, which changes the secret and no shape.
-    let keyed: Option<String> = if has_column(restoring.pool(), "session", "key_hash").await {
-        sqlx::query_scalar("SELECT key_hash FROM session WHERE sid = ?")
-            .bind(&holder_sid)
-            .fetch_optional(restoring.pool())
-            .await
-            .expect("the holder run's key reads")
-            .flatten()
-    } else {
-        None
+    let holder_key = match key_in_the_log {
+        Some(key) => Some(key),
+        None => move_the_holder_row(restoring.pool(), &holder_sid, &git_ref).await,
     };
-    let holder_key = if keyed.is_some() {
-        let key = jojobot_domain::session::mint_key();
-        sqlx::query("UPDATE session SET key_hash = ? WHERE sid = ?")
-            .bind(jojobot_domain::session::hash_key(&key))
-            .bind(&holder_sid)
-            .execute(restoring.pool())
-            .await
-            .expect("the holder run's key hash is set to a key the gate holds");
-        Some(key)
-    } else {
-        None
-    };
-    // **The holder's entries are moved with its start, all by the same amount.**
-    // The sweep measures a run by its newest entry, and a recording whose holder
-    // wrote entries (the closing and the beats of a later build) stamps them at
-    // the hour it was recorded, so moving only the start left the run reading as
-    // gone quiet an hour after the recording and for ever after. The newest entry
-    // lands ten minutes ago and each of the others keeps its distance from it, so
-    // the chronology keeps its order and its gaps. A holder with no entry moves
-    // nothing here.
-    let entries: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT j.id, j.at, j.touched FROM journal_entry j
-         JOIN session s ON s.id = j.session WHERE s.sid = ?",
-    )
-    .bind(&holder_sid)
-    .fetch_all(restoring.pool())
-    .await
-    .expect("the holder run's entries read");
-    let moment = |text: &str| -> jiff::Timestamp {
-        text.parse()
-            .unwrap_or_else(|e| panic!("a recorded moment {text:?} does not parse: {e}"))
-    };
-    let newest = entries
-        .iter()
-        .flat_map(|(_, at, touched)| [Some(at.as_str()), touched.as_deref()])
-        .flatten()
-        .map(moment)
-        .max();
-    if let Some(newest) = newest {
-        let shift =
-            (jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10)).duration_since(newest);
-        let moved = |text: &str| {
-            moment(text)
-                .checked_add(shift)
-                .expect("a moved moment is in range")
-                .to_string()
-        };
-        for (id, at, touched) in &entries {
-            sqlx::query(
-                "UPDATE journal_entry SET at = ?, touched = ?
-                 WHERE id = ? AND session = (SELECT id FROM session WHERE sid = ?)",
-            )
-            .bind(moved(at))
-            .bind(touched.as_deref().map(moved))
-            .bind(id)
-            .bind(&holder_sid)
-            .execute(restoring.pool())
-            .await
-            .expect("the holder run's entry moment is moved");
-        }
-    }
-    // **Stated here so the fixture's age cannot hide.** The sweep measures a run
-    // by its newest entry, or its start when it has none; the holder must read as
-    // recent whatever day the gate runs on.
-    let last_beat: String = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(GREATEST(j.at, COALESCE(j.touched, j.at))), s.started_at)
-         FROM session s LEFT JOIN journal_entry j ON j.session = s.id
-         WHERE s.sid = ? GROUP BY s.id, s.started_at",
-    )
-    .bind(&holder_sid)
-    .fetch_one(restoring.pool())
-    .await
-    .expect("the holder run's last moment reads");
-    let last_beat: jiff::Timestamp = last_beat.parse().expect("a moment");
-    assert!(
-        jiff::Timestamp::now().duration_since(last_beat) < jiff::SignedDuration::from_hours(1),
-        "the holder run in the fixture recorded at {git_ref} was last active at {last_beat}, \
-         which the sweep reads as a run gone quiet"
-    );
     // The deployed binary supplied these expectations before its store was
     // dumped. Today's fold must not supply both sides of the comparison.
     let (held_before, handles) = fields_every_thing_holds(fixture_dir, earlier_hours);
@@ -2944,17 +2984,22 @@ fn the_claim_saying<'a>(read: &'a serde_json::Value, words: &str) -> &'a serde_j
 /// deadline flakes on a loaded host.
 async fn assert_the_recording_holds_a_long_run(state_dir: &std::path::Path, store_port: u16) {
     let mut store = open_the_store(state_dir, store_port).await;
-    let (longest_run, rows): (String, i64) = sqlx::query_as(
+    let recorded: Option<(String, i64)> = sqlx::query_as(
         "SELECT session, COUNT(*) AS n FROM session_write GROUP BY session ORDER BY n DESC LIMIT 1",
     )
-    .fetch_one(store.pool())
+    .fetch_optional(store.pool())
     .await
     .expect("the longest run reads");
+    // A build that keeps its runs in the log writes no change row.
+    let rows = match recorded {
+        Some((_, rows)) => usize::try_from(rows).expect("a count"),
+        None => log_store::longest_run_history(store.pool()).await,
+    };
     store.stop().await;
     assert!(
         rows >= 200,
-        "the recording holds a run with a long history, or this proves nothing: {longest_run} \
-         holds {rows} rows"
+        "the recording holds a run with a long history, or this proves nothing: the longest \
+         holds {rows} changes"
     );
 }
 
