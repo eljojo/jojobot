@@ -564,8 +564,7 @@ async fn a_number_held_at_founding_stays_reserved_after_retraction() {
     assert_eq!(the_object(&end, COLLECTION)["next_number"], 3);
 }
 
-#[tokio::test]
-async fn a_full_room_can_drop_a_thought_carrying_its_homes_number_without_reusing_it() {
+async fn a_full_numbered_thought_room() -> (Story, Session, Session, String) {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     a_numbering_collection(&s).await;
     s.call(
@@ -598,6 +597,12 @@ async fn a_full_room_can_drop_a_thought_carrying_its_homes_number_without_reusin
         .json();
     assert_eq!(refused["room"].as_array().unwrap().len(), 1);
     assert_eq!(refused["room"][0]["address"], old);
+    (story, s, gamma, old)
+}
+
+#[tokio::test]
+async fn a_full_room_can_drop_a_thought_carrying_its_homes_number_without_reusing_it() {
+    let (_story, s, gamma, old) = a_full_numbered_thought_room().await;
     let new = gamma
         .call(
             "capture",
@@ -648,4 +653,61 @@ async fn a_full_room_can_drop_a_thought_carrying_its_homes_number_without_reusin
     )
     .await;
     s.recall(&format!("{COLLECTION}/2")).await.says(PARKING);
+}
+
+#[tokio::test]
+async fn a_full_room_replacement_can_keep_the_number_of_its_dropped_thought() {
+    let (_story, s, gamma, old) = a_full_numbered_thought_room().await;
+    let new = gamma
+        .call(
+            "capture",
+            json!({"subject":"bot:gamma","content":"New thought",
+        "provenance":"testimony","shape":"connection","object":COLLECTION,
+        "sets":{"number":"1"},"drop":old,"drop_because":"Replaced by the new thought"}),
+        )
+        .await
+        .field("address");
+    let after = gamma.recall("bot:gamma").await.json();
+    let bot = the_object(&after, "bot:gamma");
+    assert_eq!(bot["fields"]["number"], "1");
+    for (address, status) in [(old, "archived"), (new, "active")] {
+        let fact = bot["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|fact| fact["address"] == address)
+            .unwrap();
+        assert_eq!(fact["status"], status);
+    }
+    s.recall(&format!("{COLLECTION}/1")).await.says("bot:gamma");
+    let collection = s.recall(COLLECTION).await.json();
+    assert_eq!(the_object(&collection, COLLECTION)["next_number"], 2);
+}
+
+#[tokio::test]
+async fn a_full_room_replacement_cannot_change_the_number_of_its_dropped_thought() {
+    let (_story, s, gamma, old) = a_full_numbered_thought_room().await;
+    gamma
+        .refused(
+            "capture",
+            json!({"subject":"bot:gamma","content":"New thought",
+        "provenance":"testimony","shape":"connection","object":COLLECTION,
+        "sets":{"number":"2"},"drop":old,"drop_because":"Replaced by the new thought"}),
+        )
+        .await
+        .says(COLLECTION)
+        .says("1");
+    let after = gamma.recall("bot:gamma").await.json();
+    let bot = the_object(&after, "bot:gamma");
+    assert_eq!(bot["fields"]["number"], "1");
+    let thought = bot["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fact| fact["address"] == old)
+        .unwrap();
+    assert_eq!(thought["status"], "active");
+    s.recall(&format!("{COLLECTION}/1")).await.says("bot:gamma");
+    let collection = s.recall(COLLECTION).await.json();
+    assert_eq!(the_object(&collection, COLLECTION)["next_number"], 2);
 }

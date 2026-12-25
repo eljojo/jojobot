@@ -553,6 +553,39 @@ fn a_member_cannot_take_a_number_another_member_holds() {
     );
 }
 
+/// A linked value is stored by identity, but a bad number names the input as sent.
+#[test]
+fn a_linked_value_refused_as_a_number_keeps_the_input_spelling() {
+    let (mut state, declared) = numbered_world();
+    for event in thing("thing:beta").into_iter().chain(thing("thing:gamma")) {
+        apply(&mut state, &event);
+    }
+    let input = " thing:beta ";
+    let accepted = prepare(&state, &declared, &numbering("thing:gamma", input))
+        .expect("the unnumbered thing can hold a link under this key");
+    let stored = accepted
+        .iter()
+        .find_map(|event| match event {
+            ClaimEvent::FieldWritten {
+                key,
+                write: super::super::FieldValue::Set(value),
+                ..
+            } if key.0 == "num" => Some(value.as_str()),
+            _ => None,
+        })
+        .expect("the capture emits the field write");
+    assert_ne!(stored, input);
+    assert_eq!(crate::memory::stored_handle_id(stored), Some("thing:beta"));
+    assert_eq!(
+        prepare(&state, &declared, &numbering("m3", input)),
+        Err(Refusal::Numbering(MemoryError::NotANumber {
+            collection: "coll".into(),
+            key: "num".into(),
+            value: input.to_string(),
+        }))
+    );
+}
+
 /// **A key a kind narrows to a named set refuses a value outside it**, and the
 /// refusal names the set; a member of the set lands.
 #[test]
