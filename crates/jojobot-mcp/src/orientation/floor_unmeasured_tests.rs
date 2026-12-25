@@ -34,38 +34,38 @@ async fn a_charter_written_over_a_readable_bot_has_no_unmeasured_floor() {
     assert!(measured.get("reads_left").is_none(), "{measured}");
 }
 
-/// **A seat count that is no number is refused before reading State.** A valid
-/// count reaches the same State-read counter, so zero means validation did not
-/// read, rather than that the counter cannot observe the floor check.
+/// **A seat count that is no number is refused before measuring the boot.** A valid
+/// count reaches the same callback counter, so zero means validation did not
+/// measure, rather than that the counter cannot observe the floor check.
 #[tokio::test]
-async fn a_seat_count_that_is_no_number_is_refused_before_reading_state() {
+async fn a_seat_count_that_is_no_number_is_refused_before_measuring_boot() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let (healthy, watching) = healthy_and_down(Down::Nothing);
     make_bot(&healthy, "gamma").await;
     let state_reads = Arc::new(AtomicUsize::new(0));
-    let counted = state_reads.clone();
-    let watching = watching.with_reads(jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the world lends its State"),
-        Arc::new(move || {
-            counted.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }),
-    ));
     let gamma = jojobot_domain::memory::EntityId("bot:gamma".into());
     let writer = jojobot_domain::memory::EntityId("bot:otto".into());
     let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
     let mut new = jojobot_domain::memory::NewFact::about(gamma, "gamma carries abc seats", today);
     new.fields = [("rule_seats".to_string(), "abc".to_string())].into();
+    let check = async |jojobot: &crate::Jojobot, new: &jojobot_domain::memory::NewFact| {
+        let reads = Arc::new(crate::memory::reads_left::ReadsLeft::default());
+        let mut job =
+            jojobot.capture_job(&jojobot_domain::actor::Actor::Bot(writer.clone()), reads);
+        let measure = job.boot.take().unwrap();
+        let counted = Arc::clone(&state_reads);
+        job.boot = Some(Arc::new(move |view, bot| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            measure(view, bot)
+        }));
+        jojobot_domain::log::claims::job::within(job, jojobot.writes.check_capture(new.clone()))
+            .await
+            .err()
+    };
     for (who, jojobot) in [("healthy", &healthy), ("watching", &watching)] {
-        let reads = crate::memory::reads_left::ReadsLeft::default();
-        let refused = jojobot
-            .refuses_a_boot_floor_for_capture(&new, &writer, &reads)
-            .await;
+        let refused = check(jojobot, &new).await;
         match refused {
             Some(jojobot_domain::memory::MemoryError::InvalidFact(words)) => {
                 assert!(words.contains("rule_seats"), "{who}: {words}");
@@ -77,10 +77,7 @@ async fn a_seat_count_that_is_no_number_is_refused_before_reading_state() {
     assert_eq!(state_reads.load(Ordering::SeqCst), 0);
 
     new.fields.insert("rule_seats".into(), "5".into());
-    let reads = crate::memory::reads_left::ReadsLeft::default();
-    let refused = watching
-        .refuses_a_boot_floor_for_capture(&new, &writer, &reads)
-        .await;
+    let refused = check(&watching, &new).await;
     assert!(refused.is_none(), "{refused:?}");
     assert!(state_reads.load(Ordering::SeqCst) > 0);
 }
@@ -106,9 +103,9 @@ async fn an_edit_with_a_bad_seat_count_aimed_at_no_claim_is_refused_for_the_coun
         fields: [("rule_seats".to_string(), "abc".to_string())].into(),
         ..Default::default()
     };
-    let reads = crate::memory::reads_left::ReadsLeft::default();
+    let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     match healthy
-        .refuses_a_boot_floor_for_edit(&address, &patch, &writer, &reads)
+        .edit_boot_check(&address, &patch, &writer, &reads)
         .await
     {
         Some(jojobot_domain::memory::MemoryError::InvalidFact(words)) => {
@@ -155,16 +152,16 @@ async fn an_edit_naming_a_seat_count_that_is_no_number_is_refused_over_unreadabl
         ..Default::default()
     };
 
-    let reads = crate::memory::reads_left::ReadsLeft::default();
+    let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     let numeric = healthy
-        .refuses_a_boot_floor_for_edit(&address, &seats("3"), &writer, &reads)
+        .edit_boot_check(&address, &seats("3"), &writer, &reads)
         .await;
     assert!(numeric.is_none(), "{numeric:?}");
     assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
 
-    let reads = crate::memory::reads_left::ReadsLeft::default();
+    let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     match healthy
-        .refuses_a_boot_floor_for_edit(&address, &seats("abc"), &writer, &reads)
+        .edit_boot_check(&address, &seats("abc"), &writer, &reads)
         .await
     {
         Some(jojobot_domain::memory::MemoryError::InvalidFact(words)) => {
@@ -186,10 +183,10 @@ async fn a_relabelling_over_an_unreadable_scan_says_the_floor_was_not_measured()
         ..Default::default()
     };
 
-    let reads = crate::memory::reads_left::ReadsLeft::default();
+    let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     assert!(
         healthy
-            .refuses_a_boot_floor_for_relabelling(&gamma(), &patch, &reads)
+            .relabel_boot_check(&gamma(), &patch, &reads)
             .await
             .is_none()
     );
@@ -200,10 +197,10 @@ async fn a_relabelling_over_an_unreadable_scan_says_the_floor_was_not_measured()
     );
 
     world.damage_the_merge_chain_of("bot:gamma");
-    let reads = crate::memory::reads_left::ReadsLeft::default();
+    let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     assert!(
         healthy
-            .refuses_a_boot_floor_for_relabelling(&gamma(), &patch, &reads)
+            .relabel_boot_check(&gamma(), &patch, &reads)
             .await
             .is_none()
     );
@@ -218,7 +215,7 @@ async fn the_floors_of_bots_name_each_bot_they_could_not_measure() {
     let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
 
-    let reads = crate::memory::reads_left::ReadsLeft::default();
+    let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     let floors = healthy.boot_floors_of_bots(&reads).await;
     assert!(floors.iter().any(|(bot, _)| bot == &gamma()), "{floors:?}");
     assert!(
@@ -228,7 +225,7 @@ async fn the_floors_of_bots_name_each_bot_they_could_not_measure() {
     );
 
     world.damage_the_merge_chain_of("bot:gamma");
-    let reads = crate::memory::reads_left::ReadsLeft::default();
+    let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     let floors = healthy.boot_floors_of_bots(&reads).await;
     assert!(!floors.iter().any(|(bot, _)| bot == &gamma()), "{floors:?}");
     assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
@@ -309,33 +306,23 @@ async fn creating_a_bot_names_a_bot_only_the_second_measure_could_not_read() {
     let writes = healthy.writes.clone().with_before_write({
         let world = world.clone();
         let saw_before = before.clone();
+        let did_damage = damaged.clone();
         move || {
             let world = world.clone();
             let saw_before = saw_before.clone();
+            let did_damage = did_damage.clone();
             async move {
                 world
                     .reads
                     .recall(&gamma())
                     .expect("the first measure can read gamma");
                 saw_before.store(true, Ordering::SeqCst);
-            }
-        }
-    });
-    // The first read of gamma after the creation finds its merge chain damaged.
-    let reads = healthy.reads.clone().with_subject_fault({
-        let saw_before = before.clone();
-        let did_damage = damaged.clone();
-        move |_, subject| {
-            if subject == "bot:gamma"
-                && saw_before.load(Ordering::SeqCst)
-                && !did_damage.swap(true, Ordering::SeqCst)
-            {
                 world.damage_the_merge_chain_of("bot:gamma");
+                did_damage.store(true, Ordering::SeqCst);
             }
-            Ok(())
         }
     });
-    let changing = healthy.clone().with_reads(reads).with_writes(writes);
+    let changing = healthy.clone().with_writes(writes);
     let created = create(&changing, "epsilon").await;
     assert!(before.load(Ordering::SeqCst));
     assert!(damaged.load(Ordering::SeqCst));
@@ -354,25 +341,13 @@ async fn a_capture_measured_over_unreadable_claims_says_the_floor_was_not_measur
     let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
     let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
-    let now = healthy.clock().now();
     let mut starred = jojobot_domain::memory::NewFact::about(gamma(), "Label the rack.", today);
     starred.fields = [("starred".to_string(), "true".to_string())].into();
     let plain = jojobot_domain::memory::NewFact::about(gamma(), "The rack is green.", today);
     let measure = async |new: &jojobot_domain::memory::NewFact| {
         let reads = Arc::new(crate::memory::reads_left::ReadsLeft::default());
-        let job = healthy.capture_job(
-            &jojobot_domain::actor::Actor::Bot(gamma()),
-            Arc::clone(&reads),
-        );
-        let state = healthy
-            .session_log
-            .read(|view| view.to_owned())
-            .expect("the decision's State");
-        let request =
-            jojobot_domain::log::claims::capture_write::request_of_fact(&state, new, &job, now)
-                .await
-                .expect("the capture request");
-        (request.door.measures.boot_floor.is_some(), reads)
+        let weighed = healthy.capture_weighed(new, &gamma(), &reads);
+        (weighed, reads)
     };
 
     let (weighed, reads) = measure(&starred).await;
@@ -397,13 +372,9 @@ async fn a_capture_measured_over_unreadable_claims_says_the_floor_was_not_measur
     );
 }
 
-/// **A capture through the former handle of a renamed bot, whose boot the roster does not list
-/// under that handle, says the floor was not measured.** The bot's claims read through either
-/// handle, so the claims read succeeds and only the floor itself comes back absent; the answer
-/// still names the handle the claim was written through.
-/// Sabotage: drop the note the absent floor leaves on the collector.
+/// A capture through either spelling measures the current bot's State.
 #[tokio::test]
-async fn a_capture_through_a_former_handle_says_the_floor_was_not_measured() {
+async fn a_capture_through_a_former_handle_is_measured_under_the_current_handle() {
     use jojobot_domain::memory::NewFact;
     use rmcp::handler::server::wrapper::Parameters;
     use std::sync::Arc;
@@ -428,7 +399,6 @@ async fn a_capture_through_a_former_handle_says_the_floor_was_not_measured() {
     assert_ne!(renamed["status"], "blocked", "{renamed}");
 
     let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
-    let now = healthy.clock().now();
     let measure = async |handle: &str| {
         let mut new = NewFact::about(
             jojobot_domain::memory::EntityId(handle.into()),
@@ -437,19 +407,8 @@ async fn a_capture_through_a_former_handle_says_the_floor_was_not_measured() {
         );
         new.fields = [("starred".to_string(), "true".to_string())].into();
         let reads = Arc::new(crate::memory::reads_left::ReadsLeft::default());
-        let job = healthy.capture_job(
-            &jojobot_domain::actor::Actor::Bot(gamma()),
-            Arc::clone(&reads),
-        );
-        let state = healthy
-            .session_log
-            .read(|view| view.to_owned())
-            .expect("the decision's State");
-        let request =
-            jojobot_domain::log::claims::capture_write::request_of_fact(&state, &new, &job, now)
-                .await
-                .expect("the capture request");
-        (request.door.measures.boot_floor.is_some(), reads)
+        let weighed = healthy.capture_weighed(&new, &gamma(), &reads);
+        (weighed, reads)
     };
 
     let (weighed, reads) = measure("bot:epsilon").await;
@@ -461,17 +420,17 @@ async fn a_capture_through_a_former_handle_says_the_floor_was_not_measured() {
     );
 
     let (weighed, reads) = measure("bot:gamma").await;
-    assert!(!weighed, "a handle the roster does not list weighs no boot");
-    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
+    assert!(weighed, "a former handle measures the current bot");
+    assert!(
+        reads.block_layers().is_empty(),
+        "{:?}",
+        reads.block_layers()
+    );
 }
 
-/// **A starred capture through the former handle of a renamed bot lands and its receipt names the
-/// bot whose floor was not measured.** The case travels the served `capture` verb: the job the
-/// verb builds, not a job built by the case, meets the handle the roster does not list and fills
-/// the collector the receipt reads. The same capture through the current handle names nothing.
-/// Sabotage: drop the note the absent floor leaves on the collector.
+/// The served capture uses the canonical bot and leaves no absent-size note.
 #[tokio::test]
-async fn a_served_capture_through_a_former_handle_names_the_unmeasured_floor_on_its_receipt() {
+async fn a_served_capture_through_a_former_handle_has_no_unmeasured_floor() {
     use rmcp::handler::server::wrapper::Parameters;
 
     let (healthy, _) = handler_staged();
@@ -503,5 +462,22 @@ async fn a_served_capture_through_a_former_handle_names_the_unmeasured_floor_on_
 
     let former = capture_ok(&healthy, starred("bot:gamma", "Label the shelf.")).await;
     assert_ne!(former["status"], "blocked", "{former}");
-    assert_eq!(gamma_entries(&former), 1, "{former}");
+    assert!(left_unworked(&former).is_empty(), "{former}");
+}
+
+#[tokio::test]
+async fn a_served_capture_names_a_floor_that_unreadable_claims_leave_unmeasured() {
+    let (healthy, world) = handler_staged();
+    make_bot(&healthy, "gamma").await;
+    let starred = |content: &str| crate::memory::CaptureArgs {
+        fields: Some([("starred".to_string(), "true".to_string())].into()),
+        ..capture_args("bot:gamma", content)
+    };
+    let readable = capture_ok(&healthy, starred("Label the rack.")).await;
+    assert_ne!(readable["status"], "blocked", "{readable}");
+    assert!(left_unworked(&readable).is_empty(), "{readable}");
+    world.damage_the_merge_chain_of("bot:gamma");
+    let unmeasured = capture_ok(&healthy, starred("Label the shelf.")).await;
+    assert_ne!(unmeasured["status"], "blocked", "{unmeasured}");
+    assert_eq!(gamma_entries(&unmeasured), 1, "{unmeasured}");
 }

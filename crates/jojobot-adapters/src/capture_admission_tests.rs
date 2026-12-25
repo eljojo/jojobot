@@ -215,7 +215,6 @@ fn fits() -> Measures {
             room: 100,
             row: None,
         }),
-        ..Measures::default()
     }
 }
 
@@ -625,6 +624,7 @@ fn job() -> CaptureJob {
 fn job_as(actor: Actor) -> CaptureJob {
     CaptureJob {
         reads_run_bots: true,
+        boot: None,
         actor: actor.clone(),
         door: Arc::new(move |_, _, _| {
             Ok(Door {
@@ -646,14 +646,19 @@ fn job_as(actor: Actor) -> CaptureJob {
 /// A job whose boot render answers `floor`, counting how often it is asked.
 fn job_with_boot(floor: Option<BootFloor>, asked: Arc<AtomicUsize>) -> CaptureJob {
     CaptureJob {
-        measure: Arc::new(move |_, _, request| {
-            let mut measured = fits();
-            if request.could_grow_the_boot_floor() {
-                asked.fetch_add(1, Ordering::SeqCst);
-                measured.boot_floor = floor.clone();
-            }
-            measured
-        }),
+        boot: Some(Arc::new(move |view, bot| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            let after = view
+                .claims
+                .resolve(bot.as_str())
+                .is_some_and(|home| !view.claims.starred_rules(home).is_empty());
+            floor
+                .as_ref()
+                .map(|floor| jojobot_domain::log::claims::BootSize {
+                    total: if after { floor.after } else { floor.before },
+                    parts: floor.parts.clone(),
+                })
+        })),
         ..job()
     }
 }
@@ -882,7 +887,11 @@ async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
         matches!(refused, Err(MemoryError::BootTooHeavy { .. })),
         "an over-budget star is refused: {refused:?}"
     );
-    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "an overgrown boot asks after, then before"
+    );
     let tail = writer
         .shared_log(&store)
         .read_from(cursor, 10)
@@ -921,6 +930,28 @@ async fn the_boot_is_asked_only_of_a_write_that_could_grow_it() {
         "a boot that cannot be read passes"
     );
     assert_eq!(asked.load(Ordering::SeqCst), 1, "a star is asked");
+    let fits = BootFloor {
+        after: 2,
+        before: 1,
+        parts: Vec::new(),
+        stamp_margin: 0,
+    };
+    let once = Arc::new(AtomicUsize::new(0));
+    let fits = job_with_boot(Some(fits), Arc::clone(&once));
+    let memory = Arc::clone(&memory);
+    assert!(matches!(
+        within(
+            fits,
+            writer.run(async move { memory.capture(starred("bot:alpha")).await })
+        )
+        .await,
+        Ok(Guarded::Written(_))
+    ));
+    assert_eq!(
+        once.load(Ordering::SeqCst),
+        1,
+        "a star that fits asks only after"
+    );
     writer.drain().await;
     server.stop().await;
 }

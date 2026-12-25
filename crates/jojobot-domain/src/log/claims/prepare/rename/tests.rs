@@ -25,6 +25,41 @@ fn heavy_boot() -> super::super::BootFloor {
     }
 }
 
+fn refused_with_boot(state: &State, request: &RenameRequest) -> MemoryError {
+    let events = match prepare_rename(state, &state.declared_types(), request) {
+        Ok(events) => events,
+        Err(error) => return error,
+    };
+    let floor = heavy_boot();
+    let to = request.to.clone();
+    let measure = move |_: crate::log::projection::FamilyView<'_>, bot: &EntityId| {
+        Some(super::super::BootSize {
+            total: if bot == &to {
+                floor.after
+            } else {
+                floor.before
+            },
+            parts: floor.parts.clone(),
+        })
+    };
+    let at = jiff::Timestamp::UNIX_EPOCH;
+    let image = crate::log::projection::State {
+        claims: state.clone(),
+        ..Default::default()
+    };
+    let events: Vec<_> = events
+        .into_iter()
+        .map(|event| crate::log::claims::import::live(event, at, None))
+        .collect();
+    super::super::refuses_boot(
+        image.family_view(crate::log::Position(0)),
+        &events,
+        at,
+        &measure,
+    )
+    .expect("the rename is refused")
+}
+
 #[test]
 fn role_ownership_precedes_the_destination_voucher_refusal() {
     let mut state = world();
@@ -154,9 +189,8 @@ fn mailbox_collision_precedes_boot_size() {
     }
     let mut request = rename("bot:alpha", "bot:beta");
     request.inputs.mailboxes = Some(Ok(vec![mailbox("bot:alpha"), mailbox("bot:beta")]));
-    request.inputs.boot = Some(heavy_boot());
     assert_eq!(
-        refused(&state, &request),
+        refused_with_boot(&state, &request),
         MemoryError::MailboxRenameWouldCollide {
             from: id("bot:alpha"),
             to: id("bot:beta"),
@@ -175,9 +209,8 @@ fn mailbox_read_failure_precedes_boot_size() {
     let error = crate::mailbox::MailboxError::Store("offline".into());
     let mut request = rename("bot:alpha", "bot:beta");
     request.inputs.mailboxes = Some(Err(error.clone()));
-    request.inputs.boot = Some(heavy_boot());
     assert_eq!(
-        refused(&state, &request),
+        refused_with_boot(&state, &request),
         MemoryError::MailboxRead(Box::new(error))
     );
     assert!(state.resolve("bot:alpha").is_some());
@@ -190,10 +223,9 @@ fn growing_the_boot_past_its_ceiling_is_refused_before_any_write() {
     for event in thing("k-alpha", "bot:alpha", "Alpha") {
         apply(&mut state, &event);
     }
-    let mut request = rename("bot:alpha", "bot:beta");
-    request.inputs.boot = Some(heavy_boot());
+    let request = rename("bot:alpha", "bot:beta");
     assert!(
-        matches!(refused(&state, &request), MemoryError::BootTooHeavy { subject, .. } if subject == "bot:beta")
+        matches!(refused_with_boot(&state, &request), MemoryError::BootTooHeavy { subject, .. } if subject == "bot:beta")
     );
     assert!(state.resolve("bot:alpha").is_some());
     assert!(state.resolve("bot:beta").is_none());
@@ -775,7 +807,6 @@ async fn rename_inputs_cross_an_owned_context_and_end_with_its_scope() {
     let wanted = super::RenameInputs {
         caller: Some(id("bot:alpha")),
         mailboxes: Some(Ok(vec![mailbox("bot:alpha")])),
-        boot: Some(heavy_boot()),
     };
     let context = wanted
         .clone()

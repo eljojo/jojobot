@@ -27,10 +27,10 @@ pub(super) async fn a_bot_at_the_brink(jojobot: &crate::Jojobot, slug: &str) -> 
     while over - fits > 1 {
         let middle = (fits + over) / 2;
         match jojobot
-            .refuses_a_boot_floor_for_capture(
+            .capture_boot_check(
                 &starred(jojobot, handle.as_str(), "x".repeat(middle)),
                 &handle,
-                &ReadsLeft::default(),
+                &std::sync::Arc::new(ReadsLeft::default()),
             )
             .await
         {

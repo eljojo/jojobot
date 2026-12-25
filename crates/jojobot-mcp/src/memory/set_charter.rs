@@ -105,7 +105,7 @@ impl Jojobot {
         bot: &EntityId,
         prose: &str,
         by_session: Option<&str>,
-        reads: &super::reads_left::ReadsLeft,
+        reads: &std::sync::Arc<super::reads_left::ReadsLeft>,
     ) -> Result<String, Halt> {
         // **A charter is a bot's to rewrite and the operator's.** An app is
         // granted none, and the operator and the system write none here yet.
@@ -115,15 +115,6 @@ impl Jojobot {
                 MemoryError::InvalidFact("this actor does not write charters".into()),
             ));
         };
-        // **A charter is part of what a boot cannot cut**, so it is held to
-        // the ceiling where it is written, as a star is — see
-        // [`Jojobot::refuses_a_boot_floor_for_charter`].
-        if let Some(refused) = self
-            .refuses_a_boot_floor_for_charter(bot, prose, reads)
-            .await
-        {
-            return Err(Halt::declined("set_charter", refused));
-        }
         // **Two parts, each written once under a `request_id`**: the charter,
         // then the note that another identity rewrote it. A resend finds the
         // parts that landed, skips them, and writes the rest.
@@ -131,7 +122,10 @@ impl Jojobot {
         let stored = match part(
             "charter",
             None,
-            self.writes.set_prose(bot, prose, by_session),
+            jojobot_domain::log::claims::job::within(
+                self.capture_job(actor, std::sync::Arc::clone(reads)),
+                self.writes.set_prose(bot, prose, by_session),
+            ),
         )
         .await
         {

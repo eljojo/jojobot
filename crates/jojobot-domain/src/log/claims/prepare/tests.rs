@@ -5,7 +5,10 @@ use super::super::tests::{
     replay as replay_bare, under, write,
 };
 use super::super::{ClaimBody, ClaimEvent, ObjectBody, State};
-use super::{BootFloor, CaptureRequest, ClaimSize, Door, Draft, Measures, Refusal, Route, prepare};
+use super::{
+    Admitted, BootFloor, BootSize, CaptureRequest, ClaimSize, Door, Draft, Measures, Refusal,
+    Route, prepare, refuses_boot,
+};
 use crate::actor::Actor;
 use crate::app::AppId;
 use crate::memory::numbered::NUMBERS_BY;
@@ -135,7 +138,6 @@ fn fitting() -> Measures {
             room: 100,
             row: None,
         }),
-        ..Measures::default()
     }
 }
 
@@ -2106,6 +2108,45 @@ fn measured(change: impl FnOnce(&mut Measures)) -> Door {
     door
 }
 
+fn prepare_with_boot(
+    state: &State,
+    request: &CaptureRequest,
+    floor: Option<BootFloor>,
+) -> Result<Admitted, Refusal> {
+    let admitted = prepare(state, &[], request)?;
+    let image = crate::log::projection::State {
+        claims: state.clone(),
+        ..Default::default()
+    };
+    let record = request.record.clone();
+    let measure = move |view: crate::log::projection::FamilyView<'_>,
+                        _: &crate::memory::EntityId| {
+        floor.as_ref().map(|floor| BootSize {
+            total: if view.claims.record(&record).is_some() {
+                floor.after
+            } else {
+                floor.before
+            },
+            parts: floor.parts.clone(),
+        })
+    };
+    let now = jiff::Timestamp::UNIX_EPOCH;
+    let events: Vec<_> = admitted
+        .iter()
+        .cloned()
+        .map(|event| crate::log::claims::import::live(event, now, None))
+        .collect();
+    if let Some(refused) = refuses_boot(
+        image.family_view(crate::log::Position(0)),
+        &events,
+        now,
+        &measure,
+    ) {
+        return Err(Refusal::Invalid(refused));
+    }
+    Ok(admitted)
+}
+
 /// **A boot over its ceiling that the write made bigger is refused**, and a
 /// boot already over stays repairable by every write that does not grow it.
 #[test]
@@ -2120,15 +2161,13 @@ fn a_write_that_grows_a_boot_past_its_ceiling_is_refused() {
             stamp_margin: 7,
         })
     };
-    let asking = |floor: Option<BootFloor>, request: CaptureRequest| CaptureRequest {
-        door: measured(|measures| measures.boot_floor = floor),
-        ..request
+    let asking = |floor: Option<BootFloor>, request: CaptureRequest| {
+        prepare_with_boot(&state, &request, floor)
     };
-    match prepare(
-        &state,
-        &[],
-        &asking(floor(budget, budget + 1), starring("bot:alpha")),
-    ) {
+    match floor(budget, budget + 1)
+        .and_then(|floor| floor.refusal("bot:alpha"))
+        .map_or(Ok(()), |error| Err(Refusal::Invalid(error)))
+    {
         Err(Refusal::Invalid(MemoryError::BootTooHeavy {
             floor,
             budget: held,
@@ -2138,7 +2177,7 @@ fn a_write_that_grows_a_boot_past_its_ceiling_is_refused() {
         other => panic!("expected a heavy boot, got {other:?}"),
     }
     // Not grown, not over, not measured, or a write that grows no floor.
-    for (name, request) in [
+    for (name, result) in [
         (
             "already over",
             asking(floor(budget + 1, budget + 1), starring("bot:alpha")),
@@ -2157,14 +2196,14 @@ fn a_write_that_grows_a_boot_past_its_ceiling_is_refused() {
         ),
         ("not a bot", asking(floor(0, budget + 9), starring("beta"))),
     ] {
-        assert!(prepare(&state, &[], &request).is_ok(), "{name}");
+        assert!(result.is_ok(), "{name}");
     }
     let seats = |value: &str| CaptureRequest {
         fields: BTreeMap::from([(crate::memory::RULE_SEATS.into(), value.into())]),
         ..request("bot:alpha")
     };
     assert!(matches!(
-        prepare(&state, &[], &asking(floor(0, budget + 9), seats("4"))),
+        asking(floor(0, budget + 9), seats("4")),
         Err(Refusal::Invalid(MemoryError::BootTooHeavy {
             stamp_margin: 0,
             ..
@@ -2230,15 +2269,8 @@ fn an_unmeasured_claim_on_a_held_thing_is_refused_for_a_retry() {
 #[test]
 fn the_limits_are_told_in_order() {
     let state = seated_world("1");
-    let budget = crate::text::BOOT_ANSWER.budget;
-    let both = |floor: bool, claim: bool| CaptureRequest {
+    let both = |claim: bool| CaptureRequest {
         door: measured(|measures| {
-            measures.boot_floor = floor.then(|| BootFloor {
-                after: budget + 1,
-                before: 0,
-                parts: Vec::new(),
-                stamp_margin: 0,
-            });
             measures.claim = claim.then_some(ClaimSize {
                 size: 2,
                 room: 1,
@@ -2248,16 +2280,25 @@ fn the_limits_are_told_in_order() {
         ..starring("bot:alpha")
     };
     assert!(matches!(
-        prepare(&state, &[], &both(true, true)),
-        Err(Refusal::Invalid(MemoryError::BootTooHeavy { .. }))
+        prepare_with_boot(
+            &state,
+            &both(true),
+            Some(BootFloor {
+                after: crate::text::BOOT_ANSWER.budget + 1,
+                before: 0,
+                parts: Vec::new(),
+                stamp_margin: 0
+            })
+        ),
+        Err(Refusal::SeatsFull { .. })
     ));
     assert!(matches!(
-        prepare(&state, &[], &both(false, true)),
+        prepare_with_boot(&state, &both(true), None),
         Err(Refusal::SeatsFull { .. })
     ));
     let roomy = seated_world("2");
     assert!(matches!(
-        prepare(&roomy, &[], &both(false, true)),
+        prepare_with_boot(&roomy, &both(true), None),
         Err(Refusal::Invalid(MemoryError::ClaimTooLarge { .. }))
     ));
 }

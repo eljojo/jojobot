@@ -258,6 +258,7 @@ mod capture_done_gate {
     fn job() -> CaptureJob {
         CaptureJob {
             reads_run_bots: true,
+            boot: None,
             actor: Actor::Operator,
             door: Arc::new(|_, _, _| {
                 Ok(Door {
@@ -278,7 +279,6 @@ mod capture_done_gate {
                     room: 100,
                     row: None,
                 }),
-                ..Measures::default()
             }),
         }
     }

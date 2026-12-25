@@ -93,15 +93,6 @@ impl Jojobot {
         {
             return Err(call.declined(refused));
         }
-        // **A merge that would leave the survivor bot's boot over the ceiling is
-        // refused before anything moves**, as a star on it would be: the
-        // survivor boots with the duplicate's rules and names.
-        if let Some(refused) = self
-            .refuses_a_boot_floor_for_merge(&duplicate, &survivor, &call.reads)
-            .await
-        {
-            return Err(call.declined(refused));
-        }
         // **A merge carries the duplicate's record number onto the survivor, so it
         // asks the question an edit of that number asks**, through the one helper
         // every verb that sets the number reaches: a bot that filled the survivor
@@ -135,13 +126,19 @@ impl Jojobot {
         // **A merge into a bot request that changes its folded spec carries the
         // next generation**, which the store writes in the same act from the claims
         // State: this verb works out no number.
-        let done = jojobot_domain::request::armed(self.writes.merge(
-            &duplicate,
-            &survivor,
-            args.reason.as_deref(),
-            date,
-            &call.caller.bot,
-            Some(call.caller.sid.as_str()),
+        let done = jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
+            self.capture_job(
+                &jojobot_domain::actor::Actor::Bot(call.caller.bot.clone()),
+                std::sync::Arc::clone(&call.reads),
+            ),
+            self.writes.merge(
+                &duplicate,
+                &survivor,
+                args.reason.as_deref(),
+                date,
+                &call.caller.bot,
+                Some(call.caller.sid.as_str()),
+            ),
         ))
         .await
         .map_err(|e| call.declined(e))?;

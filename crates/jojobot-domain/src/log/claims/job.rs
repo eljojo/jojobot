@@ -30,6 +30,9 @@ pub type FillDoor =
 /// Renders the sizes of the request for `fact` as an answer would carry them.
 pub type Measure = dyn Fn(FamilyView<'_>, &NewFact, &CaptureRequest) -> Measures + Send + Sync;
 
+/// A boot rendered from the writer's held families, with no reads outside them.
+pub type BootMeasure = dyn Fn(FamilyView<'_>, &EntityId) -> Option<super::BootSize> + Send + Sync;
+
 /// **The size of a claim as a read would serve it, and the room one answer has for
 /// it**, or `None` for a thing the State does not hold. Pure. It is the answer's
 /// arithmetic, so the layer that renders answers supplies it. A capture and an edit
@@ -54,6 +57,7 @@ pub struct CaptureJob {
     /// The size measure the job was built with: an edit asks it directly.
     pub size: Arc<SizeMeasure>,
     pub measure: Arc<Measure>,
+    pub boot: Option<Arc<BootMeasure>>,
     /// **Whether the sessions State is read for the bot of each run the write
     /// needs.** When false, none is read and the door carries no runs, so no run's
     /// bot judges or files the record and a failed sessions read cannot refuse it.
@@ -97,11 +101,11 @@ impl CaptureJob {
                 })
             }),
             reads_run_bots: true,
+            boot: None,
             size: Arc::clone(&size),
             measure: measure.unwrap_or_else(|| {
                 Arc::new(move |view, new, _request| Measures {
                     claim: size(view.claims, SizeOf::New(new)),
-                    boot_floor: None,
                 })
             }),
         }
@@ -178,7 +182,7 @@ pub use testing::test_job;
 
 #[cfg(test)]
 mod tests {
-    use super::super::BootFloor;
+    use super::super::BootSize;
     use super::*;
     use crate::request::context::Context;
 
@@ -198,6 +202,7 @@ mod tests {
     fn job() -> CaptureJob {
         CaptureJob {
             reads_run_bots: true,
+            boot: None,
             actor: Actor::System("a case".into()),
             door: Arc::new(|_, _, _| Err(MemoryError::Store("no door in this case".into()))),
             size: Arc::new(|_, _| None),
@@ -238,14 +243,12 @@ mod tests {
             row: None,
         };
         let wanted = size.clone();
-        let heavy = BootFloor {
-            after: 3,
-            before: 1,
+        let heavy = BootSize {
+            total: 3,
             parts: Vec::new(),
-            stamp_margin: 0,
         };
         let weight = heavy.clone();
-        let job = CaptureJob::new(
+        let mut job = CaptureJob::new(
             &Actor::Operator,
             Arc::new(move |_, _| Some(wanted.clone())),
             Some(Arc::new(move |_, _, _| Measures {
@@ -254,9 +257,15 @@ mod tests {
                     room: 9,
                     row: None,
                 }),
-                boot_floor: Some(weight.clone()),
             })),
         );
+        job.boot = Some(Arc::new(move |_, _| Some(weight.clone())));
+        let image = crate::log::projection::State::default();
+        let weighed = |job: &CaptureJob| {
+            job.boot.as_ref().and_then(|measure| {
+                measure(image.family_view(crate::log::Position(0)), &fact().subject)
+            })
+        };
         let door = (job.door)(&State::default(), &[], &fact()).expect("a door");
         let request = CaptureRequest::of_fact(
             &fact(),
@@ -266,12 +275,9 @@ mod tests {
         );
         let measures = measured(&job, &State::default(), &fact(), &request);
         assert_eq!(measures.claim, Some(size));
-        assert_eq!(measures.boot_floor, Some(heavy));
+        assert_eq!(weighed(&job), Some(heavy));
         let bare = CaptureJob::new(&Actor::Operator, Arc::new(|_, _| None), None);
-        assert_eq!(
-            measured(&bare, &State::default(), &fact(), &request).boot_floor,
-            None
-        );
+        assert_eq!(weighed(&bare), None);
     }
 
     /// **The test job says every claim fits on a thing the State holds**, and

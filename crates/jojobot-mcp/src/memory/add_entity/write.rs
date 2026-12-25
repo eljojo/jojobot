@@ -8,7 +8,7 @@ pub(crate) struct Added {
     pub(super) first_claim: Option<Fact>,
     pub(super) before: Result<Option<jojobot_domain::memory::search::DocScan>, ()>,
     pub(super) moves_to_now: Result<bool, MemoryError>,
-    pub(super) floor_reads: super::super::reads_left::ReadsLeft,
+    pub(super) floor_reads: std::sync::Arc<super::super::reads_left::ReadsLeft>,
     pub(super) floors_before: Option<Vec<(EntityId, usize)>>,
     pub(super) due_moved: jojobot_domain::attention::DueMove,
     pub(super) opened: OpenedBox,
@@ -60,7 +60,7 @@ impl Jojobot {
         // take a bot's boot over the ceiling, so each bot's floor is read now
         // and again once the bot is there.
         // **What the boot-floor check could not read**, noted after its second measure.
-        let floor_reads = super::reads_left::ReadsLeft::default();
+        let floor_reads = std::sync::Arc::new(super::reads_left::ReadsLeft::default());
         let floors_before = match creating.kind() == Some(EntityKind::BOT) {
             true => Some(self.boot_floors_of_bots(&floor_reads).await),
             false => None,
@@ -166,29 +166,6 @@ impl Jojobot {
                         ),
                     )));
                 }
-                // **A bot is measured as the boot it will have, whatever the call
-                // sets.** Its name, aliases and source ride in that boot, and a
-                // creation that sets nothing can still take it over the ceiling.
-                if creating.kind() == Some(EntityKind::BOT) {
-                    let recorded_at = day;
-                    let bare = jojobot_domain::memory::NewFact::about(
-                        creating.clone(),
-                        claim_words,
-                        recorded_at,
-                    );
-                    if let Some(author) = actor.bot()
-                        && let Some(refused) = self
-                            .refuses_a_boot_floor_for_creation(
-                                &bare,
-                                &entity_as_it_will_be(&new),
-                                author,
-                                &floor_reads,
-                            )
-                            .await
-                    {
-                        return memory_declined("add_entity", refused).map(Err);
-                    }
-                }
                 // **A thing whose own row could not be read back whole is not
                 // made**: its aliases are served on every read of it.
                 if let Some(refused) =
@@ -205,8 +182,20 @@ impl Jojobot {
                         day,
                     );
                     ledger.session = by_session.map(str::to_string);
-                    match armed_for(true, self.writes.add_entity_with_first_claim(new, ledger))
-                        .await
+                    let mut job = jojobot_domain::log::claims::capture_write::jobless_job(
+                        &jojobot_domain::log::claims::capture_write::jobless_actor(&ledger),
+                    );
+                    job.boot = self
+                        .capture_job(actor, std::sync::Arc::clone(&floor_reads))
+                        .boot;
+                    match armed_for(
+                        true,
+                        jojobot_domain::log::claims::job::within(
+                            job,
+                            self.writes.add_entity_with_first_claim(new, ledger),
+                        ),
+                    )
+                    .await
                     {
                         Ok(Guarded::Written((entity, _))) => (Guarded::Written(entity), None),
                         Ok(Guarded::Blocked {
@@ -315,20 +304,7 @@ impl Jojobot {
                         recorded_at,
                     )
                 };
-                // **A star or a seat count that would take a bot's boot over its
-                // ceiling is refused before anything lands**, as on a capture.
-                //
-                // **The bot does not exist yet, so it is measured as it will
-                // exist** once the creation commits: the same check a capture
-                // makes, with the entity the boot would name.
                 let creating = entity_as_it_will_be(&new);
-                if let Some(author) = actor.bot()
-                    && let Some(refused) = self
-                        .refuses_a_boot_floor_for_creation(&first, &creating, author, &floor_reads)
-                        .await
-                {
-                    return memory_declined("add_entity", refused).map(Err);
-                }
                 // **A first claim no reader could be handed whole is refused
                 // with the creation**, so nothing is made: the claim is measured
                 // on the thing as it will exist, sets folded onto it.
@@ -347,7 +323,11 @@ impl Jojobot {
                         Some(bot) => {
                             use jojobot_domain::log::claims::{capture_write, job};
                             let by = jojobot_domain::actor::Actor::Bot(bot.clone());
-                            job::within(capture_write::jobless_job(&by), writing).await
+                            let mut task = capture_write::jobless_job(&by);
+                            task.boot = self
+                                .capture_job(&by, std::sync::Arc::clone(&floor_reads))
+                                .boot;
+                            job::within(task, writing).await
                         }
                         None => writing.await,
                     }

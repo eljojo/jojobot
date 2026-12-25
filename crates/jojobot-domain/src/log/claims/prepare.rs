@@ -26,7 +26,7 @@ pub(in crate::log::claims) mod candidates;
 pub(super) mod chart;
 mod declined;
 mod kind;
-mod limits;
+pub(super) mod limits;
 mod merge;
 mod needs;
 mod numbering;
@@ -46,7 +46,9 @@ use crate::memory::{
     self, ClaimAttributes, Edge, EdgeShape, EntityId, FactStatus, MemoryError, Provenance,
     Standing, WriteClass, receipt::Receipt, types::DeclaredType,
 };
-pub use limits::{BootFloor, ClaimSize, Measures};
+pub use limits::{
+    BootFloor, BootSize, ClaimSize, Measures, PURPOSE_FILING_MAX, refuses_boot, widest_stamp,
+};
 pub use merge::{MergePlan, MergeRequest, merge_staged_events, prepare_merge};
 pub use patch::{PatchRequest, prepare_after_edit, prepare_patch, prepare_patch_sized};
 pub use rename::{RenameInputs, RenameRequest, prepare_rename};

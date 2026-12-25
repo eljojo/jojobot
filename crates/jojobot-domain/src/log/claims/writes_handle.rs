@@ -605,9 +605,25 @@ impl Writes {
         landed: String,
         renewal: Option<&str>,
     ) -> Result<(), MemoryError> {
+        self.check_boot(events, at)?;
         self.append(receipt(landed), events, at).await?;
         self.kept(events, renewal).await;
         self.landed(events).await;
+        Ok(())
+    }
+
+    fn check_boot(
+        &self,
+        events: &[Event<ClaimEvent>],
+        at: jiff::Timestamp,
+    ) -> Result<(), MemoryError> {
+        if let Some(measure) = job::current().and_then(|job| job.boot)
+            && let Some(refused) = self.lent().families(|view| {
+                super::prepare::limits::refuses_boot(view, events, at, &*measure)
+            })?
+        {
+            return Err(refused);
+        }
         Ok(())
     }
 
@@ -1160,6 +1176,7 @@ impl Writes {
             };
             let at = me.clock().now();
             let (plan, events) = me.read(|state| merge_decided(state, &request, session, at))??;
+            me.check_boot(&events, at)?;
             let receipt = receipt(landed);
             // The key the folded role is filed under is taken before the append: a read that
             // fails after it would answer an error for a merge that landed.
@@ -1302,7 +1319,13 @@ impl Writes {
     pub async fn check_capture(&self, fact: NewFact) -> Result<Guarded<()>, MemoryError> {
         memory::owned::refuse_overlay_keys(fact.fields.keys())?;
         let (kinds, at) = (self.kinds()?, self.clock().now());
-        let decided = self.decide_capture(&self.lent(), &kinds, fact, at).await;
+        let decided = self
+            .decide_capture(&self.lent(), &kinds, fact, at)
+            .await
+            .and_then(|admitted| {
+                self.check_boot(&admitted.events, at)?;
+                Ok(admitted)
+            });
         answered(decided.map(|_| ()))
     }
 
@@ -1527,8 +1550,13 @@ impl Writes {
         let decided = patch_write::admit_act(&lent, request, retraction, claim, &job, at);
         let landed = Box::pin(decided).await?;
         let taken_back = format!("{{\"address\":{}}}", json_text(&address.to_string()));
-        self.commit(&landed.staged.events, at, taken_back, None)
-            .await?;
+        let mut job = job;
+        job.boot = None;
+        job::within(
+            job,
+            self.commit(&landed.staged.events, at, taken_back, None),
+        )
+        .await?;
         let account = landed.account.as_ref();
         let account = account.ok_or_else(|| not_held("the account of a committed retraction"))?;
         // The facts the answer hands back are rendered as a reader is served them: a claim
@@ -1629,6 +1657,7 @@ impl Writes {
         let members = std::iter::once(Member::Ledger(attempt))
             .chain(batch.events.iter().cloned().map(Member::Claims))
             .collect();
+        self.check_boot(&batch.events, at)?;
         let submitted = self.log.port.submit(None, members, at).await;
         submitted.map_err(MemoryError::from)?;
         self.landed(&batch.events).await;

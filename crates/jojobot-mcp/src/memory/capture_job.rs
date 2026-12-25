@@ -9,8 +9,7 @@ use std::sync::Arc;
 use crate::orientation::floor::BootMeasure;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::claims::Measures;
-use jojobot_domain::log::claims::job::{CaptureJob, SizeMeasure, SizeOf};
+use jojobot_domain::log::claims::job::{CaptureJob, SizeMeasure};
 
 use super::reads_left::ReadsLeft;
 use super::*;
@@ -38,23 +37,20 @@ impl Jojobot {
     pub(crate) fn capture_job(&self, actor: &Actor, reads: Arc<ReadsLeft>) -> CaptureJob {
         let mail_available = self.mailboxes.available();
         let (clock, skills) = (*self.clock(), self.skills);
-        CaptureJob::new(
-            actor,
-            size_measure(self.clock()),
-            Some(Arc::new(move |view, new, request| Measures {
-                claim: Jojobot::measure_claim(view.claims, SizeOf::New(new), clock.now()),
-                boot_floor: if request.could_grow_the_boot_floor() {
-                    BootMeasure {
-                        view,
-                        mail_available,
-                        clock,
-                        skills,
-                    }
-                    .capture(new, &reads)
-                } else {
-                    None
-                },
-            })),
-        )
+        let mut job = CaptureJob::new(actor, size_measure(self.clock()), None);
+        job.boot = Some(Arc::new(move |view, bot| {
+            let floor = BootMeasure {
+                view,
+                mail_available,
+                clock,
+                skills,
+            }
+            .floor(bot);
+            if floor.is_none() {
+                Jojobot::floor_unmeasured(bot, &reads);
+            }
+            floor
+        }));
+        job
     }
 }

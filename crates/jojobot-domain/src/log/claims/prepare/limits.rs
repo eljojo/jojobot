@@ -37,12 +37,211 @@ pub struct BootFloor {
     pub stamp_margin: usize,
 }
 
+/// The size and parts rendered by the boot's own code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BootSize {
+    pub total: usize,
+    pub parts: Vec<(String, usize)>,
+}
+
+impl BootFloor {
+    /// A bot already over its ceiling must remain repairable without growth.
+    pub fn refusal(&self, subject: &str) -> Option<MemoryError> {
+        let budget = crate::text::BOOT_ANSWER.budget;
+        (self.after > budget && self.after > self.before).then(|| MemoryError::BootTooHeavy {
+            subject: subject.to_string(),
+            floor: self.after,
+            budget,
+            parts: self.parts.clone(),
+            stamp_margin: self.stamp_margin,
+            purpose_cap: None,
+        })
+    }
+}
+
+/// **The widest moment the store can stamp a record with**, on the second after
+/// `now`. A timestamp drops its trailing zeros, so a stamp renders anywhere from
+/// 20 to 30 characters, and the store takes its moment later than any check
+/// does: the check cannot know which width it will get. A fraction with a
+/// nonzero last digit renders the most, so a rule that fits with this stamp fits
+/// with any stamp the store can give it. **The second after, and not the second
+/// of**, so a record not yet written is newer than every record already stored,
+/// which is what the boot's seats order by age.
+pub fn widest_stamp(now: jiff::Timestamp) -> jiff::Timestamp {
+    jiff::Timestamp::new(now.as_second() + 1, 123_456_789).unwrap_or(now)
+}
+
+/// The label a bot already over the ceiling may add while it files its rules.
+pub const PURPOSE_FILING_MAX: usize = 80;
+
+/// Judge the complete write. Unstarring and retractions never add a check.
+pub fn refuses_boot(
+    view: crate::log::projection::FamilyView<'_>,
+    events: &[crate::log::Event<ClaimEvent>],
+    at: jiff::Timestamp,
+    measure: &super::super::job::BootMeasure,
+) -> Option<MemoryError> {
+    use super::super::FieldValue;
+    let state = view.claims;
+    let mut bots = std::collections::BTreeSet::new();
+    let mut changed = Vec::new();
+    let mut new_stars = std::collections::BTreeSet::new();
+    for event in events {
+        match &event.payload {
+            ClaimEvent::ObjectCreated { object, .. } | ClaimEvent::AddressBound { object, .. } => {
+                bots.insert(object.clone());
+            }
+            ClaimEvent::ObjectRevised { object, body }
+                if state.object(object).is_some_and(|old| {
+                    old.name != body.name
+                        || old.aliases != body.aliases
+                        || old.metadata.get(super::super::entity_write::PROSE)
+                            != body.metadata.get(super::super::entity_write::PROSE)
+                }) =>
+            {
+                bots.insert(object.clone());
+            }
+            ClaimEvent::ObjectsMerged { survivor, .. } => {
+                bots.insert(survivor.clone());
+            }
+            ClaimEvent::FieldWritten { subject, key, .. } if key.0 == RULE_SEATS => {
+                bots.insert(subject.clone());
+            }
+            ClaimEvent::RecordCreated { record, claim }
+            | ClaimEvent::RecordRevised { record, claim }
+                if claim.status == memory::FactStatus::Active
+                    && claim
+                        .edge
+                        .as_ref()
+                        .is_none_or(|(shape, _)| shape != "connection") =>
+            {
+                let starred = events
+                    .iter()
+                    .rev()
+                    .find_map(|event| match &event.payload {
+                        ClaimEvent::FieldWritten {
+                            record: writer,
+                            key,
+                            write,
+                            ..
+                        } if writer == record && key.0 == "starred" => {
+                            Some(matches!(write, FieldValue::Set(value) if value == "true"))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| {
+                        state
+                            .fact(record)
+                            .is_some_and(|fact| seats::is_starred(&fact.fields))
+                    });
+                if starred {
+                    bots.insert(claim.home.clone());
+                    changed.push(record.clone());
+                    if matches!(event.payload, ClaimEvent::RecordCreated { .. }) {
+                        new_stars.insert(record.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    bots.retain(|bot| state.object(bot).is_some_and(|body| body.kind.0 == "bot") || events.iter().any(|event| matches!(&event.payload, ClaimEvent::ObjectCreated { object, body } if object == bot && body.kind.0 == "bot")));
+    if bots.is_empty() {
+        return None;
+    }
+    let widest = widest_stamp(at);
+    let after = crate::log::projection::stage_claims(
+        state,
+        events.iter().cloned().map(|mut event| {
+            if let ClaimEvent::RecordCreated { record, claim } = &mut event.payload
+                && new_stars.contains(record)
+            {
+                claim.inserted_at = Some(widest);
+            }
+            event
+        }),
+    );
+    let after_view = crate::log::projection::FamilyView {
+        claims: &after,
+        ..view
+    };
+    for bot in bots {
+        let Some(handle) = after
+            .handle(&bot)
+            .filter(|handle| handle.kind() == Some(EntityKind::BOT))
+        else {
+            continue;
+        };
+        let Some(heavier) = measure(after_view, &handle) else {
+            continue;
+        };
+        if heavier.total <= crate::text::BOOT_ANSWER.budget {
+            continue;
+        }
+        let before = match state.handle(&bot) {
+            Some(old) => match measure(view, &old) {
+                Some(size) => size.total,
+                None => continue,
+            },
+            None => 0,
+        };
+        let filing = changed
+            .iter()
+            .filter_map(|record| {
+                let (mut old, mut new) = (state.fact(record)?, after.fact(record)?);
+                if old.home != handle
+                    || !memory::seats::is_unfiled(&old)
+                    || memory::seats::is_unfiled(&new)
+                {
+                    return None;
+                }
+                let length = new.fields.remove("purpose")?.chars().count();
+                old.fields.remove("purpose");
+                old.field_links.remove("purpose");
+                new.field_links.remove("purpose");
+                (old == new).then_some(length)
+            })
+            .next();
+        if before > crate::text::BOOT_ANSWER.budget
+            && filing.is_some_and(|length| length <= PURPOSE_FILING_MAX)
+        {
+            continue;
+        }
+        let margin = changed.iter().any(|record| {
+            new_stars.contains(record)
+                && after
+                    .record(record)
+                    .is_some_and(|record| after.survivor(&record.claim.home) == &bot)
+        });
+        let floor = BootFloor {
+            after: heavier.total,
+            before,
+            parts: heavier.parts,
+            stamp_margin: if margin {
+                widest_stamp(jiff::Timestamp::UNIX_EPOCH).to_string().len()
+                    - jiff::Timestamp::UNIX_EPOCH.to_string().len()
+            } else {
+                0
+            },
+        };
+        if let Some(mut refused) = floor.refusal(handle.as_str()) {
+            if before > crate::text::BOOT_ANSWER.budget
+                && filing.is_some_and(|length| length > PURPOSE_FILING_MAX)
+                && let MemoryError::BootTooHeavy { purpose_cap, .. } = &mut refused
+            {
+                *purpose_cap = Some(PURPOSE_FILING_MAX);
+            }
+            return Some(refused);
+        }
+    }
+    None
+}
+
 /// **What the door measured for the request.** `None` is a size nobody could
 /// read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Measures {
     pub claim: Option<ClaimSize>,
-    pub boot_floor: Option<BootFloor>,
 }
 
 fn is_a_bot(state: &State, home: &ObjectId) -> bool {
@@ -120,16 +319,7 @@ pub(super) fn refuses_a_boot_floor(
     if let Err(refused) = seats::seat_count_written(seats.map(String::as_str)) {
         return Some(refused);
     }
-    let floor = request.door.measures.boot_floor.as_ref()?;
-    let budget = crate::text::BOOT_ANSWER.budget;
-    (floor.after > budget && floor.after > floor.before).then(|| MemoryError::BootTooHeavy {
-        subject: subject_of(state, home, request),
-        floor: floor.after,
-        budget,
-        parts: floor.parts.clone(),
-        stamp_margin: if starred { floor.stamp_margin } else { 0 },
-        purpose_cap: None,
-    })
+    None
 }
 
 /// **A claim no reader could receive whole** is refused, instead of storing what

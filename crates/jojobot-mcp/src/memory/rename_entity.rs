@@ -131,7 +131,6 @@ impl Jojobot {
         let rename_inputs = jojobot_domain::log::claims::RenameInputs {
             caller: Some(call.caller.bot.clone()),
             mailboxes: Some(self.mailboxes.list_mailboxes().await),
-            boot: self.boot_floor_for_rename(&from, &to, &call.reads).await,
         };
         let parent = args.parent.as_deref().map(EntityId::person);
         let date = call.day(args.recorded_at.as_deref()).await?;
@@ -142,17 +141,23 @@ impl Jojobot {
         let renamed = match jojobot_domain::request::part(
             "rename",
             Some(from.to_string()),
-            rename_inputs.within(self.writes.rename_entity(
-                &from,
-                &to,
-                parent,
-                date,
-                jojobot_domain::memory::Override::new(
-                    args.override_token.as_deref(),
-                    args.override_reason.as_deref(),
+            jojobot_domain::log::claims::job::within(
+                self.capture_job(
+                    &jojobot_domain::actor::Actor::Bot(call.caller.bot.clone()),
+                    std::sync::Arc::clone(&call.reads),
                 ),
-                Some(call.caller.sid.as_str()),
-            )),
+                rename_inputs.within(self.writes.rename_entity(
+                    &from,
+                    &to,
+                    parent,
+                    date,
+                    jojobot_domain::memory::Override::new(
+                        args.override_token.as_deref(),
+                        args.override_reason.as_deref(),
+                    ),
+                    Some(call.caller.sid.as_str()),
+                )),
+            ),
         )
         .await
         {

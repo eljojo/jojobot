@@ -505,7 +505,7 @@ async fn a_rename_moves_the_spelling_and_keeps_the_object() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rename_checks_the_boot_measure_after_the_writer_takes_ownership() {
-    use jojobot_domain::log::claims::{BootFloor, RenameInputs};
+    use jojobot_domain::log::claims::{BootSize, capture_write, job};
     use jojobot_domain::memory::MemoryError;
     let mut world = world("rename-inputs-writer").await;
     let memory = world.writes().await;
@@ -519,18 +519,23 @@ async fn rename_checks_the_boot_measure_after_the_writer_takes_ownership() {
                 .unwrap();
         })
         .await;
-    let inputs = RenameInputs {
-        boot: Some(BootFloor {
-            after: jojobot_domain::text::BOOT_ANSWER.budget + 1,
-            before: 1,
-            parts: vec![("rules".into(), jojobot_domain::text::BOOT_ANSWER.budget + 1)],
-            stamp_margin: 0,
-        }),
-        ..Default::default()
-    };
+    let mut inputs =
+        capture_write::jobless_job(&jojobot_domain::actor::Actor::System("jojobot".into()));
+    inputs.boot = Some(std::sync::Arc::new(|_, bot| {
+        let floor = if bot.as_str() == "bot:beta" {
+            jojobot_domain::text::BOOT_ANSWER.budget + 1
+        } else {
+            1
+        };
+        Some(BootSize {
+            total: floor,
+            parts: vec![("rules".into(), floor)],
+        })
+    }));
     let memory = world.writes().await;
-    let result = inputs
-        .within(world.job(async move {
+    let result = job::within(
+        inputs,
+        world.job(async move {
             memory
                 .rename_entity(
                     &id("bot:alpha"),
@@ -541,8 +546,9 @@ async fn rename_checks_the_boot_measure_after_the_writer_takes_ownership() {
                     None,
                 )
                 .await
-        }))
-        .await;
+        }),
+    )
+    .await;
     assert!(
         matches!(&result, Err(MemoryError::BootTooHeavy { subject, .. }) if subject == "bot:beta"),
         "the owned writer returned {result:?}"

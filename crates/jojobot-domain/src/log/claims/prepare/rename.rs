@@ -26,7 +26,6 @@ use crate::memory::{self, Entity, EntityId, MemoryError, capacity};
 pub struct RenameInputs {
     pub caller: Option<EntityId>,
     pub mailboxes: Option<Result<Vec<crate::mailbox::Mailbox>, crate::mailbox::MailboxError>>,
-    pub boot: Option<super::BootFloor>,
 }
 
 tokio::task_local! { static RENAME_INPUTS: RenameInputs; }
@@ -143,22 +142,6 @@ impl RenameRequest {
                     to: to.clone(),
                     name: name.0,
                     owner: existing.owner.clone(),
-                });
-            }
-        }
-        if from.kind() == Some(EntityKind::BOT)
-            && to.kind() == Some(EntityKind::BOT)
-            && let Some(floor) = &self.inputs.boot
-        {
-            let budget = crate::text::BOOT_ANSWER.budget;
-            if floor.after > budget && floor.after > floor.before {
-                return Err(MemoryError::BootTooHeavy {
-                    subject: to.to_string(),
-                    floor: floor.after,
-                    budget,
-                    parts: floor.parts.clone(),
-                    stamp_margin: 0,
-                    purpose_cap: None,
                 });
             }
         }

@@ -143,7 +143,6 @@ fn prepared(before: &[ClaimEvent], record: &str, at: &str) -> Vec<ClaimEvent> {
                     room: 100,
                     row: None,
                 }),
-                ..Measures::default()
             },
             runs: BTreeMap::new(),
             run: None,

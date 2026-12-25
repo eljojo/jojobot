@@ -140,7 +140,6 @@ async fn a_write_decided_over_the_state_commits_as_one_append_and_reads_back() {
                 CaptureRequest::of_fact(&fact, job::fresh_record(), Route::Verb, door);
             request.door.measures = jojobot_domain::log::claims::Measures {
                 claim: (job.size)(state, job::SizeOf::New(&fact)),
-                boot_floor: None,
             };
             prepare(state, &declared, &request).map_err(|refused| format!("{refused:?}"))
         })
@@ -1867,7 +1866,6 @@ fn capturing(
         let mut request = CaptureRequest::of_fact(&fact, job::fresh_record(), Route::Verb, door);
         request.door.measures = jojobot_domain::log::claims::Measures {
             claim: (job.size)(state, job::SizeOf::New(&fact)),
-            boot_floor: None,
         };
         prepare(state, &declared, &request).map_err(|refused| format!("{refused:?}"))
     })

@@ -784,12 +784,14 @@ impl Jojobot {
                 }
             }
         };
-        // **A star or a seat count that would take the bot's boot over its
-        // ceiling is refused here**, before anything lands — see
-        // `refuses_a_boot_floor_over`.
-        if let Some(refused) = self
-            .refuses_a_boot_floor_for_edit(&address, &patch, &call.caller.bot, &call.reads)
-            .await
+        if address.home.kind() == Some(EntityKind::BOT)
+            && address.home != call.caller.bot
+            && let Err(refused) = jojobot_domain::memory::seats::seat_count_written(
+                patch
+                    .fields
+                    .get(jojobot_domain::memory::RULE_SEATS)
+                    .map(String::as_str),
+            )
         {
             return Err(call.declined(refused));
         }
