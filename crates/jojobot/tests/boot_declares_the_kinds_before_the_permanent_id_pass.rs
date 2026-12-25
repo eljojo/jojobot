@@ -9,7 +9,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::types::{Field, Origin, ValueType};
+use jojobot_domain::memory::types::Origin;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_boot_declares_the_kinds_before_the_permanent_id_pass_reads_them() {
@@ -23,14 +23,6 @@ async fn a_boot_declares_the_kinds_before_the_permanent_id_pass_reads_them() {
     // The log is begun, so the import is done, and it holds no kind object: the shape of a
     // log written before the State held kinds.
     jojobot_adapters::testing::begin_fresh_log(seeding.pool()).await;
-    jojobot_adapters::testing::legacy::seed_declaration_rows(
-        seeding.pool(),
-        "walrus",
-        Origin::Declared,
-        &[Field::new("tusks", ValueType::Number)],
-    )
-    .await
-    .expect("the preceding declaration keys land");
     jojobot_adapters::testing::legacy::seed_kind_in_log(seeding.pool(), "walrus", Origin::Declared)
         .await
         .expect("the preceding release kind event");

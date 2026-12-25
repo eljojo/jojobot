@@ -57,10 +57,6 @@ async fn a_held_log(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, Writer) {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    jojobot_adapters::testing::legacy_import_tables(&pool)
-        .await
-        .expect("the recorded legacy tables");
-
     // The boot declares the shipped kinds in the State once the log begins, and the
     // writer that does it lets the lock go.
     {

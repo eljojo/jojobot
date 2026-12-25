@@ -13,7 +13,6 @@ use std::process::Stdio;
 use jiff::Timestamp;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::session_import::legacy_rows::{LegacyRows, LegacyRun};
 use jojobot_adapters::testing::{free_port, start_unhurried};
 use jojobot_domain::mailbox::{MailboxName, NewMessage};
 use jojobot_domain::memory::{EntityId, NewEntity};
@@ -161,28 +160,41 @@ async fn stamp_of_a_beat_over(
             .unwrap()
             .written()
             .unwrap();
-        drop(writer);
-        jojobot_adapters::testing::legacy_import_tables(seeding.pool())
-            .await
-            .expect("the recorded legacy tables");
-        LegacyRows::new(seeding.pool(), started_at)
-            .run(
-                "hmr1",
-                LegacyRun {
-                    sid: "hmr1",
-                    bot: "bot:marge",
-                    focus: "working",
+        jojobot_adapters::mail_import::import_mail_once(
+            &writer,
+            seeding.pool(),
+            &[],
+            &[],
+            Timestamp::UNIX_EPOCH,
+        )
+        .await
+        .expect("the empty mail import");
+        jojobot_adapters::session_import::import_sessions_once(
+            &writer,
+            seeding.pool(),
+            &[],
+            &[],
+            Timestamp::UNIX_EPOCH,
+        )
+        .await
+        .expect("the empty sessions import");
+        jojobot_domain::log::sessions::Sessions::over_log(writer.family_port())
+            .serialised_by(writer.serial())
+            .begin(
+                jojobot_domain::log::sessions::Begin {
+                    run: jojobot_domain::log::RunId("hmr1".into()),
+                    bot: EntityId("bot:marge".into()),
+                    focus: "working".into(),
                     started_at,
                     timezone: None,
                     started_on: None,
-                    // A run the server begins holds the key it was handed; the session import
-                    // refuses a live run that holds none.
-                    key_hash: Some(jojobot_domain::session::hash_key(
-                        "a key the earlier process minted",
-                    )),
+                    charter_told: None,
                 },
+                started_at,
             )
-            .await;
+            .await
+            .expect("the earlier process's run");
+        drop(writer);
         seeding.stop().await;
     }
 

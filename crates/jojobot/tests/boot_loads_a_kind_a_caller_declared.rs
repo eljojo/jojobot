@@ -13,7 +13,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::types::{Field, Origin, ValueType};
+use jojobot_domain::memory::types::Origin;
 use jojobot_domain::memory::{EntityId, NewEntity, kinds};
 
 #[derive(Clone, Default)]
@@ -45,19 +45,7 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_thing_of_it() {
 
     let mut seeding = Dolt::start(&path, port).await.expect("the store comes up");
     migrate::run(seeding.pool()).await.expect("the schema");
-    jojobot_adapters::testing::legacy_import_tables(seeding.pool())
-        .await
-        .expect("the recorded legacy tables");
-    // The log is begun before the rows land: a fresh log refuses a store that holds rows.
     jojobot_adapters::testing::begin_fresh_log(seeding.pool()).await;
-    jojobot_adapters::testing::legacy::seed_declaration_rows(
-        seeding.pool(),
-        "walrus",
-        Origin::Declared,
-        &[Field::new("tusks", ValueType::Number)],
-    )
-    .await
-    .expect("the preceding declaration keys land");
     // The write below parses its handle, so this process has to have seen the kind
     // declared. The interner only grows, so this case cannot show the boot interning it:
     // it shows the boot declares the caller's kind in the State and reads the thing.

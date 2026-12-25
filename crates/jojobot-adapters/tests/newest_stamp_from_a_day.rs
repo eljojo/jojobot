@@ -9,12 +9,13 @@
 use jiff::Timestamp;
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::session_import::legacy_rows::{LegacyRows, LegacyRun};
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::RunId;
+use jojobot_domain::log::sessions::{Begin, Sessions};
 use jojobot_domain::mailbox::{MailboxName, NewMessage};
-use jojobot_domain::memory::EntityId;
-use jojobot_domain::session::NewEntry;
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::session::{EntryId, NewEntry};
 
 async fn newest_stamp_from(
     pool: &sqlx::MySqlPool,
@@ -54,33 +55,71 @@ async fn clock_writer(pool: &sqlx::MySqlPool) -> jojobot_adapters::writer::Write
     jojobot_adapters::mail_import::import_mail_once(&writer, pool, &[], &[], Timestamp::UNIX_EPOCH)
         .await
         .expect("the empty mail import");
+    jojobot_adapters::session_import::import_sessions_once(
+        &writer,
+        pool,
+        &[],
+        &[],
+        Timestamp::UNIX_EPOCH,
+    )
+    .await
+    .expect("the empty sessions import");
     writer
 }
 
-/// A legacy run of the store, begun at `started_at` with the record of its begin stamped then.
-async fn run(pool: &sqlx::MySqlPool, sid: &str, started_at: Timestamp) {
-    LegacyRows::new(pool, started_at)
-        .run(
-            sid,
-            LegacyRun {
-                sid,
-                bot: "bot:marge",
-                focus: "working",
+/// The bot whose runs the cases write, added before any day a case reads.
+async fn bot(writer: &jojobot_adapters::writer::Writer) {
+    jojobot_domain::log::claims::Writes::over_log(
+        writer.family_port(),
+        Clock::stating(date(2026, 5, 1)),
+    )
+    .serialised_by(writer.serial())
+    .add_entity(NewEntity::new(
+        EntityId("bot:marge".into()),
+        "Marge",
+        "fixture",
+    ))
+    .await
+    .expect("the bot is added")
+    .written()
+    .expect("not blocked");
+}
+
+fn sessions(writer: &jojobot_adapters::writer::Writer) -> Sessions {
+    Sessions::over_log(writer.family_port()).serialised_by(writer.serial())
+}
+
+/// A run begun at `started_at`, taken in then.
+async fn run(writer: &jojobot_adapters::writer::Writer, sid: &str, started_at: Timestamp) {
+    sessions(writer)
+        .begin(
+            Begin {
+                run: RunId(sid.into()),
+                bot: EntityId("bot:marge".into()),
+                focus: "working".into(),
                 started_at,
                 timezone: None,
                 started_on: None,
-                key_hash: None,
+                charter_told: None,
             },
+            started_at,
         )
-        .await;
+        .await
+        .expect("the run begins");
 }
 
-/// A legacy entry of the run under `card`, taken in at `at` and recorded then.
-async fn entry(pool: &sqlx::MySqlPool, card: &str, id: &str, text: &str, at: Timestamp) {
-    LegacyRows::new(pool, at)
-        .entry(
-            card,
-            id,
+/// An entry of the run `sid`, taken in at `at`.
+async fn entry(
+    writer: &jojobot_adapters::writer::Writer,
+    sid: &str,
+    id: &str,
+    text: &str,
+    at: Timestamp,
+) {
+    sessions(writer)
+        .append(
+            &RunId(sid.into()),
+            EntryId(id.into()),
             NewEntry {
                 text: text.into(),
                 at,
@@ -89,8 +128,10 @@ async fn entry(pool: &sqlx::MySqlPool, card: &str, id: &str, text: &str, at: Tim
                 closing_focus: None,
                 closing: false,
             },
+            at,
         )
-        .await;
+        .await
+        .expect("the entry lands");
 }
 
 /// **The newest stamp on the day is found, wherever it sits.** The run began at
@@ -101,19 +142,20 @@ async fn entry(pool: &sqlx::MySqlPool, card: &str, id: &str, text: &str, at: Tim
 #[tokio::test]
 async fn the_newest_stamp_from_a_day_is_read_across_tables_and_leaves_out_the_day_before_the_ledger_and_the_pass_record()
  {
-    let pool = jojobot_adapters::testing::legacy_import_database("newest_stamp")
+    let pool = shared_database("newest_stamp")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let writer = clock_writer(&pool).await;
+    bot(&writer).await;
     // **The store is clocked on the day the case writes on**, as a server acting
     // out that day is: the moment it stamps a record with is part of the answer.
-    run(&pool, "nss1", at("2026-06-01T10:00:00Z")).await;
-    run(&pool, "nss2", at("2026-06-01T09:00:00Z")).await;
+    run(&writer, "nss1", at("2026-06-01T10:00:00Z")).await;
+    run(&writer, "nss2", at("2026-06-01T09:00:00Z")).await;
     // A fraction is the only thing that tells these two apart as text:
     // `…:00.5Z` sorts before `…:00Z`, and it is the later of the two.
     entry(
-        &pool,
+        &writer,
         "nss1",
         "e1",
         "found the door",
@@ -121,14 +163,14 @@ async fn the_newest_stamp_from_a_day_is_read_across_tables_and_leaves_out_the_da
     )
     .await;
     entry(
-        &pool,
+        &writer,
         "nss1",
         "e2",
         "opened the box",
         at("2026-06-01T11:00:00Z"),
     )
     .await;
-    run(&pool, "nss3", at("2026-05-31T23:30:00Z")).await;
+    run(&writer, "nss3", at("2026-05-31T23:30:00Z")).await;
     sqlx::query(
         "INSERT INTO schema_migration (version, applied_at) VALUES ('0000_ledger', '2026-06-01T23:59:59Z')",
     )
@@ -155,16 +197,17 @@ async fn the_newest_stamp_from_a_day_is_read_across_tables_and_leaves_out_the_da
 /// is the answer when nothing is later.
 #[tokio::test]
 async fn a_stamp_on_a_later_day_is_the_newest_and_a_store_with_only_the_day_answers_with_the_day() {
-    let pool = jojobot_adapters::testing::legacy_import_database("newest_stamp_later")
+    let pool = shared_database("newest_stamp_later")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let writer = clock_writer(&pool).await;
-    run(&pool, "nss5", at("2026-06-01T10:00:00Z")).await;
+    bot(&writer).await;
+    run(&writer, "nss5", at("2026-06-01T10:00:00Z")).await;
     let only_the_day = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await
         .expect("the store answers");
-    run(&pool, "nss6", at("2026-06-02T01:00:00Z")).await;
+    run(&writer, "nss6", at("2026-06-02T01:00:00Z")).await;
 
     let with_a_later_day = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await
@@ -178,12 +221,13 @@ async fn a_stamp_on_a_later_day_is_the_newest_and_a_store_with_only_the_day_answ
 /// cases above: the store holds stamps, and none is on or after this day.
 #[tokio::test]
 async fn a_store_stamped_only_before_the_day_has_no_newest_stamp() {
-    let pool = jojobot_adapters::testing::legacy_import_database("newest_stamp_none")
+    let pool = shared_database("newest_stamp_none")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let writer = clock_writer(&pool).await;
-    run(&pool, "nss4", at("2026-05-31T23:00:00Z")).await;
+    bot(&writer).await;
+    run(&writer, "nss4", at("2026-05-31T23:00:00Z")).await;
 
     let newest = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await
