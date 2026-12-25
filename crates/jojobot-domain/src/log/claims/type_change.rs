@@ -412,14 +412,6 @@ mod tests {
             &created("again", claim("f2", "thing:beta", "again", 1)),
         );
         apply(&mut state, &write("again", "thing:beta", "slot", 1, "1"));
-        // Tau and upsilon wrote 0 after their numbers: as counters they still hold them.
-        for (record, home) in [("zero-tau", "thing:tau"), ("zero-upsilon", "thing:upsilon")] {
-            apply(
-                &mut state,
-                &created(record, claim("f2", home, "cleared", 1)),
-            );
-            apply(&mut state, &write(record, home, "aisle", 1, "0"));
-        }
         let declare = |state: &State, declared: DeclaredType| {
             prepare_declare_type(
                 state,
@@ -445,6 +437,14 @@ mod tests {
         assert_eq!(declared.name, "aisles");
         for event in &events {
             state.apply(event);
+        }
+        // Tau and upsilon wrote 0 after their numbers: as counters they still hold them.
+        for (record, home) in [("zero-tau", "thing:tau"), ("zero-upsilon", "thing:upsilon")] {
+            apply(
+                &mut state,
+                &created(record, claim("f2", home, "cleared", 1)),
+            );
+            apply(&mut state, &write(record, home, "aisle", 1, "0"));
         }
         let (racks, events) =
             declare(&state, counter("racks", "rack")).expect("single writes sum to themselves");

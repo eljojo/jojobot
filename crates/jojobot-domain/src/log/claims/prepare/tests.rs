@@ -1349,16 +1349,18 @@ fn server_written_keys_are_reserved_except_for_engine_or_derived_writes() {
 #[test]
 fn a_number_is_a_whole_number_and_a_member_keeps_the_one_it_holds() {
     let (state, declared) = numbered_world();
-    for bad in ["two", "0", "-1", "2.5", "04", ""] {
-        assert!(
-            matches!(
-                prepare(&state, &declared, &numbering("m3", bad)),
-                Err(Refusal::Numbering(
-                    crate::memory::MemoryError::NotANumber { .. }
-                ))
-            ),
-            "{bad:?}"
-        );
+    for member in ["m1", "m3"] {
+        for bad in ["two", "0", "-1", "2.5", "04", ""] {
+            assert!(
+                matches!(
+                    prepare(&state, &declared, &numbering(member, bad)),
+                    Err(Refusal::Numbering(
+                        crate::memory::MemoryError::NotANumber { .. }
+                    ))
+                ),
+                "{member}: {bad:?}"
+            );
+        }
     }
     // m1 holds 1; giving it 3 would free 1.
     assert!(matches!(
