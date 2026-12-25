@@ -712,24 +712,66 @@ async fn a_full_room_replacement_cannot_change_the_number_of_its_dropped_thought
     assert_eq!(the_object(&collection, COLLECTION)["next_number"], 2);
 }
 
-#[tokio::test]
-async fn an_empty_collection_merge_can_leave_a_link_under_its_numbering_key() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
+async fn an_empty_root_and_an_unnumbered_parent(number: Option<&str>) -> (Story, Session) {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     let s = s.asking_whole();
     a_numbering_collection(&s).await;
     s.add("topic:alpha", "Alpha").await;
     s.add("thing:gamma", "Gamma").await;
+    let sets = number
+        .map(|number| json!({"number":number}))
+        .unwrap_or(json!({}));
     s.call(
         "add_entity",
         json!({"kind":"thing","handle":"beta","name":"Beta",
-        "source":"user-named","parent":"topic:alpha","sets":{"number":"thing:gamma"}}),
+        "source":"user-named","parent":"topic:alpha","sets":sets}),
     )
     .await;
-    let before = s.recall("thing:beta").await.json();
+    let member = s.recall("thing:beta").await.json();
     assert_eq!(
-        the_object(&before, "thing:beta")["fields"]["number"],
+        the_object(&member, "thing:beta")["fields"]
+            .get("number")
+            .and_then(Value::as_str),
+        number
+    );
+    (story, s)
+}
+
+#[tokio::test]
+async fn an_empty_collection_merge_refuses_an_existing_link_under_its_numbering_key() {
+    let (_story, s) = an_empty_root_and_an_unnumbered_parent(Some("thing:gamma")).await;
+    let answer = s
+        .attempt(
+            "merge_entities",
+            json!({"duplicate":COLLECTION,
+        "survivor":"topic:alpha","reason":"The same collection"}),
+        )
+        .await;
+    assert_eq!(answer["status"], "blocked", "{answer}");
+    let said = answer.to_string();
+    for named in ["topic:alpha", "thing:beta", "number", "numbers_by"] {
+        assert!(said.contains(named), "{answer}");
+    }
+    let survivor = s.recall("topic:alpha").await.json();
+    assert!(
+        the_object(&survivor, "topic:alpha")["fields"]
+            .get("numbers_by")
+            .is_none()
+    );
+    let source = s.recall(COLLECTION).await.json();
+    assert_eq!(
+        the_object(&source, COLLECTION)["fields"]["numbers_by"],
+        "number"
+    );
+    let member = s.recall("thing:beta").await.json();
+    assert_eq!(
+        the_object(&member, "thing:beta")["fields"]["number"],
         "thing:gamma"
     );
+}
+
+async fn an_empty_root_merge_starts_numbering(number: Option<&str>, next: u64) {
+    let (_story, s) = an_empty_root_and_an_unnumbered_parent(number).await;
     s.merge_entities(COLLECTION, "topic:alpha", "The same collection", None)
         .await;
     let collection = s.recall("topic:alpha").await.json();
@@ -737,22 +779,22 @@ async fn an_empty_collection_merge_can_leave_a_link_under_its_numbering_key() {
         the_object(&collection, "topic:alpha")["fields"]["numbers_by"],
         "number"
     );
+    assert_eq!(the_object(&collection, "topic:alpha")["next_number"], next);
     let member = s.recall("thing:beta").await.json();
     assert_eq!(
-        the_object(&member, "thing:beta")["fields"]["number"],
-        "thing:gamma",
-        "{member}"
+        the_object(&member, "thing:beta")["fields"]
+            .get("number")
+            .and_then(Value::as_str),
+        number
     );
-    s.refused(
-        "capture",
-        json!({"subject":"thing:beta","content":"The same link",
-        "provenance":"testimony","sets":{"number":" thing:gamma "}}),
-    )
-    .await
-    .says("thing:gamma");
-    let after = s.recall("thing:beta").await.json();
-    assert_eq!(
-        the_object(&after, "thing:beta")["fields"]["number"],
-        "thing:gamma"
-    );
+}
+
+#[tokio::test]
+async fn an_empty_collection_merge_accepts_existing_valid_numbers() {
+    an_empty_root_merge_starts_numbering(Some("1"), 2).await;
+}
+
+#[tokio::test]
+async fn an_empty_collection_merge_accepts_existing_members_without_numbers() {
+    an_empty_root_merge_starts_numbering(None, 1).await;
 }
