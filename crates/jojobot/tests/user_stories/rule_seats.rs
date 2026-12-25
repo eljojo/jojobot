@@ -143,13 +143,13 @@ async fn a_floor_the_boot_cannot_carry_is_refused_when_it_is_written() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:epsilon", "Epsilon").await;
 
-    // Five seats' worth of rules, each two thousand characters: the floor
-    // fits, so every one of these lands.
+    // Four rules, each two thousand characters: the floor fits and one seat
+    // stays free, so only the boot ceiling can refuse the next star.
     let rule = "w ".repeat(1000);
     starred_beneath(
         &story,
         "bot:epsilon",
-        &plain_rules((0..8).map(|n| format!("{n} {rule}"))),
+        &plain_rules((0..4).map(|n| format!("{n} {rule}"))),
     )
     .await;
 
@@ -158,7 +158,7 @@ async fn a_floor_the_boot_cannot_carry_is_refused_when_it_is_written() {
         "capture",
         json!({
             "subject": "bot:epsilon",
-            "content": "heavyrule ".repeat(4000),
+            "content": "heavyrule ".repeat(2000),
             "fields": {"starred": "true"},
         }),
     )
@@ -719,12 +719,12 @@ async fn a_refusal_at_the_floor_names_the_summary_that_keeps_its_sources_and_fol
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:epsilon", "Epsilon").await;
 
-    // Eight rules of two thousand characters each, all starred: the floor fits.
+    // Four rules of two thousand characters each: the floor fits, with one seat free.
     let rule = "w ".repeat(1000);
     let sources = starred_beneath(
         &story,
         "bot:epsilon",
-        &plain_rules((0..8).map(|n| format!("{n} {rule}"))),
+        &plain_rules((0..4).map(|n| format!("{n} {rule}"))),
     )
     .await;
 
@@ -733,7 +733,7 @@ async fn a_refusal_at_the_floor_names_the_summary_that_keeps_its_sources_and_fol
         "capture",
         json!({
             "subject": "bot:epsilon",
-            "content": "heavyrule ".repeat(4000),
+            "content": "heavyrule ".repeat(2000),
             "fields": {"starred": "true"},
         }),
     )
@@ -741,8 +741,8 @@ async fn a_refusal_at_the_floor_names_the_summary_that_keeps_its_sources_and_fol
     .says("stands_for")
     .says("\"wrote\":false");
 
-    // ── follow it: the eight kept but no longer starred, then one short
-    //    record, marked as standing for them. The eight are unstarred first:
+    // ── follow it: the four kept but no longer starred, then one short
+    //    record, marked as standing for them. The four are unstarred first:
     //    a star into full seats is refused (rule 591) ──────────────────────────
     for address in &sources {
         s.call(
@@ -756,7 +756,7 @@ async fn a_refusal_at_the_floor_names_the_summary_that_keeps_its_sources_and_fol
             "capture",
             json!({
                 "subject": "bot:epsilon",
-                "content": "the eight working rules, in short",
+                "content": "the four working rules, in short",
                 "fields": {"starred": "true"},
             }),
         )
@@ -768,7 +768,7 @@ async fn a_refusal_at_the_floor_names_the_summary_that_keeps_its_sources_and_fol
     )
     .await;
 
-    // ── read the boot back: the summary rides it, the eight do not ──────────
+    // ── read the boot back: the summary rides it, the four do not ───────────
     let (booted, _) = story
         .call("start_here", json!({"bot": "epsilon", "brief": true}))
         .await;
@@ -780,7 +780,7 @@ async fn a_refusal_at_the_floor_names_the_summary_that_keeps_its_sources_and_fol
     assert!(
         rules[0]["content"]
             .as_str()
-            .is_some_and(|content| content.contains("the eight working rules")),
+            .is_some_and(|content| content.contains("the four working rules")),
         "the rule that rides is the summary: {rules:?}"
     );
 
@@ -792,9 +792,9 @@ async fn a_refusal_at_the_floor_names_the_summary_that_keeps_its_sources_and_fol
         )
         .await;
     whole
-        .says("the eight working rules")
+        .says("the four working rules")
         .says("0 w w")
-        .says("7 w w");
+        .says("3 w w");
 
     s.wrap("summarised the rules and kept their sources").await;
 }
@@ -928,6 +928,18 @@ async fn a_star_into_full_seats_is_refused_until_the_writer_unstars_one() {
     assert_eq!(refused["wrote"], false, "{refused}");
     assert_eq!(refused["fix_by"], "change", "{refused}");
     assert_eq!(seated_named(&refused), sorted(&[&first, &second]));
+
+    // A record-sized star also exceeds the boot ceiling; full seats refuse it first.
+    let heavy = s
+        .refused(
+            "capture",
+            json!({"subject": "bot:sigma", "content": "heavyrule ".repeat(2600),
+                   "provenance": "testimony", "fields": {"starred": "true"}}),
+        )
+        .await
+        .json();
+    assert_eq!(heavy["refusal_code"], "SeatsFull", "{heavy}");
+    assert_eq!(heavy["wrote"], false, "{heavy}");
 
     // ── and by update_fact on a plain rule ──────────────────────────────────
     let plain = s
