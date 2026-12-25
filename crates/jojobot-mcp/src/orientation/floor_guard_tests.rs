@@ -404,6 +404,28 @@ async fn archiving_a_seated_rule_measures_the_rule_that_takes_its_seat() {
     assert_eq!(jojobot.reads.recall(&bot).unwrap(), before);
 }
 
+#[tokio::test]
+async fn an_alias_edit_of_a_full_bot_is_refused() {
+    let (jojobot, _, _) = a_full_bot_with_a_long_rule_waiting().await;
+    let bot = jojobot_domain::memory::EntityId("bot:gamma".into());
+    let before = jojobot.reads.scan_entity(&bot).unwrap();
+    let refused = json_of(
+        &jojobot
+            .update_entity(Parameters(
+                serde_json::from_value(serde_json::json!({
+                    "handle": bot.as_str(),
+                    "aliases": ["x".repeat(180)],
+                    "sid": writing_as(&jojobot),
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(refused["refusal_code"], "BootTooHeavy", "{refused}");
+    assert_eq!(jojobot.reads.scan_entity(&bot).unwrap(), before);
+}
+
 /// **A bot already over the ceiling stays repairable by a write that does not
 /// grow it.** Entities are added until the snapshot every boot carries takes the
 /// bot over; a rename to a handle of the same length then lands, and one to a
