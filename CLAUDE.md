@@ -437,7 +437,7 @@ verb outside these grants is a ticket to the EM.
   does to every text a model reads (`scripts/served-texts changes`), and the
   step goes red when it cannot render them. The reviewer reads that difference
   and says so in the read. `make check` also lints the migrations:
-  `baseline-1.sql` is the whole starting schema, and each later file holds one
+  `baseline-2.sql` is the whole starting schema, and each later file holds one
   change.
 - **A test must travel the path it claims to exercise.** Calling a function
   directly proves the function, not that it is wired to anything. Assert that
