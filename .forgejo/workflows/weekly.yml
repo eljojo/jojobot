@@ -30,7 +30,8 @@ jobs:
           nix develop -c make size SIZE_ARGS="--weekly --tasks target/bar/tasks.json --slow target/bar/slow.txt --last-tools target/served-texts/week-old/tools.md"
 
   # **The boot store grown afresh, over the cached one.** Its cache key covers only
-  # what decides its bytes, so this run finds a change the key does not see.
+  # what decides its bytes, so this run grows it again, and a growth that a change
+  # the key does not see has broken fails here.
   fresh-growth:
     runs-on: nix
     timeout-minutes: 90
@@ -49,6 +50,6 @@ jobs:
       - name: Grown store
         run: nix develop -c python3 scripts/prepare-boot-store --fresh
         env:
-          UPGRADE_FIXTURE_DIR: target/upgrade-fixture/rows-store
+          UPGRADE_FIXTURE_DIR: target/upgrade-fixture
           BOOT_STORE_DIR: target/boot-store
           TOKEN: ${{ forgejo.token }}

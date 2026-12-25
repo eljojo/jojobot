@@ -4,6 +4,7 @@
 //! with finished runs written by the bar's own recorder, so the expectation is
 //! read from the shape the bar leaves, never from a made-up file.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1057,22 +1058,35 @@ fn targeted_dispatch_plan_refuses_the_cases_that_restore_the_grown_store() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// **The weekly run grows the store afresh**, from the copy the gate grows it
-/// from, so a change the key does not see is found within a week.
+/// **The weekly run grows the store afresh**, from the store the full runs grow
+/// it from, so a growth that a change breaks fails within a week.
 #[test]
 fn the_weekly_run_grows_the_store_afresh() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let text = fs::read_to_string(root.join(".forgejo/workflows/weekly.yml")).unwrap();
+    let read = |name: &str| fs::read_to_string(root.join(".forgejo/workflows").join(name)).unwrap();
+    let text = read("weekly.yml");
     let job = workflow_job(&text, "fresh-growth");
     let lines: Vec<&str> = job.lines().map(str::trim).collect();
     for wanted in [
         "run: nix develop -c python3 scripts/prepare-upgrade-fixture",
         "run: nix develop -c python3 scripts/prepare-boot-store --fresh",
-        "UPGRADE_FIXTURE_DIR: target/upgrade-fixture/rows-store",
         "BOOT_STORE_DIR: target/boot-store",
     ] {
         assert!(lines.contains(&wanted), "missing {wanted}: {job}");
     }
+    let fixtures = |job: &str| -> BTreeSet<String> {
+        job.lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("UPGRADE_FIXTURE_DIR:"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let gate = read("pull-request.yml");
+    assert_eq!(
+        fixtures(&job),
+        fixtures(&workflow_job(&gate, "boot-store")),
+        "{job}"
+    );
 }
 
 /// A `cargo` that lists no test binary and succeeds at everything else. The
