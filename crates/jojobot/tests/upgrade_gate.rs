@@ -770,6 +770,8 @@ async fn boots_on_a_restored_store(fixture_dir: &str, restored: Restored) {
     second.stop().await;
     let after_second = dump_store(&state_dir).await;
     if after_first != after_second {
+        let after_first = String::from_utf8_lossy(&after_first);
+        let after_second = String::from_utf8_lossy(&after_second);
         let changed: Vec<String> = after_first
             .lines()
             .zip(after_second.lines())
@@ -1166,10 +1168,10 @@ fn dolt_home_in(state_dir: &std::path::Path) -> std::path::PathBuf {
     home
 }
 
-/// **The whole store as text**, dumped by the store's own tool from the
+/// **The whole store as bytes**, dumped by the store's own tool from the
 /// directory the binary keeps it in, with no binary running. The same dump the
 /// recording is made with, so two of them compare row for row.
-async fn dump_store(state_dir: &std::path::Path) -> String {
+async fn dump_store(state_dir: &std::path::Path) -> Vec<u8> {
     let database_dir = state_dir.join("db").join("jojobot");
     assert!(
         database_dir.join(".dolt").is_dir(),
@@ -1193,7 +1195,7 @@ async fn dump_store(state_dir: &std::path::Path) -> String {
         "dolt dump failed: {}",
         String::from_utf8_lossy(&dump.stderr)
     );
-    let text = std::fs::read_to_string(database_dir.join("gate-compare.sql"))
+    let text = std::fs::read(database_dir.join("gate-compare.sql"))
         .expect("the dump is where dolt put it");
     let _ = std::fs::remove_file(database_dir.join("gate-compare.sql"));
     text
