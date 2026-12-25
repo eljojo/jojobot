@@ -136,14 +136,14 @@ async fn the_real_server_binary_serves_a_store_a_previous_process_already_wrote_
 }
 
 #[tokio::test]
-async fn the_real_server_binary_covers_the_claims_import_with_a_snapshot_at_boot() {
-    let state_dir = jojobot_adapters::testing::scratch_path("jojobot-real-binary-import");
+async fn the_real_server_binary_covers_the_log_it_begins_with_a_snapshot_at_boot() {
+    let state_dir = jojobot_adapters::testing::scratch_path("jojobot-real-binary-fresh-log");
     std::fs::create_dir_all(&state_dir).expect("a scratch directory");
     let scratch = Scratch(state_dir.clone());
     let store_port = free_port();
 
-    // Judge report row 583 uses the supported fresh-log boot. The first boot
-    // must snapshot its import before serving, even if it is killed immediately.
+    // The first boot of an empty store begins its log. It takes a snapshot of it
+    // before it serves, so a kill right after leaves a log the snapshot covers.
     let mut seeding_server = Dolt::start(&state_dir.join("db"), store_port)
         .await
         .expect("the store comes up");
@@ -173,25 +173,25 @@ async fn the_real_server_binary_covers_the_claims_import_with_a_snapshot_at_boot
 
     let first = boot("first").await;
     assert!(
-        said(&first, "imported today's claims into the event log"),
-        "the first boot ran the import:\n{}",
+        said(&first, "began the event log of an empty store"),
+        "the first boot began the log:\n{}",
         first.join("\n")
     );
     assert!(
         said(&first, "snapshot taken after import"),
-        "the first boot covered the import with a snapshot:\n{}",
+        "the first boot covered the new log with a snapshot:\n{}",
         first.join("\n")
     );
 
     let second = boot("second").await;
     assert!(
-        said(&second, "claims import: already done"),
-        "the second boot found the import done:\n{}",
+        !said(&second, "began the event log of an empty store"),
+        "the second boot found the log begun:\n{}",
         second.join("\n")
     );
     assert!(
         !said(&second, "snapshot taken after import"),
-        "a boot whose import was done took a snapshot for it:\n{}",
+        "a boot that began no log took a snapshot for it:\n{}",
         second.join("\n")
     );
 

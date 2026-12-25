@@ -50,10 +50,13 @@ async fn a_boot_logs_the_time_of_every_step_that_touches_the_store() {
     let scratch = Scratch(path.clone());
     let port = free_port();
 
-    // Leave real teaching history for the next boot.
+    // Leave a store with a begun log and real teaching history for the next boot.
     let (mut prior, _) = jojobot_adapters::dolt::Dolt::ready(&path, free_port())
         .await
         .unwrap();
+    let world = jojobot_adapters::testing::TestStore::open(prior.pool()).await;
+    world.writer().drain().await;
+    drop(world);
     let writer = jojobot_adapters::writer::Writer::default();
     let (teaching, keeper) =
         jojobot_adapters::teaching_log::serving_kept(prior.pool(), writer.clone())
@@ -96,21 +99,21 @@ async fn a_boot_logs_the_time_of_every_step_that_touches_the_store() {
         );
     }
 
-    // **A boot whose import is still owed fills the search index after the import.**
-    // The State holds no claims until the import has run, and a scan before it reads
-    // the store one thing at a time: minutes over a store of thousands of things.
+    // **A boot fills the search index after it has settled the log.** A log this
+    // boot begins holds no State until then, and a scan before it reads the store
+    // one thing at a time: minutes over a store of thousands of things.
     let at = |step: &str| {
         text.find(&format!("step=\"{step}\""))
             .unwrap_or_else(|| panic!("no line names the step {step}"))
     };
     assert!(
         at("claims-import") < at("startup-passes"),
-        "startup-passes ran before the claims import finished:\n{text}"
+        "startup-passes ran before the log was settled:\n{text}"
     );
     for step in ["search-memory", "search-mail-and-runs"] {
         assert!(
             at("claims-reconcile") < at(step),
-            "the {step} fill ran before the import finished:\n{text}"
+            "the {step} fill ran before the claims reconcile finished:\n{text}"
         );
     }
 
