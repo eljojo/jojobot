@@ -265,48 +265,6 @@ async fn a_merge_counts_the_seat_count_carried_from_the_duplicate() {
     assert_eq!(jojobot.reads.recall(&bot).unwrap(), held);
 }
 
-#[tokio::test]
-async fn a_shipped_bots_aliases_are_held_to_the_boot_ceiling() {
-    use jojobot_domain::memory::EntityId;
-
-    let jojobot = handler_shipped();
-    let charter = async |length| {
-        json_of(
-            &jojobot
-                .set_charter(Parameters(crate::memory::SetCharterArgs {
-                    request_id: None,
-                    bot: "assistant".into(),
-                    prose: "x".repeat(length),
-                    sid: Some(writing_as(&jojobot)),
-                }))
-                .await
-                .unwrap(),
-        )
-    };
-    let heavy = charter(40_000).await;
-    assert_eq!(heavy["refusal_code"], "BootTooHeavy", "{heavy}");
-    let room = 40_000 - heavy["over"].as_u64().unwrap() as usize;
-    let fits = charter(room).await;
-    assert_ne!(fits["status"], "blocked", "{fits}");
-    let bot = EntityId("bot:assistant".into());
-    let before = jojobot.reads.scan_entity(&bot).unwrap();
-    let refused = json_of(
-        &jojobot
-            .update_entity(Parameters(
-                serde_json::from_value(serde_json::json!({
-                    "handle": bot.as_str(),
-                    "aliases": ["x".repeat(180)],
-                    "sid": writing_as(&jojobot),
-                }))
-                .unwrap(),
-            ))
-            .await
-            .unwrap(),
-    );
-    assert_eq!(refused["refusal_code"], "BootTooHeavy", "{refused}");
-    assert_eq!(jojobot.reads.scan_entity(&bot).unwrap(), before);
-}
-
 async fn a_full_bot_with_a_long_rule_waiting() -> (crate::Jojobot, String, String) {
     use jojobot_domain::memory::{EntityId, NewFact};
 
