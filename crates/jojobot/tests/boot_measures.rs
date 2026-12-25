@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt_log::DoltLog;
 use jojobot_adapters::log_snapshot::take_snapshot;
-use jojobot_adapters::testing::{Scratch, free_port, split_sql_statements};
+use jojobot_adapters::testing::{Scratch, free_port, load_dump};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::{BatchId, LogStore, Position, SealedBatch};
 use jojobot_domain::teaching::events::{RunId, TeachingEvent};
@@ -502,14 +502,14 @@ async fn replay_dump(name: &str, fixture: &str) -> Scratch {
     let mut store = Dolt::start(&state.0.join("db"), free_port())
         .await
         .expect("a store comes up to receive the recording");
-    let dump = std::fs::read_to_string(format!("{fixture}/doltdump.sql"))
-        .unwrap_or_else(|e| panic!("reading {fixture}/doltdump.sql: {e}"));
-    for statement in split_sql_statements(&dump) {
-        sqlx::raw_sql(sqlx::AssertSqlSafe(statement.as_str()))
-            .execute(store.pool())
-            .await
-            .unwrap_or_else(|e| panic!("replaying the recording failed on:\n{statement}\n{e}"));
-    }
+    // **The store's own client loads the dump**, as the upgrade gate does: a recorded
+    // snapshot is raw bytes, so the dump is not text.
+    load_dump(
+        store.port(),
+        &state.0.join("dolt-home"),
+        std::path::Path::new(&format!("{fixture}/doltdump.sql")),
+    )
+    .await;
     store.stop().await;
     state
 }
@@ -907,8 +907,8 @@ fn dump_grown_store(grown: &Scratch, out: &std::path::Path, counts: &str) {
     // The dump tool keeps its configuration under a home directory of its own.
     let home = grown.0.join("dolt-home");
     std::fs::create_dir_all(&home).expect("a directory for the dump tool's configuration");
-    // **The dump is read as text, and a compressed snapshot is not text.** Every
-    // case that restores it takes its own snapshot, so none is carried.
+    // **Every case that restores the dump takes its own snapshot**, so none is
+    // carried.
     let cleared = Command::new("dolt")
         .env("DOLT_ROOT_PATH", &home)
         .args(["sql", "-q", "DELETE FROM log_snapshot"])
