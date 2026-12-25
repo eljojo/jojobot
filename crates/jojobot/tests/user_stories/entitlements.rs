@@ -139,7 +139,7 @@ async fn reading_the_thing_says_who_holds_what_gets_them_in() {
     nothing
         .says("\"count\":0")
         .says("held_note")
-        .never_says("\"standing\":\"live\"");
+        .never_says("\"liveness\":\"live\"");
 }
 
 /// **A record that only mentions a thing is not read as a rule about it.**
