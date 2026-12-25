@@ -12,6 +12,62 @@ use super::dsl::Story;
 use super::rule_seats::{fill_the_ceiling_with_a_charter, rule};
 
 #[tokio::test]
+async fn a_star_measures_the_input_padding_that_the_store_removes() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let fits = fill_the_ceiling_with_a_charter(&s, "bot:gamma").await;
+    let starred = |content: &str| {
+        json!({"subject":"bot:gamma","content":content,
+        "provenance":"testimony","fields":{"starred":"true"}})
+    };
+    let heavy = s.refused("capture", starred("Rule.")).await.json();
+    let room = fits - heavy["over"].as_u64().unwrap();
+    s.call(
+        "set_charter",
+        json!({"bot":"bot:gamma","prose":"x".repeat(room as usize)}),
+    )
+    .await;
+    let padded = s.refused("capture", starred("  Rule.  ")).await.json();
+    assert_eq!(padded["floor"], 28_004, "{padded}");
+    assert_eq!(padded["over"], 4, "{padded}");
+    let address = s.call("capture", starred("Rule.")).await.field("address");
+    let held = s
+        .call(
+            "recall",
+            json!({"subject":"bot:gamma","facts":true,"reship":true}),
+        )
+        .await
+        .json();
+    let stored = held["objects"][0]["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fact| fact["address"] == address)
+        .unwrap();
+    assert_eq!(stored["content"], "Rule.");
+    let weighed = s
+        .refused(
+            "set_charter",
+            json!({"bot":"bot:gamma","prose":"x".repeat(40_000)}),
+        )
+        .await
+        .json();
+    let charter = weighed["floor_parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|part| part["part"] == "charter")
+        .unwrap()["characters"]
+        .as_u64()
+        .unwrap();
+    let actual = weighed["floor"].as_u64().unwrap() - charter + room + 2;
+    assert!(
+        actual <= 28_000,
+        "the stored boot floor is {actual}: {weighed}"
+    );
+}
+
+#[tokio::test]
 async fn a_creation_without_settings_counts_an_unstored_rule_at_the_boot_limit() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
     let budget = 28_000_u64;
