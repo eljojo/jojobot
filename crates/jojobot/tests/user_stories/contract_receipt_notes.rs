@@ -43,9 +43,9 @@ async fn a6b_each_served_call_reads_one_teaching_snapshot() {
     let stack = crate::support::log_stack::LogStack::boot(Clock::default()).await;
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(
-                Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-            )
+            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
+                jojobot_domain::log::testing::InMemoryLog::default(),
+            ))
             .await
             .unwrap()
             .with_writer(stack.harness.writer()),
