@@ -11,6 +11,17 @@ use super::boot::slug;
 use super::dsl::Story;
 use super::rule_seats::{fill_the_ceiling_with_a_charter, rule};
 
+fn creation_aliases(width: u64) -> Vec<String> {
+    (0..160)
+        .map(|index| {
+            let length = width / 160 + u64::from(index < width % 160);
+            let alias = format!("{index:03}{}", "x".repeat(length as usize));
+            assert!(alias.len() <= 200);
+            alias
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn a_star_measures_the_input_padding_that_the_store_removes() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
@@ -73,7 +84,7 @@ async fn a_creation_without_settings_counts_an_unstored_rule_at_the_boot_limit()
     let budget = 28_000_u64;
     let creation = |width: u64, sets: bool| {
         let mut args = json!({"kind":"bot","handle":"gamma","name":"Gamma",
-            "source":"user-named","aliases":["x".repeat(width as usize)]});
+            "source":"user-named","aliases":creation_aliases(width)});
         if sets {
             args["sets"] = json!({"rank":"1"});
         }
@@ -118,7 +129,7 @@ async fn a_creation_whose_stored_boot_is_too_large_is_refused_with_or_without_se
     let (_story, s) = Story::begin_with_session("bot:otto").await;
     for sets in [false, true] {
         let mut args = json!({"kind":"bot","handle":"gamma","name":"Gamma",
-            "source":"user-named","aliases":["x".repeat(28_000)]});
+            "source":"user-named","aliases":creation_aliases(28_000)});
         if sets {
             args["sets"] = json!({"rank":"1"});
         }
