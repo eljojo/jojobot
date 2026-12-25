@@ -134,12 +134,16 @@ async fn a_second_pick_up_inside_the_lease_is_refused_after_a_restart() {
     let (_, first) = quiet.call("start_here", ask.clone()).await;
     first.expect("the first pick-up takes the run");
 
+    quiet.settle_counts().await;
     // On the clock the pick-up was stamped on, so the refusal is judged a second
     // after the pick-up and not on a stamp that lies in the future of the server.
     let again = after(&quiet, 2).await;
     again.refused_at_the_door("start_here", ask.clone()).await;
     // The positive: the same name takes the run once the lease has run out.
     let later = after(&again, 4).await;
+    // The earlier server's counts reach the log here at the latest. One that lands after
+    // the newer server has booted leaves it behind the log, and its key write is refused.
+    again.settle_counts().await;
     let (_, second) = later.call("start_here", ask).await;
     second.expect("the name takes a run that has been quiet for the lease");
 }
