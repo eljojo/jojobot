@@ -307,6 +307,103 @@ async fn a_shipped_bots_aliases_are_held_to_the_boot_ceiling() {
     assert_eq!(jojobot.reads.scan_entity(&bot).unwrap(), before);
 }
 
+async fn a_full_bot_with_a_long_rule_waiting() -> (crate::Jojobot, String, String) {
+    use jojobot_domain::memory::{EntityId, NewFact};
+
+    let jojobot = crate::mailboxes::testing::mailbox_handler();
+    make_bot(&jojobot, "gamma").await;
+    let seats = capture_ok(
+        &jojobot,
+        crate::memory::CaptureArgs {
+            sets: Some([("rule_seats".into(), "2".into())].into()),
+            ..capture_args("bot:gamma", "Carries two rules.")
+        },
+    )
+    .await;
+    let seats = seats["address"].as_str().unwrap().to_string();
+    let bot = EntityId("bot:gamma".into());
+    let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
+    let mut short = String::new();
+    for content in ["x".repeat(20_000), "Keep the rack tidy.".into()] {
+        let mut new = NewFact::about(bot.clone(), content, today);
+        new.fields.insert("starred".into(), "true".into());
+        short = jojobot
+            .writes
+            .capture(new)
+            .await
+            .unwrap()
+            .written()
+            .unwrap()
+            .address()
+            .to_string();
+    }
+    let lowered = json_of(
+        &jojobot
+            .update_fact(Parameters(crate::memory::update_fact::UpdateFactArgs {
+                fields: Some([("rule_seats".into(), "1".into())].into()),
+                ..update_args(&seats)
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_ne!(lowered["status"], "blocked", "{lowered}");
+    assert_eq!(jojobot.reads.fields(&bot).unwrap()["rule_seats"], "1");
+    let charter = async |length| {
+        json_of(
+            &jojobot
+                .set_charter(Parameters(crate::memory::SetCharterArgs {
+                    request_id: None,
+                    bot: bot.to_string(),
+                    prose: "x".repeat(length),
+                    sid: Some(writing_as(&jojobot)),
+                }))
+                .await
+                .unwrap(),
+        )
+    };
+    let heavy = charter(40_000).await;
+    assert_eq!(heavy["refusal_code"], "BootTooHeavy", "{heavy}");
+    let fits = charter(40_000 - heavy["over"].as_u64().unwrap() as usize).await;
+    assert_ne!(fits["status"], "blocked", "{fits}");
+    (jojobot, seats, short)
+}
+
+#[tokio::test]
+async fn clearing_a_seat_count_measures_the_default_seats() {
+    let (jojobot, seats, _) = a_full_bot_with_a_long_rule_waiting().await;
+    let bot = jojobot_domain::memory::EntityId("bot:gamma".into());
+    let before = jojobot.reads.recall(&bot).unwrap();
+    let refused = json_of(
+        &jojobot
+            .update_fact(Parameters(crate::memory::update_fact::UpdateFactArgs {
+                clear_fields: Some(vec!["rule_seats".into()]),
+                ..update_args(&seats)
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(refused["refusal_code"], "BootTooHeavy", "{refused}");
+    assert_eq!(jojobot.reads.recall(&bot).unwrap(), before);
+}
+
+#[tokio::test]
+async fn archiving_a_seated_rule_measures_the_rule_that_takes_its_seat() {
+    let (jojobot, _, short) = a_full_bot_with_a_long_rule_waiting().await;
+    let bot = jojobot_domain::memory::EntityId("bot:gamma".into());
+    let before = jojobot.reads.recall(&bot).unwrap();
+    let refused = json_of(
+        &jojobot
+            .update_fact(Parameters(crate::memory::update_fact::UpdateFactArgs {
+                status: Some("archived".into()),
+                ..update_args(&short)
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(refused["refusal_code"], "BootTooHeavy", "{refused}");
+    assert_eq!(jojobot.reads.recall(&bot).unwrap(), before);
+}
+
 /// **A bot already over the ceiling stays repairable by a write that does not
 /// grow it.** Entities are added until the snapshot every boot carries takes the
 /// bot over; a rename to a handle of the same length then lands, and one to a
