@@ -461,6 +461,8 @@ inputs = [
     'crates/jojobot/tests/boot_measures/recorder.rs',
     'crates/jojobot/tests/record_upgrade_fixture.rs',
     'crates/jojobot/tests/record_upgrade_fixture/mail.rs',
+    # The client the grower writes its seed through.
+    'crates/jojobot-exercise/src/surface.rs',
     'crates/jojobot-adapters/src/claims_log/codec.rs',
     'crates/jojobot-adapters/src/dolt_log.rs',
     'crates/jojobot-adapters/src/writer/sql.rs',
@@ -482,7 +484,6 @@ unused_source = [
     'crates/jojobot-adapters/src/writer/publish.rs',
     'crates/jojobot-domain/src/mailbox.rs',
     'crates/jojobot-domain/src/log/claims/reads.rs',
-    'crates/jojobot-exercise/src/surface.rs',
     'crates/jojobot-mcp/src/lib.rs',
     'crates/jojobot-mcp/release-notes/deploy-9.3.3/alpha.md',
     'crates/jojobot-ports/src/lib.rs',
