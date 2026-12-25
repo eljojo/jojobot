@@ -218,6 +218,11 @@ jobs:
         env:
           UPGRADE_FIXTURE_DIR: target/upgrade-fixture
           TOKEN: ${{ forgejo.token }}
+      # The last deployed build reads a store this checkout upgraded, from the
+      # copy the module keeps.
+      - name: Store copy across the upgrade
+        if: ${{ steps.plan.outputs.fast != 'true' }}
+        run: scripts/stop-with-siblings nix develop -c scripts/prove-store-copy
       - name: Grown store
         if: ${{ steps.plan.outputs.fast != 'true' }}
         run: scripts/stop-with-siblings nix develop -c python3 scripts/prepare-boot-store

@@ -368,6 +368,15 @@ in
       # choice — see `doltPackage`.
       path = [ cfg.doltPackage ];
 
+      # **A build that cannot start stops after ten tries**, with a wait that
+      # grows between them (`RestartSteps` below). The server exits when the
+      # login issuer does not answer, so the tries have to outlast an issuer
+      # that is late after a reboot. The service manager counts every start
+      # inside the window, not only failed ones in a row.
+      # `systemctl reset-failed jojobot` clears the count.
+      startLimitBurst = 10;
+      startLimitIntervalSec = 3600;
+
       environment = {
         JOJOBOT_BIND = "${cfg.listenAddress}:${toString cfg.port}";
       }
@@ -384,9 +393,34 @@ in
 
       serviceConfig = {
         Type = "simple";
+        # **A checked copy of the store is kept before a new build starts over
+        # it** (`store-copy.sh`, beside this file). The last two copies are in
+        # `/var/lib/jojobot/store-copies`, each named by the time it was made
+        # and the build that last ran on it. A build does not start when its
+        # copy cannot be made or checked, or when there is no room for one; no
+        # copy is deleted to make room.
+        #
+        # **The way back.** An upgrade changes the store, so an old build needs
+        # the copy, and what was written after the copy was made is lost.
+        #
+        #   1. `systemctl stop jojobot`
+        #   2. move `/var/lib/jojobot/db` aside
+        #   3. `cp -a /var/lib/jojobot/store-copies/TIME-SOURCE /var/lib/jojobot/db`
+        #   4. only then switch the host to the old build
+        #   5. `systemctl reset-failed jojobot` if the start limit was reached
+        #
+        # A build from before this step runs no check, so from the first deploy
+        # that carries it the order above is the only guard. After it, an old
+        # build refuses to start over a store that a newer one used. Two failed
+        # releases in a row push out the older copy.
+        ExecStartPre = "${pkgs.runtimeShell} ${./store-copy.sh} ${cfg.package}";
+        # The copy counts against the start timeout.
+        TimeoutStartSec = "15min";
         ExecStart = "${cfg.package}/bin/jojobot";
         Restart = "on-failure";
         RestartSec = "5s";
+        RestartSteps = 5;
+        RestartMaxDelaySec = "5min";
 
         # **A stop signals the server alone.** The default, `control-group`,
         # signals every process of the unit at once, so the store dies at the

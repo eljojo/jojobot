@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# CI proves the way back with the last deployed build: it fills a store, the
+# module's copy step runs, this checkout upgrades the store, and the deployed
+# build reads the copy that was put back. See
+# crates/jojobot/tests/store_copy_upgrade.rs.
+set -euo pipefail
+
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+    echo "PROOF REFUSED: old releases are built only in CI" >&2
+    exit 2
+fi
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The last deployed tag, chosen as scripts/prepare-upgrade-fixture chooses it.
+TAG="$(git -C "$REPO_ROOT" -c versionsort.suffix=-pre tag --list 'deploy-*' \
+    --sort=-version:refname | sed -n 1p)"
+if [ -z "$TAG" ]; then
+    echo "PROOF REFUSED: no deployed tag is available" >&2
+    exit 1
+fi
+WORKTREE_DIR="$(mktemp -d)"
+
+cleanup() {
+    cd "$REPO_ROOT"
+    git worktree remove --force "$WORKTREE_DIR" 2>/dev/null || rm -rf "$WORKTREE_DIR"
+}
+trap cleanup EXIT
+
+echo "building $TAG in a detached worktree at $WORKTREE_DIR"
+git -C "$REPO_ROOT" worktree add --detach "$WORKTREE_DIR" "$TAG^{commit}"
+# The tag's own flake and a target directory of its own, as the recording does.
+(cd "$WORKTREE_DIR" && nix develop -c env CARGO_TARGET_DIR="$WORKTREE_DIR/target" cargo build -p jojobot --locked)
+
+cd "$REPO_ROOT"
+STORE_COPY_OLD_BINARY="$WORKTREE_DIR/target/debug/jojobot" \
+    cargo test -p jojobot --test store_copy_upgrade --locked -- --ignored --nocapture

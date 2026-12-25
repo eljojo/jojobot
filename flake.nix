@@ -455,6 +455,38 @@
               test ${builtins.toJSON (named.RUST_LOG == "debug")} = true
               touch $out
             '';
+          # **The unit copies the store before the server, stops after ten
+          # starts with a growing wait and gives the copy time.** Evaluation is all that
+          # proves the service manager's limits and the unit's sandbox.
+          storeCopyModule =
+            let
+              unit =
+                (nixpkgs.lib.nixosSystem {
+                  inherit system;
+                  modules = [
+                    self.nixosModules.default
+                    {
+                      boot.isContainer = true;
+                      system.stateVersion = "26.05";
+                      services.jojobot = {
+                        enable = true;
+                        allowNoAuth = true;
+                        package = jojobot;
+                        doltPackage = dolt;
+                      };
+                    }
+                  ];
+                }).config.systemd.services.jojobot;
+              before = unit.serviceConfig.ExecStartPre;
+            in
+            assert nixpkgs.lib.hasSuffix "store-copy.sh ${jojobot}" before;
+            assert unit.startLimitBurst == 10;
+            assert unit.startLimitIntervalSec == 3600;
+            assert unit.serviceConfig.RestartSec == "5s";
+            assert unit.serviceConfig.RestartSteps == 5;
+            assert unit.serviceConfig.RestartMaxDelaySec == "5min";
+            assert unit.serviceConfig.TimeoutStartSec == "15min";
+            pkgs.runCommand "jojobot-store-copy-module" { } "touch $out";
           # The unit uses the memory cap's default and an instance's override.
           memoryModule =
             let

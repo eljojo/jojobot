@@ -200,14 +200,15 @@ fn a_restart_of_the_same_build_copies_nothing() {
 }
 
 #[test]
-fn a_new_build_that_fails_three_times_leaves_the_first_copy_untouched() {
+fn a_new_build_that_fails_ten_times_leaves_the_first_copy_untouched() {
     let state = State::with_a_store("store-copy-retries");
     state.started("alpha");
     let first = state.copy();
     let kept = bytes_under(&first);
 
-    for word in ["bart", "lisa", "maggie"] {
-        state.sql(&format!("insert into event_log values ('{word}')"));
+    // Nine retries: the unit allows ten starts.
+    for retry in 1..10 {
+        state.sql(&format!("insert into event_log values ('bart-{retry}')"));
         state.started("alpha");
     }
 
