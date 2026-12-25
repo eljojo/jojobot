@@ -115,6 +115,34 @@ async fn an_edit_with_a_bad_seat_count_aimed_at_no_claim_is_refused_for_the_coun
     }
 }
 
+/// **A write that does not plan is not a boot check that passed.** The claim the edit names
+/// does not exist.
+/// Sabotage: answer a planning error with no refusal.
+#[tokio::test]
+async fn a_boot_check_of_a_write_that_does_not_plan_is_not_a_pass() {
+    let (healthy, _) = healthy_and_down(Down::Nothing);
+    make_bot(&healthy, "gamma").await;
+    let address = jojobot_domain::memory::FactAddress {
+        home: gamma(),
+        local: jojobot_domain::memory::FactId("f999".into()),
+    };
+    let patch = jojobot_domain::memory::FactPatch {
+        content: Some("a rule".into()),
+        ..Default::default()
+    };
+    let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
+    let checked = healthy
+        .edit_boot_check(&address, &patch, &gamma(), &reads)
+        .await;
+    assert!(
+        matches!(
+            checked,
+            Some(jojobot_domain::memory::MemoryError::UnknownFact { .. })
+        ),
+        "{checked:?}"
+    );
+}
+
 fn names_gamma_unmeasured(reads: &crate::memory::reads_left::ReadsLeft) -> bool {
     reads
         .block_layers()
