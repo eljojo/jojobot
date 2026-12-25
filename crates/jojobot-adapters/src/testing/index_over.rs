@@ -266,6 +266,11 @@ impl IndexOver {
         over
     }
 
+    /// The index itself, to change before anything else holds it.
+    pub fn index_mut(&mut self) -> &mut FullTextIndex {
+        Arc::get_mut(&mut self.index).expect("nothing else holds the index yet")
+    }
+
     /// The index, for a search port over it.
     pub fn index(&self) -> Arc<FullTextIndex> {
         self.index.clone()

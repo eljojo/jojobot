@@ -492,6 +492,134 @@ async fn a_failed_reload_after_a_session_ingest_is_made_up_by_the_retry() {
     assert!(!found("ferretonly"), "the old beat is still served");
 }
 
+/// The longest a step of the merge race waits for tantivy's threads.
+const MERGE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Holds a merge at its first write until the case opens it.
+#[derive(Debug, Default)]
+struct MergeGate {
+    /// Whether a merge arrived, and whether it may go on.
+    state: std::sync::Mutex<(bool, bool)>,
+    moved: std::sync::Condvar,
+}
+
+impl MergeGate {
+    /// Stops a merge thread here. Every other thread goes through.
+    fn pass(&self) {
+        let on_a_merge = std::thread::current()
+            .name()
+            .is_some_and(|name| name.starts_with("merge_thread_"));
+        if on_a_merge {
+            let mut state = self.state.lock().expect("the gate");
+            state.0 = true;
+            self.moved.notify_all();
+            let _open = self
+                .moved
+                .wait_timeout_while(state, MERGE_WAIT, |state| !state.1)
+                .expect("the gate");
+        }
+    }
+
+    /// Whether a merge arrived at the gate.
+    fn holds_a_merge(&self) -> bool {
+        let state = self.state.lock().expect("the gate");
+        let (state, _) = self
+            .moved
+            .wait_timeout_while(state, MERGE_WAIT, |state| !state.0)
+            .expect("the gate");
+        state.0
+    }
+
+    fn open(&self) {
+        self.state.lock().expect("the gate").1 = true;
+        self.moved.notify_all();
+    }
+}
+
+/// A RAM directory whose merges go through a [`MergeGate`].
+#[derive(Debug, Clone)]
+struct GatedDirectory {
+    files: tantivy::directory::RamDirectory,
+    gate: std::sync::Arc<MergeGate>,
+}
+
+impl tantivy::directory::Directory for GatedDirectory {
+    fn get_file_handle(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<
+        std::sync::Arc<dyn tantivy::directory::FileHandle>,
+        tantivy::directory::error::OpenReadError,
+    > {
+        self.files.get_file_handle(path)
+    }
+
+    fn delete(&self, path: &std::path::Path) -> Result<(), tantivy::directory::error::DeleteError> {
+        self.files.delete(path)
+    }
+
+    fn exists(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<bool, tantivy::directory::error::OpenReadError> {
+        self.files.exists(path)
+    }
+
+    fn open_write(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<tantivy::directory::WritePtr, tantivy::directory::error::OpenWriteError> {
+        self.gate.pass();
+        self.files.open_write(path)
+    }
+
+    fn atomic_read(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<Vec<u8>, tantivy::directory::error::OpenReadError> {
+        self.files.atomic_read(path)
+    }
+
+    fn atomic_write(&self, path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+        self.files.atomic_write(path, data)
+    }
+
+    fn sync_directory(&self) -> std::io::Result<()> {
+        self.files.sync_directory()
+    }
+
+    fn watch(
+        &self,
+        watch_callback: tantivy::directory::WatchCallback,
+    ) -> tantivy::Result<tantivy::directory::WatchHandle> {
+        self.files.watch(watch_callback)
+    }
+}
+
+/// Moves a new index onto a [`GatedDirectory`], with the same schema and analyzers.
+fn gate_the_merges(index: &mut FullTextIndex) -> std::sync::Arc<MergeGate> {
+    let gate = std::sync::Arc::new(MergeGate::default());
+    let directory = GatedDirectory {
+        files: tantivy::directory::RamDirectory::create(),
+        gate: gate.clone(),
+    };
+    let mut gated = tantivy::Index::create(
+        directory,
+        index.index.schema(),
+        tantivy::IndexSettings::default(),
+    )
+    .expect("the gated index");
+    gated.set_tokenizers(index.index.tokenizers().clone());
+    index.writer = std::sync::RwLock::new(gated.writer(15_000_000).expect("its writer"));
+    index.reader = gated
+        .reader_builder()
+        .reload_policy(tantivy::ReloadPolicy::Manual)
+        .try_into()
+        .expect("its reader");
+    index.index = gated;
+    gate
+}
+
 /// **A merge that loses its source segment to a commit logs tantivy's warning
 /// and loses no document.** Tantivy merges small segments in the background. A
 /// commit that deletes every document of a segment a merge is reading removes
@@ -504,8 +632,8 @@ async fn a_failed_reload_after_a_session_ingest_is_made_up_by_the_retry() {
 /// nothing was reproduced; and afterwards every document written is found, and
 /// every document deleted is not, so the race is shown to cost no document. It
 /// writes through the index's own mail path, which commits the way every write
-/// here commits. The race is a matter of timing, so it writes rounds until the
-/// warning shows, up to a bound.
+/// here commits. **The merge is held while the deleting commit lands**, so the
+/// order of the two does not depend on which thread is faster.
 #[test]
 fn a_merge_that_loses_its_source_segment_logs_a_warning_and_loses_no_document() {
     use tantivy::collector::Count;
@@ -516,37 +644,42 @@ fn a_merge_that_loses_its_source_segment_logs_a_warning_and_loses_no_document() 
     const BATCH: usize = 1000;
     let logged = log_sink();
     let before = logged.text().matches(RACE).count();
-    let index = index_of(vec![]);
+    let mut index = index_of(vec![]);
+    let gate = gate_the_merges(index.index_mut());
 
+    // Eight commits of one segment each are what tantivy's merge policy merges.
     let mut live: Vec<Message> = Vec::new();
-    let mut deleted: Vec<Message> = Vec::new();
-    let mut rounds = 0;
+    for batch in 0..8 {
+        for n in 0..BATCH {
+            live.push(message(
+                &format!("{batch}-{n}"),
+                "pm",
+                "dev",
+                None,
+                "the kiln is relined and the damper is hand cut",
+                MessageState::New,
+            ));
+        }
+        index
+            .post(&live, &live[live.len() - BATCH..])
+            .expect("ingest");
+    }
+    assert!(
+        gate.holds_a_merge(),
+        "no merge started, so nothing can lose"
+    );
+    // The first batch goes, so its segment has no live document left.
+    let deleted: Vec<Message> = live.drain(0..BATCH).collect();
+    index.post(&live, &deleted).expect("ingest");
+    gate.open();
+
+    let asked = std::time::Instant::now();
     while logged.text().matches(RACE).count() == before {
         assert!(
-            rounds < 30,
-            "no merge lost its source segment in {rounds} rounds, so nothing was reproduced"
+            asked.elapsed() < MERGE_WAIT,
+            "no merge lost its source segment, so nothing was reproduced"
         );
-        let last: Vec<Message> = std::mem::take(&mut live);
-        index.post(&[], &last).expect("ingest");
-        for batch in 0..8 {
-            for n in 0..BATCH {
-                live.push(message(
-                    &format!("{rounds}-{batch}-{n}"),
-                    "pm",
-                    "dev",
-                    None,
-                    "the kiln is relined and the damper is hand cut",
-                    MessageState::New,
-                ));
-            }
-            index
-                .post(&live, &live[live.len() - BATCH..])
-                .expect("ingest");
-        }
-        // The first batch goes, so its segment has no live document left.
-        deleted = live.drain(0..BATCH).collect();
-        index.post(&live, &deleted).expect("ingest");
-        rounds += 1;
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 
     let text = logged.text();
@@ -554,6 +687,7 @@ fn a_merge_that_loses_its_source_segment_logs_a_warning_and_loses_no_document() 
         text.contains("segment_ids:"),
         "the warning comes after the list of segment ids tantivy holds: {text}"
     );
+    index.reader.reload().expect("the reader reloads");
     let searcher = index.reader.searcher();
     let found = |message: &Message| {
         let term = Term::from_field_text(index.fields.message_id, message.id.as_str());
