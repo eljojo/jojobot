@@ -34,5 +34,12 @@ cd "$REPO_ROOT"
 export UPGRADE_FIXTURE_DIR="$REPO_ROOT/target/old-backup-fixture"
 # It writes the store of release 9.3.5 under rows-store, beside the last deploy's.
 python3 scripts/prepare-upgrade-fixture
+LOG="$WORKTREE_DIR/old-backup.log"
 OLD_BACKUP_MIDDLE_BINARY="$WORKTREE_DIR/target/debug/jojobot" \
-    cargo test -p jojobot --test upgrade_gate --locked -- --ignored --nocapture old_backup
+    cargo test -p jojobot --test upgrade_gate --locked -- --ignored --nocapture old_backup \
+    2>&1 | tee "$LOG"
+# A filter that selects no case passes, so both cases must have run.
+if ! grep -q '^test result: ok\. 2 passed' "$LOG"; then
+    echo "PROOF REFUSED: the two old-backup cases did not both pass" >&2
+    exit 1
+fi
