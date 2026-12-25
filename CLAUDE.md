@@ -374,7 +374,8 @@ verb outside these grants is a ticket to the EM.
   run), and cites that run by id and sha. The full bar runs once per change,
   at the carry (rules 501, 622). **In CI a job that goes red stops its sibling
   jobs** (`scripts/stop-with-siblings`: exit 75, "stopped: <job> failed
-  first"), so a stopped job in a red run is unproven, never passed.
+  first"), so a stopped job in a red run is unproven, never passed. A red
+  `own-crates` or `memory` job stops no sibling.
 - **The size ratchet** (`size-ratchet.toml`, checked by `bar size`): a file over
   `cap` lines (5,000) is red and a new one is refused; over 2,000 is yellow and
   warns. **Any file may grow when the change honestly needs it, with the reason
@@ -387,11 +388,14 @@ verb outside these grants is a ticket to the EM.
   **Forgejo CI runs them**: a push to a working branch starts no run. The EM
   dispatches `branch.yml` on the exact head, which runs `static`, then `make
   report` (the check, less the slow jobs its recorded history lets go) and
-  `make rooms`; a dispatch can name the `report` or the `rooms` job alone. A
+  `make rooms`, with a `boot-store` job that feeds `report`; a dispatch can
+  name the `report` or the `rooms` job alone. A dispatch that names neither
+  also runs `own-crates`, the tests of the crates the branch touches. A
   pull request to
   `main` runs `static` and `build`, then `check`, `rooms` and `year` side by
   side — the three checks `main` requires, so renaming a job drops a requirement; a `boot-store` job
-  beside them feeds `check`, and every run ends with `artifact-cleanup`, which holds no check and deletes
+  beside them feeds `check`; a `benchmark` job and a `memory` job hold no
+  required check; and every run ends with `artifact-cleanup`, which holds no check and deletes
   the run's large artifacts (`scripts/wait-run` reads the verdict without waiting for it). Every run keeps
   `target/bar/*.log`. Release QA is `pull-request.yml` dispatched on the exact head with `release`
   set, never on a dev host: the pull request's jobs plus `make nix-build` and

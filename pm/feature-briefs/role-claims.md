@@ -22,7 +22,7 @@
 
 **A claim on a role that another bot carries is refused**, naming the bot that carries it and offering to boot as that bot. A session that names the wrong bot is a mistake, and the answer says how to fix it rather than seating it somewhere it does not belong. A role no bot carries stays free to claim.
 
-**A bot marked `requires_agent` names its agent, with or without a claim.**
+**A bot marked `requires_agent` names its agent, with or without a claim.** Only the operator's code goes without one.
 
 ## Where a role lives
 
