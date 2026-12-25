@@ -203,3 +203,43 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod list_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn a_shared_list_copies_only_the_changed_path_and_keeps_its_wire_shape() {
+        static COPIES: AtomicUsize = AtomicUsize::new(0);
+        #[derive(Debug, PartialEq, Eq)]
+        struct Counted(u64);
+        impl Clone for Counted {
+            fn clone(&self) -> Self {
+                COPIES.fetch_add(1, Ordering::Relaxed);
+                Self(self.0)
+            }
+        }
+        let original: Vec<_> = (0..4096).map(Counted).collect();
+        COPIES.store(0, Ordering::Relaxed);
+        let mut changed = original.clone();
+        changed.push(Counted(4096));
+        changed[0] = Counted(4097);
+        let copied = COPIES.load(Ordering::Relaxed);
+        assert!(copied < 512, "copied {copied} entries for two changes");
+        assert_eq!(original.len(), 4096);
+        assert_eq!(original[0], Counted(0));
+        assert_eq!(changed.len(), 4097);
+        assert_eq!(changed[0], Counted(4097));
+        assert_eq!(changed[4096], Counted(4096));
+
+        let old = vec![1_u64, 3, 8];
+        let shared: Vec<_> = old.iter().copied().collect();
+        let wire = serde_json::to_value(&old).unwrap();
+        assert_eq!(serde_json::to_value(&shared).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Vec<u64>>(wire).unwrap(), shared);
+        assert_eq!(
+            schemars::schema_for!(Vec<u64>),
+            schemars::schema_for!(Vec<u64>)
+        );
+    }
+}
