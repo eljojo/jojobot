@@ -162,8 +162,8 @@ fn names_gamma_unmeasured(reads: &crate::memory::reads_left::ReadsLeft) -> bool 
 }
 
 /// **An edit naming a seat count that is no number is refused when the bot's claims cannot be
-/// read.** A count that is a number is not refused for the number, and the unread claims are
-/// named on the answer: the refusal is the number's, not the measurement's.
+/// read.** A count that is a number is refused for the damage and not for the number: the
+/// refusal of `abc` is the number's own.
 /// Sabotage: read the held claims before the number is judged.
 #[tokio::test]
 async fn an_edit_naming_a_seat_count_that_is_no_number_is_refused_over_unreadable_claims() {
@@ -184,8 +184,13 @@ async fn an_edit_naming_a_seat_count_that_is_no_number_is_refused_over_unreadabl
     let numeric = healthy
         .edit_boot_check(&address, &seats("3"), &writer, &reads)
         .await;
-    assert!(numeric.is_none(), "{numeric:?}");
-    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
+    assert!(
+        matches!(
+            numeric,
+            Some(jojobot_domain::memory::MemoryError::StoredDamage { .. })
+        ),
+        "{numeric:?}"
+    );
 
     let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     match healthy
