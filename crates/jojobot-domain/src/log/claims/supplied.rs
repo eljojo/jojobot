@@ -364,15 +364,10 @@ fn retire_what_the_build_dropped(
         // stale overlay would return over a later edit when the handle comes back.
         for key in held.overlay_keys_of(&identity).into_keys() {
             let key = KeyId(key);
+            // A clear takes a key off only from the claim that holds it, and the
+            // newest write can be another claim's.
             let Some(holder) = held
-                .streams
-                .get(&(identity.clone(), key.clone()))
-                .and_then(|stream| {
-                    stream
-                        .iter()
-                        .rev()
-                        .find(|write| crate::memory::reaches_the_thing(write.class))
-                })
+                .holding_write(&identity, &key)
                 .map(|write| write.record.clone())
             else {
                 continue;
@@ -383,7 +378,7 @@ fn retire_what_the_build_dropped(
                 ordinal: held.next_ordinal(&identity, &key),
                 key,
                 class: WriteClass::Sets,
-                write: FieldValue::Removed,
+                write: FieldValue::Clear,
                 targets: vec![],
             }));
         }
