@@ -398,3 +398,142 @@ fn stood_for_is_named_on_the_verbs_own_description() {
         "stood_for carries no schema description of its own: {schema}"
     );
 }
+
+/// A walk into one thing reads the documents of what links to it, and of
+/// nothing else.
+#[tokio::test]
+async fn an_inbound_walk_reads_no_document_of_a_thing_that_does_not_link_in() {
+    let mut jojobot = crate::harness::handler_shipped();
+    let acting = run_on(&jojobot, "2026-03-15").await;
+    make_bot(&jojobot, "delta").await;
+    work_with(&jojobot, "work:alpha", &[("owner", "bot:otto")]).await;
+    work_with(&jojobot, "work:gamma", &[("owner", "bot:delta")]).await;
+    let reads = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    jojobot.reads = jojobot.reads.clone().with_subject_fault({
+        let reads = reads.clone();
+        move |name, subject| {
+            if name == "recall" {
+                reads.lock().unwrap().push(subject.to_string());
+            }
+            Ok(())
+        }
+    });
+
+    let answer = recall_json(
+        &jojobot,
+        RecallArgs {
+            follow: Some(FollowArgs {
+                direction: Some("in".into()),
+                ..no_follow()
+            }),
+            sid: Some(acting),
+            ..recall_args("bot:otto")
+        },
+    )
+    .await;
+
+    let connected = answer["objects"][0]["connected"]
+        .as_array()
+        .expect("a walk nests what it reaches");
+    assert!(
+        connected.iter().any(|object| object["id"] == "work:alpha"),
+        "{answer}"
+    );
+    let reads = reads.lock().unwrap();
+    assert!(reads.iter().any(|read| read == "work:alpha"), "{reads:?}");
+    assert!(!reads.iter().any(|read| read == "work:gamma"), "{reads:?}");
+}
+
+/// A link written between the pass that finds the candidates and the reads of
+/// their documents is still in the answer: the walk reads what it left out.
+// The hook joins the write, so the write needs a worker the hook does not hold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_inbound_walk_answers_a_link_written_while_it_reads() {
+    let mut jojobot = crate::harness::handler_shipped();
+    let acting = run_on(&jojobot, "2026-03-15").await;
+    make_bot(&jojobot, "delta").await;
+    work_with(&jojobot, "work:alpha", &[("owner", "bot:otto")]).await;
+    work_with(&jojobot, "work:gamma", &[("owner", "bot:delta")]).await;
+    let writer = jojobot.clone();
+    let sid = acting.clone();
+    let written = std::sync::atomic::AtomicBool::new(false);
+    jojobot.reads = jojobot
+        .reads
+        .clone()
+        .with_subject_fault(move |name, subject| {
+            if name == "recall"
+                && subject == "work:alpha"
+                && !written.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                let (writer, sid) = (writer.clone(), sid.clone());
+                tokio::task::block_in_place(|| {
+                    std::thread::spawn(move || {
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .expect("a runtime for the write")
+                            .block_on(capture_ok(
+                                &writer,
+                                CaptureArgs {
+                                    sid: Some(sid),
+                                    ..capture_args("work:gamma", "it waits on @bot:otto")
+                                },
+                            ));
+                    })
+                    .join()
+                    .expect("the write lands");
+                });
+            }
+            Ok(())
+        });
+
+    let answer = recall_json(
+        &jojobot,
+        RecallArgs {
+            follow: Some(FollowArgs {
+                direction: Some("in".into()),
+                ..no_follow()
+            }),
+            sid: Some(acting),
+            ..recall_args("bot:otto")
+        },
+    )
+    .await;
+
+    let connected = answer["objects"][0]["connected"]
+        .as_array()
+        .expect("a walk nests what it reaches");
+    assert!(
+        connected.iter().any(|object| object["id"] == "work:gamma"),
+        "{answer}"
+    );
+}
+
+/// A thing that links in and cannot be read is named under `unreadable`.
+#[tokio::test]
+async fn an_inbound_walk_names_a_thing_that_links_in_and_cannot_be_read() {
+    let mut jojobot = crate::harness::handler_shipped();
+    let acting = run_on(&jojobot, "2026-03-15").await;
+    work_with(&jojobot, "work:alpha", &[("owner", "bot:otto")]).await;
+    jojobot.reads = jojobot.reads.clone().with_subject_fault(|name, subject| {
+        if name == "recall" && subject == "work:alpha" {
+            return Err(MemoryError::Store("alpha does not read".into()));
+        }
+        Ok(())
+    });
+
+    let answer = recall_json(
+        &jojobot,
+        RecallArgs {
+            follow: Some(FollowArgs {
+                direction: Some("in".into()),
+                ..no_follow()
+            }),
+            sid: Some(acting),
+            ..recall_args("bot:otto")
+        },
+    )
+    .await;
+
+    assert_eq!(answer["unreadable"][0]["handle"], "work:alpha", "{answer}");
+}

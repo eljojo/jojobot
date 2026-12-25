@@ -3551,9 +3551,7 @@ async fn walk_past(
         key_check::check_whole_selection(store, &entities, sessions, &declarations, query).await?;
     }
 
-    let mut unreadable_scans = BTreeMap::new();
-    let mut facts_held = BTreeMap::new();
-    let mut read_revisions = BTreeMap::new();
+    let mut reading = Reading::default();
 
     let shells_only = window.is_some() && can_use_shells(select);
     let mut selection_question = query.clone();
@@ -3586,15 +3584,7 @@ async fn walk_past(
                 .filter(|entity| chosen.contains(&entity.id))
                 .collect();
             for entity in masked_candidates {
-                let doc = read_doc(
-                    store,
-                    entity,
-                    query,
-                    &mut unreadable_scans,
-                    &mut facts_held,
-                    &mut read_revisions,
-                )
-                .await?;
+                let doc = read_doc(store, entity, query, &mut reading).await?;
                 if resolve_keys(
                     kinds,
                     std::slice::from_ref(&doc),
@@ -3663,17 +3653,7 @@ async fn walk_past(
                 .iter()
                 .filter(|entity| query.select.counts_as_left_out(entity))
             {
-                left_out.push(
-                    read_doc(
-                        store,
-                        entity,
-                        query,
-                        &mut unreadable_scans,
-                        &mut facts_held,
-                        &mut read_revisions,
-                    )
-                    .await?,
-                );
+                left_out.push(read_doc(store, entity, query, &mut reading).await?);
             }
             if !left_out.is_empty() {
                 let counted =
@@ -3706,8 +3686,28 @@ async fn walk_past(
             Some(decision) => replacement_chain(store, &entities, decision).await?,
             None => Vec::new(),
         };
+        // **A walk into one thing reads what can link to it and nothing else.** Every
+        // other thing stands as its shell.
+        let into = match (&resolved_subject, &query.follow) {
+            (Some(root), Some(follow))
+                if follow.direction() == Direction::In
+                    && follow.keeping.iter().all(|f| f.tree.is_none())
+                    && select.candidates.is_none()
+                    && select.near.is_none()
+                    && sessions.is_empty()
+                    && drops.is_none() =>
+            {
+                store.linking_into(root, follow.depth)
+            }
+            _ => None,
+        };
         let wanted: HashSet<&EntityId> = entities
             .iter()
+            .filter(|e| {
+                into.as_ref().is_none_or(|(_, into)| {
+                    into.contains(&e.id) || !e.browsable() || e.kind == super::EntityKind::DECISION
+                })
+            })
             .filter(|e| match &select.candidates {
                 Some(candidates) => candidates.contains(&e.id) || select.counts_as_left_out(e),
                 None => {
@@ -3759,19 +3759,19 @@ async fn walk_past(
                 continue;
             }
             if wanted.contains(&entity.id) {
-                scanned.push(
-                    read_doc(
-                        store,
-                        entity,
-                        query,
-                        &mut unreadable_scans,
-                        &mut facts_held,
-                        &mut read_revisions,
-                    )
-                    .await?,
-                );
+                scanned.push(read_doc(store, entity, query, &mut reading).await?);
             } else {
                 scanned.push(DocScan::shell(entity));
+            }
+        }
+        // A write since the sample may link from a thing left out, so a read at
+        // another revision is followed by the reads of all the others.
+        if into.is_some_and(|(at, _)| reading.revisions.values().any(|read| *read != at)) {
+            for doc in &mut scanned {
+                let left = doc.entity.as_ref().filter(|e| !wanted.contains(&e.id));
+                if let Some(entity) = left.cloned() {
+                    *doc = read_doc(store, &entity, query, &mut reading).await?;
+                }
             }
         }
         resolve_keys(
@@ -3795,10 +3795,7 @@ async fn walk_past(
         });
     }
     for object in &mut found.objects {
-        fill_read_revisions(object, &read_revisions);
-        if let Some(count) = facts_held.get(&object.entity.id) {
-            object.facts_held = *count;
-        }
+        reading.fill(object);
     }
     // **The history is read after the shape is decided**, once per object in
     // the answer: the walk cannot know which objects it will return, and a read
@@ -3812,13 +3809,6 @@ async fn walk_past(
     // walk that did not ask for facts has none on any object, so this counts
     // nothing on it either: the signal follows `include.facts` on its own
     // rather than needing a flag of its own. See [`Object::fact_revisions`].
-    for object in found
-        .objects
-        .iter_mut()
-        .filter(|object| !shells_only && !dropped_ids.contains(&object.entity.id))
-    {
-        fill_revision_counts(store, object).await;
-    }
     // **How old what each object holds is**, read for every object in the
     // answer. A store that cannot say, or does not hold the object, leaves it
     // without an age; a plain read is never refused over one. A read that asks
@@ -3829,6 +3819,7 @@ async fn walk_past(
         .iter_mut()
         .filter(|object| !shells_only && !dropped_ids.contains(&object.entity.id))
     {
+        fill_revision_counts(store, object).await;
         fill_ages(store, object).await;
     }
     if let Some(window) = &window
@@ -3861,15 +3852,7 @@ async fn walk_past(
         while let Some((_, at)) = head.pop() {
             passed += 1;
             let mut object = if shells_only {
-                let doc = read_doc(
-                    store,
-                    &candidates[at].entity,
-                    query,
-                    &mut unreadable_scans,
-                    &mut facts_held,
-                    &mut read_revisions,
-                )
-                .await?;
+                let doc = read_doc(store, &candidates[at].entity, query, &mut reading).await?;
                 let Some(mut object) = resolve_keys(
                     kinds,
                     std::slice::from_ref(&doc),
@@ -3882,16 +3865,13 @@ async fn walk_past(
                 .pop() else {
                     continue;
                 };
-                if let Some(count) = facts_held.get(&object.entity.id) {
-                    object.facts_held = *count;
-                }
                 fill_revision_counts(store, &mut object).await;
                 fill_ages(store, &mut object).await;
                 object
             } else {
                 candidates[at].clone()
             };
-            fill_read_revisions(&mut object, &read_revisions);
+            reading.fill(&mut object);
             let last = room.takes((window.size_of)(&object));
             found.objects.push(object);
             // The object that takes the total past the room is read and kept: it
@@ -3912,9 +3892,9 @@ async fn walk_past(
         query,
     )?;
     if !shells_only {
-        found.unreadable_parents = parents_of(&unreadable_scans, &entities);
+        found.unreadable_parents = parents_of(&reading.unreadable, &entities);
     }
-    found.unreadable_scans = unreadable_scans;
+    found.unreadable_scans = reading.unreadable;
     Ok(found)
 }
 
@@ -3952,15 +3932,30 @@ fn fields_of_the_dropped(
         .collect())
 }
 
+/// What reading documents finds beside them, by handle.
+#[derive(Default)]
+struct Reading {
+    unreadable: BTreeMap<EntityId, MemoryError>,
+    facts_held: BTreeMap<EntityId, usize>,
+    revisions: BTreeMap<EntityId, u64>,
+}
+
+impl Reading {
+    fn fill(&self, object: &mut Object) {
+        fill_read_revisions(object, &self.revisions);
+        if let Some(count) = self.facts_held.get(&object.entity.id) {
+            object.facts_held = *count;
+        }
+    }
+}
+
 /// **One entity's document, read from the store**: its records, its prose when
 /// asked for, and its fields.
 async fn read_doc(
     store: &Reads,
     entity: &Entity,
     query: &GraphQuery,
-    unreadable_scans: &mut BTreeMap<EntityId, MemoryError>,
-    facts_held: &mut BTreeMap<EntityId, usize>,
-    read_revisions: &mut BTreeMap<EntityId, u64>,
+    reading: &mut Reading,
 ) -> Result<DocScan, MemoryError> {
     // **A thing the State cannot serve is named, and the rest of the walk is served**
     // (rule 130): its records, fields and scan are all the same refusal.
@@ -3978,7 +3973,7 @@ async fn read_doc(
     let document = match store.graph_document(&entity.id, reads_facts) {
         Ok(document) => document,
         Err(error) => {
-            unreadable_scans.insert(entity.id.clone(), error);
+            reading.unreadable.insert(entity.id.clone(), error);
             return Ok(DocScan::shell(entity));
         }
     };
@@ -3997,7 +3992,7 @@ async fn read_doc(
             (scanned, fields)
         }
         Err(error) => {
-            unreadable_scans.insert(entity.id.clone(), error);
+            reading.unreadable.insert(entity.id.clone(), error);
             (None, store.fields(&entity.id)?)
         }
     };
@@ -4010,8 +4005,8 @@ async fn read_doc(
         .and_then(|doc| doc.entity.as_ref())
         .unwrap_or(entity)
         .clone();
-    facts_held.insert(entity.id.clone(), count);
-    read_revisions.insert(entity.id.clone(), revision);
+    reading.facts_held.insert(entity.id.clone(), count);
+    reading.revisions.insert(entity.id.clone(), revision);
     let mut field_links = scanned
         .as_ref()
         .map(|doc| doc.field_links.clone())

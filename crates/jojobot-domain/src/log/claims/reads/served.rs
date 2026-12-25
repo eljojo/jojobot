@@ -4,8 +4,11 @@
 //! of each ([`State::entity`], [`State::fact`]). The prose of the page rides on
 //! the object as metadata, and the owner is none.
 
-use super::super::State;
+use std::collections::{HashMap, HashSet};
+
+use super::super::{ClaimBody, State};
 use crate::log::ObjectId;
+use crate::memory::mention;
 use crate::memory::search::DocScan;
 use crate::memory::unmapped::UnmappedClaim;
 use crate::memory::{Edge, EntityId, FactAddress, FactId, types::DeclaredType};
@@ -132,6 +135,72 @@ impl State {
         edges
     }
 
+    /// **A claim a merge left behind**, under the handle the folded thing answers to
+    /// now, with the number of the merge that folded it.
+    fn left_unmapped(&self, claim: &ClaimBody) -> UnmappedClaim {
+        let home = &claim.home;
+        let merge = self.merge_log.iter().find(|entry| &entry.folded == home);
+        UnmappedClaim {
+            address: FactAddress::new(self.handle_worn_by(home), FactId(claim.label.clone())),
+            merge_no: merge.map_or(0, |entry| entry.number),
+        }
+    }
+
+    /// **The things that can link into `root`** within `depth` links and the one past
+    /// them, by every claim and every write that names a thing. An older write or a
+    /// retracted claim may admit a thing that links no longer: the walk decides the
+    /// links from the documents.
+    pub(in crate::log::claims) fn linking_into(
+        &self,
+        root: &ObjectId,
+        depth: usize,
+    ) -> HashSet<ObjectId> {
+        let claims: Vec<&ClaimBody> = self.all_records().map(|(_, held)| &held.claim).collect();
+        let texts: Vec<&str> = claims
+            .iter()
+            .flat_map(|c| std::iter::once(c.content.as_str()).chain(c.details.as_deref()))
+            .collect();
+        let known = self.roster_for(&texts);
+        let mut into: HashMap<&ObjectId, Vec<&ObjectId>> = HashMap::new();
+        for claim in claims {
+            let details = claim.details.as_deref();
+            let (content, details) =
+                mention::rendered_words(&known.kinds, &claim.content, details, &known.known);
+            let named = mention::served_names(&known.kinds, &content, details.as_deref());
+            let targets = named
+                .iter()
+                .filter_map(|name| self.resolve(&name.0))
+                .chain(claim.edge.iter().map(|(_, object)| object))
+                .chain(&claim.refs);
+            for target in targets {
+                let from = self.survivor(&claim.home);
+                into.entry(self.survivor(target)).or_default().push(from);
+            }
+        }
+        for ((subject, _), writes) in &self.streams {
+            for write in writes {
+                let home = self.records.get(&write.record).map(|held| &held.claim.home);
+                for target in &write.targets {
+                    let from = std::iter::once(subject).chain(home);
+                    into.entry(self.survivor(target))
+                        .or_default()
+                        .extend(from.map(|from| self.survivor(from)));
+                }
+            }
+        }
+        let mut found = HashSet::from([root.clone()]);
+        let mut ring = vec![root.clone()];
+        for _ in 0..=depth {
+            ring = ring
+                .iter()
+                .flat_map(|at| into.get(at).into_iter().flatten())
+                .filter(|from| found.insert((**from).clone()))
+                .map(|from| (*from).clone())
+                .collect();
+        }
+        found
+    }
+
     /// **The claims of a thing that cannot be served**, listed in no event of the
     /// merge that left them under it: only these are built, and no claim of the
     /// thing is.
@@ -149,20 +218,7 @@ impl State {
         });
         unmapped
             .into_iter()
-            .map(|(_, held)| {
-                let home = &held.claim.home;
-                UnmappedClaim {
-                    address: FactAddress::new(
-                        self.handle_worn_by(home),
-                        FactId(held.claim.label.clone()),
-                    ),
-                    merge_no: self
-                        .merge_log
-                        .iter()
-                        .find(|entry| &entry.folded == home)
-                        .map_or(0, |entry| entry.number),
-                }
-            })
+            .map(|(_, held)| self.left_unmapped(&held.claim))
             .collect()
     }
 
@@ -228,22 +284,7 @@ impl State {
         let unmapped = thing
             .unmapped
             .iter()
-            .map(|(_, held)| {
-                let home = &held.claim.home;
-                UnmappedClaim {
-                    // Under the handle the folded thing answers to now, and the
-                    // number of the merge that folded it.
-                    address: FactAddress::new(
-                        self.handle_worn_by(home),
-                        FactId(held.claim.label.clone()),
-                    ),
-                    merge_no: self
-                        .merge_log
-                        .iter()
-                        .find(|entry| &entry.folded == home)
-                        .map_or(0, |entry| entry.number),
-                }
-            })
+            .map(|(_, held)| self.left_unmapped(&held.claim))
             .collect();
         Some((
             DocScan {

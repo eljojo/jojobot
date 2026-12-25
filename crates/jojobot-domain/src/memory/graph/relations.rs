@@ -62,52 +62,30 @@ impl Ctx<'_> {
             direction,
             retracted,
         };
-        match direction {
-            Direction::Out => {
-                let mut reached: Vec<(Via, EntityId)> = Vec::new();
-                let mut things_read: Vec<&EntityId> = Vec::new();
-                for f in from {
-                    if !f.fields.contains_key(key) {
-                        continue;
-                    }
-                    if folded(f) {
-                        if !things_read.contains(&&f.subject) {
-                            things_read.push(&f.subject);
-                            reached.extend(
-                                held_now(&f.subject)
-                                    .into_iter()
-                                    .map(|handle| (via(false), handle)),
-                            );
-                        }
-                        continue;
-                    }
-                    let retracted = f.status == FactStatus::Archived;
-                    reached.extend(own(f).into_iter().map(|handle| (via(retracted), handle)));
+        // Going out asks the claims of this thing, and going in asks every claim.
+        let asked = match direction {
+            Direction::Out => from,
+            Direction::In => &self.all,
+        };
+        let mut reached: Vec<(Via, EntityId)> = Vec::new();
+        let mut things_read: Vec<&EntityId> = Vec::new();
+        for f in asked.iter().filter(|f| f.fields.contains_key(key)) {
+            let (handles, retracted) = if !folded(f) {
+                (own(f), f.status == FactStatus::Archived)
+            } else if things_read.contains(&&f.subject) {
+                continue;
+            } else {
+                things_read.push(&f.subject);
+                (held_now(&f.subject), false)
+            };
+            match direction {
+                Direction::Out => reached.extend(handles.into_iter().map(|h| (via(retracted), h))),
+                Direction::In if handles.contains(id) => {
+                    reached.push((via(retracted), f.subject.clone()));
                 }
-                reached
-            }
-            Direction::In => {
-                let mut reached: Vec<(Via, EntityId)> = Vec::new();
-                let mut things_read: Vec<&EntityId> = Vec::new();
-                for f in &self.all {
-                    if !f.fields.contains_key(key) {
-                        continue;
-                    }
-                    if folded(f) {
-                        if !things_read.contains(&&f.subject) {
-                            things_read.push(&f.subject);
-                            if held_now(&f.subject).contains(id) {
-                                reached.push((via(false), f.subject.clone()));
-                            }
-                        }
-                        continue;
-                    }
-                    if own(f).contains(id) {
-                        reached.push((via(f.status == FactStatus::Archived), f.subject.clone()));
-                    }
-                }
-                reached
+                Direction::In => {}
             }
         }
+        reached
     }
 }

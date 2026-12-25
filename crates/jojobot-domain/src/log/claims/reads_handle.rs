@@ -19,7 +19,7 @@ mod faults;
 mod held;
 use crate::log::ObjectId;
 pub use held::{ClaimHeld, EntityHeld};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::memory::{
     self as memory, ClaimWrite, Entity, EntityId, EntityVersion, Fact, FactAddress, FactId,
@@ -549,6 +549,24 @@ impl Reads {
                         .then_some(fields)
                 })
                 .collect()
+        })
+    }
+
+    /// The handles `State::linking_into` names for `root`, with the revision they were
+    /// read at. `None` while merge damage stands, which keeps the whole read.
+    pub(crate) fn linking_into(
+        &self,
+        root: &EntityId,
+        depth: usize,
+    ) -> Option<(u64, HashSet<EntityId>)> {
+        self.lent(|state| {
+            let root = state.resolve(&root.0)?;
+            let found = state.linking_into(root, depth);
+            let handles = found.iter().filter_map(|object| state.handle_of(object));
+            state
+                .merge_damage
+                .is_empty()
+                .then(|| (state.read_revision, handles.collect()))
         })
     }
 

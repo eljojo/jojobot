@@ -99,17 +99,9 @@ pub(super) async fn check_whole_selection(
                     .cloned(),
             );
         } else if selected.contains(&entity.id) || walks_by_keys {
-            let mut unreadable = BTreeMap::new();
-            let doc = read_doc(
-                store,
-                entity,
-                &whole,
-                &mut unreadable,
-                &mut BTreeMap::new(),
-                &mut BTreeMap::new(),
-            )
-            .await?;
-            if let Some(error) = unreadable.remove(&entity.id) {
+            let mut reading = Reading::default();
+            let doc = read_doc(store, entity, &whole, &mut reading).await?;
+            if let Some(error) = reading.unreadable.remove(&entity.id) {
                 return Err(error);
             }
             scanned.push(doc);
