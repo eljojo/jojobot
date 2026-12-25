@@ -145,7 +145,7 @@ impl Jojobot {
                 ..fact.clone()
             },
         };
-        let measured = measure_record(&fact, &entity, folded, now, true);
+        let measured = measure_record(&fact, &entity, folded, now);
         Some(jojobot_domain::log::claims::ClaimSize {
             size: measured.size,
             room: measured.room,
@@ -242,7 +242,7 @@ impl Jojobot {
             subject: entity.id.clone(),
             ..fact.clone()
         };
-        measure_record(&served, entity, folded, self.clock().now(), true)
+        measure_record(&served, entity, folded, self.clock().now())
     }
 
     /// **The thing as a read serves it: its row and its folded fields**, in one
@@ -495,20 +495,20 @@ pub(crate) fn read_envelope(kind: &str) -> serde_json::Value {
     })
 }
 
-/// **A record measured as a read of its thing would serve it**, and the room one
-/// part has for it. The one measure: the write refusal asks it of a record about
-/// to land, and the boot asks it of every record already held, so the two cannot
-/// come to disagree about what fits.
-///
-/// `fold_in` says whether the record's own fields still have to be folded onto
-/// the thing: a record about to land has not been, and a stored one has.
-fn measure_record(
-    fact: &Fact,
-    entity: &Entity,
-    mut folded: Fold,
-    now: jiff::Timestamp,
-    fold_in: bool,
-) -> Measured {
+/// **The room for one record beside this thing**, and its row when that is over.
+fn room_beside(entity: &Entity, folded: &Fold) -> (usize, Option<(usize, usize)>) {
+    let (skeleton, rest, widest) = read_of_a_thing(entity, folded);
+    let row_room = record_room(rest, 0, widest);
+    (
+        record_room(rest, skeleton, widest),
+        (skeleton > row_room).then_some((skeleton, row_room)),
+    )
+}
+
+/// **A record as a read of its thing serves it, in characters.** The write
+/// refusal and the boot both ask this, so the two cannot come to disagree about
+/// what fits.
+fn record_size(fact: &Fact, now: jiff::Timestamp) -> usize {
     // Stamped as the widest the store can stamp it, whatever the record
     // carries now: a stamp prints from 20 to 30 characters, and a record
     // that fits only with a short one would stop fitting on the next edit.
@@ -521,23 +521,29 @@ fn measure_record(
     stamped.status = FactStatus::Archived;
     stamped.standing = Standing::Settled;
     stamped.provenance = Provenance::Observation;
-    let fact = &stamped;
-    if fold_in {
-        // The describing keys stay on their claim and never reach the thing.
-        let describing = crate::seed::describing_keys();
-        for (key, value) in &fact.fields {
-            if !describing.contains(key) {
-                folded.insert(key.clone(), value.clone());
-            }
+    let record = crate::memory::wire::fact_json(&stamped, last_day(), Some(WIDEST_REVISION_COUNT));
+    record.to_string().chars().count() + 1
+}
+
+/// **A record about to land, measured beside the thing with its keys folded on.**
+fn measure_record(
+    fact: &Fact,
+    entity: &Entity,
+    mut folded: Fold,
+    now: jiff::Timestamp,
+) -> Measured {
+    // The describing keys stay on their claim and never reach the thing.
+    let describing = crate::seed::describing_keys();
+    for (key, value) in &fact.fields {
+        if !describing.contains(key) {
+            folded.insert(key.clone(), value.clone());
         }
     }
-    let record = crate::memory::wire::fact_json(fact, last_day(), Some(WIDEST_REVISION_COUNT));
-    let (skeleton, rest, widest) = read_of_a_thing(entity, &folded);
-    let row_room = record_room(rest, 0, widest);
+    let (room, row_over) = room_beside(entity, &folded);
     Measured {
-        size: record.to_string().chars().count() + 1,
-        room: record_room(rest, skeleton, widest),
-        row_over: (skeleton > row_room).then_some((skeleton, row_room)),
+        size: record_size(fact, now),
+        room,
+        row_over,
     }
 }
 
@@ -549,10 +555,6 @@ pub struct StoredOver {
     pub thing: String,
     /// The record's address, which an edit reaches it through.
     pub address: String,
-    /// The record as a read serves it, in characters.
-    pub size: usize,
-    /// The most characters of one record the same read can carry.
-    pub room: usize,
 }
 
 /// **What a pass over the stored records found.**
@@ -586,9 +588,8 @@ pub fn stored_records_over_the_ceiling(
         // **The thing's own name, aliases and keys are asked once**, because when
         // they do not fit no record on the thing can, and naming every record
         // for it would be a hundred lines for one cause.
-        let (skeleton, rest, widest) = read_of_a_thing(entity, &doc.fields);
-        let row_room = record_room(rest, 0, widest);
-        if skeleton > row_room {
+        let (room, row_over) = room_beside(entity, &doc.fields);
+        if let Some((skeleton, row_room)) = row_over {
             found.measured += doc.facts.len();
             found
                 .things_over
@@ -601,13 +602,10 @@ pub fn stored_records_over_the_ceiling(
                 continue;
             }
             found.measured += 1;
-            let measured = measure_record(fact, entity, doc.fields.clone(), now, false);
-            if measured.size > measured.room {
+            if record_size(fact, now) > room {
                 found.over.push(StoredOver {
                     thing: entity.id.to_string(),
                     address: fact.address().to_string(),
-                    size: measured.size,
-                    room: measured.room,
                 });
             }
         }
@@ -682,7 +680,6 @@ mod tests {
                 doc.entity.as_ref().expect("the thing"),
                 doc.fields.clone(),
                 now,
-                false,
             );
             let length = if over {
                 28_001
@@ -724,7 +721,6 @@ mod tests {
             doc.entity.as_ref().expect("the thing"),
             doc.fields.clone(),
             now,
-            false,
         );
         assert_eq!(measured.room - measured.size, 1);
         let found = stored_records_over_the_ceiling(&scan, now);

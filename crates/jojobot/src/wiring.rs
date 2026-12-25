@@ -256,30 +256,31 @@ async fn fill_words_search(indexed: &IndexedMemory) {
     }
 }
 
-/// **Name the records the store already holds over the ceiling**, from the scan
-/// the boot just indexed: no second read of the store. The write refusal keeps a
-/// new record from exceeding one answer and nothing else finds the ones that
-/// were written before it, so this is where a person learns they are there.
+/// **Say which stored records no answer can carry whole**, from the scan the boot
+/// just indexed: no second read of the store. The write refusal lets a record in
+/// only where it fits, and keys set on its thing later can take that room.
 ///
-/// One warning per record, naming the thing, the record's address, its size and
-/// the overage; one warning per thing whose own name, aliases and keys do not
-/// fit, since no record on it can. When there are none, one line with the number
-/// of records measured, so that silence is never read as a pass that did not run.
-/// The measure is the write refusal's own.
+/// One line for all such records, with the things that hold the most; one warning
+/// per thing whose own name, aliases and keys do not fit, since no record on it
+/// can. When there are none, one line with the number of records measured, so
+/// that silence is never read as a pass that did not run.
 fn report_stored_records_over_the_ceiling(scan: &[jojobot_domain::memory::search::DocScan]) {
     let found = jojobot_mcp::memory::claim_room::stored_records_over_the_ceiling(
         scan,
         jiff::Timestamp::now(),
     );
-    for record in &found.over {
-        tracing::warn!(
-            thing = %record.thing,
-            address = %record.address,
-            size = record.size,
-            over = record.size - record.room,
-            "STORED RECORD OVER THE CEILING — a read of this thing cannot serve this record \
-             whole in one answer. It was written before the write refusal existed. Nothing is \
-             lost; a person decides whether it is shortened or kept as a page behind a pointer."
+    // The scan holds the records of one thing together.
+    let mut things: Vec<_> = found.over.chunk_by(|a, b| a.thing == b.thing).collect();
+    things.sort_by_key(|records| std::cmp::Reverse(records.len()));
+    if !things.is_empty() {
+        let most = things.iter().take(3);
+        let most = most.map(|held| format!("{} ({})", held[0].thing, held.len()));
+        tracing::info!(
+            records = found.over.len(),
+            things = things.len(),
+            most = %most.collect::<Vec<_>>().join(", "),
+            "stored records over the ceiling: one answer cannot carry them whole beside their \
+             thing's own name, aliases and keys. Nothing is lost."
         );
     }
     for (thing, size, room) in &found.things_over {
