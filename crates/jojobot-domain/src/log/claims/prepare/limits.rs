@@ -145,7 +145,7 @@ pub fn refuses_boot(
             _ => {}
         }
     }
-    bots.retain(|bot| state.object(bot).is_some_and(|body| body.kind.0 == "bot") || events.iter().any(|event| matches!(&event.payload, ClaimEvent::ObjectCreated { object, body } if object == bot && body.kind.0 == "bot")));
+    bots.retain(|bot| state.object(bot).is_some_and(|body| body.kind.0 == "bot") || events.iter().any(|event| matches!(&event.payload, ClaimEvent::ObjectCreated { object, body } | ClaimEvent::ObjectRevised { object, body } if object == bot && body.kind.0 == "bot")));
     if bots.is_empty() {
         return None;
     }
@@ -179,11 +179,11 @@ pub fn refuses_boot(
             continue;
         }
         let before = match state.handle(&bot) {
-            Some(old) => match measure(view, &old) {
+            Some(old) if old.kind() == Some(EntityKind::BOT) => match measure(view, &old) {
                 Some(size) => size.total,
                 None => continue,
             },
-            None => 0,
+            _ => 0,
         };
         let filing = changed
             .iter()
