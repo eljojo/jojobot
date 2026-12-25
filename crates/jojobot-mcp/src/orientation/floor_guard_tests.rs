@@ -340,7 +340,7 @@ async fn a_full_bot_with_a_long_rule_waiting() -> (crate::Jojobot, String, Strin
     let lowered = json_of(
         &jojobot
             .update_fact(Parameters(crate::memory::update_fact::UpdateFactArgs {
-                fields: Some([("rule_seats".into(), "1".into())].into()),
+                sets: Some([("rule_seats".into(), "1".into())].into()),
                 ..update_args(&seats)
             }))
             .await
