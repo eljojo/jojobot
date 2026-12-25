@@ -349,10 +349,10 @@ mod tests {
 
         let old = std::collections::BTreeSet::from([1_u64, 3, 8]);
         let shared: SharedSet<_> = old.iter().copied().collect();
-        let wire = serde_json::to_value(&old).unwrap();
-        assert_eq!(serde_json::to_value(&shared).unwrap(), wire);
+        let wire = serde_json::to_vec(&old).unwrap();
+        assert_eq!(serde_json::to_vec(&shared).unwrap(), wire);
         assert_eq!(
-            serde_json::from_value::<SharedSet<u64>>(wire).unwrap(),
+            serde_json::from_slice::<SharedSet<u64>>(&wire).unwrap(),
             shared
         );
         assert_eq!(
@@ -393,10 +393,10 @@ mod list_tests {
 
         let old = vec![1_u64, 3, 8];
         let shared: SharedList<_> = old.iter().copied().collect();
-        let wire = serde_json::to_value(&old).unwrap();
-        assert_eq!(serde_json::to_value(&shared).unwrap(), wire);
+        let wire = serde_json::to_vec(&old).unwrap();
+        assert_eq!(serde_json::to_vec(&shared).unwrap(), wire);
         assert_eq!(
-            serde_json::from_value::<SharedList<u64>>(wire).unwrap(),
+            serde_json::from_slice::<SharedList<u64>>(&wire).unwrap(),
             shared
         );
         assert_eq!(
