@@ -32,10 +32,9 @@ async fn native_answer_teaching_once(joined: bool) {
     let caller = handler.caller(Some(&reader)).unwrap().unwrap();
     let teachings = std::sync::Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         std::sync::Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(
-                std::sync::Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-                &[],
-            )
+            jojobot_adapters::teaching_log::LoggedTeachings::open(std::sync::Arc::new(
+                jojobot_domain::log::testing::InMemoryLog::default(),
+            ))
             .await
             .unwrap()
             .with_writer(world.writer()),
@@ -118,10 +117,9 @@ async fn s6_interface_counts_the_joined_status_in_the_final_floor() {
     );
     let teachings = std::sync::Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         std::sync::Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(
-                std::sync::Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-                &[],
-            )
+            jojobot_adapters::teaching_log::LoggedTeachings::open(std::sync::Arc::new(
+                jojobot_domain::log::testing::InMemoryLog::default(),
+            ))
             .await
             .unwrap()
             .with_writer(world.writer()),
@@ -276,10 +274,9 @@ async fn s6_interface_native_page(nested: bool) {
     let caller = handler.caller(Some(&reader)).unwrap().unwrap();
     let teachings = std::sync::Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         std::sync::Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(
-                std::sync::Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-                &[],
-            )
+            jojobot_adapters::teaching_log::LoggedTeachings::open(std::sync::Arc::new(
+                jojobot_domain::log::testing::InMemoryLog::default(),
+            ))
             .await
             .unwrap()
             .with_writer(world.writer()),
@@ -416,10 +413,9 @@ async fn s6_delivery_and_status_use_the_call_owners_actual_budget() {
     let posted = send(&handler, "otto", "epsilon", &"x".repeat(1_000)).await;
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(
-                Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-                &[],
-            )
+            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
+                jojobot_domain::log::testing::InMemoryLog::default(),
+            ))
             .await
             .unwrap()
             .with_writer(world.writer()),
@@ -503,10 +499,9 @@ async fn s6_list_runs_keeps_candidates_until_the_final_status_bar() {
     }
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(
-                Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-                &[],
-            )
+            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
+                jojobot_domain::log::testing::InMemoryLog::default(),
+            ))
             .await
             .unwrap()
             .with_writer(world.writer()),
@@ -590,10 +585,9 @@ async fn s6_sent_page_with_status(include_bodies: bool) {
     send(&handler, "otto", "epsilon", "an errand").await;
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(
-                Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-                &[],
-            )
+            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
+                jojobot_domain::log::testing::InMemoryLog::default(),
+            ))
             .await
             .unwrap()
             .with_writer(world.writer()),
@@ -804,10 +798,9 @@ async fn s6_a_post_budgets_its_collected_mail_with_the_status_bar() {
     let fresh = send(&handler, "otto", "epsilon", &"x".repeat(1_000)).await;
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(
-                Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-                &[],
-            )
+            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
+                jojobot_domain::log::testing::InMemoryLog::default(),
+            ))
             .await
             .unwrap()
             .with_writer(world.writer()),

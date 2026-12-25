@@ -1441,10 +1441,9 @@ async fn s6_mail_notice_is_measured_and_acknowledged_with_the_final_answer() {
     );
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(
-                Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-                &[],
-            )
+            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
+                jojobot_domain::log::testing::InMemoryLog::default(),
+            ))
             .await
             .unwrap()
             .with_writer(world.writer()),
@@ -1546,10 +1545,9 @@ async fn s6_mail_notice_holds_only_the_selected_delivery_candidates() {
         );
     }
     handler.teachings = Arc::new(
-        jojobot_adapters::teaching_log::LoggedTeachings::open(
-            Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-            &[],
-        )
+        jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
+            jojobot_domain::log::testing::InMemoryLog::default(),
+        ))
         .await
         .unwrap()
         .with_writer(world.writer()),
@@ -1611,10 +1609,9 @@ async fn s6_interface_alias_teaching_preserves_the_core_field_with_its_name() {
     let sent = send(&handler, "otto", "gamma", "alpha").await;
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(
-                Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-                &[],
-            )
+            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
+                jojobot_domain::log::testing::InMemoryLog::default(),
+            ))
             .await
             .unwrap()
             .with_writer(world.writer()),
@@ -1662,10 +1659,9 @@ async fn s6_read_message_native(history: bool, peek: bool) {
     let reader = if peek { author } else { owner };
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(
-                Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-                &[],
-            )
+            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
+                jojobot_domain::log::testing::InMemoryLog::default(),
+            ))
             .await
             .unwrap()
             .with_writer(world.writer()),
