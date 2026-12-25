@@ -985,9 +985,32 @@ impl Page {
             whole
         } else {
             cut.set(true);
-            let mut kept = Vec::new();
-            let mut cost = 0;
-            for item in candidates {
+            // A record adds more than the notes of a cut page can lose, so a
+            // longer run never fits when a shorter one does not. The longest
+            // run of whole records that fits is found by halving.
+            let cost_of =
+                |count: usize| -> usize { candidates[..count].iter().map(|item| item.cost).sum() };
+            let mut high = (1..=candidates.len())
+                .find(|count| cost_of(*count) > ceiling)
+                .unwrap_or(candidates.len());
+            let mut low = 0;
+            while low < high {
+                let middle = high - (high - low) / 2;
+                if fits(served, &whole[..middle], cost_of(middle)) {
+                    low = middle;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            #[cfg(test)]
+            let low = if super::compose_tests::ONE_AT_A_TIME.get() {
+                0
+            } else {
+                low
+            };
+            let mut kept = whole[..low].to_vec();
+            let mut cost = cost_of(low);
+            for item in &candidates[low..] {
                 let trial: Vec<_> = kept.iter().copied().chain([&item.body]).collect();
                 if fits(served, &trial, cost + item.cost) {
                     kept.push(&item.body);

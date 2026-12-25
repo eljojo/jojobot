@@ -2149,3 +2149,101 @@ fn an_untaught_list_and_an_omitted_layer_share_one_left_out() {
         assert_eq!(left_out.contains("retracted"), listed, "{served}");
     }
 }
+
+// Set to add one record at a time from the first, the answer that halving has
+// to match.
+thread_local! {
+    pub(super) static ONE_AT_A_TIME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A cut page halves to where it starts. It renders far fewer times than it
+/// keeps records, and its bytes are those of adding one record at a time, at
+/// every ceiling.
+#[test]
+fn a_halved_cut_page_answers_as_one_record_at_a_time_does() {
+    let renders = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = renders.clone();
+    let layer = page_layer(
+        (0..200)
+            .map(|at| PageItem::new(json!({"id": at, "pad": "x".repeat(80)})))
+            .collect(),
+        0,
+        usize::MAX,
+        200,
+    )
+    .with_frame(move |_, _| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    let composed = paged(layer, 10_000);
+    let kept = composed.served["entities"].as_array().unwrap().len();
+    assert!((50..200).contains(&kept), "{kept}");
+    let renders = renders.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(renders <= 20, "{renders} renders for {kept} records");
+
+    let record = |at: usize| {
+        let long = [10, 90, 30, 200, 5][at % 5];
+        json!({"id": format!("alpha-{at}"), "body": "x".repeat(long)})
+    };
+    let plain = || {
+        (0..24)
+            .map(|at| PageItem::new(record(at)).named(format!("alpha-{at}")))
+            .collect::<Vec<_>>()
+    };
+    let with_smaller_forms = || {
+        (0..24)
+            .map(|at| {
+                let item = PageItem::new(record(at)).named(format!("alpha-{at}"));
+                if at % 3 == 0 {
+                    item.degrade(json!({"id": format!("alpha-{at}")}))
+                } else {
+                    item
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let framed = page_layer(plain(), 0, usize::MAX, 24).with_frame(|frame, selected| {
+        let characters: usize = selected.iter().map(|item| super::served_len(item)).sum();
+        frame.insert("item_characters".into(), characters.into());
+    });
+    let shapes = [
+        ("plain", page_layer(plain(), 0, usize::MAX, 24)),
+        (
+            "smaller forms",
+            page_layer(with_smaller_forms(), 0, usize::MAX, 24),
+        ),
+        (
+            "read on from an offset",
+            page_layer(plain(), 7, usize::MAX, 31),
+        ),
+        ("a limit below the items", page_layer(plain(), 0, 15, 24)),
+        (
+            "a window of more",
+            page_layer(with_smaller_forms(), 100, 20, 900),
+        ),
+        ("framed", framed),
+        (
+            "left out by id",
+            Layer::items(
+                "messages",
+                Kind::Core,
+                Tier::High,
+                "recall",
+                by_id_page(with_smaller_forms()),
+            ),
+        ),
+    ];
+    for (shape, layer) in shapes {
+        let whole = super::served_len(&paged(layer.clone(), usize::MAX).served);
+        for ceiling in 0..=whole + 1 {
+            let halved = paged(layer.clone(), ceiling);
+            ONE_AT_A_TIME.set(true);
+            let one_at_a_time = paged(layer.clone(), ceiling);
+            ONE_AT_A_TIME.set(false);
+            assert_eq!(
+                halved.served.to_string(),
+                one_at_a_time.served.to_string(),
+                "{shape} at {ceiling}"
+            );
+        }
+    }
+}
