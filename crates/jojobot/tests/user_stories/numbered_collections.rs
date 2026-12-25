@@ -563,3 +563,72 @@ async fn a_number_held_at_founding_stays_reserved_after_retraction() {
     let end = s.recall(COLLECTION).await.json();
     assert_eq!(the_object(&end, COLLECTION)["next_number"], 3);
 }
+
+#[tokio::test]
+async fn a_full_room_can_drop_a_thought_carrying_its_homes_number_without_reusing_it() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    a_numbering_collection(&s).await;
+    s.call(
+        "add_entity",
+        json!({"kind":"bot","handle":"gamma","name":"Gamma",
+        "source":"user-named","parent":COLLECTION,"sets":{"thought_capacity":"1"}}),
+    )
+    .await;
+    let gamma = story.as_bot("bot:gamma").await.asking_whole();
+    let old = gamma
+        .call(
+            "capture",
+            json!({"subject":"bot:gamma","content":"First thought",
+            "provenance":"testimony","shape":"connection","object":COLLECTION,
+            "sets":{"number":"1"}}),
+        )
+        .await
+        .field("address");
+    let full = gamma.recall("bot:gamma").await.json();
+    let bot = the_object(&full, "bot:gamma");
+    assert_eq!(bot["fields"]["number"], "1");
+    assert_eq!(bot["room"]["live"], 1);
+    assert_eq!(bot["room"]["capacity"], 1);
+    gamma
+        .call(
+            "capture",
+            json!({"subject":"bot:gamma","content":"New thought",
+            "provenance":"testimony","shape":"connection","object":COLLECTION,
+            "drop":old,"drop_because":"Replaced by the new thought"}),
+        )
+        .await;
+    let after = gamma.recall("bot:gamma").await.json();
+    let bot = the_object(&after, "bot:gamma");
+    assert!(bot["fields"].get("number").is_none());
+    assert_eq!(bot["room"]["live"], 1);
+    let dropped = bot["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fact| fact["address"] == old)
+        .expect("the dropped thought stays readable");
+    assert_eq!(dropped["status"], "archived");
+    let collection = s.recall(COLLECTION).await.json();
+    assert_eq!(the_object(&collection, COLLECTION)["next_number"], 2);
+    let (kind, slug) = PARKING.split_once(':').unwrap();
+    s.call(
+        "add_entity",
+        json!({"kind":kind,"handle":slug,"name":"Parking",
+        "source":"user-named","parent":COLLECTION}),
+    )
+    .await;
+    s.refused(
+        "capture",
+        json!({"subject":PARKING,"content":"Parking number",
+        "provenance":"testimony","sets":{"number":"1"}}),
+    )
+    .await
+    .says(COLLECTION);
+    s.call(
+        "capture",
+        json!({"subject":PARKING,"content":"Parking number",
+        "provenance":"testimony","sets":{"number":"2"}}),
+    )
+    .await;
+    s.recall(&format!("{COLLECTION}/2")).await.says(PARKING);
+}
