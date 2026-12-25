@@ -165,7 +165,7 @@ async fn a_creation_with_an_invalid_alias_is_refused_before_its_boot_is_measured
         )
         .await
         .json();
-    assert_eq!(refused["refusal_code"], "InvalidEntity", "{refused}");
+    assert_eq!(refused["refusal_code"], "ThingTooLarge", "{refused}");
     s.refused("recall", json!({"subject":"bot:gamma"})).await;
 }
 
