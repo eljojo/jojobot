@@ -257,7 +257,14 @@ async fn session_import_reader_keeps_the_rows_the_legacy_adapter_emits() {
     );
     let mut no_key = rows.clone();
     no_key.sessions[0].insert("key_hash".into(), None);
-    assert!(map_rows(&no_key, &known, &[]).is_err());
+    // The import closes a session that holds no key.
+    let closed = family::State::replay(&map_rows(&no_key, &known, &[]).unwrap()).unwrap();
+    let unkeyed = jojobot_domain::log::SessionCardId(no_key.sessions[0]["id"].clone().unwrap());
+    assert!(
+        !family::session_by_card(&closed, &unkeyed)
+            .unwrap()
+            .takes_writes()
+    );
     let mut duplicate = rows.clone();
     duplicate.keys[0].insert("key_hash".into(), Some("b".repeat(64)));
     assert!(map_rows(&duplicate, &known, &[]).is_err());

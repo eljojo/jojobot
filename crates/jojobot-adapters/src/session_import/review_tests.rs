@@ -122,7 +122,7 @@ async fn session_import_keeps_live_agent_order_when_start_times_tie() {
 }
 
 #[tokio::test]
-async fn session_import_requires_a_current_key_for_a_wrapped_open_window() {
+async fn session_import_closes_a_wrapped_open_window_that_holds_no_key() {
     let pool = crate::testing::legacy_import_database("session_import_open_key")
         .await
         .unwrap();
@@ -142,13 +142,12 @@ async fn session_import_requires_a_current_key_for_a_wrapped_open_window() {
         Some(WrapWindow::Open("wc-alpha".into()).to_stored().as_str())
     );
     let known = known().await;
-    assert!(
-        map_rows(&rows, &known, &[]).is_err(),
-        "an open wrapped run without a key cannot complete import"
-    );
+    let keyless = imported_run(&rows, &known).await;
+    assert_eq!(keyless.state, SessionState::Wrapped);
+    assert!(!keyless.takes_writes());
     let mut with_key = rows.clone();
     with_key.sessions[0].insert("key_hash".into(), Some("a".repeat(64)));
-    assert!(map_rows(&with_key, &known, &[]).is_ok());
+    assert!(imported_run(&with_key, &known).await.takes_writes());
     let mut offered = rows;
     offered.sessions[0].insert("wrap_window".into(), Some("offered wc-alpha".into()));
     assert!(map_rows(&offered, &known, &[]).is_ok());
@@ -208,8 +207,37 @@ async fn session_import_keeps_a_wrapped_void_key_and_its_retired_trail() {
     let mut tx = pool.begin().await.unwrap();
     let open = read_rows(&mut tx).await.unwrap();
     tx.rollback().await.unwrap();
-    assert!(
-        map_rows(&open, &known, &[]).is_err(),
-        "void is not a current verifier for a writable window"
+    // Void is not a current key, so the window it would write through closes.
+    assert!(!imported_run(&open, &known).await.takes_writes());
+}
+
+/// The run held under `abc123` once `rows` are imported and the import completed.
+async fn imported_run(rows: &Rows, known: &[jojobot_domain::memory::Entity]) -> family::Run {
+    let state = family::State::replay(&map_rows(rows, known, &[]).unwrap()).unwrap();
+    assert!(state.import_completed());
+    family::session_by_card(&state, &jojobot_domain::log::SessionCardId("abc123".into())).unwrap()
+}
+
+#[tokio::test]
+async fn session_import_abandons_a_live_run_that_holds_no_key() {
+    let pool = crate::testing::legacy_import_database("session_import_keyless_live")
+        .await
+        .unwrap();
+    let legacy = LegacyRows::new(&pool, begun());
+    legacy.run("abc123", new_run("k3f9")).await;
+    let mut tx = pool.begin().await.unwrap();
+    let rows = read_rows(&mut tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(rows.sessions[0]["state"].as_deref(), Some("active"));
+    assert_eq!(rows.sessions[0]["key_hash"], None);
+    let known = known().await;
+    assert_eq!(
+        imported_run(&rows, &known).await.state,
+        SessionState::Abandoned
     );
+    // A refusal that remains names the run it stopped on.
+    let mut unreadable = rows;
+    unreadable.sessions[0].insert("started_at".into(), Some("invalid".into()));
+    let refusal = map_rows(&unreadable, &known, &[]).unwrap_err().to_string();
+    assert!(refusal.contains("abc123"), "{refusal}");
 }

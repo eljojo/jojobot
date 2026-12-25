@@ -141,6 +141,9 @@ def main():
         output.mkdir(parents=True, exist_ok=True)
         for name in ("doltdump.sql", "ref.txt", "role_holder.txt", "tag.txt", "dump.sha256", "mail_behavior.json", "served_fields.json"):
             shutil.copyfile(cache / name, output / name)
+        # A second store the recorder writes; its gate case fails when it is absent.
+        if (cache / "keyless_dump.sql").is_file():
+            shutil.copyfile(cache / "keyless_dump.sql", output / "keyless_dump.sql")
     print(f"upgrade fixture: ready at {output}; tag {tag}; commit {revision}", flush=True)
 
 

@@ -198,6 +198,21 @@ fn session(
     let served_days = rows_of(served, &card)
         .map(|day| Ok((parsed::<Date>(day, "day")?, parsed::<u64>(day, "chars")?)))
         .collect::<Result<Vec<_>, ImportError>>()?;
+    let mut state = SessionState::from_token(&text(row, "state")?)
+        .ok_or_else(|| ImportError::Row("invalid session state".into()))?;
+    let mut window = window(row)?;
+    let key = key(row)?;
+    // The import cannot complete with a writable run that holds no key. The
+    // source finished such a run at its bot's next boot.
+    let writable = state == SessionState::Active
+        || (state == SessionState::Wrapped && matches!(window, Window::Open(_)));
+    if writable && key.as_ref().is_none_or(|held| held.verifier.is_none()) {
+        if state == SessionState::Active {
+            state = SessionState::Abandoned;
+        }
+        window = Window::Closed;
+        tracing::info!(card, run = %run.0, "the import closed a session that holds no key");
+    }
     Ok(Imported {
         stored_sid: optional(row, "sid"),
         started: Started {
@@ -209,14 +224,13 @@ fn session(
             timezone: optional(row, "timezone"),
             started_on: maybe(row, "started_on")?,
         },
-        state: SessionState::from_token(&text(row, "state")?)
-            .ok_or_else(|| ImportError::Row("invalid session state".into()))?,
+        state,
         agent: optional(row, "agent"),
         stated_day: maybe(row, "stated_day")?,
-        window: window(row)?,
+        window,
         charter_told: maybe(row, "charter_told_at")?,
         displaced_by: optional(row, "displaced_by").map(RunId),
-        key: key(row)?,
+        key,
         entries,
         history,
         unreadable,
@@ -324,7 +338,13 @@ pub fn map_rows(
     let mut sessions = rows.sessions.iter().collect::<Vec<_>>();
     sessions.sort_by(|a, b| cell(a, "id").cmp(&cell(b, "id")));
     for row in sessions {
-        let image = session(&children, row, &names)?;
+        let image = session(&children, row, &names).map_err(|error| match error {
+            ImportError::Row(why) => ImportError::Row(format!(
+                "session {}: {why}",
+                cell(row, "id").unwrap_or_default()
+            )),
+            other => other,
+        })?;
         if !runs.insert(image.started.run.0.clone()) {
             return Err(ImportError::Row("duplicate public run name".into()));
         }

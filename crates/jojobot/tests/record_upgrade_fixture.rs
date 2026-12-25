@@ -244,6 +244,107 @@ async fn record_the_upgrade_fixture() {
     // truly gone — `dolt dump` below needs it released.
     tokio::time::sleep(Duration::from_millis(500)).await;
 
+    let dump = dump_the_store(&state_dir).await;
+
+    // **No default directory.** The gate keeps one fixture per build it proves an
+    // upgrade from, and each deploy adds a directory of its own. A default would
+    // either record over a fixture the gate still reads or create a directory
+    // the gate does not read.
+    let named_dir = std::env::var("UPGRADE_FIXTURE_DIR")
+        .ok()
+        .filter(|dir| !dir.is_empty())
+        .expect("UPGRADE_FIXTURE_DIR names the fixture directory to record into");
+    let fixture_dir = std::path::Path::new(&named_dir);
+    std::fs::create_dir_all(fixture_dir).expect("the fixture directory exists");
+    std::fs::copy(dump, fixture_dir.join("doltdump.sql"))
+        .expect("the dump is copied into the fixture directory");
+    std::fs::write(fixture_dir.join("ref.txt"), format!("{git_ref}\n"))
+        .expect("the ref is recorded beside the dump");
+    std::fs::write(
+        fixture_dir.join("mail_behavior.json"),
+        serde_json::to_vec_pretty(&mail_behavior).expect("the behavior oracle is JSON"),
+    )
+    .expect("the deployed mail behavior is recorded beside the dump");
+    std::fs::write(
+        fixture_dir.join("served_fields.json"),
+        serde_json::to_vec_pretty(&fields).expect("the field oracle is JSON"),
+    )
+    .expect("the deployed fields are recorded beside the dump");
+    // **The holder the recording's own boot was handed**, so the gate asserts
+    // the claim read back is that claim and not merely some claim.
+    std::fs::write(
+        fixture_dir.join("role_holder.txt"),
+        format!("{role_holder}\n"),
+    )
+    .expect("the role holder is recorded beside the dump");
+
+    record_the_keyless_sessions(&binary, &state_dir, &sink.url, fixture_dir).await;
+
+    eprintln!(
+        "recorded the upgrade fixture from {git_ref} into {}",
+        fixture_dir.display()
+    );
+}
+
+/// **A second store: sessions that take writes and hold no key, with the old build
+/// started over them.** The next build must start over the same rows. They are
+/// added after the shared recording is dumped, so no other case reads them.
+async fn record_the_keyless_sessions(
+    binary: &str,
+    state_dir: &std::path::Path,
+    sink_url: &str,
+    fixture_dir: &std::path::Path,
+) {
+    let store_port = free_port();
+    let mut store = jojobot_adapters::dolt::Dolt::start(&state_dir.join("db"), store_port)
+        .await
+        .expect("the recorded store comes up with no binary over it");
+    for (card, sid, state, key_hash, window) in [
+        ("keyless-live", "kf01", "active", None, None),
+        ("keyless-void", "kf02", "active", Some("void"), None),
+        (
+            "keyless-open",
+            "kf03",
+            "wrapped",
+            None,
+            Some("open wc-alpha"),
+        ),
+    ] {
+        let added = sqlx::query(
+            "INSERT INTO session (id, sid, bot, focus, started_at, state, key_hash, wrap_window)
+             SELECT ?, ?, bot, 'alpha', started_at, ?, ?, ? FROM session LIMIT 1",
+        )
+        .bind(card)
+        .bind(sid)
+        .bind(state)
+        .bind(key_hash)
+        .bind(window)
+        .execute(store.pool())
+        .await
+        .expect("a keyless session row is added");
+        assert_eq!(added.rows_affected(), 1, "{card} was not added");
+    }
+    store.stop().await;
+
+    let mut child = old_binary(binary, state_dir, store_port, sink_url);
+    jojobot_adapters::testing::wait_for_serving_line(
+        &mut child,
+        jojobot_exercise::room::READY_TIMEOUT,
+        "serving http://",
+    )
+    .await
+    .unwrap_or_else(|failure| panic!("the old binary over keyless sessions {failure}"));
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+    // The store's lock is held until the server's process is gone.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let dump = dump_the_store(state_dir).await;
+    std::fs::copy(dump, fixture_dir.join("keyless_dump.sql"))
+        .expect("the keyless dump is copied into the fixture directory");
+}
+
+/// The whole store as SQL, dumped by the store's own tool with no binary over it.
+async fn dump_the_store(state_dir: &std::path::Path) -> std::path::PathBuf {
     let database_dir = state_dir.join("db").join("jojobot");
     assert!(
         database_dir.join(".dolt").is_dir(),
@@ -272,46 +373,7 @@ async fn record_the_upgrade_fixture() {
         "dolt dump failed: {}",
         String::from_utf8_lossy(&dump.stderr)
     );
-
-    // **No default directory.** The gate keeps one fixture per build it proves an
-    // upgrade from, and each deploy adds a directory of its own. A default would
-    // either record over a fixture the gate still reads or create a directory
-    // the gate does not read.
-    let named_dir = std::env::var("UPGRADE_FIXTURE_DIR")
-        .ok()
-        .filter(|dir| !dir.is_empty())
-        .expect("UPGRADE_FIXTURE_DIR names the fixture directory to record into");
-    let fixture_dir = std::path::Path::new(&named_dir);
-    std::fs::create_dir_all(fixture_dir).expect("the fixture directory exists");
-    std::fs::copy(
-        database_dir.join("doltdump.sql"),
-        fixture_dir.join("doltdump.sql"),
-    )
-    .expect("the dump is copied into the fixture directory");
-    std::fs::write(fixture_dir.join("ref.txt"), format!("{git_ref}\n"))
-        .expect("the ref is recorded beside the dump");
-    std::fs::write(
-        fixture_dir.join("mail_behavior.json"),
-        serde_json::to_vec_pretty(&mail_behavior).expect("the behavior oracle is JSON"),
-    )
-    .expect("the deployed mail behavior is recorded beside the dump");
-    std::fs::write(
-        fixture_dir.join("served_fields.json"),
-        serde_json::to_vec_pretty(&fields).expect("the field oracle is JSON"),
-    )
-    .expect("the deployed fields are recorded beside the dump");
-    // **The holder the recording's own boot was handed**, so the gate asserts
-    // the claim read back is that claim and not merely some claim.
-    std::fs::write(
-        fixture_dir.join("role_holder.txt"),
-        format!("{role_holder}\n"),
-    )
-    .expect("the role holder is recorded beside the dump");
-
-    eprintln!(
-        "recorded the upgrade fixture from {git_ref} into {}",
-        fixture_dir.display()
-    );
+    database_dir.join("doltdump.sql")
 }
 
 /// **A creation, with the token of a near-miss screen read out of its refusal.**

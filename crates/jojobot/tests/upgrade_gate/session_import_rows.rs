@@ -550,3 +550,44 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
     store.stop().await;
     drop(scratch);
 }
+
+/// The deployed build started over these sessions, which take writes and hold no key.
+#[tokio::test]
+async fn the_next_build_starts_over_sessions_that_hold_no_key() {
+    let recorded = std::path::PathBuf::from(fixture_dir());
+    let keyless = Scratch::new("upgrade-keyless-recording");
+    for (from, to) in [
+        ("keyless_dump.sql", "doltdump.sql"),
+        ("ref.txt", "ref.txt"),
+        ("role_holder.txt", "role_holder.txt"),
+        ("served_fields.json", "served_fields.json"),
+    ] {
+        std::fs::copy(recorded.join(from), keyless.0.join(to))
+            .unwrap_or_else(|error| panic!("the recording holds no {from}: {error}"));
+    }
+    let restored = restore_a_fixture(keyless.0.to_str().unwrap(), "keyless-sessions").await;
+    let booted = boot_current(&restored.state_dir, restored.store_port, &restored.git_ref).await;
+    let cards = ["keyless-live", "keyless-void", "keyless-open"];
+    for card in cards {
+        assert!(
+            booted
+                .log
+                .iter()
+                .any(|line| line.contains("holds no key") && line.contains(card)),
+            "the start did not name {card}: {:?}",
+            booted.log
+        );
+    }
+    booted.stop().await;
+    let mut store = open_the_store(&restored.state_dir, restored.store_port).await;
+    let state = family::State::replay(&events(store.pool()).await).unwrap();
+    let run = |card: &str| {
+        family::session_by_card(&state, &jojobot_domain::log::SessionCardId(card.into())).unwrap()
+    };
+    use jojobot_domain::session::SessionState;
+    assert_eq!(run(cards[0]).state, SessionState::Abandoned);
+    assert_eq!(run(cards[1]).state, SessionState::Abandoned);
+    assert_eq!(run(cards[2]).state, SessionState::Wrapped);
+    assert!(cards.iter().all(|card| !run(card).takes_writes()));
+    store.stop().await;
+}
