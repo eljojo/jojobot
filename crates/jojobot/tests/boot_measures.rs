@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt_log::DoltLog;
 use jojobot_adapters::log_snapshot::take_snapshot;
-use jojobot_adapters::testing::{Scratch, free_port, load_dump};
+use jojobot_adapters::testing::{Scratch, free_port, load_dump, split_sql_statements};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::{BatchId, LogStore, Position, SealedBatch};
 use jojobot_domain::teaching::events::{RunId, TeachingEvent};
@@ -502,16 +502,60 @@ async fn replay_dump(name: &str, fixture: &str) -> Scratch {
     let mut store = Dolt::start(&state.0.join("db"), free_port())
         .await
         .expect("a store comes up to receive the recording");
-    // **The store's own client loads the dump**, as the upgrade gate does: a recorded
-    // snapshot is raw bytes, so the dump is not text.
-    load_dump(
-        store.port(),
-        &state.0.join("dolt-home"),
-        std::path::Path::new(&format!("{fixture}/doltdump.sql")),
-    )
-    .await;
+    // **A text dump is replayed statement by statement.** The grown dump holds one
+    // table's rows in one statement, larger than the store's client sends. A dump that
+    // holds a recorded snapshot is not text, and only the client loads it.
+    let path = format!("{fixture}/doltdump.sql");
+    let dump = std::fs::read(&path).unwrap_or_else(|e| panic!("reading {path}: {e}"));
+    match String::from_utf8(dump) {
+        Ok(text) => {
+            for statement in split_sql_statements(&text) {
+                sqlx::raw_sql(sqlx::AssertSqlSafe(statement.as_str()))
+                    .execute(store.pool())
+                    .await
+                    .unwrap_or_else(|e| {
+                        panic!("replaying the recording failed on:\n{statement:.500}\n{e}")
+                    });
+            }
+        }
+        Err(_) => {
+            load_dump(
+                store.port(),
+                &state.0.join("dolt-home"),
+                std::path::Path::new(&path),
+            )
+            .await;
+        }
+    }
     store.stop().await;
     state
+}
+
+/// **A statement above the client's packet limit replays**, as the grown dump's log
+/// insert is.
+#[tokio::test]
+async fn a_dump_statement_above_the_clients_packet_replays() {
+    let source = Scratch::new("heavy-statement");
+    std::fs::create_dir_all(&source.0).expect("a scratch directory");
+    let row = "a".repeat(36 * 1024 * 1024);
+    std::fs::write(
+        source.0.join("doltdump.sql"),
+        format!(
+            "CREATE TABLE heavy (n INT PRIMARY KEY, body LONGTEXT);\n\
+             INSERT INTO heavy VALUES (1,'{row}'),(2,'{row}');\n"
+        ),
+    )
+    .expect("the dump is written");
+    let state = replay_dump("heavy-statement-replayed", source.0.to_str().unwrap()).await;
+    let mut store = Dolt::start(&state.0.join("db"), free_port())
+        .await
+        .expect("the replayed store comes up");
+    let held: i64 = sqlx::query_scalar("SELECT CAST(SUM(LENGTH(body)) AS SIGNED) FROM heavy")
+        .fetch_one(store.pool())
+        .await
+        .expect("the rows read");
+    assert_eq!(held, 2 * row.len() as i64);
+    store.stop().await;
 }
 
 /// The cached grown store, restored once for the whole test binary: every case
