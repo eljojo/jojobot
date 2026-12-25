@@ -59,6 +59,70 @@ async fn renamed(jojobot: &crate::Jojobot, handle: &str, to: &str) -> serde_json
     )
 }
 
+#[tokio::test]
+async fn a_rename_measure_counts_the_repointed_box_name() {
+    use jojobot_domain::log::claims::{self, RenameRequest};
+    use jojobot_domain::log::projection::{FamilyView, stage_claims};
+    use jojobot_domain::memory::EntityId;
+
+    let jojobot = crate::mailboxes::testing::mailbox_handler();
+    make_bot(&jojobot, "mu").await;
+    let to = EntityId("bot:epsilon".into());
+    let day = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
+    let request = RenameRequest {
+        inputs: Default::default(),
+        from: EntityId("bot:mu".into()),
+        to: to.clone(),
+        parent: None,
+        day,
+        token: None,
+        reason: None,
+    };
+    let (stored_name, rendered) = jojobot
+        .reads
+        .over(|view| {
+            let events =
+                claims::prepare_rename(view.claims, &view.claims.declared_types(), &request)
+                    .expect("the rename is admitted");
+            let state = stage_claims(
+                view.claims,
+                events
+                    .into_iter()
+                    .map(|event| claims::import::live(event, jojobot.clock().now(), None)),
+            );
+            let view = FamilyView {
+                claims: &state,
+                ..view
+            };
+            let boxes = jojobot_domain::log::mail::list_mailboxes(view.mail, &state);
+            let owned: Vec<_> = boxes.iter().filter(|mailbox| mailbox.owner == to).collect();
+            assert_eq!(owned.len(), 1, "{boxes:?}");
+            let entity = state.entity(&to).expect("the renamed bot");
+            let layers = [Some(&jojobot.reads), None].map(|reads| {
+                let boot = super::orient::BootView {
+                    view,
+                    reads,
+                    mail_available: true,
+                    clock: *jojobot.clock(),
+                };
+                boot.identity(&entity, false, day, None)
+                    .expect("the identity")
+                    .into_iter()
+                    .find(|layer| layer.name == "owned_mailbox")
+                    .expect("the box block")
+                    .body
+            });
+            (owned[0].name.to_string(), layers)
+        })
+        .expect("the held view");
+    assert_eq!(stored_name, "mu");
+    assert_eq!(rendered[0]["name"], "mu", "a boot reports the stored box");
+    assert_eq!(
+        rendered[1]["name"], "epsilon",
+        "the measure counts the box after repointing: {rendered:?}"
+    );
+}
+
 /// **The names a merge brings grow the survivor's boot too.** The duplicate holds
 /// no rule at all, only a long name, and the survivor is at the ceiling, so the
 /// refusal is the names' and not a rule's.
@@ -69,7 +133,14 @@ async fn a_merge_that_brings_only_a_long_name_takes_a_bots_boot_over_the_ceiling
     let long = "delta-with-a-name-that-is-long-and-carries-no-rule";
     make_bot(&jojobot, long).await;
 
+    let reads = crate::memory::reads_left::ReadsLeft::default();
+    let before = jojobot.boot_floors_of_bots(&reads).await;
     let refused = merged(&jojobot, &format!("bot:{long}"), "bot:gamma").await;
+    assert_eq!(
+        jojobot.boot_floors_of_bots(&reads).await,
+        before,
+        "a refused merge leaves every boot unchanged: {refused}"
+    );
     assert_eq!(
         refused["status"], "blocked",
         "the names took the survivor over the ceiling and the merge landed: {refused}"
