@@ -1330,11 +1330,16 @@ async fn seed_representative_records(surface: &RecordingSurface) -> (String, Str
         .as_str()
         .unwrap_or_else(|| panic!("the offer carries a code: {offer}"))
         .to_string();
+    // The pick-up states today, so the run holds a stated day for the import to carry.
+    // The day is the server's own, so the run is judged the same as with no day.
+    let today = jiff::Timestamp::now()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .date();
     let taken = surface
         .must(
             "start_here",
             json!({"bot": "upgrade-fixture-taken", "brief": true, "resume": offered_run,
-                   "offer_code": offer_code}),
+                   "offer_code": offer_code, "today": today.to_string()}),
         )
         .await
         .expect("the second sitting picks the run up by its name");
