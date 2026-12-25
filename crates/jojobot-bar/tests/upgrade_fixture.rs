@@ -445,20 +445,44 @@ import os, pathlib, runpy, shutil, sys, tempfile
 script = runpy.run_path(sys.argv[1])
 digest = script['grower_digest']
 # Keep the fixture commit fixed: these are inputs of the current recorder.
+# One of each kind that decides the bytes of the grown store: the recorder, the
+# code that writes the stored form it scales up with, and the toolchain.
 inputs = [
-    'crates/jojobot-adapters/migrations/0124_field_write_live_clear.sql',
-    'crates/jojobot-exercise/src/surface.rs',
-    'crates/jojobot-exercise/src/room/seed.rs',
-    'crates/jojobot-adapters/src/dolt/migrate.rs',
-    'crates/jojobot-mcp/release-notes/deploy-9.3.3/alpha.md',
-    'crates/jojobot/src/main.rs',
-    'crates/jojobot-adapters/build.rs',
-    'crates/jojobot-exercise/Cargo.toml',
-    'crates/jojobot-domain/data/nicknames.txt',
-    'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'flake.nix', 'flake.lock',
     'scripts/prepare-boot-store',
     'scripts/refresh-upgrade-fixture',
     'crates/jojobot/tests/boot_measures.rs',
+    'crates/jojobot/tests/boot_measures/population.rs',
+    'crates/jojobot/tests/boot_measures/recorder.rs',
+    'crates/jojobot-adapters/src/claims_log/codec.rs',
+    'crates/jojobot-adapters/src/dolt_log.rs',
+    'crates/jojobot-adapters/src/writer/sql.rs',
+    'crates/jojobot-adapters/src/testing.rs',
+    'crates/jojobot-adapters/src/dolt/migrate.rs',
+    'crates/jojobot-adapters/migrations/0124_field_write_live_clear.sql',
+    'crates/jojobot-domain/src/log.rs',
+    'crates/jojobot-domain/src/log/claims.rs',
+    'crates/jojobot-domain/src/log/claims/stored.rs',
+    'crates/jojobot-domain/src/memory/claim.rs',
+    'crates/jojobot-domain/src/memory/types.rs',
+    'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'flake.nix', 'flake.lock',
+]
+# Product source the recorder does not write its bytes with. A change to it
+# keeps the cached store.
+unused_source = [
+    'crates/jojobot/src/main.rs',
+    'crates/jojobot-adapters/src/search.rs',
+    'crates/jojobot-adapters/src/writer/publish.rs',
+    'crates/jojobot-domain/src/mailbox.rs',
+    'crates/jojobot-domain/src/log/claims/reads.rs',
+    'crates/jojobot-exercise/src/surface.rs',
+    'crates/jojobot-mcp/src/lib.rs',
+    'crates/jojobot-mcp/release-notes/deploy-9.3.3/alpha.md',
+    'crates/jojobot-ports/src/lib.rs',
+    'crates/jojobot-query-api/src/lib.rs',
+    'crates/jojobot-ui/src/lib.rs',
+    'crates/jojobot-bar/src/lib.rs',
+    'crates/jojobot-roster/src/lib.rs',
+    'pm/feature-briefs/alpha.md',
 ]
 with tempfile.TemporaryDirectory() as directory:
     os.chdir(directory)
@@ -470,20 +494,13 @@ with tempfile.TemporaryDirectory() as directory:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('original\n')
     baseline = digest()
-    # Crates the recorder does not link are not inputs: they change on most slices.
-    for name in ('crates/jojobot-bar/src/lib.rs', 'crates/jojobot-roster/src/lib.rs'):
+    for name in unused_source:
         path = pathlib.Path(name)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text('unlinked\n')
-        assert digest() == baseline, f'an unlinked crate invalidated the cache: {name}'
-        path.write_text('edited unlinked\n')
-        assert digest() == baseline, f'an unlinked crate edit invalidated the cache: {name}'
-    unused = pathlib.Path('pm/feature-briefs/alpha.md')
-    unused.parent.mkdir(parents=True)
-    unused.write_text('unrelated document\n')
-    assert digest() == baseline, 'an unused document invalidated the cache'
-    unused.write_text('edited unrelated document\n')
-    assert digest() == baseline, 'an unused document edit invalidated the cache'
+        path.write_text('unused\n')
+        assert digest() == baseline, f'unused source changed the key: {name}'
+        path.write_text('edited unused\n')
+        assert digest() == baseline, f'an edit of unused source changed the key: {name}'
     for name in inputs:
         path = pathlib.Path(name)
         path.write_text('changed\n')
@@ -494,18 +511,18 @@ with tempfile.TemporaryDirectory() as directory:
     added.write_text('new migration\n')
     assert digest() != baseline, 'cache key ignored an added migration'
     added.unlink()
-    removed = pathlib.Path(inputs[0])
+    removed = pathlib.Path('crates/jojobot-adapters/migrations/0124_field_write_live_clear.sql')
     removed.unlink()
     assert digest() != baseline, 'cache key ignored a removed migration'
-    # A pattern that finds nothing is refused: the directory it names was renamed.
-    shutil.rmtree('crates/jojobot-mcp/release-notes')
+    # A pattern that finds nothing is refused: the path it names was renamed.
+    shutil.rmtree('crates/jojobot-adapters/migrations')
     try:
         digest()
     except SystemExit as refused:
-        assert 'release-notes' in str(refused), refused
+        assert 'migrations' in str(refused), refused
     else:
         raise AssertionError('a pattern that matches nothing was accepted')
-print('recording input edits, migration additions/removals, and unused document control checked')
+print('recording inputs, migration additions and removals, and unused source checked')
 "#,
             ])
             .arg(script),
@@ -520,7 +537,7 @@ print('recording input edits, migration additions/removals, and unused document 
 }
 
 /// The cases above run on a made-up tree, which cannot say that a pattern still
-/// names a path of THIS checkout, or that a crate added later was weighed.
+/// names a path of THIS checkout.
 #[test]
 #[cfg(not(jojobot_sandbox))]
 fn boot_store_cache_key_patterns_all_match_the_checkout() {
@@ -529,22 +546,60 @@ fn boot_store_cache_key_patterns_all_match_the_checkout() {
         Command::new("python3")
             .args([
                 "-c",
-                r#"
-import pathlib, runpy, sys
-script = runpy.run_path(sys.argv[1])
-script['grower_digest']()
-named = {pattern.split('/')[1] for pattern in script['GROWER_INPUTS'] if pattern.startswith('crates/')}
-unlinked = set(script['UNLINKED_CRATES'])
-assert not named & unlinked, f'a crate is both an input and unlinked: {named & unlinked}'
-unweighed = {p.name for p in pathlib.Path('crates').iterdir() if p.is_dir()} - named - unlinked
-assert not unweighed, f'a crate is neither an input nor named unlinked: {unweighed}'
-print('every pattern matches, every crate is weighed')
-"#,
+                "import runpy,sys; runpy.run_path(sys.argv[1])['grower_digest']()",
             ])
             .arg(root.join("scripts/prepare-boot-store"))
             .current_dir(&root),
     )
     .unwrap();
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// **A fresh growth records even when the key is cached**, and replaces the
+/// cached store, so a store that the key did not see change is grown again.
+#[test]
+fn a_fresh_growth_records_over_a_cached_store() {
+    let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-boot-fresh"));
+    fs::create_dir_all(dir.join("fixture")).unwrap();
+    fs::write(dir.join("fixture/ref.txt"), "a".repeat(40)).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/prepare-boot-store");
+    let out = support::output_fenced(
+        Command::new("python3")
+            .args([
+                "-c",
+                r#"
+import os, pathlib, runpy, sys
+script = sys.argv[1]
+grown = runpy.run_path(script)
+main = grown['main']
+recordings = []
+def record(directory):
+    recordings.append(directory)
+    (directory / 'doltdump.sql').write_text(f'dump {len(recordings)}\n')
+    (directory / 'grown.txt').write_text('counts\n')
+main.__globals__['grower_digest'] = lambda: 'digest'
+main.__globals__['record'] = record
+for arguments, expected in (([], 1), ([], 1), (['--fresh'], 2), ([], 2)):
+    sys.argv = [script, *arguments]
+    main()
+    assert len(recordings) == expected, (arguments, len(recordings))
+    served = (pathlib.Path(os.environ['BOOT_STORE_DIR']) / 'doltdump.sql').read_text()
+    assert served == f'dump {expected}\n', (arguments, served)
+"#,
+            ])
+            .arg(script)
+            .env("GITHUB_ACTIONS", "true")
+            .env("UPGRADE_FIXTURE_DIR", dir.join("fixture"))
+            .env("BOOT_STORE_DIR", dir.join("output"))
+            .env("XDG_CACHE_HOME", dir.join("cache")),
+    )
+    .unwrap();
+    fs::remove_dir_all(dir).unwrap();
     assert!(
         out.status.success(),
         "stdout: {}\nstderr: {}",

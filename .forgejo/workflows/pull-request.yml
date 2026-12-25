@@ -237,7 +237,7 @@ jobs:
   boot-store:
     needs: static
     runs-on: nix-x86_64
-    timeout-minutes: 200
+    timeout-minutes: 90
     steps:
       - name: Runner cleanup
         run: |

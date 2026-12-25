@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Grow the store the boot measures run on, once per grower. CI only; no dump enters git.
+"""Grow the store the boot measures run on. CI only; no dump enters git.
 
 The boot_measures cases need a store of production's size, and growing one through
 the server's tools takes about half an hour. This script grows it on a cache miss
 and copies the cached dump into BOOT_STORE_DIR on every run, so the cases only
 restore it.
 
-The cache key covers the recorder, the workspace sources and embedded inputs it
-compiles, and the toolchain, beside the commit of the upgrade fixture it starts
-from. A change to an input records again; a cache miss never skips the cases.
+The cache key covers only what decides the bytes of the store: the commit of the
+upgrade fixture it starts from, the recorder, the code that writes the stored
+form the recorder scales up with, and the toolchain. A change to an input records
+again; a cache miss never skips the cases. Other source can change without a new
+growth, so the weekly run passes --fresh, which records over a cached store.
 """
 import fcntl
 import hashlib
@@ -17,56 +19,56 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 
 
-# The grow alone took 1,137 s on the first run with no facts; facts and the restore
-# come on top. A waiter holds out longer than the build it waits for.
-# STOPGAP (2026-11-17) until the dev-loop line keys the grown store off the
-# crates' source: with a cache miss per source change and several lines growing at once the
-# grow took 4,174 s, then more than 6,000 s on 2026-11-17 while production was swamped on the same host.
-# Take this back to what one grow needs when the key fix lands.
-BUILD_TIMEOUT = 10800
+# A grow takes 8 to 26 minutes on the runners. A waiter holds out longer than the
+# build it waits for.
+BUILD_TIMEOUT = 3600
 LOCK_TIMEOUT = BUILD_TIMEOUT + 300
-# What the recorder compiles: the boot_measures test of `jojobot`, the crates it
-# links, and the files those crates embed from outside `src`. A crate it does not
-# link is not an input; UNLINKED_CRATES names those, so a crate added later has
-# to be weighed (a test holds both lists to the checkout).
+# What decides the bytes of the grown store. The deployed build's commit is the
+# other half of the key. The recorder writes its copies through the adapters'
+# claims codec and log, in the domain's stored types, over a store the current
+# migrations ran on.
 GROWER_INPUTS = (
     "scripts/prepare-boot-store",
     "scripts/refresh-upgrade-fixture",
     "crates/jojobot/tests/boot_measures.rs",
-    "crates/jojobot/tests/boot_measures/population.rs",
+    "crates/jojobot/tests/boot_measures/**/*",
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",
     "flake.nix",
     "flake.lock",
     "crates/jojobot/Cargo.toml",
-    "crates/jojobot/src/**/*",
     "crates/jojobot-adapters/Cargo.toml",
-    "crates/jojobot-adapters/build.rs",
-    "crates/jojobot-adapters/src/**/*",
     "crates/jojobot-adapters/migrations/*.sql",
+    "crates/jojobot-adapters/src/claims_log.rs",
+    "crates/jojobot-adapters/src/claims_log/codec.rs",
+    "crates/jojobot-adapters/src/family_codec.rs",
+    "crates/jojobot-adapters/src/dolt.rs",
+    "crates/jojobot-adapters/src/dolt/migrate.rs",
+    "crates/jojobot-adapters/src/dolt/migrate/**/*",
+    "crates/jojobot-adapters/src/dolt_log.rs",
+    "crates/jojobot-adapters/src/writer.rs",
+    "crates/jojobot-adapters/src/writer/sql.rs",
+    "crates/jojobot-adapters/src/testing.rs",
     "crates/jojobot-domain/Cargo.toml",
-    "crates/jojobot-domain/src/**/*",
-    "crates/jojobot-domain/data/**/*",
-    "crates/jojobot-exercise/Cargo.toml",
-    "crates/jojobot-exercise/src/**/*",
-    "crates/jojobot-mcp/Cargo.toml",
-    "crates/jojobot-mcp/build.rs",
-    "crates/jojobot-mcp/src/**/*",
-    "crates/jojobot-mcp/release-notes/**/*.md",
-    "crates/jojobot-mcp/skills/**/*.md",
-    "crates/jojobot-ports/Cargo.toml",
-    "crates/jojobot-ports/src/**/*",
-    "crates/jojobot-query-api/Cargo.toml",
-    "crates/jojobot-query-api/src/**/*",
-    "crates/jojobot-ui/Cargo.toml",
-    "crates/jojobot-ui/src/**/*",
+    "crates/jojobot-domain/src/actor.rs",
+    "crates/jojobot-domain/src/app.rs",
+    "crates/jojobot-domain/src/log.rs",
+    "crates/jojobot-domain/src/log/claims.rs",
+    "crates/jojobot-domain/src/log/claims/stored.rs",
+    "crates/jojobot-domain/src/memory/claim.rs",
+    "crates/jojobot-domain/src/memory/identity.rs",
+    "crates/jojobot-domain/src/memory/receipt.rs",
+    "crates/jojobot-domain/src/memory/types.rs",
+    "crates/jojobot-domain/src/memory/write_classes.rs",
+    "crates/jojobot-domain/src/request.rs",
+    "crates/jojobot-domain/src/teaching/events.rs",
 )
-UNLINKED_CRATES = ("jojobot-bar", "jojobot-roster")
 FILES = ("doltdump.sql", "grown.txt", "dump.sha256", "key.txt")
 
 
@@ -147,6 +149,10 @@ def record(directory):
 
 
 def main():
+    arguments = sys.argv[1:]
+    if arguments not in ([], ["--fresh"]):
+        raise SystemExit(f"boot store refused: unknown arguments: {arguments}")
+    fresh = bool(arguments)
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("boot store refused: the grown store is made only in CI")
     key = upgrade_fixture_commit() + "-" + grower_digest()
@@ -157,10 +163,11 @@ def main():
     cache = parent / key
     with (parent / "grow.lock").open("w") as lock:
         lock_cache(lock)
-        if complete(cache, key):
+        if not fresh and complete(cache, key):
             print(f"boot store: cache hit; key {key}", flush=True)
         else:
-            print(f"boot store: cache miss; growing key {key}", flush=True)
+            why = "fresh growth" if fresh else "cache miss"
+            print(f"boot store: {why}; growing key {key}", flush=True)
             with tempfile.TemporaryDirectory(prefix="grow-", dir=parent) as temporary:
                 recording = Path(temporary) / "store"
                 recording.mkdir()

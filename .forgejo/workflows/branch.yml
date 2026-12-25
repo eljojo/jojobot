@@ -118,7 +118,7 @@ jobs:
     runs-on: nix
     # The bound of the boot-store job: a host with no recording of the last deployed
     # store makes one here, or waits for the job that is making it.
-    timeout-minutes: 200
+    timeout-minutes: 90
     steps:
       - name: Runner cleanup
         run: |
@@ -189,7 +189,7 @@ jobs:
     # It runs when the report job does, which needs it.
     if: ${{ forgejo.event.inputs.job == '' || forgejo.event.inputs.job == 'report' }}
     runs-on: nix
-    timeout-minutes: 200
+    timeout-minutes: 90
     steps:
       - name: Runner cleanup
         run: |

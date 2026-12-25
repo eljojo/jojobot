@@ -1057,6 +1057,24 @@ fn targeted_dispatch_plan_refuses_the_cases_that_restore_the_grown_store() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// **The weekly run grows the store afresh**, from the copy the gate grows it
+/// from, so a change the key does not see is found within a week.
+#[test]
+fn the_weekly_run_grows_the_store_afresh() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(root.join(".forgejo/workflows/weekly.yml")).unwrap();
+    let job = workflow_job(&text, "fresh-growth");
+    let lines: Vec<&str> = job.lines().map(str::trim).collect();
+    for wanted in [
+        "run: nix develop -c python3 scripts/prepare-upgrade-fixture",
+        "run: nix develop -c python3 scripts/prepare-boot-store --fresh",
+        "UPGRADE_FIXTURE_DIR: target/upgrade-fixture/rows-store",
+        "BOOT_STORE_DIR: target/boot-store",
+    ] {
+        assert!(lines.contains(&wanted), "missing {wanted}: {job}");
+    }
+}
+
 /// A `cargo` that lists no test binary and succeeds at everything else. The
 /// cases are about the first lines the bar prints, not about any test.
 fn write_cargo(dir: &Path) -> PathBuf {

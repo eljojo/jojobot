@@ -28,3 +28,27 @@ jobs:
           week_old=$(git rev-list -1 --before='1 week ago' HEAD)
           nix develop -c python3 scripts/served-texts render target/served-texts/week-old "$week_old"
           nix develop -c make size SIZE_ARGS="--weekly --tasks target/bar/tasks.json --slow target/bar/slow.txt --last-tools target/served-texts/week-old/tools.md"
+
+  # **The boot store grown afresh, over the cached one.** Its cache key covers only
+  # what decides its bytes, so this run finds a change the key does not see.
+  fresh-growth:
+    runs-on: nix
+    timeout-minutes: 90
+    steps:
+      - name: Runner cleanup
+        run: |
+          [ -z "${JOJOBOT_PRE_JOB:-}" ] || "$JOJOBOT_PRE_JOB"
+      - uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Last deployed store
+        run: nix develop -c python3 scripts/prepare-upgrade-fixture
+        env:
+          UPGRADE_FIXTURE_DIR: target/upgrade-fixture
+          TOKEN: ${{ forgejo.token }}
+      - name: Grown store
+        run: nix develop -c python3 scripts/prepare-boot-store --fresh
+        env:
+          UPGRADE_FIXTURE_DIR: target/upgrade-fixture/rows-store
+          BOOT_STORE_DIR: target/boot-store
+          TOKEN: ${{ forgejo.token }}

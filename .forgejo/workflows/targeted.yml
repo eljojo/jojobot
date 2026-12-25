@@ -50,7 +50,7 @@ jobs:
     runs-on: nix
     # A cold recording of the deployed store, and a ledger update, take as long as the
     # gate's boot-store job allows.
-    timeout-minutes: ${{ (forgejo.event.inputs.recording == 'true' || forgejo.event.inputs.ledger_update == 'true') && 200 || 60 }}
+    timeout-minutes: ${{ (forgejo.event.inputs.recording == 'true' || forgejo.event.inputs.ledger_update == 'true') && 90 || 60 }}
     env:
       CRATE: ${{ forgejo.event.inputs.crate }}
       FILTER: ${{ forgejo.event.inputs.FILTER }}
