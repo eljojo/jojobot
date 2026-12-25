@@ -459,6 +459,8 @@ inputs = [
     'crates/jojobot/tests/boot_measures.rs',
     'crates/jojobot/tests/boot_measures/population.rs',
     'crates/jojobot/tests/boot_measures/recorder.rs',
+    'crates/jojobot/tests/record_upgrade_fixture.rs',
+    'crates/jojobot/tests/record_upgrade_fixture/mail.rs',
     'crates/jojobot-adapters/src/claims_log/codec.rs',
     'crates/jojobot-adapters/src/dolt_log.rs',
     'crates/jojobot-adapters/src/writer/sql.rs',
