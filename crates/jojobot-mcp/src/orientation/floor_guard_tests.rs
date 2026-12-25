@@ -484,6 +484,92 @@ async fn a_capture_measures_the_starred_rule_its_companion_rewrites() {
     }
 }
 
+#[tokio::test]
+async fn a_short_purpose_does_not_exempt_a_growing_companion() {
+    use jojobot_domain::actor::Actor;
+    use jojobot_domain::log::claims::{ChunkPatch, Companions, job};
+    use jojobot_domain::memory::{EntityId, FactPatch, MemoryError, NewFact};
+    use std::sync::Arc;
+
+    let jojobot = crate::mailboxes::testing::mailbox_handler();
+    make_bot(&jojobot, "gamma").await;
+    let bot = EntityId("bot:gamma".into());
+    let caller = EntityId("bot:otto".into());
+    let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
+    let mut rules = Vec::new();
+    for content in [
+        "Keep the rack tidy.",
+        "Keep the shelf clear.",
+        "Label the bins.",
+    ] {
+        let mut new = NewFact::about(bot.clone(), content, today);
+        new.fields.insert("starred".into(), "true".into());
+        rules.push(
+            jojobot
+                .writes
+                .capture(new)
+                .await
+                .unwrap()
+                .written()
+                .unwrap(),
+        );
+    }
+    jojobot
+        .writes
+        .set_prose(&bot, &"x".repeat(40_000), None)
+        .await
+        .unwrap();
+    assert!(
+        jojobot
+            .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
+            .await
+            .iter()
+            .any(|(handle, size)| handle == &bot && *size > 28_000)
+    );
+    let filing = FactPatch {
+        fields: [("purpose".into(), "tidy".into())].into(),
+        ..Default::default()
+    };
+    let task = || jojobot.capture_job(&Actor::Bot(caller.clone()), Arc::new(Default::default()));
+    let alone = job::within(
+        task(),
+        jojobot
+            .writes
+            .update_fact(&rules[2].address(), filing.clone(), &caller),
+    )
+    .await
+    .unwrap()
+    .written()
+    .unwrap();
+    assert_eq!(alone.fields["purpose"], "tidy");
+    let before = jojobot.reads.recall(&bot).unwrap();
+    let refused = job::within(
+        task(),
+        jojobot.writes.update_fact_with_companions(
+            &rules[0].address(),
+            filing,
+            &caller,
+            Companions {
+                chunks: vec![ChunkPatch {
+                    address: rules[1].address(),
+                    patch: FactPatch {
+                        content: Some("x".repeat(1_000)),
+                        ..Default::default()
+                    },
+                    caller: caller.clone(),
+                }],
+                ..Default::default()
+            },
+        ),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(MemoryError::BootTooHeavy { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(jojobot.reads.recall(&bot).unwrap(), before);
+}
+
 /// **A bot already over the ceiling stays repairable by a write that does not
 /// grow it.** Entities are added until the snapshot every boot carries takes the
 /// bot over; a rename to a handle of the same length then lands, and one to a
