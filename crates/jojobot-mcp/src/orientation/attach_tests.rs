@@ -901,6 +901,30 @@ mod tests {
         assert_eq!(resumed["session"]["session"]["id"], "t900");
     }
 
+    /// **A key the boot failed to keep is kept by the first write**, so a restart still takes
+    /// it. The boot goes on when the note of its key is refused.
+    #[tokio::test]
+    async fn the_first_write_keeps_a_key_the_boot_could_not() {
+        let (jojobot, memory) = with_sessions_port_and_memory();
+        make_bot(&jojobot, "gamma").await;
+        let (jojobot, faults) = SessionFaults::over(&memory, jojobot);
+        faults.refuse(crate::session::faults::changes_a_key);
+        let sid = booted(&jojobot, "gamma").await;
+        faults.lift();
+        let name = run_name(&jojobot, &sid);
+        assert_eq!(key_of(&jojobot, &name), None, "the boot kept no key");
+
+        journal_entry(&jojobot, &sid, "before the restart").await;
+
+        // A restart: the same log, and a registry filled again from it.
+        let mut restarted = jojobot.clone();
+        restarted.registry = Arc::new(sid::SessionRegistry::new());
+        rebuild_registry(&restarted);
+
+        journal_entry(&restarted, &sid, "after the restart").await;
+        assert_eq!(run_named(&restarted, &name).entries.len(), 2);
+    }
+
     /// **A handle that never reached a card is picked up after a restart, by its key.**
     ///
     /// A card is written lazily, so a boot that did no work leaves the handle with no card. The

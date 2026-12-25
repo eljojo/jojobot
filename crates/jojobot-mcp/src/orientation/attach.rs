@@ -418,9 +418,9 @@ impl Jojobot {
     /// **Keep the key this boot handed out**, for a run that has no card until
     /// its first write. Without a note a restart between the boot and the first
     /// write leaves the caller holding a key that opens nothing. A store that
-    /// refuses the note is logged and the boot goes on: the run works until the
-    /// next restart, as every run did before the note existed.
-    async fn note_minted(&self, name: &sid::Sid) {
+    /// refuses the note is logged and the boot goes on: the run's first write
+    /// notes the key again.
+    pub(crate) async fn note_minted(&self, name: &sid::Sid) {
         let Some(held) = self.registry.lookup_name(name.as_str()) else {
             return;
         };

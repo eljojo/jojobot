@@ -752,6 +752,8 @@ impl Jojobot {
         // The registry learns the card here — this is the moment one exists.
         let card = SessionId(caller.sid.as_str().to_string());
         self.registry.attach_card(&caller.sid, card.clone());
+        // A key the boot could not keep is kept now. A kept key writes nothing.
+        self.note_minted(&caller.sid).await;
         Ok(card)
     }
 }
