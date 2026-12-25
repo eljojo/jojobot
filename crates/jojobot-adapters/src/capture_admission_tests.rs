@@ -883,14 +883,15 @@ async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
         "an over-budget star is refused: {refused:?}"
     );
     assert_eq!(asked.load(Ordering::SeqCst), 1);
+    let tail = writer
+        .shared_log(&store)
+        .read_from(cursor, 10)
+        .await
+        .unwrap();
     assert!(
-        writer
-            .shared_log(&store)
-            .read_from(cursor, 10)
-            .await
-            .unwrap()
-            .is_empty(),
-        "the refused star wrote nothing"
+        tail.is_empty(),
+        "the refused star wrote nothing: cursor={cursor:?}, batches={:?}",
+        tail.iter().map(|batch| batch.range()).collect::<Vec<_>>()
     );
     writer.drain().await;
     server.stop().await;
