@@ -532,7 +532,11 @@ async fn a_number_held_at_founding_stays_reserved_after_retraction() {
     )
     .await;
     let withdrawn = s.recall(CURFEW).await.json();
-    assert!(the_object(&withdrawn, CURFEW)["fields"].get("number").is_none());
+    assert!(
+        the_object(&withdrawn, CURFEW)["fields"]
+            .get("number")
+            .is_none()
+    );
     let after = s.recall(COLLECTION).await.json();
     assert_eq!(the_object(&after, COLLECTION)["next_number"], 2);
     let (kind, slug) = PARKING.split_once(':').unwrap();
