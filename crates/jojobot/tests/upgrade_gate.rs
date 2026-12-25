@@ -15,6 +15,8 @@ mod fixture;
 mod log_store;
 #[path = "upgrade_gate/old_backup.rs"]
 mod old_backup;
+#[path = "upgrade_gate/old_rows.rs"]
+mod old_rows;
 #[path = "upgrade_gate/oracle.rs"]
 mod oracle;
 #[path = "upgrade_gate/recorded_r1.rs"]

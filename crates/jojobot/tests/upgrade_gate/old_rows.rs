@@ -1,0 +1,1188 @@
+//! **This build's log against the old tables of the same store.** Release 9.3.6 moved
+//! mail and runs into the log and left the tables as they were, so the tables are the
+//! oracle: every message and every run of a row is in the log. The comparisons read the
+//! part of the log that the move wrote, which ends at each family's finishing event.
+//! What a later start of either release posts is not in the tables.
+use super::*;
+use jojobot_adapters::writer::Writer;
+use jojobot_domain::log::mail::{BoxId, MailEvent, PushEnd, Sender, State};
+use jojobot_domain::log::sessions as family;
+use jojobot_domain::memory::{EntityId, entity_wearing, mention, resolve_handle};
+use sqlx::{Column, Row};
+use std::collections::BTreeMap;
+
+type RawRow = BTreeMap<String, Option<String>>;
+
+/// The mail tables as the store holds them.
+#[derive(Debug, PartialEq)]
+struct Rows {
+    mail_mentions_settled: bool,
+    boxes: Vec<RawRow>,
+    messages: Vec<RawRow>,
+    history: Vec<RawRow>,
+    pushes: Vec<RawRow>,
+    attempts: Vec<RawRow>,
+}
+
+/// Every event of one family, up to and with the one that finished the move.
+async fn moved<P: jojobot_adapters::family_codec::FamilyEvent>(
+    pool: &sqlx::MySqlPool,
+    finished: fn(&P) -> bool,
+) -> Vec<P> {
+    let payloads: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("stored batches read");
+    let mut events = Vec::new();
+    for payload in payloads {
+        for bytes in jojobot_adapters::testing::stored_members(&payload) {
+            if let Some(event) = jojobot_adapters::family_codec::decode_own::<P>(&bytes)
+                .expect("an event of the family decodes")
+            {
+                let last = finished(&event.payload);
+                events.push(event.payload);
+                if last {
+                    return events;
+                }
+            }
+        }
+    }
+    panic!("the log holds no finishing event for this family");
+}
+
+async fn moved_mail(pool: &sqlx::MySqlPool) -> Vec<MailEvent> {
+    moved(pool, |event| {
+        matches!(event, MailEvent::MailImportCompleted)
+    })
+    .await
+}
+
+async fn moved_sessions(pool: &sqlx::MySqlPool) -> Vec<family::SessionEvent> {
+    moved(pool, |event| {
+        matches!(event, family::SessionEvent::SessionsImportCompleted)
+    })
+    .await
+}
+
+/// The runs the log holds, after every start.
+pub(super) async fn logged_runs(pool: &sqlx::MySqlPool) -> family::State {
+    let events = moved_sessions(pool).await;
+    family::State::replay(&events).expect("the log's sessions events replay")
+}
+
+/// Compare the log of a store that release 9.3.6 has started over with its tables.
+/// `recorded` names the recording whose mail answers the store must still give.
+pub(super) async fn the_log_holds_every_row(pool: &sqlx::MySqlPool, recorded: Option<&str>) {
+    jojobot_domain::memory::kinds::intern_declared(jojobot_domain::memory::kinds::SHIPPED);
+    let writer = Writer::default();
+    jojobot_adapters::testing::open_seam(&writer, pool).await;
+    compare_mail(pool, &writer, recorded).await;
+    compare_sessions(pool, &writer).await;
+    writer.drain().await;
+}
+
+// The comparison owns its SQL.
+async fn rows(pool: &sqlx::MySqlPool) -> Rows {
+    async fn read(tx: &mut sqlx::Transaction<'_, sqlx::MySql>, query: &'static str) -> Vec<RawRow> {
+        sqlx::query(query)
+            .fetch_all(&mut **tx)
+            .await
+            .expect("the legacy oracle reads")
+            .iter()
+            .map(|row| {
+                row.columns()
+                    .iter()
+                    .map(|column| {
+                        (
+                            column.name().to_owned(),
+                            row.try_get::<Option<String>, _>(column.name())
+                                .expect("the oracle cell reads"),
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+    let mut tx = pool.begin().await.expect("read transaction");
+    let rows = Rows {
+        mail_mentions_settled: read(&mut tx, "SELECT name FROM store_pass")
+            .await
+            .iter()
+            .any(|row| row["name"].as_deref() == Some("mail mentions")),
+        boxes: read(&mut tx, "SELECT name, owner FROM mailbox ORDER BY name").await,
+        messages: read(&mut tx, "SELECT m.id, m.mailbox, CAST(m.ordinal AS CHAR) AS ordinal, m.body, m.subject, m.sender, m.sent_at, m.state, m.notes, m.in_reply_to, m.supersedes, CAST(m.sender_mail_waiting_at_send AS CHAR) AS sender_mail_waiting_at_send, m.posted_by_session, m.quarantined_by, m.quarantined_at, m.quarantine_reason, d.taken_by FROM message m LEFT JOIN message_delivery d ON d.message_id = m.id ORDER BY m.ordinal, m.id").await,
+        history: read(&mut tx, "SELECT message_id, CAST(ordinal AS CHAR) AS ordinal, kind, at, by_session, by_box, prior_state, notes, reason FROM message_event ORDER BY message_id, ordinal").await,
+        pushes: read(&mut tx, "SELECT message_id, state, enqueued_at, CAST(attempts AS CHAR) AS attempts, next_attempt_at, finished_at FROM push_outbox ORDER BY message_id").await,
+        attempts: read(&mut tx, "SELECT message_id, CAST(ordinal AS CHAR) AS ordinal, attempted_at, outcome, next_attempt_at FROM push_attempt ORDER BY message_id, ordinal").await,
+    };
+    tx.rollback().await.expect("read transaction closes");
+    rows
+}
+
+/// The recorder reads bot boxes through the deployed surface. Person boxes use only SQL.
+async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State, fixture: &str) {
+    let oracle: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(std::path::Path::new(fixture).join("mail_behavior.json"))
+            .expect("the deployed behavior oracle is beside the dump"),
+    )
+    .expect("the deployed behavior oracle is JSON");
+    assert_eq!(oracle["version"], 1);
+    let boxes = oracle["boxes"].as_array().expect("the oracle holds boxes");
+    assert!(
+        !boxes.is_empty(),
+        "the deployed behavior oracle is not empty"
+    );
+    let live = mail.list_mailboxes().await.expect("the boxes read");
+    let mut observed = 0;
+    for recorded in boxes {
+        let name = recorded["name"].as_str().unwrap();
+        let owner = recorded["owner"].as_str().unwrap();
+        assert!(
+            owner.starts_with("bot:"),
+            "the behavior oracle must not read a person's box"
+        );
+        let held = live
+            .iter()
+            .find(|held| held.name.as_str() == name)
+            .expect("the recorded box survives");
+        assert_eq!(held.owner.as_str(), owner);
+        // The counts of the moved part: a later start posts release notes into the box.
+        let counts = state
+            .counts(&BoxId(name.into()))
+            .expect("the recorded box is in the moved part");
+        for (key, actual) in [
+            ("new", counts.new),
+            ("read", counts.read),
+            ("processed", counts.processed),
+            ("superseded", counts.superseded),
+            (
+                "total",
+                counts.new + counts.read + counts.processed + counts.superseded,
+            ),
+        ] {
+            assert_eq!(
+                actual as u64,
+                recorded["counts"][key].as_u64().unwrap_or(0),
+                "{name}.{key}"
+            );
+        }
+        let aside: std::collections::BTreeSet<_> =
+            held.quarantined.iter().map(|id| id.as_str()).collect();
+        let expected: std::collections::BTreeSet<_> = recorded["quarantined"]["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        assert_eq!(aside, expected);
+        assert_eq!(
+            aside.len() as u64,
+            recorded["quarantined"]["count"].as_u64().unwrap()
+        );
+        let order: Vec<_> = state
+            .unprocessed(&BoxId(name.into()))
+            .map(|id| id.as_str())
+            .collect();
+        let expected: Vec<_> = recorded["delivery_order"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        assert_eq!(order, expected, "{name}: deployed delivery order");
+        for recorded in recorded["messages"].as_array().unwrap() {
+            observed += 1;
+            let id = jojobot_domain::mailbox::MessageId(recorded["id"].as_str().unwrap().into());
+            let actual = mail
+                .message_by_id(&id)
+                .await
+                .expect("the imported message lookup answers");
+            let expected = &recorded["message"];
+            if expected["status"] == "blocked" {
+                assert!(actual.is_none(), "a set-aside card cannot become readable");
+                assert!(
+                    state.set_aside(&id).is_some()
+                        || state.unreadable().any(|held| held.card == id),
+                    "a set-aside card cannot disappear"
+                );
+                continue;
+            }
+            let actual =
+                serde_json::to_value(actual.expect("a deployed readable message stays readable"))
+                    .unwrap();
+            for key in ["id", "state", "taken_by", "notes"] {
+                assert!(
+                    expected.get(key).is_some(),
+                    "the deployed oracle must hold {key}: {expected}"
+                );
+                assert_eq!(actual[key], expected[key], "{id}: {key}");
+            }
+            for key in [
+                "mailbox",
+                "body",
+                "subject",
+                "sender",
+                "sent_at",
+                "in_reply_to",
+                "supersedes",
+                "superseded_by",
+                "sender_mail_waiting_at_send",
+                "posted_by_session",
+            ] {
+                if let Some(expected) = expected.get(key) {
+                    assert_eq!(&actual[key], expected, "{id}: {key}");
+                }
+            }
+            let actual = mail
+                .message_history(&id)
+                .await
+                .expect("the imported history reads");
+            let expected = recorded["history"]["history"]["events"]
+                .as_array()
+                .expect("the deployed history is readable");
+            assert_eq!(actual.len(), expected.len(), "{id}: history length");
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert_eq!(actual.ordinal as u64, expected["nth"].as_u64().unwrap());
+                assert_eq!(actual.kind.as_token(), expected["kind"].as_str().unwrap());
+                assert_eq!(actual.at.to_string(), expected["at"].as_str().unwrap());
+                assert_eq!(
+                    actual.prior_state.as_token(),
+                    expected["prior_state"].as_str().unwrap()
+                );
+                for (key, value) in [
+                    ("run", actual.by_session.clone()),
+                    (
+                        "box",
+                        actual.by_box.as_ref().map(|name| name.as_str().to_string()),
+                    ),
+                    ("notes", actual.notes.clone()),
+                    ("reason", actual.reason.clone()),
+                ] {
+                    assert_eq!(
+                        serde_json::to_value(value).unwrap(),
+                        expected
+                            .get(key)
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null),
+                        "{id}: history {key}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        observed >= 5,
+        "the recording holds the explicit read, processed and replacement controls"
+    );
+}
+
+/// Every message of the tables with its state, history, order and pushes, and the
+/// answers the old release recorded over it when a recording is named.
+async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<&str>) {
+    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
+    let known = reads.list_entities(None).expect("entity world");
+    let kinds = jojobot_domain::memory::kinds::KindSet::new(
+        known
+            .iter()
+            .map(|entity| {
+                (
+                    entity.id.kind_token().to_string(),
+                    jojobot_domain::memory::types::Origin::Declared,
+                )
+            })
+            .collect(),
+    );
+    let former = reads
+        .at(|state| state.former_handles())
+        .expect("former handles");
+    let before = rows(pool).await;
+    assert!(
+        !before.messages.is_empty(),
+        "the deployed recording has mail"
+    );
+    for outcome in ["sent", "pending"] {
+        assert!(
+            before
+                .pushes
+                .iter()
+                .any(|row| row["state"].as_deref() == Some(outcome)),
+            "the deployed recording requires a {outcome} push"
+        );
+    }
+    let source_object = |raw: &str| {
+        jojobot_domain::memory::entity_wearing(raw, &known)
+            .or_else(|| {
+                jojobot_domain::memory::resolve_handle(
+                    &jojobot_domain::memory::EntityId(raw.into()),
+                    &known,
+                    &former,
+                )
+            })
+            .and_then(|entity| entity.badge.clone())
+            .map(jojobot_domain::log::ObjectId)
+    };
+    let mut object_senders = 0;
+    let mut system_senders = 0;
+    let mut unresolved_senders = 0;
+    for row in &before.messages {
+        match row["sender"].as_deref() {
+            Some(raw) if source_object(raw).is_some() => object_senders += 1,
+            Some("jojobot") => system_senders += 1,
+            _ => unresolved_senders += 1,
+        }
+    }
+    let unresolved_owners = before
+        .boxes
+        .iter()
+        .filter(|row| row["owner"].as_deref().and_then(&source_object).is_none())
+        .count();
+    eprintln!(
+        "mail import identity counts: object senders={object_senders}, system senders={system_senders}, unresolved senders={unresolved_senders}, unresolved owners={unresolved_owners}"
+    );
+    let events = moved_mail(pool).await;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event,
+                MailEvent::MessageImported(_) | MailEvent::UnreadableImported(_)
+            ))
+            .count(),
+        before.messages.len(),
+        "no stored message disappears"
+    );
+    let state = State::replay(&events).expect("stored events replay");
+    let mut positions: Vec<_> = before
+        .messages
+        .iter()
+        .map(|row| {
+            (
+                row["ordinal"].as_ref().unwrap().parse::<i64>().unwrap(),
+                row["id"].as_deref().unwrap(),
+            )
+        })
+        .collect();
+    positions.sort();
+    let imported: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            MailEvent::MessageImported(row) => Some(row.posted.message.as_str()),
+            MailEvent::UnreadableImported(row) => Some(row.card.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        imported,
+        positions.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+    );
+    assert!(
+        state.import_completed(),
+        "the completed import activates mail"
+    );
+    let sender_of = |raw: &str| {
+        source_object(raw)
+            .map(Sender::Object)
+            .or_else(|| {
+                raw.strip_prefix("app/")
+                    .and_then(|name| jojobot_domain::app::AppId::parse(name).ok())
+                    .map(Sender::App)
+            })
+            .or_else(|| (raw == "jojobot").then_some(Sender::Jojobot))
+    };
+    for held in &before.boxes {
+        let name = held["name"].as_deref().unwrap();
+        let id = BoxId(name.into());
+        let owner = held["owner"].as_deref().unwrap();
+        assert_eq!(
+            state.box_of(&id).unwrap().1,
+            &source_object(owner).expect("a recorded owner resolves")
+        );
+        let count = state.counts(&id).expect("every box survives");
+        let messages: Vec<_> = before
+            .messages
+            .iter()
+            .filter(|row| row["mailbox"].as_deref() == Some(name))
+            .collect();
+        let mut counts = [0usize; 5];
+        let mut order = Vec::new();
+        for row in messages {
+            let card = row["id"].as_deref().unwrap();
+            let readable = row["sender"].as_deref().and_then(&sender_of).is_some();
+            let stored_state = row["state"]
+                .as_deref()
+                .and_then(jojobot_domain::mailbox::MessageState::from_token);
+            let replaced = stored_state == Some(jojobot_domain::mailbox::MessageState::New)
+                && before.messages.iter().any(|other| {
+                    other["supersedes"].as_deref() == Some(card)
+                        && other["state"].as_deref() != Some("quarantined")
+                        && other["sender"].as_deref().and_then(&sender_of).is_some()
+                });
+            let class = match (readable, stored_state, replaced) {
+                (true, Some(jojobot_domain::mailbox::MessageState::New), false) => 0,
+                (true, Some(jojobot_domain::mailbox::MessageState::Read), _) => 1,
+                (true, Some(jojobot_domain::mailbox::MessageState::Processed), _) => 2,
+                (true, Some(jojobot_domain::mailbox::MessageState::New), true) => 3,
+                _ => 4,
+            };
+            counts[class] += 1;
+            if class < 2 {
+                order.push((
+                    row["sent_at"]
+                        .as_ref()
+                        .unwrap()
+                        .parse::<jiff::Timestamp>()
+                        .unwrap(),
+                    row["ordinal"].as_ref().unwrap().parse::<u64>().unwrap(),
+                    card,
+                ));
+            }
+        }
+        assert_eq!(
+            [
+                count.new,
+                count.read,
+                count.processed,
+                count.superseded,
+                count.quarantined + count.unreadable
+            ],
+            counts,
+            "{name}: row counts"
+        );
+        order.sort();
+        assert_eq!(
+            state
+                .unprocessed(&id)
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>(),
+            order.into_iter().map(|(_, _, id)| id).collect::<Vec<_>>()
+        );
+    }
+    for row in &before.messages {
+        let id = jojobot_domain::mailbox::MessageId(row["id"].clone().unwrap());
+        let Some(posted) = state.posted(&id) else {
+            let held = state
+                .unreadable()
+                .find(|held| held.card == id)
+                .expect("an unreadable row is retained");
+            let mut expected = row.clone();
+            for (table, children) in [
+                ("message_event", &before.history),
+                ("push_outbox", &before.pushes),
+                ("push_attempt", &before.attempts),
+            ] {
+                for (n, child) in children
+                    .iter()
+                    .filter(|child| child["message_id"].as_deref() == Some(id.as_str()))
+                    .enumerate()
+                {
+                    for (key, value) in child {
+                        expected.insert(format!("{table}[{n}].{key}"), value.clone());
+                    }
+                }
+            }
+            let actual: std::collections::BTreeMap<_, _> = held
+                .raw
+                .iter()
+                .map(|cell| (cell.column.clone(), cell.value.clone()))
+                .collect();
+            assert_eq!(actual, expected);
+            assert_eq!(held.raw.len(), expected.len(), "raw cells cannot collapse");
+            continue;
+        };
+        assert_eq!(
+            posted.sender,
+            sender_of(row["sender"].as_deref().unwrap()).expect("a readable sender resolves")
+        );
+        // Only an owed legacy pass repairs the three message text columns.
+        // The independent deployed-surface oracle also compares the served text.
+        let legacy_text = |text: &str| {
+            if before.mail_mentions_settled {
+                text.to_owned()
+            } else {
+                jojobot_domain::memory::mention::resolved(&kinds, text, &known)
+                    .expect("the legacy mention kinds are loaded")
+            }
+        };
+        let expected_body = row["body"].as_deref().map(legacy_text);
+        assert_eq!(Some(&posted.body), expected_body.as_ref(), "{id}: body");
+        assert_eq!(posted.subject, row["subject"].as_deref().map(legacy_text));
+        assert_eq!(
+            posted.sent_at,
+            row["sent_at"]
+                .as_ref()
+                .unwrap()
+                .parse::<jiff::Timestamp>()
+                .unwrap()
+        );
+        assert_eq!(
+            posted.in_reply_to.as_ref().map(|id| id.as_str()),
+            row["in_reply_to"].as_deref()
+        );
+        assert_eq!(
+            posted.supersedes.as_ref().map(|id| id.as_str()),
+            row["supersedes"].as_deref()
+        );
+        assert_eq!(
+            posted.sender_mail_waiting_at_send,
+            row["sender_mail_waiting_at_send"]
+                .as_deref()
+                .map(|n| n.parse::<usize>().unwrap())
+        );
+        assert_eq!(posted.posted_by_session, row["posted_by_session"]);
+        let expected_notes = row["notes"].as_deref().map(legacy_text);
+        assert_eq!(state.notes(&id), expected_notes.as_deref());
+        assert_eq!(
+            state.taken_by(&id).map(|by| by.as_token()),
+            row["taken_by"].as_deref()
+        );
+        let old: Vec<_> = before
+            .history
+            .iter()
+            .filter(|event| event["message_id"].as_deref() == Some(id.as_str()))
+            .collect();
+        assert_eq!(state.history(&id).len(), old.len());
+        for (held, old) in state.history(&id).iter().zip(old) {
+            let kind = match held.to {
+                jojobot_domain::log::mail::To::Read => "read",
+                jojobot_domain::log::mail::To::Processed => "processed",
+                jojobot_domain::log::mail::To::Quarantined => "quarantined",
+            };
+            assert_eq!(Some(kind), old["kind"].as_deref());
+            assert_eq!(
+                held.ordinal as u64,
+                old["ordinal"].as_ref().unwrap().parse::<u64>().unwrap()
+            );
+            assert_eq!(
+                held.from.map(|from| from.as_token()),
+                old["prior_state"].as_deref()
+            );
+            assert_eq!(
+                held.at,
+                old["at"]
+                    .as_ref()
+                    .unwrap()
+                    .parse::<jiff::Timestamp>()
+                    .unwrap()
+            );
+            assert_eq!(held.session, old["by_session"]);
+            assert_eq!(held.by_box.as_deref(), old["by_box"].as_deref());
+            assert_eq!(held.notes, old["notes"]);
+            assert_eq!(held.reason, old["reason"]);
+        }
+    }
+    let mail = jojobot_domain::log::mail::Mail::over_log(
+        writer.family_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
+    if let Some(fixture) = recorded {
+        recorded_behavior(&mail, &state, fixture).await;
+    }
+    for row in &before.messages {
+        if row["state"].as_deref() == Some("quarantined") {
+            let id = jojobot_domain::mailbox::MessageId(row["id"].clone().unwrap());
+            let held = state.set_aside(&id).expect("quarantine metadata survives");
+            assert_eq!(Some(held.by.as_str()), row["quarantined_by"].as_deref());
+            assert_eq!(
+                Some(held.reason.as_str()),
+                row["quarantine_reason"].as_deref()
+            );
+            assert_eq!(
+                held.at,
+                row["quarantined_at"].as_ref().map(|at| at.parse().unwrap())
+            );
+            let expected: Vec<_> = before
+                .history
+                .iter()
+                .filter(|event| event["message_id"].as_deref() == Some(id.as_str()))
+                .map(|event| jojobot_domain::mailbox::MessageEvent {
+                    ordinal: event["ordinal"].as_ref().unwrap().parse().unwrap(),
+                    kind: jojobot_domain::mailbox::MessageEventKind::from_token(
+                        event["kind"].as_deref().unwrap(),
+                    )
+                    .expect("the recorded history kind is known"),
+                    at: event["at"].as_ref().unwrap().parse().unwrap(),
+                    by_session: event["by_session"].clone(),
+                    by_box: event["by_box"]
+                        .clone()
+                        .map(jojobot_domain::mailbox::MailboxName),
+                    prior_state: jojobot_domain::mailbox::MessageState::from_token(
+                        event["prior_state"].as_deref().unwrap_or("new"),
+                    )
+                    .expect("the recorded prior state is known"),
+                    notes: event["notes"].clone(),
+                    reason: event["reason"].clone(),
+                })
+                .collect();
+            assert!(!expected.is_empty(), "the quarantined history was recorded");
+            assert_eq!(
+                mail.message_history(&id)
+                    .await
+                    .expect("the quarantined message retains its history"),
+                expected,
+                "{id}: retained history"
+            );
+        }
+    }
+    for push in &before.pushes {
+        let message = jojobot_domain::mailbox::MessageId(push["message_id"].clone().unwrap());
+        let held = state.push_of(&message).expect("outbox row survives");
+        assert_eq!(
+            held.first_due,
+            push["enqueued_at"].as_ref().unwrap().parse().unwrap()
+        );
+        assert_eq!(
+            held.attempts,
+            push["attempts"].as_ref().unwrap().parse::<u32>().unwrap()
+                + u32::from(push["state"].as_deref() == Some("sent"))
+        );
+        if push["state"].as_deref() == Some("pending") {
+            assert_eq!(
+                held.due,
+                Some(push["next_attempt_at"].as_ref().unwrap().parse().unwrap())
+            );
+            assert!(held.ended.is_none() && held.attempts > 0);
+        } else if let Some(outcome) = match push["state"].as_deref() {
+            Some("sent") => Some(PushEnd::Sent),
+            Some("abandoned") => Some(PushEnd::Abandoned),
+            _ => None,
+        } {
+            let finished_at = push["finished_at"]
+                .as_ref()
+                .expect("a terminal row records when it finished")
+                .parse()
+                .expect("the terminal moment parses");
+            assert_eq!(held.ended, Some((outcome, finished_at)));
+            assert!(held.due.is_none(), "a terminal push is no longer due");
+        }
+    }
+}
+
+/// A push the tables hold as pending is over once its window has passed.
+pub(super) async fn a_pending_push_ends_after_its_window(pool: &sqlx::MySqlPool) {
+    let writer = Writer::default();
+    jojobot_adapters::testing::open_seam(&writer, pool).await;
+    let mail = jojobot_domain::log::mail::Mail::over_log(
+        writer.family_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
+    let pending = rows(pool)
+        .await
+        .pushes
+        .into_iter()
+        .filter(|push| push["state"].as_deref() == Some("pending"))
+        .collect::<Vec<_>>();
+    assert!(!pending.is_empty(), "the recording holds a pending push");
+    for push in pending {
+        let message = jojobot_domain::mailbox::MessageId(push["message_id"].clone().unwrap());
+        let first_due: jiff::Timestamp = push["enqueued_at"].as_ref().unwrap().parse().unwrap();
+        let policy = jojobot_domain::push::Policy {
+            window: Duration::from_secs(120),
+            ..Default::default()
+        };
+        let at = first_due.checked_add(Duration::from_secs(121)).unwrap();
+        assert!(matches!(
+            mail.push_start(&message, at, &policy).await.unwrap(),
+            Some(jojobot_domain::log::mail::PushStart::Over(
+                PushEnd::Abandoned
+            ))
+        ));
+    }
+    drop(mail);
+    writer.drain().await;
+}
+
+/// A recorded change: ordinal, kind, value, moment.
+type OldChange = (
+    usize,
+    Option<String>,
+    Option<String>,
+    Option<jiff::Timestamp>,
+);
+/// A recorded wording: revision, text, moment moved, moment recorded.
+type OldWording = (usize, String, Option<jiff::Timestamp>, jiff::Timestamp);
+
+/// **A run of the old store, read straight from its tables**: the oracle the log is held to.
+struct Old {
+    card: String,
+    sid: Option<String>,
+    bot: String,
+    agent: Option<String>,
+    focus: String,
+    started_at: jiff::Timestamp,
+    state: String,
+    timezone: Option<String>,
+    started_on: Option<jiff::civil::Date>,
+    stated_day: Option<jiff::civil::Date>,
+    served_chars: u64,
+    charter_told_at: Option<jiff::Timestamp>,
+    /// Each entry as recorded, in order.
+    entries: Vec<jojobot_domain::session::JournalEntry>,
+    /// The hash of the key the run holds now, when it holds one.
+    key_hash: Option<String>,
+    /// The stored wrap window: its state word and its code or hash.
+    window: Option<String>,
+    /// The key the newest one replaced, why and when; when the run was taken; by which run.
+    retired: Option<(String, String, jiff::Timestamp)>,
+    taken_at: Option<jiff::Timestamp>,
+    displaced_by: Option<String>,
+    /// Each recorded change: ordinal, kind, value, moment.
+    history: Vec<OldChange>,
+    /// Each entry's wordings: revision, text, moment moved, moment recorded.
+    wordings: BTreeMap<String, Vec<OldWording>>,
+}
+
+fn cell(row: &sqlx::mysql::MySqlRow, name: &str) -> Option<String> {
+    row.try_get::<Option<String>, _>(name).unwrap()
+}
+
+fn parsed<T: std::str::FromStr>(raw: Option<String>) -> Option<T>
+where
+    T::Err: std::fmt::Debug,
+{
+    raw.filter(|value| !value.is_empty())
+        .map(|value| value.parse().unwrap())
+}
+
+async fn old_runs(pool: &sqlx::MySqlPool) -> Vec<Old> {
+    let mut runs = Vec::new();
+    for row in sqlx::query(
+        "SELECT id, sid, key_hash, agent, bot, focus, started_at, state, timezone, started_on, \
+         CAST(served_chars AS CHAR) AS served_chars, stated_day, charter_told_at, wrap_window, \
+         retired_key_hash, retired_at, retired_by, taken_at, displaced_by FROM session ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    {
+        let card = cell(&row, "id").unwrap();
+        let entries = sqlx::query(
+            "SELECT id, at, text, touched, beat, happened_on, closing_focus, \
+             CAST(closing AS CHAR) AS closing FROM journal_entry WHERE session = ? ORDER BY ordinal",
+        )
+        .bind(&card)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|entry| jojobot_domain::session::JournalEntry {
+            id: jojobot_domain::session::EntryId(cell(entry, "id").unwrap()),
+            at: parsed(cell(entry, "at")).unwrap(),
+            on: parsed(cell(entry, "happened_on")),
+            text: cell(entry, "text").unwrap_or_default(),
+            touched: parsed(cell(entry, "touched")),
+            beat: cell(entry, "beat").filter(|beat| !beat.is_empty()),
+            closing_focus: cell(entry, "closing_focus").filter(|focus| !focus.is_empty()),
+            closing: cell(entry, "closing").as_deref() == Some("1"),
+        })
+        .collect();
+        let mut history: Vec<OldChange> = sqlx::query(
+            "SELECT CAST(ordinal AS CHAR) AS ordinal, written_at, changed, value \
+             FROM session_write WHERE session = ? ORDER BY ordinal",
+        )
+        .bind(&card)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|change| {
+            (
+                parsed(cell(change, "ordinal")).unwrap(),
+                cell(change, "changed").filter(|kind| !kind.is_empty()),
+                cell(change, "value"),
+                parsed(cell(change, "written_at")),
+            )
+        })
+        .collect();
+        // The ordinal is read as text, so the order is the number's.
+        history.sort_by_key(|change| change.0);
+        let mut wordings: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for wording in sqlx::query(
+            "SELECT entry, CAST(ordinal AS CHAR) AS ordinal, text, touched, written_at \
+             FROM journal_entry_write WHERE session = ? ORDER BY entry, ordinal",
+        )
+        .bind(&card)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        {
+            wordings
+                .entry(cell(&wording, "entry").unwrap())
+                .or_default()
+                .push((
+                    parsed(cell(&wording, "ordinal")).unwrap(),
+                    cell(&wording, "text").unwrap_or_default(),
+                    parsed(cell(&wording, "touched")),
+                    parsed(cell(&wording, "written_at")).unwrap(),
+                ));
+        }
+        for held in wordings.values_mut() {
+            held.sort_by_key(|wording: &OldWording| wording.0);
+        }
+        let retired = match (
+            cell(&row, "retired_key_hash").filter(|hash| !hash.is_empty()),
+            cell(&row, "retired_by"),
+            parsed(cell(&row, "retired_at")),
+        ) {
+            (Some(hash), Some(by), Some(at)) => Some((hash, by, at)),
+            _ => None,
+        };
+        runs.push(Old {
+            key_hash: cell(&row, "key_hash")
+                .filter(|hash| !hash.is_empty() && hash != jojobot_domain::session::KEY_VOID),
+            window: cell(&row, "wrap_window").filter(|window| !window.is_empty()),
+            retired,
+            taken_at: parsed(cell(&row, "taken_at")),
+            displaced_by: cell(&row, "displaced_by").filter(|run| !run.is_empty()),
+            history,
+            wordings,
+            sid: cell(&row, "sid"),
+            bot: cell(&row, "bot").unwrap(),
+            agent: cell(&row, "agent").filter(|agent| !agent.is_empty()),
+            focus: cell(&row, "focus").unwrap_or_default(),
+            started_at: parsed(cell(&row, "started_at")).unwrap(),
+            state: cell(&row, "state").unwrap(),
+            timezone: cell(&row, "timezone").filter(|zone| !zone.is_empty()),
+            started_on: parsed(cell(&row, "started_on")),
+            stated_day: parsed(cell(&row, "stated_day")),
+            served_chars: parsed(cell(&row, "served_chars")).unwrap_or(0),
+            charter_told_at: parsed(cell(&row, "charter_told_at")),
+            card,
+            entries,
+        });
+    }
+    runs
+}
+
+/// Every count of calls by bot, day, verb and how the call ended, as the deployed store keeps it.
+async fn old_calls(
+    pool: &sqlx::MySqlPool,
+) -> Vec<(
+    String,
+    jiff::civil::Date,
+    String,
+    String,
+    String,
+    String,
+    u64,
+)> {
+    sqlx::query(
+        "SELECT bot_key, day, verb, outcome, fix_by, code, CAST(calls AS CHAR) AS calls \
+         FROM tool_call_count",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| {
+        (
+            cell(row, "bot_key").unwrap_or_default(),
+            parsed(cell(row, "day")).unwrap(),
+            cell(row, "verb").unwrap(),
+            cell(row, "outcome").unwrap(),
+            cell(row, "fix_by").unwrap_or_default(),
+            cell(row, "code").unwrap_or_default(),
+            parsed(cell(row, "calls")).unwrap(),
+        )
+    })
+    .collect()
+}
+
+/// Every count of a run's calls by verb and how the call ended, by the run's name.
+async fn old_run_calls(
+    pool: &sqlx::MySqlPool,
+) -> BTreeMap<(String, String, jojobot_domain::usage::CallOutcome), u64> {
+    let mut counts = BTreeMap::new();
+    for row in sqlx::query(
+        "SELECT run, verb, outcome, fix_by, code, CAST(calls AS CHAR) AS calls FROM run_call_count",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    {
+        let outcome = jojobot_domain::usage::CallOutcome::from_tokens(
+            &cell(&row, "outcome").unwrap(),
+            &cell(&row, "fix_by").unwrap_or_default(),
+            &cell(&row, "code").unwrap_or_default(),
+        )
+        .unwrap();
+        let total = counts
+            .entry((
+                cell(&row, "run").unwrap(),
+                cell(&row, "verb").unwrap(),
+                outcome,
+            ))
+            .or_insert(0u64);
+        *total += parsed::<u64>(cell(&row, "calls")).unwrap();
+    }
+    counts
+}
+
+/// What each run served on each day, by its card.
+async fn old_served(pool: &sqlx::MySqlPool) -> BTreeMap<(String, jiff::civil::Date), u64> {
+    sqlx::query("SELECT session, day, CAST(chars AS CHAR) AS chars FROM served_day")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                (
+                    cell(row, "session").unwrap(),
+                    parsed(cell(row, "day")).unwrap(),
+                ),
+                parsed(cell(row, "chars")).unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// Every run of the tables with its entries, wordings, changes and key trail, and
+/// every call count and served count.
+async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
+    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
+    let known = reads.list_entities(None).unwrap();
+    let kinds = reads.kind_set();
+    let former = reads.at(|state| state.former_handles()).unwrap();
+    let before = old_runs(pool).await;
+    assert!(
+        !before.is_empty(),
+        "the deployed recording must contain sessions"
+    );
+    let calls = old_calls(pool).await;
+    let served = old_served(pool).await;
+    let run_calls = old_run_calls(pool).await;
+    assert!(
+        before.iter().any(|old| old.stated_day.is_some()),
+        "a recorded run holds a stated day, so this comparison is not empty"
+    );
+    let imported_events = moved_sessions(pool).await;
+    let state = family::State::replay(&imported_events).unwrap();
+    assert_eq!(family::all_sessions(&state).unwrap().len(), before.len());
+    let object = |raw: &str| {
+        jojobot_domain::log::ObjectId(
+            entity_wearing(raw, &known)
+                .or_else(|| resolve_handle(&EntityId(raw.into()), &known, &former))
+                .unwrap()
+                .badge
+                .clone()
+                .unwrap(),
+        )
+    };
+    for old in &before {
+        let new = family::session_by_card(
+            &state,
+            &jojobot_domain::log::SessionCardId(old.card.clone()),
+        )
+        .unwrap();
+        assert_eq!(new.bot, object(&old.bot));
+        // The one difference allowed: a run that takes writes and holds no key is
+        // closed by the move.
+        let open_window = old
+            .window
+            .as_deref()
+            .is_some_and(|window| window.starts_with("open "));
+        let writable =
+            old.state.trim() == "active" || (old.state.trim() == "wrapped" && open_window);
+        let closed = writable && old.key_hash.is_none();
+        let expected_state = if closed && old.state.trim() == "active" {
+            "abandoned"
+        } else {
+            old.state.trim()
+        };
+        assert_eq!(new.state.as_token(), expected_state, "{}", old.card);
+        assert_eq!(new.agent, old.agent);
+        assert_eq!(
+            new.focus,
+            mention::resolved(&kinds, old.focus.trim(), &known).unwrap()
+        );
+        assert_eq!(new.started_at, old.started_at);
+        assert_eq!(new.timezone, old.timezone);
+        assert_eq!(new.started_on, old.started_on);
+        assert_eq!(new.stated_day, old.stated_day);
+        assert_eq!(new.served_chars, old.served_chars);
+        assert_eq!(new.charter_told_at, old.charter_told_at);
+        assert_eq!(family::public_name(&state, &new.run), old.sid.as_deref());
+        let mut expected = old.entries.clone();
+        for entry in &mut expected {
+            entry.text = mention::resolved(&kinds, &entry.text, &known).unwrap();
+        }
+        assert_eq!(new.entries, expected, "{}", old.card);
+        if let Some(hash) = &old.key_hash {
+            let verifier = family::Verifier::try_from(hash.clone()).unwrap();
+            assert_eq!(
+                family::resolve_verifier(&state, &verifier, old.started_at),
+                Some(&new.run),
+                "{}",
+                old.card
+            );
+        }
+        let window = |window: &family::Window| match window {
+            family::Window::Closed => None,
+            family::Window::Offered(verifier) => Some(("offered", verifier.as_str().to_string())),
+            family::Window::Open(verifier) => Some(("open", verifier.as_str().to_string())),
+        };
+        let stored_window = old.window.as_deref().map(|stored| {
+            let (state, code) = stored.split_once(' ').unwrap();
+            let hash = code
+                .strip_prefix(jojobot_domain::session::WRAP_HASH_PREFIX)
+                .map(str::to_owned)
+                .unwrap_or_else(|| jojobot_domain::session::hash_key(code));
+            (if state == "open" { "open" } else { "offered" }, hash)
+        });
+        let expected_window = if closed { None } else { stored_window };
+        assert_eq!(window(&new.window), expected_window, "{}", old.card);
+        assert_eq!(
+            new.key_trail.retired.as_ref().map(|key| (
+                key.verifier.as_str().to_string(),
+                key.by.as_token().to_string(),
+                key.at
+            )),
+            old.retired.clone(),
+            "{}",
+            old.card
+        );
+        assert_eq!(new.key_trail.taken_at, old.taken_at, "{}", old.card);
+        assert_eq!(
+            new.key_trail.displaced_by.as_ref().map(|run| run.0.clone()),
+            old.displaced_by,
+            "{}",
+            old.card
+        );
+        let history: Vec<_> = family::session_history(&state, &new.run)
+            .unwrap()
+            .into_iter()
+            .map(|change| {
+                (
+                    change.ordinal,
+                    change.changed.map(|kind| kind.as_token().to_string()),
+                    change.value,
+                    change.written_at,
+                )
+            })
+            .collect();
+        assert_eq!(history, old.history, "{}", old.card);
+        for (entry, held) in &old.wordings {
+            let wordings: Vec<_> = family::journal_history(
+                &state,
+                &new.run,
+                &jojobot_domain::session::EntryId(entry.clone()),
+            )
+            .unwrap()
+            .into_iter()
+            .map(|wording| {
+                (
+                    wording.revision,
+                    wording.text,
+                    wording.touched,
+                    wording.written_at,
+                )
+            })
+            .collect();
+            assert_eq!(&wordings, held, "{} {entry}", old.card);
+        }
+    }
+    // **The newest wrapped run each agent hosted**, read off the recorded runs: an agent
+    // hosts a run it is the agent of, now or in a recorded change, and a run wrapped at its
+    // closing entry, else at its last beat.
+    let mut newest: BTreeMap<String, (jiff::Timestamp, String)> = BTreeMap::new();
+    for old in before.iter().filter(|old| old.state.trim() == "wrapped") {
+        let closing = old
+            .entries
+            .iter()
+            .rev()
+            .find(|entry| entry.closing)
+            .or_else(|| {
+                old.entries
+                    .iter()
+                    .rev()
+                    .find(|entry| entry.closing_focus.is_some())
+            });
+        let wrapped = closing.map_or_else(
+            || {
+                old.entries
+                    .iter()
+                    .map(|entry| {
+                        entry
+                            .touched
+                            .map_or(entry.at, |touched| touched.max(entry.at))
+                    })
+                    .max()
+                    .unwrap_or(old.started_at)
+            },
+            |entry| entry.at,
+        );
+        let hosts = old.agent.iter().cloned().chain(
+            old.history
+                .iter()
+                .filter(|change| change.1.as_deref() == Some("agent"))
+                .filter_map(|change| change.2.clone()),
+        );
+        for agent in hosts {
+            let held = newest.entry(agent).or_insert((wrapped, old.card.clone()));
+            if (wrapped, &old.card) > (held.0, &held.1) {
+                *held = (wrapped, old.card.clone());
+            }
+        }
+    }
+    for (agent, (_, card)) in &newest {
+        assert_eq!(
+            family::wrapped_by_agent(&state, agent)
+                .unwrap()
+                .map(|run| run.id.0),
+            Some(card.clone()),
+            "{agent}"
+        );
+    }
+    let mut actual_runs = BTreeMap::new();
+    for name in run_calls
+        .keys()
+        .map(|(run, _, _)| run.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        for count in family::run_calls(&state, &jojobot_domain::log::RunId(name)).unwrap() {
+            actual_runs.insert((count.run.0, count.verb, count.outcome), count.count);
+        }
+    }
+    assert_eq!(actual_runs, run_calls);
+    let mut expected_calls = BTreeMap::new();
+    for (bot, day, verb, outcome, fix_by, code, count) in &calls {
+        let key = (
+            (!bot.is_empty()).then(|| object(bot)),
+            *day,
+            verb.clone(),
+            jojobot_domain::usage::CallOutcome::from_tokens(outcome, fix_by, code).unwrap(),
+        );
+        let total = expected_calls.entry(key).or_insert(0u64);
+        *total = total.checked_add(*count).unwrap();
+    }
+    let actual_calls = family::call_counts(&state)
+        .unwrap()
+        .into_iter()
+        .map(|count| {
+            (
+                (
+                    count.key.bot,
+                    count.key.day,
+                    count.key.verb,
+                    jojobot_domain::usage::CallOutcome::from_tokens(
+                        &count.key.outcome,
+                        count.key.fix_by.as_deref().unwrap_or(""),
+                        count.key.code.as_deref().unwrap_or(""),
+                    )
+                    .unwrap(),
+                ),
+                count.count,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(actual_calls, expected_calls);
+    let actual_served = family::served_days(&state)
+        .into_iter()
+        .map(|day| ((day.card.0, day.day), day.chars))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(actual_served, served);
+}
