@@ -2333,14 +2333,7 @@ mod tests {
                 })).unwrap())).await.unwrap());
                 assert_eq!(answer["status"], "blocked", "{answer}");
                 assert_eq!(answer["wrote"], false, "{answer}");
-                assert_eq!(
-                    answer.get("floor_parts").is_some(),
-                    kind == "bot",
-                    "{answer}"
-                );
-                if kind == "bot" {
-                    assert!(answer.to_string().contains("aliases"), "{answer}");
-                }
+                assert_eq!(answer["refusal_code"], "ThingTooLarge", "{answer}");
             }
         }
         for (slug, aliases, sets) in [
