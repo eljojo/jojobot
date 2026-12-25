@@ -115,7 +115,9 @@ async fn answers(booted: &Booted) -> [Vec<String>; 3] {
         .all()
         .expect("the runs read")
         .into_iter()
-        .map(|run| format!("{:?}", run))
+        // The bot's object id is drawn when the bot is made, so two stores that
+        // answer alike still differ in it.
+        .map(|run| format!("{run:?}").replace(&run.bot.0, "<bot>"))
         .collect();
     things.sort();
     mail.sort();
