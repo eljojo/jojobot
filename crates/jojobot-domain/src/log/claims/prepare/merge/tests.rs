@@ -1715,7 +1715,7 @@ fn a_merge_of_members_is_held_to_the_numbers_of_the_collection() {
             "a member carrying a taken-back number folded out",
             "kappa",
             "sigma",
-            Some("freed thing:kappa 5 taken back"),
+            None,
         ),
         (
             "a member that holds none folded into a numbered one",
@@ -1747,15 +1747,9 @@ fn a_merge_of_members_is_held_to_the_numbers_of_the_collection() {
             Err(MemoryError::NumberTaken { holder, number, .. }) => {
                 Some(format!("taken {holder} {number}"))
             }
-            Err(MemoryError::NumberFreed {
-                holder,
-                number,
-                taken_back,
-                ..
-            }) => Some(format!(
-                "freed {holder} {number}{}",
-                if *taken_back { " taken back" } else { "" }
-            )),
+            Err(MemoryError::NumberFreed { holder, number, .. }) => {
+                Some(format!("freed {holder} {number}"))
+            }
             Err(other) => panic!("{rule}: not a numbering refusal: {other:?}"),
         };
         assert_eq!(said.as_deref(), expected, "{rule}");

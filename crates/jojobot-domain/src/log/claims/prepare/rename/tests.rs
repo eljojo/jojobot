@@ -370,7 +370,7 @@ fn a_numbered_source_faces_its_members_role_ownership_guard() {
 }
 
 #[test]
-fn a_member_cannot_move_out_after_its_number_is_taken_back() {
+fn a_member_can_move_out_after_its_number_is_taken_back() {
     let mut state = numbered_source_world("person:bart", "Bart");
     apply(&mut state, &archived("r-number", "f1", "k-member"));
     assert!(
@@ -383,16 +383,15 @@ fn a_member_cannot_move_out_after_its_number_is_taken_back() {
         parent: Some(id("person:homer")),
         ..rename("person:bart", "person:bart")
     };
+    let events = prepare_rename(&state, &[], &request).expect("only a withdrawn number remains");
+    for event in events {
+        apply(&mut state, &event);
+    }
     assert_eq!(
-        refused(&state, &request),
-        MemoryError::NumberFreed {
-            collection: "bot:alpha".into(),
-            key: "number".into(),
-            number: 2,
-            holder: "person:bart".into(),
-            taken_back: true,
-        }
+        state.object(&object("k-member")).unwrap().parent,
+        state.resolve("person:homer").cloned()
     );
+    assert!(state.number_issued(&object("k-alpha"), "number", 2));
 }
 
 #[test]
