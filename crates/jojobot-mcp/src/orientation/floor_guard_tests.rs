@@ -129,6 +129,7 @@ async fn a_rename_measure_counts_the_repointed_box_name() {
 #[tokio::test]
 async fn a_merge_that_brings_only_a_long_name_takes_a_bots_boot_over_the_ceiling() {
     let jojobot = crate::mailboxes::testing::mailbox_handler();
+    make_bot(&jojobot, "sigma").await;
     a_bot_at_the_brink(&jojobot, "gamma").await;
     let long = "delta-with-a-name-that-is-long-and-carries-no-rule";
     make_bot(&jojobot, long).await;
@@ -149,6 +150,51 @@ async fn a_merge_that_brings_only_a_long_name_takes_a_bots_boot_over_the_ceiling
         refused["floor"].as_u64() > refused["budget"].as_u64(),
         "the refusal is the boot floor's: {refused}"
     );
+}
+
+#[tokio::test]
+async fn merging_the_only_other_bot_can_shrink_a_full_boot() {
+    use jojobot_domain::memory::EntityId;
+
+    let jojobot = crate::mailboxes::testing::mailbox_handler();
+    a_bot_at_the_brink(&jojobot, "gamma").await;
+    let long = "delta-with-a-name-that-is-long-and-carries-no-rule";
+    make_bot(&jojobot, long).await;
+    let bot = EntityId("bot:gamma".into());
+    let floor = async || {
+        let floor = jojobot
+            .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
+            .await
+            .into_iter()
+            .find(|(handle, _)| handle == &bot)
+            .expect("gamma's floor")
+            .1;
+        let parts = jojobot
+            .boot_parts(
+                Some(&bot),
+                super::Answering::Nothing,
+                jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
+                super::identity::Repair::No,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        (floor, parts.snapshot)
+    };
+    let (before, snapshot) = floor().await;
+    assert_eq!(snapshot["entities"]["bots_left_out"]["count"], 1);
+    let merged = merged(&jojobot, &format!("bot:{long}"), "bot:gamma").await;
+    assert_ne!(
+        merged["status"], "blocked",
+        "the last colleague leaves the roster: before={before}, {merged}"
+    );
+    let (after, snapshot) = floor().await;
+    assert!(
+        snapshot["entities"].get("bots_left_out").is_none(),
+        "{snapshot}"
+    );
+    assert!(after < before, "before={before}, after={after}");
+    assert_eq!(merged["survivor"]["foldedNames"], serde_json::json!([long]));
 }
 
 /// **A bot already over the ceiling stays repairable by a write that does not
