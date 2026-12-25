@@ -183,7 +183,7 @@ async fn observed_calls() -> String {
     assert!(!teachings.has_contact(&sid, "quartzite").await.unwrap());
     use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
     let log = InMemoryLog::default();
-    let failed = jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(log.clone()), &[])
+    let failed = jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(log.clone()))
         .await
         .unwrap();
     log.inject(Fault::DelayedCommit).await;
