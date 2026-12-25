@@ -348,6 +348,11 @@ async fn a_full_bot_with_a_long_rule_waiting() -> (crate::Jojobot, String, Strin
     );
     assert_ne!(lowered["status"], "blocked", "{lowered}");
     assert_eq!(jojobot.reads.fields(&bot).unwrap()["rule_seats"], "1");
+    fill_charter(&jojobot, &bot).await;
+    (jojobot, seats, short)
+}
+
+async fn fill_charter(jojobot: &crate::Jojobot, bot: &jojobot_domain::memory::EntityId) {
     let charter = async |length| {
         json_of(
             &jojobot
@@ -365,7 +370,6 @@ async fn a_full_bot_with_a_long_rule_waiting() -> (crate::Jojobot, String, Strin
     assert_eq!(heavy["refusal_code"], "BootTooHeavy", "{heavy}");
     let fits = charter(40_000 - heavy["over"].as_u64().unwrap() as usize).await;
     assert_ne!(fits["status"], "blocked", "{fits}");
-    (jojobot, seats, short)
 }
 
 #[tokio::test]
@@ -424,6 +428,102 @@ async fn an_alias_edit_of_a_full_bot_is_refused() {
     );
     assert_eq!(refused["refusal_code"], "BootTooHeavy", "{refused}");
     assert_eq!(jojobot.reads.scan_entity(&bot).unwrap(), before);
+}
+
+#[tokio::test]
+async fn a_topic_renamed_into_a_bot_is_measured() {
+    use jojobot_domain::memory::{EntityId, NewFact};
+
+    let jojobot = crate::mailboxes::testing::mailbox_handler();
+    let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
+    for (slug, contents) in [
+        ("delta", vec!["Keep the rack tidy.".into()]),
+        ("gamma", vec!["x".repeat(20_000), "y".repeat(20_000)]),
+    ] {
+        let from = EntityId(format!("topic:{slug}"));
+        let to = EntityId(format!("bot:{slug}"));
+        ensure(&jojobot, from.as_str()).await;
+        for content in contents {
+            let mut new = NewFact::about(from.clone(), content, today);
+            new.fields.insert("starred".into(), "true".into());
+            jojobot
+                .writes
+                .capture(new)
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+        }
+        let before = jojobot.reads.scan_entity(&from).unwrap();
+        let claims = jojobot.reads.recall(&from).unwrap();
+        let answer = renamed(&jojobot, from.as_str(), to.as_str()).await;
+        if slug == "delta" {
+            assert_ne!(answer["status"], "blocked", "{answer}");
+            assert_eq!(jojobot.reads.recall(&to).unwrap().len(), claims.len());
+            let floors = jojobot
+                .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
+                .await;
+            assert!(
+                floors
+                    .iter()
+                    .any(|(bot, size)| bot == &to && *size <= 28_000)
+            );
+        } else {
+            assert_eq!(answer["refusal_code"], "BootTooHeavy", "{answer}");
+            assert_eq!(jojobot.reads.scan_entity(&from).unwrap(), before);
+            assert_eq!(jojobot.reads.recall(&from).unwrap(), claims);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_capture_measures_the_starred_rule_its_companion_rewrites() {
+    use jojobot_domain::memory::EntityId;
+
+    for full in [false, true] {
+        let jojobot = crate::mailboxes::testing::mailbox_handler();
+        make_bot(&jojobot, "gamma").await;
+        let bot = EntityId("bot:gamma".into());
+        let carried = capture_ok(
+            &jojobot,
+            crate::memory::CaptureArgs {
+                fields: Some([("starred".into(), "true".into())].into()),
+                sets: Some([("runs_out".into(), "2026-11-01".into())].into()),
+                ..capture_args(bot.as_str(), "The rack needs a check before the term ends.")
+            },
+        )
+        .await;
+        let address = address_of(&carried);
+        assert!(jojobot.reads.fields(&bot).unwrap().contains_key("due_on"));
+        if full {
+            fill_charter(&jojobot, &bot).await;
+        }
+        let before = jojobot.reads.recall(&bot).unwrap();
+        let answer = json_of(
+            &jojobot
+                .capture(Parameters(crate::memory::CaptureArgs {
+                    sets: Some([("ended".into(), "finished".into())].into()),
+                    ..capture_args(bot.as_str(), "The rack check has ended.")
+                }))
+                .await
+                .unwrap(),
+        );
+        if full {
+            assert_eq!(answer["refusal_code"], "BootTooHeavy", "{answer}");
+            assert_eq!(jojobot.reads.recall(&bot).unwrap(), before);
+        } else {
+            assert_ne!(answer["status"], "blocked", "{answer}");
+            let after = jojobot.reads.recall(&bot).unwrap();
+            let rule = after
+                .iter()
+                .find(|fact| fact.address().to_string() == address)
+                .unwrap();
+            assert!(jojobot_domain::memory::seats::is_starred(&rule.fields));
+            assert!(!rule.fields.contains_key("due_on"));
+            assert!(!jojobot.reads.fields(&bot).unwrap().contains_key("due_on"));
+            assert_eq!(after.len(), before.len() + 1);
+        }
+    }
 }
 
 /// **A bot already over the ceiling stays repairable by a write that does not
