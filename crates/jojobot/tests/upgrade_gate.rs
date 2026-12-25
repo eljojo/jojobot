@@ -521,16 +521,7 @@ async fn restore_a_fixture_recorded_earlier(
     let mut restoring = Dolt::start(&db_dir, store_port)
         .await
         .expect("a fresh store comes up to receive the fixture");
-    let dump = std::fs::read_to_string(&fixture_dump)
-        .unwrap_or_else(|e| panic!("reading {fixture_dump}: {e}"));
-    for statement in split_sql_statements(&dump) {
-        sqlx::raw_sql(sqlx::AssertSqlSafe(statement.as_str()))
-            .execute(restoring.pool())
-            .await
-            .unwrap_or_else(|e| {
-                panic!("replaying the fixture recorded at {git_ref} failed on:\n{statement}\n{e}")
-            });
-    }
+    replay_fixture_dump(&restoring, &state_dir, std::path::Path::new(&fixture_dump)).await;
     // **Two teaching marks the recorded build wrote, seeded the way that build
     // writes them.** A run with no session card, and a time with a fraction. The
     // key order `(sid, domain)` and the order of the times are opposite, so an
@@ -726,6 +717,33 @@ async fn restore_a_fixture_recorded_earlier(
         handles,
         holder_key,
     }
+}
+
+async fn replay_fixture_dump(store: &Dolt, state_dir: &std::path::Path, path: &std::path::Path) {
+    let replayed = tokio::process::Command::new("dolt")
+        .env("DOLT_ROOT_PATH", dolt_home_in(state_dir))
+        .args([
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &store.port().to_string(),
+            "--no-tls",
+            "--use-db",
+            "jojobot",
+            "sql",
+            "--file",
+        ])
+        .arg(path)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .expect("dolt sql replays the recording");
+    assert!(
+        replayed.status.success(),
+        "replaying {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&replayed.stderr)
+    );
 }
 
 async fn boots_on_a_store_filled_by(fixture_dir: &str, label: &str) {

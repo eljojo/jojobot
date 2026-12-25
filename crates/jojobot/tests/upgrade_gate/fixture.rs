@@ -142,6 +142,36 @@ async fn the_current_binary_boots_quiet_over_the_recording_with_its_log_and_snap
 async fn the_last_deployed_store_recorded_six_hours_earlier_reads_back() {
     boots_on_a_store_recorded_earlier(&fixture_dir(), "last-deployed-aged-hours", 6).await;
 }
+
+#[tokio::test]
+async fn a_recording_with_a_compressed_snapshot_restores_its_bytes() {
+    let restored = restore_a_fixture(&fixture_dir(), "compressed-recording").await;
+    let booted = boot_current(&restored.state_dir, restored.store_port, &restored.git_ref).await;
+    booted.stop().await;
+    let mut source = open_the_store(&restored.state_dir, restored.store_port).await;
+    let body: Vec<u8> = sqlx::query_scalar("SELECT body FROM log_snapshot")
+        .fetch_one(source.pool())
+        .await
+        .unwrap();
+    assert!(std::str::from_utf8(&body).is_err());
+    source.stop().await;
+    let dump = dump_store(&restored.state_dir).await;
+    assert!(std::str::from_utf8(&dump).is_err());
+    let destination = Scratch(jojobot_adapters::testing::scratch_path(
+        "compressed-restore",
+    ));
+    std::fs::create_dir_all(&destination.0).unwrap();
+    let path = destination.0.join("doltdump.sql");
+    std::fs::write(&path, dump).unwrap();
+    let mut store = open_the_store(&destination.0, free_port()).await;
+    replay_fixture_dump(&store, &destination.0, &path).await;
+    let read_back: Vec<u8> = sqlx::query_scalar("SELECT body FROM log_snapshot")
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(read_back, body);
+    store.stop().await;
+}
 #[tokio::test]
 async fn the_last_deployed_store_recorded_three_days_earlier_reads_back() {
     boots_on_a_store_recorded_earlier(&fixture_dir(), "last-deployed-aged-days", 72).await;
