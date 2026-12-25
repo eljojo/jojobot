@@ -711,6 +711,15 @@ fn a_counter_member_is_judged_on_the_total_of_its_writes() {
         prepare(&state, &declared, &numbering("m1", "0")).is_ok(),
         "the member keeps the total it holds"
     );
+    assert_eq!(
+        prepare(&state, &declared, &numbering("m1", "-1")),
+        Err(Refusal::Numbering(MemoryError::NotANumber {
+            collection: "coll".into(),
+            key: "num".into(),
+            value: "0".into(),
+        })),
+        "the refusal names the total, rather than the sent decrement"
+    );
 }
 
 /// A number is judged after every name the write mentions.

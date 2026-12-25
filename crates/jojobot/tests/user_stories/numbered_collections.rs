@@ -711,3 +711,48 @@ async fn a_full_room_replacement_cannot_change_the_number_of_its_dropped_thought
     let collection = s.recall(COLLECTION).await.json();
     assert_eq!(the_object(&collection, COLLECTION)["next_number"], 2);
 }
+
+#[tokio::test]
+async fn an_empty_collection_merge_can_leave_a_link_under_its_numbering_key() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
+    a_numbering_collection(&s).await;
+    s.add("topic:alpha", "Alpha").await;
+    s.add("thing:gamma", "Gamma").await;
+    s.call(
+        "add_entity",
+        json!({"kind":"thing","handle":"beta","name":"Beta",
+        "source":"user-named","parent":"topic:alpha","sets":{"number":"thing:gamma"}}),
+    )
+    .await;
+    let before = s.recall("thing:beta").await.json();
+    assert_eq!(
+        the_object(&before, "thing:beta")["fields"]["number"],
+        "thing:gamma"
+    );
+    s.merge_entities(COLLECTION, "topic:alpha", "The same collection", None)
+        .await;
+    let collection = s.recall("topic:alpha").await.json();
+    assert_eq!(
+        the_object(&collection, "topic:alpha")["fields"]["numbers_by"],
+        "number"
+    );
+    let member = s.recall("thing:beta").await.json();
+    assert_eq!(
+        the_object(&member, "thing:beta")["fields"]["number"],
+        "thing:gamma",
+        "{member}"
+    );
+    s.refused(
+        "capture",
+        json!({"subject":"thing:beta","content":"The same link",
+        "provenance":"testimony","sets":{"number":" thing:gamma "}}),
+    )
+    .await
+    .says("thing:gamma");
+    let after = s.recall("thing:beta").await.json();
+    assert_eq!(
+        the_object(&after, "thing:beta")["fields"]["number"],
+        "thing:gamma"
+    );
+}
