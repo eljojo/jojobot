@@ -344,9 +344,10 @@ async fn a_capture_measured_over_unreadable_claims_says_the_floor_was_not_measur
     let mut starred = jojobot_domain::memory::NewFact::about(gamma(), "Label the rack.", today);
     starred.fields = [("starred".to_string(), "true".to_string())].into();
     let plain = jojobot_domain::memory::NewFact::about(gamma(), "The rack is green.", today);
+    let planned = healthy.reads.at(Clone::clone).expect("the readable State");
     let measure = async |new: &jojobot_domain::memory::NewFact| {
         let reads = Arc::new(crate::memory::reads_left::ReadsLeft::default());
-        let weighed = healthy.capture_weighed(new, &gamma(), &reads);
+        let weighed = healthy.capture_weighed(new, &gamma(), &reads, &planned);
         (weighed, reads)
     };
 
@@ -399,6 +400,7 @@ async fn a_capture_through_a_former_handle_is_measured_under_the_current_handle(
     assert_ne!(renamed["status"], "blocked", "{renamed}");
 
     let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
+    let planned = healthy.reads.at(Clone::clone).expect("the renamed State");
     let measure = async |handle: &str| {
         let mut new = NewFact::about(
             jojobot_domain::memory::EntityId(handle.into()),
@@ -407,7 +409,7 @@ async fn a_capture_through_a_former_handle_is_measured_under_the_current_handle(
         );
         new.fields = [("starred".to_string(), "true".to_string())].into();
         let reads = Arc::new(crate::memory::reads_left::ReadsLeft::default());
-        let weighed = healthy.capture_weighed(&new, &gamma(), &reads);
+        let weighed = healthy.capture_weighed(&new, &gamma(), &reads, &planned);
         (weighed, reads)
     };
 
@@ -466,18 +468,39 @@ async fn a_served_capture_through_a_former_handle_has_no_unmeasured_floor() {
 }
 
 #[tokio::test]
-async fn a_served_capture_names_a_floor_that_unreadable_claims_leave_unmeasured() {
-    let (healthy, world) = handler_staged();
+async fn a_star_lands_when_its_job_cannot_measure_the_boot() {
+    use jojobot_domain::actor::Actor;
+    use jojobot_domain::log::claims::job;
+    use jojobot_domain::memory::{Guarded, NewFact};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (healthy, _) = handler_staged();
     make_bot(&healthy, "gamma").await;
-    let starred = |content: &str| crate::memory::CaptureArgs {
-        fields: Some([("starred".to_string(), "true".to_string())].into()),
-        ..capture_args("bot:gamma", content)
+    let asked = Arc::new(AtomicUsize::new(0));
+    let mut task = healthy.capture_job(
+        &Actor::Bot(gamma()),
+        Arc::new(crate::memory::reads_left::ReadsLeft::default()),
+    );
+    let counted = Arc::clone(&asked);
+    task.boot = Some(Arc::new(move |_, _| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        None
+    }));
+    let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
+    let mut starred = NewFact::about(gamma(), "Label the rack.", today);
+    starred.fields.insert("starred".into(), "true".into());
+    let landed = job::within(task, healthy.writes.capture(starred)).await;
+    let Ok(Guarded::Written(fact)) = landed else {
+        panic!("a missing boot size does not refuse the capture: {landed:?}");
     };
-    let readable = capture_ok(&healthy, starred("Label the rack.")).await;
-    assert_ne!(readable["status"], "blocked", "{readable}");
-    assert!(left_unworked(&readable).is_empty(), "{readable}");
-    world.damage_the_merge_chain_of("bot:gamma");
-    let unmeasured = capture_ok(&healthy, starred("Label the shelf.")).await;
-    assert_ne!(unmeasured["status"], "blocked", "{unmeasured}");
-    assert_eq!(gamma_entries(&unmeasured), 1, "{unmeasured}");
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert!(
+        healthy
+            .reads
+            .recall(&gamma())
+            .unwrap()
+            .iter()
+            .any(|held| held.address() == fact.address())
+    );
 }

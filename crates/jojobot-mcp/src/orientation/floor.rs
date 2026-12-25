@@ -310,13 +310,20 @@ pub(super) mod tests {
             };
             let now = self.clock().now();
             match self.session_log.read(|view| {
-                let events: Vec<_> = plan(view.claims)?
+                let planned = match plan(view.claims) {
+                    Ok(events) => events,
+                    Err(_) => {
+                        let _ = traced(view, bot);
+                        return None;
+                    }
+                };
+                let events: Vec<_> = planned
                     .into_iter()
                     .map(|event| claims::import::live(event, now, None))
                     .collect();
-                Ok::<_, MemoryError>(claims::refuses_boot(view, &events, now, &traced))
+                claims::refuses_boot(view, &events, now, &traced)
             }) {
-                Some(Ok(refused)) => (refused, seen.load(std::sync::atomic::Ordering::SeqCst)),
+                Some(refused) => (refused, seen.load(std::sync::atomic::Ordering::SeqCst)),
                 _ => {
                     Jojobot::floor_unmeasured(bot, reads);
                     (None, false)
@@ -350,9 +357,10 @@ pub(super) mod tests {
             new: &NewFact,
             caller: &EntityId,
             reads: &Arc<ReadsLeft>,
+            planned: &State,
         ) -> bool {
-            self.boot_events(caller, &new.subject, reads, |state| {
-                capture_plan(state, new, caller, Some(self.clock().now()))
+            self.boot_events(caller, &new.subject, reads, |_| {
+                capture_plan(planned, new, caller, Some(self.clock().now()))
             })
             .1
         }
