@@ -5,7 +5,7 @@
 //! A bot that was never folded and lacks its box still gets one, and that
 //! positive is what keeps the empty answer for the folded bot honest.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use jojobot_domain::memory::{EntityId, NewEntity};
 
@@ -106,4 +106,48 @@ async fn mail_to_a_folded_bot_reaches_the_survivor_and_the_receipt_names_the_fol
         .await
         .says("<h1>Index of /bot:lisa/</h1>")
         .never_says("<h2>Mailbox ");
+}
+
+/// **Mail sent before a fold keeps its sender.** The folded bot's sent list
+/// holds its own mail, and the survivor's holds only the survivor's.
+#[tokio::test]
+async fn a_folded_bot_keeps_the_mail_it_sent_apart_from_the_survivors() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    s.add("bot:lisa", "Lisa").await;
+    let mut sent = Vec::new();
+    for (from, body) in [
+        ("bot:lisa", "the damper is stuck"),
+        ("bot:marge", "the flue"),
+    ] {
+        let posted = story
+            .as_bot(from)
+            .await
+            .call("post_message", json!({"to": "bot:otto", "body": body}))
+            .await
+            .json();
+        sent.push(posted["id"].clone());
+    }
+    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+        .await;
+
+    let listed = |answer: Value| -> Vec<(Value, Value)> {
+        let messages = answer["messages"].as_array().expect("a list of messages");
+        messages
+            .iter()
+            .map(|m| (m["id"].clone(), m["sender"].clone()))
+            .collect()
+    };
+    for (id, sender) in [(&sent[0], "bot:lisa"), (&sent[1], "bot:marge")] {
+        let answer = s.call("list_sent", json!({"sender": sender})).await.json();
+        assert_eq!(listed(answer), [(id.clone(), json!(sender))], "{sender}");
+        let read = s
+            .call("read_message", json!({"message_id": id}))
+            .await
+            .json();
+        assert_eq!(read["sender"], sender, "{read}");
+    }
+    let own = story.as_bot("bot:marge").await;
+    let answer = own.call("list_sent", json!({})).await.json();
+    assert_eq!(listed(answer), [(sent[1].clone(), json!("bot:marge"))]);
 }

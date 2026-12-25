@@ -11,7 +11,7 @@ pub trait Handles {
     fn handle_of(&self, id: &ObjectId) -> Option<EntityId>;
     /// The object's own handle, without following a merge to another owner.
     fn own_handle_of(&self, id: &ObjectId) -> Option<EntityId>;
-    /// The object a handle names now, when it names one.
+    /// The object that answers to a handle, without following a merge to another owner.
     fn id_of(&self, handle: &str) -> Option<ObjectId>;
 }
 

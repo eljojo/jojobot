@@ -662,7 +662,10 @@ pub fn message_view(state: &State, handles: &dyn Handles, id: &MessageId) -> Opt
         body: posted.body.clone(),
         subject: posted.subject.clone(),
         sender: match &posted.sender {
-            Sender::Object(id) => label(handles, id),
+            // The handle the sender holds itself: a fold leaves its mail under its own name.
+            Sender::Object(id) => handles
+                .own_handle_of(id)
+                .map_or_else(|| id.0.clone(), |handle| handle.to_string()),
             Sender::App(id) => format!("app/{id}"),
             Sender::Jojobot => "jojobot".into(),
         },

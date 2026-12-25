@@ -697,7 +697,7 @@ impl Handles for Claims {
         self.own_handle(id)
     }
     fn id_of(&self, handle: &str) -> Option<crate::log::ObjectId> {
-        self.resolve(handle).cloned()
+        self.address_object(handle).cloned()
     }
 }
 
