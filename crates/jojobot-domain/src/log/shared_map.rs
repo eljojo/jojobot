@@ -159,3 +159,47 @@ pub(crate) mod keys {
         Ok(keys.into_iter().map(|key| (key, ())).collect())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet as SharedSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn a_shared_set_copies_only_the_changed_path_and_keeps_its_wire_shape() {
+        static COPIES: AtomicUsize = AtomicUsize::new(0);
+        #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+        struct Counted(u64);
+        impl Clone for Counted {
+            fn clone(&self) -> Self {
+                COPIES.fetch_add(1, Ordering::Relaxed);
+                Self(self.0)
+            }
+        }
+        let original: SharedSet<_> = (0..4096).map(Counted).collect();
+        COPIES.store(0, Ordering::Relaxed);
+        let mut changed = original.clone();
+        changed.insert(Counted(4096));
+        changed.remove(&Counted(0));
+        let copied = COPIES.load(Ordering::Relaxed);
+        assert!(copied < 512, "copied {copied} entries for two changes");
+        assert_eq!(original.len(), 4096);
+        assert!(original.contains(&Counted(0)));
+        assert!(!original.contains(&Counted(4096)));
+        assert!(!changed.contains(&Counted(0)));
+        assert!(changed.contains(&Counted(4096)));
+
+        let old = std::collections::BTreeSet::from([1_u64, 3, 8]);
+        let shared: SharedSet<_> = old.iter().copied().collect();
+        let wire = serde_json::to_value(&old).unwrap();
+        assert_eq!(serde_json::to_value(&shared).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<SharedSet<u64>>(wire).unwrap(),
+            shared
+        );
+        assert_eq!(
+            schemars::schema_for!(SharedSet<u64>),
+            schemars::schema_for!(std::collections::BTreeSet<u64>)
+        );
+    }
+}

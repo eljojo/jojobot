@@ -506,3 +506,56 @@ async fn a_mention_of_a_number_held_below_a_numbering_collection_links_the_membe
         refused.json()
     );
 }
+
+#[tokio::test]
+async fn a_number_held_at_founding_stays_reserved_after_retraction() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add(COLLECTION, "Town ordinances").await;
+    numbered_members(&s, &[(CURFEW, "Curfew", "1")]).await;
+    let member = s.recall(CURFEW).await.json();
+    assert_eq!(the_object(&member, CURFEW)["fields"]["number"], "1");
+    let address = the_object(&member, CURFEW)["facts"][0]["address"]
+        .as_str()
+        .expect("the number has a claim")
+        .to_string();
+    s.call(
+        "capture",
+        json!({"subject": COLLECTION, "content": "Numbers its members",
+        "provenance": "testimony", "sets": {"numbers_by": "number"}}),
+    )
+    .await;
+    let founded = s.recall(COLLECTION).await.json();
+    assert_eq!(the_object(&founded, COLLECTION)["next_number"], 2);
+    s.call(
+        "retract",
+        json!({"address": address, "reason": "Written in error"}),
+    )
+    .await;
+    let withdrawn = s.recall(CURFEW).await.json();
+    assert!(the_object(&withdrawn, CURFEW)["fields"].get("number").is_none());
+    let after = s.recall(COLLECTION).await.json();
+    assert_eq!(the_object(&after, COLLECTION)["next_number"], 2);
+    let (kind, slug) = PARKING.split_once(':').unwrap();
+    s.call(
+        "add_entity",
+        json!({"kind":kind,"handle":slug,"name":"Parking",
+        "source":"user-named","parent":COLLECTION}),
+    )
+    .await;
+    s.refused(
+        "capture",
+        json!({"subject":PARKING,"content":"Parking number",
+        "provenance":"testimony","sets":{"number":"1"}}),
+    )
+    .await
+    .says(COLLECTION);
+    s.call(
+        "capture",
+        json!({"subject":PARKING,"content":"Parking number",
+        "provenance":"testimony","sets":{"number":"2"}}),
+    )
+    .await;
+    s.recall(&format!("{COLLECTION}/2")).await.says(PARKING);
+    let end = s.recall(COLLECTION).await.json();
+    assert_eq!(the_object(&end, COLLECTION)["next_number"], 3);
+}

@@ -1856,3 +1856,83 @@ fn a_merge_that_removes_the_day_a_promise_requires_is_refused() {
         "a duplicate that never wrote the key leaves the day alone"
     );
 }
+
+fn empty_collection_collision(withdrawn: bool, reverse: bool) {
+    let mut state = replay(&[]);
+    let events = [
+        thing("alpha", None),
+        thing("beta", None),
+        holds("alpha", NUMBERS_BY, "num", false),
+        holds("beta", NUMBERS_BY, "num", false),
+        thing("gamma", Some("alpha")),
+        holds("gamma", "num", "9", true),
+        thing("zeta", Some("beta")),
+        holds("zeta", "num", "9", withdrawn),
+    ]
+    .concat();
+    let at = apply_stamped(&mut state, &events, 1_800_000_000);
+    let child = object("thing:gamma");
+    let mut body = state.object(&child).unwrap().clone();
+    body.parent = None;
+    // The old guard refuses this departure; the issued record must survive it.
+    apply_stamped(
+        &mut state,
+        &[ClaimEvent::ObjectRevised {
+            object: child,
+            body,
+        }],
+        at,
+    );
+    assert!(state.members_below(&object("thing:alpha")).is_empty());
+    for collection in ["thing:alpha", "thing:beta"] {
+        assert!(state.number_issued(&object(collection), "num", 9));
+    }
+    let (folded, survivor) = if reverse {
+        ("beta", "alpha")
+    } else {
+        ("alpha", "beta")
+    };
+    let error = refused(prepare_merge(
+        &state,
+        &[],
+        &MergeRequest {
+            folded: handle(folded),
+            survivor: handle(survivor),
+            reason: None,
+            day: date(2026, 4, 10),
+            caller: EntityId("bot:alpha".into()),
+            runs: Default::default(),
+        },
+    ));
+    if !reverse && !withdrawn {
+        assert!(
+            matches!(error, MemoryError::NumberTaken { number: 9, ref holder, .. } if holder == "thing:zeta"),
+            "{error:?}"
+        );
+    } else {
+        assert!(
+            matches!(error, MemoryError::NumberRetired { number: 9, .. }),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_collection_cannot_merge_into_a_collection_holding_its_withdrawn_number() {
+    empty_collection_collision(false, false);
+}
+
+#[test]
+fn an_empty_collection_cannot_merge_into_a_collection_that_withdrew_the_same_number() {
+    empty_collection_collision(true, false);
+}
+
+#[test]
+fn a_collection_holding_a_number_cannot_merge_into_an_empty_collection_that_issued_it() {
+    empty_collection_collision(false, true);
+}
+
+#[test]
+fn a_collection_that_withdrew_a_number_cannot_merge_into_an_empty_collection_that_issued_it() {
+    empty_collection_collision(true, true);
+}
