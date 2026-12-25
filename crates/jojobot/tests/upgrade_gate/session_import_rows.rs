@@ -567,7 +567,13 @@ async fn the_next_build_starts_over_sessions_that_hold_no_key() {
     }
     let restored = restore_a_fixture(keyless.0.to_str().unwrap(), "keyless-sessions").await;
     let booted = boot_current(&restored.state_dir, restored.store_port, &restored.git_ref).await;
-    let cards = ["keyless-live", "keyless-void", "keyless-open"];
+    let listed = listed_by_the_next_build(&booted, "kf06").await;
+    let cards = [
+        "keyless-live",
+        "keyless-void",
+        "keyless-open",
+        "keyless-void-open",
+    ];
     for card in cards {
         assert!(
             booted
@@ -588,6 +594,66 @@ async fn the_next_build_starts_over_sessions_that_hold_no_key() {
     assert_eq!(run(cards[0]).state, SessionState::Abandoned);
     assert_eq!(run(cards[1]).state, SessionState::Abandoned);
     assert_eq!(run(cards[2]).state, SessionState::Wrapped);
+    assert_eq!(run(cards[3]).state, SessionState::Wrapped);
+    assert_eq!(run("keyless-void-offered").state, SessionState::Wrapped);
     assert!(cards.iter().all(|card| !run(card).takes_writes()));
+    assert!(!run("keyless-void-offered").takes_writes());
     store.stop().await;
+
+    // A change row with no kind and no moment: listed as the deployed build lists it.
+    let recorded: Vec<serde_json::Value> = serde_json::from_slice(
+        &std::fs::read(std::path::Path::new(&fixture_dir()).join("unrecorded_change_listing.json"))
+            .expect("the recording holds what the deployed build listed"),
+    )
+    .unwrap();
+    println!("the deployed build listed: {recorded:?}");
+    println!("this build lists: {listed:?}");
+    assert_eq!(recorded.len(), 1, "{recorded:?}");
+    assert!(recorded[0].get("unreadable").is_none(), "{recorded:?}");
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    for key in ["run", "state", "working_on", "started_at", "entry_count"] {
+        assert_eq!(listed[0][key], recorded[0][key], "{key}");
+    }
+    assert!(listed[0].get("unreadable").is_none(), "{listed:?}");
+}
+
+/// Every entry `list_runs` of the booted build holds under this run name.
+async fn listed_by_the_next_build(booted: &Booted, run: &str) -> Vec<serde_json::Value> {
+    let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", booted.http_port))
+        .await
+        .expect("connecting to the next build");
+    let answer: serde_json::Value = serde_json::from_str(
+        &surface
+            .call(
+                "start_here",
+                serde_json::json!({"bot": "assistant", "brief": true, "resume": "new"}),
+            )
+            .await,
+    )
+    .unwrap();
+    let sid = answer["session"]["sid"].clone();
+    assert!(sid.is_string(), "{answer}");
+    let mut found = Vec::new();
+    let mut offset = 0;
+    loop {
+        let page: serde_json::Value = serde_json::from_str(
+            &surface
+                .call(
+                    "list_runs",
+                    serde_json::json!({"sid": sid, "limit": 100, "offset": offset}),
+                )
+                .await,
+        )
+        .unwrap();
+        let runs = page["runs"]
+            .as_array()
+            .unwrap_or_else(|| panic!("a list of runs: {page}"));
+        found.extend(runs.iter().filter(|held| held["run"] == run).cloned());
+        offset += runs.len() as u64;
+        if runs.is_empty() || offset >= page["runs_total"].as_u64().unwrap() {
+            break;
+        }
+    }
+    surface.finish().await;
+    found
 }

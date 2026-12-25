@@ -278,7 +278,7 @@ async fn record_the_upgrade_fixture() {
     )
     .expect("the role holder is recorded beside the dump");
 
-    record_the_keyless_sessions(&binary, &state_dir, &sink.url, fixture_dir).await;
+    record_the_keyless_sessions(&binary, &state_dir, &sink.url, fixture_dir, &role_holder).await;
 
     eprintln!(
         "recorded the upgrade fixture from {git_ref} into {}",
@@ -294,6 +294,7 @@ async fn record_the_keyless_sessions(
     state_dir: &std::path::Path,
     sink_url: &str,
     fixture_dir: &std::path::Path,
+    run_of_the_listed_bot: &str,
 ) {
     let store_port = free_port();
     let mut store = jojobot_adapters::dolt::Dolt::start(&state_dir.join("db"), store_port)
@@ -309,21 +310,43 @@ async fn record_the_keyless_sessions(
             None,
             Some("open wc-alpha"),
         ),
+        (
+            "keyless-void-open",
+            "kf04",
+            "wrapped",
+            Some("void"),
+            Some("open wc-alpha"),
+        ),
+        (
+            "keyless-void-offered",
+            "kf05",
+            "wrapped",
+            Some("void"),
+            Some("offered wc-alpha"),
+        ),
+        // A wrapped run that takes no write, so neither build changes it.
+        ("history-unrecorded", "kf06", "wrapped", None, None),
     ] {
         let added = sqlx::query(
             "INSERT INTO session (id, sid, bot, focus, started_at, state, key_hash, wrap_window)
-             SELECT ?, ?, bot, 'alpha', started_at, ?, ?, ? FROM session LIMIT 1",
+             SELECT ?, ?, bot, 'alpha', started_at, ?, ?, ? FROM session WHERE sid = ?",
         )
         .bind(card)
         .bind(sid)
         .bind(state)
         .bind(key_hash)
         .bind(window)
+        .bind(run_of_the_listed_bot)
         .execute(store.pool())
         .await
         .expect("a keyless session row is added");
         assert_eq!(added.rows_affected(), 1, "{card} was not added");
     }
+    // A change row from before the kind and the moment were kept.
+    sqlx::query("INSERT INTO session_write (session, ordinal) VALUES ('history-unrecorded', 1)")
+        .execute(store.pool())
+        .await
+        .expect("an unrecorded change row is added");
     store.stop().await;
 
     let mut child = old_binary(binary, state_dir, store_port, sink_url);
@@ -341,6 +364,71 @@ async fn record_the_keyless_sessions(
     let dump = dump_the_store(state_dir).await;
     std::fs::copy(dump, fixture_dir.join("keyless_dump.sql"))
         .expect("the keyless dump is copied into the fixture directory");
+
+    // What the old build serves for the unrecorded row. It is read after the dump,
+    // because the boot that asks begins a run of its own.
+    let listed = list_the_run(binary, state_dir, store_port, sink_url, "kf06").await;
+    std::fs::write(
+        fixture_dir.join("unrecorded_change_listing.json"),
+        serde_json::to_vec_pretty(&listed).expect("the listing is JSON"),
+    )
+    .expect("the listing is recorded beside the dump");
+}
+
+/// Every entry `list_runs` of the old build holds under this run name.
+async fn list_the_run(
+    binary: &str,
+    state_dir: &std::path::Path,
+    store_port: u16,
+    sink_url: &str,
+    run: &str,
+) -> Vec<serde_json::Value> {
+    let mut child = old_binary(binary, state_dir, store_port, sink_url);
+    let serving = jojobot_adapters::testing::wait_for_serving_line(
+        &mut child,
+        jojobot_exercise::room::READY_TIMEOUT,
+        "serving http://",
+    )
+    .await
+    .unwrap_or_else(|failure| panic!("the old binary asked for a listing {failure}"));
+    let http_port = serving.port();
+    let mut lines = serving.stdout;
+    tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+    let surface = RecordingSurface {
+        surface: Surface::connect(&format!("http://127.0.0.1:{http_port}/mcp"))
+            .await
+            .expect("connecting to the old binary"),
+        handles: Default::default(),
+    };
+    let booted = surface
+        .must(
+            "start_here",
+            json!({"bot": "assistant", "brief": true, "resume": "new"}),
+        )
+        .await
+        .expect("a session to list the runs with");
+    let sid = booted["session"]["sid"].clone();
+    let mut found = Vec::new();
+    let mut offset = 0;
+    loop {
+        let page = surface
+            .must(
+                "list_runs",
+                json!({"sid": sid, "limit": 100, "offset": offset}),
+            )
+            .await
+            .expect("the runs are listed");
+        let runs = page["runs"].as_array().expect("a list of runs");
+        found.extend(runs.iter().filter(|held| held["run"] == run).cloned());
+        offset += runs.len() as u64;
+        if runs.is_empty() || offset >= page["runs_total"].as_u64().expect("a total") {
+            break;
+        }
+    }
+    surface.surface.finish().await;
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+    found
 }
 
 /// The whole store as SQL, dumped by the store's own tool with no binary over it.

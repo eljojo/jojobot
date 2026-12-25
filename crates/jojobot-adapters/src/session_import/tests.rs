@@ -125,7 +125,7 @@ async fn session_import_reader_keeps_the_rows_the_legacy_adapter_emits() {
     assert_eq!(imported.len(), 1);
     // **The rows as seeded come back as the run**: its one entry in its newest wording, both
     // wordings in order, and the records of the begin, the entry, its rewording and the agent,
-    // then the record no reader could name.
+    // then the change that was not recorded.
     let held = &imported[0].entries;
     assert_eq!(held.len(), 1, "{held:?}");
     assert_eq!(
@@ -211,13 +211,23 @@ async fn session_import_reader_keeps_the_rows_the_legacy_adapter_emits() {
     assert_eq!(minted[0].day, Some(date(2026, 1, 1)));
     assert_eq!(minted[0].minted_at, at);
     assert_eq!(minted[0].verifier.as_str(), "a".repeat(64));
-    assert_eq!(family::unreadable_observations(&state).len(), 1);
-    let raw: RawRow = family::unreadable_observations(&state)[0]
-        .raw
-        .iter()
-        .map(|cell| (cell.column.clone(), cell.value.clone()))
-        .collect();
-    assert_eq!(raw, rows.history.last().unwrap().clone());
+    // The row with no kind and no time is a change that is not recorded, not damage.
+    assert!(family::unreadable_observations(&state).is_empty());
+    let unrecorded = family::session_history(&state, &imported[0].run)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!((unrecorded.value, unrecorded.written_at), (None, None));
+    // A value with no kind and no time is no shape the source wrote before them.
+    let mut valued = rows.clone();
+    valued
+        .history
+        .last_mut()
+        .unwrap()
+        .insert("value".into(), Some("alpha".into()));
+    let damaged = map_rows(&valued, &known, &[]).unwrap();
+    let damaged = jojobot_domain::log::sessions::State::replay(&damaged).unwrap();
+    assert_eq!(family::unreadable_observations(&damaged).len(), 1);
     for event in &events {
         let envelope = jojobot_domain::log::Event {
             event_kind: String::new(),

@@ -122,20 +122,25 @@ fn session(
     let mut unreadable = Vec::new();
     for old in ordered(rows_of(changes, &card))? {
         let ordinal = parsed(old, "ordinal")?;
-        if cell(old, "changed")
-            .and_then(jojobot_domain::session::history::ChangeKind::from_token)
-            .is_some()
-            && match cell(old, "changed") {
-                Some("key") => cell(old, "value").is_none(),
-                Some("wrap_window") => {
-                    matches!(cell(old, "value"), None | Some("offered" | "open"))
-                }
-                _ => true,
-            }
-            && maybe::<Timestamp>(old, "written_at")
-                .ok()
-                .flatten()
+        // A row from before the kind, the value and the moment were kept holds none
+        // of them. The source reads it as a change that is not recorded, not as damage.
+        if ["changed", "value", "written_at"]
+            .iter()
+            .all(|column| cell(old, column).is_none())
+            || cell(old, "changed")
+                .and_then(jojobot_domain::session::history::ChangeKind::from_token)
                 .is_some()
+                && match cell(old, "changed") {
+                    Some("key") => cell(old, "value").is_none(),
+                    Some("wrap_window") => {
+                        matches!(cell(old, "value"), None | Some("offered" | "open"))
+                    }
+                    _ => true,
+                }
+                && maybe::<Timestamp>(old, "written_at")
+                    .ok()
+                    .flatten()
+                    .is_some()
         {
             history.push(ImportedHistory {
                 ordinal,
