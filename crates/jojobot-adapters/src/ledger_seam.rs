@@ -774,7 +774,7 @@ impl Seam {
                 return Ok(());
             }
             let (mut held, _hold) = self.lock_mut("claims_settle_apply");
-            for batch in &batches {
+            let result: Result<(), LedgerError> = batches.iter().try_for_each(|batch| {
                 let batch = StoredBatch::read(batch)
                     .map_err(|error| LedgerError::Store(error.to_string()))?;
                 if let Err(error) = held.apply_claims(&batch) {
@@ -782,8 +782,10 @@ impl Seam {
                     held.claims_unreadable = Some(why.clone());
                     return Err(LedgerError::Store(why));
                 }
-            }
+                Ok(())
+            });
             held.refresh_working_on_writers();
+            result?;
         }
     }
 
