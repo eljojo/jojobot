@@ -164,7 +164,7 @@ async fn a_recording_with_a_compressed_snapshot_restores_its_bytes() {
     let path = destination.0.join("doltdump.sql");
     std::fs::write(&path, dump).unwrap();
     let mut store = open_the_store(&destination.0, free_port()).await;
-    replay_fixture_dump(&store, &destination.0, &path).await;
+    load_dump(store.port(), &dolt_home_in(&destination.0), &path).await;
     let read_back: Vec<u8> = sqlx::query_scalar("SELECT body FROM log_snapshot")
         .fetch_one(store.pool())
         .await

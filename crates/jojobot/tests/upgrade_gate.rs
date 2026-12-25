@@ -2,7 +2,7 @@
 //! No SQL dump is committed; a cache miss records the deployed tag again.
 #![cfg(not(jojobot_sandbox))]
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::testing::{Scratch, free_port, split_sql_statements};
+use jojobot_adapters::testing::{Scratch, free_port, load_dump, split_sql_statements};
 use jojobot_exercise::surface::Surface;
 use serde_json::json;
 use std::process::Stdio;
@@ -515,13 +515,18 @@ async fn restore_a_fixture_recorded_earlier(
 
     // **Restore through the same layout `Dolt::start` itself produces** —
     // an empty store brought up the ordinary way, then the fixture's own
-    // dump replayed over the live connection, so the directory this test's
+    // dump loaded into the running store, so the directory this test's
     // binary meets is built by the exact code every other suite already
     // trusts to build it, not a hand-rolled copy of that layout.
     let mut restoring = Dolt::start(&db_dir, store_port)
         .await
         .expect("a fresh store comes up to receive the fixture");
-    replay_fixture_dump(&restoring, &state_dir, std::path::Path::new(&fixture_dump)).await;
+    load_dump(
+        restoring.port(),
+        &dolt_home_in(&state_dir),
+        std::path::Path::new(&fixture_dump),
+    )
+    .await;
     // **Two teaching marks the recorded build wrote, seeded the way that build
     // writes them.** A run with no session card, and a time with a fraction. The
     // key order `(sid, domain)` and the order of the times are opposite, so an
@@ -717,33 +722,6 @@ async fn restore_a_fixture_recorded_earlier(
         handles,
         holder_key,
     }
-}
-
-async fn replay_fixture_dump(store: &Dolt, state_dir: &std::path::Path, path: &std::path::Path) {
-    let replayed = tokio::process::Command::new("dolt")
-        .env("DOLT_ROOT_PATH", dolt_home_in(state_dir))
-        .args([
-            "--host",
-            "127.0.0.1",
-            "--port",
-            &store.port().to_string(),
-            "--no-tls",
-            "--use-db",
-            "jojobot",
-            "sql",
-            "--file",
-        ])
-        .arg(path)
-        .kill_on_drop(true)
-        .output()
-        .await
-        .expect("dolt sql replays the recording");
-    assert!(
-        replayed.status.success(),
-        "replaying {}: {}",
-        path.display(),
-        String::from_utf8_lossy(&replayed.stderr)
-    );
 }
 
 async fn boots_on_a_store_filled_by(fixture_dir: &str, label: &str) {
