@@ -4,8 +4,8 @@
 //! the unit's cgroup, which carries the store as well.
 //!
 //! **Two numbers, both the server alone.** The first is the peak of the process
-//! through its first boot: the fold fills, the search indexes, the claims import
-//! and the first snapshot. The second is its resident memory after a replayed day.
+//! through its first boot: the fold fills, the search indexes, and the search index
+//! over mail and runs. The second is its resident memory after a replayed day.
 //! **Beside them, what each projection cost**, read as how much the resident set
 //! grew between the boot line that ends one projection and the line that ends the
 //! last. That is growth of the process, and it is not the bytes the projection
@@ -107,28 +107,18 @@ enum Projection {
     StartUpAndState,
     /// The search index over that memory.
     MemorySearch,
-    /// Activate mail in the shared State, importing legacy rows when needed.
-    MailImport,
     /// The words of the mail and the runs, read into the search index.
     WordsSearch,
     /// The teaching ledger, opened over the event log.
     Teaching,
-    /// Today's claims, fields and identities, put into the event log and the claims
-    /// State at the first boot.
-    ClaimsImport,
-    /// The snapshot the boot takes once the import has landed.
-    FirstSnapshot,
 }
 
 impl Projection {
-    const ALL: [Projection; 7] = [
+    const ALL: [Projection; 4] = [
         Projection::StartUpAndState,
         Projection::MemorySearch,
-        Projection::MailImport,
         Projection::WordsSearch,
         Projection::Teaching,
-        Projection::ClaimsImport,
-        Projection::FirstSnapshot,
     ];
 
     fn label(self) -> &'static str {
@@ -138,11 +128,8 @@ impl Projection {
             // coming up and the repairs of stored rows, with the fill itself.
             Projection::StartUpAndState => "the start-up and the claims State",
             Projection::MemorySearch => "the search index over memory",
-            Projection::MailImport => "the mail import",
             Projection::WordsSearch => "the search index over mail and runs",
             Projection::Teaching => "the teaching ledger",
-            Projection::ClaimsImport => "the claims import and its State",
-            Projection::FirstSnapshot => "the first snapshot",
         }
     }
 }
@@ -150,7 +137,7 @@ impl Projection {
 /// **The words each ending line holds**, as the server logs them
 /// (`crates/jojobot/src/wiring.rs` and the snapshot keeper). A changed line stops the
 /// report here, because the case asserts every projection was seen.
-const ENDINGS: [(&str, Projection); 7] = [
+const ENDINGS: [(&str, Projection); 4] = [
     (
         "fold: the claims State answers every memory read",
         Projection::StartUpAndState,
@@ -160,10 +147,6 @@ const ENDINGS: [(&str, Projection); 7] = [
         Projection::MemorySearch,
     ),
     (
-        "boot step finished step=\"mail-import\"",
-        Projection::MailImport,
-    ),
-    (
         "boot step finished step=\"search-mail-and-runs\"",
         Projection::WordsSearch,
     ),
@@ -171,36 +154,7 @@ const ENDINGS: [(&str, Projection); 7] = [
         "teaching ledger: open over the event log",
         Projection::Teaching,
     ),
-    (
-        "imported today's claims into the event log",
-        Projection::ClaimsImport,
-    ),
-    ("snapshot taken after import", Projection::FirstSnapshot),
 ];
-
-/// What the server logs when the log it boots over already holds the import
-/// (`crates/jojobot/src/wiring.rs`); the real-binary suite pins that spelling against
-/// the server, so a change there fails there.
-const ALREADY_IMPORTED: &str = "claims import: already done";
-
-/// **The projections a boot builds, read from what it said.** The import and the
-/// snapshot after it happen only when the log holds no claims event, and the store
-/// the report boots over is recorded by a build, so a later recording can hold one.
-/// A boot that says the import is already done is not asked for them; a boot that
-/// says nothing of the import still is.
-fn projections_a_boot_builds(seen: &[String]) -> Vec<Projection> {
-    let imported_before = seen.iter().any(|line| line.contains(ALREADY_IMPORTED));
-    Projection::ALL
-        .into_iter()
-        .filter(|projection| {
-            !imported_before
-                || !matches!(
-                    projection,
-                    Projection::ClaimsImport | Projection::FirstSnapshot
-                )
-        })
-        .collect()
-}
 
 /// The projection a server log line says it has finished building, if it does.
 fn projection_ended_by(line: &str) -> Option<Projection> {
@@ -681,9 +635,9 @@ async fn make(
 }
 
 /// How long a first boot over a replayed dump may take before the report gives up.
-/// The claims import of that boot writes the whole dump's claims into the event
-/// log, and on a CI host running many binaries side by side it took longer than
-/// the 120 seconds a room allows a server.
+/// That boot replays a production-sized log, and on a CI host running many
+/// binaries side by side it can take longer than the 120 seconds a room allows a
+/// server.
 const BOOT_PATIENCE: Duration = Duration::from_secs(600);
 
 /// Clients that make the day's calls at once. The grow step writes through eight.
@@ -955,8 +909,6 @@ struct FirstBoot {
     server_peak: u64,
     store_peak: u64,
     steps: Vec<Growth>,
-    /// Whether this boot ran the claims import, which a store already holding it skips.
-    imported: bool,
     things: Option<u64>,
     runs: Option<u64>,
     messages: Option<u64>,
@@ -964,7 +916,7 @@ struct FirstBoot {
 }
 
 /// **Make the replayed store as long and as heavy as production's**, on this case's
-/// own copy: production's log before the claims import (its events and batches,
+/// own copy: production's log before its claims import (its events and batches,
 /// read from its boot lines), the deepest and heaviest claims at production's depth and
 /// bytes, and the copied text at production's bytes. All are applied here and not in
 /// the shared recorder, so the store the check lane boots over is unchanged and a
@@ -987,8 +939,7 @@ async fn calibrate_the_store(state: &Scratch) {
 
 /// **A first boot, as production's is on a new build**: the dump the last deployed
 /// build recorded and the case grew to the instance's counts, with no binary
-/// booted over it yet, so the boot imports the claims and takes the first
-/// snapshot. The server's memory is recorded at every line the boot logs.
+/// booted over it yet. The server's memory is recorded at every line the boot logs.
 async fn first_boot() -> FirstBoot {
     let fixture = std::env::var("BOOT_STORE_DIR")
         .expect("CI supplies BOOT_STORE_DIR, the store this case starts from");
@@ -1004,15 +955,14 @@ async fn first_boot() -> FirstBoot {
     let (server_peak, store_peak) = boot.peak;
     let seen = run.seen.clone();
     let steps = growth(&boot.readings);
-    let imported = boot_imported(&seen);
-    let missing = missing_projections(&seen, &steps);
+    let missing = missing_projections(&steps);
     assert!(
         missing.is_empty(),
         "the boot never said it had built: {missing:?}. What it said:\n{}",
         seen.join("\n")
     );
     let after_boot = memory_of_pid(run.pid).expect("the server runs");
-    record(&boot_line(imported, server_peak, store_peak, after_boot));
+    record(&boot_line(server_peak, store_peak, after_boot));
     assert!(
         field_of(&seen, "payload_bytes").is_some(),
         "the ready line never stated the payload. What it said:\n{}",
@@ -1041,21 +991,14 @@ async fn first_boot() -> FirstBoot {
         server_peak,
         store_peak,
         steps,
-        imported,
     }
-}
-
-/// Whether the boot ran the claims import: it did unless it said the import was
-/// already done.
-fn boot_imported(seen: &[String]) -> bool {
-    projections_a_boot_builds(seen).contains(&Projection::ClaimsImport)
 }
 
 /// **The projections the boot was asked to build and never said it had.** The case
 /// fails on any, so a log line the server stops writing, or one it never wrote for
 /// this kind of store, is named and not skipped.
-fn missing_projections(seen: &[String], steps: &[Growth]) -> Vec<&'static str> {
-    projections_a_boot_builds(seen)
+fn missing_projections(steps: &[Growth]) -> Vec<&'static str> {
+    Projection::ALL
         .iter()
         .filter(|projection| !steps.iter().any(|step| step.projection == **projection))
         .map(|projection| projection.label())
@@ -1063,15 +1006,10 @@ fn missing_projections(seen: &[String], steps: &[Growth]) -> Vec<&'static str> {
 }
 
 /// The line that says what the first boot peaked at, and which kind of store it was.
-fn boot_line(imported: bool, server_peak: u64, store_peak: u64, after_boot: Memory) -> String {
+fn boot_line(server_peak: u64, store_peak: u64, after_boot: Memory) -> String {
     format!(
-        "memory-report boot: the store {}; server peak {} ({server_peak} kB), store peak {} \
+        "memory-report boot: server peak {} ({server_peak} kB), store peak {} \
          ({store_peak} kB), server resident after boot {}, of which anonymous {}",
-        if imported {
-            "needed the claims import at this boot"
-        } else {
-            "already held the claims import"
-        },
         mib(server_peak),
         mib(store_peak),
         mib(after_boot.resident),
@@ -1209,10 +1147,10 @@ fn boot_phase_lines(
 
 /// **Record a boot's phase table, after checking the boot said it built every
 /// projection it was asked for.** A boundary the boot never logged would otherwise move
-/// its time into the next phase unseen; the import boot already fails on one.
+/// its time into the next phase unseen; the first boot already fails on one.
 fn record_phase_table(name: &str, spawned: Duration, seen: &[String], boot: &Boot) {
     let steps = growth(&boot.readings);
-    let missing = missing_projections(seen, &steps);
+    let missing = missing_projections(&steps);
     assert!(
         missing.is_empty(),
         "the {name} never said it had built: {missing:?}. What it said:\n{}",
@@ -1277,8 +1215,8 @@ struct Counts {
 }
 
 /// **What each projection held at the first boot**, divided by the claims, runs
-/// or messages it holds. An import that did not run has no figure.
-fn per_thing_line(steps: &[Growth], claims: i64, counts: &Counts, imported: bool) -> String {
+/// or messages it holds.
+fn per_thing_line(steps: &[Growth], claims: i64, counts: &Counts) -> String {
     let held = |kind: Projection| {
         steps
             .iter()
@@ -1293,20 +1231,14 @@ fn per_thing_line(steps: &[Growth], claims: i64, counts: &Counts, imported: bool
     format!(
         "memory-report per thing held at the first boot (claims {claims}; things {:?}, runs \
          {:?}, messages {:?}, import events {:?}): the start-up and the claims State {} per \
-         claim; memory search {} per claim; mail import {} per message; \
-         claims import {}",
+         claim; memory search {} per claim; the search over mail and runs {} per message",
         counts.things,
         counts.runs,
         counts.messages,
         counts.events,
         per(held(Projection::StartUpAndState), Some(claims)),
         per(held(Projection::MemorySearch), Some(claims)),
-        per(held(Projection::MailImport), counts.messages),
-        if imported {
-            per(held(Projection::ClaimsImport), Some(claims))
-        } else {
-            "no bytes: the import did not run at this boot".to_string()
-        },
+        per(held(Projection::WordsSearch), counts.messages),
     )
 }
 
@@ -1317,12 +1249,7 @@ fn record_per_thing(boot: &FirstBoot) {
         messages: boot.messages,
         events: boot.events,
     };
-    record(&per_thing_line(
-        &boot.steps,
-        boot.claims,
-        &counts,
-        boot.imported,
-    ));
+    record(&per_thing_line(&boot.steps, boot.claims, &counts));
 }
 
 /// **Under or over the unit's own bound**, read from the module as the boot cases
@@ -1389,20 +1316,20 @@ async fn claims_state_bytes(state: &Scratch) -> Vec<u8> {
 }
 
 /// **The ruled snapshot storage at production size, on the store that served the day.** The
-/// claims State at the import and the claims State after the day, which the day's real writes
+/// claims State at the first boot and the claims State after the day, which the day's real writes
 /// changed, are published into the snapshot table through the log's own path, and then the same
 /// State again. Nothing here calls a collection: the store's start does. The tree is read
 /// after each publication, after the stop, and after the next start has collected. Every
 /// commit of the store, made by the server's own marks while the table held snapshots, is
 /// asked whether it holds the table. The ruling holds the tree to about one snapshot over
 /// where it began, and no commit to hold the table.
-async fn record_snapshot_table_proof(state: &Scratch, at_import: &[u8]) {
+async fn record_snapshot_table_proof(state: &Scratch, at_first_boot: &[u8]) {
     use jojobot_domain::log::LogStore;
     use sha2::{Digest, Sha256};
 
     let after_the_day = claims_state_bytes(state).await;
     assert_ne!(
-        at_import,
+        at_first_boot,
         &after_the_day[..],
         "the day changed nothing the State holds, so the two publications are one"
     );
@@ -1421,7 +1348,7 @@ async fn record_snapshot_table_proof(state: &Scratch, at_import: &[u8]) {
     let started = store_bytes(&path).0;
     let mut before = started;
     for (label, blob) in [
-        ("the State at the import", at_import),
+        ("the State at the first boot", at_first_boot),
         ("the State after the day", &after_the_day[..]),
         ("the State after the day, again", &after_the_day[..]),
     ] {
@@ -1546,18 +1473,18 @@ async fn the_servers_memory_after_a_replayed_day() {
     let began = Instant::now();
     let boot = first_boot().await;
     record_per_thing(&boot);
-    // **The import boot prepares the store and is not the server of the day.** Its
+    // **The first boot prepares the store and is not the server of the day.** Its
     // peaks are kept for the summary. Its orderly stop takes a snapshot, so the next
     // boot loads it: no import, the boot over the store's own snapshot. Its stop takes
     // another, which the last boot removes: a boot with none to load is the one the
     // deploy of the next release makes, and the day runs on it. These two boots and the
-    // day, not the import boot, are the bound's.
+    // day, not the first boot, are the bound's.
     let (server_peak, store_peak) = (boot.server_peak, boot.store_peak);
     let (prepared, seen) = boot.run.stopped();
     record_encodes("first boot", &seen);
-    // **The claims State at the import**, kept for the snapshot proof at the end: the day's
+    // **The claims State at the first boot**, kept for the snapshot proof at the end: the day's
     // real writes change the State, and the proof publishes it before and after.
-    let claims_at_the_import = claims_state_bytes(&prepared).await;
+    let claims_at_first_boot = claims_state_bytes(&prepared).await;
     let prepared = second_boot(prepared);
     let served = no_snapshot_boot(prepared).await;
     let (pid, port) = (served.pid, served.http_port);
@@ -1626,7 +1553,7 @@ async fn the_servers_memory_after_a_replayed_day() {
         mib(bound),
         verdict(beside),
     ));
-    record_snapshot_table_proof(&state, &claims_at_the_import).await;
+    record_snapshot_table_proof(&state, &claims_at_first_boot).await;
     record(&format!(
         "memory-report wall: {} s from the start of the case to its end",
         began.elapsed().as_secs()
@@ -1664,7 +1591,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
 
     /// The lines the real server logs when each fill ends, as its own source words
     /// them (crates/jojobot/src/wiring.rs), behind the prefix the log writes.
-    const LINES: [(&str, Option<Projection>); 9] = [
+    const LINES: [(&str, Option<Projection>); 6] = [
         (
             "2026-11-10T20:00:01.100Z  INFO jojobot::wiring: fold: the claims State answers every \
              memory read things=3208 elapsed_ms=900",
@@ -1676,11 +1603,6 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             Some(Projection::MemorySearch),
         ),
         (
-            "2026-12-01T04:34:42.786165Z  INFO jojobot::wiring: boot step finished \
-             step=\"mail-import\" elapsed_ms=3120",
-            Some(Projection::MailImport),
-        ),
-        (
             "2026-11-10T20:00:05.100Z  INFO jojobot::wiring: boot step finished \
              step=\"search-mail-and-runs\" elapsed_ms=3469",
             Some(Projection::WordsSearch),
@@ -1689,16 +1611,6 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             "2026-11-10T20:00:07.100Z  INFO jojobot::wiring: teaching ledger: open over the event \
              log",
             Some(Projection::Teaching),
-        ),
-        (
-            "2026-11-10T20:00:08.100Z  INFO jojobot::wiring: imported today's claims into the \
-             event log events=190000",
-            Some(Projection::ClaimsImport),
-        ),
-        (
-            "2026-11-10T20:00:09.100Z  INFO jojobot_adapters::snapshot_keeper: snapshot taken \
-             after import covered=190000",
-            Some(Projection::FirstSnapshot),
         ),
         // A line that names a step and is no fill.
         (
@@ -1731,38 +1643,6 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         }
     }
 
-    /// **A boot over a store that holds the import builds five projections, and the
-    /// report does not ask for the other two.** The server logs the import and the
-    /// snapshot after it only when the log holds no claims event; the next recording
-    /// of the boot store is made by a build that has the import, so its boot says
-    /// `already done` instead. A boot that imported, and a boot that said nothing of
-    /// the import, are still asked for all seven.
-    #[test]
-    fn memory_report_asks_for_the_import_only_when_the_boot_imported() {
-        let said = |line: &str| format!("2026-11-10T20:00:00.100Z  INFO jojobot::wiring: {line}");
-        let imported = vec![
-            said("teaching ledger: open over the event log"),
-            said("imported today's claims into the event log events=190000"),
-        ];
-        let already = vec![
-            said("teaching ledger: open over the event log"),
-            said("claims import: already done"),
-        ];
-        let silent = vec![said("teaching ledger: open over the event log")];
-        let asked = |seen: &[String]| projections_a_boot_builds(seen).len();
-        assert_eq!(asked(&imported), 7, "a boot that imported builds all seven");
-        assert_eq!(asked(&silent), 7, "no word of the import is no excuse");
-        let skipped: Vec<Projection> = Projection::ALL
-            .into_iter()
-            .filter(|projection| !projections_a_boot_builds(&already).contains(projection))
-            .collect();
-        assert_eq!(
-            skipped,
-            [Projection::ClaimsImport, Projection::FirstSnapshot],
-            "the import and the snapshot after it are what an imported store lacks"
-        );
-    }
-
     fn grown(projection: Projection, kib: i64) -> Growth {
         Growth {
             projection,
@@ -1772,89 +1652,32 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         }
     }
 
-    fn said(line: &str) -> String {
-        format!("2026-11-10T20:00:00.100Z  INFO jojobot::wiring: {line}")
-    }
-
+    /// **A boot is failed for each projection it never said it built.**
     #[test]
-    fn memory_report_requires_mail_activation_on_every_boot() {
-        let mail =
-            projection_ended_by(LINES[2].0).expect("the emitted mail-import step ends a phase");
-        assert_eq!(mail, Projection::MailImport);
-        for seen in [vec![], vec![said(ALREADY_IMPORTED)]] {
-            let mut steps: Vec<_> = projections_a_boot_builds(&seen)
-                .into_iter()
-                .filter(|projection| *projection != Projection::MailImport)
-                .map(|projection| grown(projection, 1000))
-                .collect();
-            assert_eq!(
-                missing_projections(&seen, &steps),
-                [Projection::MailImport.label()],
-                "the claims import status never excuses a missing mail activation"
-            );
-            steps.push(grown(mail, 1000));
-            assert!(missing_projections(&seen, &steps).is_empty());
-        }
-    }
-
-    /// **The case's use of the detection**: a boot is asked for the projections its own
-    /// words call for, and is failed for each it never said it built. A boot that said
-    /// the import was done is not failed for the two it skips; a boot that said nothing
-    /// is failed for them.
-    #[test]
-    fn memory_report_names_each_projection_the_boot_was_asked_for_and_never_built() {
-        let without_import: Vec<Growth> = Projection::ALL
-            .into_iter()
-            .filter(|p| !matches!(p, Projection::ClaimsImport | Projection::FirstSnapshot))
-            .map(|p| grown(p, 1000))
-            .collect();
-        let with_import: Vec<Growth> = Projection::ALL
+    fn memory_report_names_each_projection_the_boot_never_built() {
+        let every: Vec<Growth> = Projection::ALL
             .into_iter()
             .map(|p| grown(p, 1000))
             .collect();
-        let already = vec![said("claims import: already done")];
-        let silent = vec![said("teaching ledger: open over the event log")];
-        let imported = vec![said(
-            "imported today's claims into the event log events=190000",
-        )];
-
-        assert!(missing_projections(&already, &without_import).is_empty());
-        assert!(!boot_imported(&already));
+        assert!(missing_projections(&every).is_empty());
         assert_eq!(
-            missing_projections(&silent, &without_import),
-            [
-                Projection::ClaimsImport.label(),
-                Projection::FirstSnapshot.label()
-            ],
-            "a boot that said nothing of the import is failed for the two it skipped"
-        );
-        assert!(boot_imported(&silent));
-        assert!(missing_projections(&imported, &with_import).is_empty());
-        assert!(boot_imported(&imported));
-        assert_eq!(
-            missing_projections(&already, &without_import[1..]),
-            [Projection::StartUpAndState.label()],
-            "a projection every boot builds is still named when it is missing"
+            missing_projections(&every[1..]),
+            [Projection::StartUpAndState.label()]
         );
     }
 
-    /// **The boot line says which kind of store booted and keeps the peaks it was
-    /// given**, in kB as the log gives them.
+    /// **The boot line keeps the peaks it was given**, in kB as the log gives them.
     #[test]
-    fn memory_report_says_in_its_boot_line_whether_the_store_needed_the_import() {
+    fn memory_report_keeps_the_peaks_in_its_boot_line() {
         let after = Memory {
             resident: 1_100_000,
             anonymous: 1_000_000,
             peak: 0,
         };
-        let imported = boot_line(true, 1_201_580, 1_521_188, after);
-        let already = boot_line(false, 1_201_580, 1_521_188, after);
-        assert_ne!(imported, already, "the two kinds of store read alike");
-        for line in [&imported, &already] {
-            assert!(line.starts_with("memory-report boot: "), "{line}");
-            assert!(line.contains("(1201580 kB)"), "{line}");
-            assert!(line.contains("(1521188 kB)"), "{line}");
-        }
+        let line = boot_line(1_201_580, 1_521_188, after);
+        assert!(line.starts_with("memory-report boot: "), "{line}");
+        assert!(line.contains("(1201580 kB)"), "{line}");
+        assert!(line.contains("(1521188 kB)"), "{line}");
     }
 
     /// **The second boot's line is its own line.** It is the boot production pays at
@@ -2037,31 +1860,27 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         );
     }
 
-    /// **The per-thing line divides each projection's growth by what it holds, and
-    /// gives the import no figure when it did not run.**
+    /// **The per-thing line divides each projection's growth by what it holds.**
     #[test]
-    fn memory_report_gives_an_import_that_did_not_run_no_bytes_per_claim() {
+    fn memory_report_divides_each_projection_by_what_it_holds() {
         let steps = vec![
             grown(Projection::StartUpAndState, 1000),
-            grown(Projection::ClaimsImport, 2500),
+            grown(Projection::WordsSearch, 2500),
         ];
         let counts = Counts {
             things: Some(7),
             runs: Some(5),
-            messages: Some(11),
+            messages: Some(25),
             events: Some(30),
         };
-        let ran = per_thing_line(&steps, 25, &counts, true);
-        let skipped = per_thing_line(&steps, 25, &counts, false);
-        // 1000 kB over 25 claims is 40,960 bytes; 2,500 kB over 25 claims is 102,400.
-        assert!(ran.contains("40960 bytes each per claim"), "{ran}");
-        assert!(ran.contains("102400 bytes each"), "{ran}");
-        assert!(skipped.contains("40960 bytes each per claim"), "{skipped}");
+        let line = per_thing_line(&steps, 25, &counts);
+        // 1000 kB over 25 claims is 40,960 bytes; 2,500 kB over 25 messages is 102,400.
+        assert!(line.contains("40960 bytes each per claim"), "{line}");
+        assert!(line.contains("102400 bytes each per message"), "{line}");
         assert!(
-            !skipped.contains("102400"),
-            "an import that did not run was given a figure: {skipped}"
+            line.contains("Some(7)") && line.contains("Some(30)"),
+            "{line}"
         );
-        assert!(ran.contains("Some(7)") && ran.contains("Some(30)"), "{ran}");
     }
 
     /// **The store's line names every count and every byte total it holds**, each with its
@@ -2220,7 +2039,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             at(3, 380, None),
             // A projection after a step that gave memory back reads as a loss.
             at(4, 350, Some(Projection::MemorySearch)),
-            at(5, 900, Some(Projection::MailImport)),
+            at(5, 900, Some(Projection::WordsSearch)),
         ];
         assert_eq!(
             growth(&readings),
@@ -2238,7 +2057,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
                     at: Duration::from_secs(4),
                 },
                 Growth {
-                    projection: Projection::MailImport,
+                    projection: Projection::WordsSearch,
                     kib: 550,
                     resident_after: 900,
                     at: Duration::from_secs(5),
