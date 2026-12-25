@@ -312,10 +312,7 @@ pub(super) mod tests {
             match self.session_log.read(|view| {
                 let planned = match plan(view.claims) {
                     Ok(events) => events,
-                    Err(_) => {
-                        let _ = traced(view, bot);
-                        return None;
-                    }
+                    Err(refused) => return Some(refused),
                 };
                 let events: Vec<_> = planned
                     .into_iter()
