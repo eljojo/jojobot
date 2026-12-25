@@ -18,22 +18,7 @@ pub(super) fn number_freed_advice(
     collection: &str,
     holder: &str,
     number: u64,
-    taken_back: bool,
 ) -> String {
-    if taken_back {
-        // **The member holds no number; it carries the record of one.** A retraction
-        // took the claim back and the collection still issued the number, so the
-        // record stays with the collection only while the member is in it.
-        return format!(
-            "Nothing was written: {reads}. {holder} carries {number}, a number {collection} \
-             issued before a retraction took its claim back, and {collection} keeps the record \
-             only while {holder} is a member of it. No token overrides this. Archive {holder} \
-             with archive_entity: an archived member stays in {collection} and keeps the \
-             record. A merge works too when the survivor is a member of {collection}, because \
-             the survivor then serves what {holder} carried. A merge into a thing outside it, \
-             or a move to another parent, does not."
-        );
-    }
     let head = format!(
         "Nothing was written: {reads}. A number names one member for ever, so it stays with \
          {holder} while it is a member of {collection}, and no token overrides this."
@@ -44,10 +29,9 @@ pub(super) fn number_freed_advice(
             "{head} A merge makes the survivor serve what the duplicate held, so it cannot \
              carry two numbers, and it cannot carry a number out of {collection}. Two ways go \
              on. Archive the duplicate with archive_entity: an archived member keeps its \
-             number. Or, when the survivor is a member of {collection}, take back the claim \
+             number. Or take back the claim \
              that gave the duplicate's number with retract (the number is not issued again) \
-             and send the merge again: the survivor then serves what the duplicate carried. A \
-             merge into a thing outside {collection} stays refused after a retraction too. \
+             and send the merge again: the survivor then serves what the duplicate carried. \
              {tail}"
         ),
         "rename_entity" => format!(
@@ -86,41 +70,14 @@ mod tests {
             .collect()
     }
 
-    /// **A member that only carries a taken-back number is told to archive it, and
-    /// never to retract.** The claim is retracted already, and a retraction does
-    /// not free the exit: archiving keeps the member and its record.
+    /// A held number's refusal names an action the caller can take.
     #[test]
-    fn a_member_carrying_a_taken_back_number_is_told_to_archive_and_not_to_retract() {
-        for verb in ["merge_entities", "rename_entity", "update_entity"] {
-            let advice =
-                number_freed_advice(verb, "reads", "topic:widgets", "thing:handcart", 5, true);
-            let said = words(&advice);
-            assert!(said.contains(&"archive_entity"), "{verb}: {advice}");
-            assert!(!said.contains(&"retract"), "{verb}: {advice}");
+    fn a_held_number_names_the_archive_route_for_a_move_or_merge() {
+        for verb in ["merge_entities", "rename_entity"] {
+            let advice = number_freed_advice(verb, "reads", "topic:widgets", "thing:handcart", 5);
             assert!(
-                !advice.contains("topic:widgets/5"),
-                "{verb}: no member holds 5 to be read: {advice}"
-            );
-        }
-    }
-
-    /// **A member that holds the number and one that carries it are told the same
-    /// condition for a merge**: a merge goes on into a member of the collection and
-    /// into nothing outside it, and a retraction does not change that.
-    #[test]
-    fn a_held_and_a_carried_number_are_told_one_condition_for_a_merge() {
-        for taken_back in [false, true] {
-            let advice = number_freed_advice(
-                "merge_entities",
-                "reads",
-                "topic:widgets",
-                "thing:handcart",
-                5,
-                taken_back,
-            );
-            assert!(
-                advice.contains("survivor is a member of topic:widgets"),
-                "taken_back {taken_back}: {advice}"
+                words(&advice).contains(&"archive_entity"),
+                "{verb}: {advice}"
             );
         }
     }
@@ -135,7 +92,6 @@ mod tests {
             "topic:widgets",
             "thing:handcart",
             5,
-            false,
         );
         let said = words(&advice);
         assert!(

@@ -1114,21 +1114,25 @@ impl State {
     /// **The numbers a claim once held under `key` in `container` that nobody
     /// holds now**: issued, and taken back.
     pub(super) fn issued_unheld(&self, container: &ObjectId, key: &str) -> BTreeSet<u64> {
+        self.issued_numbers(container, key)
+            .filter(|number| self.numbered_member(container, key, *number).is_none())
+            .collect()
+    }
+
+    /// The collection's record under one key, without scanning other collections.
+    pub(super) fn issued_numbers<'a>(
+        &'a self,
+        container: &ObjectId,
+        key: &str,
+    ) -> impl Iterator<Item = u64> + 'a {
         let container = self.survivor(container);
         self.indexes
             .issued
-            .iter()
-            .filter(|(held_in, held_key, number)| {
-                held_in == container
-                    && held_key == key
-                    && self
-                        .indexes
-                        .seats
-                        .get(&(held_in.clone(), held_key.clone(), *number))
-                        .is_none_or(|members| members.is_empty())
-            })
+            .range(
+                (container.clone(), key.to_string(), 0)
+                    ..=(container.clone(), key.to_string(), u64::MAX),
+            )
             .map(|(_, _, number)| *number)
-            .collect()
     }
 
     /// The objects above one by parent, nearest first, merged objects followed

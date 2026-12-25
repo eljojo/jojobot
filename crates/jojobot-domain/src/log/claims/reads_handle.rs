@@ -1109,113 +1109,12 @@ fn numbered_scope_under_in(
             );
         }
     }
-    let retired = retired_numbers_in(state, object, collection, &key, all);
-    Ok(numbered::collection_of(collection, all, &fields, &retired))
-}
-
-/// A taken-back number stays with its member while that member stays in the
-/// collection. Both reads and move admission need its founding and parent history.
-pub(super) fn retired_numbers_in(
-    state: &State,
-    object: &ObjectId,
-    collection: &EntityId,
-    key: &str,
-    all: &[Entity],
-) -> memory::numbered::Retired {
-    use memory::numbered::{self, Retired};
-    let mut retired = Retired::default();
-    let founded = state.key_history(object, numbered::NUMBERS_BY);
-    retired.founded.insert(
-        collection.clone(),
-        numbered::founded_at(founded.iter().map(|write| {
-            (
-                write.value.as_deref(),
-                write.status == memory::FactStatus::Active,
-                write.written_at,
-            )
-        })),
-    );
-    for member in numbered::descendants(collection, all) {
-        let object = state
-            .resolve(&member.id.0)
-            .expect("a listed member is bound");
-        let writes = state.key_history(object, key);
-        let taken = numbered::retired_numbers(writes.iter().map(|write| {
-            (
-                write.fact.to_string(),
-                write.value.as_deref(),
-                write.status == memory::FactStatus::Active,
-                write.written_at,
-            )
-        }));
-        if !taken.is_empty() {
-            retired.taken_back.insert(
-                member.id.clone(),
-                std::collections::BTreeMap::from([(key.to_string(), taken)]),
-            );
-            numbered_versions_in(state, &member.id, collection, all, &mut retired);
-        }
+    let issued = state.issued_numbers(object, &key).collect();
+    let mut scope = numbered::collection_of(collection, all, &fields, &issued);
+    if let Some(scope) = &mut scope {
+        scope.withdrawn = state.issued_unheld(object, &key);
     }
-    retired
-}
-
-fn numbered_versions_in(
-    state: &State,
-    from: &EntityId,
-    collection: &EntityId,
-    all: &[Entity],
-    into: &mut memory::numbered::Retired,
-) {
-    use memory::numbered::{ParentVersion, last_parent};
-    let mut starts = vec![from.clone()];
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some(start) = starts.pop() {
-        let mut at = start;
-        while &at != collection && seen.insert(at.clone()) {
-            let held = state
-                .resolved_entity(&at)
-                .and_then(|entity| state.resolve(&entity.id.0))
-                .map(|object| state.entity_versions_of(object))
-                .unwrap_or_default();
-            let mut by_thing: std::collections::BTreeMap<EntityId, Vec<ParentVersion>> =
-                std::collections::BTreeMap::new();
-            // **A parent a merge folded away is the survivor it was folded into**: a
-            // member that sat in a folded collection has sat in the survivor since
-            // it first sat there, and the version the merge wrote does not start a
-            // new joining.
-            let as_served = |parent: &EntityId| {
-                state
-                    .canonical_handle(&parent.0)
-                    .unwrap_or_else(|| parent.clone())
-            };
-            for version in &held {
-                by_thing.entry(version.thing.clone()).or_default().push(
-                    version.snapshot.as_ref().map(|snapshot| {
-                        (snapshot.parent.as_ref().map(as_served), version.written_at)
-                    }),
-                );
-            }
-            into.versions
-                .insert(at.clone(), by_thing.remove(&at).unwrap_or_default());
-            for (folded, versions) in by_thing {
-                starts.extend(last_parent(&versions));
-                into.folded
-                    .entry(at.clone())
-                    .or_default()
-                    .push(folded.clone());
-                into.versions.insert(folded, versions);
-            }
-            let Some(parent) = all
-                .iter()
-                .find(|entity| entity.id == at)
-                .and_then(|entity| entity.parent.clone())
-                .or_else(|| last_parent(&into.versions[&at]))
-            else {
-                break;
-            };
-            at = parent;
-        }
-    }
+    Ok(scope)
 }
 
 fn rendered_facts(state: &State, mut facts: Vec<Fact>) -> Result<Vec<Fact>, MemoryError> {

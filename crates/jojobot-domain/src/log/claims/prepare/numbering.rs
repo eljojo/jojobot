@@ -1,19 +1,10 @@
-//! **The numbering decision of a capture, asked over the state.** The same
-//! [`Reach`] the store builds inside its transaction, built here from the
-//! folds, the parents and the numbers issued that the state holds, and judged
-//! by the domain's one question, [`Reach::refuses`].
-//!
-//! The collections above the subject are judged as they stand, and a write that
-//! makes the subject a collection (or numbers it by another key, or by none) is
-//! judged as the collection it would become.
+//! Number admission over the State before and after the planned claim events.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::{ObjectId, State};
-use super::{CaptureRequest, Refusal};
-use crate::memory::numbered::{
-    Change, Founding, KeyChange, Member, Numbered, Reach, numbering_change,
-};
+use super::super::{ClaimEvent, ObjectId, State};
+use super::Refusal;
+use crate::memory::numbered::{Member, Numbered, refuses_numbering};
 use crate::memory::{EntityId, MemoryError, types::DeclaredType};
 
 fn handle(state: &State, object: &ObjectId) -> EntityId {
@@ -22,171 +13,206 @@ fn handle(state: &State, object: &ObjectId) -> EntityId {
         .unwrap_or_else(|| EntityId(object.0.clone()))
 }
 
-/// The capture view needs global reservations. A move uses
-/// `collection_for_move` to keep each reservation with its member.
+/// Members hold live values. The collection alone holds the issued record.
 pub(super) fn collection(
     state: &State,
     declared: &[DeclaredType],
     container: &ObjectId,
     key: &str,
 ) -> Numbered {
-    let mut members: Vec<Member> = state
-        .members_below(container)
-        .iter()
-        .map(|member| Member {
-            handle: handle(state, member),
-            value: state.fields(member, declared).get(key).cloned(),
-            retired: BTreeSet::new(),
-        })
-        .collect();
-    members.push(Member {
-        handle: handle(state, container),
-        value: None,
-        retired: state.issued_unheld(container, key),
-    });
-    Numbered {
-        collection: handle(state, container),
-        key: key.to_string(),
-        members,
-    }
+    collection_named(state, state, declared, container, key)
 }
 
-/// **A container read as a collection numbering by `key`**: every object under
-/// it with what it holds under the key. A number taken back stays with the
-/// member that carried it; any unplaced issued number stays reserved at the root.
-pub(super) fn collection_for_move(
+fn collection_named(
     state: &State,
+    names: &State,
     declared: &[DeclaredType],
     container: &ObjectId,
     key: &str,
 ) -> Numbered {
-    let fields = state
-        .members_below(container)
-        .iter()
-        .map(|member| (handle(state, member), state.fields(member, declared)))
-        .collect();
-    let collection = handle(state, container);
-    let all = state.listing();
-    let retired =
-        super::super::reads_handle::retired_numbers_in(state, container, &collection, key, &all);
-    let unheld = state.issued_unheld(container, key);
-    let mut scope = crate::memory::numbered::numbered_by(&collection, key, &all, &fields, &retired);
-    let mut owned = BTreeSet::new();
-    for member in &mut scope.members {
-        // Held numbers use the live-value guard. The reserved set stays exactly
-        // the set the State issued and nobody holds now.
-        member.retired.retain(|number| unheld.contains(number));
-        owned.extend(member.retired.iter().copied());
-    }
-    scope.members.push(Member {
-        handle: collection,
-        value: None,
-        retired: unheld.difference(&owned).copied().collect(),
-    });
-    scope
-}
-
-/// The thing as it stands once the write has landed: what it holds now, with
-/// the keys the write sets or computed laid over it. A blank value takes the
-/// key off.
-fn after_the_write(
-    state: &State,
-    declared: &[DeclaredType],
-    home: &ObjectId,
-    request: &CaptureRequest,
-) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
-    let mut written = BTreeMap::new();
-    for (key, value) in &request.fields {
-        let key = key.trim();
-        let reaches = request
-            .sets
+    Numbered {
+        collection: handle(names, container),
+        key: key.to_string(),
+        members: state
+            .members_below(container)
             .iter()
-            .chain(&request.derived)
-            .any(|k| k.trim() == key);
-        if reaches {
-            written.insert(key.to_string(), value.clone());
-        }
+            .map(|member| Member {
+                handle: handle(names, member),
+                value: state.fields(member, declared).get(key).cloned(),
+            })
+            .collect(),
+        issued: state.issued_numbers(container, key).collect(),
+        withdrawn: state.issued_unheld(container, key),
     }
-    // **Folded as the store folds it**, so a key declared a counter stands as the
-    // total of its writes and not as the value this write sent.
-    let id = crate::memory::FactId(request.record.0.clone());
-    let after = crate::memory::stood_after_record(
-        &state.key_writes(home),
-        &crate::memory::NewRecord {
-            id: &id,
-            fields: &written,
-            status: request.draft.status,
-            provenance: request.draft.provenance,
-            standing: request.draft.standing,
-            note: request.draft.details.as_ref(),
-            recorded_by: request.draft.app.as_ref(),
-        },
-        declared,
-    );
-    (after, written)
 }
 
-/// **The refusal the numbering decision gives a capture, if it gives one.**
-pub(super) fn refuses(
+/// A write without a numbering effect uses the original view on both sides.
+pub(super) fn refuses_write(
     state: &State,
     declared: &[DeclaredType],
     home: &ObjectId,
-    request: &CaptureRequest,
-) -> Option<Refusal> {
-    let held = state.fields(home, declared);
-    let (after, written) = after_the_write(state, declared, home, request);
-    judged(state, declared, home, &held, &after, &written)
-}
-
-/// **The refusal the numbering decision gives an edit**, over the thing's fold as
-/// the edit leaves it and the fields the patch sets.
-pub(super) fn refuses_an_edit(
-    state: &State,
-    declared: &[DeclaredType],
-    home: &ObjectId,
-    after: &BTreeMap<String, String>,
-    patch: &crate::memory::FactPatch,
-) -> Option<Refusal> {
-    let held = state.fields(home, declared);
-    judged(state, declared, home, &held, after, &patch.fields)
-}
-
-fn judged(
-    state: &State,
-    declared: &[DeclaredType],
-    home: &ObjectId,
-    held: &BTreeMap<String, String>,
-    after: &BTreeMap<String, String>,
+    events: &[ClaimEvent],
     written: &BTreeMap<String, String>,
 ) -> Option<Refusal> {
-    let subject = handle(state, home);
-    let mut reach = Reach::default();
-    for (container, key) in state.numbering_scopes(home) {
-        reach
-            .scopes
-            .push(collection(state, declared, &container, &key));
+    let mut keys: BTreeSet<String> = state
+        .numbering_scopes(home)
+        .into_iter()
+        .map(|(_, key)| key)
+        .collect();
+    keys.insert(crate::memory::numbered::NUMBERS_BY.to_string());
+    let changes = events.iter().any(|event| match event {
+        ClaimEvent::FieldWritten { key, class, .. } => {
+            keys.contains(key.0.trim()) && crate::memory::reaches_the_thing(*class)
+        }
+        ClaimEvent::RecordRevised { record, claim } => {
+            state
+                .record(record)
+                .is_some_and(|held| held.claim.status != claim.status)
+                && state
+                    .streams_written_by(record)
+                    .iter()
+                    .any(|(subject, key)| {
+                        subject == home
+                            && keys.contains(key.0.trim())
+                            && state
+                                .newest_write(record, subject, key)
+                                .is_some_and(|write| crate::memory::reaches_the_thing(write.class))
+                    })
+        }
+        _ => false,
+    });
+    let after = changes.then(|| {
+        crate::log::projection::stage_claims(
+            state,
+            events.iter().cloned().map(super::super::import::plain),
+        )
+    });
+    refuses(
+        state,
+        after.as_ref().unwrap_or(state),
+        declared,
+        home,
+        written,
+    )
+}
+
+/// Compare one unchanged collection using the same names on both sides of a rename.
+pub(super) fn compare(
+    before: &State,
+    after: &State,
+    declared: &[DeclaredType],
+    container: &ObjectId,
+    key: &str,
+    touched: &[ObjectId],
+    written: &BTreeMap<String, String>,
+) -> Option<MemoryError> {
+    let old = collection(before, declared, container, key);
+    let new = (after.survivor(container) == container)
+        .then(|| collection_named(after, before, declared, container, key));
+    let touched: BTreeSet<EntityId> = touched
+        .iter()
+        .map(|object| handle(before, object))
+        .collect();
+    let blank = if written
+        .get(key)
+        .is_some_and(|value| !crate::memory::types::holds_a_value(value))
+    {
+        touched.clone()
+    } else {
+        BTreeSet::new()
+    };
+    refuses_numbering(Some(&old), new.as_ref(), &touched, &blank)
+}
+
+/// A capture or edit can also change the collection's own numbering key.
+pub(super) fn refuses(
+    before: &State,
+    after: &State,
+    declared: &[DeclaredType],
+    home: &ObjectId,
+    written: &BTreeMap<String, String>,
+) -> Option<Refusal> {
+    if let Some(refused) = own_change(before, after, declared, home) {
+        return Some(as_refusal(before, refused));
     }
-    let now = state.numbers_by(home);
-    let old = now
+    for (container, key) in before.numbering_scopes(home) {
+        if let Some(mut refused) = compare(
+            before,
+            after,
+            declared,
+            &container,
+            &key,
+            std::slice::from_ref(home),
+            written,
+        ) {
+            written_words(&mut refused, written, declared);
+            return Some(as_refusal(before, refused));
+        }
+    }
+    None
+}
+
+/// The subject's own numbering before and after, judged by the same question.
+pub(super) fn own_change(
+    before: &State,
+    after: &State,
+    declared: &[DeclaredType],
+    home: &ObjectId,
+) -> Option<MemoryError> {
+    let key_of = |state: &State, declared: &[DeclaredType]| {
+        state
+            .fields(home, declared)
+            .get(crate::memory::numbered::NUMBERS_BY)
+            .map(|key| key.trim().to_string())
+            .filter(|key| !key.is_empty())
+    };
+    let old_key = key_of(before, declared);
+    let new_key = key_of(after, declared);
+    if old_key == new_key {
+        return None;
+    }
+    let old = old_key
         .as_ref()
-        .map(|key| collection(state, declared, home, key));
-    match numbering_change(Some(held), after) {
-        Some(KeyChange::By(key)) => reach.founded.push(Founding {
-            old,
-            new: Some(collection(state, declared, home, &key)),
-        }),
-        Some(KeyChange::Off) => reach.founded.push(Founding { old, new: None }),
-        None => {}
+        .map(|key| collection(before, declared, home, key));
+    let new = new_key
+        .as_ref()
+        .map(|key| collection_named(after, before, declared, home, key));
+    refuses_numbering(
+        old.as_ref(),
+        new.as_ref(),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+    )
+}
+
+// Only capture and edit call this path, and they touch this one subject.
+// Moves, merges and declarations keep the value read from their after state.
+fn written_words(
+    refused: &mut MemoryError,
+    written: &BTreeMap<String, String>,
+    declared: &[DeclaredType],
+) {
+    use crate::memory::types::{Fold, fold_of, holds_a_value};
+    if let MemoryError::NotANumber { key, value, .. } = refused
+        && fold_of(key, declared) != Fold::Sum
+        && let Some(raw) = written.get(key)
+    {
+        *value = if holds_a_value(raw) {
+            raw.clone()
+        } else {
+            String::new()
+        };
     }
-    let change = Change::of_capture(&subject, after, written);
-    let refused = reach.refuses(&change)?;
+}
+
+fn as_refusal(state: &State, refused: MemoryError) -> Refusal {
     let container_of = |name: &str| {
         state
             .resolve(name)
             .cloned()
             .unwrap_or_else(|| ObjectId(name.to_string()))
     };
-    Some(match refused {
+    match refused {
         MemoryError::NumberTaken {
             collection,
             key,
@@ -212,5 +238,5 @@ fn judged(
             next,
         },
         other => Refusal::Numbering(other),
-    })
+    }
 }

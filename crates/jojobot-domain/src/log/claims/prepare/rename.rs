@@ -18,7 +18,6 @@ use jiff::civil::Date;
 use super::super::{ClaimEvent, ObjectId, State};
 use super::{candidates, numbering};
 use crate::memory::guard::{self, Decision};
-use crate::memory::numbered::{Change, Reach};
 use crate::memory::types::DeclaredType;
 use crate::memory::{self, Entity, EntityId, MemoryError, capacity};
 
@@ -271,10 +270,11 @@ pub fn prepare_rename(
     if renamed.kind != entity.kind {
         retype_fits(state, declared, &object, to, &renamed)?;
     }
+    let events = events(state, &object, request, &renamed);
     if let Some(parent) = &parent {
-        reparent_numbers(state, declared, &object, parent)?;
+        reparent_numbers(state, declared, &object, parent, &events)?;
     }
-    Ok(events(state, &object, request, &renamed))
+    Ok(events)
 }
 
 /// **A same-handle call only moves when the parent actually differs**, compared
@@ -366,54 +366,50 @@ fn reparent_numbers(
     declared: &[DeclaredType],
     object: &ObjectId,
     parent: &EntityId,
+    events: &[ClaimEvent],
 ) -> Result<(), MemoryError> {
+    let mut scopes = state.numbering_scopes(object);
+    if let Some(parent) = state.resolve(&parent.0) {
+        let own = state.numbers_by(parent).map(|key| (parent.clone(), key));
+        for scope in own.into_iter().chain(state.numbering_scopes(parent)) {
+            if !scopes.contains(&scope) {
+                scopes.push(scope);
+            }
+        }
+    }
+    if scopes.is_empty() {
+        return Ok(());
+    }
+    let parent_changed = state
+        .object(object)
+        .and_then(|body| body.parent.as_ref())
+        .map(|parent| state.survivor(parent))
+        != state
+            .resolve(&parent.0)
+            .map(|parent| state.survivor(parent));
+    let after = parent_changed.then(|| {
+        crate::log::projection::stage_claims(
+            state,
+            events.iter().cloned().map(super::super::import::plain),
+        )
+    });
+    let after = after.as_ref().unwrap_or(state);
     let mut subtree = vec![object.clone()];
     subtree.extend(state.members_below(object));
-    let handle = |at: &ObjectId| {
-        state
-            .handle_of(at)
-            .unwrap_or_else(|| EntityId(at.0.clone()))
-    };
-    let change = Change {
-        moved: subtree
-            .iter()
-            .map(|at| (handle(at), state.fields(at, declared)))
-            .collect(),
-        ..Default::default()
-    };
-    let mut reach = Reach::default();
-    // A collection is judged once, and the chain marks it even when a touched
-    // thing already brought its scope in.
-    let add = |container: &ObjectId, key: &str, chain: bool, reach: &mut Reach| {
-        let scope = numbering::collection_for_move(state, declared, container, key);
-        if chain {
-            reach.chain.insert(scope.collection.clone());
-        }
-        if !reach
-            .scopes
-            .iter()
-            .any(|s| s.collection == scope.collection)
-        {
-            reach.scopes.push(scope);
-        }
-    };
-    for at in &subtree {
-        for (container, key) in state.numbering_scopes(at) {
-            add(&container, &key, false, &mut reach);
+    for (container, key) in scopes {
+        if let Some(refused) = numbering::compare(
+            state,
+            after,
+            declared,
+            &container,
+            &key,
+            &subtree,
+            &Default::default(),
+        ) {
+            return Err(refused);
         }
     }
-    if let Some(new_parent) = state.resolve(&parent.0).cloned() {
-        let own = state
-            .numbers_by(&new_parent)
-            .map(|key| (new_parent.clone(), key));
-        for (container, key) in own.into_iter().chain(state.numbering_scopes(&new_parent)) {
-            add(&container, &key, true, &mut reach);
-        }
-    }
-    match reach.refuses(&change) {
-        Some(refusal) => Err(refusal),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 /// **The events a rename writes**: the object's row as it stands after, and for

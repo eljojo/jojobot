@@ -94,145 +94,18 @@ pub struct Member {
     pub handle: EntityId,
     /// The value it holds under the key, as written; `None` when it holds none.
     pub value: Option<String>,
-    /// **The numbers its claims held that a retraction took back**, issued by
-    /// this collection: see [`Retired`]. They stay with the member, so a member
-    /// that leaves takes its record out of the collection, which the guard refuses.
-    pub retired: BTreeSet<u64>,
 }
 
-/// **A numbered collection as a write sees it**: the collection, the key, and
-/// every descendant, archived ones included.
+/// A collection's live values and its own record of issued numbers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Numbered {
-    /// The collection's handle.
     pub collection: EntityId,
-    /// The key its members are numbered by.
     pub key: String,
-    /// Every descendant of the collection.
     pub members: Vec<Member>,
-}
-
-/// **A number a retracted claim held, and the moment of that claim's newest
-/// write** (`None` when the store stamped none).
-pub type TakenBack = (u64, Option<jiff::Timestamp>);
-
-/// **What a store reads beside the fields to know which numbers a collection
-/// issued**: the numbers the claims of each thing held that are no longer current,
-/// by key, and for each thing that numbers its members the moment it began
-/// numbering by its current key (`None` when unknown). They are separate from a
-/// member's held number, so the general fold of a thing's fields is unchanged.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Retired {
-    /// Per thing, per key: the numbers its taken-back claims held.
-    pub taken_back: BTreeMap<EntityId, BTreeMap<String, Vec<TakenBack>>>,
-    /// Per collection: when it began numbering by the key it numbers by now.
-    pub founded: BTreeMap<EntityId, Option<jiff::Timestamp>>,
-    /// Per member: when it began to sit in the collection it sits in now, when a
-    /// store has worked that out. Absent means the versions below decide.
-    pub joined: BTreeMap<EntityId, Option<jiff::Timestamp>>,
-    /// Per thing: the parent each write of its own row left, oldest first, for
-    /// the things on the way from a member with taken-back numbers to the root.
-    pub versions: BTreeMap<EntityId, Vec<ParentVersion>>,
-    /// Per survivor: the things folded into it. A claim it serves from one of them
-    /// was written while that thing was a member, so the survivor's own joining
-    /// does not decide it.
-    pub folded: BTreeMap<EntityId, Vec<EntityId>>,
-}
-
-/// **One write of a thing's own row seen as the parent it left and when it was
-/// written**: `None` for a write that kept no snapshot, whose parent is not known.
-pub type ParentVersion = Option<(Option<EntityId>, Option<jiff::Timestamp>)>;
-
-/// **When a thing began to have the parent it has now**: the moment of the first
-/// write of the unbroken run of writes that left that parent. `None` when that
-/// moment is not known, which keeps every number (see [`issued_here`]).
-pub fn parent_run_start(versions: &[ParentVersion]) -> Option<jiff::Timestamp> {
-    let Some(Some((current, _))) = versions.last() else {
-        return None;
-    };
-    let mut start = None;
-    for version in versions.iter().rev() {
-        match version {
-            Some((parent, at)) if parent == current => start = Some(*at),
-            Some(_) => break,
-            None => return None,
-        }
-    }
-    start.flatten()
-}
-
-/// **The parent a thing's newest write left**, which is how a thing a merge folded
-/// away is followed up to the collection: the listing no longer holds its row.
-pub fn last_parent(versions: &[ParentVersion]) -> Option<EntityId> {
-    versions.last()?.as_ref()?.0.clone()
-}
-
-/// **When a member began to sit under the collection it sits under now**: the
-/// latest of the moments every thing on the way up began to have its parent. A
-/// move of a thing above it into the collection is its joining too.
-pub fn joined_at(
-    member: &EntityId,
-    collection: &EntityId,
-    parent_of: impl Fn(&EntityId) -> Option<EntityId>,
-    versions_of: impl Fn(&EntityId) -> Vec<ParentVersion>,
-) -> Option<jiff::Timestamp> {
-    let mut at = member.clone();
-    let mut since: Option<jiff::Timestamp> = None;
-    let mut seen: BTreeSet<EntityId> = BTreeSet::new();
-    while &at != collection {
-        if !seen.insert(at.clone()) {
-            return None;
-        }
-        let run = parent_run_start(&versions_of(&at))?;
-        since = Some(since.map_or(run, |held| held.max(run)));
-        at = parent_of(&at)?;
-    }
-    since
-}
-
-/// **The whole numbers that the claims of one key held, among claims that are no
-/// longer current.** `writes` is oldest first, each as the claim that carried it,
-/// what it put there, whether that claim is current and the moment of the write.
-/// Only the newest write of a claim counts: an earlier wording the claim was
-/// edited away from never held the claim's number.
-pub fn retired_numbers<'a>(
-    writes: impl IntoIterator<Item = (String, Option<&'a str>, bool, Option<jiff::Timestamp>)>,
-) -> Vec<TakenBack> {
-    let mut newest: BTreeMap<String, (Option<&'a str>, bool, Option<jiff::Timestamp>)> =
-        BTreeMap::new();
-    for (claim, value, current, at) in writes {
-        newest.insert(claim, (value, current, at));
-    }
-    newest
-        .into_values()
-        .filter(|(_, current, _)| !current)
-        .filter_map(|(value, _, at)| Some((whole_number(value?)?, at)))
-        .collect()
-}
-
-/// **When a collection began numbering by the key it numbers by now**: the moment
-/// of the first write of the unbroken run of writes that holds that key. `writes`
-/// is every write of `numbers_by` on the thing, oldest first, as the value, whether
-/// its claim is current and its moment. `None` when the run has no stamped start,
-/// which reads as "unknown" and keeps every number.
-pub fn founded_at<'a>(
-    writes: impl IntoIterator<Item = (Option<&'a str>, bool, Option<jiff::Timestamp>)>,
-) -> Option<jiff::Timestamp> {
-    let mut run: Option<(String, Option<jiff::Timestamp>)> = None;
-    for (value, current, at) in writes {
-        if !current {
-            continue;
-        }
-        match value.map(str::trim) {
-            None | Some("") => run = None,
-            Some(held) => {
-                if run.as_ref().is_none_or(|(key, _)| key != held) {
-                    run = Some((held.to_string(), at));
-                }
-            }
-        }
-    }
-    run?.1
+    /// All numbers issued by this collection under this key.
+    pub issued: BTreeSet<u64>,
+    /// Issued numbers with no holder in the State's number index.
+    pub withdrawn: BTreeSet<u64>,
 }
 
 impl Numbered {
@@ -248,16 +121,11 @@ impl Numbered {
     /// number is below the largest a machine holds ([`whole_number`]), so the
     /// step cannot overflow.
     pub fn next(&self) -> u64 {
-        self.held().chain(self.retired_all()).max().unwrap_or(0) + 1
-    }
-
-    /// **Every number the collection issued that a retraction took back**, from
-    /// the members that are still in it.
-    pub fn retired_all(&self) -> BTreeSet<u64> {
-        self.members
-            .iter()
-            .flat_map(|m| m.retired.iter().copied())
-            .collect()
+        self.held()
+            .chain(self.issued.iter().copied())
+            .max()
+            .unwrap_or(0)
+            + 1
     }
 
     /// The member holding `number`, if one does.
@@ -309,285 +177,59 @@ fn below<'a>(root: &EntityId, entities: &'a [Entity], folded_too: bool) -> Vec<&
     found
 }
 
-/// **The numbered collection a thing is, if it is one**: the key it carries and
-/// every descendant with what it holds under that key.
+/// The numbered collection a thing is, if its fields name a numbering key.
 pub fn collection_of(
     collection: &EntityId,
     entities: &[Entity],
     fields: &BTreeMap<EntityId, BTreeMap<String, String>>,
-    retired: &Retired,
+    issued: &BTreeSet<u64>,
 ) -> Option<Numbered> {
-    let key = fields.get(collection)?.get(NUMBERS_BY)?.trim().to_string();
+    let key = fields.get(collection)?.get(NUMBERS_BY)?.trim();
     if key.is_empty() {
         return None;
     }
-    Some(numbered_by(collection, &key, entities, fields, retired))
-}
-
-/// **A thing read as a collection numbering by `key`**, whether or not it
-/// carries `numbers_by` yet: every descendant with what it holds under the key.
-/// A write that would make the thing a collection is judged on this.
-pub fn numbered_by(
-    collection: &EntityId,
-    key: &str,
-    entities: &[Entity],
-    fields: &BTreeMap<EntityId, BTreeMap<String, String>>,
-    retired: &Retired,
-) -> Numbered {
-    let founded = retired.founded.get(collection).copied().flatten();
-    Numbered {
+    let members: Vec<Member> = descendants(collection, entities)
+        .into_iter()
+        .map(|entity| Member {
+            handle: entity.id.clone(),
+            value: fields
+                .get(&entity.id)
+                .and_then(|held| held.get(key))
+                .cloned(),
+        })
+        .collect();
+    let held: BTreeSet<u64> = members
+        .iter()
+        .filter_map(|member| member.value.as_deref().and_then(whole_number))
+        .collect();
+    Some(Numbered {
         collection: collection.clone(),
         key: key.to_string(),
-        members: descendants(collection, entities)
-            .into_iter()
-            .map(|e| {
-                let joined = match retired.joined.get(&e.id) {
-                    Some(held) => *held,
-                    None => {
-                        let parent_of = |node: &EntityId| {
-                            entities
-                                .iter()
-                                .find(|x| &x.id == node)
-                                .and_then(|x| x.parent.clone())
-                                .or_else(|| last_parent(retired.versions.get(node)?))
-                        };
-                        let versions_of = |node: &EntityId| {
-                            retired.versions.get(node).cloned().unwrap_or_default()
-                        };
-                        // **A claim the member serves from a thing folded into it was
-                        // written while that thing was a member**: the earliest of
-                        // their joinings stands, and one not known keeps every number.
-                        let mut since = joined_at(&e.id, collection, parent_of, versions_of);
-                        for folded in retired.folded.get(&e.id).into_iter().flatten() {
-                            let other = joined_at(folded, collection, parent_of, versions_of);
-                            since = since.zip(other).map(|(own, other)| own.min(other));
-                        }
-                        since
-                    }
-                };
-                Member {
-                    handle: e.id.clone(),
-                    value: fields.get(&e.id).and_then(|f| f.get(key)).cloned(),
-                    retired: issued_here(retired, &e.id, key, founded.max(joined)),
-                }
-            })
-            .collect(),
-    }
+        members,
+        issued: issued.clone(),
+        withdrawn: issued.difference(&held).copied().collect(),
+    })
 }
 
-/// **The numbers a thing's taken-back claims held under `key` that the collection
-/// issued**: those written when it already numbered by the key and the thing
-/// already sat in it. `since` is the later of those two moments. A claim written
-/// before it is left out; a claim with no stamp, or a `since` that is not known,
-/// keeps the number.
-pub fn issued_here(
-    retired: &Retired,
-    thing: &EntityId,
-    key: &str,
-    since: Option<jiff::Timestamp>,
-) -> BTreeSet<u64> {
-    retired
-        .taken_back
-        .get(thing)
-        .and_then(|keys| keys.get(key))
-        .into_iter()
-        .flatten()
-        .filter(|(_, at)| match (since, at) {
-            (Some(start), Some(at)) => *at >= start,
-            _ => true,
-        })
-        .map(|(number, _)| *number)
-        .collect()
-}
-
-/// **What a write does to the key a thing numbers by.**
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum KeyChange {
-    /// The thing numbers by this key after the write, and did not before: it
-    /// becomes a collection, or numbers by another key.
-    By(String),
-    /// The thing numbered before the write and numbers nothing after it.
-    Off,
-}
-
-/// **The change a write makes to the key a thing numbers by, when it makes
-/// one**: the `numbers_by` the thing holds after the write, against the one it
-/// holds now. A write that sends the key it already has changes nothing, and a
-/// write on a thing that never numbered and still does not changes nothing.
-pub fn numbering_change(
-    now: Option<&BTreeMap<String, String>>,
-    after: &BTreeMap<String, String>,
-) -> Option<KeyChange> {
-    let key = |fields: &BTreeMap<String, String>| {
-        fields
-            .get(NUMBERS_BY)
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-    };
-    let held = now.and_then(key);
-    let wanted = key(after);
-    match (held, wanted) {
-        (Some(held), Some(wanted)) if held == wanted => None,
-        (_, Some(wanted)) => Some(KeyChange::By(wanted)),
-        (Some(_), None) => Some(KeyChange::Off),
-        (None, None) => None,
-    }
-}
-
-/// **Every numbered collection a thing sits under**, nearest first: the
-/// ancestors that carry `numbers_by`, each with its members. The thing itself
-/// is not its own collection.
-pub fn scopes_of(
-    subject: &EntityId,
-    entities: &[Entity],
-    fields: &BTreeMap<EntityId, BTreeMap<String, String>>,
-    retired: &Retired,
-) -> Vec<Numbered> {
-    let mut scopes = Vec::new();
-    let mut seen: BTreeSet<EntityId> = BTreeSet::from([subject.clone()]);
-    let mut at = entities
-        .iter()
-        .find(|e| &e.id == subject)
-        .and_then(|e| e.parent.clone());
-    while let Some(ancestor) = at {
-        if !seen.insert(ancestor.clone()) {
-            break;
-        }
-        if let Some(scope) = collection_of(&ancestor, entities, fields, retired) {
-            scopes.push(scope);
-        }
-        at = entities
-            .iter()
-            .find(|e| e.id == ancestor)
-            .and_then(|e| e.parent.clone());
-    }
-    scopes
-}
-
-/// **One change a write makes to the members of a numbered collection.**
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Edit {
-    /// The thing holds `value` under the collection's key after the write. A
-    /// thing that is not a member yet becomes one.
-    Set {
-        handle: EntityId,
-        value: Option<String>,
-    },
-    /// The thing is not a member after the write.
-    Leave(EntityId),
-}
-
-/// **What a write does to the things it touches**, in terms of what each holds
-/// once the write has landed. Every write path that changes what a collection or
-/// a member holds describes itself this way and asks [`Reach::refuses`]: one
-/// question, however the number came to change.
-#[derive(Debug, Clone, Default)]
-pub struct Change {
-    /// The things the write leaves where they are, holding these fields as
-    /// served.
-    pub holds: Vec<(EntityId, BTreeMap<String, String>)>,
-    /// The things the write stops being members of anything: a merged-away
-    /// thing, whose number is held on only if the survivor now serves it.
-    pub leaves: Vec<EntityId>,
-    /// The things the write moves to another parent, with what each holds: the
-    /// collections they sit in change with them. A reparent moves the thing and
-    /// everything under it; a merge moves what was under the duplicate to the
-    /// survivor.
-    pub moved: Vec<(EntityId, BTreeMap<String, String>)>,
-    /// The keys the write set to an empty or blank value, per thing. The fold
-    /// reads such a value as unset, so `holds` no longer carries it; a number a
-    /// member was given blank is a bad number, not an absent one.
-    pub blank: Vec<(EntityId, BTreeSet<String>)>,
-}
-
-impl Change {
-    /// **What a capture of this record changes**: see [`Change::of_capture`].
-    pub fn capture(
-        subject: &EntityId,
-        after: &BTreeMap<String, String>,
-        stored: &super::Fact,
-    ) -> Change {
-        Change::of_capture(subject, after, &stored.fields)
-    }
-
-    /// **What a capture changes**: the subject as it will stand, and the keys the
-    /// record set blank, which the fold reads as unset and `holds` no longer
-    /// carries.
-    pub fn of_capture(
-        subject: &EntityId,
-        after: &BTreeMap<String, String>,
-        written: &BTreeMap<String, String>,
-    ) -> Change {
-        let blank = written
-            .iter()
-            .filter(|(_, value)| !super::types::holds_a_value(value))
-            .map(|(key, _)| key.clone())
-            .collect();
-        Change {
-            holds: vec![(subject.clone(), after.clone())],
-            blank: vec![(subject.clone(), blank)],
-            ..Default::default()
-        }
-    }
-
-    /// **The things whose own `numbers_by` this change judges.** A merge reads
-    /// its survivor through the fold and is judged by its own path, so a change
-    /// that releases a thing founds nothing.
-    pub fn founds(&self) -> impl Iterator<Item = (&EntityId, &BTreeMap<String, String>)> {
-        self.holds
-            .iter()
-            .filter(|_| self.leaves.is_empty())
-            .map(|(handle, fields)| (handle, fields))
-    }
-
-    /// Every thing the change names.
-    pub fn touched(&self) -> impl Iterator<Item = &EntityId> {
-        self.holds
-            .iter()
-            .chain(self.moved.iter())
-            .map(|(handle, _)| handle)
-            .chain(self.leaves.iter())
-    }
-}
-
-/// **The collections a write touches, as they stand before it**, and the ones a
-/// moved thing joins. Read by the store inside the transaction of the write (or
-/// by the fake over its rows), then asked once.
-#[derive(Debug, Clone, Default)]
-pub struct Reach {
-    /// Every numbered collection above a touched thing, and above the new parent.
-    pub scopes: Vec<Numbered>,
-    /// The collections at or above the new parent of a thing that moves.
-    pub chain: BTreeSet<EntityId>,
-    /// The things the write makes a collection, or numbers by another key.
-    pub founded: Vec<Founding>,
-}
-
-/// **A thing the write makes a collection**, moves to another key or stops
-/// numbering.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Founding {
-    /// The collection as it numbers now, when it numbers already.
-    pub old: Option<Numbered>,
-    /// The collection as the write would have it: the thing, the new key and
-    /// what every descendant holds under that key. `None` when the write takes
-    /// the key off.
-    pub new: Option<Numbered>,
-}
-
-impl Founding {
-    /// **Refuse a collection whose members already break its promise.** Asked
-    /// in this order: a key change, or the key taken off, frees every number
-    /// held under the old key; then the members are asked for one whole number
-    /// each and no number twice. A member that holds nothing under the key is
-    /// welcome. **Which member a refusal names does not depend on the order a
-    /// store walks them in**: the lowest handle.
-    fn refuses(&self) -> Option<MemoryError> {
-        if let Some(old) = &self.old
+/// Judge a write by the collection before and after its actual events.
+/// A new key tests every member. An unchanged key tests the touched members,
+/// then requires every previously held number to have a holder after the write.
+/// A retraction does not ask this question.
+pub fn refuses_numbering(
+    before: Option<&Numbered>,
+    after: Option<&Numbered>,
+    touched: &BTreeSet<EntityId>,
+    blank: &BTreeSet<EntityId>,
+) -> Option<MemoryError> {
+    let same_key = before
+        .zip(after)
+        .is_some_and(|(old, new)| old.key == new.key);
+    if !same_key {
+        if let Some(old) = before
             && let Some((member, number)) = old
                 .members
                 .iter()
-                .filter_map(|m| Some((m, whole_number(m.value.as_deref()?)?)))
+                .filter_map(|member| Some((member, whole_number(member.value.as_deref()?)?)))
                 .min_by(|a, b| a.0.handle.cmp(&b.0.handle))
         {
             return Some(MemoryError::NumberFreed {
@@ -595,136 +237,127 @@ impl Founding {
                 key: old.key.clone(),
                 number,
                 holder: member.handle.to_string(),
-                taken_back: false,
             });
         }
-        let new = self.new.as_ref()?;
-        let held = |m: &Member| m.value.as_deref().and_then(whole_number);
-        let mut unfit: Vec<String> = Vec::new();
-        for member in &new.members {
-            let Some(raw) = member.value.as_deref() else {
-                continue;
-            };
-            let twice = held(member).is_some_and(|number| {
-                new.members
-                    .iter()
-                    .any(|other| other.handle != member.handle && held(other) == Some(number))
-            });
-            if held(member).is_none() || twice {
-                unfit.push(format!("{} ({raw})", member.handle));
-            }
-        }
-        if unfit.is_empty() {
-            return None;
-        }
+        let new = after?;
+        let mut unfit: Vec<String> = new
+            .members
+            .iter()
+            .filter_map(|member| {
+                let raw = member.value.as_deref()?;
+                let number = whole_number(raw);
+                let twice = number.is_some_and(|number| {
+                    new.members.iter().any(|other| {
+                        other.handle != member.handle
+                            && other.value.as_deref().and_then(whole_number) == Some(number)
+                    })
+                });
+                (number.is_none() || twice).then(|| format!("{} ({raw})", member.handle))
+            })
+            .collect();
         unfit.sort();
-        Some(MemoryError::MembersBreakNumbering {
+        return (!unfit.is_empty()).then(|| MemoryError::MembersBreakNumbering {
             collection: new.collection.to_string(),
             key: new.key.clone(),
             members: unfit,
-        })
+        });
     }
+    let old = before?;
+    let new = after?;
+    let old_value = |handle: &EntityId| {
+        old.members
+            .iter()
+            .find(|member| &member.handle == handle)
+            .and_then(|member| member.value.as_deref())
+    };
+    for member in &new.members {
+        if !touched.contains(&member.handle) {
+            continue;
+        }
+        let raw = member
+            .value
+            .as_deref()
+            .or_else(|| blank.contains(&member.handle).then_some(""));
+        if let Some(raw) = raw
+            && whole_number(raw).is_none()
+            && old_value(&member.handle) != Some(raw)
+        {
+            return Some(MemoryError::NotANumber {
+                collection: old.collection.to_string(),
+                key: old.key.clone(),
+                value: raw.to_string(),
+            });
+        }
+    }
+    for handle in touched {
+        let Some(member) = new.members.iter().find(|member| &member.handle == handle) else {
+            continue;
+        };
+        let Some(number) = member.value.as_deref().and_then(whole_number) else {
+            continue;
+        };
+        let rivals: Vec<&Member> = new
+            .members
+            .iter()
+            .filter(|other| {
+                &other.handle != handle
+                    && other.value.as_deref().and_then(whole_number) == Some(number)
+            })
+            .collect();
+        if let Some(holder) = rivals
+            .iter()
+            .find(|other| !touched.contains(&other.handle))
+            .or(rivals.first())
+        {
+            return Some(MemoryError::NumberTaken {
+                collection: old.collection.to_string(),
+                key: old.key.clone(),
+                number,
+                holder: holder.handle.to_string(),
+                next: new.next(),
+            });
+        }
+    }
+    for handle in touched {
+        let Some(number) = new
+            .members
+            .iter()
+            .find(|member| &member.handle == handle)
+            .and_then(|member| member.value.as_deref())
+            .and_then(whole_number)
+        else {
+            continue;
+        };
+        if old.withdrawn.contains(&number)
+            && old_value(handle).and_then(whole_number) != Some(number)
+        {
+            return Some(MemoryError::NumberRetired {
+                collection: old.collection.to_string(),
+                key: old.key.clone(),
+                number,
+                next: new.next(),
+            });
+        }
+    }
+    for member in &old.members {
+        let Some(number) = member.value.as_deref().and_then(whole_number) else {
+            continue;
+        };
+        if new.holder_of(number).is_none() {
+            return Some(MemoryError::NumberFreed {
+                collection: old.collection.to_string(),
+                key: old.key.clone(),
+                number,
+                holder: member.handle.to_string(),
+            });
+        }
+    }
+    None
 }
 
-impl Numbered {
-    /// **The edits a change makes to this collection.** `joins` says whether the
-    /// things that move end up inside it.
-    fn edits_for(&self, change: &Change, joins: bool) -> Vec<Edit> {
-        let is_member = |h: &EntityId| self.members.iter().any(|m| &m.handle == h);
-        let mut edits = Vec::new();
-        for handle in &change.leaves {
-            if is_member(handle) {
-                edits.push(Edit::Leave(handle.clone()));
-            }
-        }
-        for (handle, fields) in &change.holds {
-            if is_member(handle) {
-                let blank = change
-                    .blank
-                    .iter()
-                    .any(|(h, keys)| h == handle && keys.contains(&self.key));
-                edits.push(Edit::Set {
-                    handle: handle.clone(),
-                    value: fields
-                        .get(&self.key)
-                        .cloned()
-                        .or_else(|| blank.then(String::new)),
-                });
-            }
-        }
-        for (handle, fields) in &change.moved {
-            if joins {
-                edits.push(Edit::Set {
-                    handle: handle.clone(),
-                    value: fields.get(&self.key).cloned(),
-                });
-            } else if is_member(handle) {
-                edits.push(Edit::Leave(handle.clone()));
-            }
-        }
-        edits
-    }
-}
-
-impl Reach {
-    /// **The survivor's scope, when `folded` is a collection the change folds into a
-    /// survivor that numbers by the same key.** The survivor is the thing the change
-    /// holds, so an ancestor that numbers by the same key is not mistaken for it.
-    fn survivor_of<'a>(&'a self, folded: &Numbered, change: &Change) -> Option<&'a Numbered> {
-        if !change.leaves.contains(&folded.collection) {
-            return None;
-        }
-        self.scopes.iter().find(|scope| {
-            scope.key == folded.key
-                && change
-                    .holds
-                    .iter()
-                    .any(|(held, _)| held == &scope.collection)
-        })
-    }
-
-    /// **Refuse a write that would leave a member with a bad number or another
-    /// member's, or leave a number nobody holds.** There is no override (rule
-    /// 472).
-    pub fn refuses(&self, change: &Change) -> Option<MemoryError> {
-        // A collection inside the moved subtree moves with its members and
-        // changes nothing for them.
-        let moved: BTreeSet<&EntityId> = change.moved.iter().map(|(h, _)| h).collect();
-        for founding in &self.founded {
-            if let Some(refusal) = founding.refuses() {
-                return Some(refusal);
-            }
-        }
-        for scope in &self.scopes {
-            if moved.contains(&scope.collection) {
-                continue;
-            }
-            // **A collection a merge folds is judged as the survivor's** when the
-            // survivor numbers by the same key: its members keep their numbers there,
-            // which the survivor's own scope judges as it judges any member that moves
-            // in. What is left to ask is the numbers the folded collection took back,
-            // which no member of it holds.
-            if let Some(survivor) = self.survivor_of(scope, change) {
-                if let Some(refusal) = refuses_issued_by_both(scope, survivor) {
-                    return Some(refusal);
-                }
-                continue;
-            }
-            let edits = scope.edits_for(change, self.chain.contains(&scope.collection));
-            if let Some(refusal) = refuses_numbering(scope, &edits) {
-                return Some(refusal);
-            }
-        }
-        None
-    }
-}
-
-/// **Refuse a merge of two collections that issued one number**: a number the
-/// folded collection took back that the survivor holds or took back too. The
-/// lowest number is named, so the answer does not depend on a walk's order.
-fn refuses_issued_by_both(folded: &Numbered, survivor: &Numbered) -> Option<MemoryError> {
-    let taken_back = survivor.retired_all();
-    folded.retired_all().into_iter().find_map(|number| {
+/// Compare the two records before a merge joins them, including an empty root.
+pub fn refuses_issued_by_both(folded: &Numbered, survivor: &Numbered) -> Option<MemoryError> {
+    folded.withdrawn.iter().copied().find_map(|number| {
         if let Some(holder) = survivor.holder_of(number) {
             return Some(MemoryError::NumberTaken {
                 collection: survivor.collection.to_string(),
@@ -734,7 +367,8 @@ fn refuses_issued_by_both(folded: &Numbered, survivor: &Numbered) -> Option<Memo
                 next: survivor.next(),
             });
         }
-        taken_back
+        survivor
+            .withdrawn
             .contains(&number)
             .then(|| MemoryError::NumberRetired {
                 collection: survivor.collection.to_string(),
@@ -745,250 +379,12 @@ fn refuses_issued_by_both(folded: &Numbered, survivor: &Numbered) -> Option<Memo
     })
 }
 
-/// **Refuse the edits that would leave one collection with a bad number, with
-/// two holders of a number, or with a number nobody holds.**
-///
-/// Asked in this order: a value that is no number; a number two members hold
-/// after the write, naming the one the write did not touch; a number held before
-/// and held by nobody after. The last is how a number keeps naming one member
-/// for ever: **a member keeps the number it holds**, so a member that left the
-/// collection, was merged into a thing outside it, had the key taken off or was
-/// given a different number frees a number, and `next` could hand it to a
-/// different member. A write that sends the number the member already holds
-/// changes nothing and lands. A member that holds no number may be given one.
-/// **A retraction never asks this**: it says the record should never have been
-/// written, so a number given by mistake can always be taken back. **What it
-/// takes back is the claim and not the issue**: the collection remembers the
-/// number as issued ([`Numbered::retired_all`]), and a later write that asks a member
-/// to take it is refused. "Never reused" holds for a member that is retired,
-/// which is archived and keeps its number, and for a number a retraction took
-/// from a claim.
-pub fn refuses_numbering(before: &Numbered, edits: &[Edit]) -> Option<MemoryError> {
-    let mut after = before.members.clone();
-    let mut touched: BTreeSet<&EntityId> = BTreeSet::new();
-    for edit in edits {
-        match edit {
-            Edit::Leave(handle) => after.retain(|m| &m.handle != handle),
-            Edit::Set { handle, value } => {
-                touched.insert(handle);
-                match after.iter_mut().find(|m| &m.handle == handle) {
-                    Some(member) => member.value = value.clone(),
-                    None => after.push(Member {
-                        handle: handle.clone(),
-                        value: value.clone(),
-                        retired: BTreeSet::new(),
-                    }),
-                }
-            }
-        }
-    }
-    let held_before = |handle: &EntityId| {
-        before
-            .members
-            .iter()
-            .find(|m| &m.handle == handle)
-            .and_then(|m| m.value.as_deref())
-    };
-    // A value that is no number, in a member the write set to it. A member that
-    // already held it, and is only being read through a merge, is not refused for
-    // what it held before.
-    for edit in edits {
-        if let Edit::Set {
-            handle,
-            value: Some(raw),
-        } = edit
-            && whole_number(raw).is_none()
-            && held_before(handle) != Some(raw.as_str())
-        {
-            return Some(MemoryError::NotANumber {
-                collection: before.collection.to_string(),
-                key: before.key.clone(),
-                value: raw.clone(),
-            });
-        }
-    }
-    let now = Numbered {
-        collection: before.collection.clone(),
-        key: before.key.clone(),
-        members: after,
-    };
-    for handle in &touched {
-        let Some(number) = now
-            .members
-            .iter()
-            .find(|m| &m.handle == *handle)
-            .and_then(|m| m.value.as_deref())
-            .and_then(whole_number)
-        else {
-            continue;
-        };
-        let rivals: Vec<&Member> = now
-            .members
-            .iter()
-            .filter(|m| {
-                &m.handle != *handle && m.value.as_deref().and_then(whole_number) == Some(number)
-            })
-            .collect();
-        if let Some(holder) = rivals
-            .iter()
-            .find(|m| !touched.contains(&m.handle))
-            .or(rivals.first())
-        {
-            return Some(MemoryError::NumberTaken {
-                collection: before.collection.to_string(),
-                key: before.key.clone(),
-                number,
-                holder: holder.handle.to_string(),
-                next: now.next(),
-            });
-        }
-    }
-    // **A number issued and taken back is issued no more.** A member that takes
-    // a number it did not hold, which a retraction took from a claim, is refused.
-    for handle in &touched {
-        let Some(number) = now
-            .members
-            .iter()
-            .find(|m| &m.handle == *handle)
-            .and_then(|m| m.value.as_deref())
-            .and_then(whole_number)
-        else {
-            continue;
-        };
-        let held_already = before
-            .members
-            .iter()
-            .find(|m| &m.handle == *handle)
-            .and_then(|m| m.value.as_deref())
-            .and_then(whole_number)
-            == Some(number);
-        if before.retired_all().contains(&number) && !held_already {
-            return Some(MemoryError::NumberRetired {
-                collection: before.collection.to_string(),
-                key: before.key.clone(),
-                number,
-                next: now.next(),
-            });
-        }
-    }
-    for member in &before.members {
-        let Some(number) = member.value.as_deref().and_then(whole_number) else {
-            continue;
-        };
-        if now.holder_of(number).is_some() {
-            continue;
-        }
-        return Some(MemoryError::NumberFreed {
-            collection: before.collection.to_string(),
-            key: before.key.clone(),
-            number,
-            holder: member.handle.to_string(),
-            taken_back: false,
-        });
-    }
-    // **A member that leaves takes the record of the numbers its claims held out
-    // of the collection**, so a number the collection issued could be issued
-    // again. A merge into a member that stays serves that record, and so lets it
-    // go; any other way out is refused, and archiving keeps the member.
-    let kept = edits.iter().any(|edit| {
-        matches!(edit, Edit::Set { handle, .. }
-            if before.members.iter().any(|m| &m.handle == handle))
-    });
-    if !kept {
-        let still = now.retired_all();
-        for edit in edits {
-            let Edit::Leave(handle) = edit else {
-                continue;
-            };
-            let Some(member) = before.members.iter().find(|m| &m.handle == handle) else {
-                continue;
-            };
-            if let Some(number) = member.retired.iter().find(|n| !still.contains(n)) {
-                return Some(MemoryError::NumberFreed {
-                    collection: before.collection.to_string(),
-                    key: before.key.clone(),
-                    number: *number,
-                    holder: member.handle.to_string(),
-                    taken_back: true,
-                });
-            }
-        }
-    }
-    None
-}
-
-/// **The collections a change touches**, over a roster and what each thing
-/// holds: the ones above any thing it holds or releases, and for a move the ones
-/// at or above the new parent. The fake reads its rows this way; a store that
-/// reads a transaction builds the same [`Reach`] from its own queries.
-pub fn reach_of(
-    change: &Change,
-    under: Option<&EntityId>,
-    entities: &[Entity],
-    fields: &BTreeMap<EntityId, BTreeMap<String, String>>,
-    retired: &Retired,
-) -> Reach {
-    let mut reach = Reach::default();
-    let add = |scope: Numbered, reach: &mut Reach| {
-        if !reach
-            .scopes
-            .iter()
-            .any(|s| s.collection == scope.collection)
-        {
-            reach.scopes.push(scope);
-        }
-    };
-    for handle in change.touched() {
-        for scope in scopes_of(handle, entities, fields, retired) {
-            add(scope, &mut reach);
-        }
-    }
-    for (handle, after) in change.founds() {
-        let new = match numbering_change(fields.get(handle), after) {
-            Some(KeyChange::By(key)) => Some(numbered_by(handle, &key, entities, fields, retired)),
-            Some(KeyChange::Off) => None,
-            None => continue,
-        };
-        reach.founded.push(Founding {
-            old: collection_of(handle, entities, fields, retired),
-            new,
-        });
-    }
-    if let Some(parent) = under {
-        let mut above = scopes_of(parent, entities, fields, retired);
-        if let Some(own) = collection_of(parent, entities, fields, retired) {
-            above.insert(0, own);
-        }
-        for scope in above {
-            reach.chain.insert(scope.collection.clone());
-            add(scope, &mut reach);
-        }
-    }
-    reach
-}
-
-/// **What a collection numbering says of a write that would free a number.** A
-/// member that holds `number` is kept in the collection by it; a member that only
-/// carries a number a retraction took back is kept by the record of it.
-pub fn freed_words(
-    collection: &str,
-    key: &str,
-    number: &u64,
-    holder: &str,
-    taken_back: &bool,
-) -> String {
-    if *taken_back {
-        format!(
-            "'{collection}' numbers its members by '{key}', and this write would take {holder} \
-             out, which carries {number}: a number the collection issued, whose claim a \
-             retraction took back"
-        )
-    } else {
-        format!(
-            "'{collection}' numbers its members by '{key}', and this write would leave {holder} \
-             without {number}"
-        )
-    }
+/// A held number keeps its holder in the collection through every write.
+pub fn freed_words(collection: &str, key: &str, number: &u64, holder: &str) -> String {
+    format!(
+        "'{collection}' numbers its members by '{key}', and this write would leave {holder} \
+         without {number}"
+    )
 }
 
 /// The day every derived former handle carries. **No rename happened**: the
@@ -1008,8 +404,7 @@ pub fn derived_formers(
 ) -> Vec<FormerHandle> {
     let mut derived = Vec::new();
     for collection in entities {
-        let Some(scope) = collection_of(&collection.id, entities, fields, &Retired::default())
-        else {
+        let Some(scope) = collection_of(&collection.id, entities, fields, &BTreeSet::new()) else {
             continue;
         };
         for handle in scope.handles() {
@@ -1046,7 +441,7 @@ pub fn nearest_numbers(
     fields: &BTreeMap<EntityId, BTreeMap<String, String>>,
 ) -> Option<Vec<EntityMatch>> {
     let (collection, _) = numbered_handle(asked)?;
-    let scope = collection_of(&collection, entities, fields, &Retired::default())?;
+    let scope = collection_of(&collection, entities, fields, &BTreeSet::new())?;
     Some(
         scope
             .handles()
@@ -1193,19 +588,133 @@ mod tests {
         }
     }
 
-    /// A numbered collection whose members hold `(handle, value, taken-back numbers)`.
+    /// A scope with held values and the numbers its record reserves.
     fn scope(members: &[(&str, Option<&str>, &[u64])]) -> Numbered {
+        let issued: BTreeSet<u64> = members
+            .iter()
+            .flat_map(|(_, _, issued)| issued.iter().copied())
+            .collect();
         Numbered {
             collection: handle("topic:alpha"),
             key: "number".into(),
             members: members
                 .iter()
-                .map(|(member, value, retired)| Member {
+                .map(|(member, value, _)| Member {
                     handle: handle(member),
                     value: value.map(str::to_string),
-                    retired: retired.iter().copied().collect(),
                 })
                 .collect(),
+            withdrawn: issued.clone(),
+            issued,
+        }
+    }
+
+    enum Edit {
+        Set {
+            handle: EntityId,
+            value: Option<String>,
+        },
+        Leave(EntityId),
+    }
+
+    fn refuses_numbering(before: &Numbered, edits: &[Edit]) -> Option<MemoryError> {
+        let mut after = before.clone();
+        let mut touched = BTreeSet::new();
+        let mut blank = BTreeSet::new();
+        for edit in edits {
+            match edit {
+                Edit::Leave(handle) => after.members.retain(|member| &member.handle != handle),
+                Edit::Set { handle, value } => {
+                    touched.insert(handle.clone());
+                    if value.as_deref() == Some("") {
+                        blank.insert(handle.clone());
+                    }
+                    if let Some(member) = after
+                        .members
+                        .iter_mut()
+                        .find(|member| &member.handle == handle)
+                    {
+                        member.value = value.clone();
+                    } else {
+                        after.members.push(Member {
+                            handle: handle.clone(),
+                            value: value.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        super::refuses_numbering(Some(before), Some(&after), &touched, &blank)
+    }
+
+    #[derive(Default)]
+    struct Change {
+        holds: Vec<(EntityId, BTreeMap<String, String>)>,
+        leaves: Vec<EntityId>,
+        moved: Vec<(EntityId, BTreeMap<String, String>)>,
+    }
+
+    struct Founding {
+        old: Option<Numbered>,
+        new: Option<Numbered>,
+    }
+    impl Founding {
+        fn refuses(&self) -> Option<MemoryError> {
+            super::refuses_numbering(
+                self.old.as_ref(),
+                self.new.as_ref(),
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+            )
+        }
+    }
+
+    struct Reach {
+        scopes: Vec<Numbered>,
+        chain: BTreeSet<EntityId>,
+        founded: Vec<Founding>,
+    }
+    impl Reach {
+        fn refuses(&self, change: &Change) -> Option<MemoryError> {
+            for founding in &self.founded {
+                if let Some(refused) = founding.refuses() {
+                    return Some(refused);
+                }
+            }
+            for scope in &self.scopes {
+                let inside =
+                    |handle: &EntityId| scope.members.iter().any(|member| &member.handle == handle);
+                let mut edits: Vec<Edit> = change
+                    .leaves
+                    .iter()
+                    .filter(|handle| inside(handle))
+                    .map(|handle| Edit::Leave(handle.clone()))
+                    .collect();
+                edits.extend(
+                    change
+                        .holds
+                        .iter()
+                        .filter(|(handle, _)| inside(handle))
+                        .map(|(handle, fields)| Edit::Set {
+                            handle: handle.clone(),
+                            value: fields.get(&scope.key).cloned(),
+                        }),
+                );
+                for (handle, fields) in &change.moved {
+                    if self.chain.contains(&scope.collection) {
+                        edits.push(Edit::Set {
+                            handle: handle.clone(),
+                            value: fields.get(&scope.key).cloned(),
+                        });
+                    } else if inside(handle) {
+                        edits.push(Edit::Leave(handle.clone()));
+                    }
+                }
+                if let Some(refused) = refuses_numbering(scope, &edits) {
+                    return Some(refused);
+                }
+            }
+            None
         }
     }
 
@@ -1255,18 +764,7 @@ mod tests {
     fn refusal_line(answer: Option<&MemoryError>) -> Option<String> {
         answer.map(|refusal| match refusal {
             MemoryError::NumberTaken { holder, number, .. } => format!("taken {holder} {number}"),
-            MemoryError::NumberFreed {
-                holder,
-                number,
-                taken_back: false,
-                ..
-            } => format!("freed {holder} {number}"),
-            MemoryError::NumberFreed {
-                holder,
-                number,
-                taken_back: true,
-                ..
-            } => format!("freed {holder} {number} taken back"),
+            MemoryError::NumberFreed { holder, number, .. } => format!("freed {holder} {number}"),
             other => panic!("not a numbering refusal: {other:?}"),
         })
     }
@@ -1376,26 +874,13 @@ mod tests {
         }
     }
 
-    /// **A number a retraction took back leaves with the member that carries it,
-    /// unless a member that stays serves it.** Delta carries 9: folding it into a
-    /// thing outside, or moving it out, is refused for 9 and says so; folding it
-    /// into a sibling lands, and the sibling then holds the record, so 9 is
-    /// still refused as issued.
+    /// A member can leave after its number was withdrawn. The collection keeps
+    /// the issued record, including when a merge leaves a sibling to serve it.
     #[test]
-    fn a_member_carrying_a_taken_back_number_leaves_only_into_a_member_that_stays() {
+    fn a_member_whose_number_was_taken_back_can_leave_without_releasing_it() {
         let before = scope(&[("thing:delta", None, &[9]), ("thing:epsilon", None, &[])]);
         let out = [Edit::Leave(handle("thing:delta"))];
-        match refuses_numbering(&before, &out) {
-            Some(MemoryError::NumberFreed {
-                number: 9,
-                holder,
-                taken_back: true,
-                ..
-            }) => {
-                assert_eq!(holder, "thing:delta");
-            }
-            other => panic!("a member leaves with an issued number: {other:?}"),
-        }
+        assert_eq!(refuses_numbering(&before, &out), None);
         let folded = [
             Edit::Leave(handle("thing:delta")),
             Edit::Set {
@@ -1531,13 +1016,7 @@ mod tests {
             row("thing:epsilon", Some("topic:alpha")),
         ];
         let fields = fields_of(&[("topic:alpha", NUMBERS_BY, "number")]);
-        let retired = Retired {
-            taken_back: BTreeMap::from([(
-                handle("thing:delta"),
-                BTreeMap::from([("number".to_string(), vec![(9, None)])]),
-            )]),
-            ..Default::default()
-        };
+        let retired = BTreeSet::from([9]);
         let collection =
             collection_of(&handle("topic:alpha"), &rows, &fields, &retired).expect("it numbers");
         assert_eq!(collection.next(), 10, "the archived member's 9 counts");
@@ -1584,7 +1063,7 @@ mod tests {
             ("thing:delta", "number", "3"),
             ("thing:omega", "number", "2"),
         ]);
-        let retired = Retired::default();
+        let retired = BTreeSet::new();
         let collection =
             collection_of(&handle("topic:alpha"), &rows, &fields, &retired).expect("it numbers");
         assert_eq!(
@@ -1611,13 +1090,7 @@ mod tests {
             collection_of(&handle("thing:beta"), &rows, &fields, &retired).is_none(),
             "a member that numbers nothing says nothing"
         );
-        let taken_back = Retired {
-            taken_back: BTreeMap::from([(
-                handle("thing:delta"),
-                BTreeMap::from([("number".to_string(), vec![(9, None)])]),
-            )]),
-            ..Default::default()
-        };
+        let taken_back = BTreeSet::from([9]);
         assert_eq!(
             collection_of(&handle("topic:alpha"), &rows, &fields, &taken_back)
                 .expect("it numbers")

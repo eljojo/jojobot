@@ -1004,9 +1004,8 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<Answer, Mc
             ref collection,
             ref holder,
             number,
-            taken_back,
             ..
-        } => Ok(says.blocked(&EntityId(String::new()), number_freed_advice(verb, &e.to_string(), collection, holder, number, taken_back))),
+        } => Ok(says.blocked(&EntityId(String::new()), number_freed_advice(verb, &e.to_string(), collection, holder, number))),
         MemoryError::NotANumber { ref collection, .. } => Ok(says.blocked(&EntityId(String::new()), format!(
                 "Nothing was written: {e}. Members of {collection} hold a positive whole \
                  number written in digits, with no sign, no point and no leading zero, such as \
@@ -2991,7 +2990,6 @@ pub(crate) mod tests {
                     key: s("number"),
                     number: 2,
                     holder: s("thing:handcart"),
-                    taken_back: false,
                 },
                 Some("change"),
             ),
@@ -3250,7 +3248,6 @@ pub(crate) mod tests {
             key: "number".into(),
             number: 2,
             holder: "thing:handcart".into(),
-            taken_back: false,
         };
         let advice = |verb: &'static str| {
             json_of(&memory_declined(verb, freed()).expect("a blocked answer"))["how_to_proceed"]

@@ -395,9 +395,30 @@ pub fn prepare_patch_sized(
     {
         return Err(Refusal::BreaksKind(refused));
     }
+    let claim = revised(&held.claim, &fact, edge, derived_from, stands_for);
+    let mut events = vec![ClaimEvent::RecordRevised {
+        record: record_id.clone(),
+        claim,
+    }];
+    for (key, value) in memory::writes_of(&patch, &carried) {
+        let key = KeyId(key);
+        let reference = reference_keys.contains(key.0.as_str());
+        events.push(ClaimEvent::FieldWritten {
+            record: record_id.clone(),
+            subject: home.clone(),
+            ordinal: state.next_ordinal(&home, &key),
+            class: classes.get(&key.0).copied().unwrap_or(WriteClass::Own),
+            write: match &value {
+                Some(value) => FieldValue::Set(super::marked_value(state, value, reference)),
+                None => FieldValue::Clear,
+            },
+            targets: targets.get(&key.0).cloned().unwrap_or_default(),
+            key,
+        });
+    }
     if !request.retraction
         && let Some(refused) =
-            super::numbering::refuses_an_edit(state, declared, &home, &after_fold, &patch)
+            super::numbering::refuses_write(state, declared, &home, &events, &patch.fields)
     {
         return Err(refused);
     }
@@ -491,27 +512,6 @@ pub fn prepare_patch_sized(
         return Err(refused);
     }
 
-    let claim = revised(&held.claim, &fact, edge, derived_from, stands_for);
-    let mut events = vec![ClaimEvent::RecordRevised {
-        record: record_id.clone(),
-        claim,
-    }];
-    for (key, value) in memory::writes_of(&patch, &carried) {
-        let key = KeyId(key);
-        let reference = reference_keys.contains(key.0.as_str());
-        events.push(ClaimEvent::FieldWritten {
-            record: record_id.clone(),
-            subject: home.clone(),
-            ordinal: state.next_ordinal(&home, &key),
-            class: classes.get(&key.0).copied().unwrap_or(WriteClass::Own),
-            write: match &value {
-                Some(value) => FieldValue::Set(super::marked_value(state, value, reference)),
-                None => FieldValue::Clear,
-            },
-            targets: targets.get(&key.0).cloned().unwrap_or_default(),
-            key,
-        });
-    }
     Ok(events)
 }
 

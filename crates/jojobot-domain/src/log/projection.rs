@@ -91,6 +91,19 @@ pub struct FamilyImage {
     pub position: super::Position,
 }
 
+/// Apply the planned claim events to a shared copy. Other families are borrowed
+/// unchanged by the write and are not copied here.
+pub fn stage_claims(
+    before: &crate::log::claims::State,
+    events: impl IntoIterator<Item = super::Event<crate::log::claims::ClaimEvent>>,
+) -> crate::log::claims::State {
+    let mut after = before.clone();
+    for event in events {
+        after.apply(&event);
+    }
+    after
+}
+
 impl FamilyView<'_> {
     /// The newest stamp of the families on `day` or after it.
     pub fn newest_stamp_from(&self, day: jiff::civil::Date) -> Option<jiff::Timestamp> {

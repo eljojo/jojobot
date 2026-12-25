@@ -260,7 +260,7 @@ pub enum MemoryError {
     /// different member and `<collection>/<number>` would name another one.
     /// There is no override. A retraction is the exception, and it is served on
     /// purpose: it takes back a record that should never have been written.
-    #[error("{}", numbered::freed_words(.collection, .key, .number, .holder, .taken_back))]
+    #[error("{}", numbered::freed_words(.collection, .key, .number, .holder))]
     NumberFreed {
         /// The collection that numbers its members.
         collection: String,
@@ -270,8 +270,6 @@ pub enum MemoryError {
         number: u64,
         /// The member that held it.
         holder: String,
-        /// Whether `holder` only carries `number`, which a retraction took from a claim.
-        taken_back: bool,
     },
     /// **A collection cannot be founded over members that already break its
     /// promise.** The write sets `numbers_by` on a thing whose descendants hold,

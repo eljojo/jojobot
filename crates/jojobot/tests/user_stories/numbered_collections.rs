@@ -748,6 +748,7 @@ async fn an_empty_collection_merge_refuses_an_existing_link_under_its_numbering_
         )
         .await;
     assert_eq!(answer["status"], "blocked", "{answer}");
+    assert_eq!(answer["refusal_code"], "MembersBreakNumbering", "{answer}");
     let said = answer.to_string();
     for named in ["topic:alpha", "thing:beta", "number", "numbers_by"] {
         assert!(said.contains(named), "{answer}");

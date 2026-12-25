@@ -22,7 +22,6 @@ use super::chart::Chart;
 use super::{candidates, limits};
 use crate::log::RecordId;
 use crate::memory::merge::ServedWrite;
-use crate::memory::numbered::{Change, Reach};
 use crate::memory::types::DeclaredType;
 use crate::memory::{
     self, ClaimAttributes, EntityId, Fact, FactId, MemoryError, WriteClass, capacity,
@@ -494,52 +493,61 @@ fn refuses_what_the_merge_leaves(
     ) {
         return Err(refused);
     }
-    let handle = |at: &ObjectId| {
-        state
-            .handle_of(at)
-            .unwrap_or_else(|| EntityId(at.0.clone()))
-    };
     let children = state.members_below(&plan.folded);
-    let change = Change {
-        holds: vec![(handle(survivor), after.fields(survivor, declared))],
-        leaves: vec![handle(&plan.folded)],
-        moved: children
-            .iter()
-            .map(|child| (handle(child), state.fields(child, declared)))
-            .collect(),
-        ..Default::default()
-    };
-    // **The collections above every thing the fold touches, and at or above the
-    // survivor**, as they stand before it; a merge founds no collection.
-    let mut reach = Reach::default();
-    let mut add = |container: &ObjectId, key: &str, chain: bool| {
-        let scope = super::numbering::collection_for_move(state, declared, container, key);
-        if chain {
-            reach.chain.insert(scope.collection.clone());
-        }
-        if !reach
-            .scopes
-            .iter()
-            .any(|held| held.collection == scope.collection)
-        {
-            reach.scopes.push(scope);
-        }
-    };
+    let mut touched = vec![survivor.clone()];
+    touched.extend(children.iter().cloned());
+    let mut scopes = Vec::new();
     for at in [survivor, &plan.folded].into_iter().chain(&children) {
-        for (container, key) in state.numbering_scopes(at) {
-            add(&container, &key, false);
+        for scope in state.numbering_scopes(at) {
+            if !scopes.contains(&scope) {
+                scopes.push(scope);
+            }
         }
     }
-    let own = state
-        .numbers_by(survivor)
-        .map(|key| (survivor.clone(), key));
-    for (container, key) in own.into_iter().chain(state.numbering_scopes(survivor)) {
-        add(&container, &key, true);
+    let survivor_key = state.numbers_by(survivor);
+    let folded_key = state.numbers_by(&plan.folded);
+    if let Some(key) = &survivor_key {
+        if folded_key.as_ref() == Some(key) {
+            let folded = (plan.folded.clone(), key.clone());
+            if !scopes.contains(&folded) {
+                scopes.push(folded);
+            }
+        }
+        let own = (survivor.clone(), key.clone());
+        if !scopes.contains(&own) {
+            scopes.push(own);
+        }
     }
-    match reach.refuses(&change) {
-        Some(refusal) => Err(refusal),
-        None => Ok(()),
+    for (container, key) in scopes {
+        if container == plan.folded && survivor_key.as_ref() == Some(&key) {
+            let folded = super::numbering::collection(state, declared, &plan.folded, &key);
+            let survivor = super::numbering::collection(state, declared, survivor, &key);
+            if let Some(refused) =
+                crate::memory::numbered::refuses_issued_by_both(&folded, &survivor)
+            {
+                return Err(refused);
+            }
+            continue;
+        }
+        if let Some(refused) = super::numbering::compare(
+            state,
+            &after,
+            declared,
+            &container,
+            &key,
+            &touched,
+            &Default::default(),
+        ) {
+            return Err(refused);
+        }
     }
+    if survivor_key.is_none()
+        && after.numbers_by(survivor).is_some()
+        && let Some(refused) = super::numbering::own_change(state, &after, declared, survivor)
+    {
+        return Err(refused);
+    }
+    Ok(())
 }
 
 /// **The stored thing a side of a merge names**, or the refusal it earns: it must

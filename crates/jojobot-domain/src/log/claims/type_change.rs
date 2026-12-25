@@ -9,7 +9,7 @@ use super::import::live;
 use super::{ClaimEvent, State};
 use crate::log::{Event, ObjectId};
 use crate::memory::kinds::KindSet;
-use crate::memory::numbered::{Change, Reach};
+use crate::memory::numbered::refuses_numbering;
 use crate::memory::types::{DeclaredType, Kinds};
 use crate::memory::{MemoryError, types};
 
@@ -193,37 +193,25 @@ pub fn prepare_declare_type(
             before.push(scope);
         }
     }
-    for scope in before {
-        let mut under = state.declared_types();
-        under.retain(|held| held.name != declared.name);
-        under.push(declared.clone());
-        let Some(after) = state.numbered_scope_under(&scope.collection, &all, &under)? else {
-            continue;
-        };
-        let change = Change {
-            holds: after
-                .members
+    let events = type_declaration_events(held.as_ref(), &declared, at, run);
+    if !before.is_empty() {
+        let after = (!events.is_empty())
+            .then(|| crate::log::projection::stage_claims(state, events.iter().cloned()));
+        let after = after.as_ref().unwrap_or(state);
+        let under = after.declared_types();
+        for scope in before {
+            let next = after.numbered_scope_under(&scope.collection, &all, &under)?;
+            let touched = next
                 .iter()
-                .map(|member| {
-                    let held = member
-                        .value
-                        .iter()
-                        .map(|value| (scope.key.clone(), value.clone()))
-                        .collect();
-                    (member.handle.clone(), held)
-                })
-                .collect(),
-            ..Default::default()
-        };
-        let reach = Reach {
-            scopes: vec![scope],
-            ..Default::default()
-        };
-        if let Some(refusal) = reach.refuses(&change) {
-            return Err(refusal);
+                .flat_map(|scope| scope.members.iter().map(|member| member.handle.clone()))
+                .collect();
+            if let Some(refusal) =
+                refuses_numbering(Some(&scope), next.as_ref(), &touched, &Default::default())
+            {
+                return Err(refusal);
+            }
         }
     }
-    let events = type_declaration_events(held.as_ref(), &declared, at, run);
     Ok((declared, events))
 }
 

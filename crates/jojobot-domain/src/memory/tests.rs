@@ -2721,21 +2721,18 @@ fn a_views_declaration_keys_keep_a_blank() {
 /// whose write set no blank key is left unnumbered.
 #[test]
 fn a_blank_number_on_a_numbered_member_is_refused_not_unset() {
-    use super::numbered::{Change, Member, Numbered, Reach};
+    use super::numbered::{Member, Numbered, refuses_numbering};
     use std::collections::BTreeSet;
     let sign = EntityId("topic:milhouse-moves".into());
-    let reach = Reach {
-        scopes: vec![Numbered {
-            collection: EntityId("topic:marge-baking".into()),
-            key: "number".into(),
-            members: vec![Member {
-                handle: sign.clone(),
-                value: None,
-                retired: BTreeSet::new(),
-            }],
+    let before = Numbered {
+        collection: EntityId("topic:marge-baking".into()),
+        key: "number".into(),
+        members: vec![Member {
+            handle: sign.clone(),
+            value: None,
         }],
-        chain: BTreeSet::new(),
-        founded: Vec::new(),
+        issued: BTreeSet::new(),
+        withdrawn: BTreeSet::new(),
     };
     let rows: [(&str, &str, bool); 3] = [
         ("an empty number is refused", "", true),
@@ -2746,9 +2743,23 @@ fn a_blank_number_on_a_numbered_member_is_refused_not_unset() {
         let fields = BTreeMap::from([("number".to_string(), written.to_string())]);
         // What the fold serves: a blank value is not there.
         let after = folded_fields(&[wrote("number", 1, Some(written))], &[]);
-        let change = Change::of_capture(&sign, &after, &fields);
+        let mut next = before.clone();
+        next.members[0].value = after.get("number").cloned();
+        let blank = if types::holds_a_value(&fields["number"]) {
+            BTreeSet::new()
+        } else {
+            BTreeSet::from([sign.clone()])
+        };
         assert_eq!(
-            matches!(reach.refuses(&change), Some(MemoryError::NotANumber { .. })),
+            matches!(
+                refuses_numbering(
+                    Some(&before),
+                    Some(&next),
+                    &BTreeSet::from([sign.clone()]),
+                    &blank
+                ),
+                Some(MemoryError::NotANumber { .. })
+            ),
             refused,
             "{rule}"
         );

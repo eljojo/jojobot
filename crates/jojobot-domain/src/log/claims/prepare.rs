@@ -596,8 +596,63 @@ pub fn prepare(
         None => None,
     };
 
+    let draft = &request.draft;
+    let claim = ClaimBody {
+        label: format!("f{}", state.highest_claim_number(&home) + 1),
+        home: home.clone(),
+        content: draft.content.clone(),
+        details: draft.details.clone(),
+        provenance: draft.provenance,
+        standing: draft.standing,
+        status: draft.status,
+        recorded_at: draft.recorded_at,
+        attributes: draft.attributes.clone(),
+        edge,
+        derived_from,
+        refs,
+        stands_for: Vec::new(),
+        receipt,
+        app: draft.app.clone(),
+        inserted_at: draft.moment,
+    };
+    let mut events = vec![ClaimEvent::RecordCreated {
+        record: request.record.clone(),
+        claim,
+    }];
+    for (key, value) in &request.fields {
+        let key = KeyId(key.clone());
+        events.push(ClaimEvent::FieldWritten {
+            record: request.record.clone(),
+            subject: home.clone(),
+            ordinal: state.next_ordinal(&home, &key),
+            class: classes
+                .get(key.0.trim())
+                .copied()
+                .unwrap_or(WriteClass::Own),
+            write: FieldValue::Set(marked_value(
+                state,
+                value,
+                reference_keys.contains(key.0.as_str()),
+            )),
+            targets: targets.get(&key.0).cloned().unwrap_or_default(),
+            key,
+        });
+    }
     // The last fault in the order: it needs the subject and nothing else.
-    if let Some(refused) = numbering::refuses(state, declared, &home, request) {
+    // The number stays issued; the room rule alone judges the later drop archive.
+    let written = request
+        .fields
+        .iter()
+        .filter(|(key, _)| {
+            request
+                .sets
+                .iter()
+                .chain(&request.derived)
+                .any(|set| set.trim() == key.trim())
+        })
+        .map(|(key, value)| (key.trim().to_string(), value.clone()))
+        .collect();
+    if let Some(refused) = numbering::refuses_write(state, declared, &home, &events, &written) {
         return Err(refused);
     }
 
@@ -640,48 +695,8 @@ pub fn prepare(
         return Err(refused);
     }
 
-    let draft = &request.draft;
-    let claim = ClaimBody {
-        label: format!("f{}", state.highest_claim_number(&home) + 1),
-        home: home.clone(),
-        content: draft.content.clone(),
-        details: draft.details.clone(),
-        provenance: draft.provenance,
-        standing: draft.standing,
-        status: draft.status,
-        recorded_at: draft.recorded_at,
-        attributes: draft.attributes.clone(),
-        edge,
-        derived_from,
-        refs,
-        stands_for: Vec::new(),
-        receipt,
-        app: draft.app.clone(),
-        inserted_at: draft.moment,
-    };
-    let mut events: Vec<ClaimEvent> = dropped.into_iter().map(|(_, archive)| archive).collect();
-    events.push(ClaimEvent::RecordCreated {
-        record: request.record.clone(),
-        claim,
-    });
-    for (key, value) in &request.fields {
-        let key = KeyId(key.clone());
-        events.push(ClaimEvent::FieldWritten {
-            record: request.record.clone(),
-            subject: home.clone(),
-            ordinal: state.next_ordinal(&home, &key),
-            class: classes
-                .get(key.0.trim())
-                .copied()
-                .unwrap_or(WriteClass::Own),
-            write: FieldValue::Set(marked_value(
-                state,
-                value,
-                reference_keys.contains(key.0.as_str()),
-            )),
-            targets: targets.get(&key.0).cloned().unwrap_or_default(),
-            key,
-        });
+    if let Some((_, archive)) = dropped {
+        events.insert(0, archive);
     }
     Ok(events)
 }

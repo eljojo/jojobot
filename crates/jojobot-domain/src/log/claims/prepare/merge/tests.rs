@@ -620,10 +620,8 @@ fn a_number_taken_back_before_a_stamped_merge_stays_issued_on_the_survivor() {
         }],
         next + 100,
     );
-    // **The served numbering and the admission of a move read one history**: the
-    // admission also asks the State's issued index, the read does not.
-    let moved =
-        super::super::numbering::collection_for_move(&state, &[], &object("thing:beta"), "num");
+    // Reads and admission use the same collection record after the merge.
+    let moved = super::super::numbering::collection(&state, &[], &object("thing:beta"), "num");
     assert_eq!(
         moved.next(),
         10,
