@@ -82,7 +82,7 @@ jobs:
       - name: Grown store
         run: nix develop -c python3 scripts/prepare-boot-store
         env:
-          UPGRADE_FIXTURE_DIR: target/upgrade-fixture
+          UPGRADE_FIXTURE_DIR: target/upgrade-fixture/rows-store
           BOOT_STORE_DIR: target/boot-store
       - name: Coverage
         if: ${{ forgejo.event.inputs.job == 'coverage' }}

@@ -269,7 +269,7 @@ jobs:
         if: ${{ steps.plan.outputs.fast != 'true' }}
         run: nix develop -c python3 scripts/prepare-boot-store
         env:
-          UPGRADE_FIXTURE_DIR: target/upgrade-fixture
+          UPGRADE_FIXTURE_DIR: target/upgrade-fixture/rows-store
           BOOT_STORE_DIR: target/boot-store
       - if: ${{ steps.plan.outputs.fast != 'true' }}
         uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
