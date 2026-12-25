@@ -999,6 +999,19 @@ fn dump_grown_store(grown: &Scratch, out: &std::path::Path, counts: &str) {
     // The dump tool keeps its configuration under a home directory of its own.
     let home = grown.0.join("dolt-home");
     std::fs::create_dir_all(&home).expect("a directory for the dump tool's configuration");
+    // **The dump is read as text, and a compressed snapshot is not text.** Every
+    // case that restores it takes its own snapshot, so none is carried.
+    let cleared = Command::new("dolt")
+        .env("DOLT_ROOT_PATH", &home)
+        .args(["sql", "-q", "DELETE FROM log_snapshot"])
+        .current_dir(&database)
+        .output()
+        .expect("dolt sql runs");
+    assert!(
+        cleared.status.success(),
+        "removing the snapshot failed: {}",
+        String::from_utf8_lossy(&cleared.stderr)
+    );
     let dump = Command::new("dolt")
         .env("DOLT_ROOT_PATH", &home)
         .args(["dump", "-r", "sql", "-f", "-fn", "doltdump.sql"])
@@ -1015,6 +1028,41 @@ fn dump_grown_store(grown: &Scratch, out: &std::path::Path, counts: &str) {
         .expect("the dump is copied");
     std::fs::write(out.join("grown.txt"), format!("{counts}\n"))
         .expect("the record of what was grown");
+}
+
+/// **A store that holds a compressed snapshot is recorded and restores**: the
+/// snapshot is not text, and the recording leaves it out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_store_with_a_binary_snapshot_is_recorded_and_restores() {
+    let seed = Scratch::new("binary-dump-seed");
+    let body: Vec<u8> = (0..=u8::MAX).cycle().take(4096).collect();
+    let mut store = scaling_store(&seed).await;
+    sqlx::query(
+        "INSERT INTO log_snapshot VALUES
+         ('snapshot', 1, 2, 1, 'log', 1, 1, ?, '2026-01-01T00:00:00Z', ?, ?, ?)",
+    )
+    .bind(vec![0xffu8; 32])
+    .bind(vec![0x80u8; 32])
+    .bind(body.len() as u64)
+    .bind(&body)
+    .execute(store.pool())
+    .await
+    .expect("the snapshot row is written");
+    store.stop().await;
+    let recording = seed.0.join("recording");
+    dump_grown_store(&seed, &recording, "one binary snapshot row");
+
+    let restored = replay_dump("binary-dump-restored", recording.to_str().unwrap()).await;
+
+    let mut store = Dolt::start(&restored.0.join("db"), free_port())
+        .await
+        .expect("the restored store opens");
+    let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM log_snapshot")
+        .fetch_one(store.pool())
+        .await
+        .expect("the restored table reads");
+    store.stop().await;
+    assert_eq!(held, 0);
 }
 
 /// Copy the rows of `table` that `filter` selects, once, with the columns in
