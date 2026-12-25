@@ -83,16 +83,7 @@ pub(super) async fn wait_for_recorded_pushes(port: u16) {
         .expect("the deployed store can be observed");
     tokio::time::timeout(Duration::from_secs(300), async {
         loop {
-            let rows: Vec<(String, String, i32)> = sqlx::query_as(
-                "SELECT m.subject, p.state, p.attempts FROM push_outbox p \
-             JOIN message m ON m.id = p.message_id \
-             WHERE m.subject IN (?, ?) ORDER BY m.subject",
-            )
-            .bind(FAILED)
-            .bind(SENT)
-            .fetch_all(&pool)
-            .await
-            .expect("push controls are read without changing the store");
+            let rows = super::store::pushes(&pool, [FAILED, SENT]).await;
             if recorded_controls(&rows) {
                 break;
             }

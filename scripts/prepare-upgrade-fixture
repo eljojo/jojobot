@@ -25,6 +25,7 @@ RECORDER_INPUTS = (
     "crates/jojobot/tests/record_upgrade_fixture.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail_behavior.rs",
+    "crates/jojobot/tests/record_upgrade_fixture/store.rs",
     "crates/jojobot-exercise/src/surface.rs",
 )
 
