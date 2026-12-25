@@ -139,7 +139,17 @@ pub fn refuses_boot(
             _ => {}
         }
     }
-    bots.retain(|bot| state.object(bot).is_some_and(|body| body.kind.0 == "bot") || events.iter().any(|event| matches!(&event.payload, ClaimEvent::ObjectCreated { object, body } | ClaimEvent::ObjectRevised { object, body } if object == bot && body.kind.0 == "bot")));
+    bots.retain(|bot| {
+        state.object(bot).is_some_and(|body| body.kind.0 == "bot")
+            || events.iter().any(|event| {
+                matches!(
+                    &event.payload,
+                    ClaimEvent::ObjectCreated { object, body }
+                        | ClaimEvent::ObjectRevised { object, body }
+                        if object == bot && body.kind.0 == "bot"
+                )
+            })
+    });
     if bots.is_empty() {
         return None;
     }
