@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::watch::{End, Operation, Rail, Watched};
 use jojobot_domain::session::Sid;
-use jojobot_domain::teaching::events::{Prepared, Refused, RunId, State, TeachingEvent};
+use jojobot_domain::teaching::events::{Prepared, Refused, RunId, State};
 use jojobot_domain::teaching::{TeachingError, Teachings};
 
 use crate::ledger_log::LedgerError;

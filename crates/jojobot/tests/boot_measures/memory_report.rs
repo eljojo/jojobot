@@ -2074,25 +2074,18 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             claim_writes: 12,
             claim_write_bytes: 13,
             deepest_claim: 14,
-            field_writes: 15,
-            field_write_bytes: 16,
-            event_batches: 17,
-            event_bytes: 18,
-            messages: 19,
-            message_bytes: 20,
-            runs: 21,
-            journal_entries: 22,
-            journal_bytes: 23,
-            receipt_bytes: 24,
-            stamp_bytes: 25,
-            link_bytes: 26,
+            event_batches: 15,
+            event_bytes: 16,
+            receipt_bytes: 17,
+            stamp_bytes: 18,
+            link_bytes: 19,
         };
         let line = shape_line("before the boot", &shape);
         assert!(
             line.starts_with("memory-report store: before the boot: "),
             "{line}"
         );
-        for number in 11..=26 {
+        for number in 11..=19 {
             let words: Vec<&str> = line.split(|c: char| !c.is_ascii_digit()).collect();
             assert_eq!(
                 words

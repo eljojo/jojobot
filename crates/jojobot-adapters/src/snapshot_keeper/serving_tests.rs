@@ -1,9 +1,7 @@
-use crate::dolt::Dolt;
 use crate::dolt_log::DoltLog;
 use crate::testing::{Scratch, free_port, migrated_database, start_unhurried};
 use crate::writer::Writer;
 use jojobot_domain::log::LogStore;
-use jojobot_domain::log::Position;
 
 /// **A boot replaces a refused snapshot from its replayed State.** It
 /// credits that publication, so a quiet shutdown leaves it alone. The

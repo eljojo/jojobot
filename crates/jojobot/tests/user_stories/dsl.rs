@@ -945,7 +945,6 @@ impl Story {
             teachings: Arc::new(
                 jojobot_adapters::teaching_log::LoggedTeachings::open(
                     Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-                    &[],
                 )
                 .await
                 .expect("the ledger opens on an empty log"),

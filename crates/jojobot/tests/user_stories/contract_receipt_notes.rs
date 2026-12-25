@@ -45,7 +45,6 @@ async fn a6b_each_served_call_reads_one_teaching_snapshot() {
         Arc::new(
             jojobot_adapters::teaching_log::LoggedTeachings::open(
                 Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-                &[],
             )
             .await
             .unwrap()

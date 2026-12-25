@@ -367,11 +367,6 @@ impl UndecodedBatch {
         }
         Ok(batch)
     }
-
-    /// The position of the batch's last member, read from its row.
-    pub(crate) fn last(&self) -> Position {
-        Position(self.last)
-    }
 }
 
 /// **A batch inside a caller's transaction that has not committed.** Call

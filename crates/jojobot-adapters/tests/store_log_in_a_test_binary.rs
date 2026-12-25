@@ -22,12 +22,10 @@ async fn a_refused_migration_is_in_the_log_with_the_stores_own_words() {
         .execute(&admin)
         .await
         .expect("the migration user");
-    sqlx::raw_sql(
-        "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON refused.* TO 'alpha'@'%'",
-    )
-    .execute(&admin)
-    .await
-    .expect("the user can create the baseline but cannot drop a table");
+    sqlx::raw_sql("GRANT SELECT ON refused.* TO 'alpha'@'%'")
+        .execute(&admin)
+        .await
+        .expect("the user can read but cannot create a table");
     let pool = sqlx::mysql::MySqlPoolOptions::new()
         .max_connections(1)
         .connect_with(admin.connect_options().as_ref().clone().username("alpha"))
@@ -36,27 +34,27 @@ async fn a_refused_migration_is_in_the_log_with_the_stores_own_words() {
 
     let refused = migrate::run(&pool)
         .await
-        .expect_err("the active DROP is denied");
+        .expect_err("the ledger's CREATE is denied");
     assert!(
-        matches!(&refused, migrate::MigrateError::Failed { version, .. } if version == "0132_kind_leaves"),
+        matches!(&refused, migrate::MigrateError::Failed { version, .. } if version == "the ledger"),
         "{refused}"
     );
 
     let logged = store_log();
     assert!(
-        logged.contains("0132_kind_leaves"),
-        "the refusal names its migration in the log: {logged:?}"
+        logged.contains("the ledger"),
+        "the refusal names its step in the log: {logged:?}"
     );
     assert!(
         logged.contains("1142") && logged.contains("denied"),
         "the log carries the store's own words, which the error does not: {logged:?}"
     );
 
-    sqlx::raw_sql("GRANT DROP ON refused.* TO 'alpha'@'%'")
+    sqlx::raw_sql("GRANT ALL ON refused.* TO 'alpha'@'%'")
         .execute(&admin)
         .await
-        .expect("the retry control grants DROP");
-    assert_eq!(migrate::run(&pool).await.unwrap(), ["0132_kind_leaves"]);
+        .expect("the retry control grants the rest");
+    migrate::run(&pool).await.expect("the same user now starts");
     pool.close().await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(&scratch);
