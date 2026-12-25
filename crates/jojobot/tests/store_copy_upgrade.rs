@@ -30,6 +30,11 @@ async fn serve(binary: &str, state: &Path) -> Server {
         .env("JOJOBOT_ALLOW_NO_AUTH", "1")
         .env_remove("JOJOBOT_ISSUER")
         .env("RUST_LOG", "info")
+        // A service manager ends every process of the unit on a stop, and this
+        // stop ends only the server. The deployed build lets a `dolt` command
+        // leave a child behind, which would write into the data directory after
+        // the way back has moved it aside.
+        .env("DOLT_DISABLE_EVENT_FLUSH", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)

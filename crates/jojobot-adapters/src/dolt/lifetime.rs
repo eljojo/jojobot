@@ -42,7 +42,11 @@ pub(super) async fn stop(pool: &MySqlPool, child: &mut Child, grace: Duration) {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::path::Path;
+
+    use super::super::{DATABASE, Dolt};
     use super::*;
+    use crate::testing::{Scratch, free_port};
 
     fn pool() -> MySqlPool {
         sqlx::mysql::MySqlPoolOptions::new()
@@ -113,5 +117,40 @@ mod tests {
             stubborn.try_wait().expect("readable").is_some(),
             "it is still running"
         );
+    }
+
+    /// Move `data` to `aside` and fail if anything makes `data` again. A command
+    /// that leaves a process behind has that process write within a fraction of
+    /// a second, far inside the wait.
+    async fn stays_away_once_moved(data: &Path, aside: &Path, after: &str) {
+        std::fs::rename(data, aside).expect("the data directory moves aside");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(
+            !data.exists(),
+            "{after}, something wrote into the data directory again"
+        );
+    }
+
+    /// **A store command that has ended writes nothing more into the data
+    /// directory.** The way back from an upgrade moves that directory aside and
+    /// copies the old store into its place at once, so a later write lands in
+    /// the copy and fails it.
+    #[tokio::test]
+    async fn an_ended_store_command_leaves_nothing_writing_into_the_data_directory() {
+        let scratch = Scratch::new("ended-store-command");
+        let data = scratch.0.join("db");
+        let aside = scratch.0.join("db.set-aside");
+
+        let mut store = Dolt::start(&data, free_port()).await.expect("starts");
+        store.stop().await;
+        stays_away_once_moved(&data, &aside, "after the server stopped").await;
+
+        std::fs::rename(&aside, &data).expect("the data directory moves back");
+        let home = Dolt::server_home(&data).expect("the server's home");
+        assert!(
+            Dolt::collect_garbage(&data.join(DATABASE), &home).await,
+            "the collection did not run"
+        );
+        stays_away_once_moved(&data, &aside, "after the collection").await;
     }
 }

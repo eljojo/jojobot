@@ -87,6 +87,12 @@ pub(crate) fn server_url(port: u16) -> String {
 /// of that directory is the whole store and nothing of it is hidden.
 const SERVER_HOME: &str = "dolt-home";
 
+/// Set to `1` on the server and on the collection. A `dolt` command that ends
+/// otherwise starts a detached child to send usage events, and that child makes
+/// `DOLT_ROOT_PATH` again about a tenth of a second later. After a stop, that is
+/// a write into a data directory that a person may already have moved aside.
+const NO_EVENT_FLUSH: &str = "DOLT_DISABLE_EVENT_FLUSH";
+
 /// How long a freshly spawned server has to start answering before the start
 /// is called a failure. Generous: a first start initializes storage, and a
 /// loaded machine is slow rather than broken.
@@ -383,6 +389,7 @@ impl Dolt {
         let mut spawning = tokio::process::Command::new("dolt");
         spawning
             .env("DOLT_ROOT_PATH", &home)
+            .env(NO_EVENT_FLUSH, "1")
             .arg("sql-server")
             .arg("--data-dir")
             .arg(data_dir)
@@ -821,6 +828,7 @@ impl Dolt {
         let mut collecting = tokio::process::Command::new("dolt");
         collecting
             .env("DOLT_ROOT_PATH", home)
+            .env(NO_EVENT_FLUSH, "1")
             .arg("gc")
             .current_dir(database)
             .stdout(Stdio::null())
