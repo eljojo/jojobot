@@ -1060,67 +1060,6 @@ pub(crate) async fn snapshot(pool: &MySqlPool, boundary: &str) {
     }
 }
 
-/// **The newest stamp the store holds on `day` or after it**, or `None` when
-/// nothing in it was stamped from that day on.
-///
-/// **A later day counts.** A store another process filled can hold a stamp
-/// after the day a clock is acting out, and a clock that continued only from
-/// the day itself would start behind that stamp.
-///
-/// **Only legacy rows awaiting import are read here.** The domain reads log-owned
-/// stamps from the replayed families; the importers run after the clock continues.
-/// **Every column that keeps an instant is read**, found in the schema rather
-/// than listed here: an instant is text of 40 or 48 characters, and a column
-/// added later is read without anybody remembering to name it. The ledger of
-/// applied migrations and the record of finished passes are left out, because
-/// each records when the work RAN, on the real clock, and not a moment of the run
-/// being acted out. **The two tables of the push outbox are left out for the
-/// same reason**: a push is chased in real time, so its window and its retries
-/// are counted on the wall clock. **So is the table of snapshots**: a snapshot is
-/// stamped with the real moment it was taken.
-///
-/// **The newest is found by the instant, not by the text.** `…:00.5Z` sorts
-/// before `…:00Z` as text and is the later of the two. So each column is asked
-/// for its newest second first, and only the rows of that second are parsed.
-pub async fn newest_row_stamp_from(
-    pool: &MySqlPool,
-    day: jiff::civil::Date,
-) -> Result<Option<jiff::Timestamp>, sqlx::Error> {
-    let columns: Vec<(String, String)> = sqlx::query_as(
-        "SELECT CAST(table_name AS CHAR), CAST(column_name AS CHAR) \
-         FROM information_schema.columns \
-         WHERE table_schema = DATABASE() AND data_type = 'varchar' \
-           AND character_maximum_length IN (40, 48) \
-           AND table_name NOT IN ('schema_migration', 'store_pass', 'push_outbox', 'push_attempt', \
-                                  'log_snapshot')",
-    )
-    .fetch_all(pool)
-    .await?;
-    let from_the_day = format!("{day}T");
-    let mut newest: Option<jiff::Timestamp> = None;
-    for (table, column) in columns {
-        let second: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT MAX(LEFT(`{column}`, 19)) FROM `{table}` WHERE `{column}` >= ?"
-        )))
-        .bind(&from_the_day)
-        .fetch_one(pool)
-        .await?;
-        let Some(second) = second else { continue };
-        let cells: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT `{column}` FROM `{table}` WHERE LEFT(`{column}`, 19) = ?"
-        )))
-        .bind(second)
-        .fetch_all(pool)
-        .await?;
-        let latest = cells
-            .iter()
-            .filter_map(|cell| cell.parse::<jiff::Timestamp>().ok())
-            .max();
-        newest = newest.max(latest);
-    }
-    Ok(newest)
-}
-
 /// **Ask the kernel to kill the store the moment jojobot dies, however jojobot
 /// dies.**
 ///
@@ -1371,8 +1310,8 @@ pub(crate) mod tests {
         // …and the schema those migrations were for is really there, which is
         // what stops the assertion above from passing over a store that has
         // nothing in it.
-        sqlx::query("INSERT INTO entity (id, kind, name, source, boot, prose) VALUES ('thing:gamma', 'thing', 'Gamma', 'fixture', 'on-demand', '')")
-            .execute(again.pool())
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM event_log")
+            .fetch_one(again.pool())
             .await
             .expect("the schema survived the restart");
 
@@ -1753,7 +1692,7 @@ pub(crate) mod tests {
             "the schema still applied, so the boot did its work"
         );
         // …and the store it handed back is serving, not merely constructed.
-        let served: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entity")
+        let served: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_log")
             .fetch_one(store.pool())
             .await
             .expect("the store answers a read of the schema it just applied");

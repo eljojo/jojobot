@@ -52,6 +52,8 @@ pub(crate) struct Migration {
 
 /// The state left by a table drop. A later migration adds the probe it needs.
 #[derive(Clone, Copy)]
+// No migration is listed after the baseline, so only the runner's cases build one.
+#[cfg_attr(not(test), allow(dead_code))]
 enum Leaves {
     NoTable(&'static str),
 }
@@ -75,11 +77,7 @@ impl Leaves {
 /// **The order is this list, not the filenames** — a sort is a rule somebody
 /// has to know, and a list is one they can read. Adding a migration is a line
 /// here and a file beside the others; nothing else.
-pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
-    version: "0132_kind_leaves",
-    sql: include_str!("../../migrations/0132_kind_leaves.sql"),
-    leaves: Leaves::NoTable("kind"),
-}];
+pub(crate) const MIGRATIONS: &[Migration] = &[];
 
 /// **The tables derived from the log**, which no commit holds. The runner names each in
 /// `dolt_ignore` before any migration runs, so no mark ever sees one unignored: a mark
@@ -193,12 +191,12 @@ pub async fn run(pool: &MySqlPool) -> Result<Vec<String>, MigrateError> {
     apply_with(pool, &BASELINE, MIGRATIONS).await
 }
 
-/// The recorded 9.3.5 schema, with the imported mail and session tables omitted.
+/// The recorded 9.3.6 schema, with every table no product code reads omitted.
 const BASELINE: baseline::Baseline = baseline::Baseline {
-    version: "baseline-1",
-    sql: include_str!("../../migrations/baseline-1.sql"),
-    through: "0131_event_log_batch_checksum",
-    run_first: "9.3.5",
+    version: "baseline-2",
+    sql: include_str!("../../migrations/baseline-2.sql"),
+    through: "0132_kind_leaves",
+    run_first: "9.3.6",
 };
 
 /// **The versions this build ships, oldest first.** The list the upgrade gate
@@ -309,10 +307,6 @@ async fn apply_with(
             continue;
         }
 
-        if matches!(migration.leaves, Leaves::NoTable("kind")) {
-            refuse_unlogged_kinds(pool, version).await?;
-        }
-
         // Otherwise it is applied. A marker already there is the interrupted
         // case where the change did NOT land; re-marking it would collide with
         // itself, and it already says what it needs to say.
@@ -408,42 +402,6 @@ fn fail_as<T>(outcome: Result<T, sqlx::Error>, version: &str) -> Result<T, Migra
 }
 
 /// The same, for a failure the caller has already taken apart.
-/// A caller's kind must survive in the log before its migration source is erased.
-async fn refuse_unlogged_kinds(pool: &MySqlPool, version: &str) -> Result<(), MigrateError> {
-    let rows: Vec<String> =
-        sqlx::query_scalar("SELECT token FROM kind WHERE origin <> 'shipped' ORDER BY token")
-            .fetch_all(pool)
-            .await
-            .map_err(|e| failure(version, e))?;
-    if rows.is_empty() {
-        return Ok(());
-    }
-    jojobot_domain::memory::kinds::intern_declared(rows.iter().cloned());
-    let unread = |why: String| MigrateError::Failed {
-        version: version.to_string(),
-        why,
-    };
-    let state = crate::claims_log::stored_state(pool)
-        .await
-        .map_err(unread)?;
-    let held: std::collections::HashSet<_> = state.kind_objects().map(|(token, _)| token).collect();
-    let missing: Vec<_> = rows
-        .iter()
-        .filter(|token| !held.contains(token.as_str()))
-        .collect();
-    if !missing.is_empty() {
-        return Err(unread(format!(
-            "caller kinds missing from the log: {}; boot release 9.3.5 before dropping the kind table",
-            missing
-                .into_iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(", "),
-        )));
-    }
-    Ok(())
-}
-
 fn failure(version: &str, e: sqlx::Error) -> MigrateError {
     tracing::error!(version, error = %e, "a migration failed");
     MigrateError::Failed {

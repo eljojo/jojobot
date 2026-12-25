@@ -12,6 +12,11 @@ async fn fixture() -> (Scratch, Dolt, MySqlPool, DoltLog) {
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
     let log = DoltLog::standalone(pool.clone()).await.unwrap();
+    // The rows of a caller's own transaction, beside a staged batch.
+    sqlx::raw_sql("CREATE TABLE companion (sid VARCHAR(64) NOT NULL PRIMARY KEY)")
+        .execute(&pool)
+        .await
+        .unwrap();
     (scratch, server, pool, log)
 }
 
@@ -279,7 +284,7 @@ async fn appended(log: &DoltLog, pool: &MySqlPool, head: Position, batch: &Seale
 }
 
 async fn row_in(tx: &mut sqlx::Transaction<'_, sqlx::MySql>, sid: &str) {
-    sqlx::query("INSERT INTO session_teaching (sid, domain, taught_at) VALUES (?, 'claims', '2026-01-01T00:00:00Z')")
+    sqlx::query("INSERT INTO companion (sid) VALUES (?)")
         .bind(sid)
         .execute(&mut **tx)
         .await
@@ -287,7 +292,7 @@ async fn row_in(tx: &mut sqlx::Transaction<'_, sqlx::MySql>, sid: &str) {
 }
 
 async fn rows_of(pool: &MySqlPool, sid: &str) -> i64 {
-    sqlx::query_scalar("SELECT COUNT(*) FROM session_teaching WHERE sid = ?")
+    sqlx::query_scalar("SELECT COUNT(*) FROM companion WHERE sid = ?")
         .bind(sid)
         .fetch_one(pool)
         .await
@@ -505,26 +510,6 @@ async fn an_older_settle_read_never_moves_the_head_back() {
     );
     let after = batch("after", moved_to, &[b"b"]);
     appended(&log, &pool, Position(moved_to), &after).await;
-    drop(log);
-    server.stop().await;
-}
-
-/// **A stored time that cannot be read names its row.** The import never invents a
-/// time, so the boot stops; the error says which run and domain to repair.
-#[tokio::test]
-async fn an_unreadable_taught_at_names_its_run_and_domain() {
-    let (_scratch, mut server, pool, log) = fixture().await;
-    sqlx::query(
-        "INSERT INTO session_teaching (sid, domain, taught_at) VALUES ('homer', 'claims', 'not a time')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    let said = crate::teaching_log::import_marks(&pool)
-        .await
-        .expect_err("a time that does not parse stops the import")
-        .to_string();
-    assert!(said.contains("homer") && said.contains("claims"), "{said}");
     drop(log);
     server.stop().await;
 }

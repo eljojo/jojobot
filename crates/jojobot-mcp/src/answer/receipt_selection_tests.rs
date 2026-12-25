@@ -306,7 +306,7 @@ async fn a6b_concurrent_receipts_select_and_spend_their_final_domains_once() {
     let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
                 .await
                 .unwrap(),
         ),
@@ -609,7 +609,7 @@ async fn s7_a_failed_teaching_commit_recomposes_without_teaching() {
 
     let log = Arc::new(InMemoryLog::default());
     let ledger = Arc::new(
-        jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+        jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
             .await
             .expect("the teaching ledger opens"),
     );

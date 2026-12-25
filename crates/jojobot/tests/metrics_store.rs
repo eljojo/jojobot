@@ -406,10 +406,9 @@ async fn metrics_store_observer_tells_a_refused_write_from_a_store_error() {
 async fn metrics_store_first_contact_keeps_its_inner_lookup_untimed() {
     use jojobot_domain::teaching::Teachings;
     let metrics = Arc::new(Metrics::new());
-    let ledger = jojobot_adapters::teaching_log::LoggedTeachings::open(
-        Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
-        &[],
-    )
+    let ledger = jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
+        jojobot_domain::log::testing::InMemoryLog::default(),
+    ))
     .await
     .unwrap();
     let ledger = ledger.watched_by(jojobot_domain::log::watch::Watched::by(metrics.clone()));

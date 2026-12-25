@@ -17,6 +17,7 @@ use std::time::Instant;
 
 use jiff::Timestamp;
 use jojobot_domain::log::claims::ClaimEvent;
+use jojobot_domain::log::mail::MailEvent;
 use jojobot_domain::log::projection::{FamilyView, Member, State as Projection};
 use jojobot_domain::log::sessions::{Change, SessionEvent};
 use jojobot_domain::log::{Append, BatchId, Event, LogStore, Position, SealedBatch};
@@ -107,9 +108,6 @@ mod rows_submit_tests;
 /// this prefix holds a completed import; until it does, no claims event is staged
 /// (see [`Seam::admit`]).
 pub(crate) const CLAIMS_IMPORT_PREFIX: &str = "claims-import:";
-
-/// Bounds the encoded import row and a replay page of READ_BOUND batches.
-const CLAIMS_IMPORT_BATCH_SIZE: usize = 128;
 
 struct HoldTimer(Instant, prometheus_client::metrics::histogram::Histogram);
 
@@ -576,9 +574,9 @@ impl Seam {
         }
     }
 
-    /// **Stage the claims import as bounded batches in `tx`**. Every batch has
-    /// the import prefix and its index; the one transaction makes them visible
-    /// together. Only its last staged head is acknowledged after that commit.
+    /// **Stage the first batch of a log in `tx`**: the claims events, then the events that
+    /// say mail and sessions are complete. It is one batch, so a death cannot leave a new
+    /// store with some of its families finished and others not.
     pub(crate) async fn stage_import(
         self: &Arc<Self>,
         tx: &mut Transaction<'_, MySql>,
@@ -592,28 +590,34 @@ impl Seam {
                 "the log already holds a completed claims import".into(),
             ));
         }
-        // Admission covers the whole import, including bindings that straddle
-        // a batch boundary, before its first stored row is staged.
-        // The import carries the numbers its rows held, and none is made for it.
-        let members = self.checked(claims.into_iter().map(Member::Claims).collect())?;
-        let mut head = Position(self.rows()?.head_in(tx).await.map_err(refused)?);
-        let first = Position(head.0 + 1);
-        let mut staged = None;
-        for (index, chunk) in members.chunks(CLAIMS_IMPORT_BATCH_SIZE).enumerate() {
-            let batch = Self::seal(head.0, chunk, at, Some(index))?;
-            staged = Some(
-                match index {
-                    0 => self.rows()?.stage(tx, head, &batch).await,
-                    _ => self.rows()?.stage_after(tx, head, &batch).await,
-                }
-                .map_err(refused)?,
-            );
-            head = batch.range().last;
-        }
-        let range = jojobot_domain::log::Range { first, last: head };
+        let sessions = jojobot_domain::log::sessions::prepare_import_complete(&Default::default())
+            .map_err(|error| LedgerError::Refused(error.to_string()))?;
+        let members = claims
+            .into_iter()
+            .map(Member::Claims)
+            .chain([Member::Mail(finishing(MailEvent::MailImportCompleted, at))])
+            .chain(
+                sessions
+                    .events
+                    .into_iter()
+                    .map(|event| Member::Sessions(finishing(event, at))),
+            )
+            .collect();
+        let members = self.checked(members)?;
+        let head = Position(self.rows()?.head_in(tx).await.map_err(refused)?);
+        let batch = Self::seal(head.0, &members, at, Some(0))?;
+        let staged = self
+            .rows()?
+            .stage(tx, head, &batch)
+            .await
+            .map_err(refused)?;
+        let range = jojobot_domain::log::Range {
+            first: Position(head.0 + 1),
+            last: batch.range().last,
+        };
         Ok(Pending {
             seam: Arc::clone(self),
-            staged: staged.ok_or_else(|| refused(jojobot_domain::log::LogError::InvalidBatch))?,
+            staged,
             batch: StoredBatch::committed(range, members, true),
         })
     }
@@ -839,6 +843,14 @@ impl Seam {
         read: impl FnOnce(&jojobot_domain::log::claims::State) -> T,
     ) -> T {
         read(&self.lock("import_plan").0.projection.claims)
+    }
+}
+
+/// An event of a family that is complete from the first batch of its log.
+fn finishing<P>(payload: P, at: Timestamp) -> Event<P> {
+    Event {
+        written_at: Some(at),
+        ..Event::new("", 0, None, payload)
     }
 }
 

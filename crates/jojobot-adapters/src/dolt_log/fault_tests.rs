@@ -446,7 +446,7 @@ async fn teaching_native_gate(release_before_receipt: bool) {
     });
     let (log, writer) = Faulted::open(store.clone(), port).await.unwrap();
     let log = Arc::new(log);
-    let teachings = LoggedTeachings::open(log.clone(), &[])
+    let teachings = LoggedTeachings::open(log.clone())
         .await
         .unwrap()
         .with_writer(writer.clone());
@@ -550,7 +550,7 @@ async fn teaching_native_gate(release_before_receipt: bool) {
         !native.early_read.load(Ordering::SeqCst),
         "recovery read the log before the old server command ended"
     );
-    let replay = LoggedTeachings::open(log, &[]).await.unwrap();
+    let replay = LoggedTeachings::open(log).await.unwrap();
     let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_log")
         .fetch_one(&store)
         .await
@@ -718,7 +718,7 @@ async fn teaching_definite_native_rollback_keeps_the_published_rail() {
     );
     let writer = Writer::default();
     let log = Arc::new(DoltLog::open(source, writer.clone()).await.unwrap());
-    let teachings = LoggedTeachings::open(log.clone(), &[])
+    let teachings = LoggedTeachings::open(log.clone())
         .await
         .unwrap()
         .with_writer(writer.clone());

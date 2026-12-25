@@ -25,21 +25,6 @@ async fn a_full_boot_uses_its_snapshot_without_replaying_the_covered_prefix() {
     let mut seeding = Dolt::start(&scratch.0, port).await.expect("the store");
     migrate::run(seeding.pool()).await.expect("the schema");
     let fixture = jojobot_adapters::testing::TestStore::open(seeding.pool()).await;
-    // The test store imports mail; a served store holds the session import too.
-    let known = fixture
-        .reads
-        .list_entities(None)
-        .expect("the session owners read");
-    let former = fixture.reads.former_handles();
-    jojobot_adapters::session_import::import_sessions_once(
-        &fixture.writer(),
-        seeding.pool(),
-        &known,
-        &former,
-        jiff::Timestamp::now(),
-    )
-    .await
-    .expect("the session family activates");
     let home = EntityId("thing:kettle".into());
     fixture
         .writes

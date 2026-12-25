@@ -523,9 +523,6 @@ async fn a_seam_opened_before_the_reconcile_knows_the_declaration_it_appended() 
     let store = crate::testing::migrated_database(&server, "alpha")
         .await
         .unwrap();
-    crate::testing::legacy_import_tables(&store)
-        .await
-        .expect("the recorded legacy tables");
     let pool = crate::writer::sql::Pool::from(store.clone());
     let writer = Writer::default();
     let seam = {
@@ -575,9 +572,6 @@ async fn the_kind_step_archives_a_shipped_kind_the_build_no_longer_ships() {
     let store = crate::testing::migrated_database(&server, "alpha")
         .await
         .unwrap();
-    crate::testing::legacy_import_tables(&store)
-        .await
-        .expect("the recorded legacy tables");
     let pool = crate::writer::sql::Pool::from(store.clone());
     let writer = Writer::default();
     let seam = {

@@ -65,15 +65,6 @@ async fn stamp_of_a_beat_over(
         jojobot_adapters::claims_import::declare_the_kinds_once(&writer, Timestamp::UNIX_EPOCH)
             .await
             .expect("the shipped kinds");
-        jojobot_adapters::mail_import::import_mail_once(
-            &writer,
-            seeding.pool(),
-            &[],
-            &[],
-            Timestamp::UNIX_EPOCH,
-        )
-        .await
-        .expect("the empty mail import");
         // The mailbox owner predates the stated day; only the push uses wall time.
         let clock = jojobot_domain::clock::Clock::stating(jiff::civil::date(2026, 5, 31));
         let writes = jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
@@ -111,13 +102,8 @@ async fn stamp_of_a_beat_over(
         .written()
         .expect("not blocked");
         assert_eq!(
-            jojobot::wiring::newest_stamp_from(
-                seeding.pool(),
-                &writer,
-                jiff::civil::date(2026, 6, 1),
-            )
-            .await
-            .expect("the seeded activity reads"),
+            jojobot::wiring::newest_stamp_from(&writer, jiff::civil::date(2026, 6, 1))
+                .expect("the seeded activity reads"),
             Some(format!("{DAY}T00:00:01Z").parse().expect("a moment")),
             "the queued push has no unrelated wall-time claim activity"
         );
@@ -130,8 +116,8 @@ async fn stamp_of_a_beat_over(
         migrate::run(seeding.pool())
             .await
             .expect("the schema applies");
-        // The earlier process knew its bot: the session import maps a run to the
-        // permanent identity of its bot, and a bot nothing holds has none.
+        // The earlier process knew its bot: a run is filed under the permanent identity
+        // of its bot, and a bot nothing holds has none.
         let writer = jojobot_adapters::writer::Writer::default();
         jojobot_adapters::claims_import::begin_a_fresh_log(
             &writer,
@@ -160,24 +146,6 @@ async fn stamp_of_a_beat_over(
             .unwrap()
             .written()
             .unwrap();
-        jojobot_adapters::mail_import::import_mail_once(
-            &writer,
-            seeding.pool(),
-            &[],
-            &[],
-            Timestamp::UNIX_EPOCH,
-        )
-        .await
-        .expect("the empty mail import");
-        jojobot_adapters::session_import::import_sessions_once(
-            &writer,
-            seeding.pool(),
-            &[],
-            &[],
-            Timestamp::UNIX_EPOCH,
-        )
-        .await
-        .expect("the empty sessions import");
         jojobot_domain::log::sessions::Sessions::over_log(writer.family_port())
             .serialised_by(writer.serial())
             .begin(

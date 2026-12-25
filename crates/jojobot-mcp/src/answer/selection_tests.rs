@@ -1114,7 +1114,7 @@ async fn a6c_served_ping_keeps_mail_waiting_and_mail_pile() {
     let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
                 .await
                 .unwrap()
                 .with_writer(world.writer()),
@@ -1147,7 +1147,7 @@ async fn a6c_a_served_recall_selects_primary_and_alias_teachings_once() {
     let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
                 .await
                 .unwrap()
                 .with_writer(world.writer()),
@@ -1238,7 +1238,7 @@ async fn h1_an_answer_that_teaches_nothing_new_runs_no_writer_job_and_reads_no_l
     let log = Arc::new(ReadCountingLog::default());
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
                 .await
                 .unwrap()
                 .with_writer(writer.clone()),
@@ -1396,7 +1396,7 @@ async fn a6c_a_served_receipt_and_mail_pile_share_one_selection() {
     let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
                 .await
                 .unwrap()
                 .with_writer(world.writer()),
@@ -1438,7 +1438,7 @@ async fn a6c_concurrent_recalls_teach_each_domain_once() {
     let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
                 .await
                 .unwrap()
                 .with_writer(world.writer()),
@@ -1469,7 +1469,7 @@ async fn a6b_a_served_batch_spends_its_delivered_domains_once() {
     let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
                 .await
                 .unwrap()
                 .with_writer(world.writer()),

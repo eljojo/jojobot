@@ -16,14 +16,6 @@ pub(super) fn sid(name: &str) -> Sid {
     Sid(name.to_string())
 }
 
-fn mark(name: &str, domain: &str, second: i64) -> Mark {
-    Mark {
-        sid: sid(name),
-        domain: domain.to_string(),
-        taught_at: at(second),
-    }
-}
-
 pub(super) async fn head(log: &dyn LogStore) -> u64 {
     log.read_from(Position::default(), 1000)
         .await
@@ -86,46 +78,6 @@ fn an_event_survives_its_encoding_and_an_unknown_one_is_refused() {
     assert!(codec::decode(&serde_json::to_vec(&value).unwrap()).is_err());
 }
 
-/// **The import keeps each mark's own source time and its run name, with no
-/// session card anywhere**, and a second open on the same log imports nothing.
-#[tokio::test]
-async fn the_import_keeps_source_times_and_runs_once() {
-    let log = InMemoryLog::default();
-    let marks = [mark("marge", "mail", 9), mark("homer", "claims", 3)];
-    let teachings = LoggedTeachings::open(Arc::new(log.clone()), &marks)
-        .await
-        .unwrap();
-    assert_eq!(
-        teachings.taught().await.unwrap().unwrap(),
-        vec![
-            (sid("homer"), "claims".to_string()),
-            (sid("marge"), "mail".to_string())
-        ]
-    );
-    let mut times: Vec<_> = teachings
-        .seam
-        .read_teaching(|state| state.history().to_vec())
-        .unwrap();
-    times.sort();
-    assert_eq!(
-        times,
-        vec![
-            (RunId("homer".into()), "claims".to_string(), at(3)),
-            (RunId("marge".into()), "mail".to_string(), at(9)),
-        ]
-    );
-    let imported = head(&log).await;
-    assert_eq!(imported, 2);
-    let again = LoggedTeachings::open(Arc::new(log.clone()), &marks)
-        .await
-        .unwrap();
-    assert_eq!(head(&log).await, imported);
-    assert_eq!(
-        again.taught().await.unwrap(),
-        teachings.taught().await.unwrap()
-    );
-}
-
 /// **A duplicate contact and an empty clear append nothing**; a clear then a
 /// contact records once more; another run's marks are untouched.
 #[tokio::test]
@@ -137,7 +89,7 @@ async fn contacts_and_clears_append_only_what_changes() {
 async fn a6b_kept_teaching_domains_commit_as_one_batch() {
     let log = Arc::new(InMemoryLog::default());
     let teachings = crate::counted_rails::CountedTeachings::new(Arc::new(
-        LoggedTeachings::open(log.clone(), &[]).await.unwrap(),
+        LoggedTeachings::open(log.clone()).await.unwrap(),
     ));
     let who = sid("homer");
     teachings
@@ -180,7 +132,7 @@ async fn a6b_kept_teaching_domains_commit_as_one_batch() {
 #[tokio::test]
 async fn a6b_a_refused_teaching_batch_spends_no_domain() {
     let log = Arc::new(InMemoryLog::default());
-    let teachings = LoggedTeachings::open(log.clone(), &[]).await.unwrap();
+    let teachings = LoggedTeachings::open(log.clone()).await.unwrap();
     let who = sid("homer");
     assert!(matches!(
         teachings
@@ -195,7 +147,7 @@ async fn a6b_a_refused_teaching_batch_spends_no_domain() {
 #[tokio::test]
 async fn a6b_teaching_selection_runs_on_the_current_candidates() {
     let log = Arc::new(InMemoryLog::default());
-    let teachings = LoggedTeachings::open(log.clone(), &[])
+    let teachings = LoggedTeachings::open(log.clone())
         .await
         .unwrap()
         .with_writer(Writer::default());
@@ -222,7 +174,7 @@ async fn a6b_teaching_selection_runs_on_the_current_candidates() {
 }
 
 pub(super) async fn contacts_and_clears_on(log: Arc<dyn LogStore>) {
-    let teachings = LoggedTeachings::open(log.clone(), &[]).await.unwrap();
+    let teachings = LoggedTeachings::open(log.clone()).await.unwrap();
     assert!(
         teachings
             .first_contact(&sid("homer"), "claims", at(0))
@@ -305,10 +257,14 @@ impl LogStore for PausedAppend {
 async fn a_selection_that_keeps_nothing_enters_no_writer() {
     let log = Arc::new(InMemoryLog::default());
     let writer = Writer::default();
-    let teachings = LoggedTeachings::open(log, &[mark("homer", "alpha", 0)])
+    let teachings = LoggedTeachings::open(log)
         .await
         .unwrap()
         .with_writer(writer.clone());
+    teachings
+        .first_contact(&sid("homer"), "alpha", at(0))
+        .await
+        .unwrap();
     let candidates = ["alpha".to_string(), "beta".to_string()];
     for (offered, untaught) in [(&candidates[..1], vec![]), (&candidates[..], vec!["beta"])] {
         let jobs = writer.submitted_jobs();
@@ -340,7 +296,7 @@ async fn a_selection_that_keeps_nothing_enters_no_writer() {
 async fn competing_selections_teach_a_domain_once() {
     let log = Arc::new(PausedAppend::default());
     let writer = Writer::default();
-    let teachings = LoggedTeachings::open(log.clone(), &[])
+    let teachings = LoggedTeachings::open(log.clone())
         .await
         .unwrap()
         .with_writer(writer.clone());
@@ -391,7 +347,9 @@ async fn teaching_reads_do_not_wait_for_another_runs_append() {
     use futures_util::FutureExt;
 
     let log = Arc::new(PausedAppend::default());
-    let teachings = LoggedTeachings::open(log.clone(), &[mark("lisa", "claims", 0)])
+    let teachings = LoggedTeachings::open(log.clone()).await.unwrap();
+    teachings
+        .first_contact(&sid("lisa"), "claims", at(0))
         .await
         .unwrap();
     log.pause.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -429,7 +387,7 @@ async fn a_contact_and_the_write_after_it_read_nothing_of_the_log() {
     let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     let writer = world.writer();
     let seam = writer.seam().expect("the ledgers are open");
-    let teachings = LoggedTeachings::over(writer, seam, &[]).await.unwrap();
+    let teachings = LoggedTeachings::over(writer, seam);
     let before = world.log().reads();
     assert!(
         teachings
@@ -459,7 +417,7 @@ async fn the_domain_width_is_enforced_before_any_append() {
 }
 
 pub(super) async fn domain_width_on(log: Arc<dyn LogStore>) {
-    let teachings = LoggedTeachings::open(log.clone(), &[]).await.unwrap();
+    let teachings = LoggedTeachings::open(log.clone()).await.unwrap();
     let fits = "d".repeat(DOMAIN_WIDTH);
     assert!(
         teachings
@@ -482,7 +440,7 @@ async fn a_restart_replays_to_the_same_ledger() {
 }
 
 pub(super) async fn restart_replay_on(log: Arc<dyn LogStore>) {
-    let first = LoggedTeachings::open(log.clone(), &[]).await.unwrap();
+    let first = LoggedTeachings::open(log.clone()).await.unwrap();
     first
         .first_contact(&sid("homer"), "claims", at(0))
         .await
@@ -492,7 +450,7 @@ pub(super) async fn restart_replay_on(log: Arc<dyn LogStore>) {
         .await
         .unwrap();
     first.forget(&sid("marge")).await.unwrap();
-    let second = LoggedTeachings::open(log.clone(), &[]).await.unwrap();
+    let second = LoggedTeachings::open(log.clone()).await.unwrap();
     assert_eq!(
         second.taught().await.unwrap(),
         first.taught().await.unwrap()
@@ -505,9 +463,7 @@ pub(super) async fn restart_replay_on(log: Arc<dyn LogStore>) {
 #[tokio::test]
 async fn an_unresolved_append_is_not_answered_and_blocks_the_next_write() {
     let log = InMemoryLog::default();
-    let teachings = LoggedTeachings::open(Arc::new(log.clone()), &[])
-        .await
-        .unwrap();
+    let teachings = LoggedTeachings::open(Arc::new(log.clone())).await.unwrap();
     log.inject(Fault::DelayedCommit).await;
     assert!(matches!(
         teachings
@@ -536,9 +492,7 @@ async fn an_unresolved_append_is_not_answered_and_blocks_the_next_write() {
 #[tokio::test]
 async fn an_unresolved_append_makes_every_read_refuse_until_it_settles() {
     let log = InMemoryLog::default();
-    let teachings = LoggedTeachings::open(Arc::new(log.clone()), &[])
-        .await
-        .unwrap();
+    let teachings = LoggedTeachings::open(Arc::new(log.clone())).await.unwrap();
     teachings
         .first_contact(&sid("lisa"), "claims", at(0))
         .await
@@ -581,12 +535,8 @@ async fn an_unresolved_append_makes_every_read_refuse_until_it_settles() {
 #[tokio::test]
 async fn a_moved_head_is_a_conflict_and_an_append_that_failed_is_a_store_error() {
     let log = InMemoryLog::default();
-    let first = LoggedTeachings::open(Arc::new(log.clone()), &[])
-        .await
-        .unwrap();
-    let second = LoggedTeachings::open(Arc::new(log.clone()), &[])
-        .await
-        .unwrap();
+    let first = LoggedTeachings::open(Arc::new(log.clone())).await.unwrap();
+    let second = LoggedTeachings::open(Arc::new(log.clone())).await.unwrap();
     let (homer, marge) = (sid("homer"), sid("marge"));
     assert!(first.first_contact(&homer, "claims", at(0)).await.unwrap());
 
@@ -612,9 +562,7 @@ async fn a_moved_head_is_a_conflict_and_an_append_that_failed_is_a_store_error()
 #[tokio::test]
 async fn a_clear_after_an_unknown_outcome_is_dated_by_the_mark_that_landed() {
     let log = InMemoryLog::default();
-    let teachings = LoggedTeachings::open(Arc::new(log.clone()), &[])
-        .await
-        .unwrap();
+    let teachings = LoggedTeachings::open(Arc::new(log.clone())).await.unwrap();
     let homer = sid("homer");
     log.inject(Fault::LandedWithNoFence).await;
     let lost = teachings.first_contact(&homer, "claims", at(5)).await;
@@ -724,7 +672,7 @@ pub(super) async fn a_mixed_batch_is_applied(log: Arc<dyn LogStore>, foreign_fir
         vec![recorded, foreign]
     };
     append_members(&*log, members).await;
-    let opened = LoggedTeachings::open(log.clone(), &[]).await.unwrap();
+    let opened = LoggedTeachings::open(log.clone()).await.unwrap();
     assert!(
         opened.has_contact(&sid("marge"), "mail").await.unwrap(),
         "the teaching member of the mixed batch is applied: {:?}",
@@ -764,13 +712,13 @@ async fn a_member_of_another_family_leaves_the_replay_equal() {
 }
 
 pub(super) async fn another_family_leaves_the_replay_equal(log: Arc<dyn LogStore>) {
-    let first = LoggedTeachings::open(log.clone(), &[]).await.unwrap();
+    let first = LoggedTeachings::open(log.clone()).await.unwrap();
     first
         .first_contact(&sid("homer"), "claims", at(0))
         .await
         .unwrap();
     append_members(&*log, vec![foreign_member()]).await;
-    let second = LoggedTeachings::open(log.clone(), &[])
+    let second = LoggedTeachings::open(log.clone())
         .await
         .expect("a foreign member does not stop the replay");
     assert_eq!(
@@ -797,16 +745,16 @@ async fn an_unknown_kind_of_teachings_own_family_fails_the_replay() {
 
 pub(super) async fn an_unknown_own_kind_fails_the_replay(log: Arc<dyn LogStore>) {
     append_member_of_kind(&*log, "TeachingForgotten").await;
-    let opened = LoggedTeachings::open(log, &[]).await;
+    let opened = LoggedTeachings::open(log).await;
     let Err(TeachingError::Store(why)) = opened else {
         panic!("the replay must fail on an unknown teaching kind");
     };
     assert!(why.contains("TeachingForgotten"), "{why}");
 }
 
-/// The default boot serves teaching from the log and leaves the legacy rows unchanged.
+/// The default boot serves teaching from the log.
 #[tokio::test]
-async fn a_default_boot_leaves_legacy_teaching_rows_unchanged() {
+async fn a_default_boot_serves_teaching_from_the_log() {
     use jojobot_domain::teaching::Teachings;
 
     let pool = crate::testing::shared_database("default-boot-rows")
@@ -837,13 +785,6 @@ async fn a_default_boot_leaves_legacy_teaching_rows_unchanged() {
     );
     ledger.forget(&sid("marge")).await.unwrap();
 
-    let rows: Vec<(String, String)> = import_marks(&pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|mark| (mark.sid.0, mark.domain))
-        .collect();
-    assert!(rows.is_empty(), "the log wrote legacy rows: {rows:?}");
     assert!(ledger.has_contact(&sid("homer"), "claims").await.unwrap());
     assert!(!ledger.has_contact(&sid("marge"), "mail").await.unwrap());
 }

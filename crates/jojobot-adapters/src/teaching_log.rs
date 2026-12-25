@@ -1,16 +1,13 @@
 //! **Teaching served from the event log.** The marks live in the one State the
 //! writer's seam holds. A contact or a clear is decided over it, in the writer's
-//! queue, and commits as one batch through the seam. After boot nothing reads the
-//! old teaching rows (decision log 292).
+//! queue, and commits as one batch through the seam (decision log 292).
 //!
-//! **Boot** finds the marks in the State the log's boot restored. A log with no batch
-//! is filled once from the teaching rows, each mark keeping its own source time.
+//! **Boot** finds the marks in the State the log's boot restored.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use jojobot_domain::log::Position;
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::watch::{End, Operation, Rail, Watched};
 use jojobot_domain::session::Sid;
@@ -25,8 +22,8 @@ pub mod codec;
 
 /// **The teaching ledger a boot serves.** It is served from the event log. The
 /// writer's connection holds the one-writer lock, so a second process cannot
-/// start beside this one. The old rows seed the first boot's import. One function for the boot and
-/// for the case that boots it with no instance record.
+/// start beside this one. One function for the boot and for the case that boots it with no
+/// instance record.
 pub async fn serving(
     pool: &sqlx::MySqlPool,
     writer: Writer,
@@ -34,10 +31,8 @@ pub async fn serving(
     serving_kept(pool, writer).await.map(|(ledger, _)| ledger)
 }
 
-/// **The same boot, and the snapshots of the log it serves from.** A boot that
-/// found the log empty and imported the old rows covers the import with a
-/// snapshot before it returns; the caller runs their loop and stops it at
-/// shutdown.
+/// **The same boot, and the snapshots of the log it serves from.** The caller runs their
+/// loop and stops it at shutdown.
 pub async fn serving_kept(
     pool: &sqlx::MySqlPool,
     writer: Writer,
@@ -57,46 +52,13 @@ pub async fn serving_kept(
     let seam = writer
         .seam()
         .ok_or_else(|| TeachingError::Store("the event log is not open on this writer".into()))?;
-    let was_empty = seam.applied() == Some(Position::default());
     let snapshots = Arc::new(crate::snapshot_keeper::ServingSnapshots::of(seam.clone()));
-    let marks = import_marks(pool).await?;
-    let ledger = LoggedTeachings::over(writer, seam, &marks).await?;
-    if was_empty {
-        snapshots.after_import().await;
-    }
+    let ledger = LoggedTeachings::over(writer, seam);
     Ok((ledger, snapshots))
 }
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod witness_tests;
-
-/// One stored teaching mark, as the legacy rows hold it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Mark {
-    pub sid: Sid,
-    pub domain: String,
-    pub taught_at: Timestamp,
-}
-
-/// TEMPORARY(9.4) `q-94-last-imports-go` the one-way import of pre-log teaching marks, retained
-/// until the explicit upgrade support boundary. A time that cannot be read
-/// stops the import rather than inventing one.
-pub async fn import_marks(pool: &sqlx::MySqlPool) -> Result<Vec<Mark>, TeachingError> {
-    let rows: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT sid, domain, taught_at FROM session_teaching ORDER BY sid, domain")
-            .fetch_all(pool)
-            .await
-            .map_err(|error| TeachingError::Store(error.to_string()))?;
-    rows.into_iter().map(|(sid, domain, taught_at)| {
-        let taught_at = taught_at.parse().map_err(|e| TeachingError::Store(format!(
-            "the stored teaching time of run {sid:?} for domain {domain:?} is unreadable, so the teaching rows cannot be imported: {e}"
-        )))?;
-        Ok(Mark { sid: Sid(sid), domain, taught_at })
-    }).collect()
-}
 
 /// The teaching ledger, answered from the State the writer's seam holds.
 #[derive(Clone)]
@@ -154,12 +116,9 @@ impl LoggedTeachings {
 
     /// **Open over a log of its own**, for a case that has no writer's seam.
     #[cfg(any(test, feature = "testing"))]
-    pub async fn open(
-        log: Arc<dyn jojobot_domain::log::LogStore>,
-        marks: &[Mark],
-    ) -> Result<Self, TeachingError> {
+    pub async fn open(log: Arc<dyn jojobot_domain::log::LogStore>) -> Result<Self, TeachingError> {
         let seam = Seam::over(log).await.map_err(refused)?;
-        Self::over(Writer::default(), seam, marks).await
+        Ok(Self::over(Writer::default(), seam))
     }
 
     /// Queue the writes on `writer`, beside the other rails of a case.
@@ -169,30 +128,13 @@ impl LoggedTeachings {
         self
     }
 
-    /// Serve from `seam`. When its log holds no batch, append `marks` as the first one, in
-    /// `(sid, domain)` order, each with its own `taught_at`.
-    async fn over(writer: Writer, seam: Arc<Seam>, marks: &[Mark]) -> Result<Self, TeachingError> {
-        let this = Self {
+    /// Serve from `seam`.
+    fn over(writer: Writer, seam: Arc<Seam>) -> Self {
+        Self {
             writer,
             seam,
             watched: Watched::default(),
-        };
-        if this.seam.applied() == Some(Position::default()) && !marks.is_empty() {
-            let mut marks = marks.to_vec();
-            marks.sort_by(|a, b| (&a.sid, &a.domain).cmp(&(&b.sid, &b.domain)));
-            let at = marks.iter().map(|mark| mark.taught_at).max();
-            let events = marks
-                .into_iter()
-                .map(|mark| TeachingEvent::Recorded {
-                    run: run(&mark.sid),
-                    domain: mark.domain,
-                    taught_at: mark.taught_at,
-                })
-                .collect();
-            this.write(at, |_| Ok(Prepared { events, answer: () }))
-                .await?;
         }
-        Ok(this)
     }
 
     async fn select(

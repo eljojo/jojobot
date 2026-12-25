@@ -92,14 +92,10 @@ pub struct FamilyImage {
 }
 
 impl FamilyView<'_> {
-    /// Continue a stated day after run activity, including rows awaiting import.
-    pub fn newest_stamp_from(
-        &self,
-        day: jiff::civil::Date,
-        legacy: Option<jiff::Timestamp>,
-    ) -> Option<jiff::Timestamp> {
-        legacy
-            .max(self.claims.newest_stamp_from(day))
+    /// The newest stamp of the families on `day` or after it.
+    pub fn newest_stamp_from(&self, day: jiff::civil::Date) -> Option<jiff::Timestamp> {
+        self.claims
+            .newest_stamp_from(day)
             .max(self.mail.newest_stamp_from(day))
             .max(self.sessions.newest_stamp_from(day))
             .max(
@@ -336,13 +332,13 @@ mod tests {
         assert_eq!(
             state
                 .family_view(super::super::Position(0))
-                .newest_stamp_from(day, None),
+                .newest_stamp_from(day),
             Some(late)
         );
         assert_eq!(
             state
                 .family_view(super::super::Position(0))
-                .newest_stamp_from(jiff::civil::date(2026, 6, 3), None),
+                .newest_stamp_from(jiff::civil::date(2026, 6, 3)),
             None
         );
     }
@@ -365,20 +361,20 @@ mod tests {
         assert_eq!(
             state
                 .family_view(super::super::Position(0))
-                .newest_stamp_from(day, None),
+                .newest_stamp_from(day),
             Some(late)
         );
         assert_eq!(
             state
                 .family_view(super::super::Position(0))
-                .newest_stamp_from(jiff::civil::date(2026, 6, 3), None),
+                .newest_stamp_from(jiff::civil::date(2026, 6, 3)),
             None
         );
         let restored: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
         assert_eq!(
             restored
                 .family_view(super::super::Position(0))
-                .newest_stamp_from(day, Some(late - jiff::SignedDuration::from_secs(1))),
+                .newest_stamp_from(day),
             Some(late)
         );
     }

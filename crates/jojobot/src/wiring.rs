@@ -31,16 +31,15 @@ use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::teaching::Teachings;
 
-/// Read legacy rows and replayed families before the stated clock continues.
-pub async fn newest_stamp_from(
-    pool: &sqlx::MySqlPool,
+/// **The newest stamp the replayed families hold on `day` or after it**, which a stated
+/// clock continues from.
+pub fn newest_stamp_from(
     writer: &jojobot_adapters::writer::Writer,
     day: jiff::civil::Date,
 ) -> Result<Option<jiff::Timestamp>, sqlx::Error> {
-    let rows = jojobot_adapters::dolt::newest_row_stamp_from(pool, day).await?;
     let mut newest = None;
     if !writer.family_port().lend(&mut |view| {
-        newest = view.newest_stamp_from(day, rows);
+        newest = view.newest_stamp_from(day);
     }) {
         return Err(sqlx::Error::Protocol(
             "the replayed State cannot answer the clock read".into(),
@@ -372,71 +371,17 @@ pub async fn boot_store_observed(
     // and nothing above it has a word for either. It sits UNDER the index on
     // purpose: the index is a reader, and a reader that saw something no other
     // reader sees would be a second seam.
-    // **Every row carries a badge before anything reads one.** A row gains one
-    // when it is next rewritten, so a store where nothing is edited would keep
-    // rows written before the column for ever. This reaches the rest, after the
-    // migrations and before the index is built over them.
-    //
-    // **Not fatal.** The badge is nothing a caller can ask for yet, so a store
-    // that could not be reached here is a store the boot already reports on —
-    // and refusing to start over a column nothing reads would be worse than
-    // saying so.
-    //
-    // **Once the claims import is done, no boot pass writes a claims row by SQL.**
-    // The log is the claims' truth from then on and the rows are its projection: a
-    // pass that rewrites a row on a later boot leaves the two disagreeing, and
-    // nothing reconciles them. The passes below that do (the badge, the adoption of a
-    // handle, the stale pointers, the field links, the forwarded links and the stored
-    // row repairs) therefore run only before the import, which takes in what they
-    // wrote. **After it, one that is still owed is named at error level and not
-    // run**, so a build that adds or renames one cannot pass the upgrade gate.
-    // Read once, here, for the refusal below only: a fresh store begins its log before
-    // anything fills, so every store takes the one path after it.
-    let log_holds_an_import = jojobot_adapters::claims_import::claims_import_done(
-        &jojobot_adapters::writer::Writer::default(),
-        store.pool(),
-    )
-    .await
-    .map_err(|why| {
-        let line = claims_import_failure(&why);
-        tracing::error!("{line}");
-        anyhow::anyhow!("{line}")
-    })?;
-    // **A store that holds memory rows and no claims import is refused.** Production
-    // imported its memory at 9.3.3 and a fresh store holds no rows, so this is a store
-    // no build of this line has served. Serving it would give a State with no history.
-    if !log_holds_an_import
-        && jojobot_adapters::claims_import::memory_rows_held(store.pool())
-            .await
-            .map_err(|why| {
-                let line = claims_import_failure(&why);
-                tracing::error!("{line}");
-                anyhow::anyhow!("{line}")
-            })?
-    {
-        let line = format!(
-            "STORE HOLDS MEMORY ROWS AND NO CLAIMS IMPORT — the store at {} has things or \
-             claims in its memory tables and no claims import in its log, so no build of this \
-             line has served it and this build will not import it. Nothing was changed. Start \
-             this build over a store a 9.3.3 or later build served: restore a store a 9.3.3 or \
-             later build served.",
-            dir.display()
-        );
-        tracing::error!("{line}");
-        anyhow::bail!("{line}");
-    }
     // **One set, read by both halves.** The layer above resolves what the
     // build supplies into an answer; the store below has to see the same set
     // when its guard decides whether a handle names anything, or a claim
     // pointing at a supplied record is refused as naming nothing.
     let supplied = jojobot_mcp::provisions();
     let writer = jojobot_adapters::writer::Writer::default();
-    // **A fresh store's claims log begins here**, before the ledgers open and before the
-    // entity-creating startup passes: it holds the supply identity of each supplied record
-    // and the event that ends an import. Entity creation is admitted over this State, so it
-    // cannot run before, and a store that has no State at the fill reads the store thing by
-    // thing for every document of the index. A log that already holds a claims event is
-    // never begun twice.
+    // **The log of an empty store begins here**, before the ledgers open and before the
+    // entity-creating startup passes: one batch with the supply identity of each supplied
+    // record and the events that say claims, mail and sessions are complete. Entity creation
+    // is admitted over this State, so it cannot run before, and a store that has no State at
+    // the fill reads the store thing by thing for every document of the index.
     let began_a_log = match timed(
         "claims-import",
         Box::pin(jojobot_adapters::claims_import::begin_a_fresh_log(
@@ -448,19 +393,14 @@ pub async fn boot_store_observed(
     )
     .await
     {
-        Ok(jojobot_adapters::claims_import::Imported::Done { events, .. }) => {
-            tracing::info!(events, "imported today's claims into the event log");
+        Ok(jojobot_adapters::claims_import::Imported::Done { events }) => {
+            tracing::info!(events, "began the event log of an empty store");
             true
         }
-        Ok(jojobot_adapters::claims_import::Imported::AlreadyDone) => {
-            tracing::info!("claims import: already done");
-            false
-        }
-        // **A failed import stops the boot, whatever the error** (the import runs
-        // once and completes before the server answers and before any writer
-        // emits). A store that failed transiently heals on the restart, because
-        // nothing was appended and the import runs again; a data failure needs a
-        // fix and is loud. A boot that went on would serve a state with no history.
+        Ok(jojobot_adapters::claims_import::Imported::NotEmpty) => false,
+        // **A log that could not be begun stops the boot, whatever the error.** A store
+        // that failed transiently heals on the restart, because nothing was appended; a
+        // data failure needs a fix and is loud.
         Err(why) => {
             let line = claims_import_failure(&why);
             tracing::error!("{line}");
@@ -477,6 +417,25 @@ pub async fn boot_store_observed(
             tracing::error!("{line}");
             anyhow::anyhow!("{line}")
         })?;
+    // **A store whose conversion the release before this one did not finish is refused**,
+    // before anything serves it: this build holds no code that reads the old tables.
+    let unfinished =
+        jojobot_adapters::claims_import::unfinished_imports(&writer).map_err(|why| {
+            let line = claims_import_failure(&why);
+            tracing::error!("{line}");
+            anyhow::anyhow!("{line}")
+        })?;
+    if !unfinished.is_empty() {
+        let line = format!(
+            "STORE NOT CONVERTED — the log of the store at {} holds no finished import of {}. \
+             This start added nothing to the log. Start release 9.3.6 over this store first, \
+             then start this build.",
+            dir.display(),
+            unfinished.join(", ")
+        );
+        tracing::error!("{line}");
+        anyhow::bail!("{line}");
+    }
     // **A clock that states a day continues after the newest stamp the store
     // already holds, on that day or after it.** It counts from midnight in every
     // process, so a process started over a store another process filled would
@@ -491,16 +450,14 @@ pub async fn boot_store_observed(
     let clock = match clock.stated() {
         None => clock,
         Some(day) => {
-            let newest = newest_stamp_from(store.pool(), &writer, day)
-                .await
-                .with_context(|| {
-                    format!(
-                        "STATED CLOCK NOT CONTINUED — the newest stamp from the stated day {day} \
+            let newest = newest_stamp_from(&writer, day).with_context(|| {
+                format!(
+                    "STATED CLOCK NOT CONTINUED — the newest stamp from the stated day {day} \
                          on could not be read, so the server would stamp from the day's midnight \
                          and a new record could sort before an older one. Nothing stored was \
                          changed; start again once the store is reachable."
-                    )
-                })?;
+                )
+            })?;
             clock.continuing_after(newest)
         }
     };
@@ -531,34 +488,6 @@ pub async fn boot_store_observed(
     declare_the_kinds(&served, &clock).await?;
     tracing::info!("fold: the claims State answers every memory read");
     open_provisioned(&served.reads(), supplied.clone())?;
-    // Activate mail and sessions before serving their shared State. The SQL-backed sessions
-    // port still answers callers until each moves onto the log.
-    let known = served.reads().list_entities(None)?;
-    let former = served.reads().former_handles();
-    Box::pin(timed(
-        "mail-import",
-        jojobot_adapters::mail_import::import_mail_once(
-            &served.writer(),
-            store.pool(),
-            &known,
-            &former,
-            clock.now(),
-        ),
-    ))
-    .await
-    .map_err(|error| anyhow::anyhow!("MAIL IMPORT UNAVAILABLE — {error}"))?;
-    Box::pin(timed(
-        "sessions-import",
-        jojobot_adapters::session_import::import_sessions_once(
-            &served.writer(),
-            store.pool(),
-            &known,
-            &former,
-            clock.now(),
-        ),
-    ))
-    .await
-    .map_err(|error| anyhow::anyhow!("SESSIONS IMPORT UNAVAILABLE — {error}"))?;
     let mail = Mail::over_log(served.writer().family_port(), clock)
         .serialised_by(served.writer().serial())
         .watched_by(observation.clone());
@@ -584,8 +513,7 @@ pub async fn boot_store_observed(
     let search = wired.search;
 
     // **A log begun by this boot is covered before anything serves**, so a stop with no
-    // orderly end does not leave the next boot to replay the import. The teaching import's
-    // snapshot is of a log that held no claims yet.
+    // orderly end does not leave the next boot to replay it.
     if began_a_log {
         snapshots.after_import().await;
     }
@@ -611,17 +539,10 @@ pub async fn boot_store_observed(
     // **A later boot binds the records a new build supplies**, after the startup
     // seeds: the difference between the supply list and the log, in one batch, and
     // nothing when the list is unchanged. A failure stops the boot, as the import's.
-    //
-    // **The store side of the shipped declarations is read from the bare store, never
-    // through the served stack**: the fold answers declared types from the State, so a
-    // reconcile fed by it would compare the State with itself and append nothing. Until
-    // declarations are events, the store is their authority and this reconcile is the
-    // one bridge to the log.
     match timed(
         "claims-reconcile",
         Box::pin(reconcile_claims_supply(
             &served.writer(),
-            &store,
             &supplied,
             &served.reads(),
             &clock,
@@ -849,20 +770,10 @@ fn claims_failure(pass: &str, why: &jojobot_adapters::claims_import::ClaimsImpor
              and the next start tries again. {why}"
         )
     } else {
-        // The fault is a row for most kinds and an event for the log; what fixes
-        // it is a build that takes the row, or one that reads the event.
-        let (found, fix) = match why {
-            jojobot_adapters::claims_import::ClaimsImportError::Log(_) => {
-                ("FOUND A LOG EVENT IT CANNOT READ", "a build that reads it")
-            }
-            _ => (
-                "FOUND STORED DATA IT WILL NOT TAKE",
-                "a build that imports this row",
-            ),
-        };
         format!(
-            "{pass} {found} — nothing was appended to the log and the boot stops. Starting \
-             again fails the same way. Report this line: the fix is {fix}. {why}"
+            "{pass} FOUND STORED DATA IT WILL NOT TAKE — nothing was appended to the log and \
+             the boot stops. Starting again fails the same way. Report this line: the fix is \
+             a build that imports this row. {why}"
         )
     }
 }
@@ -872,7 +783,6 @@ fn claims_failure(pass: &str, why: &jojobot_adapters::claims_import::ClaimsImpor
 /// one. The build's list is an argument so a case can hand it a renamed record.
 pub async fn reconcile_claims_supply(
     writer: &jojobot_adapters::writer::Writer,
-    store: &Dolt,
     supplied: &jojobot_domain::memory::owned::Provisions,
     reads: &jojobot_domain::log::claims::Reads,
     clock: &Clock,
@@ -880,9 +790,7 @@ pub async fn reconcile_claims_supply(
     let appended = jojobot_adapters::claims_import::reconcile_supply_list_once(
         writer,
         supplied,
-        &effective_shipped_declarations(store).await.map_err(|e| {
-            jojobot_adapters::claims_import::ClaimsImportError::Store(e.to_string())
-        })?,
+        &shipped_declarations(),
         &shipped_names(),
         clock.now(),
         the_day_of_this_boot(reads, clock).await,
@@ -895,61 +803,6 @@ pub async fn reconcile_claims_supply(
     let held = reads.declared_kinds();
     jojobot_domain::memory::kinds::intern_declared(held.into_iter().map(|(token, _)| token));
     Ok(appended)
-}
-
-/// **The declarations this build ships, as it ships them.** The build's keys are the
-/// whole declaration: the log holds no owner per key, so a key a caller took over under a
-/// shipped name has nowhere to live, and a boot that finds one in the type table refuses
-/// and names it instead of losing it without a word.
-async fn effective_shipped_declarations(
-    store: &Dolt,
-) -> anyhow::Result<Vec<jojobot_domain::memory::types::DeclaredType>> {
-    let rows = jojobot_adapters::dolt::memory_boot::declared_key_rows(store.pool())
-        .await
-        .map_err(|e| anyhow::anyhow!("the declarations the store holds could not be read: {e}"))?;
-    let taken = callers_keys_under_shipped_names(rows);
-    if !taken.is_empty() {
-        anyhow::bail!(
-            "the store holds keys a caller declared under names this build ships: {}. \
-             The log keeps no owner per key, so the boot stops rather than drop them.",
-            taken.join(", ")
-        );
-    }
-    Ok(shipped_declarations())
-}
-
-/// **The `kind.key` of each row a caller declared under a name this build ships as the
-/// same half, for a key the build does not ship itself.** A kind's rows and a type's rows of
-/// one name are two declarations: a caller's type under a kind's name is not a takeover of
-/// the kind. A name shipped only as a type with a caller row of owner `kind` is not read
-/// either: no build declares that half, so nothing in force is lost. A key the build now
-/// ships is the build's, so its old caller row loses nothing and never stops a boot.
-fn callers_keys_under_shipped_names(rows: Vec<(String, String, String)>) -> Vec<String> {
-    let keys_of = |declarations: Vec<jojobot_domain::memory::types::DeclaredType>| {
-        declarations
-            .into_iter()
-            .map(|declaration| {
-                let keys: std::collections::BTreeSet<String> = declaration
-                    .fields
-                    .into_iter()
-                    .map(|field| field.key)
-                    .collect();
-                (declaration.name, keys)
-            })
-            .collect::<std::collections::BTreeMap<_, _>>()
-    };
-    let kinds = keys_of(jojobot_domain::memory::kinds::shipped_declarations());
-    let types = keys_of(jojobot_mcp::seed::shipped_types());
-    rows.into_iter()
-        .filter(|(name, owner, key)| {
-            let (half, shipped) = match kinds.get(name) {
-                Some(keys) => ("kind", Some(keys)),
-                None => ("type", types.get(name)),
-            };
-            owner == half && shipped.is_some_and(|keys| !keys.contains(key))
-        })
-        .map(|(name, _, key)| format!("{name}.{key}"))
-        .collect()
 }
 
 /// **Every name this build ships**, kinds and types, kept apart from the list the
@@ -975,23 +828,6 @@ fn shipped_declarations() -> Vec<jojobot_domain::memory::types::DeclaredType> {
 mod tests {
     use super::*;
     use jiff::civil::date;
-
-    /// **Only a row a caller declared under a name the build ships, as the same half, for a
-    /// key the build does not ship itself, is a takeover.** A caller's own type, a caller's
-    /// type under a kind's name and a key the build now ships are not.
-    /// Sabotage: take every row of a shipped name, whether or not the build ships the key.
-    #[test]
-    fn only_a_takeover_of_a_shipped_name_is_named() {
-        let row = |name: &str, owner: &str, key: &str| (name.into(), owner.into(), key.into());
-        let taken = callers_keys_under_shipped_names(vec![
-            row("role", "kind", "laps"),
-            row("role", "type", "budget"),
-            row("somebodys", "type", "x"),
-            row("work", "kind", "commit"),
-            row("work", "kind", "laps"),
-        ]);
-        assert_eq!(taken, ["role.laps", "work.laps"]);
-    }
 
     use jojobot_adapters::testing::log_harness::LogHarness;
     use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
@@ -1032,7 +868,6 @@ mod tests {
             Why::Unmappable(
                 "merge numbers must run 1, 2, 3 without a gap: expected 3, found 5".into(),
             ),
-            Why::Log("an event this build cannot read".into()),
             Why::Refused("the ledger refused the batch: a handle nothing binds".into()),
         ];
         for why in &data {
@@ -1040,11 +875,10 @@ mod tests {
             assert!(!line.contains(retry), "a restart cannot heal this: {line}");
             assert!(line.contains("fails the same way"), "{line}");
             assert!(line.contains("Report this line"), "{line}");
-            let fix = match why {
-                Why::Log(_) => "a build that reads it",
-                _ => "a build that imports this row",
-            };
-            assert!(line.contains(fix), "the step is a build: {line}");
+            assert!(
+                line.contains("a build that imports this row"),
+                "the step is a build: {line}"
+            );
             // Whole words, so a step that says "edit" is caught and a word that
             // merely contains one is not.
             let lowered = line.to_lowercase();
@@ -1348,9 +1182,6 @@ mod tests {
         let (mut store, _) = Dolt::ready(&scratch.0, free_port())
             .await
             .expect("the store comes up");
-        jojobot_adapters::testing::legacy_import_tables(store.pool())
-            .await
-            .expect("the recorded legacy tables");
         begin_a_fresh_log(
             &Writer::default(),
             store.pool(),
@@ -1363,7 +1194,6 @@ mod tests {
         jojobot_adapters::testing::open_seam(&writer, store.pool()).await;
         reconcile_claims_supply(
             &writer,
-            &store,
             &view("view:board", Some("view:loops")),
             &memory.reads,
             &Clock::Real,

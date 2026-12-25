@@ -122,7 +122,7 @@ async fn every_teaching_write_dropped(
         release: Default::default(),
         reads: 0.into(),
     });
-    let folded = LoggedTeachings::open(store.clone(), &[])
+    let folded = LoggedTeachings::open(store.clone())
         .await
         .unwrap()
         .with_writer(writer.clone());
@@ -137,7 +137,7 @@ async fn every_teaching_write_dropped(
     assert!(cancelled, "first_contact: the call is cancelled");
     store.release.notify_one();
     writer.drain().await;
-    let replay = LoggedTeachings::open(log.clone(), &[]).await.unwrap();
+    let replay = LoggedTeachings::open(log.clone()).await.unwrap();
     assert_eq!(
         replay.taught().await.unwrap(),
         Some(vec![(sid.clone(), "claims".to_string())])
@@ -155,7 +155,7 @@ async fn every_teaching_write_dropped(
     assert!(cancelled, "forget: the call is cancelled");
     store.release.notify_one();
     writer.drain().await;
-    let replay = LoggedTeachings::open(log, &[]).await.unwrap();
+    let replay = LoggedTeachings::open(log).await.unwrap();
     assert_eq!(
         replay.taught().await.unwrap(),
         Some(vec![(other, "claims".to_string())])

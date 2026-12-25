@@ -649,26 +649,3 @@ async fn a_position_another_writer_took_is_refused_by_the_store() {
     writer.drain().await;
     server.stop().await;
 }
-
-/// **The import reads every mark with its own taught_at**, including a run with
-/// no session card.
-#[tokio::test]
-async fn the_marks_come_back_with_their_times() {
-    let (_scratch, mut server, pool, log, writer) = fixture().await;
-    sqlx::query("INSERT INTO session_teaching (sid, domain, taught_at) VALUES ('homer', 'claims', '2026-01-01T00:00:00Z')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    let marks = crate::teaching_log::import_marks(&pool).await.unwrap();
-    assert_eq!(
-        marks,
-        [crate::teaching_log::Mark {
-            sid: jojobot_domain::session::Sid("homer".into()),
-            domain: "claims".into(),
-            taught_at: "2026-01-01T00:00:00Z".parse().unwrap(),
-        }]
-    );
-    drop(log);
-    writer.drain().await;
-    server.stop().await;
-}

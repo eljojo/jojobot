@@ -144,10 +144,7 @@ async fn seed_the_teaching_marks_through_the_log(
             .await
             .expect("the event log opens"),
     ));
-    let rows = jojobot_adapters::teaching_log::import_marks(pool)
-        .await
-        .expect("the teaching rows read back");
-    let ledger = LoggedTeachings::open(log, &rows)
+    let ledger = LoggedTeachings::open(log)
         .await
         .expect("the teaching ledger opens over the recording");
     for (sid, taught_at) in TEACHING_MARKS {
@@ -1357,11 +1354,35 @@ async fn assert_the_ledger_ends_whole(state_dir: &std::path::Path, git_ref: &str
     );
 }
 
+/// One teaching mark, as a row of `session_teaching` or the log holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Mark {
+    sid: jojobot_domain::session::Sid,
+    domain: String,
+    taught_at: jiff::Timestamp,
+}
+
+/// The marks an earlier release kept as rows.
+async fn teaching_rows(pool: &sqlx::MySqlPool) -> Vec<Mark> {
+    let rows: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT sid, domain, taught_at FROM session_teaching ORDER BY sid, domain")
+            .fetch_all(pool)
+            .await
+            .expect("the teaching rows read back");
+    rows.into_iter()
+        .map(|(sid, domain, taught_at)| Mark {
+            sid: jojobot_domain::session::Sid(sid),
+            domain,
+            taught_at: taught_at.parse().expect("a row's mark time parses"),
+        })
+        .collect()
+}
+
 /// **The marks the teaching log holds**, folded in order: a clear drops its
 /// run's marks, a mark recorded again takes the newer time, and the result is
 /// ordered by key as the rows read.
-async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<jojobot_adapters::teaching_log::Mark> {
-    use jojobot_adapters::teaching_log::{Mark, codec};
+async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<Mark> {
+    use jojobot_adapters::teaching_log::codec;
     use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
     use jojobot_domain::log::{LogStore, Position};
     use jojobot_domain::teaching::events::TeachingEvent;
@@ -1486,9 +1507,7 @@ async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
         cleared,
         "ageing preserves the clear payload"
     );
-    let rows = jojobot_adapters::teaching_log::import_marks(&pool)
-        .await
-        .expect("the teaching rows read back");
+    let rows = teaching_rows(&pool).await;
     let logged = the_logged_marks(&pool).await;
     for (sid, taught_at) in TEACHING_MARKS
         .into_iter()
@@ -1520,10 +1539,7 @@ async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
 /// **A run a row names has in the log the marks its rows hold and no others.** The
 /// log may hold marks of runs no row holds; a stray or moved mark of a run a row
 /// does name is a disagreement the old equality caught.
-fn assert_no_other_mark_of_a_run_a_row_names(
-    logged: &[jojobot_adapters::teaching_log::Mark],
-    rows: &[jojobot_adapters::teaching_log::Mark],
-) {
+fn assert_no_other_mark_of_a_run_a_row_names(logged: &[Mark], rows: &[Mark]) {
     let strays: Vec<_> = logged
         .iter()
         .filter(|mark| rows.iter().any(|row| row.sid == mark.sid) && !rows.contains(mark))
@@ -1546,9 +1562,7 @@ async fn assert_the_teaching_marks_cover_the_rows(
     git_ref: &str,
 ) {
     let mut store = open_the_store(state_dir, store_port).await;
-    let rows = jojobot_adapters::teaching_log::import_marks(store.pool())
-        .await
-        .expect("the teaching rows read back");
+    let rows = teaching_rows(store.pool()).await;
     let imported = the_logged_marks(store.pool()).await;
     // **Not empty, so the equality below can fail**, and each seeded mark keeps
     // its own time: the restore seeds two, and the recording may hold marks of

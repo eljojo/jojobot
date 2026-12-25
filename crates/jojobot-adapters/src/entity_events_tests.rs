@@ -1111,45 +1111,6 @@ async fn the_fold_reads_the_thought_writers_of_a_thing_of_an_archived_kind() {
     world.server.stop().await;
 }
 
-/// **A legacy entity fixture emits nothing**: importing the rows remains the
-/// act that puts a preexisting entity in the log.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn legacy_entity_rows_are_written_without_claims_events() {
-    let mut world = world("entity-events-bare-commits").await;
-    let handle = id("person:homer");
-    let held = || async {
-        world
-            .writer
-            .shared_log(&world.store)
-            .read_from(jojobot_domain::log::Position(1), 1000)
-            .await
-            .expect("the log reads")
-            .iter()
-            .map(|batch| batch.members().len())
-            .sum::<usize>()
-    };
-    let before = held().await;
-    crate::testing::legacy::seed_entity_rows(
-        &world.store,
-        NewEntity::new(handle.clone(), "Homer", "fixture"),
-    )
-    .await
-    .expect("legacy entity rows");
-    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entity WHERE id = ?")
-        .bind(handle.as_str())
-        .fetch_one(&world.store)
-        .await
-        .expect("the count reads");
-    assert_eq!(rows, 1, "the legacy fixture did not commit");
-    assert_eq!(
-        held().await,
-        before,
-        "the legacy fixture put something in the log"
-    );
-    world.writer.drain().await;
-    world.server.stop().await;
-}
-
 /// **A write made after a merge, through the verbs, leaves what the State holds of each
 /// thing what a fold of its writes makes**: a claim written under the folded handle, a
 /// claim the merge moved revised under the address it had, and a claim written on the

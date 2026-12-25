@@ -1571,7 +1571,7 @@ async fn dolt_satisfies_the_teaching_contract() {
             .await
             .expect("the writer log opens");
         prepared.push(
-            LoggedTeachings::open(Arc::new(log), &[])
+            LoggedTeachings::open(Arc::new(log))
                 .await
                 .expect("the teaching log opens"),
         );
@@ -2327,15 +2327,6 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
             (t0 + jiff::SignedDuration::from_mins(6)).to_string()
         )],
         "the home holds one row, filed under the role's storage key, with the renewed moment"
-    );
-    let rows: Vec<(String,)> = sqlx::query_as("SELECT id FROM entity WHERE badge = ?")
-        .bind(key.as_str())
-        .fetch_all(&pool)
-        .await
-        .expect("the entity rows read");
-    assert!(
-        rows.is_empty(),
-        "an entity row answers to the key: {rows:?}"
     );
 }
 
@@ -3206,12 +3197,6 @@ async fn the_operators_name_on_a_supplied_record_reads_and_screens_over_the_real
         &opened.reads,
     )
     .await;
-
-    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entity WHERE id = 'view:loops'")
-        .fetch_one(&pool)
-        .await
-        .expect("the entity table reads");
-    assert_eq!(rows, 0, "the overlay is keys on the handle, never a row");
 
     store.stop().await;
 }

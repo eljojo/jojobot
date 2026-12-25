@@ -1,29 +1,26 @@
-//! **The boot passes over the claims log.** It begins a fresh log from the
-//! supply list of the build, tells whether a log already holds an import, and
+//! **The boot passes over the claims log.** It begins a log over an empty store,
+//! tells which imports a log has not finished, and
 //! reconciles the supply list, the shipped declarations and the kinds with the
 //! log at every start. Each runs as a job of the writer, so the log head is the
 //! one every family shares. A refusal appends nothing: a crash loop is the cost
 //! of silent damage in the log.
 
 use jiff::Timestamp;
-use jojobot_domain::log::Position;
 use jojobot_domain::log::claims::import::import_completed;
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::types::DeclaredType;
 use sqlx::MySqlPool;
 
-use crate::claims_log::codec;
-use crate::replica::READ_BOUND;
 use crate::writer::{Writer, sql};
 
 /// What one call did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Imported {
-    /// The log held no claims event, and now holds this many.
+    /// The store was empty, and its log now holds this many claims records.
     Done { events: usize },
-    /// The log already held a claims event. Nothing was read or written.
-    AlreadyDone,
+    /// The store holds a log or the tables of an earlier release. Nothing was written.
+    NotEmpty,
 }
 
 /// Why the import appended nothing.
@@ -32,11 +29,6 @@ pub enum ClaimsImportError {
     /// The store or the log could not be read or written.
     #[error("the claims import could not reach the store: {0}")]
     Store(String),
-    /// The log holds a claims event this build cannot decode: a member of a stored
-    /// batch the import or the reconcile reads back. A batch the seam refuses to
-    /// stage is [`Self::Refused`], and a failure to reach the log is [`Self::Store`].
-    #[error("the log holds a claims event the import cannot read: {0}")]
-    Log(String),
     /// The rows do not map to events.
     #[error("the stored rows do not map to claims events: {0}")]
     Unmappable(String),
@@ -50,9 +42,8 @@ pub enum ClaimsImportError {
 
 impl ClaimsImportError {
     /// **Whether starting again can pass.** A failure to reach the store or the log
-    /// may be gone on the next start; a row the import will not take, or an event
-    /// the build cannot read, fails the same way on every start until a build that
-    /// takes it.
+    /// may be gone on the next start; a row the import will not take fails the same
+    /// way on every start until a build that takes it.
     pub fn heals_on_restart(&self) -> bool {
         crate::writer::sql::StoreError::unknown(self)
     }
@@ -62,7 +53,7 @@ impl ClaimsImportError {
 /// refusing the batch is a row this build will not take: a restart fails the same
 /// way until a build that takes it. A failed read or write of the log, a batch
 /// whose commit is unknown and another writer's position are failures to reach the
-/// store, which a restart may heal. None of them is an event the build cannot read.
+/// store, which a restart may heal.
 fn seam_failed(error: crate::ledger_log::LedgerError) -> ClaimsImportError {
     use crate::ledger_log::LedgerError;
     match error {
@@ -89,12 +80,14 @@ fn log_failed(error: jojobot_domain::log::LogError) -> ClaimsImportError {
     ClaimsImportError::Store(error.to_string())
 }
 
-/// **Does the log hold a claims event?** The one test of "the import is done",
-/// shared by the import and by the boot that picks its write order from it. A
-/// member of another family is skipped; one of this family that cannot be read
-/// fails the call, because importing over a log this build cannot read would
-/// write the rows twice.
-async fn log_holds_an_import(writer: &Writer, pool: &sql::Pool) -> Result<bool, ClaimsImportError> {
+/// **Is the store empty?** Its log holds no batch, and it holds no table but the ones
+/// the baseline of this build makes. A store an earlier release served holds that
+/// release's tables.
+async fn store_is_empty(
+    writer: &Writer,
+    pool: &sql::Pool,
+    tables: &MySqlPool,
+) -> Result<bool, ClaimsImportError> {
     let log = writer.shared_log(pool);
     // The head is read on the writer's connection, which takes the one-writer
     // lock first, as the ledger seam's open does.
@@ -103,60 +96,49 @@ async fn log_holds_an_import(writer: &Writer, pool: &sql::Pool) -> Result<bool, 
         .begin()
         .await
         .map_err(|e| ClaimsImportError::Store(sql::why(&e)))?;
-    let settled = log.settle(&mut tx).await;
+    let head = match log.settle(&mut tx).await {
+        Ok(()) => log.head_in(&mut tx).await,
+        Err(error) => Err(error),
+    };
     let _ = tx.rollback().await;
-    settled.map_err(log_failed)?;
-
-    let mut from = Position::default();
-    loop {
-        // Each batch is decoded only when reached, so the first claims event ends the
-        // read before any batch after it in the page is decoded.
-        let batches = log
-            .undecoded_from(from, READ_BOUND)
-            .await
-            .map_err(log_failed)?;
-        let Some(last) = batches.last().map(|batch| batch.last()) else {
-            return Ok(false);
-        };
-        for batch in &batches {
-            for member in batch.decode().map_err(log_failed)?.members() {
-                if codec::decode_own(member)
-                    .map_err(|e| ClaimsImportError::Log(e.to_string()))?
-                    .is_some()
-                {
-                    return Ok(true);
-                }
-            }
-        }
-        from = last;
+    if head.map_err(log_failed)? > 0 {
+        return Ok(false);
     }
-}
-
-/// **Is the claims import already done?** Read before the repair passes run, so
-/// the boot knows whether a write of theirs is one the import will take in.
-pub async fn claims_import_done(
-    writer: &Writer,
-    pool: &MySqlPool,
-) -> Result<bool, ClaimsImportError> {
-    let pool = sql::Pool::from(pool.clone());
-    let owner = writer.clone();
-    writer
-        .run(async move { log_holds_an_import(&owner, &pool).await })
-        .await
-}
-
-/// **Does the store hold memory rows?** A thing or a claim in the memory tables. A fresh
-/// store holds none; a store a build that kept the memory rows served holds some. Read
-/// beside [`claims_import_done`]: rows with no import in the log is a store this line
-/// refuses to boot.
-pub async fn memory_rows_held(pool: &MySqlPool) -> Result<bool, ClaimsImportError> {
-    let held: i64 = sqlx::query_scalar(
-        "SELECT (EXISTS(SELECT 1 FROM entity) OR EXISTS(SELECT 1 FROM fact)) + 0",
+    let others: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM information_schema.tables
+         WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'
+           AND table_name NOT IN ('event_log', 'log_snapshot', 'role_lease_heartbeat',
+                                  'schema_migration', 'schema_migration_begun')
+           AND table_name NOT LIKE 'dolt\\_%'",
     )
-    .fetch_one(pool)
+    .fetch_one(tables)
     .await
     .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
-    Ok(held != 0)
+    Ok(others == 0)
+}
+
+/// **The imports the log does not hold finished**, by name. Every store but an empty
+/// one was converted by the release before this one, so all three are finished.
+pub fn unfinished_imports(writer: &Writer) -> Result<Vec<&'static str>, ClaimsImportError> {
+    let mut unfinished = Vec::new();
+    let read = writer.seam().map(|seam| {
+        seam.lend_now(&mut |view| {
+            unfinished = [
+                ("claims", view.claims.import_completed()),
+                ("mail", view.mail.import_completed()),
+                ("sessions", view.sessions.import_completed()),
+            ]
+            .into_iter()
+            .filter_map(|(name, finished)| (!finished).then_some(name))
+            .collect();
+        })
+    });
+    match read {
+        Some(()) => Ok(unfinished),
+        None => Err(ClaimsImportError::Store(
+            "the event log is not open on this writer".into(),
+        )),
+    }
 }
 
 /// **The seam stages the import**, under the id it reads as a completed import:
@@ -196,11 +178,9 @@ async fn stage_the_import(
     }
 }
 
-/// **Begin a fresh log** for a store that holds no rows to import: the log holds
-/// the supply identity of each record the build supplies and the event that says
-/// the import ran to its end, so the claims State answers from the first read.
-/// Appends nothing when the log already holds a claims event. It reads no table and
-/// imports nothing.
+/// **Begin the log of an empty store**: one batch with the supply identity of each
+/// record the build supplies and the events that say the claims, mail and sessions
+/// are complete. Appends nothing to a store that is not empty. It reads no row.
 pub async fn begin_a_fresh_log(
     writer: &Writer,
     pool: &MySqlPool,
@@ -208,13 +188,14 @@ pub async fn begin_a_fresh_log(
     at: Timestamp,
 ) -> Result<Imported, ClaimsImportError> {
     refuse_two_records_with_one_first_handle(supplied)?;
+    let tables = pool.clone();
     let pool = sql::Pool::from(pool.clone());
     let owner = writer.clone();
     let supplied = supplied.clone();
     writer
         .run(async move {
-            if log_holds_an_import(&owner, &pool).await? {
-                return Ok(Imported::AlreadyDone);
+            if !store_is_empty(&owner, &pool, &tables).await? {
+                return Ok(Imported::NotEmpty);
             }
             let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
             let mut events = jojobot_domain::log::claims::supplied::reconcile(
@@ -228,45 +209,6 @@ pub async fn begin_a_fresh_log(
             Ok(Imported::Done { events: mapped })
         })
         .await
-}
-
-/// **[`begin_a_fresh_log`] that refuses a store holding a row to import**
-/// ([`ClaimsImportError::Unmappable`]): a log begun over such a row would omit it
-/// without a word. Its guard asks the retained memory tables whether they hold
-/// rows without decoding those rows.
-/// Every test store begins its log through this; the serving boot does not.
-#[cfg(any(test, feature = "testing"))]
-pub async fn begin_a_fresh_log_of_an_empty_store(
-    writer: &Writer,
-    pool: &MySqlPool,
-    supplied: &Provisions,
-    at: Timestamp,
-) -> Result<Imported, ClaimsImportError> {
-    let held: i64 = sqlx::query_scalar(
-        "SELECT (EXISTS(SELECT 1 FROM entity)
-              OR EXISTS(SELECT 1 FROM entity_alias)
-              OR EXISTS(SELECT 1 FROM entity_former_handle)
-              OR EXISTS(SELECT 1 FROM entity_write)
-              OR EXISTS(SELECT 1 FROM fact)
-              OR EXISTS(SELECT 1 FROM fact_event_metadata)
-              OR EXISTS(SELECT 1 FROM fact_event_ref)
-              OR EXISTS(SELECT 1 FROM fact_stands_for)
-              OR EXISTS(SELECT 1 FROM fact_write)
-              OR EXISTS(SELECT 1 FROM field_link)
-              OR EXISTS(SELECT 1 FROM field_write)
-              OR EXISTS(SELECT 1 FROM merge_event)
-              OR EXISTS(SELECT 1 FROM type_field)
-              OR EXISTS(SELECT 1 FROM type_write)) + 0",
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
-    if held != 0 {
-        return Err(ClaimsImportError::Unmappable(
-            "the database holds rows to import, and a fresh log would omit them".into(),
-        ));
-    }
-    begin_a_fresh_log(writer, pool, supplied, at).await
 }
 
 /// **Reconcile the build's supply list with the log, every boot.** The import made
@@ -421,37 +363,6 @@ mod tests {
                 .iter()
                 .any(|entity| entity.id == id)
         );
-    }
-
-    #[tokio::test]
-    async fn a_baseline_store_with_a_memory_row_is_refused_before_its_log_begins() {
-        let pool = crate::testing::shared_database("baseline_populated_guard")
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO entity (id, kind, name, source, boot, prose) VALUES ('thing:alpha', 'thing', 'Alpha', 'fixture', 'on-demand', '')")
-            .execute(&pool).await.unwrap();
-        let writer = Writer::default();
-        let refused = begin_a_fresh_log_of_an_empty_store(
-            &writer,
-            &pool,
-            &Provisions::default(),
-            Timestamp::UNIX_EPOCH,
-        )
-        .await
-        .expect_err("a fresh log must not discard the stored row");
-        assert!(matches!(refused, ClaimsImportError::Unmappable(_)));
-        let name: String = sqlx::query_scalar("SELECT name FROM entity WHERE id = 'thing:alpha'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(name, "Alpha");
-        let events: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM event_log WHERE first_position IS NOT NULL")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(events, 0);
-        writer.drain().await;
     }
 
     /// **The boot reconcile commits through the log port**, as every other write does, so it

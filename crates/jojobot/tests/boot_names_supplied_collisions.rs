@@ -79,12 +79,6 @@ async fn a_boot_names_the_stored_row_under_a_supplied_handle_and_no_other() {
         .written()
         .expect("nothing supplies the handle yet");
     world.writer().drain().await;
-    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entity")
-        .fetch_one(server.pool())
-        .await
-        .expect("the old entity table answers");
-    assert_eq!(rows, 0, "the view exists only in the log");
-
     let kept = Kept::default();
     let guard = tracing::subscriber::set_default(jojobot::logging::logging(
         kept.clone(),

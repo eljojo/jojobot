@@ -1,10 +1,9 @@
-//! **The newest stamp the store holds from a day on, read across every table
-//! that keeps one.**
+//! **The newest stamp the replayed families hold from a day on.**
 //!
 //! A stated clock continues from this at boot, so the answer has to be the
-//! newest of all of them and not of the first table looked at, and a stamp on a
-//! later day is newer than any on the day. Each case writes the rows of the tables it
-//! needs, then asks the store.
+//! newest of all of them and not of the first one looked at, and a stamp on a
+//! later day is newer than any on the day. Each case writes through the log,
+//! then asks the State.
 
 use jiff::Timestamp;
 use jiff::civil::date;
@@ -17,21 +16,17 @@ use jojobot_domain::mailbox::{MailboxName, NewMessage};
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::session::{EntryId, NewEntry};
 
-async fn newest_stamp_from(
-    pool: &sqlx::MySqlPool,
+fn newest_stamp_from(
     writer: &jojobot_adapters::writer::Writer,
     day: jiff::civil::Date,
-) -> Result<Option<Timestamp>, sqlx::Error> {
-    let rows = jojobot_adapters::dolt::newest_row_stamp_from(pool, day)
-        .await
-        .unwrap();
+) -> Option<Timestamp> {
     let mut newest = None;
     assert!(
         writer
             .family_port()
-            .lend(&mut |view| newest = view.newest_stamp_from(day, rows))
+            .lend(&mut |view| newest = view.newest_stamp_from(day))
     );
-    Ok(newest)
+    newest
 }
 
 fn at(raw: &str) -> Timestamp {
@@ -52,18 +47,6 @@ async fn clock_writer(pool: &sqlx::MySqlPool) -> jojobot_adapters::writer::Write
     jojobot_adapters::claims_import::declare_the_kinds_once(&writer, Timestamp::UNIX_EPOCH)
         .await
         .expect("the shipped kinds");
-    jojobot_adapters::mail_import::import_mail_once(&writer, pool, &[], &[], Timestamp::UNIX_EPOCH)
-        .await
-        .expect("the empty mail import");
-    jojobot_adapters::session_import::import_sessions_once(
-        &writer,
-        pool,
-        &[],
-        &[],
-        Timestamp::UNIX_EPOCH,
-    )
-    .await
-    .expect("the empty sessions import");
     writer
 }
 
@@ -136,12 +119,9 @@ async fn entry(
 
 /// **The newest stamp on the day is found, wherever it sits.** The run began at
 /// ten, the entry on it was taken in at eleven, and a second run began at nine:
-/// the answer is the entry's stamp, which is in a different table from the
-/// other two. A stamp the day before, and a row the migration ledger wrote on
-/// the day, are not the answer.
+/// the answer is the entry's stamp. A stamp the day before is not the answer.
 #[tokio::test]
-async fn the_newest_stamp_from_a_day_is_read_across_tables_and_leaves_out_the_day_before_the_ledger_and_the_pass_record()
- {
+async fn the_newest_stamp_from_a_day_is_read_across_families_and_leaves_out_the_day_before() {
     let pool = shared_database("newest_stamp")
         .await
         .expect("a database of its own");
@@ -171,22 +151,7 @@ async fn the_newest_stamp_from_a_day_is_read_across_tables_and_leaves_out_the_da
     )
     .await;
     run(&writer, "nss3", at("2026-05-31T23:30:00Z")).await;
-    sqlx::query(
-        "INSERT INTO schema_migration (version, applied_at) VALUES ('0000_ledger', '2026-06-01T23:59:59Z')",
-    )
-    .execute(&pool)
-    .await
-    .expect("a ledger row");
-    sqlx::query(
-        "INSERT INTO store_pass (name, finished_at) VALUES ('probe_pass', '2026-06-01T23:59:58Z')",
-    )
-    .execute(&pool)
-    .await
-    .expect("a pass record row");
-
-    let newest = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
-        .await
-        .expect("the store answers");
+    let newest = newest_stamp_from(&writer, date(2026, 6, 1));
 
     assert_eq!(newest, Some(at("2026-06-01T11:00:00.5Z")));
 }
@@ -204,14 +169,10 @@ async fn a_stamp_on_a_later_day_is_the_newest_and_a_store_with_only_the_day_answ
     let writer = clock_writer(&pool).await;
     bot(&writer).await;
     run(&writer, "nss5", at("2026-06-01T10:00:00Z")).await;
-    let only_the_day = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
-        .await
-        .expect("the store answers");
+    let only_the_day = newest_stamp_from(&writer, date(2026, 6, 1));
     run(&writer, "nss6", at("2026-06-02T01:00:00Z")).await;
 
-    let with_a_later_day = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
-        .await
-        .expect("the store answers");
+    let with_a_later_day = newest_stamp_from(&writer, date(2026, 6, 1));
 
     assert_eq!(only_the_day, Some(at("2026-06-01T10:00:00Z")));
     assert_eq!(with_a_later_day, Some(at("2026-06-02T01:00:00Z")));
@@ -229,20 +190,17 @@ async fn a_store_stamped_only_before_the_day_has_no_newest_stamp() {
     bot(&writer).await;
     run(&writer, "nss4", at("2026-05-31T23:00:00Z")).await;
 
-    let newest = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
-        .await
-        .expect("the store answers");
+    let newest = newest_stamp_from(&writer, date(2026, 6, 1));
 
     assert_eq!(newest, None);
 }
 
-/// **A push is chased on the wall clock, so the rows that chase it are not
-/// stamps of the day being acted out.** The outbox is written on the real clock
-/// because its window and its retries are real time. On a store a server acting
-/// out an earlier day restarts over, those stamps are later than the day, and a
-/// scan that counted them would carry the stated clock out of its day. The
-/// message posted on the stated day is the control: it is the answer, so the
-/// scan still reads the table it sits in.
+/// **A push is chased on the wall clock, so what chases it is not a stamp of the
+/// day being acted out.** The outbox is written on the real clock because its
+/// window and its retries are real time. On a store a server acting out an
+/// earlier day restarts over, those stamps are later than the day, and a read
+/// that counted them would carry the stated clock out of its day. The message
+/// posted on the stated day is the control: it is the answer.
 #[tokio::test]
 async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day() {
     let pool = shared_database("newest_stamp_push")
@@ -313,9 +271,7 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
         );
     }));
 
-    let newest = newest_stamp_from(&pool, &writer, date(2026, 6, 1))
-        .await
-        .expect("the store answers");
+    let newest = newest_stamp_from(&writer, date(2026, 6, 1));
 
     assert_eq!(newest, Some(at("2026-06-01T10:00:00Z")));
 }

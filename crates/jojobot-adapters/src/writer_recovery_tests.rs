@@ -12,7 +12,7 @@ use jojobot_domain::teaching::Teachings;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 use tokio::sync::Notify;
 
-use crate::teaching_log::{LoggedTeachings, Mark};
+use crate::teaching_log::LoggedTeachings;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{
     Append, LogError, LogStore, Position, SealedBatch, ValidatedSnapshot, Validity,
@@ -62,20 +62,13 @@ impl LogStore for AfterCommit {
 }
 
 async fn after_commit_ledger(store: Arc<AfterCommit>) -> LoggedTeachings {
-    let marks: Vec<_> = store
-        .store
-        .taught()
-        .await
-        .unwrap()
-        .unwrap()
-        .into_iter()
-        .map(|(sid, domain)| Mark {
-            sid,
-            domain,
-            taught_at: Timestamp::UNIX_EPOCH,
-        })
-        .collect();
-    let ledger = LoggedTeachings::open(store.clone(), &marks).await.unwrap();
+    let ledger = LoggedTeachings::open(store.clone()).await.unwrap();
+    for (sid, domain) in store.store.taught().await.unwrap().unwrap() {
+        ledger
+            .first_contact(&sid, &domain, Timestamp::UNIX_EPOCH)
+            .await
+            .unwrap();
+    }
     store.armed.store(true, Ordering::SeqCst);
     ledger
 }
@@ -238,19 +231,17 @@ impl jojobot_domain::log::LogStore for ReadCountingLog {
 /// recorded once it ends.
 #[tokio::test]
 async fn writer_recovery_a_known_teaching_read_passes_a_pending_write_on_the_served_ledger() {
-    use crate::teaching_log::{LoggedTeachings, Mark};
     let log = Arc::new(ReadCountingLog::default());
     let writer = crate::writer::Writer::default();
     let control = Sid("betaqq".into());
-    let marks = [Mark {
-        sid: control.clone(),
-        domain: "claims".into(),
-        taught_at: Timestamp::UNIX_EPOCH,
-    }];
-    let ledger = LoggedTeachings::open(log.clone(), &marks)
+    let ledger = LoggedTeachings::open(log.clone())
         .await
         .expect("the ledger opens")
         .with_writer(writer.clone());
+    ledger
+        .first_contact(&control, "claims", Timestamp::UNIX_EPOCH)
+        .await
+        .expect("seed control");
 
     // An unrelated write owns the writer until the case lets it go.
     let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));

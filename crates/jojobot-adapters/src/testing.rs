@@ -500,7 +500,7 @@ async fn begin_the_log(
     supplied: &jojobot_domain::memory::owned::Provisions,
 ) {
     let writer = crate::writer::Writer::default();
-    crate::claims_import::begin_a_fresh_log_of_an_empty_store(
+    crate::claims_import::begin_a_fresh_log(
         &writer,
         pool,
         supplied,
@@ -593,17 +593,6 @@ impl TestStore {
             std::sync::Arc::new(|| Ok(())),
         );
         let writes = folded.writes(jojobot_domain::clock::Clock::Real, &home);
-        let known = reads.list_entities(None).expect("the mail owners read");
-        let former = reads.former_handles();
-        crate::mail_import::import_mail_once(
-            &folded.writer(),
-            pool,
-            &known,
-            &former,
-            jiff::Timestamp::now(),
-        )
-        .await
-        .expect("the mail family activates");
         let mail = std::sync::Arc::new(
             jojobot_domain::log::mail::Mail::over_log(
                 folded.writer().family_port(),
@@ -1197,38 +1186,8 @@ pub fn split_sql_statements(dump: &str) -> Vec<String> {
     statements
 }
 
-/// **The helpers of a case whose subject is the rows themselves**: it plants the
-/// shapes a store from an earlier build holds, for refusal and family-import cases.
-/// A case that is not about the rows opens a [`TestStore`], which begins a fresh log.
-/// Mail and session import cases still read these rows.
+/// **What an earlier release put in the log**, for a case about a store it served.
 pub mod legacy {
-    /// The declaration keys an older release left in `type_field`, before import.
-    /// Kind objects are seeded separately in the log after that import.
-    pub async fn seed_declaration_rows(
-        pool: &sqlx::MySqlPool,
-        token: &str,
-        origin: jojobot_domain::memory::types::Origin,
-        keys: &[jojobot_domain::memory::types::Field],
-    ) -> Result<(), sqlx::Error> {
-        for (ordinal, field) in keys.iter().enumerate() {
-            sqlx::query(
-                "INSERT INTO type_field (type_name, key_name, ordinal, holds, folds, origin, owner, required, one_of)
-                 VALUES (?, ?, ?, ?, ?, ?, 'kind', ?, ?)",
-            )
-            .bind(token)
-            .bind(&field.key)
-            .bind(ordinal as i64 + 1)
-            .bind(field.holds_token())
-            .bind(field.folds.as_token())
-            .bind(origin.as_token())
-            .bind(field.required)
-            .bind(field.one_of_cell())
-            .execute(pool)
-            .await?;
-        }
-        Ok(())
-    }
-
     /// Put the kind object a preceding release already wrote into the log.
     pub async fn seed_kind_in_log(
         pool: &sqlx::MySqlPool,
@@ -1267,66 +1226,6 @@ pub mod legacy {
         }
         writer.drain().await;
         Ok(())
-    }
-
-    /// Seed the legacy rows an importing or repairing boot reads, without emitting
-    /// claims events. Call before opening a writer over this database.
-    pub async fn seed_entity_rows(
-        pool: &sqlx::MySqlPool,
-        new: jojobot_domain::memory::NewEntity,
-    ) -> Result<jojobot_domain::memory::Entity, sqlx::Error> {
-        use jojobot_domain::memory::Entity;
-        let mut tx = pool.begin().await?;
-        let badge = jojobot_domain::handle::draw(6);
-        let ordinal: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM entity_write WHERE entity = ?",
-        )
-        .bind(new.id.as_str())
-        .fetch_one(&mut *tx)
-        .await?;
-        let parent: Option<String> = match &new.parent {
-            Some(parent) => {
-                sqlx::query_scalar("SELECT COALESCE(badge, id) FROM entity WHERE id = ?")
-                    .bind(parent.as_str())
-                    .fetch_one(&mut *tx)
-                    .await?
-            }
-            None => None,
-        };
-        let entity = Entity {
-            kind: new.id.kind().expect("a fixture handle has a declared kind"),
-            id: new.id,
-            name: new.name.trim().to_string(),
-            aliases: new.aliases.iter().map(|a| a.trim().to_string()).collect(),
-            source: new.source.trim().to_string(),
-            crm: new.crm.map(|c| c.trim().to_string()),
-            parent: new.parent,
-            boot: new.boot,
-            badge: Some(badge.clone()),
-            archived: None,
-            merged_into: None,
-            folded_names: Vec::new(),
-        };
-        sqlx::query("INSERT INTO entity (id, kind, name, source, crm, parent, boot, prose, badge) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)")
-        .bind(entity.id.as_str()).bind(entity.kind.as_token()).bind(&entity.name)
-        .bind(&entity.source).bind(&entity.crm).bind(&parent).bind(entity.boot.as_token())
-        .bind(&badge).execute(&mut *tx).await?;
-        for (ordinal, alias) in entity.aliases.iter().enumerate() {
-            sqlx::query("INSERT INTO entity_alias (entity, ordinal, alias) VALUES (?, ?, ?)")
-                .bind(&badge)
-                .bind(ordinal as i64 + 1)
-                .bind(alias)
-                .execute(&mut *tx)
-                .await?;
-        }
-        sqlx::query("INSERT INTO entity_write (entity, ordinal, written_at, kind, name, source, crm, parent, boot, aliases, prose, badge, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)")
-        .bind(entity.id.as_str()).bind(ordinal).bind(jiff::Timestamp::now().to_string())
-        .bind(entity.kind.as_token()).bind(&entity.name).bind(&entity.source).bind(&entity.crm)
-        .bind(&parent).bind(entity.boot.as_token())
-        .bind(serde_json::to_string(&entity.aliases).expect("aliases are JSON"))
-        .bind(&badge).bind(new.session).execute(&mut *tx).await?;
-        tx.commit().await?;
-        Ok(entity)
     }
 }
 
@@ -1500,7 +1399,7 @@ mod tests {
                 .expect("the ledger is readable")
         };
         let fresh_ledger = ledger(fresh.clone()).await;
-        assert_eq!(fresh_ledger, ["0132_kind_leaves", "baseline-1"]);
+        assert_eq!(fresh_ledger, ["baseline-2"]);
         assert_eq!(
             fresh_ledger,
             ledger(templated.clone()).await,

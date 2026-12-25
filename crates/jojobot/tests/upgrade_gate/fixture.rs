@@ -1,10 +1,6 @@
 //! The cases that read the store the last deployed release recorded. `UPGRADE_FIXTURE_DIR`
 //! names it, so the bar finds every case that needs it by this module's prefix.
 use super::*;
-#[path = "mail_import_rows.rs"]
-mod mail_import_rows;
-#[path = "session_import_rows.rs"]
-mod session_import_rows;
 
 #[tokio::test]
 async fn the_current_binary_boots_on_the_last_deployed_store() {
