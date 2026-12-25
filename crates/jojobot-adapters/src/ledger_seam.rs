@@ -545,37 +545,34 @@ impl Seam {
                 return Ok(());
             }
             let (mut held, _hold) = self.lock_mut("catch_up_apply");
-            for batch in batches {
-                #[cfg(test)]
-                self.reread
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let batch = StoredBatch::read(&batch)
-                    .map_err(|error| LedgerError::Store(error.to_string()))?;
-                // Checked before any of it applies, so a batch a family refuses leaves the
-                // State as it was.
-                held.projection
-                    .check_members(
-                        batch
-                            .members
-                            .iter()
-                            .map(|(_, member)| member)
-                            .filter(|member| {
-                                matches!(member, Member::Mail(_) | Member::Sessions(_))
-                            }),
-                    )
-                    .map_err(|error| LedgerError::Store(error.to_string()))?;
-                held.apply(&batch)
-                    .map_err(|error| LedgerError::Store(error.to_string()))?;
-                if let Some(writer) = Writer::current() {
-                    // No write tells what a recovered batch touched.
-                    writer.publish(PublishedChange::Things {
-                        touched: Vec::new(),
-                        names_changed: true,
-                    });
-                    writer.publish(PublishedChange::Appended(Arc::new(batch)));
-                }
-            }
+            let result: Result<(), LedgerError> =
+                batches.into_iter().try_for_each(|batch| {
+                    #[cfg(test)]
+                    self.reread
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let batch = StoredBatch::read(&batch)
+                        .map_err(|error| LedgerError::Store(error.to_string()))?;
+                    // Checked before any of it applies, so a batch a family refuses leaves the
+                    // State as it was.
+                    held.projection
+                        .check_members(batch.members.iter().map(|(_, member)| member).filter(
+                            |member| matches!(member, Member::Mail(_) | Member::Sessions(_)),
+                        ))
+                        .map_err(|error| LedgerError::Store(error.to_string()))?;
+                    held.apply(&batch)
+                        .map_err(|error| LedgerError::Store(error.to_string()))?;
+                    if let Some(writer) = Writer::current() {
+                        // No write tells what a recovered batch touched.
+                        writer.publish(PublishedChange::Things {
+                            touched: Vec::new(),
+                            names_changed: true,
+                        });
+                        writer.publish(PublishedChange::Appended(Arc::new(batch)));
+                    }
+                    Ok(())
+                });
             held.refresh_working_on_writers();
+            result?;
         }
     }
 

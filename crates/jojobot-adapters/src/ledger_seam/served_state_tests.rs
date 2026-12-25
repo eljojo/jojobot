@@ -389,6 +389,15 @@ async fn replay_writer_map_refreshes_once_and_matches_live_writes() {
 /// A refused batch does not leave the preceding claims with an old writer map.
 #[tokio::test]
 async fn replay_page_error_refreshes_the_applied_claims() {
+    refused_replay_page(false).await;
+}
+
+#[tokio::test]
+async fn replay_claims_page_error_refreshes_the_applied_claims() {
+    refused_replay_page(true).await;
+}
+
+async fn refused_replay_page(settle: bool) {
     use jojobot_domain::log::{BatchId, LogStore, SealedBatch};
     use jojobot_domain::memory::{EntityId, NewFact};
     let (writes, live, log, person) = super::logstore_tests::writes_with_a_bot_and_homer().await;
@@ -415,14 +424,19 @@ async fn replay_page_error_refreshes_the_applied_claims() {
     )
     .unwrap();
     log.append(head, &refused).await.unwrap();
-    assert!(reader.catch_up().await.is_err());
+    if settle {
+        reader.lock_mut("test").0.claims_unreadable = Some("retry claims".into());
+        assert!(reader.settle_claims().await.is_err());
+    } else {
+        assert!(reader.catch_up().await.is_err());
+    }
     let mut served = None;
-    assert!(reader.lend_families(&mut |state| {
+    reader.lend_now(&mut |state| {
         served = Some(state.working_on_writers.clone());
-    }));
+    });
     assert_eq!(
         served.unwrap(),
         live.lock("test").0.projection.working_on_writers
     );
-    assert_eq!(reader.applied(), Some(head));
+    assert_eq!(reader.lock("test").0.claims_applied, head);
 }
