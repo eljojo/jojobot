@@ -108,13 +108,7 @@ pub fn refuses_boot(
                 bots.insert(subject.clone());
             }
             ClaimEvent::RecordCreated { record, claim }
-            | ClaimEvent::RecordRevised { record, claim }
-                if claim.status == memory::FactStatus::Active
-                    && claim
-                        .edge
-                        .as_ref()
-                        .is_none_or(|(shape, _)| shape != "connection") =>
-            {
+            | ClaimEvent::RecordRevised { record, claim } => {
                 let starred = events
                     .iter()
                     .rev()
