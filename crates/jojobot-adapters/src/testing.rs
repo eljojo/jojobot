@@ -1135,6 +1135,36 @@ pub async fn drop_receipt_fills(pool: &sqlx::MySqlPool) -> u64 {
     dropped
 }
 
+/// **Load a dump into the `jojobot` database of the store that serves on `port`,
+/// with the store's own client.** A dump holds binary values as raw bytes, such
+/// as a compressed snapshot, so it is not text and no statement of it can be a
+/// string. `home` holds the client's configuration.
+pub async fn load_dump(port: u16, home: &std::path::Path, dump: &std::path::Path) {
+    std::fs::create_dir_all(home).expect("a directory for the store tool's configuration");
+    let loaded = tokio::process::Command::new("dolt")
+        .env("DOLT_ROOT_PATH", home)
+        .args([
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &port.to_string(),
+            "--no-tls",
+        ])
+        .args(["--use-db", "jojobot", "sql", "--file"])
+        .arg(dump)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .expect("dolt sql runs");
+    assert!(
+        loaded.status.success(),
+        "loading {} failed: {}{}",
+        dump.display(),
+        String::from_utf8_lossy(&loaded.stdout),
+        String::from_utf8_lossy(&loaded.stderr)
+    );
+}
+
 /// **The statements of a dump, split at the semicolons that end one.** A `CREATE
 /// TABLE` spans many lines, so the dump is read as a stream rather than by line.
 /// A semicolon inside a single-quoted value ends nothing: the reader follows the

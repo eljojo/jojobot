@@ -2,11 +2,73 @@
 
 use std::path::Path;
 
+use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::testing::{
-    Scratch, free_port, schema_metadata as schema, split_sql_statements, start_unhurried,
+    Scratch, free_port, load_dump, schema_metadata as schema, start_unhurried,
 };
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Row};
+
+async fn restore_the_cut(store: &Dolt, fixture: &Path) {
+    let home = fixture.join("dolt-home");
+    load_dump(store.port(), &home, &fixture.join("doltdump.sql")).await;
+}
+
+/// **A recorded cut that holds bytes which are not text restores them**: a
+/// compressed snapshot is such a value, and the dump carries it raw.
+#[tokio::test]
+async fn a_cut_holding_bytes_that_are_not_text_restores() {
+    let body: Vec<u8> = (0..=u8::MAX).cycle().take(4096).collect();
+    let scratch = Scratch::new("binary-cut");
+    let db = scratch.0.join("db");
+    let mut source = start_unhurried(&db, free_port())
+        .await
+        .expect("a store to record");
+    sqlx::query("CREATE TABLE held (body longblob NOT NULL)")
+        .execute(source.pool())
+        .await
+        .expect("the table is made");
+    sqlx::query("INSERT INTO held VALUES (?)")
+        .bind(&body)
+        .execute(source.pool())
+        .await
+        .expect("the bytes are written");
+    source.stop().await;
+    let dumped = std::process::Command::new("dolt")
+        .env("DOLT_ROOT_PATH", &scratch.0)
+        .args(["dump", "-r", "sql", "-f", "-fn", "doltdump.sql"])
+        .current_dir(db.join("jojobot"))
+        .output()
+        .expect("dolt dump runs");
+    assert!(dumped.status.success(), "dolt dump failed");
+
+    let mut restored = start_unhurried(&scratch.0.join("restored"), free_port())
+        .await
+        .expect("a store to restore into");
+    restore_the_cut(&restored, &db.join("jojobot")).await;
+    let held: Vec<u8> = sqlx::query_scalar("SELECT body FROM held")
+        .fetch_one(restored.pool())
+        .await
+        .expect("the restored row reads");
+    restored.stop().await;
+    assert_eq!(held, body);
+}
+
+/// **A cut that does not restore whole stops the recording.**
+#[tokio::test]
+#[should_panic(expected = "doltdump.sql failed")]
+async fn a_cut_with_a_statement_the_store_refuses_does_not_restore() {
+    let scratch = Scratch::new("refused-cut");
+    std::fs::write(
+        scratch.0.join("doltdump.sql"),
+        "INSERT INTO `no_such_table` VALUES (1);\n",
+    )
+    .expect("the cut is written");
+    let restored = start_unhurried(&scratch.0.join("db"), free_port())
+        .await
+        .expect("a store to restore into");
+    restore_the_cut(&restored, &scratch.0).await;
+}
 
 #[tokio::test]
 #[ignore = "CI only, through scripts/record-baseline-schema"]
@@ -24,13 +86,7 @@ async fn record_the_baseline_schema() {
     let store = start_unhurried(&scratch.0.join("db"), free_port())
         .await
         .expect("a disposable store receives the cut");
-    let dump = std::fs::read_to_string(Path::new(&fixture).join("doltdump.sql")).unwrap();
-    for statement in split_sql_statements(&dump) {
-        sqlx::raw_sql(AssertSqlSafe(statement.as_str()))
-            .execute(store.pool())
-            .await
-            .expect("the cut fixture restores");
-    }
+    restore_the_cut(&store, Path::new(&fixture)).await;
     let pool = store.database("jojobot").await.unwrap();
     let held: Vec<String> =
         sqlx::query_scalar("SELECT version FROM schema_migration ORDER BY version")
