@@ -11,6 +11,69 @@ use super::boot::slug;
 use super::dsl::Story;
 use super::rule_seats::{fill_the_ceiling_with_a_charter, rule};
 
+#[tokio::test]
+async fn a_creation_without_settings_counts_an_unstored_rule_at_the_boot_limit() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let budget = 28_000_u64;
+    let creation = |width: u64, sets: bool| {
+        let mut args = json!({"kind":"bot","handle":"gamma","name":"Gamma",
+            "source":"user-named","aliases":["x".repeat(width as usize)]});
+        if sets {
+            args["sets"] = json!({"rank":"1"});
+        }
+        args
+    };
+    let large = s
+        .refused("add_entity", creation(budget, false))
+        .await
+        .json();
+    let width = budget - large["over"].as_u64().expect("the boot overage") + 1;
+    let refused = s.refused("add_entity", creation(width, false)).await.json();
+    assert_eq!(refused["floor"], budget + 1, "{refused}");
+    assert_eq!(refused["over"], 1, "{refused}");
+    s.refused("recall", json!({"subject":"bot:gamma"})).await;
+    let made = s.call("add_entity", creation(width, true)).await.json();
+    assert_eq!(made["id"], "bot:gamma", "{made}");
+    let weighed = s
+        .refused(
+            "set_charter",
+            json!({"bot":"bot:gamma","prose":"x".repeat(40_000)}),
+        )
+        .await
+        .json();
+    let charter = weighed["floor_parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|part| part["part"] == "charter")
+        .unwrap()["characters"]
+        .as_u64()
+        .unwrap();
+    let actual = weighed["floor"].as_u64().unwrap() - charter
+        + serde_json::Value::Null.to_string().chars().count() as u64;
+    assert!(
+        actual <= budget,
+        "the stored boot floor is {actual}: {weighed}"
+    );
+}
+
+#[tokio::test]
+async fn a_creation_whose_stored_boot_is_too_large_is_refused_with_or_without_settings() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    for sets in [false, true] {
+        let mut args = json!({"kind":"bot","handle":"gamma","name":"Gamma",
+            "source":"user-named","aliases":["x".repeat(28_000)]});
+        if sets {
+            args["sets"] = json!({"rank":"1"});
+        }
+        let refused = s.refused("add_entity", args).await.json();
+        let floor = refused["floor"].as_u64().expect("the boot floor refuses");
+        assert!(floor > 28_000, "{refused}");
+        assert_eq!(refused["over"].as_u64(), Some(floor - 28_000), "{refused}");
+        s.refused("recall", json!({"subject":"bot:gamma"})).await;
+    }
+}
+
 /// **An instance as heavy as a real one gets**: many bots, and one thing of each
 /// kind that can stand alone. The anonymous boot names every bot, so this is
 /// what takes room from the essay's remainder.
