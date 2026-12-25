@@ -33,7 +33,7 @@ jobs:
   # what decides its bytes, so this run grows it again, and a growth that a change
   # the key does not see has broken fails here.
   fresh-growth:
-    runs-on: nix
+    runs-on: nix-x86_64
     timeout-minutes: 90
     steps:
       - name: Runner cleanup

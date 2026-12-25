@@ -1082,11 +1082,17 @@ fn the_weekly_run_grows_the_store_afresh() {
             .collect()
     };
     let gate = read("pull-request.yml");
-    assert_eq!(
-        fixtures(&job),
-        fixtures(&workflow_job(&gate, "boot-store")),
-        "{job}"
-    );
+    let store = workflow_job(&gate, "boot-store");
+    assert_eq!(fixtures(&job), fixtures(&store), "{job}");
+    // **The cache of the grown store is per host**, so the job takes the runner
+    // label that the full runs take.
+    let runner = |job: &str| {
+        job.lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("runs-on:"))
+            .map(str::to_owned)
+    };
+    assert_eq!(runner(&job), runner(&store), "{job}");
 }
 
 /// A `cargo` that lists no test binary and succeeds at everything else. The
