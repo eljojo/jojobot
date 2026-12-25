@@ -104,6 +104,14 @@ impl BootView<'_> {
             Ok(boxes) => {
                 let mut owned: Vec<_> = boxes.into_iter().filter(|b| &b.owner == bot).collect();
                 if self.reads.is_none() {
+                    if owned.is_empty() {
+                        owned.push(Mailbox {
+                            name: MailboxName::named_for(bot),
+                            owner: bot.clone(),
+                            counts: Default::default(),
+                            quarantined: Vec::new(),
+                        });
+                    }
                     let former = state.former_handles();
                     for mailbox in &mut owned {
                         if former.iter().any(|former| {
