@@ -1271,11 +1271,6 @@ async fn a_member_named_by_its_number_is_read_through_the_fold() {
             .written()
             .expect("not blocked");
     }
-    sqlx::query("DELETE FROM field_write")
-        .execute(&pool)
-        .await
-        .expect("the rows are taken away");
-
     let read = folded
         .reads
         .fields(&EntityId(format!("{collection}/2")))

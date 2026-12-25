@@ -64,17 +64,6 @@ async fn row_counts(pool: &MySqlPool) -> Vec<(String, i64)> {
     counts
 }
 
-/// The rows of one table that belong to `thing`.
-async fn rows_of(pool: &MySqlPool, table: &str, column: &str, thing: &EntityId) -> i64 {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT COUNT(*) FROM `{table}` WHERE `{column}` = ?"
-    )))
-    .bind(thing.as_str())
-    .fetch_one(pool)
-    .await
-    .expect("the rows count")
-}
-
 /// A first claim that sets the thing's ceiling to `ceiling`, and one companion.
 fn creation(thing: &EntityId, ceiling: &str) -> (NewEntity, NewFact) {
     let mut first = NewFact::about(thing.clone(), "the first claim", date(2026, 10, 7));
@@ -137,11 +126,6 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
         before,
         "a refused batch changed the rows of some table"
     );
-    assert_eq!(
-        rows_of(&pool, "entity", "id", &thing).await,
-        0,
-        "the entity table holds a row of {thing} after a refused batch"
-    );
 
     // **The same creation with room for the companion makes all three**, so the
     // miss above is the refusal and not a handle this store turns away.
@@ -154,9 +138,8 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
         .expect("the creation is allowed")
         .written()
         .expect("nothing collides with it");
-    // The same reading sees the rows a creation makes, so the zero above is
-    // an absence and not a table this reading cannot see. The claims are events
-    // of the log and no row of a claim table.
+    // The same reading sees the rows a creation makes, so the equality above is
+    // no reading that cannot move. The claims are events of the log.
     let after = row_counts(&pool).await;
     let count = |counts: &[(String, i64)]| {
         counts

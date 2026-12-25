@@ -1380,11 +1380,14 @@ pub(crate) mod tests {
         let mut ours = Dolt::start(&free.0, free_port())
             .await
             .expect("a free port still starts");
-        assert!(
-            !crate::dolt::migrate::run(ours.pool())
-                .await
-                .expect("its schema is its own")
-                .is_empty(),
+        let held: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()",
+        )
+        .fetch_one(ours.pool())
+        .await
+        .expect("its tables read");
+        assert_eq!(
+            held, 0,
             "and the database it reached is empty, so it is not the first one"
         );
 
@@ -1684,13 +1687,9 @@ pub(crate) mod tests {
             .connect_lazy("mysql://root@127.0.0.1:1/nothing-is-there")
             .expect("a pool that will never answer");
 
-        let (mut store, applied) = Dolt::ready_marking_over(&path, free_port(), nowhere)
+        let (mut store, _) = Dolt::ready_marking_over(&path, free_port(), nowhere)
             .await
             .expect("the boot stands even when its boundary cannot be marked");
-        assert!(
-            !applied.is_empty(),
-            "the schema still applied, so the boot did its work"
-        );
         // …and the store it handed back is serving, not merely constructed.
         let served: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_log")
             .fetch_one(store.pool())
@@ -1721,11 +1720,7 @@ pub(crate) mod tests {
         let path = scratch.0.clone();
         let port = free_port();
 
-        let (mut first, applied) = Dolt::ready(&path, port).await.expect("the store comes up");
-        assert!(
-            !applied.is_empty(),
-            "a first boot applies the schema, which is the change this mark bounds"
-        );
+        let (mut first, _) = Dolt::ready(&path, port).await.expect("the store comes up");
         let after_boot = marks(first.pool()).await;
         assert!(
             after_boot.iter().any(|m| m == "server boot"),

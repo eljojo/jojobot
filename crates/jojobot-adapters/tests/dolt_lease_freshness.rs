@@ -310,10 +310,8 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
     );
 }
 
-/// **A renewal's change moment is the moment the home kept it**, and no version row
-/// of the role says so. The role's `entity_write` rows are taken out after the
-/// renewal, as a store that no longer writes them holds none, and the renewal the
-/// fold reads still carries the moment it was kept as its change.
+/// **A renewal's change moment is the moment the home kept it**: the renewal the fold
+/// reads carries that moment as its change.
 #[tokio::test]
 async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
     let pool = shared_database("leasechanged")
@@ -369,11 +367,6 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
         .await
         .expect("the renewal lands");
     assert!(renewed.written().is_some(), "the renewal was blocked");
-    sqlx::query("DELETE FROM entity_write")
-        .execute(&pool)
-        .await
-        .expect("the version rows are taken out");
-
     let kept = memory.home.renewals().await.expect("the renewals are read");
     assert_eq!(kept.len(), 1, "one renewal: {kept:?}");
     assert_eq!(
@@ -451,11 +444,10 @@ async fn a_renewal_on_a_stated_day_is_kept_on_that_day() {
     );
 }
 
-/// **A renewal writes no `entity_write` row.** The row was the signal the old change
-/// count read; the fold counts its own changes, and the lease read takes the moment
-/// the home kept, so the renewal leaves the version table as it was.
+/// **A renewal appends nothing to the log.** The fold counts its own changes, and the
+/// lease read takes the moment the home kept.
 #[tokio::test]
-async fn a_renewal_leaves_the_version_rows_of_the_role_as_they_were() {
+async fn a_renewal_appends_nothing_to_the_log() {
     let pool = shared_database("leaserowsstop")
         .await
         .expect("a database of this case's own");
@@ -495,13 +487,13 @@ async fn a_renewal_leaves_the_version_rows_of_the_role_as_they_were() {
         .expect("capture ok")
         .written()
         .expect("not blocked");
-    let versions = || async {
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM entity_write")
+    let logged = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM event_log")
             .fetch_one(&pool)
             .await
             .expect("a count")
     };
-    let before = versions().await;
+    let before = logged().await;
 
     let renewed = memory_writes
         .update_fact(
@@ -517,17 +509,13 @@ async fn a_renewal_leaves_the_version_rows_of_the_role_as_they_were() {
         .expect("the renewal lands");
     assert!(renewed.written().is_some(), "the renewal was blocked");
 
-    assert_eq!(
-        versions().await,
-        before,
-        "a renewal appended a version row of the role"
-    );
+    assert_eq!(logged().await, before, "a renewal appended to the log");
 }
 
-/// **The heartbeat home keeps a renewal in place with no version row.** The domain's
-/// write bodies renew through it, and a renewal leaves the version table as it was.
+/// **The heartbeat home keeps a renewal in place and appends nothing to the log.** The
+/// domain's write bodies renew through it.
 #[tokio::test]
-async fn the_heartbeat_home_keeps_a_renewal_in_place_without_a_version_row() {
+async fn the_heartbeat_home_keeps_a_renewal_in_place_without_appending() {
     use jojobot_domain::log::claims::lease_home::LeaseHome;
 
     let pool = shared_database("leasehomerows")
@@ -561,13 +549,13 @@ async fn the_heartbeat_home_keeps_a_renewal_in_place_without_a_version_row() {
             .expect("the State is read");
         object_key.as_str().to_string()
     };
-    let versions = || async {
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM entity_write")
+    let logged = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM event_log")
             .fetch_one(&pool)
             .await
             .expect("a count")
     };
-    let before = versions().await;
+    let before = logged().await;
 
     let home = memory.home.clone();
     let moment = jiff::Timestamp::now().to_string();
@@ -581,11 +569,7 @@ async fn the_heartbeat_home_keeps_a_renewal_in_place_without_a_version_row() {
         .await
         .expect("the home holds the renewal");
     assert_eq!(kept, moment, "the renewal is on the home");
-    assert_eq!(
-        versions().await,
-        before,
-        "the home appended a version row of the role"
-    );
+    assert_eq!(logged().await, before, "the home appended to the log");
 }
 
 /// **A load over a State that lends nothing is an error that names the table**, so a boot

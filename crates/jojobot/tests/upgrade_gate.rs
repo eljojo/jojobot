@@ -1469,6 +1469,14 @@ async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
     let pool = jojobot_adapters::testing::migrated_database(&server, "alpha")
         .await
         .expect("a migrated database");
+    // The recorded store holds this table and a new store does not.
+    sqlx::query(
+        "CREATE TABLE session_teaching (sid VARCHAR(64) NOT NULL, domain VARCHAR(64) NOT NULL, \
+         taught_at VARCHAR(48) NOT NULL, PRIMARY KEY (sid, domain))",
+    )
+    .execute(&pool)
+    .await
+    .expect("the recorded marks table");
     {
         let ledger = seed_the_teaching_marks_through_the_log(&pool).await;
         ledger

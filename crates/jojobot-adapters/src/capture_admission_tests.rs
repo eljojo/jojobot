@@ -279,6 +279,8 @@ async fn capture_once(
 #[tokio::test]
 async fn an_admitted_capture_is_sealed_and_the_state_answers_it() {
     let (_scratch, mut server, store, pool, writer) = world("capture-job-admitted").await;
+    crate::testing::open_seam(&writer, &store).await;
+    let cursor = writer.seam().unwrap().applied().unwrap();
     let saw = Arc::new(Mutex::new(Vec::new()));
     let admitted = capture_once(&writer, &pool, "person:homer", "r1", saw)
         .await
@@ -287,7 +289,7 @@ async fn an_admitted_capture_is_sealed_and_the_state_answers_it() {
 
     let batches = writer
         .shared_log(&store)
-        .read_from(Position(seeded().len() as u64 + 1), 10)
+        .read_from(cursor, 10)
         .await
         .unwrap();
     assert_eq!(batches.len(), 1, "one batch for the one transaction");
@@ -536,6 +538,7 @@ async fn filed_in_a_run_of_homer(
 async fn a_refused_capture_leaves_nothing() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-refused").await;
     let memory = declared(&writer, &store).await;
+    let cursor = writer.seam().unwrap().applied().unwrap();
     let fact = NewFact::about(
         EntityId("person:marge".into()),
         "a claim",
@@ -550,7 +553,7 @@ async fn a_refused_capture_leaves_nothing() {
     assert!(
         writer
             .shared_log(&store)
-            .read_from(Position(seeded().len() as u64 + 1), 10)
+            .read_from(cursor, 10)
             .await
             .unwrap()
             .is_empty(),
@@ -859,6 +862,7 @@ async fn a_capture_of_a_request_spec_through_the_port_is_numbered_once() {
 async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-boot-heavy").await;
     let memory = declared(&writer, &store).await;
+    let cursor = writer.seam().unwrap().applied().unwrap();
     let asked = Arc::new(AtomicUsize::new(0));
     let heavy = BootFloor {
         after: jojobot_domain::text::BOOT_ANSWER.budget + 1,
@@ -882,7 +886,7 @@ async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
     assert!(
         writer
             .shared_log(&store)
-            .read_from(Position(seeded().len() as u64 + 1), 10)
+            .read_from(cursor, 10)
             .await
             .unwrap()
             .is_empty(),
