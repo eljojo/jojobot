@@ -1053,15 +1053,14 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
     )
 }
 
-/// **A claim the deployed build wrote to the log is the claim the head's restored State
-/// holds.** The recorder is the last deployed build, which writes no claim row, so the log
-/// is the only record of the seed: the case restores the recording, boots the head over it
-/// and reads the claim, its revisions and its key writes from the State the head serves,
-/// and checks that a second boot replays the log without importing again.
+/// **The claims the deployed build wrote to the log grow to production's
+/// proportions.** The recorder is the last deployed build, which writes no claim row,
+/// so the log is the only record of the seed. The upgrade gate proves that this build
+/// reads what that build wrote.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "run through scripts/prepare-boot-store with the deployed binary"]
-async fn the_recorded_seed_and_its_restored_claims_state_hold_the_same_history() {
-    let restored = compare_grown_claims().await;
+async fn the_recorded_seed_grows_to_production_proportions() {
+    let restored = restore_the_claims_seed().await;
     let mut store = Dolt::start(&restored.0.join("db"), free_port())
         .await
         .unwrap();
@@ -1252,8 +1251,7 @@ pub(crate) fn claims_state_from(writer: &Writer) -> jojobot_domain::log::claims:
     taken.expect("the lend answered and ran its reader")
 }
 
-async fn compare_grown_claims() -> Scratch {
-    use jojobot_domain::memory::EntityId;
+async fn restore_the_claims_seed() -> Scratch {
     use jojobot_exercise::surface::Surface;
     use serde_json::json;
 
@@ -1317,106 +1315,7 @@ async fn compare_grown_claims() -> Scratch {
     store.stop().await;
     let recording = seed.0.join("recording");
     dump_grown_store(&seed, &recording, "tool-written seed, the log alone");
-    let restored = restore_dump("grown-claims-restored", recording.to_str().unwrap(), false).await;
-    let mut store = Dolt::start(&restored.0.join("db"), free_port())
-        .await
-        .expect("the restored store opens");
-    let pool = store.pool().clone();
-    let seam_writer = Writer::default();
-    jojobot_adapters::testing::open_seam(&seam_writer, &pool).await;
-    let memory = jojobot_adapters::served_state::ServedState::over(seam_writer.clone()).reads();
-    let entity = EntityId("thing:kettle".into());
-    let facts = memory.recall(&entity).expect("the claims read");
-    let facts: Vec<_> = facts
-        .iter()
-        .filter(|fact| fact.content.starts_with("Load kettle sits on shelf"))
-        .collect();
-    assert_eq!(
-        facts.len(),
-        2,
-        "the seed's two claims reach the served State"
-    );
-    // The opened seam owns the log lock; inspect through that same writer.
-    seam_writer.drain().await;
-    let log = DoltLog::open(pool.clone(), seam_writer.clone())
-        .await
-        .expect("the restored log opens");
-    let batches = log
-        .read_from(Position(0), 100_000)
-        .await
-        .expect("the restored events read");
-    let imported = claims_counts(&batches);
-    assert!(
-        imported.0 >= 1,
-        "the log holds the seed's claim as a record: {imported:?}"
-    );
-    assert_eq!(imported.1, 1, "the log holds one completed import");
-    let held = claims_state_from(&seam_writer);
-    let addresses: Vec<_> = facts
-        .iter()
-        .map(|fact| fact.address().to_string())
-        .collect();
-    for fact in facts {
-        let address = fact.address();
-        let located = held
-            .claim_at(&address.to_string())
-            .unwrap_or_else(|| panic!("the restored claims State omitted claim {address}"));
-        assert_eq!(held.fact(&located.record).unwrap().content, fact.content);
-        let history = memory
-            .claim_history(&address)
-            .expect("the claim history reads");
-        assert_eq!(history.len(), 1, "{address}: the seed wrote the claim once");
-        assert_eq!(
-            held.claim_history(&located.record).len(),
-            history.len(),
-            "{address}: every revision reaches the held State"
-        );
-    }
-    let object = held
-        .resolve("thing:kettle")
-        .expect("the held thing resolves");
-    let rows = memory
-        .history(&entity, "load_key_0")
-        .expect("the key history reads");
-    assert_eq!(rows.len(), 1, "the seed wrote the key once");
-    let mut state_rows = held
-        .key_trails(object)
-        .history
-        .remove("load_key_0")
-        .expect("the held key has its history");
-    // State trails keep the permanent identity of the home; the port serves its
-    // current handle. The writer is already served as the handle its bot answers to.
-    for write in &mut state_rows {
-        write.fact.home = held
-            .handle(&jojobot_domain::log::ObjectId(write.fact.home.0.clone()))
-            .expect("a history home has its served handle");
-    }
-    assert_eq!(
-        state_rows, rows,
-        "the key writes of the log reach the held State"
-    );
-    store.stop().await;
-    let mut second = spawn(restored);
-    second.first_answer();
-    let restored = second.stopped().0;
-    let mut store = Dolt::start(&restored.0.join("db"), free_port())
-        .await
-        .expect("the replayed store opens");
-    let replay_writer = Writer::default();
-    let log = DoltLog::open(store.pool().clone(), replay_writer.clone())
-        .await
-        .expect("the replayed log opens");
-    assert_eq!(
-        claims_counts(&log.read_from(Position(0), 100_000).await.unwrap()),
-        imported,
-        "the second head boot replays without importing again"
-    );
-    let replayed = claims_state_from(&replay_writer);
-    for address in addresses {
-        assert!(replayed.claim_at(&address).is_some(), "{address}");
-    }
-    store.stop().await;
-    restored
+    restore_dump("grown-claims-restored", recording.to_str().unwrap(), false).await
 }
 
 /// **One tool call to a running server**, answered as the client received it. An

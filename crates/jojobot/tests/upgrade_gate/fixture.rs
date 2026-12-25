@@ -3,6 +3,8 @@
 use super::*;
 #[path = "recorded_answers.rs"]
 mod recorded_answers;
+#[path = "rewritten_claim.rs"]
+mod rewritten_claim;
 
 #[tokio::test]
 async fn the_current_binary_boots_on_the_last_deployed_store() {

@@ -30,6 +30,7 @@ git rev-parse "$1^{commit}" > "$2/ref.txt"
 echo holder > "$2/role_holder.txt"
 echo '{"version":1,"boxes":[{"name":"alpha"}]}' > "$2/mail_behavior.json"
 echo '{"version":1,"runs":[]}' > "$2/run_behavior.json"
+echo '{"reads":[]}' > "$2/claim_behavior.json"
 echo '{"handles":["person:homer"],"field_keys":[["person:homer","alpha"]],"fields":[["person:homer","alpha","beta",null]]}' > "$2/served_fields.json"
 "#,
     );
@@ -201,9 +202,10 @@ fn upgrade_fixture_lock_wait_outlasts_the_build_it_waits_for() {
     );
 }
 
-const RECORDER_INPUTS: [&str; 7] = [
+const RECORDER_INPUTS: [&str; 8] = [
     "scripts/refresh-upgrade-fixture",
     "crates/jojobot/tests/record_upgrade_fixture.rs",
+    "crates/jojobot/tests/record_upgrade_fixture/claim_behavior.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail_behavior.rs",
     "crates/jojobot/tests/record_upgrade_fixture/run_behavior.rs",
@@ -231,6 +233,7 @@ git rev-parse "$1^{commit}" > "$2/ref.txt"
 echo holder > "$2/role_holder.txt"
 echo '{"version":1,"boxes":[{"name":"alpha"}]}' > "$2/mail_behavior.json"
 echo '{"version":1,"runs":[]}' > "$2/run_behavior.json"
+echo '{"reads":[]}' > "$2/claim_behavior.json"
 echo '{"handles":["person:homer"],"field_keys":[["person:homer","alpha"]],"fields":[["person:homer","alpha","beta",null]]}' > "$2/served_fields.json"
 "#,
     );
@@ -383,6 +386,7 @@ def build(root, dump=b'select 1;'):
     (root / 'role_holder.txt').write_text('holder\n')
     (root / 'mail_behavior.json').write_text('{"version":1,"boxes":[{"name":"alpha"}]}\n')
     (root / 'run_behavior.json').write_text('{"version":1,"runs":[]}\n')
+    (root / 'claim_behavior.json').write_text('{"reads":[]}\n')
     (root / 'served_fields.json').write_text('{"handles":["person:homer"],"field_keys":[["person:homer","alpha"]],"fields":[["person:homer","alpha","beta",null]]}\n')
     (root / 'dump.sha256').write_text(hashlib.sha256(dump).hexdigest() + '\n')
 def write(name, text):
@@ -411,6 +415,8 @@ cases = {
     'missing mail_behavior.json': (remove('mail_behavior.json'), False),
     'empty run_behavior.json': (write('run_behavior.json', '\n'), False),
     'missing run_behavior.json': (remove('run_behavior.json'), False),
+    'empty claim_behavior.json': (write('claim_behavior.json', '\n'), False),
+    'missing claim_behavior.json': (remove('claim_behavior.json'), False),
     'empty served_fields.json': (write('served_fields.json', '\n'), False),
     'missing served_fields.json': (remove('served_fields.json'), False),
     'missing field inventory': (lambda d: change_oracle(d, lambda o: o.pop('field_keys')), False),
