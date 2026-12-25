@@ -29,6 +29,7 @@ RECORDER_INPUTS = (
     "crates/jojobot/tests/record_upgrade_fixture.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail_behavior.rs",
+    "crates/jojobot/tests/record_upgrade_fixture/run_behavior.rs",
     "crates/jojobot/tests/record_upgrade_fixture/store.rs",
     "crates/jojobot-exercise/src/surface.rs",
 )
@@ -96,6 +97,7 @@ def complete(directory, tag, revision):
             and (directory / "ref.txt").read_text().strip() == revision
             and bool((directory / "role_holder.txt").read_text().strip())
             and bool((directory / "mail_behavior.json").read_text().strip())
+            and bool((directory / "run_behavior.json").read_text().strip())
             and bool(inventory)
             and all(isinstance(pair, list) and len(pair) == 2
                     and all(isinstance(part, str) for part in pair) for pair in inventory)
@@ -150,7 +152,7 @@ def prepare(tag, output):
                     shutil.rmtree(cache)
                 recording.rename(cache)
         output.mkdir(parents=True, exist_ok=True)
-        for name in ("doltdump.sql", "ref.txt", "role_holder.txt", "tag.txt", "dump.sha256", "mail_behavior.json", "served_fields.json"):
+        for name in ("doltdump.sql", "ref.txt", "role_holder.txt", "tag.txt", "dump.sha256", "mail_behavior.json", "run_behavior.json", "served_fields.json"):
             shutil.copyfile(cache / name, output / name)
         # A second store the recorder writes, and what the old build listed over it.
         # Their gate case fails when they are absent.

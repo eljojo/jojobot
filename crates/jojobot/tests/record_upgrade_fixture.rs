@@ -22,6 +22,8 @@ use jojobot_adapters::testing::Scratch;
 mod mail;
 #[path = "record_upgrade_fixture/mail_behavior.rs"]
 mod mail_behavior;
+#[path = "record_upgrade_fixture/run_behavior.rs"]
+mod run_behavior;
 #[path = "record_upgrade_fixture/store.rs"]
 mod store;
 
@@ -320,9 +322,12 @@ async fn record_the_upgrade_fixture() {
     };
     let (role_holder, recorder_sid) = seed_representative_records(&surface).await;
     let (mail_controls, mail_sessions) = mail_behavior::seed(&surface, &recorder_sid).await;
+    run_behavior::seed(&surface, &mail_sessions).await;
     mail::wait_for_recorded_pushes(store_port).await;
     let mail_behavior =
         mail_behavior::record(&surface, store_port, &mail_sessions, &mail_controls).await;
+
+    let run_behavior = run_behavior::record(&surface, &mail_sessions).await;
 
     let fields = surface.field_oracle().await;
     surface.surface.finish().await;
@@ -353,6 +358,11 @@ async fn record_the_upgrade_fixture() {
         serde_json::to_vec_pretty(&mail_behavior).expect("the behavior oracle is JSON"),
     )
     .expect("the deployed mail behavior is recorded beside the dump");
+    std::fs::write(
+        fixture_dir.join("run_behavior.json"),
+        serde_json::to_vec_pretty(&run_behavior).expect("the run oracle is JSON"),
+    )
+    .expect("the deployed run behavior is recorded beside the dump");
     std::fs::write(
         fixture_dir.join("served_fields.json"),
         serde_json::to_vec_pretty(&fields).expect("the field oracle is JSON"),

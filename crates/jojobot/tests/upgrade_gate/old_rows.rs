@@ -29,6 +29,17 @@ async fn moved<P: jojobot_adapters::family_codec::FamilyEvent>(
     pool: &sqlx::MySqlPool,
     finished: fn(&P) -> bool,
 ) -> Vec<P> {
+    let (events, found) = logged(pool, finished).await;
+    assert!(found, "the log holds no finishing event for this family");
+    events
+}
+
+/// The events of one family in log order, up to and with the first one `last` names,
+/// and whether there was such an event.
+async fn logged<P: jojobot_adapters::family_codec::FamilyEvent>(
+    pool: &sqlx::MySqlPool,
+    last: fn(&P) -> bool,
+) -> (Vec<P>, bool) {
     let payloads: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",
     )
@@ -41,15 +52,33 @@ async fn moved<P: jojobot_adapters::family_codec::FamilyEvent>(
             if let Some(event) = jojobot_adapters::family_codec::decode_own::<P>(&bytes)
                 .expect("an event of the family decodes")
             {
-                let last = finished(&event.payload);
+                let ends = last(&event.payload);
                 events.push(event.payload);
-                if last {
-                    return events;
+                if ends {
+                    return (events, true);
                 }
             }
         }
     }
-    panic!("the log holds no finishing event for this family");
+    (events, false)
+}
+
+/// The mail answers of a release that keeps its mail in the log: the whole log is
+/// what it wrote.
+pub(super) async fn the_log_gives_the_recorded_mail_answers(pool: &sqlx::MySqlPool, fixture: &str) {
+    jojobot_domain::memory::kinds::intern_declared(jojobot_domain::memory::kinds::SHIPPED);
+    let writer = Writer::default();
+    jojobot_adapters::testing::open_seam(&writer, pool).await;
+    let events: Vec<MailEvent> = logged(pool, |_| false).await.0;
+    let state = State::replay(&events).expect("the log's mail events replay");
+    let mail = jojobot_domain::log::mail::Mail::over_log(
+        writer.family_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
+    recorded_behavior(&mail, &state, fixture).await;
+    drop(mail);
+    writer.drain().await;
 }
 
 async fn moved_mail(pool: &sqlx::MySqlPool) -> Vec<MailEvent> {
@@ -148,10 +177,13 @@ async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State
             .find(|held| held.name.as_str() == name)
             .expect("the recorded box survives");
         assert_eq!(held.owner.as_str(), owner);
-        // The counts of the moved part: a later start posts release notes into the box.
-        let counts = state
-            .counts(&BoxId(name.into()))
-            .expect("the recorded box is in the moved part");
+        // The counts of the events read, so release notes a later start posts into
+        // the box are outside them. A box the move carried has its name as its id, and
+        // a box opened in the log has an id of its own.
+        let (box_id, _, _, counts) = state
+            .boxes()
+            .find(|(_, held, _, _)| held.as_str() == name)
+            .unwrap_or_else(|| panic!("the log holds the recorded box {name}"));
         for (key, actual) in [
             ("new", counts.new),
             ("read", counts.read),
@@ -181,10 +213,7 @@ async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State
             aside.len() as u64,
             recorded["quarantined"]["count"].as_u64().unwrap()
         );
-        let order: Vec<_> = state
-            .unprocessed(&BoxId(name.into()))
-            .map(|id| id.as_str())
-            .collect();
+        let order: Vec<_> = state.unprocessed(box_id).map(|id| id.as_str()).collect();
         let expected: Vec<_> = recorded["delivery_order"]
             .as_array()
             .unwrap()
