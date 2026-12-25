@@ -1,16 +1,35 @@
-//! The active post-baseline drop and the store template boundary.
+//! The runner over a migration of these cases' own, and the store template boundary.
 
 use super::*;
 use crate::dolt::tests::free_port;
 use crate::testing::Scratch;
 
-async fn pending_kind_drop(label: &str) -> (Scratch, crate::dolt::Dolt, MySqlPool) {
+/// **A list of these cases' own.** The build lists no migration after its baseline,
+/// and the runner has to keep working for the next one.
+const OWN: &[Migration] = &[Migration {
+    version: "0900_alpha_leaves",
+    sql: "DROP TABLE alpha",
+    leaves: Leaves::NoTable("alpha"),
+}];
+
+/// The baseline, and the table [`OWN`] drops.
+async fn with_alpha(pool: &MySqlPool) {
+    apply_with(pool, &BASELINE, &[])
+        .await
+        .expect("the baseline");
+    sqlx::raw_sql("CREATE TABLE alpha (x INT)")
+        .execute(pool)
+        .await
+        .expect("the table to drop");
+}
+
+async fn pending_drop(label: &str) -> (Scratch, crate::dolt::Dolt, MySqlPool) {
     let scratch = Scratch::new(label);
     let store = crate::dolt::Dolt::start(&scratch.0, free_port())
         .await
         .unwrap();
     let pool = store.database("pending").await.unwrap();
-    apply_with(&pool, &BASELINE, &[]).await.unwrap();
+    with_alpha(&pool).await;
     (scratch, store, pool)
 }
 
@@ -22,6 +41,7 @@ async fn a_refused_migration_is_refused_again_and_not_adopted() {
         .await
         .unwrap();
     let admin = store.database("refused").await.unwrap();
+    with_alpha(&admin).await;
     sqlx::raw_sql("CREATE USER 'alpha'@'%'")
         .execute(&admin)
         .await
@@ -38,11 +58,11 @@ async fn a_refused_migration_is_refused_again_and_not_adopted() {
         .await
         .unwrap();
     for _ in 0..2 {
-        let refused = run(&pool)
+        let refused = apply_with(&pool, &BASELINE, OWN)
             .await
             .expect_err("the writer has no DROP privilege");
         assert!(
-            matches!(&refused, MigrateError::Failed { version, .. } if version == "0132_kind_leaves"),
+            matches!(&refused, MigrateError::Failed { version, .. } if version == "0900_alpha_leaves"),
             "{refused}"
         );
         let versions: Vec<String> =
@@ -52,7 +72,7 @@ async fn a_refused_migration_is_refused_again_and_not_adopted() {
                 .unwrap();
         assert_eq!(
             versions,
-            ["baseline-1"],
+            ["baseline-2"],
             "the completed predecessor stays and the failed drop is not recorded"
         );
         let markers: Vec<String> = sqlx::query_scalar("SELECT version FROM schema_migration_begun")
@@ -63,20 +83,23 @@ async fn a_refused_migration_is_refused_again_and_not_adopted() {
             markers.is_empty(),
             "a refusal must not leave a recovery marker: {markers:?}"
         );
-        assert!(object_exists(&admin, "kind").await.unwrap());
+        assert!(object_exists(&admin, "alpha").await.unwrap());
     }
     sqlx::raw_sql("GRANT DROP ON refused.* TO 'alpha'@'%'")
         .execute(&admin)
         .await
         .unwrap();
-    assert_eq!(run(&pool).await.unwrap(), ["0132_kind_leaves"]);
+    assert_eq!(
+        apply_with(&pool, &BASELINE, OWN).await.unwrap(),
+        ["0900_alpha_leaves"]
+    );
     let versions: Vec<String> =
         sqlx::query_scalar("SELECT version FROM schema_migration ORDER BY version")
             .fetch_all(&admin)
             .await
             .unwrap();
-    assert_eq!(versions, ["0132_kind_leaves", "baseline-1"]);
-    assert!(!object_exists(&admin, "kind").await.unwrap());
+    assert_eq!(versions, ["0900_alpha_leaves", "baseline-2"]);
+    assert!(!object_exists(&admin, "alpha").await.unwrap());
     pool.close().await;
     store.stop().await;
 }
@@ -84,24 +107,24 @@ async fn a_refused_migration_is_refused_again_and_not_adopted() {
 /// The post-cut runner must mark its own window before the drop can land.
 #[tokio::test]
 async fn the_start_marks_a_post_cut_migrations_window() {
-    let (_scratch, mut store, pool) = pending_kind_drop("migrate-post-cut-window").await;
+    let (_scratch, mut store, pool) = pending_drop("migrate-post-cut-window").await;
     sqlx::raw_sql("DROP TABLE schema_migration")
         .execute(&pool)
         .await
         .unwrap();
     sqlx::raw_sql("CREATE TABLE schema_migration (version VARCHAR(64) NOT NULL PRIMARY KEY, applied_at VARCHAR(48) NOT NULL, refuses INT NOT NULL)")
         .execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO schema_migration (version, applied_at, refuses) VALUES ('baseline-1', '2026-01-01T00:00:00Z', 1)")
+    sqlx::query("INSERT INTO schema_migration (version, applied_at, refuses) VALUES ('baseline-2', '2026-01-01T00:00:00Z', 1)")
         .execute(&pool).await.unwrap();
-    let refused = run(&pool)
+    let refused = apply_with(&pool, &BASELINE, OWN)
         .await
         .expect_err("the drop lands but its ledger row is refused");
     assert!(
-        matches!(refused, MigrateError::Failed { ref version, .. } if version == "0132_kind_leaves"),
+        matches!(refused, MigrateError::Failed { ref version, .. } if version == "0900_alpha_leaves"),
         "{refused}"
     );
     assert!(
-        !object_exists(&pool, "kind").await.unwrap(),
+        !object_exists(&pool, "alpha").await.unwrap(),
         "the statement landed before recording failed"
     );
     let markers: Vec<String> = sqlx::query_scalar("SELECT version FROM schema_migration_begun")
@@ -110,7 +133,7 @@ async fn the_start_marks_a_post_cut_migrations_window() {
         .unwrap();
     assert_eq!(
         markers,
-        ["0132_kind_leaves"],
+        ["0900_alpha_leaves"],
         "the post-cut runner left its own marker"
     );
     sqlx::raw_sql("ALTER TABLE schema_migration DROP COLUMN refuses")
@@ -118,7 +141,7 @@ async fn the_start_marks_a_post_cut_migrations_window() {
         .await
         .unwrap();
     assert!(
-        run(&pool).await.unwrap().is_empty(),
+        apply_with(&pool, &BASELINE, OWN).await.unwrap().is_empty(),
         "the landed drop is recorded without reissuing it"
     );
     let versions: Vec<String> =
@@ -126,7 +149,7 @@ async fn the_start_marks_a_post_cut_migrations_window() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, ["0132_kind_leaves", "baseline-1"]);
+    assert_eq!(versions, ["0900_alpha_leaves", "baseline-2"]);
     let markers: Vec<String> = sqlx::query_scalar("SELECT version FROM schema_migration_begun")
         .fetch_all(&pool)
         .await
@@ -146,9 +169,12 @@ async fn the_drops_make_no_dolt_commit() {
     let log =
         || sqlx::query_scalar::<_, String>("SELECT commit_hash FROM dolt_log").fetch_all(&pool);
     let before = log().await.unwrap();
-    apply_with(&pool, &BASELINE, &[]).await.unwrap();
+    with_alpha(&pool).await;
     assert_eq!(log().await.unwrap(), before, "the baseline makes no commit");
-    assert_eq!(run(&pool).await.unwrap(), ["0132_kind_leaves"]);
+    assert_eq!(
+        apply_with(&pool, &BASELINE, OWN).await.unwrap(),
+        ["0900_alpha_leaves"]
+    );
     assert_eq!(
         log().await.unwrap(),
         before,
@@ -165,25 +191,31 @@ async fn an_interruption_before_the_change_landed_applies_it() {
         .await
         .unwrap();
     let pool = store.database("earlydeath").await.unwrap();
-    leave_interrupted(&pool, "0132_kind_leaves", Interruption::BeforeTheChange)
-        .await
-        .unwrap();
+    with_alpha(&pool).await;
+    leave_interrupted_in(
+        &pool,
+        OWN,
+        "0900_alpha_leaves",
+        Interruption::BeforeTheChange,
+    )
+    .await
+    .unwrap();
     assert!(
-        object_exists(&pool, "kind").await.unwrap(),
+        object_exists(&pool, "alpha").await.unwrap(),
         "the interrupted drop has not landed"
     );
-    let applied = run(&pool).await.unwrap();
+    let applied = apply_with(&pool, &BASELINE, OWN).await.unwrap();
     assert!(
-        !object_exists(&pool, "kind").await.unwrap(),
+        !object_exists(&pool, "alpha").await.unwrap(),
         "the interrupted unlanded drop must execute"
     );
-    assert_eq!(applied, ["0132_kind_leaves"]);
+    assert_eq!(applied, ["0900_alpha_leaves"]);
     let versions: Vec<String> =
         sqlx::query_scalar("SELECT version FROM schema_migration ORDER BY version")
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, ["0132_kind_leaves", "baseline-1"]);
+    assert_eq!(versions, ["0900_alpha_leaves", "baseline-2"]);
     let markers: Vec<String> = sqlx::query_scalar("SELECT version FROM schema_migration_begun")
         .fetch_all(&pool)
         .await
@@ -242,21 +274,24 @@ async fn an_interrupted_drop_is_recognized_by_the_table_being_gone() {
         .await
         .expect("a database of its own");
 
-    // Everything up to the drop, applied normally.
-    run(&pool).await.expect("the schema");
+    // Everything up to the drop, applied normally, and then the drop.
+    with_alpha(&pool).await;
+    apply_with(&pool, &BASELINE, OWN).await.expect("the schema");
     // Then the drop is put back into the state a death in the window leaves:
     // the ledger row taken away, the marker committed, the table already
     // gone because the statement itself had succeeded.
     sqlx::query("DELETE FROM schema_migration WHERE version = ?")
-        .bind("0132_kind_leaves")
+        .bind("0900_alpha_leaves")
         .execute(&pool)
         .await
         .expect("the ledger row goes");
-    mark_begun(&pool, "0132_kind_leaves")
+    mark_begun(&pool, "0900_alpha_leaves")
         .await
         .expect("the marker lands");
 
-    let applied = run(&pool).await.expect("the start completes the schema");
+    let applied = apply_with(&pool, &BASELINE, OWN)
+        .await
+        .expect("the start completes the schema");
     assert!(
         applied.is_empty(),
         "an interrupted drop that had landed is recorded, not re-issued: {applied:?}"
@@ -266,11 +301,11 @@ async fn an_interrupted_drop_is_recognized_by_the_table_being_gone() {
         .await
         .expect("the ledger is readable");
     assert!(
-        recorded.iter().any(|v| v == "0132_kind_leaves"),
+        recorded.iter().any(|v| v == "0900_alpha_leaves"),
         "…and the ledger says so, so the next start asks nothing: {recorded:?}"
     );
     assert!(
-        !object_exists(&pool, "kind")
+        !object_exists(&pool, "alpha")
             .await
             .expect("the schema is readable"),
         "the table stays gone — a recovery that put it back would be the drop undone"
@@ -322,13 +357,13 @@ async fn the_start_marks_the_window_it_can_be_interrupted_in() {
 
     let interrupted = run(&pool).await;
     assert!(
-        matches!(&interrupted, Err(MigrateError::Failed { version, .. }) if version == "baseline-1"),
+        matches!(&interrupted, Err(MigrateError::Failed { version, .. }) if version == "baseline-2"),
         "the recording step must fail on a ledger that refuses the row: {interrupted:?}"
     );
 
     let logged = crate::log_capture::log_sink().text();
     assert!(
-        logged.contains("baseline-1") && logged.contains("refuses"),
+        logged.contains("baseline-2") && logged.contains("refuses"),
         "{logged}"
     );
     assert!(
@@ -346,7 +381,7 @@ async fn the_start_marks_the_window_it_can_be_interrupted_in() {
     .await
     .expect("the schema is readable");
     assert!(
-        tables.iter().any(|t| t == "entity"),
+        tables.iter().any(|t| t == "event_log"),
         "the interrupted migration's change applied: {tables:?}"
     );
 
@@ -357,7 +392,7 @@ async fn the_start_marks_the_window_it_can_be_interrupted_in() {
         .expect("the marker table is readable");
     assert_eq!(
         markers,
-        vec!["baseline-1".to_string()],
+        vec!["baseline-2".to_string()],
         "the start marks the window before the change, or nothing can heal it later"
     );
 
@@ -371,10 +406,9 @@ async fn the_start_marks_the_window_it_can_be_interrupted_in() {
     let applied = run(&pool)
         .await
         .expect("the next start completes the schema");
-    assert_eq!(
-        applied,
-        vec!["0132_kind_leaves"],
-        "the interrupted version is healed rather than re-applied"
+    assert!(
+        applied.is_empty(),
+        "no migration is listed after the baseline: {applied:?}"
     );
 
     let recorded: Vec<String> = sqlx::query_scalar("SELECT version FROM schema_migration")
@@ -382,14 +416,12 @@ async fn the_start_marks_the_window_it_can_be_interrupted_in() {
         .await
         .expect("the ledger is readable");
     assert_eq!(
-        recorded.len(),
-        2,
-        "and every version is recorded, the healed one included: {recorded:?}"
+        recorded,
+        vec!["baseline-2".to_string()],
+        "and the healed version is recorded"
     );
 
-    // The baseline is complete and takes data after recovery.
-    sqlx::query("INSERT INTO entity (id, kind, name, source, boot, prose) VALUES ('thing:alpha', 'thing', 'Alpha', 'fixture', 'on-demand', '')")
-        .execute(&pool).await.expect("the recovered entity table");
+    // The baseline is complete after recovery.
     let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_log")
         .fetch_one(&pool)
         .await
@@ -509,7 +541,10 @@ async fn a_copied_migrated_store_fingerprints_identically_to_a_fresh_one() {
         .database("copywhole")
         .await
         .expect("a database of its own");
-    run(&pool_whole).await.expect("the whole chain applies");
+    with_alpha(&pool_whole).await;
+    apply_with(&pool_whole, &BASELINE, OWN)
+        .await
+        .expect("the whole chain applies");
     let print_whole = schema_fingerprint(&pool_whole).await;
     store_whole.stop().await;
 
@@ -547,14 +582,8 @@ async fn a_copied_migrated_store_fingerprints_identically_to_a_fresh_one() {
         .database("copyshort")
         .await
         .expect("a database of its own");
-    // The first post-cut drop changes the recorded schema.
-    let cut = MIGRATIONS
-        .iter()
-        .position(|migration| migration.version == "0132_kind_leaves")
-        .unwrap();
-    apply_with(&pool_short, &BASELINE, &MIGRATIONS[..cut])
-        .await
-        .expect("the baseline without the post-cut drop");
+    // The drop changes the schema the baseline leaves beside the table.
+    with_alpha(&pool_short).await;
     store_short.stop().await;
 
     let scratch_copy_short = Scratch::new("migrate-copy-of-short");
@@ -574,53 +603,4 @@ async fn a_copied_migrated_store_fingerprints_identically_to_a_fresh_one() {
              the whole chain, so this comparison cannot actually catch a stale template",
     );
     store_copy_short.stop().await;
-}
-
-#[tokio::test]
-async fn kind_drop_refuses_a_caller_kind_missing_from_the_log() {
-    let scratch = Scratch::new("kind-drop-guard");
-    let mut server = crate::dolt::Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store");
-    let pool = server.database("alpha").await.expect("a database");
-    let at = MIGRATIONS
-        .iter()
-        .position(|m| m.version == "0132_kind_leaves")
-        .expect("the drop");
-    apply_with(&pool, &BASELINE, &MIGRATIONS[..at])
-        .await
-        .expect("the preceding schema");
-    sqlx::query("INSERT INTO kind (token, origin) VALUES ('walrus', 'declared')")
-        .execute(&pool)
-        .await
-        .expect("the row an older release wrote");
-    let drop = &MIGRATIONS[at..];
-    let refused = apply_with(&pool, &BASELINE, drop)
-        .await
-        .expect_err("the kind must not be lost");
-    assert!(refused.to_string().contains("walrus"), "{refused}");
-    assert!(object_exists(&pool, "kind").await.expect("the table reads"));
-    let writer = crate::writer::Writer::default();
-    crate::claims_import::begin_a_fresh_log(
-        &writer,
-        &pool,
-        &Default::default(),
-        jiff::Timestamp::UNIX_EPOCH,
-    )
-    .await
-    .expect("the baseline boot begins the claims log without legacy tables");
-    writer.drain().await;
-    std::mem::drop(writer);
-    crate::testing::legacy::seed_kind_in_log(
-        &pool,
-        "walrus",
-        jojobot_domain::memory::types::Origin::Declared,
-    )
-    .await
-    .expect("the preceding release imports the kind");
-    apply_with(&pool, &BASELINE, drop)
-        .await
-        .expect("the log now protects the kind");
-    assert!(!object_exists(&pool, "kind").await.expect("the table reads"));
-    server.stop().await;
 }
