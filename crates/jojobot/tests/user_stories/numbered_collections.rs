@@ -798,3 +798,60 @@ async fn an_empty_collection_merge_accepts_existing_valid_numbers() {
 async fn an_empty_collection_merge_accepts_existing_members_without_numbers() {
     an_empty_root_merge_starts_numbering(None, 1).await;
 }
+
+#[tokio::test]
+async fn withdrawn_members_can_leave_by_move_and_merge_without_releasing_the_numbers() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
+    a_numbering_collection(&s).await;
+    numbered_members(&s, &[(CURFEW, "Curfew", "1"), (PARKING, "Parking", "2")]).await;
+    s.add(LEAVES, "Leaves").await;
+    for member in [CURFEW, PARKING] {
+        let held = s.recall(member).await.json();
+        let address = the_object(&held, member)["facts"][0]["address"]
+            .as_str()
+            .unwrap();
+        s.call(
+            "retract",
+            json!({"address":address,"reason":"Written in error"}),
+        )
+        .await;
+        let after = s.recall(member).await.json();
+        assert!(the_object(&after, member)["fields"].get("number").is_none());
+    }
+    let moved = s
+        .attempt(
+            "rename_entity",
+            json!({"handle":CURFEW,"to":CURFEW,"parent":LEAVES}),
+        )
+        .await;
+    assert_ne!(moved["status"], "blocked", "{moved}");
+    let member = s.recall(CURFEW).await.json();
+    assert_eq!(the_object(&member, CURFEW)["parent"], LEAVES);
+    s.merge_entities(PARKING, LEAVES, "The same ordinance", None)
+        .await;
+    let collection = s.recall(COLLECTION).await.json();
+    assert_eq!(the_object(&collection, COLLECTION)["next_number"], 3);
+    s.call(
+        "add_entity",
+        json!({"kind":"decision","handle":SIGNS.split_once(':').unwrap().1,
+        "name":"Signs","source":"user-named","parent":COLLECTION}),
+    )
+    .await;
+    for number in ["1", "2"] {
+        s.refused(
+            "capture",
+            json!({"subject":SIGNS,"content":"Sign number",
+            "provenance":"testimony","sets":{"number":number}}),
+        )
+        .await
+        .says(COLLECTION);
+    }
+    s.call(
+        "capture",
+        json!({"subject":SIGNS,"content":"Sign number",
+        "provenance":"testimony","sets":{"number":"3"}}),
+    )
+    .await;
+    s.recall(&format!("{COLLECTION}/3")).await.says(SIGNS);
+}
