@@ -2170,3 +2170,88 @@ fn the_indexes_equal_a_recomputation_after_any_run_of_events() {
         );
     }
 }
+
+/// A missing historical timestamp does not make a value issued by later numbering.
+#[test]
+fn an_imported_unstamped_value_is_not_issued_when_numbering_starts() {
+    use crate::log::claims::import::{EntityRow, FactRow, FieldWriteRow, Rows, import};
+    use crate::memory::WriteClass;
+    let entity = |id: &str, handle: &str, parent: Option<&str>| EntityRow {
+        key: object(id),
+        handle: handle.into(),
+        kind: "person".into(),
+        name: handle.into(),
+        source: "fixture".into(),
+        boot: None,
+        parent: parent.map(object),
+        aliases: Vec::new(),
+        crm: None,
+        prose: String::new(),
+        badge: None,
+        archived: None,
+        merged_into: None,
+        taken_in: None,
+    };
+    let fact = |home: &str, status| {
+        let mut head = claim("f1", home, "Alpha", 1);
+        head.status = status;
+        FactRow {
+            home: object(home),
+            local: "f1".into(),
+            head,
+            writes: Vec::new(),
+            event_kind: None,
+        }
+    };
+    let field = |home: &str, k: &str, value: &str, written_at| FieldWriteRow {
+        entity: object(home),
+        key: key(k),
+        ordinal: 1,
+        class: WriteClass::Sets,
+        write: FieldValue::Set(value.into()),
+        fact_home: object(home),
+        fact_local: "f1".into(),
+        fact_write_ordinal: None,
+        written_at,
+        targets: Vec::new(),
+    };
+    let rows = Rows {
+        entities: vec![
+            entity("alpha", "person:homer", None),
+            entity("beta", "person:marge", Some("alpha")),
+        ],
+        facts: vec![
+            fact("alpha", FactStatus::Active),
+            fact("beta", FactStatus::Archived),
+        ],
+        field_writes: vec![
+            field("beta", "num", "4", None),
+            field(
+                "alpha",
+                NUMBERS_BY,
+                "num",
+                Some(jiff::Timestamp::from_second(1_800_000_010).unwrap()),
+            ),
+        ],
+        ..Rows::default()
+    };
+    let events = import(&rows).expect("the import maps the retained rows");
+    let writes: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            ClaimEvent::FieldWritten { subject, key, .. } => Some((
+                subject.0.as_str(),
+                key.0.as_str(),
+                event.imported_source_time,
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(writes[0], ("beta", "num", None));
+    assert_eq!((writes[1].0, writes[1].1), ("alpha", NUMBERS_BY));
+    assert!(writes[1].2.is_some());
+    let state = State::replay(&events);
+    assert_eq!(state.numbers_by(&object("alpha")).as_deref(), Some("num"));
+    assert_eq!(state.members_below(&object("alpha")), vec![object("beta")]);
+    assert!(!state.number_issued(&object("alpha"), "num", 4));
+}
