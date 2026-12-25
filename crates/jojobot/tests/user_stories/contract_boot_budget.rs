@@ -106,10 +106,19 @@ async fn a_star_counts_the_normalized_text_the_store_keeps() {
 
 #[tokio::test]
 async fn a_creation_without_settings_counts_only_the_records_it_stores() {
+    a_creation_leaves_a_boot_with_room(false).await;
+}
+
+#[tokio::test]
+async fn a_creation_with_settings_counts_the_box_its_first_boot_will_read() {
+    a_creation_leaves_a_boot_with_room(true).await;
+}
+
+async fn a_creation_leaves_a_boot_with_room(settings: bool) {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     let budget = 28_000_u64;
     let width = creation_with_room(&s, 100).await;
-    let mut args = creation(width, false);
+    let mut args = creation(width, settings);
     args["sid"] = s.sid().into();
     let (made, _) = story.call_either("add_entity", args).await;
     let made = made.json();
