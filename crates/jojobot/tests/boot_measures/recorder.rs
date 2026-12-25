@@ -1,5 +1,9 @@
 use super::*;
 
+/// How long a closed log waits for the process to be gone before the failure
+/// calls it running. Only a failure reaches it.
+const EXIT_GRACE: Duration = Duration::from_secs(10);
+
 /// An early recorder exit exposes the child status and keeps its stderr after cleanup.
 #[test]
 fn early_recorder_exit_reports_status_and_stderr() {
@@ -47,19 +51,59 @@ fn early_recorder_exit_reports_status_and_stderr() {
     }
 }
 
+/// **A recorder whose log closes before it is gone is reported by how it
+/// exits.** The stand-in closes its standard output a second before it exits, so
+/// the failure is built while the process is still there.
+#[test]
+fn early_recorder_exit_after_its_log_closes_reports_the_status() {
+    use std::os::unix::fs::PermissionsExt;
+    let state = Scratch::new("recorder-beta");
+    let binary = state.0.join("recorder");
+    let script = "#!/bin/sh\necho recorder-beta >&2\nexec >&-\nsleep 1\nexit 42\n";
+    std::fs::write(&binary, script).unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut running = spawn_binary(state, binary.to_str().unwrap(), 0, 0);
+    let artifact = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../target/bar/boot-server-{}.stderr.log",
+        running.pid
+    ));
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        running.wait_for_line("serving http://");
+    }))
+    .expect_err("the recorder exited before serving");
+    drop(running);
+    let message = panic.downcast_ref::<String>().expect("a diagnostic");
+    assert!(message.contains("exit status: 42"), "{message}");
+    std::fs::remove_file(artifact).unwrap();
+}
+
 impl Running {
     pub(super) fn startup_failure(
         &mut self,
         needle: &str,
         error: mpsc::RecvTimeoutError,
     ) -> String {
-        let status = self
+        // The log closes when the process closes its standard output, which can
+        // come before the process is gone. So a closed log waits for the exit;
+        // a server that said nothing is read once.
+        let deadline = Instant::now()
+            + match error {
+                mpsc::RecvTimeoutError::Disconnected => EXIT_GRACE,
+                mpsc::RecvTimeoutError::Timeout => Duration::ZERO,
+            };
+        let child = self
             .child
             .as_mut()
-            .expect("the child has not been collected")
-            .try_wait()
-            .expect("read the server's exit status")
-            .map_or_else(|| "still running".to_string(), |status| status.to_string());
+            .expect("the child has not been collected");
+        let status = loop {
+            match child.try_wait().expect("read the server's exit status") {
+                Some(status) => break status.to_string(),
+                None if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                None => break "still running".to_string(),
+            }
+        };
         // Scratch is removed during unwinding; the job must keep the full stderr.
         let artifact = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
             "../../target/bar/boot-server-{}.stderr.log",
