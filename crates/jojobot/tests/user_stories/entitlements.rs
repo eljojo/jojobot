@@ -21,7 +21,10 @@ use super::dsl::Story;
 
 #[tokio::test]
 async fn reading_the_thing_says_who_holds_what_gets_them_in() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
+    // **Served on a stated day between the two passes' last days**: one is good
+    // and one has run out, whatever day the suite runs.
+    let story = Story::begin_pretending_it_is("bot:otto", "2026-06-01").await;
+    let s = story.session().await;
     // ── months earlier · somebody says what they hold, and it is written ────
     s.add("event:krusty-fest", "The Krusty Fest").await;
     s.add("person:milhouse", "Milhouse").await;
