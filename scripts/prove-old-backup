@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# CI proves the way back from an old backup: release 9.3.5 fills a store,
+# release 9.3.6 starts over it, stops and starts again, and then this checkout
+# reads back what release 9.3.5 served. See
+# crates/jojobot/tests/upgrade_gate/old_backup.rs.
+#
+# OLD_BACKUP_MIDDLE_REF names another commit of release 9.3.6 than its tag.
+set -euo pipefail
+
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+    echo "PROOF REFUSED: old releases are built only in CI" >&2
+    exit 2
+fi
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MIDDLE="${OLD_BACKUP_MIDDLE_REF:-deploy-9.3.6}"
+RESOLVED="$(git -C "$REPO_ROOT" rev-parse --verify "$MIDDLE^{commit}")" || {
+    echo "PROOF REFUSED: there is no $MIDDLE to build" >&2
+    exit 1
+}
+WORKTREE_DIR="$(mktemp -d)"
+
+cleanup() {
+    cd "$REPO_ROOT"
+    git worktree remove --force "$WORKTREE_DIR" 2>/dev/null || rm -rf "$WORKTREE_DIR"
+}
+trap cleanup EXIT
+
+echo "building $MIDDLE ($RESOLVED) in a detached worktree at $WORKTREE_DIR"
+git -C "$REPO_ROOT" worktree add --detach "$WORKTREE_DIR" "$RESOLVED"
+# The ref's own flake and a target directory of its own, as the recording does.
+(cd "$WORKTREE_DIR" && nix develop -c env CARGO_TARGET_DIR="$WORKTREE_DIR/target" cargo build -p jojobot --locked)
+
+cd "$REPO_ROOT"
+export UPGRADE_FIXTURE_DIR="$REPO_ROOT/target/old-backup-fixture"
+# It writes the store of release 9.3.5 under rows-store, beside the last deploy's.
+python3 scripts/prepare-upgrade-fixture
+OLD_BACKUP_MIDDLE_BINARY="$WORKTREE_DIR/target/debug/jojobot" \
+    cargo test -p jojobot --test upgrade_gate --locked -- --ignored --nocapture old_backup

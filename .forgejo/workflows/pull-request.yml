@@ -265,6 +265,10 @@ jobs:
       - name: Store copy across the upgrade
         if: ${{ steps.plan.outputs.fast != 'true' }}
         run: nix develop -c scripts/prove-store-copy
+      # A backup made before release 9.3.6 reaches this build through 9.3.6.
+      - name: Old backup through release 9.3.6
+        if: ${{ forgejo.event_name == 'workflow_dispatch' && forgejo.event.inputs.release != '' }}
+        run: nix develop -c scripts/prove-old-backup
       - name: Grown store
         if: ${{ steps.plan.outputs.fast != 'true' }}
         run: nix develop -c python3 scripts/prepare-boot-store

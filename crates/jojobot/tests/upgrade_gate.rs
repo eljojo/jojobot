@@ -13,6 +13,8 @@ mod deaths;
 mod fixture;
 #[path = "upgrade_gate/log_store.rs"]
 mod log_store;
+#[path = "upgrade_gate/old_backup.rs"]
+mod old_backup;
 #[path = "upgrade_gate/oracle.rs"]
 mod oracle;
 #[path = "upgrade_gate/recorded_r1.rs"]
@@ -1125,7 +1127,17 @@ async fn wait_for_the_store_lock_to_release(dir: &std::path::Path) {
 /// part of its own boot failed.
 async fn boot_current(state_dir: &std::path::Path, store_port: u16, git_ref: &str) -> Booted {
     let binary = jojobot_exercise::room::server_binary().expect("a jojobot binary to run");
-    let mut child = tokio::process::Command::new(&binary)
+    boot_binary(&binary, state_dir, store_port, git_ref).await
+}
+
+/// Start `binary` over a restored store and hold its boot to the gate's bar.
+async fn boot_binary(
+    binary: &std::path::Path,
+    state_dir: &std::path::Path,
+    store_port: u16,
+    git_ref: &str,
+) -> Booted {
+    let mut child = tokio::process::Command::new(binary)
         .env("STATE_DIRECTORY", state_dir)
         .env("JOJOBOT_STORE_PORT", store_port.to_string())
         .env("JOJOBOT_BIND", "127.0.0.1:0")
