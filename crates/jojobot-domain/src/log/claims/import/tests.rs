@@ -101,12 +101,17 @@ fn state_of(rows: &Rows) -> State {
     State::replay(&imported(rows))
 }
 
-fn stream<'a>(state: &'a State, subject: &str, k: &str) -> &'a [super::super::Write] {
+fn stream<'a>(
+    state: &'a State,
+    subject: &str,
+    k: &str,
+) -> &'a super::super::SharedList<super::super::Write> {
+    static EMPTY: std::sync::LazyLock<super::super::SharedList<super::super::Write>> =
+        std::sync::LazyLock::new(Default::default);
     state
         .streams
         .get(&(object(subject), key(k)))
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+        .unwrap_or(&EMPTY)
 }
 
 /// Entity and alias rows: the object, its spelling and its source moment.

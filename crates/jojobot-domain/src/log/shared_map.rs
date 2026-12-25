@@ -160,9 +160,167 @@ pub(crate) mod keys {
     }
 }
 
+/// An ordered set whose copies share nodes and keep the stored set shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SharedSet<T: Ord + Clone>(imbl::OrdSet<T>);
+
+impl<T: Ord + Clone> Default for SharedSet<T> {
+    fn default() -> Self {
+        Self(imbl::OrdSet::new())
+    }
+}
+impl<T: Ord + Clone> Deref for SharedSet<T> {
+    type Target = imbl::OrdSet<T>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl<T: Ord + Clone> DerefMut for SharedSet<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+impl<T: Ord + Clone> FromIterator<T> for SharedSet<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(entries: I) -> Self {
+        Self(entries.into_iter().collect())
+    }
+}
+impl<T: Ord + Clone> IntoIterator for SharedSet<T> {
+    type Item = T;
+    type IntoIter = <imbl::OrdSet<T> as IntoIterator>::IntoIter;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+impl<'a, T: Ord + Clone> IntoIterator for &'a SharedSet<T> {
+    type Item = &'a T;
+    type IntoIter = <&'a imbl::OrdSet<T> as IntoIterator>::IntoIter;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+impl<T: Ord + Clone + serde::Serialize> serde::Serialize for SharedSet<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
+}
+impl<'de, T: Ord + Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for SharedSet<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(std::collections::BTreeSet::<T>::deserialize(deserializer)?
+            .into_iter()
+            .collect())
+    }
+}
+impl<T: Ord + Clone + schemars::JsonSchema> schemars::JsonSchema for SharedSet<T> {
+    fn inline_schema() -> bool {
+        std::collections::BTreeSet::<T>::inline_schema()
+    }
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        std::collections::BTreeSet::<T>::schema_name()
+    }
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        std::collections::BTreeSet::<T>::schema_id()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        std::collections::BTreeSet::<T>::json_schema(generator)
+    }
+}
+
+/// A history whose copies share chunks and keep the stored sequence shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedList<T: Clone>(imbl::Vector<T>);
+
+impl<T: Clone> Default for SharedList<T> {
+    fn default() -> Self {
+        Self(imbl::Vector::new())
+    }
+}
+impl<T: Clone> Deref for SharedList<T> {
+    type Target = imbl::Vector<T>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl<T: Clone> DerefMut for SharedList<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+impl<T: Clone> SharedList<T> {
+    pub(crate) fn push(&mut self, value: T) {
+        self.0.push_back(value);
+    }
+    pub(crate) fn sort_by_key<K: Ord>(&mut self, mut key: impl FnMut(&T) -> K) {
+        // A merge keeps the survivor first when two writes have the same ordinal.
+        let mut order: Vec<_> = (0..self.len()).collect();
+        order.sort_by_key(|at| key(&self[*at]));
+        let mut destinations = vec![0; self.len()];
+        for (to, from) in order.into_iter().enumerate() {
+            destinations[from] = to;
+        }
+        for at in 0..self.len() {
+            while destinations[at] != at {
+                let to = destinations[at];
+                self.0.swap(at, to);
+                destinations.swap(at, to);
+            }
+        }
+    }
+}
+impl<T: Clone> FromIterator<T> for SharedList<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(entries: I) -> Self {
+        Self(entries.into_iter().collect())
+    }
+}
+impl<T: Clone> IntoIterator for SharedList<T> {
+    type Item = T;
+    type IntoIter = <imbl::Vector<T> as IntoIterator>::IntoIter;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+impl<'a, T: Clone> IntoIterator for &'a SharedList<T> {
+    type Item = &'a T;
+    type IntoIter = <&'a imbl::Vector<T> as IntoIterator>::IntoIter;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+impl<'a, T: Clone> IntoIterator for &'a mut SharedList<T> {
+    type Item = &'a mut T;
+    type IntoIter = <&'a mut imbl::Vector<T> as IntoIterator>::IntoIter;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
+impl<T: Clone + serde::Serialize> serde::Serialize for SharedList<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
+}
+impl<'de, T: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for SharedList<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Vec::<T>::deserialize(deserializer)?.into_iter().collect())
+    }
+}
+impl<T: Clone + schemars::JsonSchema> schemars::JsonSchema for SharedList<T> {
+    fn inline_schema() -> bool {
+        Vec::<T>::inline_schema()
+    }
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        Vec::<T>::schema_name()
+    }
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        Vec::<T>::schema_id()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        Vec::<T>::json_schema(generator)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet as SharedSet;
+    use super::SharedSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
@@ -206,6 +364,7 @@ mod tests {
 
 #[cfg(test)]
 mod list_tests {
+    use super::SharedList;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
@@ -219,7 +378,7 @@ mod list_tests {
                 Self(self.0)
             }
         }
-        let original: Vec<_> = (0..4096).map(Counted).collect();
+        let original: SharedList<_> = (0..4096).map(Counted).collect();
         COPIES.store(0, Ordering::Relaxed);
         let mut changed = original.clone();
         changed.push(Counted(4096));
@@ -233,12 +392,15 @@ mod list_tests {
         assert_eq!(changed[4096], Counted(4096));
 
         let old = vec![1_u64, 3, 8];
-        let shared: Vec<_> = old.iter().copied().collect();
+        let shared: SharedList<_> = old.iter().copied().collect();
         let wire = serde_json::to_value(&old).unwrap();
         assert_eq!(serde_json::to_value(&shared).unwrap(), wire);
-        assert_eq!(serde_json::from_value::<Vec<u64>>(wire).unwrap(), shared);
         assert_eq!(
-            schemars::schema_for!(Vec<u64>),
+            serde_json::from_value::<SharedList<u64>>(wire).unwrap(),
+            shared
+        );
+        assert_eq!(
+            schemars::schema_for!(SharedList<u64>),
             schemars::schema_for!(Vec<u64>)
         );
     }

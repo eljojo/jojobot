@@ -691,7 +691,7 @@ impl State {
     /// to it. A read never calls it.
     pub(super) fn computed_newest_change(&self, subject: &ObjectId) -> Option<Timestamp> {
         let subject = self.survivor(subject);
-        let streams: Vec<(&KeyId, &Vec<Write>)> = self.streams_of(subject).collect();
+        let streams: Vec<(&KeyId, &super::SharedList<Write>)> = self.streams_of(subject).collect();
         let ledgers = memory::review::ledger_records(streams.iter().flat_map(|(key, stream)| {
             stream.iter().map(|write| {
                 let value = match &write.write {
@@ -767,17 +767,22 @@ impl State {
 
     /// **Every write of one claim, oldest first**, the last being the claim now.
     /// A claim the State does not hold has none.
-    pub fn claim_history(&self, record: &RecordId) -> &[Revision] {
+    pub fn claim_history(&self, record: &RecordId) -> &super::SharedList<Revision> {
+        static EMPTY: std::sync::LazyLock<super::SharedList<Revision>> =
+            std::sync::LazyLock::new(Default::default);
         #[cfg(any(test, feature = "testing"))]
         State::note_read_walk(2);
         self.records
             .get(record)
-            .map_or(&[], |held| held.history.as_slice())
+            .map_or(&*EMPTY, |held| &held.history)
     }
 
     /// **The writes of every claim homed on a thing**, each claim by its
     /// identity. Found from the claims of that thing alone.
-    pub fn claim_histories(&self, subject: &ObjectId) -> BTreeMap<&RecordId, &[Revision]> {
+    pub fn claim_histories(
+        &self,
+        subject: &ObjectId,
+    ) -> BTreeMap<&RecordId, &super::SharedList<Revision>> {
         self.records_homed_on(subject)
             .into_iter()
             .map(|record| (record, self.claim_history(record)))

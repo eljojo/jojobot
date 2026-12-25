@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::super::shared_map::SharedMap;
+use super::super::shared_map::{SharedList, SharedMap, SharedSet};
 use super::{ClaimBody, FieldValue, KeyId, MovedRecord, ObjectId, RecordId, State};
 use crate::memory::{
     self, EntityId, FactStatus,
@@ -94,21 +94,21 @@ pub(super) struct Indexes {
     /// The claims homed on each object, whatever label they hold. A merge that
     /// retains two claims under one label leaves one slot in `labels` and both
     /// claims here.
-    homed: SharedMap<ObjectId, BTreeSet<RecordId>>,
+    homed: SharedMap<ObjectId, SharedSet<RecordId>>,
     /// The spellings bound to each object now, the reverse of the map of
     /// addresses.
     spellings: SharedMap<ObjectId, BTreeSet<String>>,
     /// The records whose newest write of some key names the object as a target,
     /// by the object as it was written.
-    referred: SharedMap<ObjectId, BTreeSet<RecordId>>,
+    referred: SharedMap<ObjectId, SharedSet<RecordId>>,
     /// The objects each record's newest writes name now: what `referred` holds
     /// for the record, so a later write finds what to take back.
     naming: SharedMap<RecordId, BTreeSet<ObjectId>>,
     /// The claims worked out from each claim, by the source's identity. A merge
     /// never changes an identity, so a source that moved is found as before.
-    built_on: SharedMap<RecordId, BTreeSet<RecordId>>,
+    built_on: SharedMap<RecordId, SharedSet<RecordId>>,
     /// The objects whose parent is the key.
-    children: SharedMap<ObjectId, BTreeSet<ObjectId>>,
+    children: SharedMap<ObjectId, SharedSet<ObjectId>>,
     /// The streams each claim wrote to and its newest write's position. Rebuilt
     /// from the streams at restore, so old snapshots need no selector encoding.
     #[serde(
@@ -128,7 +128,7 @@ pub(super) struct Indexes {
     held_seats: SharedMap<ObjectId, BTreeSet<Seat>>,
     /// Every seat a claim ever held, whatever became of the claim. Nothing is
     /// removed: a number issued once is never issued again.
-    issued: BTreeSet<Seat>,
+    issued: SharedSet<Seat>,
     /// The things each thing points at now, as merge survivors. A thing that
     /// points at none has no entry.
     links_out: SharedMap<ObjectId, BTreeSet<ObjectId>>,
@@ -143,7 +143,7 @@ impl Indexes {
         &mut self,
         folded: &(ObjectId, KeyId),
         survivor: &(ObjectId, KeyId),
-        writes: &[super::Write],
+        writes: &SharedList<super::Write>,
     ) {
         // The claims that wrote the stream wrote it under its new place.
         for (at, write) in writes.iter().enumerate() {
@@ -890,7 +890,7 @@ impl State {
     /// thing holds. A key a clear holds points at none, so no clear is returned,
     /// and an older write does not return. The one owner of that choice, for the
     /// link maps and for the scan.
-    fn holding_index(&self, stream: &[super::Write]) -> Option<usize> {
+    fn holding_index(&self, stream: &SharedList<super::Write>) -> Option<usize> {
         // A write joins the end of its stream, and a merge sorts the streams it joins
         // by ordinal; the ordinal says which write is newest.
         let mut reaching: Vec<_> = stream

@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::{Timestamp, civil::Date};
 
+pub use super::shared_map::SharedList;
 use super::shared_map::SharedMap;
 use super::{Event, ObjectId, Position, RecordId, RunId};
 use crate::actor::Actor;
@@ -394,7 +395,7 @@ pub struct Record {
     pub revisions: u32,
     /// **Every write of the claim, oldest first**: the claim as the creating
     /// event and each revising event left it. The last is the claim now.
-    pub history: Vec<Revision>,
+    pub history: SharedList<Revision>,
     /// When the store took in the newest event that created or revised the
     /// claim, by the same rule as [`Write::written_at`]. The store counts every
     /// write of a claim as a touch, whether or not it wrote a field.
@@ -528,7 +529,7 @@ fn write_bytes(key: &KeyId, write: &Write) -> u64 {
 }
 
 /// The text a stream serves: each claim's newest write of the key.
-fn stream_bytes(key: &KeyId, stream: &[Write]) -> u64 {
+fn stream_bytes(key: &KeyId, stream: &SharedList<Write>) -> u64 {
     let mut seen = BTreeSet::new();
     stream
         .iter()
@@ -630,7 +631,7 @@ pub struct State {
     records: SharedMap<RecordId, Record>,
     #[serde(with = "crate::log::shared_map::entries")]
     #[schemars(with = "Vec<((ObjectId, KeyId), Vec<Write>)>")]
-    streams: SharedMap<(ObjectId, KeyId), Vec<Write>>,
+    streams: SharedMap<(ObjectId, KeyId), SharedList<Write>>,
     /// Every declaration of each kind, oldest first.
     declarations: SharedMap<ObjectId, Vec<DeclaredType>>,
     /// **The caller's declaration that a shipped one took the name from**, kept while
@@ -660,7 +661,7 @@ pub struct State {
     observed: SharedMap<ObjectId, Vec<ObservedWrite>>,
     /// Every write of each object's own row, oldest first, under the object
     /// that was written.
-    versions: SharedMap<ObjectId, Vec<ObjectVersion>>,
+    versions: SharedMap<ObjectId, SharedList<ObjectVersion>>,
     /// Every object folded into each survivor, at any depth.
     folded_under: SharedMap<ObjectId, BTreeSet<ObjectId>>,
     /// The end of the chain of each merge that would have closed a loop, and the
@@ -930,13 +931,15 @@ impl State {
                         first_writer: event.actor.clone(),
                         first_run: event.run.clone(),
                         revisions: 0,
-                        history: vec![Revision {
+                        history: [Revision {
                             claim: None,
                             actor: event.actor.clone(),
                             run: event.run.clone(),
                             written_at: event.imported_source_time.or(event.written_at),
                             position,
-                        }],
+                        }]
+                        .into_iter()
+                        .collect(),
                         written_at: event.imported_source_time.or(event.written_at),
                     },
                 );
@@ -1748,7 +1751,7 @@ impl State {
     fn streams_of<'a>(
         &'a self,
         subject: &'a ObjectId,
-    ) -> impl Iterator<Item = (&'a KeyId, &'a Vec<Write>)> {
+    ) -> impl Iterator<Item = (&'a KeyId, &'a SharedList<Write>)> {
         #[cfg(any(test, feature = "testing"))]
         State::note_read_walk(0);
         self.streams
@@ -1777,7 +1780,7 @@ impl State {
         out
     }
 
-    fn push_key_writes(&self, key: &KeyId, stream: &[Write], out: &mut Vec<KeyWrite>) {
+    fn push_key_writes(&self, key: &KeyId, stream: &SharedList<Write>, out: &mut Vec<KeyWrite>) {
         out.extend(stream.iter().filter_map(|write| self.key_write(key, write)));
     }
 
