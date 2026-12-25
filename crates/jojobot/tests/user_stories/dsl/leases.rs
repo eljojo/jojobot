@@ -3,9 +3,18 @@
 //! let a lease run out restarts on a clock that reads later than the real one
 //! instead of sleeping for the lease.
 
-use super::{Story, Timing};
+use super::{Story, Timing, World};
 
 impl Story {
+    /// **The world a restart serves, with this server's counts written to it first.** A
+    /// server writes its counts up to a second after the call they count. One that lands
+    /// after the newer server has booted leaves that server behind the log, and its next
+    /// write is refused. An instance has one process, so no restart there meets this.
+    pub(super) async fn world_for_a_restart(&self) -> World {
+        self.settle_counts().await;
+        self.world.clone()
+    }
+
     /// **The same world served again on a lease of its own length, on a clock that
     /// reads `ahead` later than the wall clock** and runs at the real rate from
     /// there. A run that last wrote less than `ahead - lease` ago reads as quiet
@@ -38,7 +47,7 @@ impl Story {
         };
         Self::spawn_with(
             &self.bot,
-            self.world.clone(),
+            self.world_for_a_restart().await,
             Timing {
                 after: None,
                 hand: None,

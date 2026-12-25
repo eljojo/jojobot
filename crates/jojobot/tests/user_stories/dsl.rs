@@ -343,7 +343,7 @@ impl Story {
     ) -> Self {
         Self::spawn(
             &self.bot,
-            self.world.clone(),
+            self.world_for_a_restart().await,
             jojobot_domain::clock::Clock::default(),
             Some((notifier, policy)),
         )
@@ -670,7 +670,7 @@ impl Story {
     pub async fn restarted(&self) -> Self {
         Self::spawn(
             &self.bot,
-            self.world.clone(),
+            self.world_for_a_restart().await,
             jojobot_domain::clock::Clock::default(),
             None,
         )
@@ -688,7 +688,7 @@ impl Story {
     /// it would across a real restart.
     pub async fn restarted_pretending_it_is(&self, day: &str) -> Self {
         let clock = jojobot_domain::clock::Clock::stating(day.parse().expect("a story's day"));
-        Self::spawn(&self.bot, self.world.clone(), clock, None).await
+        Self::spawn(&self.bot, self.world_for_a_restart().await, clock, None).await
     }
 
     /// **The same world served again on the lease an instance really runs
@@ -699,7 +699,7 @@ impl Story {
         let clock = jojobot_domain::clock::Clock::stating(day.parse().expect("a story's day"));
         Self::spawn_with(
             &self.bot,
-            self.world.clone(),
+            self.world_for_a_restart().await,
             Timing {
                 after: None,
                 hand: None,
