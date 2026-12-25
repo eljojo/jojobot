@@ -44,11 +44,25 @@ fn selected_cases_need_fixture(items: &[&str]) -> std::io::Result<bool> {
             String::from_utf8_lossy(&output.stderr)
         )));
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
+    let listing = String::from_utf8_lossy(&output.stdout);
+    let selected: Vec<&str> = listing
         .lines()
         .filter_map(|line| line.trim_end().strip_suffix(": test"))
         .filter(|name| items.iter().any(|item| name.contains(item)))
-        .any(local_upgrade::requires_fixture))
+        .collect();
+    let grown: Vec<&str> = selected
+        .iter()
+        .copied()
+        .filter(|name| local_upgrade::requires_grown_store(name))
+        .collect();
+    if !grown.is_empty() {
+        return Err(std::io::Error::other(format!(
+            "targeted run refused: it builds no grown store, and these cases restore one: {}. \
+             Select other cases; the report job of a branch run runs these.",
+            grown.join(", ")
+        )));
+    }
+    Ok(selected.into_iter().any(local_upgrade::requires_fixture))
 }
 
 /// **Whether the own-crates run selects the package whose cases read the last

@@ -81,7 +81,7 @@ jobs:
       # Only a selection that reads the deployed store records the same fixture
       # the check job downloads, with the same cache; pure upgrade-gate cases do
       # not record it. The plan writes that answer as TARGETED_FIXTURE.
-      # The cases do not read BOOT_STORE_DIR, so the grown store is not built.
+      # The grown store is not built. The plan refuses the cases that restore it.
       - name: Last deployed store
         run: |
           if [ "$TARGETED_FIXTURE" = true ]; then
