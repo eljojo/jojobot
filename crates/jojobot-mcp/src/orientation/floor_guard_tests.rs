@@ -318,7 +318,7 @@ async fn fill_charter(jojobot: &crate::Jojobot, bot: &jojobot_domain::memory::En
                     request_id: None,
                     bot: bot.to_string(),
                     prose: "x".repeat(length),
-                    sid: Some(writing_as(&jojobot)),
+                    sid: Some(writing_as(jojobot)),
                 }))
                 .await
                 .unwrap(),
