@@ -53,21 +53,11 @@ async fn scale_to_grows_the_retained_log_population() {
             .expect("not blocked");
         fixture.writer().drain().await;
     }
-    for table in ["fact", "fact_write", "field_write"] {
-        assert_eq!(
-            count_of(&pool, &format!("(SELECT COUNT(*) FROM {table})")).await,
-            0,
-            "the recorder keeps {table} in the log alone"
-        );
-    }
     let target = Scale {
         things: 1,
-        messages: 0,
         claims: 4,
         fact_writes: 7,
         field_writes: 20,
-        tool_calls: 0,
-        run_calls: 0,
     };
     let prefix = {
         let log = DoltLog::open(pool.clone(), Writer::default())
@@ -78,15 +68,6 @@ async fn scale_to_grows_the_retained_log_population() {
             .expect("the seed log reads")
     };
     let counts = scale_to(&pool, &target).await;
-    let legacy_tables: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM information_schema.tables
-         WHERE table_schema = DATABASE()
-           AND table_name IN ('message', 'session', 'journal_entry', 'tool_call_count', 'run_call_count')",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("the profiling world's table names read");
-    assert_eq!(legacy_tables, 0, "the log fixture keeps no legacy tables");
     let writer = Writer::default();
     let log = DoltLog::open(pool.clone(), writer.clone())
         .await

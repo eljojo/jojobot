@@ -300,49 +300,6 @@ pub async fn shared_database(label: &str) -> Result<sqlx::MySqlPool, crate::dolt
 /// The schema emitted by the deployed cut's recorder, with no rows.
 pub const RECORDED_CUT_SCHEMA: &str = include_str!("testing/fixtures/cut-schema.sql");
 
-/// A baseline database with the recorded legacy tables that an import reads.
-pub async fn legacy_import_database(
-    label: &str,
-) -> Result<sqlx::MySqlPool, crate::dolt::StartError> {
-    let pool = shared_database(label).await?;
-    legacy_import_tables(&pool)
-        .await
-        .map_err(|error| crate::dolt::StartError::Spawn(error.to_string()))?;
-    Ok(pool)
-}
-
-/// Recorded legacy tables for a fixture on an owned pool. Existing tables stay
-/// untouched so a case can keep a damaged table for an import refusal.
-pub async fn legacy_import_tables(pool: &sqlx::MySqlPool) -> Result<(), sqlx::Error> {
-    let existing: Vec<String> = sqlx::query_scalar(
-        "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()",
-    )
-    .fetch_all(pool)
-    .await?;
-    let manifest: serde_json::Value = serde_json::from_str(include_str!(
-        "dolt/migrate/fixtures/baseline-1.manifest.json"
-    ))
-    .expect("the recorded cut manifest");
-    let excluded = manifest["excluded_tables"]
-        .as_array()
-        .expect("the legacy table names");
-    for statement in split_sql_statements(RECORDED_CUT_SCHEMA) {
-        let table = statement
-            .strip_prefix("CREATE TABLE `")
-            .and_then(|rest| rest.split_once('`'))
-            .expect("the recorder emits SHOW CREATE TABLE")
-            .0;
-        if excluded.iter().any(|name| name.as_str() == Some(table))
-            && !existing.iter().any(|name| name == table)
-        {
-            sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
-                .execute(pool)
-                .await?;
-        }
-    }
-    Ok(())
-}
-
 /// The port of the store this process shares, started on first use.
 fn shared_port() -> u16 {
     static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();

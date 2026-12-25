@@ -94,8 +94,6 @@ const PRODUCTION_FACT_WRITES: i64 = 45_294;
 const PRODUCTION_FIELD_WRITES: i64 = 108_942;
 const PRODUCTION_MESSAGES: i64 = 24_134;
 const PRODUCTION_SESSIONS: i64 = 1_560;
-const PRODUCTION_RUN_CALLS: i64 = 94_905;
-const PRODUCTION_TOOL_CALLS: i64 = 116_258;
 /// **What the server writes through its tools**: every entity, one claim under
 /// each with [`SETS_PER_CLAIM`] keys, [`TOOL_MESSAGES`] messages and the sessions.
 /// Writing the instance's whole count that way takes more than an hour, so
@@ -570,8 +568,6 @@ const PRODUCTION_BYTES_READ_ON: &str = "2026-11-12";
 /// Bytes a write of a claim carries, content and details together: 66,255,882 bytes over
 /// 53,338 writes. CI's store carried 43.
 const PRODUCTION_FACT_WRITE_BYTES: i64 = 1_242;
-/// Bytes a mail body carries: 48,149,059 bytes over 28,373 mails. CI's store carried 130.
-const PRODUCTION_MAIL_BYTES: i64 = 1_697;
 /// The writes of production's deepest claim. CI's deepest held 8.
 const PRODUCTION_DEEPEST_FACT_WRITES: i64 = 1_395;
 /// The writes of production's heaviest claim by bytes, and what each carries: 12,258,523
@@ -589,101 +585,6 @@ fn filler(bytes: i64) -> String {
     let mut text = " lorem ipsum dolor sit amet".repeat(bytes as usize / 20 + 1);
     text.truncate(bytes as usize);
     text
-}
-
-/// **Lift the copied text to production's bytes**: each write of a claim, and the claim
-/// that mirrors its latest write, to [`PRODUCTION_FACT_WRITE_BYTES`] and each mail to
-/// [`PRODUCTION_MAIL_BYTES`]. Text already longer stays as it is, and only text read as
-/// text is touched: no field value is, so a value that holds an id stays whole.
-/// Returns what it did, for the record the dump keeps.
-async fn pad_the_text(pool: &sqlx::MySqlPool) -> String {
-    for (table, column, held, target) in [
-        (
-            "fact",
-            "content",
-            "LENGTH(`content`)",
-            PRODUCTION_FACT_WRITE_BYTES,
-        ),
-        (
-            "fact_write",
-            "content",
-            "LENGTH(`content`) + IFNULL(LENGTH(`details`), 0)",
-            PRODUCTION_FACT_WRITE_BYTES,
-        ),
-        ("message", "body", "LENGTH(`body`)", PRODUCTION_MAIL_BYTES),
-    ] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "UPDATE `{table}` SET `{column}` = CONCAT(`{column}`, \
-             SUBSTRING(?, 1, GREATEST(0, CAST({target} - ({held}) AS SIGNED))))"
-        )))
-        .bind(filler(target))
-        .execute(pool)
-        .await
-        .unwrap_or_else(|e| panic!("padding {table}.{column}: {e}"));
-    }
-    format!("fact_write_bytes={PRODUCTION_FACT_WRITE_BYTES} mail_bytes={PRODUCTION_MAIL_BYTES}")
-}
-
-/// **Give the deepest claim production's depth and the heaviest production's bytes.**
-/// The deepest is the claim with the most writes the grown store has and the heaviest
-/// the next; each takes copies of its first write under the next ordinals until it
-/// holds production's count, and the heaviest's writes are lifted to production's
-/// bytes for such a claim. Returns what it did, for the record the dump keeps.
-async fn grow_the_depth(pool: &sqlx::MySqlPool) -> String {
-    use sqlx::Row;
-    let claims = sqlx::query(
-        "SELECT entity, fact_id, COUNT(*) AS writes, MIN(ordinal) AS first, MAX(ordinal) AS last
-           FROM fact_write GROUP BY entity, fact_id
-          ORDER BY writes DESC, entity, fact_id LIMIT 2",
-    )
-    .fetch_all(pool)
-    .await
-    .expect("the deepest claims read");
-    assert_eq!(
-        claims.len(),
-        2,
-        "the grown store holds two claims to deepen"
-    );
-    let mut said = Vec::new();
-    for (row, target) in claims
-        .iter()
-        .zip([PRODUCTION_DEEPEST_FACT_WRITES, PRODUCTION_HEAVY_FACT_WRITES])
-    {
-        let entity: String = row.get("entity");
-        let fact: String = row.get("fact_id");
-        let (writes, first, last): (i64, i64, i64) =
-            (row.get("writes"), row.get("first"), row.get("last"));
-        let filter = format!(
-            "entity = '{}' AND fact_id = '{}' AND ordinal = {first}",
-            entity.replace('\'', "''"),
-            fact.replace('\'', "''")
-        );
-        for ordinal in last + 1..=last + (target - writes).max(0) {
-            copy_rows(
-                pool,
-                "fact_write",
-                &[("ordinal", ordinal.to_string())],
-                &filter,
-            )
-            .await;
-        }
-        said.push(format!("{fact}={target}"));
-    }
-    let heaviest = &claims[1];
-    sqlx::query(
-        "UPDATE fact_write
-            SET content = CONCAT(content, SUBSTRING(?, 1,
-                GREATEST(0, CAST(? - LENGTH(content) AS SIGNED))))
-          WHERE entity = ? AND fact_id = ?",
-    )
-    .bind(filler(PRODUCTION_HEAVY_FACT_WRITE_BYTES))
-    .bind(PRODUCTION_HEAVY_FACT_WRITE_BYTES)
-    .bind(heaviest.get::<String, _>("entity"))
-    .bind(heaviest.get::<String, _>("fact_id"))
-    .execute(pool)
-    .await
-    .expect("the heaviest claim's writes are lifted");
-    format!("deepened {}", said.join(" "))
 }
 
 async fn log_claim_shape(pool: &sqlx::MySqlPool) -> [i64; 7] {
@@ -1033,42 +934,6 @@ fn dump_grown_store(grown: &Scratch, out: &std::path::Path, counts: &str) {
         .expect("the record of what was grown");
 }
 
-/// Copy the rows of `table` that `filter` selects, once, with the columns in
-/// `replace` computed instead of copied. The column list is read from the store,
-/// so a column a later migration adds is copied too.
-async fn copy_rows(pool: &sqlx::MySqlPool, table: &str, replace: &[(&str, String)], filter: &str) {
-    use sqlx::Row;
-    let columns: Vec<String> =
-        sqlx::query(sqlx::AssertSqlSafe(format!("SHOW COLUMNS FROM {table}")))
-            .fetch_all(pool)
-            .await
-            .expect("the columns read")
-            .iter()
-            .map(|row| row.get::<String, _>("Field"))
-            .collect();
-    let names = columns
-        .iter()
-        .map(|column| format!("`{column}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let values = columns
-        .iter()
-        .map(|column| {
-            replace.iter().find(|(name, _)| name == column).map_or_else(
-                || format!("`{column}`"),
-                |(_, expression)| expression.clone(),
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let statement =
-        format!("INSERT INTO {table} ({names}) SELECT {values} FROM {table} WHERE {filter}");
-    sqlx::query(sqlx::AssertSqlSafe(statement.clone()))
-        .execute(pool)
-        .await
-        .unwrap_or_else(|e| panic!("copying rows failed on:\n{statement}\n{e}"));
-}
-
 async fn count_of(pool: &sqlx::MySqlPool, what: &str) -> i64 {
     sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
         "SELECT CAST({what} AS SIGNED)"
@@ -1078,281 +943,47 @@ async fn count_of(pool: &sqlx::MySqlPool, what: &str) -> i64 {
     .unwrap_or_else(|e| panic!("counting {what} failed: {e}"))
 }
 
-/// The baseline omits these families' old tables. A profiling fixture can hold
-/// their recorded shape, but an absent table contributes no rows or bytes.
-async fn legacy_count_of(pool: &sqlx::MySqlPool, table: &str, what: &str) -> i64 {
-    let held: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM information_schema.tables
-         WHERE table_schema = DATABASE() AND table_name = ?",
-    )
-    .bind(table)
-    .fetch_one(pool)
-    .await
-    .expect("the legacy table's presence reads");
-    if held == 0 {
-        0
-    } else {
-        count_of(pool, what).await
-    }
-}
-
-/// **Bring the tool-written store to the live instance's counts** by copying rows
-/// the server wrote (see [`SETS_PER_CLAIM`]). The copies are whole: a copied claim
-/// brings its writes and its field writes, a longer history brings later ordinals
-/// of the same claim, and the counters are scaled. Returns what the store holds.
+/// **Bring the tool-written store to the live instance's counts** by appending
+/// copies of the events the server wrote to its log (see [`SETS_PER_CLAIM`]). A
+/// copied claim brings its revisions and its key writes. Returns what the store
+/// holds.
 async fn scale_to_production(pool: &sqlx::MySqlPool) -> String {
     scale_to(
         pool,
         &Scale {
             things: PRODUCTION_THINGS,
-            messages: PRODUCTION_MESSAGES,
             claims: PRODUCTION_CLAIMS,
             fact_writes: PRODUCTION_FACT_WRITES,
             field_writes: PRODUCTION_FIELD_WRITES,
-            tool_calls: PRODUCTION_TOOL_CALLS,
-            run_calls: PRODUCTION_RUN_CALLS,
         },
     )
     .await
 }
 
-/// Counts are inputs so the recorder's SQL path can also be checked with a small seed.
+/// Counts are inputs so the recorder's path can also be checked with a small seed.
 struct Scale {
     things: i64,
-    messages: i64,
     claims: i64,
     fact_writes: i64,
     field_writes: i64,
-    tool_calls: i64,
-    run_calls: i64,
 }
 
 async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
-    // **The claims this recorder wrote are found by their content**, which does not
-    // depend on how the store spells an entity or a claim id. A copy gets an `x`
-    // and its round after the id, and no id the server makes holds an `x`, so a
-    // copy is never copied again.
-    let grown = "content LIKE 'Load % sits on shelf%'";
-    let fact_original = format!("{grown} AND id NOT LIKE '%x%'");
-    let write_original = format!("{grown} AND fact_id NOT LIKE '%x%' AND ordinal = 1");
-    let field_original = "fact_id NOT LIKE '%x%' AND EXISTS (SELECT 1 FROM fact f \
-         WHERE f.entity = field_write.entity AND f.id = field_write.fact_id \
-         AND f.content LIKE 'Load % sits on shelf%')";
-
-    // Empty claim tables belong to the log-only recorder. Its population must
-    // be grown and measured in the retained log, not inferred from SQL rows.
-    let seeded = |what: &'static str| {
-        let table = match what {
-            "entities" => "entity",
-            "messages" => "message",
-            "claims" => "fact",
-            "fact writes" => "fact_write",
-            "field writes" => "field_write",
-            "tool calls" => "tool_call_count",
-            _ => "run_call_count",
-        };
-        async move {
-            let query = format!("(SELECT COUNT(*) FROM {table})");
-            if matches!(table, "message" | "tool_call_count" | "run_call_count") {
-                legacy_count_of(pool, table, &query).await > 0
-            } else {
-                count_of(pool, &query).await > 0
-            }
-        }
-    };
-    let mut unseeded = Vec::new();
-    for what in [
-        "entities",
-        "messages",
-        "claims",
-        "fact writes",
-        "field writes",
-        "tool calls",
-        "run calls",
-    ] {
-        if !seeded(what).await {
-            unseeded.push(what);
-        }
-    }
-    let log_counts = if unseeded.contains(&"claims") {
-        Some(population::scale_log_to(pool, target).await)
-    } else {
-        None
-    };
-
-    // **Messages**: copied whole, with their events, in the ordinal order the
-    // original gave, after the last one.
-    let length = if unseeded.contains(&"messages") {
-        0
-    } else {
-        count_of(pool, "(SELECT MAX(CHAR_LENGTH(id)) FROM message)").await
-    };
-    let message_rounds = if unseeded.contains(&"messages") {
-        0
-    } else {
-        let held = count_of(
-            pool,
-            &format!("(SELECT COUNT(*) FROM message WHERE CHAR_LENGTH(id) = {length})"),
-        )
-        .await;
-        (target.messages - count_of(pool, "(SELECT COUNT(*) FROM message)").await + held - 1) / held
-    };
-    for round in 1..=message_rounds {
-        let by = round * 1_000_000;
-        copy_rows(
-            pool,
-            "message_event",
-            &[("message_id", format!("CONCAT(`message_id`, 'c{round}')"))],
-            &format!("CHAR_LENGTH(message_id) = {length}"),
-        )
-        .await;
-        copy_rows(
-            pool,
-            "message",
-            &[
-                ("id", format!("CONCAT(`id`, 'c{round}')")),
-                ("ordinal", format!("`ordinal` + {by}")),
-            ],
-            &format!("CHAR_LENGTH(id) = {length}"),
-        )
-        .await;
-    }
-
-    // **Claims**: each copy brings its fact, its writes and its field writes, and
-    // the field writes take the next ordinal of their key.
-    let claims = count_of(
-        pool,
-        &format!("(SELECT COUNT(*) FROM fact WHERE {})", fact_original),
-    )
-    .await;
-    // **A recorder that writes no claim row leaves the claims to its log**, so there is
-    // nothing here to copy and the claim population is what the recorder wrote through
-    // the server. The rows are copied only when the recorder wrote them.
-    let claim_rounds = if claims == 0 {
-        0
-    } else {
-        (target.claims + claims / 2) / claims - 1
-    };
-    for round in 1..=claim_rounds {
-        copy_rows(
-            pool,
-            "fact",
-            &[("id", format!("CONCAT(`id`, 'x{round}')"))],
-            &fact_original,
-        )
-        .await;
-        copy_rows(
-            pool,
-            "fact_write",
-            &[("fact_id", format!("CONCAT(`fact_id`, 'x{round}')"))],
-            &write_original,
-        )
-        .await;
-        copy_rows(
-            pool,
-            "field_write",
-            &[
-                ("fact_id", format!("CONCAT(`fact_id`, 'x{round}')")),
-                ("ordinal", format!("`ordinal` + {round}")),
-            ],
-            field_original,
-        )
-        .await;
-    }
-
-    // **Longer histories**: later writes of the same claims, until the writes
-    // number what the instance holds.
-    let writes = count_of(pool, "(SELECT COUNT(*) FROM fact_write)").await;
-    let originals = count_of(
-        pool,
-        &format!("(SELECT COUNT(*) FROM fact_write WHERE {})", write_original),
-    )
-    .await;
-    let history_rounds = if originals == 0 {
-        0
-    } else {
-        ((target.fact_writes - writes + originals - 1) / originals).max(0)
-    };
-    for round in 1..=history_rounds {
-        copy_rows(
-            pool,
-            "fact_write",
-            &[("ordinal", format!("`ordinal` + {round}"))],
-            &write_original,
-        )
-        .await;
-    }
-
-    // **Counters** are scaled, not copied: what they hold is a sum.
-    for (table, target, what) in [
-        ("tool_call_count", target.tool_calls, "tool calls"),
-        ("run_call_count", target.run_calls, "run calls"),
-    ] {
-        if unseeded.contains(&what) {
-            continue;
-        }
-        let sum = count_of(
-            pool,
-            &format!("(SELECT COALESCE(SUM(calls), 0) FROM {table})"),
-        )
-        .await
-        .max(1);
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "UPDATE {table} SET calls = calls * {}",
-            (target + sum - 1) / sum
-        )))
-        .execute(pool)
-        .await
-        .unwrap_or_else(|e| panic!("scaling {table} failed: {e}"));
-    }
-
-    let held = |table: &str| format!("(SELECT COUNT(*) FROM {table})");
-    let (mut things, messages, mut claims, mut fact_writes, mut field_writes, sessions) = (
-        count_of(pool, &held("entity")).await,
-        legacy_count_of(pool, "message", &held("message")).await,
-        count_of(pool, &held("fact")).await,
-        count_of(pool, &held("fact_write")).await,
-        count_of(pool, &held("field_write")).await,
-        legacy_count_of(pool, "session", &held("session")).await,
-    );
-    if let Some(counts) = log_counts {
-        [things, claims, fact_writes, field_writes] = counts;
-    }
-    let tool_calls = legacy_count_of(
-        pool,
-        "tool_call_count",
-        "(SELECT COALESCE(SUM(calls), 0) FROM tool_call_count)",
-    )
-    .await;
-    let run_calls = legacy_count_of(
-        pool,
-        "run_call_count",
-        "(SELECT COALESCE(SUM(calls), 0) FROM run_call_count)",
-    )
-    .await;
+    let [things, claims, fact_writes, field_writes] = population::scale_log_to(pool, target).await;
     // A tenth under the instance's count is a store that was not scaled.
     for (what, have, want) in [
         ("entities", things, target.things),
-        ("messages", messages, target.messages),
         ("claims", claims, target.claims),
         ("fact writes", fact_writes, target.fact_writes),
         ("field writes", field_writes, target.field_writes),
-        ("tool calls", tool_calls, target.tool_calls),
-        ("run calls", run_calls, target.run_calls),
     ] {
-        if unseeded.contains(&what)
-            && !(log_counts.is_some()
-                && matches!(what, "entities" | "claims" | "fact writes" | "field writes"))
-        {
-            continue;
-        }
         assert!(
             have * 10 >= want * 9,
             "{what}: the store holds {have}, the instance {want}"
         );
     }
     format!(
-        "entities={things} claims={claims} fact_writes={fact_writes} field_writes={field_writes} messages={messages} sessions={sessions} tool_calls={tool_calls} run_calls={run_calls}"
+        "entities={things} claims={claims} fact_writes={fact_writes} field_writes={field_writes}"
     )
 }
 
@@ -1368,20 +999,12 @@ async fn the_recorded_seed_and_its_restored_claims_state_hold_the_same_history()
     let mut store = Dolt::start(&restored.0.join("db"), free_port())
         .await
         .unwrap();
-    assert_eq!(
-        count_of(store.pool(), "(SELECT COUNT(*) FROM fact_write)").await,
-        0
-    );
     let before = log_claim_shape(store.pool()).await;
     let histories_before = calibration_histories(store.pool()).await;
     grow_log_claims(store.pool()).await;
     let after = log_claim_shape(store.pool()).await;
     let histories_after = calibration_histories(store.pool()).await;
     assert_claim_calibration(before, after, &histories_before, &histories_after);
-    assert_eq!(
-        count_of(store.pool(), "(SELECT COUNT(*) FROM fact_write)").await,
-        0
-    );
     store.stop().await;
 }
 
@@ -1485,147 +1108,6 @@ async fn calibration_oracle_rejects_missing_ordinary_revisions() {
         .is_err(),
         "the oracle accepted omitted ordinary-claim padding"
     );
-}
-
-/// **The padding lifts each copied text to production's bytes and touches no link.**
-/// A write of a claim is lifted to the bytes production's writes carry, content and
-/// details together, and a mail to the bytes of production's mails; one already longer
-/// stays as it is. A value that holds an id stays whole, since a longer id names
-/// nothing, and a plain field value is not production's lever and stays as written.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn padding_lifts_the_copied_text_to_production_bytes_and_leaves_links_alone() {
-    let scratch = Scratch::new("pad-the-text");
-    let mut store = scaling_store(&scratch).await;
-    let pool = store.pool().clone();
-    jojobot_adapters::testing::legacy_import_tables(&pool)
-        .await
-        .expect("the recorded legacy tables");
-    let long = "x".repeat(PRODUCTION_FACT_WRITE_BYTES as usize + 50);
-    for sql in [
-        "INSERT INTO fact (entity, id, content, provenance, status, recorded_at)
-           VALUES ('person:homer', 'f1', 'a claim', 'testimony', 'active', '2026-10-22')",
-        "INSERT INTO fact_write (entity, fact_id, ordinal, content, details, provenance, status, recorded_at)
-           VALUES ('person:homer', 'f1', 1, 'a claim', 'its details', 'testimony', 'active', '2026-10-22'),
-                  ('person:homer', 'f1', 2, 'a claim again', NULL, 'testimony', 'active', '2026-10-22')",
-        "INSERT INTO field_write (entity, `key`, ordinal, value, fact_id)
-           VALUES ('person:homer', 'load_key_0', 1, 'shelf 1', 'f1'),
-                  ('person:homer', 'depends_on', 1, '@#abc123', 'f1')",
-        "INSERT INTO message (id, mailbox, ordinal, body, sender, sent_at, state)
-           VALUES ('m1', 'inbox', 1, 'hello', 'bot:sigma', '2026-10-22T00:00:00Z', 'new')",
-    ] {
-        sqlx::query(sql).execute(&pool).await.expect("a row lands");
-    }
-    sqlx::query(
-        "INSERT INTO fact_write (entity, fact_id, ordinal, content, provenance, status, recorded_at)
-           VALUES ('person:homer', 'f1', 3, ?, 'testimony', 'active', '2026-10-22')",
-    )
-    .bind(&long)
-    .execute(&pool)
-    .await
-    .expect("a write longer than production's lands");
-    pad_the_text(&pool).await;
-    let bytes = |ordinal: i64| {
-        format!(
-            "(SELECT LENGTH(content) + IFNULL(LENGTH(details), 0) FROM fact_write WHERE ordinal = {ordinal})"
-        )
-    };
-    for ordinal in [1, 2] {
-        assert_eq!(
-            count_of(&pool, &bytes(ordinal)).await,
-            PRODUCTION_FACT_WRITE_BYTES,
-            "write {ordinal} carries production's bytes"
-        );
-    }
-    assert_eq!(
-        count_of(&pool, &bytes(3)).await,
-        PRODUCTION_FACT_WRITE_BYTES + 50,
-        "a write already longer stays as it is"
-    );
-    let length = |what: &'static str| {
-        let pool = pool.clone();
-        async move { count_of(&pool, what).await }
-    };
-    assert_eq!(
-        length("(SELECT LENGTH(content) FROM fact)").await,
-        PRODUCTION_FACT_WRITE_BYTES,
-        "a claim carries the bytes of a write"
-    );
-    assert_eq!(
-        length("(SELECT LENGTH(value) FROM field_write WHERE `key` = 'load_key_0')").await,
-        7,
-        "a plain field value stays as written"
-    );
-    assert_eq!(
-        length("(SELECT LENGTH(value) FROM field_write WHERE `key` = 'depends_on')").await,
-        8,
-        "a value that holds an id stays whole"
-    );
-    assert_eq!(
-        length("(SELECT LENGTH(body) FROM message)").await,
-        PRODUCTION_MAIL_BYTES,
-        "a mail carries production's bytes"
-    );
-    store.stop().await;
-}
-
-/// **The deepest claim holds production's depth of writes, and the heaviest claim its
-/// writes at production's bytes.** The two are different claims: the deepest is the one
-/// with the most writes the grown store has, the heaviest the next. A write is the
-/// whole row copied under the next ordinal.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_deepest_and_the_heaviest_claim_reach_production_depth_and_bytes() {
-    let scratch = Scratch::new("grow-the-depth");
-    let mut store = scaling_store(&scratch).await;
-    let pool = store.pool().clone();
-    for (fact, writes) in [("f1", 3), ("f2", 2), ("f3", 1)] {
-        sqlx::query(
-            "INSERT INTO fact (entity, id, content, provenance, status, recorded_at)
-               VALUES ('person:marge', ?, 'a claim', 'testimony', 'active', '2026-10-22')",
-        )
-        .bind(fact)
-        .execute(&pool)
-        .await
-        .expect("a claim lands");
-        for ordinal in 1..=writes {
-            sqlx::query(
-                "INSERT INTO fact_write (entity, fact_id, ordinal, content, provenance, status, recorded_at)
-                   VALUES ('person:marge', ?, ?, 'a claim', 'testimony', 'active', '2026-10-22')",
-            )
-            .bind(fact)
-            .bind(ordinal)
-            .execute(&pool)
-            .await
-            .expect("a write lands");
-        }
-    }
-    grow_the_depth(&pool).await;
-    let writes = |fact: &'static str| {
-        let pool = pool.clone();
-        async move {
-            count_of(
-                &pool,
-                &format!("(SELECT COUNT(*) FROM fact_write WHERE fact_id = '{fact}')"),
-            )
-            .await
-        }
-    };
-    assert_eq!(
-        writes("f1").await,
-        PRODUCTION_DEEPEST_FACT_WRITES,
-        "deepest"
-    );
-    assert_eq!(writes("f2").await, PRODUCTION_HEAVY_FACT_WRITES, "heaviest");
-    assert_eq!(writes("f3").await, 1, "a third claim is left as it was");
-    let lightest = count_of(
-        &pool,
-        "(SELECT MIN(LENGTH(content)) FROM fact_write WHERE fact_id = 'f2')",
-    )
-    .await;
-    assert_eq!(
-        lightest, PRODUCTION_HEAVY_FACT_WRITE_BYTES,
-        "every write of the heaviest claim carries its bytes"
-    );
-    store.stop().await;
 }
 
 /// **The pre-import log holds the events and the batches it is asked for**, the

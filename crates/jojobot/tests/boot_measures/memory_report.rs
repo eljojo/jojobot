@@ -21,8 +21,8 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use super::{
-    Dolt, PRODUCTION_THINGS, Running, Scratch, call, count_of, free_port, legacy_count_of, record,
-    replay_dump, scrambled, spawn, writing,
+    Dolt, PRODUCTION_THINGS, Running, Scratch, call, count_of, free_port, record, replay_dump,
+    scrambled, spawn, writing,
 };
 
 /// One reading of a process's memory, in kB, from `/proc/<pid>/status`.
@@ -860,16 +860,9 @@ struct Shape {
     claim_write_bytes: i64,
     /// The most writes any one claim has.
     deepest_claim: i64,
-    field_writes: i64,
-    field_write_bytes: i64,
     /// Batches of the event log. The validity row is not a batch.
     event_batches: i64,
     event_bytes: i64,
-    messages: i64,
-    message_bytes: i64,
-    runs: i64,
-    journal_entries: i64,
-    journal_bytes: i64,
     /// What a write of a claim carries beside its text, which the claims State keeps
     /// with every write and the images do not: the receipt it was served, the
     /// application stamp, and the references and claims it stands for.
@@ -885,12 +878,6 @@ async fn shape_in(pool: &sqlx::MySqlPool) -> Shape {
         claim_writes: claims[1],
         claim_write_bytes: claims[2],
         deepest_claim: claims[3],
-        field_writes: count_of(pool, "(SELECT COUNT(*) FROM field_write)").await,
-        field_write_bytes: count_of(
-            pool,
-            "(SELECT COALESCE(SUM(LENGTH(value)), 0) FROM field_write)",
-        )
-        .await,
         event_batches: count_of(
             pool,
             "(SELECT COUNT(*) FROM event_log WHERE first_position IS NOT NULL)",
@@ -899,26 +886,6 @@ async fn shape_in(pool: &sqlx::MySqlPool) -> Shape {
         event_bytes: count_of(
             pool,
             "(SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM event_log WHERE first_position IS NOT NULL)",
-        )
-        .await,
-        messages: legacy_count_of(pool, "message", "(SELECT COUNT(*) FROM message)").await,
-        message_bytes: legacy_count_of(
-            pool,
-            "message",
-            "(SELECT COALESCE(SUM(LENGTH(body)), 0) FROM message)",
-        )
-        .await,
-        runs: legacy_count_of(pool, "session", "(SELECT COUNT(*) FROM session)").await,
-        journal_entries: legacy_count_of(
-            pool,
-            "journal_entry",
-            "(SELECT COUNT(*) FROM journal_entry)",
-        )
-        .await,
-        journal_bytes: legacy_count_of(
-            pool,
-            "journal_entry",
-            "(SELECT COALESCE(SUM(LENGTH(text)), 0) FROM journal_entry)",
         )
         .await,
         receipt_bytes: claims[4],
@@ -943,22 +910,14 @@ async fn shape_of(state: &Scratch) -> Shape {
 fn shape_line(when: &str, shape: &Shape) -> String {
     format!(
         "memory-report store: {when}: {} claims, {} claim writes ({} bytes, deepest {} writes), \
-         {} field writes ({} bytes), {} event batches ({} bytes), {} messages ({} bytes), \
-         {} runs, {} journal entries ({} bytes); claim writes also carry {} receipt bytes, {} \
-         stamp bytes and {} link bytes",
+         {} event batches ({} bytes); claim writes also carry {} receipt bytes, {} stamp bytes \
+         and {} link bytes",
         shape.claims,
         shape.claim_writes,
         shape.claim_write_bytes,
         shape.deepest_claim,
-        shape.field_writes,
-        shape.field_write_bytes,
         shape.event_batches,
         shape.event_bytes,
-        shape.messages,
-        shape.message_bytes,
-        shape.runs,
-        shape.journal_entries,
-        shape.journal_bytes,
         shape.receipt_bytes,
         shape.stamp_bytes,
         shape.link_bytes,
@@ -1022,13 +981,8 @@ async fn calibrate_the_store(state: &Scratch) {
     )
     .await;
     let deepened = super::grow_log_claims(store.pool()).await;
-    sqlx::query("UPDATE message SET body = CONCAT(body, SUBSTRING(?, 1, GREATEST(0, CAST(? - LENGTH(body) AS SIGNED))))")
-        .bind(super::filler(super::PRODUCTION_MAIL_BYTES))
-        .bind(super::PRODUCTION_MAIL_BYTES)
-        .execute(store.pool()).await.expect("mail padding lands");
-    let padded = format!("mail_bytes={}", super::PRODUCTION_MAIL_BYTES);
     store.stop().await;
-    record(&calibration_line(&format!("{earlier} {deepened} {padded}")));
+    record(&calibration_line(&format!("{earlier} {deepened}")));
 }
 
 /// **A first boot, as production's is on a new build**: the dump the last deployed
@@ -2152,8 +2106,8 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
     }
 
     /// **The counts and byte totals are read out of the store's own tables.** A real store
-    /// holds two claims, one of them written twice, two mails, one run with a journal entry
-    /// and four writer batches after the shipped kinds, and the shape says exactly that.
+    /// holds two claims, one of them written twice, and four writer batches after the
+    /// shipped kinds, and the shape says exactly that.
     #[tokio::test]
     async fn memory_report_counts_what_a_real_store_holds() {
         let scratch = Scratch::new("memory-report-shape");
@@ -2163,9 +2117,6 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         let pool = jojobot_adapters::testing::migrated_database(&store, "shapecase")
             .await
             .expect("a database of its own");
-        jojobot_adapters::testing::legacy_import_tables(&pool)
-            .await
-            .expect("the recorded legacy tables");
         jojobot_adapters::testing::begin_fresh_log(&pool).await;
         jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
         let initial_batches: Vec<Vec<u8>> =
@@ -2237,38 +2188,6 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
                 .unwrap();
             writer.drain().await;
         }
-        sqlx::query(
-            "INSERT INTO field_write (entity, `key`, ordinal, value, fact_id) \
-             VALUES ('person:homer', 'diet', 1, 'donuts', 'f1')",
-        )
-        .execute(&pool)
-        .await
-        .expect("a field write");
-        for (id, body) in [("m1", "hello"), ("m2", "hello again")] {
-            sqlx::query(
-                "INSERT INTO message (id, mailbox, ordinal, body, sender, sent_at, state) \
-                 VALUES (?, 'inbox', 1, ?, 'omega', '2026-09-01T00:00:00Z', 'new')",
-            )
-            .bind(id)
-            .bind(body)
-            .execute(&pool)
-            .await
-            .expect("a message");
-        }
-        sqlx::query(
-            "INSERT INTO session (id, bot, focus, started_at, state) \
-             VALUES ('s1', 'bot:omega', 'work', '2026-09-01T00:00:00Z', 'open')",
-        )
-        .execute(&pool)
-        .await
-        .expect("a run");
-        sqlx::query(
-            "INSERT INTO journal_entry (session, id, ordinal, at, text) \
-             VALUES ('s1', 'j1', 1, '2026-09-01T00:00:00Z', 'a beat')",
-        )
-        .execute(&pool)
-        .await
-        .expect("a journal entry");
         let batches: Vec<Vec<u8>> =
             sqlx::query_scalar("SELECT payload FROM event_log WHERE first_position IS NOT NULL")
                 .fetch_all(&pool)
@@ -2295,16 +2214,6 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             shape.link_bytes, expected_link_bytes,
             "the references and the claims it stands for: {shape:?}"
         );
-        assert_eq!(shape.field_writes, 1, "{shape:?}");
-        assert_eq!(shape.field_write_bytes, "donuts".len() as i64, "{shape:?}");
-        assert_eq!(shape.messages, 2, "{shape:?}");
-        assert_eq!(
-            shape.message_bytes,
-            ("hello".len() + "hello again".len()) as i64
-        );
-        assert_eq!(shape.runs, 1, "{shape:?}");
-        assert_eq!(shape.journal_entries, 1, "{shape:?}");
-        assert_eq!(shape.journal_bytes, "a beat".len() as i64);
         assert_eq!(shape.event_batches, expected_batches, "{shape:?}");
         assert_eq!(shape.event_bytes, expected_event_bytes, "{shape:?}");
     }
