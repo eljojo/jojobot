@@ -94,6 +94,8 @@ const PRODUCTION_FACT_WRITES: i64 = 45_294;
 const PRODUCTION_FIELD_WRITES: i64 = 108_942;
 const PRODUCTION_MESSAGES: i64 = 24_134;
 const PRODUCTION_SESSIONS: i64 = 1_560;
+const PRODUCTION_RUN_CALLS: i64 = 94_905;
+const PRODUCTION_TOOL_CALLS: i64 = 116_258;
 /// **What the server writes through its tools**: every entity, one claim under
 /// each with [`SETS_PER_CLAIM`] keys, [`TOOL_MESSAGES`] messages and the sessions.
 /// Writing the instance's whole count that way takes more than an hour, so
@@ -568,6 +570,8 @@ const PRODUCTION_BYTES_READ_ON: &str = "2026-11-12";
 /// Bytes a write of a claim carries, content and details together: 66,255,882 bytes over
 /// 53,338 writes. CI's store carried 43.
 const PRODUCTION_FACT_WRITE_BYTES: i64 = 1_242;
+/// Bytes a mail body carries: 48,149,059 bytes over 28,373 mails. CI's store carried 130.
+const PRODUCTION_MAIL_BYTES: i64 = 1_697;
 /// The writes of production's deepest claim. CI's deepest held 8.
 const PRODUCTION_DEEPEST_FACT_WRITES: i64 = 1_395;
 /// The writes of production's heaviest claim by bytes, and what each carries: 12,258,523
@@ -945,8 +949,8 @@ async fn count_of(pool: &sqlx::MySqlPool, what: &str) -> i64 {
 
 /// **Bring the tool-written store to the live instance's counts** by appending
 /// copies of the events the server wrote to its log (see [`SETS_PER_CLAIM`]). A
-/// copied claim brings its revisions and its key writes. Returns what the store
-/// holds.
+/// copied claim brings its revisions and its key writes, a copied message carries
+/// production's bytes, and the call counts are sums. Returns what the store holds.
 async fn scale_to_production(pool: &sqlx::MySqlPool) -> String {
     scale_to(
         pool,
@@ -955,6 +959,9 @@ async fn scale_to_production(pool: &sqlx::MySqlPool) -> String {
             claims: PRODUCTION_CLAIMS,
             fact_writes: PRODUCTION_FACT_WRITES,
             field_writes: PRODUCTION_FIELD_WRITES,
+            messages: PRODUCTION_MESSAGES,
+            tool_calls: PRODUCTION_TOOL_CALLS,
+            run_calls: PRODUCTION_RUN_CALLS,
         },
     )
     .await
@@ -966,16 +973,30 @@ struct Scale {
     claims: i64,
     fact_writes: i64,
     field_writes: i64,
+    messages: i64,
+    tool_calls: i64,
+    run_calls: i64,
 }
 
 async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
-    let [things, claims, fact_writes, field_writes] = population::scale_log_to(pool, target).await;
+    let [
+        things,
+        claims,
+        fact_writes,
+        field_writes,
+        messages,
+        tool_calls,
+        run_calls,
+    ] = population::scale_log_to(pool, target).await;
     // A tenth under the instance's count is a store that was not scaled.
     for (what, have, want) in [
         ("entities", things, target.things),
         ("claims", claims, target.claims),
         ("fact writes", fact_writes, target.fact_writes),
         ("field writes", field_writes, target.field_writes),
+        ("messages", messages, target.messages),
+        ("tool calls", tool_calls, target.tool_calls),
+        ("run calls", run_calls, target.run_calls),
     ] {
         assert!(
             have * 10 >= want * 9,
@@ -983,7 +1004,8 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
         );
     }
     format!(
-        "entities={things} claims={claims} fact_writes={fact_writes} field_writes={field_writes}"
+        "entities={things} claims={claims} fact_writes={fact_writes} field_writes={field_writes} \
+         messages={messages} tool_calls={tool_calls} run_calls={run_calls}"
     )
 }
 
@@ -1684,27 +1706,15 @@ async fn prepare(state: &Scratch, plan: Plan, events: u64) -> Size {
             .await
             .expect("the validity changes");
     }
-    let count = |table: &'static str| {
-        let pool = pool.clone();
-        async move {
-            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
-                "SELECT COUNT(*) FROM {table}"
-            )))
-            .fetch_one(&pool)
-            .await
-            .expect("a count")
-        }
-    };
     // **The things are the objects the log holds**: the last deployed build writes no
     // entity row, so the table holds none and the log is where a thing is recorded.
-    let things = things_in_the_log(
-        &log.read_from(Position(0), 1_000_000)
-            .await
-            .expect("the log reads"),
-    );
+    let held = log
+        .read_from(Position(0), 1_000_000)
+        .await
+        .expect("the log reads");
     let size = Size {
-        things,
-        messages: count("message").await,
+        things: things_in_the_log(&held),
+        messages: population::messages_in_the_log(&held),
         events: head.0,
     };
     assert!(

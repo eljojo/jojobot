@@ -1,5 +1,13 @@
 use super::*;
 
+use jojobot_adapters::family_codec::FamilyEvent;
+use jojobot_adapters::testing::TestStore;
+use jojobot_domain::log::mail::MailEvent;
+use jojobot_domain::log::sessions::{Begin, Counted, SessionEvent};
+use jojobot_domain::log::{Append, Event, RunId};
+use jojobot_domain::mailbox::{Acting, MailboxName, MessageId, NewMessage};
+use jojobot_domain::usage::{CallKey, CallOutcome};
+
 /// The recorder's seed is emitted by the real writer, with no legacy claim rows.
 /// Scaling must retain that seed and grow the claims, revisions and key trails
 /// that a later boot serves, rather than skip their empty tables.
@@ -11,7 +19,7 @@ async fn scale_to_grows_the_retained_log_population() {
     let mut store = scaling_store(&scratch).await;
     let pool = store.pool().clone();
     {
-        let fixture = jojobot_adapters::testing::TestStore::open(&pool).await;
+        let fixture = TestStore::open(&pool).await;
         let home = EntityId("thing:kettle".into());
         fixture
             .writes
@@ -51,6 +59,76 @@ async fn scale_to_grows_the_retained_log_population() {
             .expect("a real revision lands")
             .written()
             .expect("not blocked");
+        let bot = EntityId("bot:sigma".into());
+        fixture
+            .writes
+            .add_entity(NewEntity::new(bot.clone(), "Sigma", "fixture"))
+            .await
+            .expect("the seed bot lands")
+            .written()
+            .expect("not blocked");
+        let inbox = MailboxName("sigma".into());
+        fixture
+            .mail
+            .create_mailbox(&inbox, &bot, None)
+            .await
+            .expect("the seed box opens")
+            .written()
+            .expect("not blocked");
+        let now = jiff::Timestamp::now();
+        fixture
+            .mail
+            .post(
+                NewMessage {
+                    mailbox: inbox,
+                    body: "The kettle sits on shelf 1".into(),
+                    subject: None,
+                    sender: bot.to_string(),
+                    sent_at: now,
+                    in_reply_to: None,
+                    supersedes: None,
+                    sender_mail_waiting_at_send: None,
+                    posted_by_session: None,
+                },
+                Acting {
+                    session: None,
+                    at: now,
+                },
+            )
+            .await
+            .expect("the seed message lands")
+            .written()
+            .expect("not blocked");
+        let sessions = fixture.mail.sessions();
+        let run = sessions
+            .begin(
+                Begin {
+                    run: RunId("abc123".into()),
+                    bot: bot.clone(),
+                    focus: "Load the kettle".into(),
+                    started_at: now,
+                    timezone: None,
+                    started_on: None,
+                    charter_told: None,
+                },
+                now,
+            )
+            .await
+            .expect("the seed run begins");
+        let refused = sessions
+            .count(
+                vec![Counted::Call(CallKey {
+                    bot: Some(bot),
+                    day: jiff::civil::date(2026, 7, 1),
+                    verb: "capture".into(),
+                    outcome: CallOutcome::Landed,
+                    run: Some(run.0),
+                })],
+                now,
+            )
+            .await
+            .expect("the seed call is counted");
+        assert!(refused.is_empty(), "{refused:?}");
         fixture.writer().drain().await;
     }
     let target = Scale {
@@ -58,14 +136,22 @@ async fn scale_to_grows_the_retained_log_population() {
         claims: 4,
         fact_writes: 7,
         field_writes: 20,
+        messages: 1_201,
+        run_calls: 7,
+        tool_calls: 11,
     };
     let prefix = {
-        let log = DoltLog::open(pool.clone(), Writer::default())
+        let writer = Writer::default();
+        let log = DoltLog::open(pool.clone(), writer.clone())
             .await
             .expect("the seed log opens");
-        log.read_from(Position(0), 100_000)
+        let held = log
+            .read_from(Position(0), 100_000)
             .await
-            .expect("the seed log reads")
+            .expect("the seed log reads");
+        drop(log);
+        writer.drain().await;
+        held
     };
     let counts = scale_to(&pool, &target).await;
     let writer = Writer::default();
@@ -155,14 +241,166 @@ async fn scale_to_grows_the_retained_log_population() {
     }
     drop(log);
     writer.drain().await;
+    // The writer's connection holds the log's lock until the writer is gone.
+    drop(writer);
+    // **The mail and the calls reach the State a boot folds**, not only the log.
+    let served = TestStore::over_begun_log(&pool).await;
+    let messages = served.mail.scan_messages().await.expect("the mail reads");
+    assert_eq!(
+        messages.len(),
+        1_201,
+        "scale_to did not grow the mail: {counts}"
+    );
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|message| message.body.len() as i64 == PRODUCTION_MAIL_BYTES)
+            .count(),
+        1_200,
+        "every copy carries production's mail bytes"
+    );
+    assert_eq!(messages_in_the_log(&batches), 1_201);
+    assert!(
+        counts.ends_with("messages=1201 tool_calls=11 run_calls=7"),
+        "{counts}"
+    );
+    served.writer().drain().await;
+    drop(served);
     store.stop().await;
 }
 
+/// The messages a log holds: the posted ones and the imported ones.
+pub(super) fn messages_in_the_log(batches: &[SealedBatch]) -> i64 {
+    of_family::<MailEvent>(batches)
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.payload,
+                MailEvent::MessagePosted(_) | MailEvent::MessageImported(_)
+            )
+        })
+        .count() as i64
+}
+
+fn of_family<P: FamilyEvent>(batches: &[SealedBatch]) -> Vec<Event<P>> {
+    batches
+        .iter()
+        .flat_map(|batch| batch.members())
+        .filter_map(|member| {
+            jojobot_adapters::family_codec::decode_own(member).expect("the event decodes")
+        })
+        .collect()
+}
+
+/// The calls a log counts, and the ones it counts under a run.
+fn calls_in_the_log(batches: &[SealedBatch]) -> (i64, i64) {
+    let (mut calls, mut run_calls) = (0, 0);
+    for event in of_family::<SessionEvent>(batches) {
+        match event.payload {
+            SessionEvent::UsageCounted { key, increments } => {
+                calls += increments as i64;
+                if key.run.is_some() {
+                    run_calls += increments as i64;
+                }
+            }
+            SessionEvent::RunUsageImported(usage) => run_calls += usage.calls as i64,
+            _ => {}
+        }
+    }
+    (calls, run_calls)
+}
+
+/// Copies of the posted messages, up to `target`, each a new message of
+/// production's bytes that stays unread.
+fn copied_mail(batches: &[SealedBatch], target: i64) -> Vec<Vec<u8>> {
+    let missing = (target - messages_in_the_log(batches)).max(0) as usize;
+    let posted: Vec<_> = of_family::<MailEvent>(batches)
+        .into_iter()
+        .filter(|event| matches!(event.payload, MailEvent::MessagePosted(_)))
+        .collect();
+    assert!(
+        missing == 0 || !posted.is_empty(),
+        "the recorder holds a message to copy"
+    );
+    let padding = filler(PRODUCTION_MAIL_BYTES);
+    (0..missing)
+        .map(|index| {
+            let mut copy = posted[index % posted.len()].clone();
+            if let MailEvent::MessagePosted(message) = &mut copy.payload {
+                let id = MessageId(format!("{}c{}", message.message.0, index + 1));
+                message.message = id.clone();
+                message.thread_root = id;
+                message.in_reply_to = None;
+                message.supersedes = None;
+                let short = (PRODUCTION_MAIL_BYTES as usize).saturating_sub(message.body.len());
+                message.body.push_str(&padding[..short]);
+            }
+            jojobot_adapters::family_codec::encode(&copy).expect("a message encodes")
+        })
+        .collect()
+}
+
+/// The counts that bring the log to `tool_calls`, `run_calls` of them under a run.
+/// A count is a sum, so one event carries each difference.
+fn added_calls(batches: &[SealedBatch], tool_calls: i64, run_calls: i64) -> Vec<Vec<u8>> {
+    let (calls, in_runs) = calls_in_the_log(batches);
+    let under_run = (run_calls - in_runs).max(0);
+    let under_none = (tool_calls - calls - under_run).max(0);
+    if under_run == 0 && under_none == 0 {
+        return Vec::new();
+    }
+    let seed = of_family::<SessionEvent>(batches)
+        .into_iter()
+        .find(|event| {
+            matches!(&event.payload,
+            SessionEvent::UsageCounted { key, .. } if key.run.is_some())
+        })
+        .expect("the recorder counts a call of a run");
+    [(under_run, true), (under_none, false)]
+        .into_iter()
+        .filter(|(more, _)| *more > 0)
+        .map(|(more, of_run)| {
+            let mut count = seed.clone();
+            if let SessionEvent::UsageCounted { key, increments } = &mut count.payload {
+                if !of_run {
+                    key.run = None;
+                }
+                *increments = more as u64;
+            }
+            jojobot_adapters::family_codec::encode(&count).expect("a count encodes")
+        })
+        .collect()
+}
+
+async fn every_batch(log: &DoltLog) -> Vec<SealedBatch> {
+    log.read_from(Position(0), 1_000_000)
+        .await
+        .expect("the population log reads")
+}
+
+async fn append(log: &DoltLog, members: Vec<Vec<u8>>) {
+    let head = log.head().expect("the population head reads");
+    let batch = SealedBatch::seal(
+        BatchId(format!("boot-population-{}", head.0)),
+        head,
+        jiff::Timestamp::now(),
+        1,
+        members,
+    )
+    .expect("the population batch seals");
+    assert!(matches!(
+        log.append(head, &batch)
+            .await
+            .expect("the population appends"),
+        Append::Committed(_)
+    ));
+}
+
 /// Retain the recorder's prefix and append copies through its log writer. The
-/// SQL scaler cannot see claims that the deployed recorder keeps only here.
-pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64; 4] {
+/// log is the only record of what the recorder wrote.
+pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64; 7] {
     use jojobot_domain::log::claims::ClaimEvent;
-    use jojobot_domain::log::{Append, Event, ObjectId, RecordId};
+    use jojobot_domain::log::{ObjectId, RecordId};
     use std::collections::BTreeMap;
 
     async fn events(log: &DoltLog) -> Vec<Event<ClaimEvent>> {
@@ -229,7 +467,8 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
             .collect()
     }
 
-    let log = DoltLog::open(pool.clone(), Writer::default())
+    let writer = Writer::default();
+    let log = DoltLog::open(pool.clone(), writer.clone())
         .await
         .expect("the population log opens");
     let original = events(&log).await;
@@ -322,21 +561,31 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
         index += 1;
     }
     if !members.is_empty() {
-        let head = log.head().expect("the population head reads");
-        let batch = SealedBatch::seal(
-            BatchId(format!("boot-population-{}", head.0)),
-            head,
-            jiff::Timestamp::now(),
-            1,
-            members,
-        )
-        .expect("the population batch seals");
-        assert!(matches!(
-            log.append(head, &batch)
-                .await
-                .expect("the population appends"),
-            Append::Committed(_)
-        ));
+        append(&log, members).await;
     }
-    dimensions(&events(&log).await)
+    let held = every_batch(&log).await;
+    // Mail lands in batches of the size a busy day writes, so no one batch carries
+    // the whole mailbox.
+    for chunk in copied_mail(&held, target.messages).chunks(500) {
+        append(&log, chunk.to_vec()).await;
+    }
+    let calls = added_calls(&held, target.tool_calls, target.run_calls);
+    if !calls.is_empty() {
+        append(&log, calls).await;
+    }
+    let held = every_batch(&log).await;
+    let [things, claims, fact_writes, field_writes] = dimensions(&events(&log).await);
+    let (tool_calls, run_calls) = calls_in_the_log(&held);
+    // The next reader of this store opens the log for itself.
+    drop(log);
+    writer.drain().await;
+    [
+        things,
+        claims,
+        fact_writes,
+        field_writes,
+        messages_in_the_log(&held),
+        tool_calls,
+        run_calls,
+    ]
 }
