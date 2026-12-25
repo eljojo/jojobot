@@ -87,7 +87,11 @@ pub(super) async fn rekey_the_holder(pool: &sqlx::MySqlPool, name: &str) -> Stri
         matches!(landed, jojobot_domain::log::Append::Committed(_)),
         "the holder's batch did not commit: {landed:?}"
     );
-    let (_, held) = batches(pool).await;
+    // Read through the same log: its writer holds the store's lock until it drops.
+    let held = log
+        .read_from(Position(0), 100_000)
+        .await
+        .expect("the event log reads");
     let state = session_state(&held);
     let run = family::all_sessions(&state)
         .expect("the runs of the log read")
