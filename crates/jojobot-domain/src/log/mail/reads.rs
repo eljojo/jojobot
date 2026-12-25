@@ -22,20 +22,12 @@ pub fn list_mailboxes(state: &State, handles: &dyn Handles) -> Vec<Mailbox> {
 /// **Every readable message**, oldest first by the instant its sender declared, the order
 /// the messages were filed in breaking a tie. A message set aside is not on the board.
 pub fn scan_messages(state: &State, handles: &dyn Handles) -> Vec<Message> {
-    board_where(state, handles, |_| true)
+    rendered(state, handles, state.filed_in_order())
 }
 
-/// **The board's order, rendering only the messages `keep` names.** The order comes from
-/// the ids alone, so a read that wants a few messages renders a few.
-fn board_where(
-    state: &State,
-    handles: &dyn Handles,
-    keep: impl Fn(&MessageId) -> bool,
-) -> Vec<Message> {
-    state
-        .filed_in_order()
-        .into_iter()
-        .filter(|id| keep(id))
+/// The messages these ids name, in the order given.
+fn rendered(state: &State, handles: &dyn Handles, ids: Vec<&MessageId>) -> Vec<Message> {
+    ids.into_iter()
         .filter_map(|id| message_view(state, handles, id))
         .collect()
 }
@@ -47,12 +39,12 @@ pub fn message_by_id(state: &State, handles: &dyn Handles, id: &MessageId) -> Op
 
 /// The readable messages among these ids, in board order.
 pub fn messages_by_id(state: &State, handles: &dyn Handles, ids: &[MessageId]) -> Vec<Message> {
-    board_where(state, handles, |id| ids.contains(id))
+    rendered(state, handles, state.in_filed_order(ids))
 }
 
 /// **What these senders sent**, in board order. Nobody asked for is nobody found.
 pub fn sent_by(state: &State, handles: &dyn Handles, senders: &[&str]) -> Vec<Message> {
-    let wanted: std::collections::BTreeSet<&MessageId> = senders
+    let wanted = senders
         .iter()
         .filter_map(|handle| {
             handles
@@ -67,9 +59,8 @@ pub fn sent_by(state: &State, handles: &dyn Handles, senders: &[&str]) -> Vec<Me
                 })
                 .or_else(|| (handle.trim() == "jojobot").then_some(Sender::Jojobot))
         })
-        .flat_map(|sender| state.sent_by(&sender).collect::<Vec<_>>())
-        .collect();
-    board_where(state, handles, |id| wanted.contains(id))
+        .flat_map(|sender| state.sent_by(&sender).collect::<Vec<_>>());
+    rendered(state, handles, state.in_filed_order(wanted))
 }
 
 fn event_of(step: &super::Step) -> MessageEvent {

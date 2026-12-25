@@ -320,3 +320,32 @@ fn a_sender_of_one_message_renders_one_message() {
     assert_eq!(ids(&found), ["g1"]);
     assert_eq!(names.rendered(), 1, "the whole board was rendered");
 }
+
+#[test]
+fn the_same_ids_in_any_order_read_as_the_board_narrowed_to_them() {
+    // Filed out of the order of their declared instants, with one tie.
+    let state = state_after(&[
+        created("alpha"),
+        post("m1", "alpha", 30),
+        post("m2", "alpha", 10),
+        post("m3", "alpha", 20),
+        post("m4", "alpha", 10),
+        post("m5", "alpha", 5),
+        moved("m3", MessageState::New, To::Quarantined, 40),
+    ]);
+    let wanted = ["m1", "m2", "m3", "m4"];
+    let board = scan_messages(&state, &TestHandles);
+    let narrowed: Vec<_> = ids(&board)
+        .into_iter()
+        .filter(|id| wanted.contains(id))
+        .collect();
+    assert_eq!(narrowed, ["m2", "m4", "m1"]);
+    for asked in [
+        ["m1", "m2", "m3", "m4", "zz9"],
+        ["zz9", "m4", "m3", "m2", "m1"],
+        ["m4", "m1", "m4", "m3", "m2"],
+    ] {
+        let asked = asked.map(message);
+        assert_eq!(ids(&messages_by_id(&state, &TestHandles, &asked)), narrowed);
+    }
+}

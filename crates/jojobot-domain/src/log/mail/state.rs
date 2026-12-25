@@ -562,12 +562,22 @@ impl State {
     /// Every message that was not set aside, by the instant its sender declared, the order
     /// the messages were filed in breaking a tie.
     pub fn filed_in_order(&self) -> Vec<&MessageId> {
-        let mut held: Vec<(&MessageId, &Row)> = self
-            .messages
-            .iter()
+        self.in_filed_order(self.messages.keys())
+    }
+
+    /// The messages among these ids that were not set aside, each once, in that same
+    /// order. It costs what the ids cost, however much mail the State holds.
+    pub fn in_filed_order<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a MessageId>,
+    ) -> Vec<&MessageId> {
+        let mut held: Vec<(&MessageId, &Row)> = ids
+            .into_iter()
+            .filter_map(|id| self.messages.get_key_value(id))
             .filter(|(_, row)| row.state != Stored::Quarantined)
             .collect();
         held.sort_by_key(|(_, row)| (row.posted.sent_at, row.seq));
+        held.dedup_by_key(|(_, row)| row.seq);
         held.into_iter().map(|(id, _)| id).collect()
     }
 
