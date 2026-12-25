@@ -13,124 +13,10 @@ use jojobot_domain::usage::{CallKey, CallOutcome};
 /// that a later boot serves, rather than skip their empty tables.
 #[tokio::test]
 async fn scale_to_grows_the_retained_log_population() {
-    use jojobot_domain::memory::{EntityId, FactPatch, NewEntity, NewFact};
-
     let scratch = Scratch::new("scale-retained-log");
     let mut store = scaling_store(&scratch).await;
     let pool = store.pool().clone();
-    {
-        let fixture = TestStore::open(&pool).await;
-        let home = EntityId("thing:kettle".into());
-        fixture
-            .writes
-            .add_entity(NewEntity::new(home.clone(), "Kettle", "fixture"))
-            .await
-            .expect("the seed thing lands")
-            .written()
-            .expect("not blocked");
-        let mut new = NewFact::about(
-            home,
-            "Load kettle sits on shelf 1 of aisle 1",
-            jiff::civil::date(2026, 7, 1),
-        );
-        for n in 0..SETS_PER_CLAIM {
-            let key = format!("load_key_{n}");
-            new.fields.insert(key.clone(), format!("shelf {n}"));
-            new.sets.insert(key);
-        }
-        let fact = fixture
-            .writes
-            .capture(new)
-            .await
-            .expect("the seed claim lands")
-            .written()
-            .expect("not blocked");
-        fixture
-            .writes
-            .update_fact(
-                &fact.address(),
-                FactPatch {
-                    content: Some("Load kettle sits on shelf 2 of aisle 1".into()),
-                    ..Default::default()
-                },
-                &EntityId("bot:sigma".into()),
-            )
-            .await
-            .expect("a real revision lands")
-            .written()
-            .expect("not blocked");
-        let bot = EntityId("bot:sigma".into());
-        fixture
-            .writes
-            .add_entity(NewEntity::new(bot.clone(), "Sigma", "fixture"))
-            .await
-            .expect("the seed bot lands")
-            .written()
-            .expect("not blocked");
-        let inbox = MailboxName("sigma".into());
-        fixture
-            .mail
-            .create_mailbox(&inbox, &bot, None)
-            .await
-            .expect("the seed box opens")
-            .written()
-            .expect("not blocked");
-        let now = jiff::Timestamp::now();
-        fixture
-            .mail
-            .post(
-                NewMessage {
-                    mailbox: inbox,
-                    body: "The kettle sits on shelf 1".into(),
-                    subject: None,
-                    sender: bot.to_string(),
-                    sent_at: now,
-                    in_reply_to: None,
-                    supersedes: None,
-                    sender_mail_waiting_at_send: None,
-                    posted_by_session: None,
-                },
-                Acting {
-                    session: None,
-                    at: now,
-                },
-            )
-            .await
-            .expect("the seed message lands")
-            .written()
-            .expect("not blocked");
-        let sessions = fixture.mail.sessions();
-        let run = sessions
-            .begin(
-                Begin {
-                    run: RunId("abc123".into()),
-                    bot: bot.clone(),
-                    focus: "Load the kettle".into(),
-                    started_at: now,
-                    timezone: None,
-                    started_on: None,
-                    charter_told: None,
-                },
-                now,
-            )
-            .await
-            .expect("the seed run begins");
-        let refused = sessions
-            .count(
-                vec![Counted::Call(CallKey {
-                    bot: Some(bot),
-                    day: jiff::civil::date(2026, 7, 1),
-                    verb: "capture".into(),
-                    outcome: CallOutcome::Landed,
-                    run: Some(run.0),
-                })],
-                now,
-            )
-            .await
-            .expect("the seed call is counted");
-        assert!(refused.is_empty(), "{refused:?}");
-        fixture.writer().drain().await;
-    }
+    seed_a_recording(&pool).await;
     let target = Scale {
         things: 1,
         claims: 4,
@@ -269,6 +155,159 @@ async fn scale_to_grows_the_retained_log_population() {
     store.stop().await;
 }
 
+/// One of each thing the scaler copies, written through the real writer.
+async fn seed_a_recording(pool: &sqlx::MySqlPool) {
+    use jojobot_domain::memory::{EntityId, FactPatch, NewEntity, NewFact};
+
+    let fixture = TestStore::open(pool).await;
+    let home = EntityId("thing:kettle".into());
+    fixture
+        .writes
+        .add_entity(NewEntity::new(home.clone(), "Kettle", "fixture"))
+        .await
+        .expect("the seed thing lands")
+        .written()
+        .expect("not blocked");
+    let mut new = NewFact::about(
+        home,
+        "Load kettle sits on shelf 1 of aisle 1",
+        jiff::civil::date(2026, 7, 1),
+    );
+    for n in 0..SETS_PER_CLAIM {
+        let key = format!("load_key_{n}");
+        new.fields.insert(key.clone(), format!("shelf {n}"));
+        new.sets.insert(key);
+    }
+    let fact = fixture
+        .writes
+        .capture(new)
+        .await
+        .expect("the seed claim lands")
+        .written()
+        .expect("not blocked");
+    fixture
+        .writes
+        .update_fact(
+            &fact.address(),
+            FactPatch {
+                content: Some("Load kettle sits on shelf 2 of aisle 1".into()),
+                ..Default::default()
+            },
+            &EntityId("bot:sigma".into()),
+        )
+        .await
+        .expect("a real revision lands")
+        .written()
+        .expect("not blocked");
+    let bot = EntityId("bot:sigma".into());
+    fixture
+        .writes
+        .add_entity(NewEntity::new(bot.clone(), "Sigma", "fixture"))
+        .await
+        .expect("the seed bot lands")
+        .written()
+        .expect("not blocked");
+    let inbox = MailboxName("sigma".into());
+    fixture
+        .mail
+        .create_mailbox(&inbox, &bot, None)
+        .await
+        .expect("the seed box opens")
+        .written()
+        .expect("not blocked");
+    let now = jiff::Timestamp::now();
+    fixture
+        .mail
+        .post(
+            NewMessage {
+                mailbox: inbox,
+                body: "The kettle sits on shelf 1".into(),
+                subject: None,
+                sender: bot.to_string(),
+                sent_at: now,
+                in_reply_to: None,
+                supersedes: None,
+                sender_mail_waiting_at_send: None,
+                posted_by_session: None,
+            },
+            Acting {
+                session: None,
+                at: now,
+            },
+        )
+        .await
+        .expect("the seed message lands")
+        .written()
+        .expect("not blocked");
+    let sessions = fixture.mail.sessions();
+    let run = sessions
+        .begin(
+            Begin {
+                run: RunId("abc123".into()),
+                bot: bot.clone(),
+                focus: "Load the kettle".into(),
+                started_at: now,
+                timezone: None,
+                started_on: None,
+                charter_told: None,
+            },
+            now,
+        )
+        .await
+        .expect("the seed run begins");
+    let refused = sessions
+        .count(
+            vec![Counted::Call(CallKey {
+                bot: Some(bot),
+                day: jiff::civil::date(2026, 7, 1),
+                verb: "capture".into(),
+                outcome: CallOutcome::Landed,
+                run: Some(run.0),
+            })],
+            now,
+        )
+        .await
+        .expect("the seed call is counted");
+    assert!(refused.is_empty(), "{refused:?}");
+    fixture.writer().drain().await;
+}
+
+/// **No claim batch the scaler appends outgrows the loader.** The store's client
+/// refuses a statement above its packet limit, and one batch is one row.
+#[tokio::test]
+async fn scale_to_appends_claims_in_bounded_batches() {
+    let scratch = Scratch::new("scale-bounded-batches");
+    let mut store = scaling_store(&scratch).await;
+    let pool = store.pool().clone();
+    seed_a_recording(&pool).await;
+    let target = Scale {
+        things: 1,
+        claims: 200,
+        fact_writes: 400,
+        field_writes: 1_600,
+        messages: 1,
+        run_calls: 1,
+        tool_calls: 1,
+    };
+    let counts = scale_to(&pool, &target).await;
+    let writer = Writer::default();
+    let log = DoltLog::open(pool.clone(), writer.clone())
+        .await
+        .expect("the grown log opens");
+    let batches = every_batch(&log).await;
+    let largest = batches.iter().map(|batch| batch.members().len()).max();
+    assert!(
+        largest.is_some_and(|members| members <= CLAIM_BATCH_MEMBERS),
+        "a batch holds {largest:?} members: {counts}"
+    );
+    let state = claims_state_from(&writer);
+    let home = state.resolve("thing:kettle").expect("the thing remains");
+    assert_eq!(state.active_records(home).len(), 200, "{counts}");
+    drop(log);
+    writer.drain().await;
+    store.stop().await;
+}
+
 /// The messages a log holds: the posted ones and the imported ones.
 pub(super) fn messages_in_the_log(batches: &[SealedBatch]) -> i64 {
     of_family::<MailEvent>(batches)
@@ -394,6 +433,19 @@ async fn append(log: &DoltLog, members: Vec<Vec<u8>>) {
             .expect("the population appends"),
         Append::Committed(_)
     ));
+}
+
+/// The members of one claim batch at most: the size of the batches that hold
+/// production's imported claims.
+const CLAIM_BATCH_MEMBERS: usize = 128;
+
+/// Add one claim's events to the pending batch, and append the batch first when
+/// they do not fit in it.
+async fn push_claim(log: &DoltLog, pending: &mut Vec<Vec<u8>>, claim: Vec<Vec<u8>>) {
+    if !pending.is_empty() && pending.len() + claim.len() > CLAIM_BATCH_MEMBERS {
+        append(log, std::mem::take(pending)).await;
+    }
+    pending.extend(claim);
 }
 
 /// Retain the recorder's prefix and append copies through its log writer. The
@@ -523,10 +575,11 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
             record: record.clone(),
             claim,
         };
-        members.push(jojobot_adapters::claims_log::codec::encode(&copy));
+        let mut claim_events = vec![jojobot_adapters::claims_log::codec::encode(&copy)];
         let copied = copy_fields(&fields[source], &record, &mut ordinals, usize::MAX);
         held[3] += copied.len() as i64;
-        members.extend(copied);
+        claim_events.extend(copied);
+        push_claim(&log, &mut members, claim_events).await;
         held[1] += 1;
         held[2] += 1;
     }
@@ -544,7 +597,7 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
             record: record.clone(),
             claim,
         };
-        members.push(jojobot_adapters::claims_log::codec::encode(&revision));
+        let mut claim_events = vec![jojobot_adapters::claims_log::codec::encode(&revision)];
         held[2] += 1;
         let copied = copy_fields(
             &fields[record],
@@ -557,7 +610,8 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
             "a load claim has no field writes to copy"
         );
         held[3] += copied.len() as i64;
-        members.extend(copied);
+        claim_events.extend(copied);
+        push_claim(&log, &mut members, claim_events).await;
         index += 1;
     }
     if !members.is_empty() {
