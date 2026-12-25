@@ -664,7 +664,13 @@ async fn a_code_is_dead_after_its_window_and_after_a_restart() {
 
     // ── a later day: the window is over, and no try is counted ──────────────
     let (challenge, code) = ask_and_read(&story, "marge").await;
-    let later = story.restarted_pretending_it_is("2027-01-01").await;
+    // **Counted from today, and past the week a stopped run is offered back**: a day
+    // within that week of the setup's run makes this boot an offer with no handle.
+    let day = jiff::Timestamp::now()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .date()
+        .saturating_add(jiff::Span::new().days(30));
+    let later = story.restarted_pretending_it_is(&day.to_string()).await;
     let tomorrow = later.session().await;
     later
         .refused_at_the_door(
