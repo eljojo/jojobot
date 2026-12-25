@@ -163,7 +163,7 @@ impl BootMeasure<'_> {
             .ok()?
             .iter()
             .find(|entity| &entity.id == bot)?;
-        let parts = boot.assemble(Some(bot), &index, false, None, None).ok()?;
+        let parts = boot.assemble(Some(bot), &index, false, None).ok()?;
         if parts.identity.get(crate::memory::reads_left::KEY).is_some() {
             return None;
         }

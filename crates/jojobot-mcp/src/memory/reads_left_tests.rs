@@ -23,7 +23,7 @@ async fn review_layers(handler: &Jojobot) -> Vec<crate::answer::compose::Layer> 
                 mail_available: true,
                 clock: *handler.clock(),
             }
-            .identity(&entity, false, jiff::civil::date(2026, 6, 1), None)
+            .identity(&entity, false, jiff::civil::date(2026, 6, 1))
         })
         .unwrap()
         .unwrap()

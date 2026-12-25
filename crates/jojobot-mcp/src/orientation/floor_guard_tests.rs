@@ -105,7 +105,7 @@ async fn a_rename_measure_counts_the_repointed_box_name() {
                     mail_available: true,
                     clock: *jojobot.clock(),
                 };
-                boot.identity(&entity, false, day, None)
+                boot.identity(&entity, false, day)
                     .expect("the identity")
                     .into_iter()
                     .find(|layer| layer.name == "owned_mailbox")

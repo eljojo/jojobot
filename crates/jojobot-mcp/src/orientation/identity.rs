@@ -2181,7 +2181,7 @@ mod tests {
                     mail_available: true,
                     clock: *jojobot.clock(),
                 }
-                .identity(entity, false, day, None)
+                .identity(entity, false, day)
             })
             .expect("view")
             .expect("identity");

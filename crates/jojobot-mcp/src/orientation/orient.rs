@@ -33,8 +33,6 @@ pub(crate) struct BootParts {
     pub operator: Layer,
 }
 
-type IdentityChange<'a> = (Option<String>, &'a [Fact], usize);
-
 impl BootView<'_> {
     fn checked<T>(
         &self,
@@ -72,58 +70,48 @@ impl BootView<'_> {
         entity: &Entity,
         charter_elided: bool,
         as_of: jiff::civil::Date,
-        change: Option<IdentityChange<'_>>,
     ) -> Result<Vec<Layer>, McpError> {
         let bot = &entity.id;
         let state = self.view.claims;
-        let (charter, in_force, seat_count) = match change {
-            Some(parts) => parts,
-            None => {
-                let charter = if charter_elided {
-                    None
-                } else {
-                    self.checked("scan_entity", Some(bot.as_str()), || {
-                        Reads::scan_entity_from(state, bot)
-                    })
-                    .map_err(crate::answer::lane_error)?
-                    .map(|doc| doc.prose)
-                };
-                let held = jojobot_domain::memory::rules_in_force(
-                    &self
-                        .checked("recall", Some(bot.as_str()), || {
-                            Reads::recall_from(state, bot)
-                        })
-                        .map_err(crate::answer::lane_error)?,
-                );
-                let fields = self.checked("fields", Some(bot.as_str()), || {
-                    Reads::fields_from(state, bot)
-                });
-                let reads = crate::memory::reads_left::ReadsLeft::default();
-                let seats = match fields {
-                    Ok(fields) => jojobot_domain::memory::rule_seats_of(&fields),
-                    Err(e) => {
-                        reads.left(crate::memory::reads_left::SEAT_COUNT, bot, &e);
-                        jojobot_domain::memory::rule_seats_of(&Default::default())
-                    }
-                };
-                let mut layers =
-                    self.identity(entity, charter_elided, as_of, Some((charter, &held, seats)))?;
-                layers.extend(reads.block_layers());
-                return Ok(layers);
+        let charter = if charter_elided {
+            None
+        } else {
+            self.checked("scan_entity", Some(bot.as_str()), || {
+                Reads::scan_entity_from(state, bot)
+            })
+            .map_err(crate::answer::lane_error)?
+            .map(|doc| doc.prose)
+        };
+        let in_force = jojobot_domain::memory::rules_in_force(
+            &self
+                .checked("recall", Some(bot.as_str()), || {
+                    Reads::recall_from(state, bot)
+                })
+                .map_err(crate::answer::lane_error)?,
+        );
+        let fields = self.checked("fields", Some(bot.as_str()), || {
+            Reads::fields_from(state, bot)
+        });
+        let reads = crate::memory::reads_left::ReadsLeft::default();
+        let seat_count = match fields {
+            Ok(fields) => jojobot_domain::memory::rule_seats_of(&fields),
+            Err(e) => {
+                reads.left(crate::memory::reads_left::SEAT_COUNT, bot, &e);
+                jojobot_domain::memory::rule_seats_of(&Default::default())
             }
         };
         let owned_mailbox = match self.boxes() {
             Ok(boxes) => {
-                let source = state
-                    .listing()
-                    .into_iter()
-                    .find(|e| entity.badge.is_some() && e.badge == entity.badge)
-                    .map(|e| e.id)
-                    .unwrap_or_else(|| bot.clone());
-                let mut owned: Vec<_> = boxes.into_iter().filter(|b| b.owner == source).collect();
-                if source != *bot {
-                    for b in &mut owned {
-                        b.name = MailboxName::named_for(bot);
+                let mut owned: Vec<_> = boxes.into_iter().filter(|b| &b.owner == bot).collect();
+                if self.reads.is_none() {
+                    let former = state.former_handles();
+                    for mailbox in &mut owned {
+                        if former.iter().any(|former| {
+                            Some(&former.badge) == entity.badge.as_ref()
+                                && MailboxName::named_for(&former.former) == mailbox.name
+                        }) {
+                            mailbox.name = MailboxName::named_for(bot);
+                        }
                     }
                 }
                 vec![Jojobot::owned_box(&owned)]
@@ -149,18 +137,20 @@ impl BootView<'_> {
         } else {
             Vec::new()
         };
-        Ok(Jojobot::identity_layers(
+        let mut layers = Jojobot::identity_layers(
             super::identity::IdentityParts {
                 entity,
                 charter: charter.filter(|p| !p.trim().is_empty()),
                 charter_elided,
-                in_force,
+                in_force: &in_force,
                 seat_count,
                 as_of,
                 owned_mailbox,
             },
             review,
-        ))
+        );
+        layers.extend(reads.block_layers());
+        Ok(layers)
     }
 
     pub fn assemble(
@@ -169,7 +159,6 @@ impl BootView<'_> {
         index: &Result<Vec<Entity>, MemoryError>,
         charter_elided: bool,
         as_of: Option<jiff::civil::Date>,
-        change: Option<IdentityChange<'_>>,
     ) -> Result<BootParts, McpError> {
         let state = self.view.claims;
         let fields = self.checked(
@@ -196,7 +185,7 @@ impl BootView<'_> {
             && let Some(entity) = index.iter().find(|e| e.id == *bot)
         {
             serde_json::Value::Object(
-                self.identity(entity, charter_elided, as_of, change)?
+                self.identity(entity, charter_elided, as_of)?
                     .into_iter()
                     .map(|l| (l.name.into(), l.body))
                     .collect(),
@@ -688,13 +677,7 @@ impl Jojobot {
             {
                 return Err(guard::screen(bot, &[], index));
             }
-            Ok(boot.assemble(
-                bot,
-                &index,
-                answering != Answering::Nothing,
-                Some(as_of),
-                None,
-            ))
+            Ok(boot.assemble(bot, &index, answering != Answering::Nothing, Some(as_of)))
         });
         let mut parts = match assembled {
             Ok(Ok(parts)) => parts?,
