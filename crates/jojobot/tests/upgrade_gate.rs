@@ -191,6 +191,17 @@ impl Booted {
     }
 }
 
+/// The recording of the last release that kept runs and mail in rows, which the cases
+/// that read those rows restore. `prepare-upgrade-fixture` puts it here.
+fn rows_fixture_dir() -> String {
+    let path = format!("{}/rows-store", fixture_dir());
+    assert!(
+        std::path::Path::new(&path).join("tag.txt").is_file(),
+        "no recording of the rows store at {path}"
+    );
+    path
+}
+
 /// **A fixture directory, restored into a store of this case's own.**
 async fn restore_a_fixture(fixture_dir: &str, label: &str) -> Restored {
     restore_a_fixture_recorded_earlier(fixture_dir, label, 0).await
@@ -2984,13 +2995,19 @@ fn the_claim_saying<'a>(read: &'a serde_json::Value, words: &str) -> &'a serde_j
 /// deadline flakes on a loaded host.
 async fn assert_the_recording_holds_a_long_run(state_dir: &std::path::Path, store_port: u16) {
     let mut store = open_the_store(state_dir, store_port).await;
-    let recorded: Option<(String, i64)> = sqlx::query_as(
-        "SELECT session, COUNT(*) AS n FROM session_write GROUP BY session ORDER BY n DESC LIMIT 1",
-    )
-    .fetch_optional(store.pool())
-    .await
-    .expect("the longest run reads");
-    // A build that keeps its runs in the log writes no change row.
+    // A store that keeps its runs in the log has no change table or no row in it.
+    let recorded: Option<(String, i64)> =
+        if has_column(store.pool(), "session_write", "session").await {
+            sqlx::query_as(
+                "SELECT session, COUNT(*) AS n FROM session_write \
+             GROUP BY session ORDER BY n DESC LIMIT 1",
+            )
+            .fetch_optional(store.pool())
+            .await
+            .expect("the longest run reads")
+        } else {
+            None
+        };
     let rows = match recorded {
         Some((_, rows)) => usize::try_from(rows).expect("a count"),
         None => log_store::longest_run_history(store.pool()).await,

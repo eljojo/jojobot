@@ -388,16 +388,10 @@ async fn record_the_keyless_sessions(
     let mut store = jojobot_adapters::dolt::Dolt::start(&state_dir.join("db"), store_port)
         .await
         .expect("the recorded store comes up with no binary over it");
-    // A release that keeps its runs in the log writes no session row, so it has no
-    // row of this shape to record. The gate case that reads it then fails on the
-    // missing file.
-    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session WHERE sid = ?")
-        .bind(run_of_the_listed_bot)
-        .fetch_one(store.pool())
-        .await
-        .expect("the listed run's row counts");
-    if rows == 0 {
-        eprintln!("no session row to copy: no keyless recording is made");
+    // A release that keeps its runs in the log has no session row to copy. The gate
+    // reads this recording from the rows store alone.
+    if !store::has_table(store.pool(), "session").await {
+        eprintln!("no session table: no keyless recording is made");
         store.stop().await;
         return;
     }

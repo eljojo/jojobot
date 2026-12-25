@@ -5,7 +5,23 @@ use std::collections::BTreeMap;
 
 use jojobot_domain::log::mail::{MailEvent, PushEnd};
 
+/// Whether the store has the table. A store that 9.3.6 created has no old table.
+pub(super) async fn has_table(pool: &sqlx::MySqlPool, table: &str) -> bool {
+    let tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM information_schema.tables \
+         WHERE table_schema = DATABASE() AND table_name = ?",
+    )
+    .bind(table)
+    .fetch_one(pool)
+    .await
+    .expect("the store's tables read");
+    tables > 0
+}
+
 async fn keeps_mail_in_rows(pool: &sqlx::MySqlPool) -> bool {
+    if !has_table(pool, "message").await {
+        return false;
+    }
     let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM message")
         .fetch_one(pool)
         .await
