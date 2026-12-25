@@ -7,6 +7,8 @@ miss: A bot that waits for StoredDamage from this read takes the things it was s
 
 A `recall` that filters by a key serves the things it can read when a thing on a damaged merge chain could be among them. It names that thing under `unreadable`, with the reason and `fix_by: person`. An earlier build refused the whole call with `StoredDamage`.
 
+A walk names damaged things too. A walk out names the damaged target, and not the healthy thing that links to it. A walk in names every damaged thing, because a thing that cannot be read cannot say whether it points here.
+
 ## Example
 
 Homer's bot asks for every thing with `status` set to `next`. One of the things is on a damaged merge chain. The answer lists the others under `objects` and names that one under `unreadable`.

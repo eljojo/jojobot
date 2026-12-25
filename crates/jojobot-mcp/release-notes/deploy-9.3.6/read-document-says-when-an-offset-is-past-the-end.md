@@ -5,7 +5,7 @@ miss: A bot that walks a document by offset can read the empty answer of an offs
 
 ## What you can now do
 
-`read_document` with an `offset` at or past the last section answers with `past_the_end`, one line that says how many sections the document has and that nothing is left to read. `list_entities` and `search` already said this. The answer still carries empty `markdown`, the count in `sections`, and no `next_offset`.
+On a document that holds at least one section, `read_document` with an `offset` at or past the last section answers with `past_the_end`, one line that says how many sections the document has and that nothing is left to read. `list_entities` and `search` already said this. The answer still carries empty `markdown`, the count in `sections`, and no `next_offset`. A document with no section answers without `past_the_end`.
 
 ## Example
 

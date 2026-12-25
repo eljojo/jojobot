@@ -13,6 +13,8 @@ The time of a memory write starts when the write is asked for, so it includes th
 
 Five series are new. `jojobot_writer_queue_wait_seconds` is the time from the submission of a write to its execution. `jojobot_seam_lock_wait_seconds` and `jojobot_seam_lock_hold_seconds` are the wait for a lock and the time it is held, by caller site. `jojobot_mcp_recall_duration_seconds` is the time to answer `recall`, by the requested `shape`. `jojobot_history_payload_bytes` is the size in bytes of part of the history that is held in memory.
 
+Two existing series count differently. `jojobot_mcp_calls_total` and `jojobot_mcp_call_duration_seconds` now include a repeat answer to a `request_id`. The time of a call now starts before the caller is resolved and ends after the call is queued for its usage count. The duration histogram also has a bucket at 0.1 seconds.
+
 ## Example
 
 `jojobot_store_operation_duration_seconds{rail="memory",operation="write"}` times every memory write, whatever verb made it. The time of one verb is `jojobot_mcp_call_duration_seconds{verb="capture"}`.

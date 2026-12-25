@@ -10,6 +10,8 @@ The migrations up to release 9.3.5 are now one baseline. A start on an empty sto
 
 A migration then drops the `kind` table. When a kind that you declared is in that table and not in the log, the start stops, names the kind and says to boot release 9.3.5 first.
 
+A start also stops when the store holds a key that a caller declared under the name of a shipped kind or type, and the build does not ship that key. The error names each such `kind.key`. Release 9.3.5 kept such a key.
+
 ## Example
 
 A store was last started by release 9.3.3. The new build starts over it, stops, and says to run release 9.3.5 first. The operator starts release 9.3.5 over the store, stops it, and starts this build.
