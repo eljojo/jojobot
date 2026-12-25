@@ -497,35 +497,14 @@ async fn a_short_purpose_does_not_exempt_a_growing_companion() {
     let caller = EntityId("bot:otto".into());
     let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
     let mut rules = Vec::new();
-    for content in [
-        "Keep the rack tidy.",
-        "Keep the shelf clear.",
-        "Label the bins.",
-    ] {
+    for content in ["Keep the rack tidy.", "Keep the shelf clear."] {
         let mut new = NewFact::about(bot.clone(), content, today);
         new.fields.insert("starred".into(), "true".into());
-        rules.push(
-            jojobot
-                .writes
-                .capture(new)
-                .await
-                .unwrap()
-                .written()
-                .unwrap(),
-        );
+        let landed = jojobot.writes.capture(new).await.unwrap();
+        rules.push(landed.written().unwrap().address());
     }
-    jojobot
-        .writes
-        .set_prose(&bot, &"x".repeat(40_000), None)
-        .await
-        .unwrap();
-    assert!(
-        jojobot
-            .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
-            .await
-            .iter()
-            .any(|(handle, size)| handle == &bot && *size > 28_000)
-    );
+    fill_charter(&jojobot, &bot).await;
+    capture_ok(&jojobot, capture_args(bot.as_str(), "Label the bins.")).await;
     let filing = FactPatch {
         fields: [("purpose".into(), "tidy".into())].into(),
         ..Default::default()
@@ -535,23 +514,21 @@ async fn a_short_purpose_does_not_exempt_a_growing_companion() {
         task(),
         jojobot
             .writes
-            .update_fact(&rules[2].address(), filing.clone(), &caller),
+            .update_fact(&rules[1], filing.clone(), &caller),
     )
     .await
-    .unwrap()
-    .written()
     .unwrap();
-    assert_eq!(alone.fields["purpose"], "tidy");
+    assert_eq!(alone.written().unwrap().fields["purpose"], "tidy");
     let before = jojobot.reads.recall(&bot).unwrap();
     let refused = job::within(
         task(),
         jojobot.writes.update_fact_with_companions(
-            &rules[0].address(),
+            &rules[0],
             filing,
             &caller,
             Companions {
                 chunks: vec![ChunkPatch {
-                    address: rules[1].address(),
+                    address: rules[1].clone(),
                     patch: FactPatch {
                         content: Some("x".repeat(1_000)),
                         ..Default::default()

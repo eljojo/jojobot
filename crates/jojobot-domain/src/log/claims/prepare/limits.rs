@@ -205,7 +205,7 @@ pub fn refuses_boot(
                 new.field_links.remove("purpose");
                 (old == new).then_some(length)
             })
-            .next();
+            .find(|_| changed.iter().all(|record| record == &changed[0]));
         if before > crate::text::BOOT_ANSWER.budget
             && filing.is_some_and(|length| length <= PURPOSE_FILING_MAX)
         {
