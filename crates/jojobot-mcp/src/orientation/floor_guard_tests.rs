@@ -197,6 +197,74 @@ async fn merging_the_only_other_bot_can_shrink_a_full_boot() {
     assert_eq!(merged["survivor"]["foldedNames"], serde_json::json!([long]));
 }
 
+#[tokio::test]
+async fn a_merge_counts_the_seat_count_carried_from_the_duplicate() {
+    use jojobot_domain::memory::{EntityId, NewFact};
+
+    let jojobot = crate::mailboxes::testing::mailbox_handler();
+    for slug in ["gamma", "delta", "sigma"] {
+        make_bot(&jojobot, slug).await;
+    }
+    let seats = |bot: &str| crate::memory::CaptureArgs {
+        sets: Some([("rule_seats".into(), "6".into())].into()),
+        ..capture_args(bot, "Carries six rules.")
+    };
+    let temporary = capture_ok(&jojobot, seats("bot:gamma")).await;
+    capture_ok(&jojobot, seats("bot:delta")).await;
+    let bot = EntityId("bot:gamma".into());
+    let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
+    for index in 0..6 {
+        let content = if index == 0 {
+            "x".repeat(20_000)
+        } else {
+            format!("Rule {index}.")
+        };
+        let mut new = NewFact::about(bot.clone(), content, today);
+        new.fields.insert("starred".into(), "true".into());
+        jojobot
+            .writes
+            .capture(new)
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let lowered = json_of(
+        &jojobot
+            .update_fact(Parameters(crate::memory::update_fact::UpdateFactArgs {
+                clear_fields: Some(vec!["rule_seats".into()]),
+                ..update_args(temporary["address"].as_str().unwrap())
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_ne!(lowered["status"], "blocked", "{lowered}");
+    let fields = jojobot.reads.fields(&bot).unwrap();
+    assert!(!fields.contains_key("rule_seats"), "{fields:?}");
+    let held = jojobot.reads.recall(&bot).unwrap();
+    assert_eq!(
+        held.iter()
+            .filter(|fact| jojobot_domain::memory::seats::is_starred(&fact.fields))
+            .count(),
+        6
+    );
+    let before = jojobot
+        .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
+        .await
+        .into_iter()
+        .find(|(handle, _)| handle == &bot)
+        .unwrap()
+        .1;
+    assert!(before < 28_000, "the five carried rules fit: {before}");
+    let refused = merged(&jojobot, "bot:delta", "bot:gamma").await;
+    assert_eq!(
+        refused["refusal_code"], "BootTooHeavy",
+        "before={before}: {refused}"
+    );
+    assert_eq!(jojobot.reads.fields(&bot).unwrap(), fields);
+    assert_eq!(jojobot.reads.recall(&bot).unwrap(), held);
+}
+
 /// **A bot already over the ceiling stays repairable by a write that does not
 /// grow it.** Entities are added until the snapshot every boot carries takes the
 /// bot over; a rename to a handle of the same length then lands, and one to a
