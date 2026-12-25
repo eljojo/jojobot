@@ -134,7 +134,6 @@ async fn a_second_pick_up_inside_the_lease_is_refused_after_a_restart() {
     let (_, first) = quiet.call("start_here", ask.clone()).await;
     first.expect("the first pick-up takes the run");
 
-    quiet.settle_counts().await;
     // On the clock the pick-up was stamped on, so the refusal is judged a second
     // after the pick-up and not on a stamp that lies in the future of the server.
     let again = after(&quiet, 2).await;
