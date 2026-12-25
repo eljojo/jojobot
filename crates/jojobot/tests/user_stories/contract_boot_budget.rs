@@ -169,6 +169,45 @@ async fn a_creation_with_an_invalid_alias_is_refused_before_its_boot_is_measured
     s.refused("recall", json!({"subject":"bot:gamma"})).await;
 }
 
+#[tokio::test]
+async fn a_star_under_a_former_handle_is_measured_like_the_current_handle() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    fill_the_ceiling_with_a_charter(&s, "bot:gamma").await;
+    s.call(
+        "rename_entity",
+        json!({"handle":"bot:gamma", "to":"bot:delta"}),
+    )
+    .await;
+    let before = s
+        .call(
+            "recall",
+            json!({"subject":"bot:delta", "facts":true, "reship":true}),
+        )
+        .await
+        .json();
+    let (answer, _) = story
+        .call_either(
+            "capture",
+            json!({
+                "subject":"bot:gamma", "content":"Rule.", "provenance":"testimony",
+                "fields":{"starred":"true"}, "sid":s.sid()
+            }),
+        )
+        .await;
+    let answer = answer.json();
+    assert_eq!(answer["refusal_code"], "BootTooHeavy", "{answer}");
+    assert_eq!(answer["wrote"], false, "{answer}");
+    let after = s
+        .call(
+            "recall",
+            json!({"subject":"bot:delta", "facts":true, "reship":true}),
+        )
+        .await
+        .json();
+    assert_eq!(before["objects"][0]["facts"], after["objects"][0]["facts"]);
+}
+
 /// **An instance as heavy as a real one gets**: many bots, and one thing of each
 /// kind that can stand alone. The anonymous boot names every bot, so this is
 /// what takes room from the essay's remainder.

@@ -137,6 +137,15 @@ async fn a_bot_over_the_ceiling_is_renamed_by_a_handle_that_does_not_grow_its_bo
 /// rule itself longer is refused on the same bot.
 #[tokio::test]
 async fn a_bot_over_the_ceiling_by_the_warning_can_still_file_its_rules() {
+    filing_over_the_ceiling(false).await;
+}
+
+#[tokio::test]
+async fn a_bot_over_the_ceiling_can_file_a_purpose_that_names_an_entity() {
+    filing_over_the_ceiling(true).await;
+}
+
+async fn filing_over_the_ceiling(linked: bool) {
     use jojobot_domain::memory::{EntityId, NewFact};
     let jojobot = crate::mailboxes::testing::mailbox_handler();
     a_bot_at_the_brink(&jojobot, "gamma").await;
@@ -237,7 +246,11 @@ async fn a_bot_over_the_ceiling_by_the_warning_can_still_file_its_rules() {
         "a refusal for growing the rule names a purpose cap: {growing}"
     );
     // A purpose of exactly the cap is the filing the warning asks for.
-    let label = "x".repeat(cap);
+    let label = if linked {
+        "bot:gamma".to_string()
+    } else {
+        "x".repeat(cap)
+    };
     let filing = update(crate::memory::update_fact::UpdateFactArgs {
         fields: Some([("purpose".to_string(), label.clone())].into()),
         ..update_args(&address_of("a second rule that names no purpose"))
