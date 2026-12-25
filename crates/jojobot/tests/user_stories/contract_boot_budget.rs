@@ -8,7 +8,7 @@
 use serde_json::json;
 
 use super::boot::slug;
-use super::dsl::Story;
+use super::dsl::{Session, Story};
 use super::rule_seats::{fill_the_ceiling_with_a_charter, rule};
 
 fn creation_aliases(width: u64) -> Vec<String> {
@@ -22,9 +22,28 @@ fn creation_aliases(width: u64) -> Vec<String> {
         .collect()
 }
 
+fn creation(width: u64, sets: bool) -> serde_json::Value {
+    let mut args = json!({"kind":"bot","handle":"gamma","name":"Gamma",
+        "source":"user-named","aliases":creation_aliases(width)});
+    if sets {
+        args["sets"] = json!({"rank":"1"});
+    }
+    args
+}
+
+async fn creation_with_room(s: &Session, room: i64) -> u64 {
+    let probe = 18_000_i64;
+    let large = s
+        .refused("add_entity", creation(probe as u64, true))
+        .await
+        .json();
+    assert_eq!(large["refusal_code"], "BootTooHeavy", "{large}");
+    (probe - large["over"].as_i64().expect("the boot overage") - room) as u64
+}
+
 #[tokio::test]
-async fn a_star_measures_the_input_padding_that_the_store_removes() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
+async fn a_star_counts_the_normalized_text_the_store_keeps() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:gamma", "Gamma").await;
     let fits = fill_the_ceiling_with_a_charter(&s, "bot:gamma").await;
     let starred = |content: &str| {
@@ -38,10 +57,17 @@ async fn a_star_measures_the_input_padding_that_the_store_removes() {
         json!({"bot":"bot:gamma","prose":"x".repeat(room as usize)}),
     )
     .await;
-    let padded = s.refused("capture", starred("  Rule.  ")).await.json();
-    assert_eq!(padded["floor"], 28_004, "{padded}");
-    assert_eq!(padded["over"], 4, "{padded}");
-    let address = s.call("capture", starred("Rule.")).await.field("address");
+    let mut padded = starred("  Rule.  ");
+    padded["sid"] = s.sid().into();
+    let (answer, _) = story.call_either("capture", padded).await;
+    let answer = answer.json();
+    assert_ne!(
+        answer["status"], "blocked",
+        "the stored text fits: {answer}"
+    );
+    let address = answer["address"].as_str().unwrap();
+    let second = s.refused("capture", starred("Rule.")).await.json();
+    assert_eq!(second["refusal_code"], "BootTooHeavy", "{second}");
     let held = s
         .call(
             "recall",
@@ -79,27 +105,15 @@ async fn a_star_measures_the_input_padding_that_the_store_removes() {
 }
 
 #[tokio::test]
-async fn a_creation_without_settings_counts_an_unstored_rule_at_the_boot_limit() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
+async fn a_creation_without_settings_counts_only_the_records_it_stores() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     let budget = 28_000_u64;
-    let creation = |width: u64, sets: bool| {
-        let mut args = json!({"kind":"bot","handle":"gamma","name":"Gamma",
-            "source":"user-named","aliases":creation_aliases(width)});
-        if sets {
-            args["sets"] = json!({"rank":"1"});
-        }
-        args
-    };
-    let large = s
-        .refused("add_entity", creation(budget, false))
-        .await
-        .json();
-    let width = budget - large["over"].as_u64().expect("the boot overage") + 1;
-    let refused = s.refused("add_entity", creation(width, false)).await.json();
-    assert_eq!(refused["floor"], budget + 1, "{refused}");
-    assert_eq!(refused["over"], 1, "{refused}");
-    s.refused("recall", json!({"subject":"bot:gamma"})).await;
-    let made = s.call("add_entity", creation(width, true)).await.json();
+    let width = creation_with_room(&s, 100).await;
+    let mut args = creation(width, false);
+    args["sid"] = s.sid().into();
+    let (made, _) = story.call_either("add_entity", args).await;
+    let made = made.json();
+    assert_ne!(made["status"], "blocked", "the stored boot fits: {made}");
     assert_eq!(made["id"], "bot:gamma", "{made}");
     let weighed = s
         .refused(
@@ -127,18 +141,32 @@ async fn a_creation_without_settings_counts_an_unstored_rule_at_the_boot_limit()
 #[tokio::test]
 async fn a_creation_whose_stored_boot_is_too_large_is_refused_with_or_without_settings() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let width = creation_with_room(&s, -1).await;
     for sets in [false, true] {
-        let mut args = json!({"kind":"bot","handle":"gamma","name":"Gamma",
-            "source":"user-named","aliases":creation_aliases(28_000)});
-        if sets {
-            args["sets"] = json!({"rank":"1"});
-        }
+        let args = creation(width, sets);
         let refused = s.refused("add_entity", args).await.json();
         let floor = refused["floor"].as_u64().expect("the boot floor refuses");
         assert!(floor > 28_000, "{refused}");
         assert_eq!(refused["over"].as_u64(), Some(floor - 28_000), "{refused}");
         s.refused("recall", json!({"subject":"bot:gamma"})).await;
     }
+}
+
+#[tokio::test]
+async fn a_creation_with_an_invalid_alias_is_refused_before_its_boot_is_measured() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let refused = s
+        .refused(
+            "add_entity",
+            json!({
+                "kind":"bot", "handle":"gamma", "name":"Gamma", "source":"user-named",
+                "aliases":["x".repeat(28_000)]
+            }),
+        )
+        .await
+        .json();
+    assert_eq!(refused["refusal_code"], "InvalidEntity", "{refused}");
+    s.refused("recall", json!({"subject":"bot:gamma"})).await;
 }
 
 /// **An instance as heavy as a real one gets**: many bots, and one thing of each
