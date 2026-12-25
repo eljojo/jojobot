@@ -1040,7 +1040,7 @@ async fn the_writers_of_a_thread_are_the_bot_whose_thought_points_at_it_over_the
 
 /// Judge report row: fold/testing/reads_differential_tests.rs `reads_numbering_matches_the_port_with_a_taken_back_number`.
 /// After a number 7 is issued, taken back, and 3 is assigned, the next number stays 8, the
-/// member keeps 7 as retired, and the rename history holds the numbered spelling `/3`.
+/// collection keeps 7 as withdrawn, and the rename history holds the numbered spelling `/3`.
 #[tokio::test]
 async fn a_taken_back_number_is_not_issued_again_over_the_log() {
     let (world, port) = world().await;
@@ -1085,11 +1085,10 @@ async fn a_taken_back_number_is_not_issued_again_over_the_log() {
     let all = port.reads.list_entities(None).expect("lists");
     let scope = world.reads.numbered_scope(root, &all).expect("scope");
     assert!(
-        scope.as_ref().is_some_and(|scope| scope
-            .members
-            .iter()
-            .any(|member| member.retired.contains(&7))),
-        "the member keeps the taken-back number as retired: {scope:?}"
+        scope
+            .as_ref()
+            .is_some_and(|scope| scope.withdrawn.contains(&7)),
+        "the collection keeps the taken-back number as withdrawn: {scope:?}"
     );
     let formers = world.reads.former_handles();
     assert!(

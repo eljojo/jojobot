@@ -504,12 +504,11 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
     assert_eq!(expected.as_ref().map(|scope| scope.next_number), Some(8));
     let all = port.cold().await.list_entities(None).expect("lists");
     let scope = reads.numbered_scope(root, &all).expect("Reads scope");
-    assert!(scope.as_ref().is_some_and(|scope| {
+    assert!(
         scope
-            .members
-            .iter()
-            .any(|member| member.retired.contains(&7))
-    }));
+            .as_ref()
+            .is_some_and(|scope| scope.withdrawn.contains(&7))
+    );
     let expected = port.cold().await.former_handles();
     assert!(
         expected
