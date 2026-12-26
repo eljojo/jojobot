@@ -176,29 +176,14 @@ fn only_a_differing_story_is_recorded_again_and_at_most_eight_times() {
 }
 
 #[test]
-fn a_story_that_fails_twice_on_this_build_refuses_the_comparison() {
+fn a_story_that_fails_on_this_build_refuses_the_comparison() {
     let dir = repository("jojobot-answers-build-fails");
-    let once = format!(
-        r#"case "$into" in */build) [ "$(grep -c '^build' "{}")" -gt 1 ] || echo 'test b::one ... FAILED' ;; esac"#,
-        dir.join("runs").display()
-    );
-    let out = compare_with(&dir, &[], "ok. 1 passed", 0, &once);
-    assert!(out.status.success(), "{out:?}");
+    let fails = r#"case "$into" in */build) echo 'test b::one ... FAILED' ;; esac"#;
+    let out = compare_with(&dir, &[], "ok. 1 passed", 0, fails);
+    assert!(!out.status.success(), "{out:?}");
     assert_eq!(
         fs::read_to_string(dir.join("runs")).unwrap(),
-        "release\nagain\nbuild\nbuild b::one\ncompared\n"
-    );
-    assert_eq!(
-        fs::read_to_string(dir.join("out/left_out")).unwrap(),
-        "b::one\n"
-    );
-    let always = r#"case "$into" in */build) echo 'test b::one ... FAILED' ;; esac"#;
-    let out = compare_with(&dir, &[], "ok. 1 passed", 0, always);
-    assert!(!out.status.success(), "{out:?}");
-    assert!(
-        !fs::read_to_string(dir.join("runs"))
-            .unwrap()
-            .contains("compared")
+        "release\nagain\nbuild\n"
     );
     fs::remove_dir_all(dir).unwrap();
 }
