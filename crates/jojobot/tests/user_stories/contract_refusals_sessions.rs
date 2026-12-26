@@ -121,3 +121,40 @@ async fn a_key_of_a_run_that_went_quiet_is_closed() {
     assert_eq!(answer["wrote"], false, "{answer}");
     assert_eq!(before, later.log_events().await, "{answer}");
 }
+
+/// **A wrong code is counted**, so this refusal writes and is no row of the
+/// table: the table holds that the log gains nothing.
+#[tokio::test]
+async fn a_wrong_code_is_counted_and_refused() {
+    let (story, one) = Story::begin_with_session("bot:otto").await;
+    one.call(
+        "add_entity",
+        json!({"kind": "person", "handle": "milhouse", "name": "Milhouse",
+               "source": "user-named", "root": true}),
+    )
+    .await;
+    one.call(
+        "capture",
+        json!({"subject": "topic:instance", "content": "who runs this",
+               "sets": {"operator": "person:milhouse"}}),
+    )
+    .await;
+    let two = story.session().await;
+    let asked = two
+        .attempt(
+            "start_here",
+            json!({"bot": "otto", "ask_for_code": true, "sid": null}),
+        )
+        .await;
+    let challenge = asked["challenge"]["handle"].clone();
+    let answer = two
+        .refusal_body(
+            "start_here",
+            json!({"bot": "otto", "challenge": challenge, "code": "gamma", "sid": null}),
+        )
+        .await;
+    assert_eq!(answer["refusal_code"], "VerifyCode", "{answer}");
+    assert_eq!(answer["fix_by"], "change", "{answer}");
+    assert_eq!(answer["wrote"], true, "{answer}");
+    assert_eq!(answer["attempted"], challenge, "{answer}");
+}

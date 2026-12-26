@@ -42,61 +42,77 @@ fn post(to: &str) -> Call {
 
 fn context_rows() -> Vec<Row> {
     vec![
-        row("ProtocolError", vec![], first("zeta", json!({})), None),
+        Row {
+            fix_by: "",
+            ..row("ProtocolError", vec![], first("zeta", json!({})), None)
+        },
         row(
             "AskedByName",
             vec![],
             first("recall", json!({"view": "board"})),
-            None,
+            Some(json!("view:board")),
         ),
         row(
             "Declared",
             vec![],
             first("recall", json!({"answers_type": "zeta"})),
-            None,
+            Some(json!("")),
         ),
-        row(
-            "HandleTaken",
-            vec![add("thing", "gamma", "Gamma")],
-            add("thing", "gamma", "Gamma"),
-            None,
-        ),
-        row(
-            "NearName",
-            vec![add("thing", "gamma", "Gamma")],
-            add("thing", "theta", "Gamma"),
-            None,
-        ),
+        Row {
+            candidates: &["thing:gamma"],
+            ..row(
+                "HandleTaken",
+                vec![add("thing", "gamma", "Gamma")],
+                add("thing", "gamma", "Gamma"),
+                Some(json!("thing:gamma")),
+            )
+        },
+        Row {
+            candidates: &["thing:gamma"],
+            ..row(
+                "NearName",
+                vec![add("thing", "gamma", "Gamma")],
+                add("thing", "theta", "Gamma"),
+                Some(json!("thing:theta")),
+            )
+        },
         row(
             "NotYours",
             vec![add("bot", "theta", "Theta"), post("theta")],
             marge("read_message", json!({"message_id": "$id"})),
-            None,
+            Some(json!("$id")),
         ),
         row(
             "NoBoxFor",
             vec![],
             first("read_mailbox", json!({"sid": null})),
-            None,
+            Some(json!("")),
         ),
         row(
             "OperatorsBox",
             vec![add("person", "milhouse", "Milhouse")],
             post("person:milhouse"),
-            None,
+            Some(json!("person:milhouse")),
         ),
+        // The record refuses a bot as the operator, so the fold of the
+        // operator into a bot is what puts one there.
         row(
             "RefusesANonPersonOperator",
             vec![
                 add("bot", "theta", "Theta"),
+                add("person", "milhouse", "Milhouse"),
                 first(
                     "capture",
                     json!({"subject": "topic:instance", "content": "who runs this",
-                           "sets": {"operator": "bot:theta"}}),
+                           "sets": {"operator": "person:milhouse"}}),
+                ),
+                first(
+                    "merge_entities",
+                    json!({"duplicate": "person:milhouse", "survivor": "bot:theta"}),
                 ),
             ],
             post("bot:theta"),
-            None,
+            Some(json!("bot:theta")),
         ),
     ]
 }

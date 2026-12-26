@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use super::contract_refusal_table::{Call, Row, check, first};
+use super::dsl::Story;
 
 fn row(code: &'static str, needs: Vec<Call>, call: Call, attempted: Option<Value>) -> Row {
     Row {
@@ -56,19 +57,19 @@ fn write_rows() -> Vec<Row> {
             "RenameWouldUnseatTheOperator",
             a_person_who_is_the_operator(),
             rename("person:milhouse", "thing:gamma"),
-            None,
+            Some(json!("thing:gamma")),
         ),
         row(
             "MailboxRenameWouldChangeWhoMayRead",
             vec![add("bot", "marge", "Marge")],
             rename("bot:marge", "person:marge"),
-            None,
+            Some(json!("person:marge")),
         ),
         row(
             "MailboxRenameWouldCollide",
             vec![add("bot", "gamma", "Gamma"), add("bot", "theta", "Theta")],
             rename("bot:gamma", "thing:theta"),
-            None,
+            Some(json!("thing:theta")),
         ),
         row(
             "BreaksFit",
@@ -82,7 +83,7 @@ fn write_rows() -> Vec<Row> {
                 ),
             ],
             sets("promise:theta", json!({"promised_by": ""})),
-            None,
+            Some(json!("")),
         ),
         row(
             "BreaksSchedule",
@@ -92,7 +93,7 @@ fn write_rows() -> Vec<Row> {
                     "add_entity",
                     json!({"kind": "rhythm", "handle": "theta", "name": "Theta",
                            "source": "user-named", "parent": "thing:gamma",
-                           "sets": {"cadence_days": "7", "advances_from": "done"}}),
+                           "sets": {"cadence_days": "7", "advances_from": "check_in_date"}}),
                 ),
             ],
             sets("rhythm:theta", json!({"cadence_days": ""})),
@@ -106,31 +107,45 @@ fn write_rows() -> Vec<Row> {
                 sets("project:theta", json!({"depends_on": "project:gamma"})),
             ],
             sets("project:theta", json!({"status": "done"})),
-            None,
+            Some(json!("")),
         ),
         row(
             "ViewNarrowsNothing",
-            vec![],
-            add("view", "gamma", "Gamma"),
+            vec![add("view", "gamma", "Gamma")],
+            first("recall", json!({"view": "gamma"})),
             None,
+        ),
+        row(
+            "RefusalForFoldMoves",
+            vec![
+                add("thing", "gamma", "Gamma"),
+                sets("thing:gamma", json!({"visits": "3"})),
+                sets("thing:gamma", json!({"visits": "5"})),
+            ],
+            first(
+                "declare_type",
+                json!({"name": "rota",
+                       "fields": [{"key": "visits", "holds": "number", "folds": "sum"}]}),
+            ),
+            Some(json!("type:rota")),
         ),
         row(
             "RoleFieldGuarded",
             vec![add("role", "gamma", "Gamma")],
             sets("role:gamma", json!({"holder": "bot:otto"})),
-            None,
+            Some(json!("holder")),
         ),
         row(
             "ChallengeIssued",
             vec![],
             sets("challenge:gamma", json!({"colour": "red"})),
-            None,
+            Some(json!("challenge:gamma")),
         ),
         row(
             "VoucherIssued",
             vec![],
             sets("voucher:gamma", json!({"colour": "red"})),
-            None,
+            Some(json!("voucher:gamma")),
         ),
         row(
             "MergeCarriesGuardedKeys",
@@ -139,17 +154,7 @@ fn write_rows() -> Vec<Row> {
                 sets("bot:gamma", json!({"thought_capacity": "5"})),
             ],
             merge("bot:gamma", "bot:otto"),
-            None,
-        ),
-        row(
-            "ChartCycle",
-            vec![
-                add("bot", "gamma", "Gamma"),
-                add("bot", "theta", "Theta"),
-                sets("bot:gamma", json!({"reports_to": "bot:theta"})),
-            ],
-            sets("bot:theta", json!({"reports_to": "bot:gamma"})),
-            None,
+            Some(json!("bot:gamma")),
         ),
     ]
 }
@@ -157,4 +162,39 @@ fn write_rows() -> Vec<Row> {
 #[tokio::test]
 async fn every_refusal_about_a_write_answers_from_outside() {
     check(write_rows()).await;
+}
+
+/// **Only the assistant writes `reports_to`**, so the loop needs a story of its
+/// own that boots as the assistant, and is no row of the table.
+#[tokio::test]
+async fn a_loop_in_the_chart_is_refused() {
+    let (story, assistant) = Story::begin_with_session("bot:assistant").await;
+    for (slug, name) in [("gamma", "Gamma"), ("theta", "Theta")] {
+        assistant
+            .call(
+                "add_entity",
+                json!({"kind": "bot", "handle": slug, "name": name,
+                       "source": "user-named", "root": true}),
+            )
+            .await;
+    }
+    assistant
+        .call(
+            "capture",
+            json!({"subject": "bot:gamma", "content": "it is so",
+                   "sets": {"reports_to": "bot:theta"}}),
+        )
+        .await;
+    let before = story.log_events().await;
+    let answer = assistant
+        .refusal_body(
+            "capture",
+            json!({"subject": "bot:theta", "content": "it is so",
+                   "sets": {"reports_to": "bot:gamma"}}),
+        )
+        .await;
+    assert_eq!(answer["refusal_code"], "ChartCycle", "{answer}");
+    assert_eq!(answer["fix_by"], "change", "{answer}");
+    assert_eq!(answer["wrote"], false, "{answer}");
+    assert_eq!(before, story.log_events().await, "{answer}");
 }
