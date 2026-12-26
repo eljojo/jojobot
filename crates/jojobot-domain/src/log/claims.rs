@@ -2026,20 +2026,6 @@ impl State {
     }
 }
 
-impl State {
-    /// **What a reader needs to render the marks in `texts`**: the kinds, and the names the
-    /// marks stand for. The one roster every family's read renders its stored words with.
-    pub fn roster_for(&self, texts: &[&str]) -> crate::memory::mention::Roster {
-        let kinds = self.kind_set();
-        let wanted = crate::memory::mention::wanted_by(&kinds, texts);
-        crate::memory::mention::Roster {
-            known: self.names_read(&wanted).known,
-            kinds,
-            ..Default::default()
-        }
-    }
-}
-
 mod after_append;
 pub mod capture_write;
 #[cfg(any(test, feature = "testing"))]

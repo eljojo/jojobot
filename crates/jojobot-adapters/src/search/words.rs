@@ -218,12 +218,8 @@ impl FullTextIndex {
                 .filter_map(|run| sessions::chronicle(view.sessions, run))
                 .collect()
         };
-        let texts: Vec<_> = runs
-            .iter()
-            .flat_map(|run| std::iter::once(run.focus).chain(run.entries.iter().map(|e| &*e.text)))
-            .collect();
-        let roster = view.claims.roster_for(&texts);
-        let render = |text: &str| mention::rendered(&roster.kinds, text, &roster);
+        let kinds = view.claims.kind_set();
+        let render = |text: &str| mention::rendered(&kinds, text, view.claims);
         let f = &self.fields;
         let mut documents = Vec::new();
         for run in runs {
@@ -275,8 +271,8 @@ impl FullTextIndex {
     ) -> Option<Hit> {
         let run = sessions::chronicle(view.sessions, run)?;
         let text = &run.entries.iter().find(|held| held.id == *entry)?.text;
-        let roster = view.claims.roster_for(&[text, run.focus]);
-        let render = |text: &str| mention::rendered(&roster.kinds, text, &roster);
+        let kinds = view.claims.kind_set();
+        let render = |text: &str| mention::rendered(&kinds, text, view.claims);
         let passage = render(text);
         Some(Hit::Session {
             snippet: self.snippet(&passage, terms),

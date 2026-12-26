@@ -432,7 +432,7 @@ fn a_handle_in_a_saved_expression_follows_the_thing_it_names() {
         r#"owner = person:milhouse && status in (now, "person:milhouse") && due < 2026-11-01"#,
     );
     assert_eq!(
-        unbound_expression(&saved, &[thing("person:ralph", Some("k7h2mn"))]),
+        unbound_expression(&saved, [thing("person:ralph", Some("k7h2mn"))].as_slice()),
         r#"owner = person:ralph && status in (now, "person:ralph") && due < 2026-11-01"#,
         "the badge answers to the new handle after a rename",
     );

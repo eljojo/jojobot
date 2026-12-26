@@ -67,6 +67,24 @@ impl Named for State {
 }
 
 impl State {
+    /// Whether `spelling`, typed before `/N`, leads to a collection that numbers,
+    /// by its own handle, one it gave up or a numbered address. A merged thing's
+    /// own handle does not.
+    pub(crate) fn numbered_through(&self, spelling: &EntityId) -> bool {
+        let merged = self.wearer_of(&spelling.0).is_some_and(|object| {
+            self.redirects.contains_key(object)
+                && self.own_handle_str(object) == Some(spelling.as_str())
+        });
+        !merged
+            && self.resolved_entity(spelling).is_some_and(|held| {
+                held.archived.is_none()
+                    && self
+                        .resolve(&held.id.0)
+                        .and_then(|object| self.numbers_by(object))
+                        .is_some()
+            })
+    }
+
     /// **What a set of texts asks for, as the renderers take it**: see [`Names`].
     /// Never reads a store. A miss and its suggestions use this same State.
     pub fn names_read(&self, wanted: &Wanted) -> Names {

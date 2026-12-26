@@ -15,6 +15,7 @@ use crate::mailbox::{
     Acting, Delivered, Delivery, Guarded, Mailbox, MailboxError, MailboxName, Message,
     MessageEvent, MessageId, MessageState, NewMessage, OwnerLookup, Quarantined, TakenBy,
 };
+use crate::memory::mention::Named as _;
 use crate::memory::{EntityId, mention};
 use crate::request::json_text;
 
@@ -743,41 +744,36 @@ impl From<LogError> for MailboxError {
 
 fn render_error(claims: &Claims, mut error: MailboxError) -> MailboxError {
     if let MailboxError::QuarantinedOnPurpose { reason, .. } = &mut error {
-        let roster = claims.roster_for(&[reason]);
-        *reason = mention::rendered(&roster.kinds, reason, &roster);
+        *reason = mention::rendered(&claims.kind_set(), reason, claims);
     }
     error
 }
 
+/// **The names mail is read with**: the State's, and `/N` also follows a spelling a
+/// numbering collection gave up, so a missing member can follow the rename. A merged
+/// collection keeps its typed numbered spelling, as other readers do.
+struct MailNames<'a>(&'a Claims);
+
+impl mention::Named for MailNames<'_> {
+    fn wearer(&self, badge: &str) -> Option<EntityId> {
+        self.0.wearer(badge)
+    }
+
+    fn holds(&self, handle: &EntityId) -> bool {
+        self.0.holds(handle)
+            || handle
+                .as_str()
+                .strip_suffix("/#")
+                .is_some_and(|spelling| self.0.numbered_through(&EntityId(spelling.into())))
+    }
+}
+
 /// Write each mention in these messages as the handle its thing wears now.
 pub fn render_messages<'a>(claims: &Claims, messages: impl Iterator<Item = &'a mut Message>) {
-    let mut messages: Vec<_> = messages.collect();
-    let roster = {
-        let texts: Vec<_> = messages
-            .iter()
-            .flat_map(|message| {
-                std::iter::once(message.body.as_str())
-                    .chain(message.subject.as_deref())
-                    .chain(message.notes.as_deref())
-            })
-            .collect();
-        let mut roster = write_names(claims, &texts);
-        let merged_markers: Vec<_> = roster
-            .known
-            .iter()
-            .filter(|entity| entity.merged_into.is_some())
-            .map(|entity| format!("{}/#", entity.id))
-            .collect();
-        // Renamed collections need their former marker. Merged collections keep
-        // their typed numbered spelling, as other readers do.
-        roster.known.retain(|entity| {
-            crate::memory::numbered::numbered_handle(&entity.id).is_none()
-                && !merged_markers.contains(&entity.id.0)
-        });
-        roster
-    };
+    let kinds = claims.kind_set();
+    let names = MailNames(claims);
     let render = |text: &str| {
-        let (mut served, pieces) = mention::rendered_mapped(&roster.kinds, text, &roster);
+        let (mut served, pieces) = mention::rendered_mapped(&kinds, text, &names);
         // Missing members have no badge. Follow the collection's rename without
         // writing the reader's unresolved marker into the stored message.
         for piece in pieces.into_iter().rev() {
@@ -788,15 +784,12 @@ pub fn render_messages<'a>(claims: &Claims, messages: impl Iterator<Item = &'a m
             };
             if let Some(current) = claims.own_handle_named(&collection) {
                 let current = format!("@{current}/{number}");
-                served.replace_range(
-                    piece.served,
-                    &mention::rendered(&roster.kinds, &current, &roster),
-                );
+                served.replace_range(piece.served, &mention::rendered(&kinds, &current, &names));
             }
         }
         served
     };
-    for message in &mut messages {
+    for message in messages {
         message.body = render(&message.body);
         message.subject = message.subject.as_deref().map(render);
         message.notes = message.notes.as_deref().map(render);
@@ -804,28 +797,11 @@ pub fn render_messages<'a>(claims: &Claims, messages: impl Iterator<Item = &'a m
 }
 
 fn render_history(claims: &Claims, history: &mut [MessageEvent]) {
-    let roster = {
-        let texts: Vec<_> = history
-            .iter()
-            .flat_map(|event| {
-                event
-                    .notes
-                    .as_deref()
-                    .into_iter()
-                    .chain(event.reason.as_deref())
-            })
-            .collect();
-        claims.roster_for(&texts)
-    };
+    let kinds = claims.kind_set();
+    let render = |text: &str| mention::rendered(&kinds, text, claims);
     for event in history {
-        event.notes = event
-            .notes
-            .as_deref()
-            .map(|text| mention::rendered(&roster.kinds, text, &roster));
-        event.reason = event
-            .reason
-            .as_deref()
-            .map(|text| mention::rendered(&roster.kinds, text, &roster));
+        event.notes = event.notes.as_deref().map(render);
+        event.reason = event.reason.as_deref().map(render);
     }
 }
 
