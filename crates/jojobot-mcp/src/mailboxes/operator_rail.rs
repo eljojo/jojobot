@@ -12,7 +12,7 @@ use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Reads;
 use jojobot_domain::mailbox::visibility::{MessageVisibility, VisibleBoxes, visible_boxes};
-use jojobot_domain::mailbox::{Acting, Mailbox, MailboxError, MessageId};
+use jojobot_domain::mailbox::{Acting, Mailbox, MailboxError, MailboxName, MessageId};
 use jojobot_domain::memory::{EntityId, MemoryError};
 use jojobot_query_api::{
     MailHandle, MailRail, OperatorIs, OperatorMail, OperatorMailCommands, RailMessages, Refused,
@@ -43,32 +43,44 @@ impl MailRail for Rail {
             .collect())
     }
 
-    async fn messages(&self, asker: &Actor) -> Result<RailMessages, MailboxError> {
-        if matches!(asker, Actor::Operator) {
-            return Ok(RailMessages {
-                messages: self.mailboxes.scan_messages().await?,
-                ..RailMessages::default()
-            });
-        }
-        let board = self.mailboxes.list_mailboxes().await?;
-        let visible = self.visible_to(asker, &board).await?;
-        let mut read = RailMessages::default();
-        for mut message in self.mailboxes.scan_messages().await? {
-            if visible.message(&message.mailbox, Some(&message.sender))
-                == MessageVisibility::Readable
-            {
+    async fn messages(
+        &self,
+        asker: &Actor,
+        in_box: Option<&MailboxName>,
+    ) -> Result<RailMessages, MailboxError> {
+        let visible = match asker {
+            Actor::Operator => None, // The operator reads the whole rail.
+            _ => {
+                let board = self.mailboxes.list_mailboxes().await?;
+                Some(self.visible_to(asker, &board).await?)
+            }
+        };
+        let caller = asker.bot().map(EntityId::as_str);
+        let readable = |held: &MailboxName, authored: bool| {
+            visible.as_ref().is_none_or(|visible| {
+                visible.message(held, caller.filter(|_| authored)) == MessageVisibility::Readable
+            })
+        };
+        let (mut messages, left_out) = self
+            .mailboxes
+            .select_messages(in_box, caller, readable)
+            .await?;
+        let mut notes_withheld = Vec::new();
+        if let Some(visible) = &visible {
+            for message in &mut messages {
                 // **The author of mail into a box it does not read inside never
                 // reads the recipient's notes** (rule 139): the decision search
                 // and read_message make.
                 if !visible.reads_inside(&message.mailbox) && message.notes.take().is_some() {
-                    read.notes_withheld.push(message.id.clone());
+                    notes_withheld.push(message.id.clone());
                 }
-                read.messages.push(message);
-            } else {
-                read.left_out += 1;
             }
         }
-        Ok(read)
+        Ok(RailMessages {
+            messages,
+            notes_withheld,
+            left_out,
+        })
     }
 }
 

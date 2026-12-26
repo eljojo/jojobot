@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use jojobot_domain::actor::Actor;
-use jojobot_domain::mailbox::{Mailbox, MailboxError, Message, MessageId};
+use jojobot_domain::mailbox::{Mailbox, MailboxError, MailboxName, Message, MessageId};
 use jojobot_domain::memory::{EntityId, MemoryError};
 
 /// **What the instance's record makes of its operator**: the record names
@@ -42,8 +42,12 @@ pub trait MailRail: Send + Sync {
     async fn operator(&self) -> Result<OperatorIs, MemoryError>;
     /// The boxes the asker may read, with their counts and quarantined messages.
     async fn boxes(&self, asker: &Actor) -> Result<Vec<Mailbox>, MailboxError>;
-    /// The messages the asker may read, in every state.
-    async fn messages(&self, asker: &Actor) -> Result<RailMessages, MailboxError>;
+    /// The messages the asker may read, in every state, of `in_box` or of every box.
+    async fn messages(
+        &self,
+        asker: &Actor,
+        in_box: Option<&MailboxName>,
+    ) -> Result<RailMessages, MailboxError>;
 }
 
 /// The handle a page holds for the mail rail.
@@ -65,8 +69,12 @@ impl MailHandle {
         self.0.boxes(asker).await
     }
 
-    pub async fn messages(&self, asker: &Actor) -> Result<RailMessages, MailboxError> {
-        self.0.messages(asker).await
+    pub async fn messages(
+        &self,
+        asker: &Actor,
+        in_box: Option<&MailboxName>,
+    ) -> Result<RailMessages, MailboxError> {
+        self.0.messages(asker, in_box).await
     }
 }
 

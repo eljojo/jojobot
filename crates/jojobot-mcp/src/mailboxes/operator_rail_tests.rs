@@ -168,7 +168,7 @@ async fn reading_the_rail_moves_no_message() {
         );
     }
     let ids: Vec<String> = read
-        .messages(&Actor::Operator)
+        .messages(&Actor::Operator, None)
         .await
         .expect("messages")
         .messages
@@ -183,6 +183,48 @@ async fn reading_the_rail_moves_no_message() {
     }
     assert_eq!(state_of(&jojobot, &theirs).await, MessageState::New);
     assert_eq!(state_of(&jojobot, &others).await, MessageState::New);
+}
+
+/// **A read of one box answers what the whole rail holds of that box**: the
+/// operator all of it, a bot what it may read, counting what it left out there.
+#[tokio::test]
+async fn the_rail_read_of_one_box_holds_that_box_and_no_other() {
+    let jojobot = mailbox_handler();
+    for bot in ["epsilon", "gamma", "delta"] {
+        owning(&jojobot, bot).await;
+    }
+    let authored = send(&jojobot, "delta", "epsilon", "from epsilon").await;
+    let others = send(&jojobot, "delta", "gamma", "from gamma").await;
+    let elsewhere = send(&jojobot, "gamma", "epsilon", "another box").await;
+    let read = rail(jojobot.reads.clone(), jojobot.mailboxes.clone());
+    let boxes = read.boxes(&Actor::Operator).await.expect("boxes");
+    let delta = boxes
+        .iter()
+        .find(|held| held.owner.as_str() == "bot:delta")
+        .expect("delta has a box")
+        .name
+        .clone();
+    let held = |answer: &jojobot_query_api::RailMessages| {
+        answer
+            .messages
+            .iter()
+            .map(|message| message.id.as_str().to_string())
+            .collect::<Vec<_>>()
+    };
+    let all = read
+        .messages(&Actor::Operator, Some(&delta))
+        .await
+        .expect("messages");
+    let id = |sent: &serde_json::Value| sent["id"].as_str().expect("an id").to_string();
+    assert_eq!(held(&all), [id(&authored), id(&others)]);
+    assert!(!held(&all).contains(&id(&elsewhere)));
+    let epsilon = Actor::Bot(EntityId("bot:epsilon".into()));
+    let scoped = read
+        .messages(&epsilon, Some(&delta))
+        .await
+        .expect("messages");
+    assert_eq!(held(&scoped), [id(&authored)]);
+    assert_eq!(scoped.left_out, 1, "gamma's mail in the box beside");
 }
 
 /// A second box written straight to the store for a person, as stored damage.
@@ -247,7 +289,7 @@ async fn the_rail_answers_a_bot_only_what_the_chart_lets_it_read_and_the_operato
         assert!(owners.iter().any(|held| held == owner), "{owners:?}");
     }
     let readable: Vec<String> = read
-        .messages(&epsilon)
+        .messages(&epsilon, None)
         .await
         .expect("messages")
         .messages
@@ -268,7 +310,7 @@ async fn the_rail_answers_a_bot_only_what_the_chart_lets_it_read_and_the_operato
     }
 
     let everything = read
-        .messages(&Actor::Operator)
+        .messages(&Actor::Operator, None)
         .await
         .expect("messages")
         .messages;
@@ -334,7 +376,7 @@ async fn the_rail_takes_the_recipients_notes_off_mail_the_asker_wrote() {
     let read = rail(jojobot.reads.clone(), jojobot.mailboxes.clone());
 
     let as_gamma = read
-        .messages(&Actor::Bot(EntityId("bot:gamma".into())))
+        .messages(&Actor::Bot(EntityId("bot:gamma".into())), None)
         .await
         .expect("messages");
     let held: Vec<(&MessageId, Option<&str>)> = as_gamma
@@ -351,7 +393,7 @@ async fn the_rail_takes_the_recipients_notes_off_mail_the_asker_wrote() {
     assert_eq!(as_gamma.left_out, 1, "delta's mail in the box above");
 
     let as_epsilon = read
-        .messages(&Actor::Bot(EntityId("bot:epsilon".into())))
+        .messages(&Actor::Bot(EntityId("bot:epsilon".into())), None)
         .await
         .expect("messages");
     let own = as_epsilon

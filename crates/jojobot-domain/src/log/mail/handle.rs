@@ -135,6 +135,21 @@ impl Mail {
         })
     }
 
+    /// The [`select_messages`](super::select_messages) read, with its mentions written.
+    pub async fn select_messages(
+        &self,
+        in_box: Option<&MailboxName>,
+        author: Option<&str>,
+        keep: impl Fn(&MailboxName, bool) -> bool + Send,
+    ) -> Result<(Vec<Message>, usize), MailboxError> {
+        self.read(|view| {
+            let (mut messages, left_out) =
+                super::select_messages(view.mail, view.claims, in_box, author, keep);
+            render_messages(view.claims, messages.iter_mut());
+            Ok((messages, left_out))
+        })
+    }
+
     pub async fn message_by_id(&self, id: &MessageId) -> Result<Option<Message>, MailboxError> {
         self.read(|view| {
             let mut message = super::message_by_id(view.mail, view.claims, id);

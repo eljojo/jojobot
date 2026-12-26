@@ -815,11 +815,6 @@ async fn mailbox_section(mail: &jojobot_query_api::MailHandle, bot: &EntityId) -
         return "<h2>Mailbox</h2>\n<p>This bot owns no mailbox.</p>\n".to_string();
     }
 
-    let messages = match mail.messages(&jojobot_domain::actor::Actor::Operator).await {
-        Ok(read) => read.messages,
-        Err(err) => return blind("Mailbox", "the mail rail", &err.to_string()),
-    };
-
     let mut out = String::new();
     for box_ in owned {
         out.push_str(&format!(
@@ -839,10 +834,11 @@ async fn mailbox_section(mail: &jojobot_query_api::MailHandle, bot: &EntityId) -
         }
         out.push_str(".</p>\n");
 
-        let mut mail: Vec<_> = messages
-            .iter()
-            .filter(|message| message.mailbox == box_.name)
-            .collect();
+        let operator = jojobot_domain::actor::Actor::Operator;
+        let mut mail = match mail.messages(&operator, Some(&box_.name)).await {
+            Ok(read) => read.messages,
+            Err(err) => return blind("Mailbox", "the mail rail", &err.to_string()),
+        };
         // **The newest first**, and the message's id breaks a tie so two
         // readings of one page agree.
         mail.sort_by(|a, b| {
@@ -928,14 +924,11 @@ async fn operators_mailbox_section(
             return blind("Mailbox", "the mail rail", "the board could not be read");
         }
     };
-    let messages = match mail.messages(&jojobot_domain::actor::Actor::Operator).await {
+    let operator = jojobot_domain::actor::Actor::Operator;
+    let mut mail = match mail.messages(&operator, Some(&held.name)).await {
         Ok(read) => read.messages,
         Err(err) => return blind("Mailbox", "the mail rail", &err.to_string()),
     };
-    let mut mail: Vec<_> = messages
-        .iter()
-        .filter(|message| message.mailbox == held.name)
-        .collect();
     mail.sort_by_key(|message| message.sent_at);
 
     let mut out = format!(

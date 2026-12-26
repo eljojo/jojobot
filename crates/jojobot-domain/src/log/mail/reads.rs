@@ -25,6 +25,37 @@ pub fn scan_messages(state: &State, handles: &dyn Handles) -> Vec<Message> {
     rendered(state, handles, state.filed_in_order())
 }
 
+/// **The messages a reader may have**, in board order, and how many it may not. `keep`
+/// judges box and authorship before a message is built; `in_box` bounds both.
+pub fn select_messages(
+    state: &State,
+    handles: &dyn Handles,
+    in_box: Option<&MailboxName>,
+    author: Option<&str>,
+    keep: impl Fn(&MailboxName, bool) -> bool,
+) -> (Vec<Message>, usize) {
+    let author = author
+        .and_then(|held| handles.id_of(held))
+        .map(Sender::Object);
+    let mut left_out = 0;
+    let mut wanted = state.filed_in_order();
+    wanted.retain(|id| {
+        let held = state.posted(id);
+        let Some((posted, (name, _))) =
+            held.and_then(|posted| Some((posted, state.box_of(&posted.box_id)?)))
+        else {
+            return false;
+        };
+        if in_box.is_some_and(|only| only != name) {
+            return false;
+        }
+        let kept = keep(name, author.as_ref() == Some(&posted.sender));
+        left_out += usize::from(!kept);
+        kept
+    });
+    (rendered(state, handles, wanted), left_out)
+}
+
 /// The messages these ids name, in the order given.
 fn rendered(state: &State, handles: &dyn Handles, ids: Vec<&MessageId>) -> Vec<Message> {
     ids.into_iter()

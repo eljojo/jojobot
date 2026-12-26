@@ -322,6 +322,43 @@ fn a_sender_of_one_message_renders_one_message() {
 }
 
 #[test]
+fn a_read_of_one_box_renders_only_that_box() {
+    let state = two_boxes();
+    let names = Counting(Default::default());
+    let only = MailboxName("beta".into());
+    let (found, left_out) = select_messages(&state, &names, Some(&only), None, |_, _| true);
+    assert_eq!(ids(&found), ["b1"]);
+    assert_eq!(left_out, 0);
+    assert_eq!(names.rendered(), 1, "the whole board was rendered");
+}
+
+#[test]
+fn a_scoped_read_renders_only_what_the_reader_keeps() {
+    let state = two_boxes();
+    let names = Counting(Default::default());
+    let (found, left_out) =
+        select_messages(&state, &names, None, Some("bot:gamma"), |held, authored| {
+            held.as_str() == "beta" || authored
+        });
+    assert_eq!(
+        ids(&found),
+        ["b1", "g1"],
+        "one by its box, one by its author"
+    );
+    assert_eq!(left_out, 50);
+    assert_eq!(names.rendered(), 2, "the whole board was rendered");
+}
+
+fn two_boxes() -> State {
+    let mut events = vec![created("alpha"), created("beta"), post("b1", "beta", 55)];
+    events.extend((0..50).map(|n| post(&format!("m{n}"), "alpha", n)));
+    let mut gamma = super::tests::posted("g1", "alpha", 60);
+    gamma.sender = Sender::Object(super::tests::obj("bot:gamma"));
+    events.push(MailEvent::MessagePosted(Box::new(gamma)));
+    state_after(&events)
+}
+
+#[test]
 fn the_same_ids_in_any_order_read_as_the_board_narrowed_to_them() {
     // Filed out of the order of their declared instants, with one tie.
     let state = state_after(&[
