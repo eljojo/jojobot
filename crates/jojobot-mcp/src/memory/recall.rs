@@ -2914,6 +2914,14 @@ impl Jojobot {
             EntityId,
             serde_json::Map<String, serde_json::Value>,
         > = std::collections::HashMap::new();
+        let last_day = found
+            .iter()
+            .filter_map(|object| object.fields.get("covers"))
+            .filter_map(|covers| jojobot_domain::memory::types::period_span(covers.trim()))
+            .map(|(_, to)| to)
+            .max();
+        let mut owed_work =
+            super::list_plan::OwedWork::by(last_day.unwrap_or(jiff::civil::Date::MAX));
         for object in &found {
             if object.entity.id.kind() != Some(EntityKind::LIST) {
                 continue;
@@ -3013,7 +3021,7 @@ impl Jojobot {
                     );
                 } else {
                     match self
-                        .plan_of_period(object.fields["covers"].trim(), from, to)
+                        .plan_of_period(object.fields["covers"].trim(), from, to, &mut owed_work)
                         .await
                     {
                         Ok(plan) => {

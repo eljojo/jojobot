@@ -321,7 +321,12 @@ async fn a_period_plan_names_its_start() {
     let _ = writing_as(&healthy);
     let day = jiff::civil::date(2026, 10, 20);
     let plan = healthy
-        .plan_of_period("2026-10-20", day, day)
+        .plan_of_period(
+            "2026-10-20",
+            day,
+            day,
+            &mut crate::memory::list_plan::OwedWork::by(day),
+        )
         .await
         .expect("the healthy handler works the plan out");
     assert_eq!(plan["from"], "2026-10-20", "{plan}");
@@ -345,7 +350,12 @@ async fn a_plan_section_over_its_room_counts_what_it_left_out() {
     }
     let day = jiff::civil::date(2026, 10, 20);
     let plan = healthy
-        .plan_of_period("2026-10-20", day, day)
+        .plan_of_period(
+            "2026-10-20",
+            day,
+            day,
+            &mut crate::memory::list_plan::OwedWork::by(day),
+        )
         .await
         .expect("the plan is worked out");
     assert_eq!(plan["due"].as_array().map(Vec::len), Some(25), "{plan}");
@@ -380,14 +390,24 @@ async fn a_plan_whose_owed_work_cannot_be_scanned_names_it_and_plans_the_rest() 
     }
     let day = jiff::civil::date(2026, 10, 20);
     let plan = healthy
-        .plan_of_period("2026-10-20", day, day)
+        .plan_of_period(
+            "2026-10-20",
+            day,
+            day,
+            &mut crate::memory::list_plan::OwedWork::by(day),
+        )
         .await
         .expect("the healthy handler works the plan out");
     assert!(plan.to_string().contains("work:gamma"), "{plan}");
     assert!(plan.get("unreadable").is_none(), "{plan}");
     world.damage_the_merge_chain_of("work:gamma");
     let served = healthy
-        .plan_of_period("2026-10-20", day, day)
+        .plan_of_period(
+            "2026-10-20",
+            day,
+            day,
+            &mut crate::memory::list_plan::OwedWork::by(day),
+        )
         .await
         .expect("a plan over work that cannot be scanned is still served");
     let text = served["due"].to_string();

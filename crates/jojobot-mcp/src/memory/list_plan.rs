@@ -18,6 +18,19 @@ use super::*;
 /// out is counted, and the due view reads all of it.
 const SECTION_ROOM: usize = 25;
 
+/// **The work that owes, read once for all the plans of one answer**: everything
+/// owed by `by`, the last day any of them covers. Each plan keeps its own part.
+pub(crate) struct OwedWork {
+    by: Date,
+    read: Option<(Vec<graph::Object>, Vec<(EntityId, MemoryError)>)>,
+}
+
+impl OwedWork {
+    pub(crate) fn by(by: Date) -> Self {
+        Self { by, read: None }
+    }
+}
+
 impl Jojobot {
     /// **The plan block for a list that covers `from` to `to`**, read now. A read
     /// that fails is the store's failure, never a list that leaves its plan out
@@ -27,36 +40,42 @@ impl Jojobot {
         covers: &str,
         from: Date,
         to: Date,
+        owed: &mut OwedWork,
     ) -> Result<serde_json::Value, MemoryError> {
-        let question = view_run::Question::new(
-            graph::Selection {
-                owed: true,
-                ..graph::Selection::default()
-            },
-            graph::Include {
-                facts: false,
-                prose: false,
-                stood_for: false,
-                counted: false,
-                status: None,
-            },
-            None,
-            None,
-        );
         let instance = self.instance_fields().await?;
         let carriers = self.carriers();
-        // What owes nothing by the last day is dropped before it is read whole.
-        let context = view_run::Context {
-            carriers: &carriers,
-            instance: &instance,
-        };
-        let due = Some((to, &context));
-        let mut selected = view_run::select(&self.reads, &[], &question.query, None, due).await?;
-        // The walk keeps an unreadable scan or history beside its answer. A thing
-        // that cannot be read cannot be planned: it is named beside the plan, as
-        // a recall names it, and every readable thing is planned (rule 130).
-        let unreadable = graph::take_unreadable(&mut selected.objects, &selected.unreadable_scans);
-        let mut found = selected.objects;
+        if owed.read.is_none() {
+            let question = view_run::Question::new(
+                graph::Selection {
+                    owed: true,
+                    ..graph::Selection::default()
+                },
+                graph::Include {
+                    facts: false,
+                    prose: false,
+                    stood_for: false,
+                    counted: false,
+                    status: None,
+                },
+                None,
+                None,
+            );
+            // What owes nothing by the last day is dropped before it is read whole.
+            let context = view_run::Context {
+                carriers: &carriers,
+                instance: &instance,
+            };
+            let due = Some((owed.by, &context));
+            let mut selected =
+                view_run::select(&self.reads, &[], &question.query, None, due).await?;
+            // The walk keeps an unreadable scan or history beside its answer. A thing
+            // that cannot be read cannot be planned: it is named beside the plan, as
+            // a recall names it, and every readable thing is planned (rule 130).
+            let unreadable =
+                graph::take_unreadable(&mut selected.objects, &selected.unreadable_scans);
+            owed.read = Some((selected.objects, unreadable));
+        }
+        let (mut found, unreadable) = owed.read.clone().unwrap_or_default();
         // Owed by the last day of the period, measured from the first: a thing
         // that fell due before the period began is that many days late at its
         // start.
@@ -176,7 +195,10 @@ mod tests {
         .with_composition_counter(Some(count));
         let day = Date::new(2026, 12, 10).expect("the plan day");
         let plan = crate::settings::CALL_BUDGET
-            .scope(setting, handler.plan_of_period("2026-12-10", day, day))
+            .scope(
+                setting,
+                handler.plan_of_period("2026-12-10", day, day, &mut OwedWork::by(day)),
+            )
             .await
             .expect("the plan answers");
         assert_eq!(plan["covers"], "2026-12-10");
