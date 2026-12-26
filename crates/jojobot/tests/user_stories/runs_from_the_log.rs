@@ -577,3 +577,124 @@ async fn a_bot_that_takes_an_old_handle_reads_none_of_its_runs() {
         .await
         .never_says("a private errand");
 }
+
+/// **A restart keeps a displaced run displaced.** The refusal of its journal
+/// names the run that took its role, and its memory writes and its mail still
+/// land. The taker wraps first: a refusal also lists the runs in flight, so a
+/// running taker is named there whatever the refusal says of it.
+#[tokio::test]
+async fn a_displaced_run_still_names_its_successor_after_a_restart() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session().await.asking_whole();
+    an_instance_with_an_operator(&s).await;
+    s.add("bot:gamma", "Gamma").await;
+    s.add("bot:delta", "Delta").await;
+    s.add("topic:widgets", "Widgets").await;
+    let claim = json!({"bot": "gamma", "brief": true, "claim": "carpool", "resume": "new"});
+    let (_, holder) = story.call("start_here", claim.clone()).await;
+    let holder = holder.expect("a run");
+    holder.journal("holding").await;
+    let (challenge, code) = ask_and_read(&story, "gamma").await;
+    let mut with_code = claim;
+    with_code["challenge"] = challenge.into();
+    with_code["code"] = code.into();
+    let (_, taker) = story.call("start_here", with_code).await;
+    let taker = taker.expect("the coded boot hands back a run");
+    let successor = taker.run().to_string();
+    taker.wrap("took the role").await;
+    holder
+        .refused("journal", json!({"entry": "still here"}))
+        .await
+        .says(&successor);
+
+    let again = story.restarted().await;
+    let holder = again.session_carried_from(&holder).await;
+    holder
+        .refused("journal", json!({"entry": "still here"}))
+        .await
+        .says(&successor);
+    holder
+        .call(
+            "capture",
+            json!({"subject": "topic:widgets", "content": "written after the restart"}),
+        )
+        .await;
+    holder
+        .call(
+            "post_message",
+            json!({"to": "bot:delta", "body": "sent after the restart"}),
+        )
+        .await;
+
+    again
+        .as_bot("bot:otto")
+        .await
+        .call("recall", json!({"subject": "topic:widgets", "facts": true}))
+        .await
+        .says("written after the restart");
+    again
+        .as_bot("bot:delta")
+        .await
+        .call("read_mailbox", json!({}))
+        .await
+        .says("sent after the restart");
+}
+
+/// **A fold stays scoped to the folded bot's own runs across a restart.** The
+/// survivor's list leaves them out and its weeks count them.
+#[tokio::test]
+async fn a_folded_bots_runs_stay_out_of_the_survivors_list_after_a_restart() {
+    let story = Story::begin_pretending_it_is("bot:otto", "2026-10-07").await;
+    let s = story.session().await;
+    s.add("bot:lisa", "Lisa").await;
+    s.add("bot:marge", "Marge").await;
+    let lisa = story.as_bot("bot:lisa").await;
+    lisa.journal("working").await;
+    let marge = story.as_bot("bot:marge").await;
+    marge.journal("working").await;
+    story.settle_counts().await;
+    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+        .await;
+
+    let again = story.restarted_pretending_it_is("2026-10-07").await;
+    let marge = again.session_carried_from(&marge).await;
+    let listed = marge.call("list_runs", json!({})).await.json();
+    let held = names(&listed);
+    assert!(held.contains(&marge.run()), "{listed}");
+    assert!(!held.contains(&lisa.run()), "{listed}");
+    let weeks = marge
+        .call(
+            "recall",
+            json!({"view": "usage", "inputs": {"bot": "bot:marge"}}),
+        )
+        .await
+        .json();
+    assert_eq!(weeks["objects"][0]["fields"]["runs"], "2", "{weeks}");
+}
+
+/// **The server keeps 1,024 replaced keys and forgets the oldest.** One run is
+/// picked up 1,025 times. At 1,024 replaced keys the first is still told why.
+/// At 1,025 it is told nothing and the second is told why.
+#[tokio::test]
+async fn the_1025th_replaced_key_drops_the_oldest_one() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let first = story.as_bot("bot:gamma").await;
+    first.journal("working").await;
+    let second = story.session_resuming("bot:gamma", &first).await;
+    let mut latest = story.session_resuming("bot:gamma", &second).await;
+    for _ in 2..1024 {
+        latest = story.session_resuming("bot:gamma", &latest).await;
+    }
+    let probe = story.as_bot("bot:otto").await;
+    let ask = |old: &Session| json!({"subject": "bot:gamma", "sid": old.sid()});
+
+    let kept = probe.refused("recall", ask(&first)).await;
+    assert!(kept.json()["in_flight"].is_object(), "{}", kept.raw());
+
+    story.session_resuming("bot:gamma", &latest).await;
+    let dropped = probe.refused("recall", ask(&first)).await;
+    assert!(dropped.json()["in_flight"].is_null(), "{}", dropped.raw());
+    let next = probe.refused("recall", ask(&second)).await;
+    assert!(next.json()["in_flight"].is_object(), "{}", next.raw());
+}
