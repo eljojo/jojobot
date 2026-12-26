@@ -20,6 +20,7 @@
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
+use tantivy::collector::Count;
 use tantivy::query::{BooleanQuery, BoostQuery, Occur, Query, TermQuery};
 use tantivy::schema::{FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, Value};
 use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument, Term, doc};
@@ -398,7 +399,13 @@ impl FullTextIndex {
         // of a hash map**, so this one is built here: count times rarity, then the word.
         for (word, count) in self.word_counts(&words) {
             let term = Term::from_field_text(self.fields.text, &word);
-            let holders = searcher.doc_freq(&term).map_err(store_err)?;
+            // `doc_freq` also counts the replaced copies no merge has dropped, so the
+            // live holders are counted. It is never less than they are.
+            let mut holders = searcher.doc_freq(&term).map_err(store_err)?;
+            if holders >= *RARE_WORD_HOLDERS.start() {
+                let asked = TermQuery::new(term.clone(), IndexRecordOption::Basic);
+                holders = searcher.search(&asked, &Count).map_err(store_err)? as u64;
+            }
             if (RARE_WORD_HOLDERS).contains(&holders) {
                 let holders = holders as f32;
                 let rarity = (1.0 + (documents - holders + 0.5) / (holders + 0.5)).ln();

@@ -1849,3 +1849,44 @@ fn related_serves_nearly_equal_scores_by_the_day() {
     let named: Vec<_> = named.into_iter().map(|hit| hit.id.0).collect();
     assert_eq!(named, ["person:alpha", "person:beta"]);
 }
+
+/// **A rewritten claim offers what a fresh index offers**: the copies a rewrite
+/// replaced hold its words no longer.
+#[test]
+fn related_after_rewrites_offers_what_a_fresh_index_offers() {
+    let fair = "event:wagstaff-fair";
+    // What the two others say, beside the fair and Alpha, who keep the word.
+    let held = |others: &str| {
+        [
+            (fair, "kettle"),
+            ("person:alpha", "kettle"),
+            ("person:beta", others),
+            ("person:gamma", others),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(n, (id, said))| {
+            scan(
+                &format!("doc-{n}"),
+                entity(id, "Alpha"),
+                "",
+                vec![fact(id, "f1", said, date(2026, 6, 1))],
+            )
+        })
+        .collect::<Vec<_>>()
+    };
+    // Four say the word at first, which is too many to be rare. The two others
+    // then drop it, and their replaced copies stay beside live documents.
+    let index = index_of(held("kettle"));
+    let after = held("lantern");
+    for touched in ["person:beta", "person:gamma"] {
+        index.write(&after, touched).unwrap();
+    }
+    let offered = |index: &IndexOver| {
+        let named = index.related(&EntityId(fair.into())).unwrap();
+        named.into_iter().map(|hit| hit.id.0).collect::<Vec<_>>()
+    };
+    let fresh = offered(&index_of(after));
+    assert_eq!(fresh, ["person:alpha"]);
+    assert_eq!(offered(&index), fresh);
+}
