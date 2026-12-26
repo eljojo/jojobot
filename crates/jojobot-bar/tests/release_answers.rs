@@ -24,7 +24,10 @@ fn repository(name: &str) -> PathBuf {
     )
     .unwrap();
     for (file, holds) in [
-        ("dsl.rs", "mod recorder; recorder::posted"),
+        (
+            "dsl.rs",
+            "mod recorder; recorder::posted self.world.clone()",
+        ),
         ("dsl/serving_apps.rs", "recorder::posted"),
         ("dsl/recorder.rs", "the recorder"),
     ] {
@@ -197,5 +200,19 @@ fn a_failing_further_recording_leaves_its_story_compared() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(fs::read_to_string(dir.join("out/left_out")).unwrap(), "");
     assert!(!dir.join("out/again2/alpha.beta.jsonl").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_release_writes_its_counts_before_a_restart_as_this_build_does() {
+    let dir = repository("jojobot-answers-counts");
+    let kept = format!(
+        r#"case "$into" in */release) cp {STORIES}/dsl.rs "{}" ;; esac"#,
+        dir.join("wired").display()
+    );
+    let out = compare_with(&dir, &[], "ok. 1 passed", 0, &kept);
+    assert!(out.status.success(), "{out:?}");
+    let wired = fs::read_to_string(dir.join("wired")).unwrap();
+    assert!(wired.contains("settle_counts"), "{wired}");
     fs::remove_dir_all(dir).unwrap();
 }

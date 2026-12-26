@@ -75,6 +75,15 @@ def record(directory, into, settings=(), only=()):
 
 def wire(tree):
     """Lay this checkout's recorder over the tag's story harness."""
+    # A restart in this checkout's stories writes the counts first. The tag's has
+    # to do the same, or the counts its runs serve are lost at the restart.
+    if "world_for_a_restart" not in (tree / STORIES / "dsl.rs").read_text():
+        for name in ("dsl.rs", "dsl/leases.rs"):
+            path = tree / STORIES / name
+            if path.is_file():
+                path.write_text(path.read_text().replace(
+                    "self.world.clone()",
+                    "{ self.settle_counts().await; self.world.clone() }"))
     target = tree / STORIES / "dsl/recorder.rs"
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / STORIES / "dsl/recorder.rs", target)
