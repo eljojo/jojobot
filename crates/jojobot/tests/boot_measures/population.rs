@@ -147,7 +147,7 @@ async fn scale_to_grows_the_retained_log_population() {
     );
     assert_eq!(messages_in_the_log(&batches), 1_201);
     assert!(
-        counts.ends_with("messages=1201 tool_calls=11 run_calls=7"),
+        counts.ends_with("messages=1201 sessions=0 tool_calls=11 run_calls=7"),
         "{counts}"
     );
     served.writer().drain().await;
