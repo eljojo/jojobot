@@ -159,7 +159,27 @@ async fn scale_to_grows_the_retained_log_population() {
 async fn seed_a_recording(pool: &sqlx::MySqlPool) {
     use jojobot_domain::memory::{EntityId, FactPatch, NewEntity, NewFact};
 
-    let fixture = TestStore::open(pool).await;
+    // This build opens a session only over a log that says the session import
+    // is complete, and a fresh test log does not say it.
+    {
+        TestStore::open(pool).await.writer().drain().await;
+        let writer = Writer::default();
+        let log = DoltLog::open(pool.clone(), writer.clone())
+            .await
+            .expect("the seed log opens");
+        let complete = Event {
+            written_at: Some(jiff::Timestamp::now()),
+            ..Event::new("", 0, None, SessionEvent::SessionsImportCompleted)
+        };
+        append(
+            &log,
+            vec![jojobot_adapters::family_codec::encode(&complete).expect("the marker encodes")],
+        )
+        .await;
+        drop(log);
+        writer.drain().await;
+    }
+    let fixture = TestStore::over_begun_log(pool).await;
     let home = EntityId("thing:kettle".into());
     fixture
         .writes
