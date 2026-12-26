@@ -374,14 +374,14 @@ async fn recall_refuses_records_beside_another_selection_or_with_none() {
     );
 }
 
-/// **A claim stored with no moment of its own reads it as null.** The key stays on the
-/// record, so a reader tells an unknown moment from a key the answer does not carry.
+/// **A claim stored with no moment of its own is served without one.** The read leaves
+/// the key out, while a claim stamped at its capture carries it on the same read.
 #[tokio::test]
-async fn a_claim_stored_without_its_moment_is_served_with_a_null_moment() {
+async fn a_claim_stored_without_its_moment_is_served_without_the_key() {
     let (jojobot, served) = crate::harness::handler_staged();
-    ensure(&jojobot, "alpha").await;
+    capture_ok(&jojobot, capture_args("alpha", "captured today")).await;
     let claim = build_claim_body(
-        "f1",
+        "f9",
         ObjectId(served.key_of("person:alpha")),
         "kept from before the moment was stored",
         jiff::civil::date(2026, 1, 1),
@@ -397,11 +397,19 @@ async fn a_claim_stored_without_its_moment_is_served_with_a_null_moment() {
         )])
         .await;
 
-    let answered = recall_json(&jojobot, of_records(&["person:alpha#f1"])).await;
-    let record = &answered["records"][0];
-    assert_eq!(
-        record.get("inserted_at"),
-        Some(&serde_json::Value::Null),
+    let answered = recall_json(&jojobot, recall_args("alpha")).await;
+    let facts = answered["objects"][0]["facts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the claims of the subject: {answered}"));
+    let of = |address: &str| {
+        facts
+            .iter()
+            .find(|fact| fact["address"] == address)
+            .unwrap_or_else(|| panic!("{address} is read: {answered}"))
+    };
+    assert!(
+        of("person:alpha#f1")["inserted_at"].is_string(),
         "{answered}"
     );
+    assert_eq!(of("person:alpha#f9").get("inserted_at"), None, "{answered}");
 }
