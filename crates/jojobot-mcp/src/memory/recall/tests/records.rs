@@ -3,6 +3,9 @@
 
 use super::*;
 use crate::harness::with_args;
+use jojobot_domain::log::claims::ClaimEvent;
+use jojobot_domain::log::{ObjectId, RecordId};
+use jojobot_domain::testing::build_claim_body;
 use serde_json::json;
 
 /// 🚨 **Records on two subjects come back in one call, each as it stands now.**
@@ -368,5 +371,37 @@ async fn recall_refuses_records_beside_another_selection_or_with_none() {
     assert_eq!(
         alone["records"][0]["content"], "rides to work",
         "the same list, sent alone, is served: {alone}"
+    );
+}
+
+/// **A claim stored with no moment of its own reads it as null.** The key stays on the
+/// record, so a reader tells an unknown moment from a key the answer does not carry.
+#[tokio::test]
+async fn a_claim_stored_without_its_moment_is_served_with_a_null_moment() {
+    let (jojobot, served) = crate::harness::handler_staged();
+    ensure(&jojobot, "alpha").await;
+    let claim = build_claim_body(
+        "f1",
+        ObjectId(served.key_of("person:alpha")),
+        "kept from before the moment was stored",
+        jiff::civil::date(2026, 1, 1),
+    );
+    served
+        .submit_events(vec![jojobot_domain::log::claims::import::live(
+            ClaimEvent::RecordCreated {
+                record: RecordId("stampless".into()),
+                claim,
+            },
+            jiff::Timestamp::now(),
+            None,
+        )])
+        .await;
+
+    let answered = recall_json(&jojobot, of_records(&["person:alpha#f1"])).await;
+    let record = &answered["records"][0];
+    assert_eq!(
+        record.get("inserted_at"),
+        Some(&serde_json::Value::Null),
+        "{answered}"
     );
 }

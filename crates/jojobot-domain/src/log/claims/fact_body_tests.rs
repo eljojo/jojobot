@@ -358,7 +358,8 @@ async fn a_merged_claim_with_a_colliding_label_keeps_what_it_said() {
     let derived = world
         .capture(
             build_new_fact(id("thing:alpha"), "worked out", date(2026, 4, 2))
-                .with_derived_from(Some(moved.address())),
+                .with_derived_from(Some(moved.address()))
+                .with_refs(vec![id("person:bart")]),
         )
         .await;
     let mark = world.log.mark();
@@ -390,10 +391,17 @@ async fn a_merged_claim_with_a_colliding_label_keeps_what_it_said() {
     assert_eq!(now.inserted_at, moved.inserted_at, "the moment it came in");
     assert!(now.inserted_at.is_some());
 
-    let source = reads.recall(&id("thing:alpha")).expect("the derived claim")[0]
-        .derived_from
-        .clone();
-    assert_eq!(source, Some(now.address()), "the reference follows");
+    let pointing = reads.recall(&id("thing:alpha")).expect("the derived claim")[0].clone();
+    assert_eq!(
+        pointing.derived_from,
+        Some(now.address()),
+        "the source follows"
+    );
+    assert_eq!(
+        pointing.refs,
+        vec![id("person:homer")],
+        "the reference follows"
+    );
 
     let written = reads.claim_history(&now.address()).expect("history");
     assert_eq!(written[0].content, "moved");
