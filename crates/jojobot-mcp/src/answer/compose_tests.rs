@@ -2,7 +2,7 @@
 //! subset property with the account counted.
 
 use super::compose::*;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 fn within(answer: &Answer, ceiling: usize, taught: &BTreeSet<&str>) -> Composed {
@@ -2246,4 +2246,44 @@ fn a_halved_cut_page_answers_as_one_record_at_a_time_does() {
             );
         }
     }
+}
+
+/// **A page whose left-out ids alone pass the ceiling is not fitted one item at
+/// a time.** Nothing fits, so the answer is one smaller item and every other id,
+/// and finding that takes a number of measures that grows with the digits of the
+/// page's length, not with the length.
+#[test]
+fn a_page_whose_left_out_ids_pass_the_ceiling_is_measured_a_few_times() {
+    let items = (0..400)
+        .map(|n| {
+            let id = format!("message-{n:04}");
+            PageItem::new(json!({"id": id, "body": "x".repeat(200)}))
+                .named(id.clone())
+                .degrade(json!({"id": id, "body_elided": true}))
+        })
+        .collect();
+    let page = Page {
+        items,
+        what: "messages",
+        offset: 0,
+        limit: usize::MAX,
+        total: 400,
+        not_shown: "not_shown",
+        by_id: Some(ById {
+            how_to_proceed: "read one by its id",
+            cut_note: ("how_to_read", "some were left out"),
+        }),
+    };
+    let measures = std::cell::Cell::new(0);
+    let mut served = Map::new();
+    page.fit_measured("messages", &mut served, 1_000, &|_, _| {}, &|fields| {
+        measures.set(measures.get() + 1);
+        super::served_len(&Value::Object(fields.clone()))
+    });
+    assert_eq!(
+        served["messages"],
+        json!([{"id": "message-0000", "body_elided": true}])
+    );
+    assert_eq!(served["not_shown"]["count"], 399);
+    assert!(measures.get() <= 30, "measured {} times", measures.get());
 }
