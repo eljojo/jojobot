@@ -278,3 +278,19 @@ async fn a_blank_sid_on_a_read_is_served_as_a_call_with_no_key() {
         .await;
     assert_eq!(answer["objects"][0]["id"], TOPIC, "{answer}");
 }
+
+/// **A spent request id does not replay under a dead key.** The call is answered
+/// with the refusal the dead key gets without one.
+#[tokio::test]
+async fn a_dead_key_with_a_spent_request_id_is_answered_for_the_key() {
+    let (_story, s) = two_topics().await;
+    let sent = with(capture("one"), "request_id", json!("r1"));
+    let landed = s.attempt("capture", sent.clone()).await;
+    assert_eq!(landed["success"], true, "{landed}");
+    s.call("wrap_session", json!({"story": "done"})).await;
+
+    let alone = s.attempt("capture", capture("one")).await;
+    assert_eq!(alone["status"], "blocked", "{alone}");
+    let spent = s.attempt("capture", sent).await;
+    assert_eq!(spent, alone, "{spent}");
+}

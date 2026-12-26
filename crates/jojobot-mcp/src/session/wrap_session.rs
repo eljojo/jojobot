@@ -729,6 +729,79 @@ mod tests {
         )
     }
 
+    /// **Only a write that reaches its eligibility check ends a window the clock
+    /// has run out.** A server two days later answers a repeat of a landed write
+    /// and refuses a bad type, and neither closes the window: the run still
+    /// writes on a server inside it. A fresh write on the later server closes it.
+    #[tokio::test]
+    async fn a_repeat_or_a_bad_type_does_not_close_an_expired_window() {
+        let jojobot = with_sessions();
+        make_bot(&jojobot, "gamma").await;
+        let first_key = booted(&jojobot, "gamma").await;
+        journal_entry(&jojobot, &first_key, "started").await;
+        let first = json_of(
+            &jojobot
+                .call(
+                    "wrap_session",
+                    json!({"story": "first story","sid": first_key}),
+                )
+                .await
+                .expect("wrap answers"),
+        );
+        let code = first["wrap_code"].as_str().expect("a code").to_string();
+        let reopened = boot_answering(&jojobot, "gamma", &code).await;
+        let key = reopened["session"]["sid"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the code reopens the run: {reopened}"))
+            .to_string();
+        let beat = |entry: &str, id: &str| json!({"entry": entry,"request_id": id,"sid": key});
+        let landed = json_of(
+            &jojobot
+                .call("journal", beat("inside the window", "j1"))
+                .await
+                .expect("an answer"),
+        );
+        assert_ne!(landed["status"], "blocked", "{landed}");
+
+        let two_days_on = jiff::Timestamp::now()
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .date()
+            .tomorrow()
+            .and_then(|day| day.tomorrow())
+            .expect("a day");
+        let later = jojobot
+            .clone()
+            .on_clock(jojobot_domain::clock::Clock::stating(two_days_on));
+
+        let repeat = json_of(
+            &later
+                .call("journal", beat("inside the window", "j1"))
+                .await
+                .expect("an answer"),
+        );
+        assert_eq!(repeat["repeat"], true, "{repeat}");
+        let typed = later.call("journal", json!({"entry": 17,"sid": key})).await;
+        assert!(typed.is_err(), "the parser refuses a number");
+
+        let still = json_of(
+            &jojobot
+                .call("journal", beat("still inside", "j2"))
+                .await
+                .expect("an answer"),
+        );
+        assert_ne!(still["status"], "blocked", "{still}");
+
+        for (server, id) in [(&later, "j3"), (&jojobot, "j4")] {
+            let refused = json_of(
+                &server
+                    .call("journal", beat("too late", id))
+                    .await
+                    .expect("an answer"),
+            );
+            assert_eq!(refused["status"], "blocked", "{id}: {refused}");
+        }
+    }
+
     /// **After a wrap_code reopen, amend_journal rewrites the closing story.** The
     /// run is a normal session inside its window: the newest entry it wrote is the
     /// story, and the amend lands on it; once an entry is written the amend lands
