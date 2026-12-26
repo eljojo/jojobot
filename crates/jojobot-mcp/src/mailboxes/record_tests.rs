@@ -404,6 +404,21 @@ async fn audiences(jojobot: &Jojobot, served: &Served, sids: &Sids, correction: 
         }
     }
 
+    // **The author above keeps the run and the box of each change**, and reads
+    // neither its note nor its reason.
+    let owned = open(jojobot, &sids.homer, "m-seven", true).await;
+    let seen = open(jojobot, &sids.author, "m-seven", true).await;
+    let mut expected = owned["history"]["events"].clone();
+    for event in expected.as_array_mut().expect("events") {
+        let event = event.as_object_mut().expect("an event");
+        event.remove("notes");
+        event.remove("reason");
+    }
+    assert_eq!(seen["history"]["events"], expected, "{seen}");
+    let closed = &seen["history"]["events"][1];
+    let closed_by = closed["run"].as_str().expect("the run that closed it");
+    assert!(closed["box"].is_string(), "{seen}");
+
     // The operator's page reads the whole box; a bot beside it reads none of it.
     let rail = super::operator_rail::rail(served.reads.clone(), served.mail.clone());
     let homer = MailboxName("homer".into());
@@ -453,7 +468,14 @@ async fn audiences(jojobot: &Jojobot, served: &Served, sids: &Sids, correction: 
         panic!("counts were not served: {answer:?}");
     };
     let text = counted.to_string();
-    for secret in ["needle", NOTE, REASON, "m-original", sids.run.as_str()] {
+    for secret in [
+        "needle",
+        NOTE,
+        REASON,
+        "m-original",
+        sids.run.as_str(),
+        closed_by,
+    ] {
         assert!(!text.contains(secret), "the app reads {secret}: {text}");
     }
 }
