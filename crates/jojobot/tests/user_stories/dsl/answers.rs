@@ -2,8 +2,8 @@
 //!
 //! `scripts/compare-release-answers` records the release's stories twice and
 //! this build's stories once, on one day, and runs the comparison here. It
-//! records a story that differs up to eight more times. A place that differs
-//! between the release's own recordings is not compared in that call. Both sides are made equal where every run differs, and nowhere else:
+//! records a story that differs up to eight more times. At each place this build
+//! serves what one of the release's own recordings served there, or it differs. Both sides are made equal where every run differs, and nowhere else:
 //! drawn ids, port numbers, clock times and the sizes those move. Ids are
 //! numbered in the order they are compared, so an answer that names another
 //! thing still differs. Days are not made equal.
@@ -99,7 +99,8 @@ impl Equalizer {
                     });
                 let own_word = MIXED_KEYS.contains(&key)
                     && bare == text
-                    && !bare.chars().any(|c| c.is_ascii_digit());
+                    && (!bare.chars().any(|c| c.is_ascii_digit())
+                        || bare.chars().all(|c| c.is_ascii_digit()));
                 if !own_word && [6, 8, 12, 16, 26].iter().any(|len| drawn(bare, *len)) {
                     self.drawn.insert(bare.to_string());
                 }
@@ -201,6 +202,13 @@ impl Equalizer {
                     .or_insert_with(|| format!("<t{next}>"));
                 out.push_str(&text[copied..at + 11]);
                 out.push_str(number);
+                // Which moment it is says nothing of how long a lease lasts.
+                if let Some(call) = self.at {
+                    let away = minute_of(&text[at..at + len]) - call;
+                    if away.abs() <= 24 * 60 {
+                        out.push_str(&format!("<t{away:+}m>"));
+                    }
+                }
                 at += len;
                 copied = at;
             } else {
@@ -366,7 +374,11 @@ impl Allowed {
     /// Every difference, as where it is, what the release served and what this
     /// build serves.
     fn differences(&self, path: &str, key: &str, was: &Value, now: &Value, found: &mut Found) {
-        if self.ignored.iter().any(|ignored| ignored == key) {
+        // A key that comes or goes is seen, whatever its value may do.
+        if self.ignored.iter().any(|ignored| ignored == key)
+            && was != "<absent>"
+            && now != "<absent>"
+        {
             return;
         }
         match (was, now) {
@@ -524,7 +536,8 @@ type Calls = BTreeMap<usize, Value>;
 struct Verdict {
     /// Differences nothing accounts for.
     differs: Vec<String>,
-    /// Differences at a place the release's own recordings differ at.
+    /// Places where this build serves another of the release's recordings than
+    /// the first.
     unstable: Vec<String>,
     /// The stories with a difference nothing accounts for.
     stories: BTreeSet<String>,
@@ -559,18 +572,25 @@ fn compare_story(allowed: &Allowed, release: &Calls, again: &[&Calls], build: &C
         };
         match (was, built) {
             (Some((recorded, was)), Some(built)) => {
-                let mut unstable = Found::new();
-                for twin in twins.iter().flatten() {
-                    allowed.differences("call", "", &was, twin, &mut unstable);
-                }
-                if twins.iter().all(Option::is_none) {
-                    unstable.push(("call".into(), String::new()));
-                }
+                let others: Vec<Found> = twins
+                    .iter()
+                    .flatten()
+                    .map(|twin| {
+                        let mut found = Found::new();
+                        allowed.differences("call", "", twin, &built, &mut found);
+                        found
+                    })
+                    .collect();
                 let mut found = Found::new();
                 allowed.differences("call", "", &was, &built, &mut found);
                 for (path, said) in found {
                     let line = format!("{}: {said}", call(recorded));
-                    if unstable.iter().any(|(place, _)| within(&path, place)) {
+                    let served = others.iter().any(|other| {
+                        !other
+                            .iter()
+                            .any(|(place, _)| within(&path, place) || within(place, &path))
+                    });
+                    if served {
                         verdict.unstable.push(line);
                     } else {
                         verdict.differs.push(line);
@@ -583,7 +603,13 @@ fn compare_story(allowed: &Allowed, release: &Calls, again: &[&Calls], build: &C
                     call(recorded)
                 ))
             }
-            (None, Some(built)) if twins.iter().all(Option::is_none) => {
+            (None, Some(built))
+                if !twins.iter().flatten().any(|twin| {
+                    let mut found = Found::new();
+                    allowed.differences("call", "", twin, &built, &mut found);
+                    found.is_empty()
+                }) =>
+            {
                 verdict.differs.push(format!(
                     "{}: this build's story makes a call the release's did not",
                     call(&built)
@@ -675,9 +701,12 @@ fn the_release_and_this_build_answer_alike() {
     };
     let verdict = compare(&directory, WANTED);
     for line in &verdict.unstable {
-        println!("not compared, the release's own recordings differ here: {line}");
+        println!("served as another release recording did: {line}");
     }
-    println!("places not compared: {}", verdict.unstable.len());
+    println!(
+        "places the release differs from itself: {}",
+        verdict.unstable.len()
+    );
     let stories: String = verdict.stories.iter().map(|s| format!("{s}\n")).collect();
     std::fs::write(directory.join("differs"), stories).expect("the stories that differ");
     assert!(
@@ -811,6 +840,21 @@ mod tests {
     }
 
     #[test]
+    fn a_length_between_two_times_with_seconds_is_seen() {
+        let call = |at: i64, from: &str, until: &str| json!({"at": at, "claimed": format!("2026-03-01T{from}Z"), "until": format!("2026-03-01T{until}Z")});
+        let was = call(1_772_355_600, "09:00:00", "09:45:00");
+        assert!(
+            compared(
+                "[]",
+                was.clone(),
+                call(1_772_362_800, "11:00:05", "11:45:05")
+            )
+            .is_none()
+        );
+        assert!(compared("[]", was, call(1_772_362_800, "11:00:05", "11:30:05")).is_some());
+    }
+
+    #[test]
     fn a_word_under_a_key_that_also_holds_ids_is_seen_when_it_changes() {
         for key in ["value", "key", "attempted", "query", "to"] {
             assert!(
@@ -819,6 +863,10 @@ mod tests {
             );
             assert!(
                 !differs(json!({key: "aaaa11"}), json!({key: "bbbb22"})),
+                "{key}"
+            );
+            assert!(
+                differs(json!({key: "120000"}), json!({key: "130000"})),
                 "{key}"
             );
         }
@@ -853,7 +901,8 @@ mod tests {
         let list = r#"[{"reason": "r", "key": "calls", "allow": "ignored"}]"#;
         let was = served(json!({"calls": 3, "count": 3}));
         assert!(compared(list, was.clone(), served(json!({"calls": 4, "count": 3}))).is_none());
-        assert!(compared(list, was, served(json!({"calls": 3, "count": 4}))).is_some());
+        assert!(compared(list, was.clone(), served(json!({"calls": 3, "count": 4}))).is_some());
+        assert!(compared(list, was, served(json!({"count": 3}))).is_some());
     }
 
     #[test]
@@ -884,6 +933,9 @@ mod tests {
         assert_eq!(verdict.differs.len(), 1, "{:?}", verdict.differs);
         let verdict = compare_story(&allowed, &one, &[&one, &other], &run("beta", "read"));
         assert!(verdict.differs.is_empty(), "{:?}", verdict.differs);
+        // A third value is one no release recording served.
+        let verdict = compare_story(&allowed, &one, &[&other], &run("gamma", "read"));
+        assert_eq!(verdict.differs.len(), 1, "{:?}", verdict.differs);
     }
 
     #[test]

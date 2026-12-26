@@ -42,6 +42,17 @@ fn repository(name: &str) -> PathBuf {
 /// Run the script with `failing` stories in the release's first run, and a
 /// comparison that finds a difference the first `differing` times it is asked.
 fn compare(dir: &Path, failing: &[&str], comparison: &str, differing: usize) -> Output {
+    compare_with(dir, failing, comparison, differing, "")
+}
+
+/// The same, with `recorded` run at each recording.
+fn compare_with(
+    dir: &Path,
+    failing: &[&str],
+    comparison: &str,
+    differing: usize,
+    recorded: &str,
+) -> Output {
     let _ = fs::remove_file(dir.join("runs"));
     let failed: String = failing
         .iter()
@@ -67,6 +78,7 @@ for word; do
             echo '{{"n":1}}' > "$into/alpha.beta.jsonl"
             echo "${{into##*/}}${{only:-}}" >> "{log}"
             case "$into" in */release) {failed} : ;; esac
+            {recorded}
             echo 'test result: ok. 1 passed'
             exit 0 ;;
         ANSWERS_COMPARE=*)
@@ -160,5 +172,45 @@ fn only_a_differing_story_is_recorded_again_and_at_most_eight_times() {
     let runs = fs::read_to_string(dir.join("runs")).unwrap();
     assert_eq!(runs.matches("alpha::beta").count(), 8, "{runs}");
     assert!(runs.ends_with("again9 alpha::beta\ncompared\n"), "{runs}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_story_that_fails_twice_on_this_build_refuses_the_comparison() {
+    let dir = repository("jojobot-answers-build-fails");
+    let once = format!(
+        r#"case "$into" in */build) [ "$(grep -c '^build' "{}")" -gt 1 ] || echo 'test b::one ... FAILED' ;; esac"#,
+        dir.join("runs").display()
+    );
+    let out = compare_with(&dir, &[], "ok. 1 passed", 0, &once);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(dir.join("runs")).unwrap(),
+        "release\nagain\nbuild\nbuild b::one\ncompared\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("out/left_out")).unwrap(),
+        "b::one\n"
+    );
+    let always = r#"case "$into" in */build) echo 'test b::one ... FAILED' ;; esac"#;
+    let out = compare_with(&dir, &[], "ok. 1 passed", 0, always);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        !fs::read_to_string(dir.join("runs"))
+            .unwrap()
+            .contains("compared")
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A difference already found is not lost to a later run that fails.
+#[test]
+fn a_failing_further_recording_leaves_its_story_compared() {
+    let dir = repository("jojobot-answers-later-fails");
+    let later = r#"case "$into" in */again2) echo 'test alpha::beta ... FAILED' ;; esac"#;
+    let out = compare_with(&dir, &[], "ok. 1 passed", 1, later);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(dir.join("out/left_out")).unwrap(), "");
+    assert!(!dir.join("out/again2/alpha.beta.jsonl").exists());
     fs::remove_dir_all(dir).unwrap();
 }

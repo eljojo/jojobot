@@ -10,8 +10,10 @@ comparison in dsl/answers.rs does not compare a place where the release's own
 runs differ. It does not make days equal, so all runs are made on one UTC day,
 and made again when the day changes under them.
 
-A story that fails in any run is left out and named. It needs a card. More than
-MOST_LEFT_OUT of them fail the comparison.
+A story that fails in one of the release's first two runs is left out and named,
+and so is one that fails on this build and passes when it runs again. It needs a
+card. More than MOST_LEFT_OUT of them fail the comparison. A story that fails
+twice on this build refuses it.
 """
 import os
 from pathlib import Path
@@ -118,6 +120,22 @@ def wire(tree):
                             f".unwrap_or(Value::String(text));\n        {call}\n")])
 
 
+def recording(into, story):
+    return into / f"{story.replace('::', '.')}.jsonl"
+
+
+def record_build(into):
+    """Run this build's stories. Answers the ones that failed once and then passed."""
+    flaky = record(ROOT, into)
+    for story in flaky:
+        recording(into, story).unlink(missing_ok=True)
+    if flaky:
+        broken = record(ROOT, into, only=sorted(flaky))
+        if broken:
+            refused(f"stories fail on this build: {' '.join(sorted(broken))}")
+    return flaky
+
+
 def compare(output, failed):
     """Name the left out stories and compare. Answers the exit code."""
     for story in sorted(failed):
@@ -158,17 +176,19 @@ def main():
             output.mkdir(parents=True)
             failed = record(tree, output / "release", target)
             failed |= record(tree, output / "again", target)
-            failed |= record(ROOT, output / "build")
+            failed |= record_build(output / "build")
             code = compare(output, failed)
             for more in range(2, 2 + MOST_MORE_RECORDINGS):
                 if not code:
                     break
                 # Only a story the release has can be recorded from it.
                 only = [story for story in (output / "differs").read_text().split()
-                        if (output / "release" / f"{story.replace('::', '.')}.jsonl").is_file()]
+                        if recording(output / "release", story).is_file()]
                 if not only:
                     break
-                failed |= record(tree, output / f"again{more}", target, only)
+                # A failing run says nothing of the story; its others still hold.
+                for story in record(tree, output / f"again{more}", target, only):
+                    recording(output / f"again{more}", story).unlink(missing_ok=True)
                 code = compare(output, failed)
             if today() == day:
                 break
