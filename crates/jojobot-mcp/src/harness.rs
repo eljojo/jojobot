@@ -157,6 +157,16 @@ impl Served {
         self.harness.unreadable_mail(name, id, why).await;
     }
 
+    /// **Append mail events past the verbs**: how a case seeds imported mail.
+    pub(crate) async fn submit_mail(&self, events: Vec<jojobot_domain::log::mail::MailEvent>) {
+        self.harness.submit_mail(events).await;
+    }
+
+    /// The log this world writes to, so a case can read it or boot a second world over it.
+    pub(crate) fn log(&self) -> &jojobot_domain::log::testing::InMemoryLog {
+        self.harness.log()
+    }
+
     /// The writer this world's verbs commit through.
     pub(crate) fn writer(&self) -> jojobot_adapters::writer::Writer {
         self.harness.writer()

@@ -33,6 +33,8 @@ mod quote_tests;
 pub mod read_mailbox;
 pub mod read_message;
 #[cfg(test)]
+mod record_tests;
+#[cfg(test)]
 pub mod testing;
 mod visibility;
 #[cfg(test)]
