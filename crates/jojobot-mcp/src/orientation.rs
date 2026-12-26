@@ -32,6 +32,8 @@ pub mod instance_zone;
 pub mod orient;
 pub mod ping;
 #[cfg(test)]
+mod refusal_order_tests;
+#[cfg(test)]
 mod rules_index_tests;
 pub mod skill_beside_bot;
 pub mod skills;
