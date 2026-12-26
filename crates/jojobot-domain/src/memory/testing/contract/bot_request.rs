@@ -80,25 +80,22 @@ pub async fn a_retraction_under_a_former_handle_carries_its_generation_claim(sto
         .written()
         .expect("nothing collides with the new handle");
 
-    let (retraction, claim) = store
-        .retract_with_claim(
+    let retraction = store
+        .retract(
             &second.address(),
             Some("written in error"),
             date(2026, 10, 5),
             &manager,
             None,
-            held(&[(GENERATION, "3")], &request, 5),
         )
         .await
-        .expect("the call answers")
-        .written()
-        .expect("nothing blocks it");
+        .expect("the retraction lands");
     assert_eq!(retraction.retracted.subject, renamed);
     assert_eq!(
-        claim.subject, renamed,
-        "the companion is served under the handle now"
+        retraction.record.subject, renamed,
+        "the account is served under the handle now"
     );
     let fold = store.fields(&renamed).await.expect("readable");
     assert_eq!(fold.get(DESIRED).map(String::as_str), Some("running"));
-    assert_eq!(fold.get(GENERATION).map(String::as_str), Some("3"));
+    assert_eq!(fold.get(GENERATION).map(String::as_str), Some("1"));
 }

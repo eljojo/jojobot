@@ -552,23 +552,6 @@ async fn every_refused_composite_leaves_the_whole_log_and_the_claims_state_as_it
         .await
         .unwrap();
     assert_ne!(leaves_to_keep(&world).await.1, before.1, "the control");
-
-    let world = a_world().await;
-    let subject = thing(&world, "person:nelson", "Nelson").await;
-    let held = say_with_a_field(&world, &subject, "laughs at it").await;
-    let before = leaves_to_keep(&world).await;
-    world
-        .writes
-        .retract_with_claim(&held, None, day(), &bot, None, bad(&subject))
-        .await
-        .unwrap_err();
-    assert_eq!(leaves_to_keep(&world).await, before, "a refused retraction");
-    world
-        .writes
-        .retract_with_claim(&held, None, day(), &bot, None, good(&subject))
-        .await
-        .unwrap();
-    assert_ne!(leaves_to_keep(&world).await.1, before.1, "the control");
 }
 
 /// A document of one section: the entity and a record that holds the section under an order,
@@ -779,64 +762,6 @@ async fn a_page_follows_a_renamed_thing_and_the_vacated_handle_starts_empty_over
         page_of(&scans, &renamed).as_deref(),
         Some("the first page"),
         "and the renamed thing keeps its own"
-    );
-}
-
-/// A refused companion leaves the claim active; an admitted companion archives it.
-#[tokio::test]
-async fn an_archive_refused_at_its_companion_leaves_the_claim_active() {
-    let world = a_world().await;
-    let subject = thing(&world, "work:phi", "Phi").await;
-    thing(&world, "work:sigma", "Sigma").await;
-    let bot = EntityId("bot:sigma".into());
-    let held = say_with_a_field(&world, &subject, "a piece of work").await;
-    let companion = |need: &str| {
-        first_claim_about(&subject, "waits on its need")
-            .with_fields([("depends_on".into(), need.into())].into())
-            .with_sets(["depends_on".into()].into())
-    };
-    let before = shown(&world).await;
-    let refused = world
-        .writes
-        .retract_with_claim(&held, None, day(), &bot, None, companion("work:phi"))
-        .await
-        .expect_err("the companion closes a loop");
-    assert!(refused.to_string().contains("depends_on"), "{refused:?}");
-    assert!(refused.to_string().contains("work:phi"), "{refused:?}");
-    assert_eq!(shown(&world).await, before, "the refusal appends nothing");
-    let claims = world.reads.recall(&subject).unwrap();
-    assert_eq!(claims.len(), 1, "{claims:?}");
-    assert_eq!(claims[0].content, "a piece of work");
-    assert_eq!(claims[0].status, jojobot_domain::memory::FactStatus::Active);
-    assert_eq!(world.reads.fields(&subject).unwrap()["colour"], "red");
-    world
-        .writes
-        .retract_with_claim(&held, None, day(), &bot, None, companion("work:sigma"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
-    let claims = world.reads.recall(&subject).unwrap();
-    assert_eq!(claims.len(), 3, "{claims:?}");
-    assert_eq!(
-        claims
-            .iter()
-            .map(|claim| (claim.id.as_str(), claim.status))
-            .collect::<Vec<_>>(),
-        [
-            ("f1", jojobot_domain::memory::FactStatus::Archived),
-            ("f2", jojobot_domain::memory::FactStatus::Active),
-            ("f3", jojobot_domain::memory::FactStatus::Active),
-        ],
-        "{claims:?}"
-    );
-    assert_eq!(claims[0].address(), held);
-    assert_eq!(claims[0].content, "a piece of work");
-    assert_eq!(claims[2].content, "waits on its need");
-    assert_eq!(claims[1].fields["retracts"], "work:phi#f1");
-    assert_eq!(
-        world.reads.fields(&subject).unwrap()["depends_on"],
-        "work:sigma"
     );
 }
 

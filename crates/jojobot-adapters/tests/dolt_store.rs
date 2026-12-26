@@ -3254,20 +3254,6 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
             .await,
         Err(MemoryError::InvalidFact(_))
     ));
-    assert!(matches!(
-        served
-            .writes
-            .retract_with_claim(
-                &ordinary.address(),
-                None,
-                jiff::civil::date(2026, 10, 12),
-                &caller,
-                None,
-                sneaking(),
-            )
-            .await,
-        Err(MemoryError::InvalidFact(_))
-    ));
     let listed = served.reads.list_entities(None).expect("lists");
     assert_eq!(
         listed.iter().find(|e| e.id == id).map(|e| e.name.as_str()),

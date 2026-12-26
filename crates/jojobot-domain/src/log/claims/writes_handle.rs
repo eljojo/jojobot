@@ -1470,47 +1470,18 @@ impl Writes {
         let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
         let (reason, session) = (reason.map(str::to_string), session.map(str::to_string));
         self.run(async move {
-            let retracted = me.retracted(address, reason, date, caller, session, None);
-            let (taken_back, _) = retracted.await.map_err(|error| {
+            let retracted = me.retracted(address, reason, date, caller, session);
+            retracted.await.map_err(|error| {
                 if_blocked(error, |_| {
-                    MemoryError::Store(
-                        "a retraction with no companion claim was blocked".to_string(),
-                    )
+                    MemoryError::Store("a retraction was blocked".to_string())
                 })
-            })?;
-            Ok(taken_back)
+            })
         })
         .await
     }
 
-    /// **The retraction and its companion claim as one append.** A refusal or a block
-    /// of the claim returns before the commit, so the retraction is never stored
-    /// without it.
-    pub async fn retract_with_claim(
-        &self,
-        address: &FactAddress,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        session: Option<&str>,
-        claim: NewFact,
-    ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
-        let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
-        let (reason, session) = (reason.map(str::to_string), session.map(str::to_string));
-        self.guarded(async move {
-            let claim = Some(claim);
-            let (taken_back, claimed) = me
-                .retracted(address, reason, date, caller, session, claim)
-                .await?;
-            let claimed = claimed.ok_or_else(|| not_held("the act committed and its claim"))?;
-            Ok((taken_back, claimed))
-        })
-        .await
-    }
-
-    /// **The body of a retraction**, with a companion claim when one is given. A call that
-    /// carries no job names no writer for the companion claim, measures no claim and weighs no
-    /// boot, as the writes without a job always did.
+    /// **The body of a retraction.** A call that carries no job names no writer, measures no
+    /// claim and weighs no boot, as the writes without a job always did.
     async fn retracted(
         &self,
         address: FactAddress,
@@ -1518,36 +1489,27 @@ impl Writes {
         date: Date,
         caller: EntityId,
         session: Option<String>,
-        claim: Option<NewFact>,
-    ) -> Result<(Retraction, Option<Fact>), MemoryError> {
+    ) -> Result<Retraction, MemoryError> {
         let archive = FactPatch {
             status: Some(memory::FactStatus::Archived),
             session,
             ..FactPatch::default()
         };
         memory::owned::refuse_overlay_keys_in_patch(&archive)?;
-        if let Some(claim) = &claim {
-            memory::owned::refuse_overlay_keys(claim.fields.keys())?;
-        }
         self.settled().await?;
         // **The reason is text a reader meets**, so a mention in it is resolved to the
         // mark of what it names and one that names nothing is refused, as the words of a
         // claim are, before anything is written.
         let reason = reason.as_deref();
         let (reason, _) = self.read(|state| mention::prepared_reason(state, reason, true))??;
-        // After the settle: a State the port withholds until it settles answers no read
-        // before it.
-        if let Some(claim) = &claim {
-            memory::validate_new_fact_in(&self.kinds()?, claim)?;
-        }
         let job = job::current()
             .unwrap_or_else(|| jobless_job(&crate::actor::Actor::System("retract".into())));
         let runs = self.run_bots(address.home.as_str(), archive.session.as_deref())?;
         let at = self.clock().now();
         let request = patch_write::request_of(&address, archive, &caller, runs);
-        let retraction = Some((reason.as_deref(), date));
-        let (lent, claim) = (self.lent(), claim.as_ref());
-        let decided = patch_write::admit_act(&lent, request, retraction, claim, &job, at);
+        let retraction = (reason.as_deref(), date);
+        let lent = self.lent();
+        let decided = patch_write::admit_act(&lent, request, retraction, &job, at);
         let landed = Box::pin(decided).await?;
         let taken_back = format!("{{\"address\":{}}}", json_text(&address.to_string()));
         let mut job = job;
@@ -1557,20 +1519,18 @@ impl Writes {
             self.commit(&landed.staged.events, at, taken_back, None),
         )
         .await?;
-        let account = landed.account.as_ref();
-        let account = account.ok_or_else(|| not_held("the account of a committed retraction"))?;
         // The facts the answer hands back are rendered as a reader is served them: a claim
         // keeps the marks it was stored with, and the capture's answer renders them.
         let mut facts = Vec::new();
-        for record in [&landed.edited, account].into_iter().chain(&landed.claimed) {
+        for record in [&landed.edited, &landed.account] {
             let fact = self.read(|state| state.fact(record))?;
-            facts.push(fact.ok_or_else(|| not_held("the act committed and its claim"))?);
+            facts.push(fact.ok_or_else(|| not_held("the retraction committed and its claims"))?);
         }
         self.read(|state| mention::rendered_facts_in(state, &mut facts))??;
         let mut facts = facts.into_iter();
         let retracted = facts.next().expect("the edited claim");
         let record = facts.next().expect("the account claim");
-        Ok((Retraction { retracted, record }, facts.next()))
+        Ok(Retraction { retracted, record })
     }
 }
 

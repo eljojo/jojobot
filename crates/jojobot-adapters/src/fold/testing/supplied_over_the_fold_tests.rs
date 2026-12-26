@@ -728,22 +728,6 @@ async fn a_claim_a_write_returns_renders_the_marks_it_was_stored_with() {
         .await
         .expect("retracted");
     assert_eq!(retraction.retracted.content, expected, "a retraction");
-
-    let second = world.capture(&expected, None, "captured").await;
-    let mut claim = build_new_fact(world.about.clone(), "a note that names nothing", day);
-    claim.session = Some("fold-image".into());
-    let (retraction, _) = world
-        .layer
-        .writes
-        .retract_with_claim(&second.address(), None, day, &caller, None, claim)
-        .await
-        .expect("retracted")
-        .written()
-        .expect("not blocked");
-    assert_eq!(
-        retraction.retracted.content, expected,
-        "a retraction with a claim"
-    );
 }
 
 #[tokio::test]

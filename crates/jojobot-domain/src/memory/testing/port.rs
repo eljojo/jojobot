@@ -89,20 +89,6 @@ impl LogMemory {
         ))
     }
 
-    pub async fn retract_with_claim(
-        &self,
-        address: &m::FactAddress,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        session: Option<&str>,
-        claim: m::NewFact,
-    ) -> Result<m::Guarded<(m::Retraction, m::Fact)>, MemoryError> {
-        self.writes
-            .retract_with_claim(address, reason, date, caller, session, claim)
-            .await
-    }
-
     pub async fn list_entities(
         &self,
         kind: Option<m::EntityKind>,

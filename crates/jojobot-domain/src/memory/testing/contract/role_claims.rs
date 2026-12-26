@@ -1251,65 +1251,6 @@ pub async fn a_claimed_edit_refused_at_the_spend_leaves_the_heartbeat_home_as_it
     );
 }
 
-/// **A retraction and a claim whose request id was already spent leave the heartbeat home
-/// as it was**, as the edit does.
-pub async fn a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was<
-    H: LeaseHeartbeat,
->(
-    store: &LogMemory,
-    home: &H,
-) {
-    let (seat, _, renewed_at) = a_renewed_seat(
-        store,
-        home,
-        "bot:contract-role-lease-spent-retraction",
-        "role:contract-lease-spent-retraction",
-    )
-    .await;
-    let note = capture(
-        store,
-        build_new_fact(seat.role.clone(), "a note to retract", date(2026, 7, 1)),
-    )
-    .await;
-    Box::pin(under_a_spent_id(
-        &seat.bot,
-        store.update_entity_with_claim(
-            &seat.role,
-            build_entity_patch().with_name(Some("Spent".into())),
-            build_new_fact(
-                seat.role.clone(),
-                "a note that spends the id",
-                date(2026, 7, 1),
-            ),
-        ),
-    ))
-    .await
-    .expect("the first act lands")
-    .written()
-    .expect("not blocked");
-    let folded = folded_fields_of(store, &seat.role).await;
-    let refused = Box::pin(under_a_spent_id(
-        &seat.bot,
-        store.retract_with_claim(
-            &note.address(),
-            Some("taken back"),
-            date(2026, 7, 2),
-            &seat.bot,
-            None,
-            a_takeover(&seat, renewed_at),
-        ),
-    ))
-    .await
-    .unwrap_err();
-    assert!(matches!(refused, MemoryError::Conflict), "{refused:?}");
-    assert_eq!(folded_fields_of(store, &seat.role).await, folded);
-    assert_eq!(
-        home.heartbeat_of(&seat.role).await,
-        Some(renewed_at.to_string()),
-        "a refused act leaves the home as it was"
-    );
-}
-
 /// A role claimed at `at` by `delta`, and the address of its claim.
 async fn claimed_at(store: &LogMemory, seat: &Seat, at: jiff::Timestamp) -> Fact {
     capture(

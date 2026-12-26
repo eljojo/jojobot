@@ -12,12 +12,12 @@ use jiff::civil::Date;
 use super::capture_write::{Staged, StateView, request_of_fact, stage};
 use super::job::{self, CaptureJob};
 use super::{
-    ClaimEvent, Door, PatchRequest, Refusal, Route, prepare_account_after_edit, prepare_after_edit,
-    prepare_patch_sized, retraction_account,
+    ClaimEvent, Door, PatchRequest, Route, prepare_account_after_edit, prepare_patch_sized,
+    retraction_account,
 };
 use crate::actor::Actor;
 use crate::log::{RecordId, RunId};
-use crate::memory::{EntityId, FactAddress, FactPatch, MemoryError, NewFact, RETRACTS};
+use crate::memory::{EntityId, FactAddress, FactPatch, MemoryError, RETRACTS};
 
 /// **The request of an edit**, with its door. `runs` names the bot each run belongs
 /// to, as the sessions say; a run no bot is named for is judged by the bot the first
@@ -121,54 +121,37 @@ pub struct Landed {
     pub staged: Staged,
     /// The record the edit revised: the claim edited, or the claim taken back.
     pub edited: RecordId,
-    /// The account a retraction wrote.
-    pub account: Option<RecordId>,
-    /// The companion claim.
-    pub claimed: Option<RecordId>,
+    /// The account the retraction wrote.
+    pub account: RecordId,
 }
 
-/// **Decide the edit of the claim at `address` and what is written beside it as one
-/// act**: the account of a retraction when `retraction` names a reason and a day,
-/// and a claim about the same thing when `claim` is given. The edit is decided
-/// first, then each of the others over the State the one before leaves, so a
-/// refusal of any adds nothing.
+/// **Decide the taking-back of the claim at `address` and its account as one act.** The
+/// edit is decided first, then the account over the State the edit leaves, so a refusal of
+/// either adds nothing.
 pub async fn admit_act(
     view: &impl StateView,
     mut request: PatchRequest,
-    retraction: Option<(Option<&str>, Date)>,
-    claim: Option<&NewFact>,
+    (reason, day): (Option<&str>, Date),
     job: &CaptureJob,
     at: Timestamp,
 ) -> Result<Landed, MemoryError> {
-    request.retraction = retraction.is_some();
+    request.retraction = true;
     let (actor, run) = (request.door.actor.clone(), request.door.run.clone());
-    // Each claim written beside the edit, what it is called in a refusal, and for the
-    // account of a retraction the address of the claim it takes back.
-    let mut beside = Vec::new();
-    if let Some((reason, day)) = retraction {
-        let address = request.address.clone();
-        let mut account = view.view(|state| {
-            retraction_account(state, &address, reason, day).map_err(|refusal| refusal.error(state))
-        })??;
-        // A capture refuses the key that names the claim taken back: it is written
-        // beside the claim, after the capture is decided.
-        let taken_back = account.fields.remove(RETRACTS);
-        let mut account = request_of_fact(view, &account, job, at).await?;
-        // The account is the engine's own record, under the writer of the call.
-        account.route = Route::Engine;
-        account.door.actor = actor.clone();
-        account.door.run = run.clone();
-        beside.push((account, "taken back", taken_back));
-    }
-    if let Some(claim) = claim {
-        let capture = request_of_fact(view, claim, job, at).await?;
-        let edited = if retraction.is_some() {
-            "taken back"
-        } else {
-            "edited"
-        };
-        beside.push((capture, edited, None));
-    }
+    let address = request.address.clone();
+    let mut account = view.view(|state| {
+        retraction_account(state, &address, reason, day).map_err(|refusal| refusal.error(state))
+    })??;
+    // A capture refuses the key that names the claim taken back: it is written beside the
+    // claim, after the capture is decided.
+    let taken_back = account
+        .fields
+        .remove(RETRACTS)
+        .expect("an account names the claim it takes back");
+    let mut account = request_of_fact(view, &account, job, at).await?;
+    // The account is the engine's own record, under the writer of the call.
+    account.route = Route::Engine;
+    account.door.actor = actor.clone();
+    account.door.run = run.clone();
     let mut edited = None;
     let staged = stage(view, &actor, run.clone(), at, |state, declared| {
         let mut admitted = prepare_patch_sized(state, declared, &request, Some(job.size.as_ref()))?;
@@ -176,62 +159,16 @@ pub async fn admit_act(
             .expect("an admitted edit revises its claim")
             .0
             .clone();
-        let home = state
-            .record(&record)
-            .map(|held| state.survivor(&held.claim.home).clone());
-        let mut day = None;
-        for (request, what, taken_back) in &beside {
-            // The claim written beside is about the same thing as the one edited.
-            let same_thing = state
-                .resolve(&request.subject)
-                .is_some_and(|subject| Some(state.survivor(subject)) == home.as_ref());
-            if !same_thing {
-                let named = home
-                    .as_ref()
-                    .and_then(|object| state.handle(object))
-                    .map_or_else(String::new, |handle| handle.to_string());
-                return Err(Box::new(Refusal::Invalid(MemoryError::InvalidFact(
-                    format!(
-                        "the claim is about {}, and the claim {what} is about {named}",
-                        request.subject
-                    ),
-                ))));
-            }
-            // **Each is judged over the State the ones before leave**, as separate
-            // calls would be.
-            let next = match taken_back {
-                Some(taken_back) => {
-                    prepare_account_after_edit(state, declared, &admitted, at, request, taken_back)?
-                }
-                None => prepare_after_edit(
-                    state,
-                    declared,
-                    &admitted,
-                    &actor,
-                    run.clone(),
-                    at,
-                    request,
-                )?,
-            };
-            admitted.extend(next);
-            day = Some(request.draft.recorded_at);
-        }
+        // The account is judged over the State the edit leaves.
+        let after =
+            prepare_account_after_edit(state, declared, &admitted, at, &account, &taken_back)?;
+        admitted.extend(after);
         edited = Some(record);
-        Ok((
-            admitted,
-            day.unwrap_or_else(|| at.to_zoned(jiff::tz::TimeZone::UTC).date()),
-        ))
+        Ok((admitted, account.draft.recorded_at))
     })?;
-    let mut written = beside.iter().map(|(request, _, _)| request.record.clone());
-    let (account, claimed) = match (retraction.is_some(), claim.is_some()) {
-        (true, true) => (written.next(), written.next()),
-        (true, false) => (written.next(), None),
-        (false, _) => (None, written.next()),
-    };
     Ok(Landed {
         staged,
         edited: edited.expect("an admitted edit revises its claim"),
-        account,
-        claimed,
+        account: account.record.clone(),
     })
 }

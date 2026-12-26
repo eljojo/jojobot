@@ -700,17 +700,6 @@ mod restated_contract_tests {
     }
 
     #[tokio::test]
-    async fn a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was_over_the_log()
-     {
-        let world = a_world().await;
-        contract::a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was(
-            &LogMemory::of(&world),
-            &Heartbeats(&world),
-        )
-        .await;
-    }
-
-    #[tokio::test]
     async fn a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was_over_the_log() {
         let world = a_world().await;
         contract::a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was(

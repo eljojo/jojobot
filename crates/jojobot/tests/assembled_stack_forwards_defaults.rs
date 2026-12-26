@@ -336,57 +336,7 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     );
     let events = booted.reads.merge_events(Some(&beta));
     assert_eq!(events.len(), 1, "the event the merge kept: {events:?}");
-    let withdrawn = booted
-        .writes
-        .capture(
-            build_new_fact(piano.clone(), "a note to take back", date(2026, 10, 1))
-                .with_fields(fields(&[("pair_note", "first")]))
-                .with_sets(fields(&[("pair_note", "first")]).into_keys().collect()),
-        )
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("nothing collides");
-    let (taken_back, beside) = booted
-        .writes
-        .retract_with_claim(
-            &withdrawn.address(),
-            Some("written in error"),
-            date(2026, 10, 2),
-            &piano,
-            Some("stack-run"),
-            build_new_fact(piano.clone(), "the note, said again", date(2026, 10, 2))
-                .with_fields(fields(&[("pair_note", "second")]))
-                .with_sets(fields(&[("pair_note", "second")]).into_keys().collect()),
-        )
-        .await
-        .expect("a claim is taken back and another written")
-        .written()
-        .expect("nothing blocks it");
-    assert_eq!(taken_back.retracted.address(), withdrawn.address());
-    assert_eq!(
-        booted
-            .reads
-            .fields(&piano)
-            .expect("fields")
-            .get("pair_note")
-            .map(String::as_str),
-        Some("second"),
-        "the served reads read the pair as one act: {beside:?}"
-    );
-
-    assert_eq!(taken_back.retracted.status, FactStatus::Archived);
-    assert_eq!(beside.content, "the note, said again");
-    let pair = booted.reads.recall(&piano).expect("the pair reads");
-    assert!(
-        pair.iter()
-            .any(|claim| claim.id == withdrawn.id && claim.status == FactStatus::Archived)
-    );
-    assert!(pair.iter().any(|claim| claim.id == beside.id
-        && claim.status == FactStatus::Active
-        && claim.content == "the note, said again"));
-
-    // The other surviving companion verbs return and serve both halves through the booted ports.
+    // The companion verbs return and serve both halves through the booted ports.
     let cart = EntityId("thing:handcart".into());
     let (made, first) = booted
         .writes

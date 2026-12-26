@@ -1247,95 +1247,8 @@ async fn a_build_that_stops_supplying_leaves_the_operators_text_alone() {
     assert_eq!(read(&dropped, &bot).await, "Gamma files the weekly note.");
 }
 
-/// Judge PORT: the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys.
-/// Sabotage: commit a retraction before rejecting its overlay-key companion.
-#[tokio::test]
-async fn the_claim_beside_a_retraction_cannot_set_the_overlay_keys() {
-    use jojobot_domain::memory::FactStatus;
-    let keys = jojobot_domain::memory::owned::OVERLAY_NAME;
-    let id = EntityId("thing:merge-kept".into());
-    let day = Date::constant(2026, 6, 13);
-    let caller = EntityId("bot:sigma".into());
-    let store = fresh(&Provisions::default()).await;
-    store
-        .writes
-        .add_entity(jojobot_domain::memory::NewEntity::new(
-            id.clone(),
-            "merge-kept",
-            "the operator",
-        ))
-        .await
-        .expect("the operator's own thing is created")
-        .written()
-        .expect("an empty board blocks nothing");
-    let mut addresses = Vec::new();
-    for words in [
-        "to take back",
-        "to edit",
-        "to edit again",
-        "to take back too",
-    ] {
-        let made = store
-            .writes
-            .capture(build_new_fact(id.clone(), words, day))
-            .await
-            .expect("a claim lands")
-            .written()
-            .expect("nothing blocks it");
-        addresses.push(made.address());
-    }
-    let over = resupply(store, Provisions::new(vec![shipped_record("loops")])).await;
-    let beside = |words: &str, overlay: bool| {
-        let mut claim = build_new_fact(id.clone(), words, day);
-        if overlay {
-            claim.fields.insert(keys.to_string(), "Sneaked".to_string());
-            claim.sets.insert(keys.to_string());
-        }
-        claim
-    };
-
-    let retract = over
-        .writes
-        .retract_with_claim(
-            &addresses[0],
-            None,
-            day,
-            &caller,
-            None,
-            beside("beside", true),
-        )
-        .await;
-    assert!(
-        matches!(retract, Err(MemoryError::InvalidFact(_))),
-        "a retraction whose claim sets the overlay's key is refused: {retract:?}"
-    );
-    let held = over.reads.recall(&id).expect("recall reads");
-    assert!(
-        held.iter().all(|fact| fact.status == FactStatus::Active),
-        "nothing was taken back or edited: {held:?}"
-    );
-    assert!(
-        held.iter().all(|fact| fact.content != "beside"),
-        "no companion landed: {held:?}"
-    );
-
-    over.writes
-        .retract_with_claim(
-            &addresses[3],
-            None,
-            day,
-            &caller,
-            None,
-            beside("beside", false),
-        )
-        .await
-        .expect("a plain companion passes through")
-        .written()
-        .expect("nothing blocks it");
-}
-
 /// Judge PORT: the_claim_beside_a_retraction_or_an_edit_cannot_set_the_overlay_keys, for the
-/// edit. The write handle has no edit with a companion claim, so an edit whose patch sets the
+/// edit. No write takes a companion claim beside these, so an edit whose patch sets the
 /// overlay key is the case left. Sabotage: commit the edit before the overlay-key refusal.
 #[tokio::test]
 async fn the_claim_beside_an_edit_cannot_set_the_overlay_keys() {
@@ -1744,7 +1657,6 @@ async fn every_claim_write_screens_overlay_keys() {
         "update_entity_with_claim",
         "capture",
         "update_fact",
-        "retract_with_claim",
         "record_app_event",
     ] {
         let store = fresh(&Provisions::default()).await;
@@ -1779,11 +1691,6 @@ async fn every_claim_write_screens_overlay_keys() {
             "update_fact" => over
                 .writes
                 .update_fact(&address, patch, &caller)
-                .await
-                .map(|_| ()),
-            "retract_with_claim" => over
-                .writes
-                .retract_with_claim(&address, None, day, &caller, None, claim)
                 .await
                 .map(|_| ()),
             "record_app_event" => {
@@ -1846,14 +1753,6 @@ async fn every_claim_write_screens_overlay_keys() {
                     .expect("plain patch passes")
                     .written()
                     .expect("the patch landed");
-            }
-            "retract_with_claim" => {
-                over.writes
-                    .retract_with_claim(&address, None, day, &caller, None, plain.clone())
-                    .await
-                    .expect("plain retraction companion passes")
-                    .written()
-                    .expect("the retraction and claim landed");
             }
             "record_app_event" => {
                 over.writes

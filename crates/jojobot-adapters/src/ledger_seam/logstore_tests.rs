@@ -1960,10 +1960,10 @@ async fn merge_spends_the_id_of_its_call_in_the_batch_of_the_write() {
     assert_eq!(batches.len(), 6, "the refused merge appended nothing");
 }
 
-/// **`retract_with_claim` through `Writes` over the seam's port.** The claim is taken
-/// back, its account is written and the companion claim follows, all in one append.
+/// **A retraction through `Writes` over the seam's port.** The claim is taken back and its
+/// account is written, both in one append.
 #[tokio::test]
-async fn retract_with_claim_through_the_writes_handle_commits_both_in_one_append() {
+async fn a_retraction_through_the_writes_handle_commits_both_claims_in_one_append() {
     let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
     let day = jiff::civil::date(2026, 11, 1);
     let first = writes
@@ -1973,22 +1973,18 @@ async fn retract_with_claim_through_the_writes_handle_commits_both_in_one_append
         .written()
         .expect("admitted");
 
-    let (taken_back, companion) = writes
-        .retract_with_claim(
+    let taken_back = writes
+        .retract(
             &first.address(),
             Some("mistaken"),
             day,
             &EntityId("bot:lisa".into()),
             None,
-            build_new_fact(homer.clone(), "likes bagels", day),
         )
         .await
-        .expect("retracted")
-        .written()
-        .expect("admitted");
+        .expect("retracted");
 
     assert_eq!(taken_back.retracted.id, first.id);
-    assert_eq!(companion.content, "likes bagels");
     let served = reads.recall(&homer).expect("the State reads");
     assert!(
         served.iter().any(|fact| fact.id == taken_back.record.id),
@@ -1998,100 +1994,7 @@ async fn retract_with_claim_through_the_writes_handle_commits_both_in_one_append
     assert_eq!(
         batches.len(),
         4,
-        "the import, the thing, the claim and the retraction with its claim: one batch each"
-    );
-}
-
-/// **A port that lends no State until a verb has settled it**, as a seam does while its
-/// claims State is behind the log (see `FamilyLender::lend`): the first `settle` after
-/// the State was withheld brings it back.
-///
-/// **An invented double, not an observed one.** It follows the documented contract of
-/// `lend` and nothing the seam emitted: a seam lends its State at the last applied batch
-/// while it is behind, and withholds it only while a claims member cannot be read, which no
-/// case here builds.
-struct WithholdsUntilSettled {
-    port: std::sync::Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-    withheld: std::sync::atomic::AtomicBool,
-}
-
-impl jojobot_domain::log::projection::FamilyLender for WithholdsUntilSettled {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        !self.withheld.load(std::sync::atomic::Ordering::SeqCst)
-            && jojobot_domain::log::projection::FamilyLender::lend(&*self.port, read)
-    }
-}
-
-#[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for WithholdsUntilSettled {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        self.withheld
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        self.port.settle().await
-    }
-
-    async fn submit(
-        &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        members: Vec<jojobot_domain::log::projection::Member>,
-        at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::log::LogError> {
-        self.port.submit(receipt, members, at).await
-    }
-}
-
-/// **A retraction with a companion claim settles the State before it reads the kinds.**
-/// While the port withholds its State until a verb settles it, the retraction checks its
-/// companion claim against the kinds the State holds, so it must enter the verb, and
-/// settle, before that read: otherwise a client that only retracts is refused for as long
-/// as no other verb settles.
-#[tokio::test]
-async fn a_retraction_with_a_companion_claim_settles_the_state_before_it_reads_the_kinds() {
-    use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
-
-    let log = InMemoryLog::default();
-    let seam = booted(&log).await;
-    let homer = EntityId("person:homer".into());
-    seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(1))
-        .await
-        .expect("the thing commits");
-    let port = Arc::new(WithholdsUntilSettled {
-        port: Arc::new(crate::writer::Writer::holding(seam.clone())),
-        withheld: std::sync::atomic::AtomicBool::new(false),
-    });
-    let writes = Writes::over_log(port.clone(), Clock::Real);
-    let reads = reads_of(&seam);
-    let day = jiff::civil::date(2026, 11, 1);
-    let first = writes
-        .capture(build_new_fact(homer.clone(), "likes donuts", day))
-        .await
-        .expect("captured")
-        .written()
-        .expect("admitted");
-
-    port.withheld
-        .store(true, std::sync::atomic::Ordering::SeqCst);
-
-    let retracted = writes
-        .retract_with_claim(
-            &first.address(),
-            Some("mistaken"),
-            day,
-            &EntityId("bot:lisa".into()),
-            None,
-            build_new_fact(homer.clone(), "likes bagels", day),
-        )
-        .await
-        .expect("the retraction settles the State first and lands")
-        .written()
-        .expect("admitted");
-
-    assert_eq!(retracted.1.content, "likes bagels");
-    let served = reads.recall(&homer).expect("the State reads");
-    assert!(
-        served.iter().any(|fact| fact.content == "likes bagels"),
-        "the companion claim is served: {served:?}"
+        "the import, the thing, the claim and the retraction: one batch each"
     );
 }
 

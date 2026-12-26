@@ -365,16 +365,16 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
     }
 }
 
-/// **A composite refused leaves the claims State as it was.** An edit or a retraction whose
-/// companion claim is about another thing than the claim it goes with is refused, and the State
-/// never holds a revision or a taking-back the log does not.
+/// **A composite refused leaves the claims State as it was.** An edit whose companion claim is
+/// about another thing than the one edited is refused, and the State never holds a revision the
+/// log does not.
 #[tokio::test]
 async fn a_composite_with_a_companion_about_another_thing_leaves_the_claims_state_as_it_was() {
     let world = a_world().await;
     let homer = EntityId("person:homer".into());
     let lisa = EntityId("person:lisa".into());
     add_thing(&world, &homer, "Homer").await;
-    let address = captured(&world, said(&homer, "likes donuts", &[("mood", "calm")])).await;
+    captured(&world, said(&homer, "likes donuts", &[("mood", "calm")])).await;
     add_thing(&world, &lisa, "Lisa").await;
     let before = world.read_claims(|state| state.clone());
     let malformed = || {
@@ -384,27 +384,6 @@ async fn a_composite_with_a_companion_about_another_thing_leaves_the_claims_stat
             jiff::civil::date(2026, 9, 2),
         )
     };
-
-    let refused = world
-        .writes
-        .retract_with_claim(
-            &address,
-            Some("never true"),
-            jiff::civil::date(2026, 9, 2),
-            &homer,
-            None,
-            malformed(),
-        )
-        .await;
-    assert!(
-        refused.is_err(),
-        "the companion about another thing refuses the retraction"
-    );
-    assert_eq!(
-        world.read_claims(|state| state.clone()),
-        before,
-        "the refused retraction left its taking-back in the State"
-    );
 
     let refused = world
         .writes
