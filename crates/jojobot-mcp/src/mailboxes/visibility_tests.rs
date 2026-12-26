@@ -1,11 +1,12 @@
 //! Mail is readable down the chart; only its owner takes delivery.
 
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::mailboxes::testing::*;
-use crate::memory::search::SearchArgs;
 use crate::memory::testing::{capture_args, capture_as, search_args};
 use jojobot_adapters::search::Retrieval;
+use serde_json::json;
 use std::collections::BTreeSet;
 
 async fn chart() -> (Jojobot, [String; 4]) {
@@ -31,10 +32,10 @@ async fn chart() -> (Jojobot, [String; 4]) {
         capture_as(
             &jojobot,
             &assistant,
-            crate::memory::capture::CaptureArgs {
-                sets: Some([("reports_to".into(), format!("bot:{manager}"))].into()),
-                ..capture_args(&format!("bot:{bot}"), "who manages this bot")
-            },
+            with_args(
+                capture_args(&format!("bot:{bot}"), "who manages this bot"),
+                json!({"sets": {"reports_to": format!("bot:{manager}")}}),
+            ),
         )
         .await;
     }
@@ -44,14 +45,7 @@ async fn chart() -> (Jojobot, [String; 4]) {
 async fn find(jojobot: &Jojobot, sid: Option<&str>, offset: u32, limit: u32) -> serde_json::Value {
     json_of(
         &jojobot
-            .search(Parameters(SearchArgs {
-                query: Some("chartneedle".into()),
-                include_mail: Some(true),
-                sid: sid.map(str::to_string),
-                offset: Some(offset),
-                limit: Some(limit),
-                ..search_args()
-            }))
+            .call("search", with_args(search_args(), json!({"query": "chartneedle","include_mail": true,"sid": sid.map(str::to_string),"offset": offset,"limit": limit})))
             .await
             .expect("search answers"),
     )
@@ -106,11 +100,10 @@ async fn mail_visible_search_follows_the_whole_chart_before_paging() {
 async fn open(jojobot: &Jojobot, sid: &str, id: &str, history: bool) -> serde_json::Value {
     json_of(
         &jojobot
-            .read_message(Parameters(ReadMessageArgs {
-                message_id: id.into(),
-                sid: Some(sid.into()),
-                history: Some(history),
-            }))
+            .call(
+                "read_message",
+                json!({"message_id": id,"sid": sid,"history": history}),
+            )
             .await
             .expect("read answers"),
     )
@@ -156,14 +149,10 @@ async fn mail_visible_by_id_down_the_chart_takes_nothing_and_refuses_above_and_b
         assert_eq!(delivered["seen_before"], false);
         assert_eq!(open(&jojobot, &homer, id, false).await["state"], "read");
         jojobot
-            .mark_processed(Parameters(MarkProcessedArgs {
-                request_id: None,
-                message_id: id.into(),
-                notes: None,
-                sid: Some(owner.clone()),
-                quarantine: None,
-                message_ids: None,
-            }))
+            .call(
+                "mark_processed",
+                json!({"message_id": id,"sid": owner.clone()}),
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -221,10 +210,10 @@ async fn mail_visible_chart_changes_apply_to_search_and_read_by_id_on_the_next_c
     capture_as(
         &jojobot,
         &homer,
-        crate::memory::capture::CaptureArgs {
-            sets: Some([("reports_to".into(), "bot:marge".into())].into()),
-            ..capture_args("bot:bart", "Bart now reports to Marge")
-        },
+        with_args(
+            capture_args("bot:bart", "Bart now reports to Marge"),
+            json!({"sets": {"reports_to": "bot:marge"}}),
+        ),
     )
     .await;
     assert!(found_boxes(&find(&jojobot, Some(&homer), 0, 20).await).is_empty());
@@ -244,15 +233,10 @@ async fn mail_visible_an_archived_middle_manager_keeps_the_chain_above_it_whole(
     let note = send(&jojobot, "lisa", "otto", "chartneedle").await;
     let id = note["id"].as_str().unwrap();
     jojobot
-        .archive_entity(Parameters(
-            crate::memory::archive_entity::ArchiveEntityArgs {
-                handle: "bot:bart".into(),
-                reason: "retired".into(),
-                restore: None,
-                sid: Some(homer.clone()),
-                request_id: None,
-            },
-        ))
+        .call(
+            "archive_entity",
+            json!({"handle": "bot:bart","reason": "retired","sid": homer.clone()}),
+        )
         .await
         .expect("archive ok");
     assert_eq!(
@@ -277,14 +261,10 @@ async fn mail_visible_an_upward_author_read_leaves_out_the_recipients_notes() {
     let note = send(&jojobot, "bart", "lisa", "chartneedle").await;
     let id = note["id"].as_str().unwrap();
     jojobot
-        .mark_processed(Parameters(MarkProcessedArgs {
-            request_id: None,
-            message_id: id.into(),
-            notes: Some("recipient only".into()),
-            sid: Some(bart.clone()),
-            quarantine: None,
-            message_ids: None,
-        }))
+        .call(
+            "mark_processed",
+            json!({"message_id": id,"notes": "recipient only","sid": bart.clone()}),
+        )
         .await
         .expect("bart closes it");
     for history in [false, true] {
@@ -330,14 +310,10 @@ async fn mail_visible_an_upward_author_read_leaves_out_the_recipients_notes() {
 async fn sent(jojobot: &Jojobot, sid: &str, sender: &str, bodies: bool) -> serde_json::Value {
     json_of(
         &jojobot
-            .list_sent(Parameters(ListSentArgs {
-                sender: Some(sender.into()),
-                to: None,
-                limit: None,
-                offset: None,
-                include_bodies: Some(bodies),
-                sid: Some(sid.into()),
-            }))
+            .call(
+                "list_sent",
+                json!({"sender": sender,"include_bodies": bodies,"sid": sid}),
+            )
             .await
             .expect("listing answers"),
     )
@@ -361,14 +337,10 @@ async fn mail_visible_other_sender_lists_withhold_a_peers_message_and_its_digest
     }
     let anonymous = json_of(
         &jojobot
-            .list_sent(Parameters(ListSentArgs {
-                sender: Some("bot:homer".into()),
-                to: None,
-                limit: None,
-                offset: None,
-                include_bodies: Some(true),
-                sid: None,
-            }))
+            .call(
+                "list_sent",
+                json!({"sender": "bot:homer","include_bodies": true}),
+            )
             .await
             .unwrap(),
     );
@@ -387,16 +359,18 @@ async fn mail_visible_a_non_head_cannot_adopt_a_peer_and_read_its_mail() {
     let (jojobot, [_, bart, _, _]) = chart().await;
     let note = send(&jojobot, "marge", "otto", "chartneedle").await;
     let id = note["id"].as_str().unwrap();
-    let adoption = || crate::memory::capture::CaptureArgs {
-        sets: Some([("reports_to".into(), "bot:bart".into())].into()),
-        ..capture_args("bot:marge", "Marge reports to Bart")
+    let adoption = || {
+        with_args(
+            capture_args("bot:marge", "Marge reports to Bart"),
+            json!({"sets": {"reports_to": "bot:bart"}}),
+        )
     };
     let refused = json_of(
         &jojobot
-            .capture(Parameters(crate::memory::capture::CaptureArgs {
-                sid: Some(bart.clone()),
-                ..adoption()
-            }))
+            .call(
+                "capture",
+                with_args(adoption(), json!({"sid": bart.clone()})),
+            )
             .await
             .unwrap(),
     );

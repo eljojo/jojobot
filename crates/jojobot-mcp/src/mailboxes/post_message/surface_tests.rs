@@ -1,7 +1,7 @@
 //! Contracts on the text this verb serves.
 
 use crate::served::teaches::{Pin, Place, check};
-use crate::*;
+use serde_json::json;
 
 /// **A validated constraint is stated where a caller reads it, not only where
 /// it is refused.**
@@ -21,7 +21,6 @@ use crate::*;
 async fn the_subject_constraint_is_refused_by_the_verb_and_stated_on_the_parameter() {
     use crate::harness::*;
     use crate::mailboxes::testing::*;
-    use rmcp::handler::server::wrapper::Parameters;
 
     let jojobot = handler();
     make_box(&jojobot, "dev").await;
@@ -33,15 +32,7 @@ async fn the_subject_constraint_is_refused_by_the_verb_and_stated_on_the_paramet
     // model on the other end gets a failure where it should get a next move.
     let refused = blocked(
         &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "dev".into(),
-                body: "the shipment landed".into(),
-                subject: Some("what `post_message` does with a title".into()),
-                in_reply_to: None,
-                sid: sid.clone(),
-                supersedes: None,
-            }))
+            .call("post_message", json!({"to": "dev","body": "the shipment landed","subject": "what `post_message` does with a title","sid": sid.clone()}))
             .await
             .expect("a subject carrying markup is an answer, not a protocol failure"),
     );
@@ -58,15 +49,7 @@ async fn the_subject_constraint_is_refused_by_the_verb_and_stated_on_the_paramet
     // the other back down the channel this card exists to close.
     let too_long = blocked(
         &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "dev".into(),
-                body: "the shipment landed".into(),
-                subject: Some("w".repeat(200)),
-                in_reply_to: None,
-                sid: sid.clone(),
-                supersedes: None,
-            }))
+            .call("post_message", json!({"to": "dev","body": "the shipment landed","subject": "w".repeat(200),"sid": sid.clone()}))
             .await
             .expect("an over-long subject is an answer too"),
     );
@@ -82,15 +65,7 @@ async fn the_subject_constraint_is_refused_by_the_verb_and_stated_on_the_paramet
     // the call.
     let posted = json_of(
         &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "dev".into(),
-                body: "the shipment landed".into(),
-                subject: Some("what post_message does with a title".into()),
-                in_reply_to: None,
-                sid,
-                supersedes: None,
-            }))
+            .call("post_message", json!({"to": "dev","body": "the shipment landed","subject": "what post_message does with a title","sid": sid}))
             .await
             .expect("post ok"),
     );

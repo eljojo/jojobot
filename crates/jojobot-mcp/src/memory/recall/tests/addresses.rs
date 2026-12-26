@@ -2,6 +2,8 @@
 //! subject, and an address a later write accepts.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// 🚨 **`built_on` alone is a complete selection, the same shape
 /// `history_record` already has.** An address names the entity its
@@ -14,19 +16,16 @@ async fn built_on_alone_is_selection_enough_and_returns_the_derived_claims() {
     let source = address_of(&capture_ok(&jojobot, capture_args("alpha", "the source claim")).await);
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            derived_from: Some(source.clone()),
-            ..capture_args("alpha", "built on the source claim")
-        },
+        with_args(
+            capture_args("alpha", "built on the source claim"),
+            json!({"derived_from": source.clone()}),
+        ),
     )
     .await;
 
     let alone = recall_json(
         &jojobot,
-        RecallArgs {
-            built_on: Some(source.clone()),
-            ..of_nothing()
-        },
+        with_args(of_nothing(), json!({"built_on": source.clone()})),
     )
     .await;
     assert_eq!(
@@ -50,20 +49,19 @@ async fn built_on_with_a_matching_subject_gives_the_same_answer() {
     let source = address_of(&capture_ok(&jojobot, capture_args("alpha", "the source claim")).await);
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            derived_from: Some(source.clone()),
-            ..capture_args("alpha", "built on the source claim")
-        },
+        with_args(
+            capture_args("alpha", "built on the source claim"),
+            json!({"derived_from": source.clone()}),
+        ),
     )
     .await;
 
     let named = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: Some("alpha".into()),
-            built_on: Some(source.clone()),
-            ..of_nothing()
-        },
+        with_args(
+            of_nothing(),
+            json!({"subject": "alpha","built_on": source.clone()}),
+        ),
     )
     .await;
     assert_eq!(named["built_on"]["count"], 1, "{named}");
@@ -84,11 +82,13 @@ async fn built_on_with_a_contradicting_subject_is_refused() {
 
     let refused = blocked(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                subject: Some("beta".into()),
-                built_on: Some(source.clone()),
-                ..of_nothing()
-            }))
+            .call(
+                "recall",
+                with_args(
+                    of_nothing(),
+                    json!({"subject": "beta","built_on": source.clone()}),
+                ),
+            )
             .await
             .expect("a malformed query is an answer, not a protocol failure"),
     );
@@ -118,11 +118,13 @@ async fn two_addresses_on_different_things_are_named_without_inventing_a_subject
 
     let refused = blocked(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                history_record: Some(alpha.clone()),
-                built_on: Some(beta.clone()),
-                ..of_nothing()
-            }))
+            .call(
+                "recall",
+                with_args(
+                    of_nothing(),
+                    json!({"history_record": alpha.clone(),"built_on": beta.clone()}),
+                ),
+            )
             .await
             .expect("a malformed query is an answer, not a protocol failure"),
     );
@@ -158,11 +160,13 @@ async fn a_traced_record_is_selection_enough_and_a_contradicting_subject_is_refu
     let jojobot = handler();
     capture_ok(&jojobot, capture_args("alpha", "works at the old place")).await;
     jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            provenance: Some("inference".to_string()),
-            content: Some("works at the new place".into()),
-            ..update_args("person:alpha#f1")
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args("person:alpha#f1"),
+                json!({"provenance": "inference","content": "works at the new place"}),
+            ),
+        )
         .await
         .expect("update ok");
     ensure(&jojobot, "person:beta").await;
@@ -170,10 +174,7 @@ async fn a_traced_record_is_selection_enough_and_a_contradicting_subject_is_refu
     // **The address alone.** No subject, no kind, no filter.
     let alone = recall_json(
         &jojobot,
-        RecallArgs {
-            history_record: Some("person:alpha#f1".into()),
-            ..of_nothing()
-        },
+        with_args(of_nothing(), json!({"history_record": "person:alpha#f1"})),
     )
     .await;
     assert_eq!(
@@ -188,11 +189,13 @@ async fn a_traced_record_is_selection_enough_and_a_contradicting_subject_is_refu
     // ⚠️ **A subject that contradicts the address.**
     let refused = blocked(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                subject: Some("beta".into()),
-                history_record: Some("person:alpha#f1".into()),
-                ..of_nothing()
-            }))
+            .call(
+                "recall",
+                with_args(
+                    of_nothing(),
+                    json!({"subject": "beta","history_record": "person:alpha#f1"}),
+                ),
+            )
             .await
             .expect("a malformed query is an answer, not a protocol failure"),
     );
@@ -225,12 +228,10 @@ async fn a_traced_record_the_call_never_selected_is_said_rather_than_missing() {
     // home.
     let elsewhere = recall_json(
         &jojobot,
-        RecallArgs {
-            kind: Some("org".into()),
-            history_record: Some("person:alpha#f1".into()),
-            facts: Some(false),
-            ..of_nothing()
-        },
+        with_args(
+            of_nothing(),
+            json!({"kind": "org","history_record": "person:alpha#f1","facts": false}),
+        ),
     )
     .await;
     let said = elsewhere["record_history_unreached"]
@@ -249,11 +250,10 @@ async fn a_traced_record_the_call_never_selected_is_said_rather_than_missing() {
 
     let reached = recall_json(
         &jojobot,
-        RecallArgs {
-            history_record: Some("person:alpha#f1".into()),
-            facts: Some(false),
-            ..of_nothing()
-        },
+        with_args(
+            of_nothing(),
+            json!({"history_record": "person:alpha#f1","facts": false}),
+        ),
     )
     .await;
     assert!(
@@ -274,11 +274,13 @@ async fn naming_a_key_and_a_record_to_trace_is_refused() {
 
     let refused = blocked(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                history: Some("donuts_eaten".into()),
-                history_record: Some("person:alpha#f1".into()),
-                ..recall_args("alpha")
-            }))
+            .call(
+                "recall",
+                with_args(
+                    recall_args("alpha"),
+                    json!({"history": "donuts_eaten","history_record": "person:alpha#f1"}),
+                ),
+            )
             .await
             .expect("a malformed query is an answer, not a protocol failure"),
     );
@@ -305,12 +307,7 @@ async fn recall_returns_addresses_that_update_fact_accepts() {
 
     let updated = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("works at the new place".into()),
-                details: Some("changed jobs in July".into()),
-                ..update_args(address)
-            }))
+            .call("update_fact", with_args(update_args(address), json!({"provenance": "inference","content": "works at the new place","details": "changed jobs in July"})))
             .await
             .expect("update ok"),
     );
@@ -321,10 +318,7 @@ async fn recall_returns_addresses_that_update_fact_accepts() {
     assert_eq!(updated["content_elided"], true, "{updated}");
     let read = recall_json(
         &jojobot,
-        RecallArgs {
-            details: Some(true),
-            ..recall_args("person:alpha")
-        },
+        with_args(recall_args("person:alpha"), json!({"details": true})),
     )
     .await;
     let claim = &read["objects"][0]["facts"][0];

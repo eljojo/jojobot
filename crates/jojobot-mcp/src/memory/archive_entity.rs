@@ -216,17 +216,13 @@ fn landed_address(landed: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use serde_json::json;
 
-    fn archive(handle: &str, reason: &str, sid: &str) -> ArchiveEntityArgs {
-        ArchiveEntityArgs {
-            request_id: None,
-            handle: handle.into(),
-            reason: reason.into(),
-            restore: None,
-            sid: Some(sid.into()),
-        }
+    fn archive(handle: &str, reason: &str, sid: &str) -> serde_json::Value {
+        json!({"handle": handle,"reason": reason,"sid": sid})
     }
 
     /// 🚨 **The pair that proves archiving through the verb reaches the same
@@ -240,7 +236,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .archive_entity(Parameters(archive("bart", "a mistaken write", &sid)))
+                .call("archive_entity", archive("bart", "a mistaken write", &sid))
                 .await
                 .expect("archive_entity ok"),
         );
@@ -250,13 +246,7 @@ mod tests {
 
         let listed = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: None,
-                    parent: None,
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({}))
                 .await
                 .expect("list_entities ok"),
         );
@@ -311,16 +301,19 @@ mod tests {
             .expect("capture ok");
         ensure(&jojobot, "person:bart").await;
         jojobot
-            .archive_entity(Parameters(archive("bart", "a mistaken write", &sid)))
+            .call("archive_entity", archive("bart", "a mistaken write", &sid))
             .await
             .expect("archive ok");
 
         let restored = json_of(
             &jojobot
-                .archive_entity(Parameters(ArchiveEntityArgs {
-                    restore: Some(true),
-                    ..archive("bart", "it was real after all", &sid)
-                }))
+                .call(
+                    "archive_entity",
+                    with_args(
+                        archive("bart", "it was real after all", &sid),
+                        json!({"restore": true}),
+                    ),
+                )
                 .await
                 .expect("restore ok"),
         );
@@ -330,10 +323,10 @@ mod tests {
             .to_string();
         let record = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    facts: Some(true),
-                    ..recall_args("person:bart")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("person:bart"), json!({"facts": true})),
+                )
                 .await
                 .expect("recall ok"),
         );
@@ -369,17 +362,19 @@ mod tests {
         let sid = writing_as(&jojobot);
         ensure(&jojobot, "person:milhouse").await;
         jojobot
-            .archive_entity(Parameters(archive("milhouse", "a mistaken write", &sid)))
+            .call(
+                "archive_entity",
+                archive("milhouse", "a mistaken write", &sid),
+            )
             .await
             .expect("the first archive should succeed");
 
         let body = json_of(
             &jojobot
-                .archive_entity(Parameters(archive(
-                    "milhouse",
-                    "somebody not relevant at all",
-                    &sid,
-                )))
+                .call(
+                    "archive_entity",
+                    archive("milhouse", "somebody not relevant at all", &sid),
+                )
                 .await
                 .expect("archive_entity ok"),
         );
@@ -403,11 +398,10 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .archive_entity(Parameters(archive(
-                    "person:contract-no-such",
-                    "a mistaken write",
-                    &sid,
-                )))
+                .call(
+                    "archive_entity",
+                    archive("person:contract-no-such", "a mistaken write", &sid),
+                )
                 .await
                 .expect("archive_entity ok"),
         );
@@ -427,7 +421,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .archive_entity(Parameters(archive("otto", "", &sid)))
+                .call("archive_entity", archive("otto", "", &sid))
                 .await
                 .expect("archive_entity ok"),
         );
@@ -446,7 +440,10 @@ mod tests {
 
         let archived = json_of(
             &jojobot
-                .archive_entity(Parameters(archive("person:bart", "not relevant", &sid)))
+                .call(
+                    "archive_entity",
+                    archive("person:bart", "not relevant", &sid),
+                )
                 .await
                 .expect("archive ok"),
         );
@@ -461,10 +458,13 @@ mod tests {
 
         let restored = json_of(
             &jojobot
-                .archive_entity(Parameters(ArchiveEntityArgs {
-                    restore: Some(true),
-                    ..archive("person:bart", "it was real", &sid)
-                }))
+                .call(
+                    "archive_entity",
+                    with_args(
+                        archive("person:bart", "it was real", &sid),
+                        json!({"restore": true}),
+                    ),
+                )
                 .await
                 .expect("restore ok"),
         );
@@ -533,11 +533,10 @@ mod tests {
             let caller = crate::harness::handler_on(&served);
             let answer = json_of(
                 &caller
-                    .archive_entity(Parameters(archive(
-                        "role:alpha",
-                        "retired",
-                        &writing_as(&caller),
-                    )))
+                    .call(
+                        "archive_entity",
+                        archive("role:alpha", "retired", &writing_as(&caller)),
+                    )
                     .await
                     .unwrap(),
             );

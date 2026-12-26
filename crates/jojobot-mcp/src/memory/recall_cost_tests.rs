@@ -12,17 +12,17 @@
 //! its world: a write at a time costs minutes at this size. Every claim body is
 //! the body of one claim written through the verbs.
 
+use crate::harness::with_args;
+use serde_json::json;
 use std::sync::Arc;
 
 use crate::harness::{Served, handler_on_searching, json_of, writing_as};
-use crate::memory::recall::{FollowArgs, KeyFilterArgs, RecallArgs};
 use crate::memory::testing::SpySearch;
 use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_events};
 use jojobot_domain::log::claims::{ClaimEvent, emit, import};
 use jojobot_domain::log::{Event, ObjectId, RecordId};
 use jojobot_domain::memory::WriteClass;
 use jojobot_domain::memory::{EntityId, Fact, Guarded, NewEntity, NewFact};
-use rmcp::handler::server::wrapper::Parameters;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
@@ -274,90 +274,44 @@ async fn seed(memory: &Served, work: usize) -> World {
 }
 
 /// Each shape: its name, the call, and what its answer must carry.
-fn shapes(world: &World, sid: &str) -> Vec<(&'static str, RecallArgs)> {
-    let base = || RecallArgs {
-        sid: Some(sid.into()),
-        reship: Some(true),
-        ..RecallArgs::default()
-    };
+fn shapes(world: &World, sid: &str) -> Vec<(&'static str, serde_json::Value)> {
+    let base = || json!({"sid": sid,"reship": true});
     vec![
         (
             "current handle",
-            RecallArgs {
-                subject: Some(world.subject.clone()),
-                ..base()
-            },
+            with_args(base(), json!({"subject": world.subject.clone()})),
         ),
         (
             "former handle",
-            RecallArgs {
-                subject: Some(world.former.clone()),
-                ..base()
-            },
+            with_args(base(), json!({"subject": world.former.clone()})),
         ),
         (
             "subject+facts",
-            RecallArgs {
-                subject: Some(world.subject.clone()),
-                facts: Some(true),
-                ..base()
-            },
+            with_args(
+                base(),
+                json!({"subject": world.subject.clone(),"facts": true}),
+            ),
         ),
-        (
-            "kind work",
-            RecallArgs {
-                kind: Some("work".into()),
-                ..base()
-            },
-        ),
-        (
-            "kind bot",
-            RecallArgs {
-                kind: Some("bot".into()),
-                ..base()
-            },
-        ),
-        (
-            "kind list",
-            RecallArgs {
-                kind: Some("list".into()),
-                ..base()
-            },
-        ),
+        ("kind work", with_args(base(), json!({"kind": "work"}))),
+        ("kind bot", with_args(base(), json!({"kind": "bot"}))),
+        ("kind list", with_args(base(), json!({"kind": "list"}))),
         (
             "follow in",
-            RecallArgs {
-                subject: Some(world.held_bot.clone()),
-                follow: Some(FollowArgs {
-                    shape: None,
-                    relation: None,
-                    direction: Some("in".into()),
-                    depth: None,
-                    keeping: None,
-                    fits_type: None,
-                }),
-                ..base()
-            },
+            with_args(
+                base(),
+                json!({"subject": world.held_bot.clone(),"follow": {"direction": "in"}}),
+            ),
         ),
         (
             "held bot",
-            RecallArgs {
-                subject: Some(world.held_bot.clone()),
-                ..base()
-            },
+            with_args(base(), json!({"subject": world.held_bot.clone()})),
         ),
         (
             "empty kind",
-            RecallArgs {
-                kind: Some("work".into()),
-                fields: Some(vec![KeyFilterArgs {
-                    key: Some("status".into()),
-                    value: Some("nowhere".into()),
-                    compare: None,
-                    scope: None,
-                }]),
-                ..base()
-            },
+            with_args(
+                base(),
+                json!({"kind": "work","fields": [{"key": "status","value": "nowhere"}]}),
+            ),
         ),
     ]
 }
@@ -404,7 +358,7 @@ async fn recall_cost_by_shape_on_a_production_sized_world() {
     for at in 0..count {
         let args = || shapes(&world, &sid).swap_remove(at).1;
         let name = shapes(&world, &sid)[at].0;
-        let first = json_of(&jojobot.recall(Parameters(args())).await.expect("recall ok"));
+        let first = json_of(&jojobot.call("recall", args()).await.expect("recall ok"));
         carries(name, &first);
         let bytes = first.to_string();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -412,7 +366,7 @@ async fn recall_cost_by_shape_on_a_production_sized_world() {
         let mut times = Vec::with_capacity(RUNS);
         for _ in 0..RUNS {
             let began = Instant::now();
-            let _ = jojobot.recall(Parameters(args())).await.expect("recall ok");
+            let _ = jojobot.call("recall", args()).await.expect("recall ok");
             times.push(began.elapsed());
         }
         times.sort();
@@ -529,18 +483,8 @@ async fn kind_list_plan_reads_require_a_subject_or_explicit_keys() {
     let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
     let sid = writing_as(&jojobot);
     seed(&memory, 128).await;
-    let args = || RecallArgs {
-        kind: Some("list".into()),
-        sid: Some(sid.clone()),
-        reship: Some(true),
-        ..RecallArgs::default()
-    };
-    let browse = json_of(
-        &jojobot
-            .recall(Parameters(args()))
-            .await
-            .expect("lists answer"),
-    );
+    let args = || json!({"kind": "list","sid": sid.clone(),"reship": true});
+    let browse = json_of(&jojobot.call("recall", args()).await.expect("lists answer"));
     let pointer = &browse["objects"][0]["plan"];
     let how = pointer["how_to_read"]
         .as_str()
@@ -555,20 +499,19 @@ async fn kind_list_plan_reads_require_a_subject_or_explicit_keys() {
     }
     let explicit = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                keys: Some(vec!["plan".into()]),
-                ..args()
-            }))
+            .call("recall", with_args(args(), json!({"keys": ["plan"]})))
             .await
             .expect("an explicit plan answers"),
     );
     let subject = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                kind: None,
-                subject: Some(numbered("list", "epsilon", 0)),
-                ..args()
-            }))
+            .call(
+                "recall",
+                with_args(
+                    args(),
+                    json!({"kind": null,"subject": numbered("list", "epsilon", 0)}),
+                ),
+            )
             .await
             .expect("a subject plan answers"),
     );
@@ -593,14 +536,7 @@ async fn list_browse_read_builds_stay_constant(key: Option<&str>) {
         seed(&memory, size).await;
         State::reset_read_builds();
         let answer = jojobot
-            .recall(Parameters(RecallArgs {
-                kind: Some("list".into()),
-                keys: key.map(|key| vec![key.into()]),
-                ticks: (key == Some("ticks")).then_some(true),
-                sid: Some(sid),
-                reship: Some(true),
-                ..RecallArgs::default()
-            }))
+            .call("recall", json!({"kind": "list","keys": key.map(|key| vec![key]),"ticks": (key == Some("ticks")).then_some(true),"sid": sid,"reship": true}))
             .await
             .expect("lists answer");
         costs.push(State::read_builds());
@@ -668,7 +604,11 @@ async fn explicit_list_plan_keeps_due_overdue_and_ready_work() {
     }
     let mut plans = Vec::new();
     for (subject, kind, keys) in [
-        (None, Some("list".into()), Some(vec!["plan".into()])),
+        (
+            None,
+            Some("list".to_string()),
+            Some(vec!["plan".to_string()]),
+        ),
         (Some(numbered("list", "epsilon", 0)), None, None),
         (
             Some(numbered("list", "epsilon", 0)),
@@ -678,14 +618,7 @@ async fn explicit_list_plan_keeps_due_overdue_and_ready_work() {
     ] {
         let body = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    subject,
-                    kind,
-                    keys,
-                    sid: Some(sid.clone()),
-                    reship: Some(true),
-                    ..RecallArgs::default()
-                }))
+                .call("recall", json!({"subject": subject,"kind": kind,"keys": keys,"sid": sid.clone(),"reship": true}))
                 .await
                 .expect("the explicit plan answers"),
         );

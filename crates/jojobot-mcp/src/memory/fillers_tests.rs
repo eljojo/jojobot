@@ -18,9 +18,10 @@ async fn a_record_filed_under_a_run_with_no_session_row_names_the_bot_that_filed
     make_bot(&jojobot, "gamma").await;
     let thread = EntityId("thread:alpha".into());
     jojobot
-        .add_entity(rmcp::handler::server::wrapper::Parameters(
+        .call(
+            "add_entity",
             crate::memory::testing::add_args("thread", thread.as_str(), "Fillers Room"),
-        ))
+        )
         .await
         .expect("the thread is added");
     let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
@@ -79,9 +80,10 @@ async fn a_record_filed_under_the_run_of_a_folded_bot_names_its_survivor() {
     }
     let thread = EntityId("thread:beta".into());
     jojobot
-        .add_entity(rmcp::handler::server::wrapper::Parameters(
+        .call(
+            "add_entity",
             crate::memory::testing::add_args("thread", thread.as_str(), "Fillers Fold"),
-        ))
+        )
         .await
         .expect("the thread is added");
     let run = crate::session::testing::seed_run(

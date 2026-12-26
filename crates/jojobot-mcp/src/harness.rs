@@ -11,9 +11,9 @@
 use super::*;
 use crate::memory::testing::{SpySearch, add_args};
 use jojobot_domain::log::mail::Mail;
+use serde_json::json;
 
 use jojobot_domain::teaching::testing::InMemoryTeachings;
-use rmcp::handler::server::wrapper::Parameters;
 
 /// **The identity a fixture writes as.** Every memory write needs one now, and
 /// nearly every test here performs a write as an ordinary identified caller —
@@ -1316,6 +1316,47 @@ pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
 /// it is not handed the raw input, so its receipt is not narrowed to it, and the
 /// layers the dispatch adds are not there. A case about those sends a whole request.
 impl Jojobot {
+    /// One of the four writes that narrow their receipt, with the raw input
+    /// the router records beside the decoded arguments.
+    pub(crate) async fn call_with_input(
+        &self,
+        verb: &str,
+        arguments: serde_json::Value,
+        input: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Answer, McpError> {
+        match verb {
+            "add_entity" => {
+                let mut args: rmcp::handler::server::wrapper::Parameters<
+                    crate::memory::add_entity::AddEntityArgs,
+                > = decoded(verb, arguments);
+                args.0.receipt_input = Some(input);
+                Box::pin(self.add_entity(args)).await
+            }
+            "capture" => {
+                let mut args: rmcp::handler::server::wrapper::Parameters<
+                    crate::memory::capture::CaptureArgs,
+                > = decoded(verb, arguments);
+                args.0.receipt_input = Some(input);
+                Box::pin(self.capture(args)).await
+            }
+            "update_fact" => {
+                let mut args: rmcp::handler::server::wrapper::Parameters<
+                    crate::memory::update_fact::UpdateFactArgs,
+                > = decoded(verb, arguments);
+                args.0.receipt_input = Some(input);
+                Box::pin(self.update_fact(args)).await
+            }
+            "update_entity" => {
+                let mut args: rmcp::handler::server::wrapper::Parameters<
+                    crate::memory::update_entity::UpdateEntityArgs,
+                > = decoded(verb, arguments);
+                args.0.receipt_input = Some(input);
+                Box::pin(self.update_entity(args)).await
+            }
+            _ => panic!("{verb}: this verb takes no raw input"),
+        }
+    }
+
     pub(crate) async fn call(
         &self,
         verb: &str,
@@ -1379,6 +1420,15 @@ impl Jojobot {
             _ => panic!("{verb} is not a tool"),
         }
     }
+}
+
+/// The arguments a tool publishes to a caller.
+pub(crate) fn published_schema(verb: &str) -> serde_json::Value {
+    let tools = Jojobot::tool_router();
+    let tool = tools
+        .get(verb)
+        .unwrap_or_else(|| panic!("{verb} is not a tool"));
+    serde_json::to_value(&tool.input_schema).expect("the schema serialises")
 }
 
 fn decoded<T: serde::de::DeserializeOwned>(
@@ -1542,10 +1592,10 @@ pub(crate) async fn make_bot(jojobot: &Jojobot, slug: &str) {
     // works in both.
     let sid = writing_as(jojobot);
     let result = jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            sid: Some(sid),
-            ..add_args("bot", slug, slug)
-        }))
+        .call(
+            "add_entity",
+            with_args(add_args("bot", slug, slug), json!({"sid": sid})),
+        )
         .await
         .expect("add_entity call ok");
     // **A blocked write is a SUCCESSFUL result**, so `.expect` alone let a
@@ -1596,24 +1646,7 @@ pub(crate) async fn seed_bot_in(served: &Served, slug: &str) {
 pub(crate) async fn boot_on(jojobot: &Jojobot, name: &str, today: &str) -> serde_json::Value {
     json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                today: Some(today.into()),
-                bot: Some(name.into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: None,
-                sid: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({"today": today,"bot": name}))
             .await
             .expect("the boot call is ok"),
     )
@@ -1629,24 +1662,10 @@ pub(crate) async fn boot_in_zone(
 ) -> serde_json::Value {
     json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: Some(timezone.into()),
-                today: today.map(str::to_string),
-                bot: Some(name.into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: None,
-                sid: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call(
+                "start_here",
+                json!({"timezone": timezone,"today": today.map(str::to_string),"bot": name}),
+            )
             .await
             .expect("the boot call is ok"),
     )
@@ -1655,24 +1674,7 @@ pub(crate) async fn boot_in_zone(
 pub(crate) async fn boot(jojobot: &Jojobot, name: &str) -> serde_json::Value {
     json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                today: None,
-                bot: Some(name.into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: None,
-                sid: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({"bot": name}))
             .await
             .expect("the boot call is ok"),
     )
@@ -1687,24 +1689,7 @@ pub(crate) async fn boot_answering(
     let answer = &resume_answer(jojobot, answer);
     json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                today: None,
-                bot: Some(name.into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: Some(answer.into()),
-                sid: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({"bot": name,"resume": answer}))
             .await
             .expect("the boot call is ok"),
     )
@@ -1736,24 +1721,7 @@ pub(crate) async fn boot_answering_dated(
     let answer = &resume_answer(jojobot, answer);
     json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: timezone.map(str::to_string),
-                today: today.map(str::to_string),
-                bot: Some(name.into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: Some(answer.into()),
-                sid: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({"timezone": timezone.map(str::to_string),"today": today.map(str::to_string),"bot": name,"resume": answer}))
             .await
             .expect("the boot call is ok"),
     )
@@ -1819,24 +1787,10 @@ pub(crate) async fn booted_in(
     let resume = resume.map(|answer| resume_answer(jojobot, answer));
     let body = json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: Some(zone.into()),
-                bot: Some(name.into()),
-                brief: Some(true),
-                skill: None,
-                section: None,
-                resume,
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call(
+                "start_here",
+                json!({"timezone": zone,"bot": name,"brief": true,"resume": resume}),
+            )
             .await
             .expect("the boot call is ok"),
     );
@@ -1897,7 +1851,6 @@ mod log_boot_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::capture::CaptureArgs;
     use crate::memory::testing::*;
 
     /// **The shipped keys, asked of one handler**: a key that holds a handle
@@ -1907,13 +1860,14 @@ mod tests {
     async fn holds_the_shipped_keys(jojobot: &Jojobot, label: &str) {
         ensure(jojobot, "work:phi").await;
         ensure(jojobot, "person:lisa").await;
-        let said = |key: &str, value: &str| CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: Some([(key.to_string(), value.to_string())].into_iter().collect()),
-            ..capture_args("work:phi", "a value for the guard to judge")
+        let said = |key: &str, value: &str| {
+            with_args(
+                capture_args("work:phi", "a value for the guard to judge"),
+                json!({"provenance": "testimony","sets": {(key.to_string()): value.to_string()}}),
+            )
         };
         let refused = jojobot
-            .capture(Parameters(said("owner", "not a handle")))
+            .call("capture", said("owner", "not a handle"))
             .await
             .expect("capture call ok");
         let refused = json_of(&refused);
@@ -1936,7 +1890,7 @@ mod tests {
         // A status word outside the five lands, and the answer names it.
         let landed = json_of(
             &jojobot
-                .capture(Parameters(said("status", "nonsense")))
+                .call("capture", said("status", "nonsense"))
                 .await
                 .expect("capture call ok"),
         );
@@ -1954,7 +1908,7 @@ mod tests {
         // One inside the five lands with nothing to say.
         let quiet = json_of(
             &jojobot
-                .capture(Parameters(said("status", "now")))
+                .call("capture", said("status", "now"))
                 .await
                 .expect("capture call ok"),
         );
@@ -1999,19 +1953,16 @@ mod tests {
         subject: &str,
         fields: &[(&str, &str)],
     ) -> serde_json::Value {
-        let sent = CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: Some(
-                fields
+        let sent = with_args(
+            capture_args(subject, "where the project stands"),
+            json!({"provenance": "testimony","sets": (fields
                     .iter()
                     .map(|(key, value)| (key.to_string(), value.to_string()))
-                    .collect(),
-            ),
-            ..capture_args(subject, "where the project stands")
-        };
+                    .collect::<std::collections::BTreeMap<_, _>>())}),
+        );
         json_of(
             &jojobot
-                .capture(Parameters(sent))
+                .call("capture", sent)
                 .await
                 .expect("capture call ok"),
         )
@@ -2077,10 +2028,13 @@ mod tests {
 
         // A project filed under it is held to that list.
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                parent: Some("project:atlas".into()),
-                ..add_args("project", "the-shed", "The Shed")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("project", "the-shed", "The Shed"),
+                    json!({"parent": "project:atlas"}),
+                ),
+            )
             .await
             .expect("add_entity call ok");
         let inherited = project_write(jojobot, "project:the-shed", &[("status", "inbox")]).await;
@@ -2114,4 +2068,17 @@ mod tests {
             holds_the_project_columns(&jojobot, label).await;
         }
     }
+}
+
+/// `base` with the keys of `changes` in place of its own.
+pub(crate) fn with_args(
+    mut base: serde_json::Value,
+    changes: serde_json::Value,
+) -> serde_json::Value {
+    let (Some(arguments), serde_json::Value::Object(changes)) = (base.as_object_mut(), changes)
+    else {
+        panic!("the arguments of a tool are an object");
+    };
+    arguments.extend(changes);
+    base
 }

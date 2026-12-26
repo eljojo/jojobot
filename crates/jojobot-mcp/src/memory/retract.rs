@@ -214,9 +214,10 @@ fn what_a_retraction_left_standing(address: &FactAddress, built_on: &[Fact]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
-    use crate::memory::recall::FollowArgs;
     use crate::memory::testing::{ensure, recall_args};
+    use serde_json::json;
 
     /// **Taking a claim back says what still stands, and the same case proves
     /// the sentence true.**
@@ -251,39 +252,22 @@ mod tests {
         let sid = writing_as(&jojobot);
         ensure(&jojobot, "event:birthday-party").await;
         ensure(&jojobot, "person:beta").await;
-        let attending = |who: &str, said: &str| CaptureArgs {
-            sid: Some(sid.clone()),
-            shape: Some("attendance".into()),
-            object: Some("event:birthday-party".into()),
-            ..capture_args(who, said)
+        let attending = |who: &str, said: &str| {
+            with_args(
+                capture_args(who, said),
+                json!({"sid": sid.clone(),"shape": "attendance","object": "event:birthday-party"}),
+            )
         };
         capture_ok(&jojobot, attending("person:alpha", "was at the party")).await;
         let withdrawn = capture_ok(&jojobot, attending("person:beta", "was at the party")).await;
         jojobot
-            .retract(Parameters(RetractArgs {
-                request_id: None,
-                address: address_of(&withdrawn),
-                reason: Some("was somewhere else that day".into()),
-                sid: Some(sid.clone()),
-                recorded_at: None,
-            }))
+            .call("retract", json!({"address": address_of(&withdrawn),"reason": "was somewhere else that day","sid": sid.clone()}))
             .await
             .expect("the retraction lands");
 
         let walked = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    follow: Some(FollowArgs {
-                        shape: Some("attendance".into()),
-                        relation: None,
-                        direction: Some("in".into()),
-                        depth: None,
-                        keeping: None,
-                        fits_type: None,
-                    }),
-                    sid: Some(sid.clone()),
-                    ..recall_args("event:birthday-party")
-                }))
+                .call("recall", with_args(recall_args("event:birthday-party"), json!({"follow": {"shape": "attendance","direction": "in"},"sid": sid.clone()})))
                 .await
                 .expect("a walk from the party"),
         );
@@ -313,25 +297,17 @@ mod tests {
         ensure(&jojobot, "place:shelbyville").await;
         let claim = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid.clone()),
-                shape: Some("location".into()),
-                object: Some("place:shelbyville".into()),
-                ..capture_args("person:alpha", "was living in Shelbyville that spring")
-            },
+            with_args(
+                capture_args("person:alpha", "was living in Shelbyville that spring"),
+                json!({"sid": sid.clone(),"shape": "location","object": "place:shelbyville"}),
+            ),
         )
         .await;
         let address = address_of(&claim);
 
         let body = json_of(
             &jojobot
-                .retract(Parameters(RetractArgs {
-                    request_id: None,
-                    address: address.clone(),
-                    reason: Some("he was never there".into()),
-                    sid: Some(sid.clone()),
-                    recorded_at: None,
-                }))
+                .call("retract", json!({"address": address.clone(),"reason": "he was never there","sid": sid.clone()}))
                 .await
                 .expect("the retraction lands"),
         );
@@ -352,30 +328,23 @@ mod tests {
         // caller about work that does not exist.
         let source = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid.clone()),
-                ..capture_args("person:alpha", "the ferry moved to the north pier")
-            },
+            with_args(
+                capture_args("person:alpha", "the ferry moved to the north pier"),
+                json!({"sid": sid.clone()}),
+            ),
         )
         .await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid.clone()),
-                derived_from: Some(address_of(&source)),
-                ..capture_args("person:alpha", "so the crossing is longer")
-            },
+            with_args(
+                capture_args("person:alpha", "so the crossing is longer"),
+                json!({"sid": sid.clone(),"derived_from": address_of(&source)}),
+            ),
         )
         .await;
         let rested_on = json_of(
             &jojobot
-                .retract(Parameters(RetractArgs {
-                    request_id: None,
-                    address: address_of(&source),
-                    reason: Some("the ferry moved back".into()),
-                    sid: Some(sid.clone()),
-                    recorded_at: None,
-                }))
+                .call("retract", json!({"address": address_of(&source),"reason": "the ferry moved back","sid": sid.clone()}))
                 .await
                 .expect("the retraction lands"),
         );
@@ -397,7 +366,7 @@ mod tests {
         // case.** The record is still there, still readable, and marked.
         let read_back = json_of(
             &jojobot
-                .recall(Parameters(recall_args("person:alpha")))
+                .call("recall", recall_args("person:alpha"))
                 .await
                 .expect("recall ok"),
         );
@@ -435,38 +404,31 @@ mod tests {
         let sid = writing_as(&jojobot);
         let source = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid.clone()),
-                ..capture_args("person:alpha", "the ferry moved to the north pier")
-            },
+            with_args(
+                capture_args("person:alpha", "the ferry moved to the north pier"),
+                json!({"sid": sid.clone()}),
+            ),
         )
         .await;
         let unrelated = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid.clone()),
-                ..capture_args("person:alpha", "the bridge is closed on Sundays")
-            },
+            with_args(
+                capture_args("person:alpha", "the bridge is closed on Sundays"),
+                json!({"sid": sid.clone()}),
+            ),
         )
         .await;
         let built = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid.clone()),
-                derived_from: Some(address_of(&source)),
-                ..capture_args("person:alpha", "so the crossing is longer")
-            },
+            with_args(
+                capture_args("person:alpha", "so the crossing is longer"),
+                json!({"sid": sid.clone(),"derived_from": address_of(&source)}),
+            ),
         )
         .await;
 
         let taken_back = jojobot
-            .retract(Parameters(RetractArgs {
-                request_id: None,
-                address: address_of(&source),
-                reason: Some("the ferry moved back".into()),
-                sid: Some(sid.clone()),
-                recorded_at: None,
-            }))
+            .call("retract", json!({"address": address_of(&source),"reason": "the ferry moved back","sid": sid.clone()}))
             .await
             .expect("the retraction lands");
         let body = json_of(&taken_back);
@@ -484,13 +446,10 @@ mod tests {
         // The other retraction: nothing rests on it, and the answer says so
         // rather than leaving the caller to infer it from a missing key.
         let alone = jojobot
-            .retract(Parameters(RetractArgs {
-                request_id: None,
-                address: address_of(&unrelated),
-                reason: Some("it reopened".into()),
-                sid: Some(sid),
-                recorded_at: None,
-            }))
+            .call(
+                "retract",
+                json!({"address": address_of(&unrelated),"reason": "it reopened","sid": sid}),
+            )
             .await
             .expect("the retraction lands");
         let body = json_of(&alone);
@@ -520,10 +479,13 @@ mod tests {
             ensure(&healthy, "person:alpha").await;
             let address = a_record(&healthy, "the ferry moved to the north pier").await;
             let Ok(answered) = blind
-                .retract(Parameters(RetractArgs {
-                    sid: Some(sid),
-                    ..retract_args(&address, "the ferry moved back")
-                }))
+                .call(
+                    "retract",
+                    with_args(
+                        retract_args(&address, "the ferry moved back"),
+                        json!({"sid": sid}),
+                    ),
+                )
                 .await
             else {
                 continue;
@@ -558,14 +520,8 @@ mod tests {
         address_of(&capture_ok(jojobot, capture_args("person:alpha", content)).await)
     }
 
-    fn retract_args(address: &str, reason: &str) -> RetractArgs {
-        RetractArgs {
-            request_id: None,
-            address: address.to_string(),
-            reason: Some(reason.to_string()),
-            recorded_at: None,
-            sid: Some(crate::harness::TEST_SID.into()),
-        }
+    fn retract_args(address: &str, reason: &str) -> serde_json::Value {
+        json!({"address": address.to_string(),"reason": reason.to_string(),"sid": crate::harness::TEST_SID})
     }
 
     /// 🚨 **A retraction happens on a day, and the caller says which.**
@@ -586,10 +542,13 @@ mod tests {
         let address = a_record(&jojobot, "the club meets on Tuesdays").await;
         let said = json_of(
             &jojobot
-                .retract(Parameters(RetractArgs {
-                    recorded_at: Some("2026-07-05".into()),
-                    ..retract_args(&address, "it never met on Tuesdays")
-                }))
+                .call(
+                    "retract",
+                    with_args(
+                        retract_args(&address, "it never met on Tuesdays"),
+                        json!({"recorded_at": "2026-07-05"}),
+                    ),
+                )
                 .await
                 .expect("the retraction lands"),
         );
@@ -602,7 +561,7 @@ mod tests {
         let other = a_record(&jojobot, "the club meets on Wednesdays").await;
         let undated = json_of(
             &jojobot
-                .retract(Parameters(retract_args(&other, "it never met then either")))
+                .call("retract", retract_args(&other, "it never met then either"))
                 .await
                 .expect("the retraction lands"),
         );
@@ -625,7 +584,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .retract(Parameters(retract_args(&address, "it was rebooked twice")))
+                .call("retract", retract_args(&address, "it was rebooked twice"))
                 .await
                 .expect("retract ok"),
         );
@@ -666,7 +625,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .retract(Parameters(retract_args(&address, "turns out not")))
+                .call("retract", retract_args(&address, "turns out not"))
                 .await
                 .expect("retract ok"),
         );
@@ -677,10 +636,13 @@ mod tests {
         // …and the mark is on the record a later reader takes.
         let recalled = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    sid: Some(crate::harness::TEST_SID.into()),
-                    ..recall_args("person:alpha")
-                }))
+                .call(
+                    "recall",
+                    with_args(
+                        recall_args("person:alpha"),
+                        json!({"sid": crate::harness::TEST_SID}),
+                    ),
+                )
                 .await
                 .expect("recall ok"),
         );
@@ -700,7 +662,7 @@ mod tests {
         let address = a_record(&jojobot, "it happened").await;
         let taken_back = json_of(
             &jojobot
-                .retract(Parameters(retract_args(&address, "it did not")))
+                .call("retract", retract_args(&address, "it did not"))
                 .await
                 .expect("the first retraction lands"),
         );
@@ -711,7 +673,7 @@ mod tests {
 
         let refused = blocked(
             &jojobot
-                .retract(Parameters(retract_args(&account, "and neither did that")))
+                .call("retract", retract_args(&account, "and neither did that"))
                 .await
                 .expect("a refusal is an answer, not a protocol failure"),
         );
@@ -732,13 +694,13 @@ mod tests {
         let jojobot = handler();
         let address = a_record(&jojobot, "it happened").await;
         jojobot
-            .retract(Parameters(retract_args(&address, "it did not")))
+            .call("retract", retract_args(&address, "it did not"))
             .await
             .expect("the first retraction lands");
 
         let again = blocked(
             &jojobot
-                .retract(Parameters(retract_args(&address, "again")))
+                .call("retract", retract_args(&address, "again"))
                 .await
                 .expect("an answer"),
         );
@@ -752,10 +714,10 @@ mod tests {
 
         let edited = blocked(
             &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    status: Some("active".into()),
-                    ..update_args(&address)
-                }))
+                .call(
+                    "update_fact",
+                    with_args(update_args(&address), json!({"status": "active"})),
+                )
                 .await
                 .expect("an answer"),
         );
@@ -763,10 +725,13 @@ mod tests {
 
         let recalled = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    sid: Some(crate::harness::TEST_SID.into()),
-                    ..recall_args("person:alpha")
-                }))
+                .call(
+                    "recall",
+                    with_args(
+                        recall_args("person:alpha"),
+                        json!({"sid": crate::harness::TEST_SID}),
+                    ),
+                )
                 .await
                 .expect("recall ok"),
         );
@@ -785,14 +750,14 @@ mod tests {
         a_record(&jojobot, "the only record here").await;
 
         let err = jojobot
-            .retract(Parameters(retract_args("not-an-address", "nope")))
+            .call("retract", retract_args("not-an-address", "nope"))
             .await
             .expect_err("a string that is no address is a malformed call");
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
 
         let missed = blocked(
             &jojobot
-                .retract(Parameters(retract_args("person:alpha#f99", "nope")))
+                .call("retract", retract_args("person:alpha#f99", "nope"))
                 .await
                 .expect("an address that names nothing is an answer"),
         );
@@ -819,24 +784,10 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("dev-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -855,10 +806,10 @@ mod tests {
 
         let refused = blocked(
             &jojobot
-                .retract(Parameters(retract_args(
-                    &claim_address,
-                    "trying to clear the way",
-                )))
+                .call(
+                    "retract",
+                    retract_args(&claim_address, "trying to clear the way"),
+                )
                 .await
                 .expect("a refusal is an answer, not a protocol failure"),
         );
@@ -901,10 +852,10 @@ mod tests {
         let jojobot = handler();
         let refused = blocked(
             &jojobot
-                .retract(Parameters(retract_args(
-                    "person:contract-ghost#f1",
-                    "no such thing",
-                )))
+                .call(
+                    "retract",
+                    retract_args("person:contract-ghost#f1", "no such thing"),
+                )
                 .await
                 .expect("a refusal is an answer, not a protocol failure"),
         );
@@ -927,7 +878,7 @@ mod tests {
 
         let refused = blocked(
             &jojobot
-                .retract(Parameters(retract_args(&claim, "trying to clear the way")))
+                .call("retract", retract_args(&claim, "trying to clear the way"))
                 .await
                 .expect("a refusal is an answer, not a protocol failure"),
         );
@@ -943,7 +894,7 @@ mod tests {
 
         let landed = json_of(
             &jojobot
-                .retract(Parameters(retract_args(&ordinary, "it did not happen")))
+                .call("retract", retract_args(&ordinary, "it did not happen"))
                 .await
                 .expect("retract ok"),
         );
@@ -977,10 +928,10 @@ mod tests {
         let before = listings.load(std::sync::atomic::Ordering::SeqCst);
         let landed = json_of(
             &jojobot
-                .retract(Parameters(retract_args(
-                    &address_of(&held),
-                    "it did not happen",
-                )))
+                .call(
+                    "retract",
+                    retract_args(&address_of(&held), "it did not happen"),
+                )
                 .await
                 .expect("retract ok"),
         );
@@ -1007,13 +958,10 @@ mod tests {
 
         let taken_back = json_of(
             &jojobot
-                .retract(Parameters(RetractArgs {
-                    request_id: None,
-                    address: address.clone(),
-                    reason: Some("never happened".into()),
-                    recorded_at: None,
-                    sid: Some(sid),
-                }))
+                .call(
+                    "retract",
+                    json!({"address": address.clone(),"reason": "never happened","sid": sid}),
+                )
                 .await
                 .expect("retract ok"),
         );

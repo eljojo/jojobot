@@ -5,8 +5,9 @@
 //! not hold now.
 
 use super::testing::*;
-use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
+use serde_json::json;
 
 /// Write `key` on `thing:kettle` once per value, in order, and return each receipt.
 async fn written_in_turn(key: &str, values: &[&str]) -> Vec<serde_json::Value> {
@@ -18,10 +19,13 @@ async fn written_in_turn(key: &str, values: &[&str]) -> Vec<serde_json::Value> {
             ensure(&jojobot, value).await;
         }
         let answer = jojobot
-            .capture(Parameters(CaptureArgs {
-                sets: Some([(key.to_string(), value.to_string())].into()),
-                ..capture_args("thing:kettle", "whose go it was")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("thing:kettle", "whose go it was"),
+                    json!({"sets": {(key.to_string()): value.to_string()}}),
+                ),
+            )
             .await
             .expect("capture ok");
         receipts.push(delivered(&jojobot, answer, Some(TEST_SID), "capture").await);

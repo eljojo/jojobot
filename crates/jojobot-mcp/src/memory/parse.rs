@@ -394,6 +394,8 @@ pub(crate) fn parse_date(raw: Option<&str>) -> Result<Option<jiff::civil::Date>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
+    use serde_json::json;
 
     /// **A malformed kind and an undeclared one are refused for different
     /// reasons.** The first never reaches the set; the second is asked of it.
@@ -516,11 +518,13 @@ mod tests {
         // capture, shape with nothing to point at
         let body = blocked(
             &jojobot
-                .capture(Parameters(CaptureArgs {
-                    shape: Some("location".into()),
-                    object: None,
-                    ..capture_args("alpha", "was there")
-                }))
+                .call(
+                    "capture",
+                    with_args(
+                        capture_args("alpha", "was there"),
+                        json!({"shape": "location","object": null}),
+                    ),
+                )
                 .await
                 .expect("a misuse is an answer, not a protocol failure"),
         );
@@ -534,11 +538,13 @@ mod tests {
         // update_fact, an object with no shape to draw it as
         let body = blocked(
             &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    shape: None,
-                    object: Some("place:shelbyville".into()),
-                    ..update_args("person:alpha#1")
-                }))
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args("person:alpha#1"),
+                        json!({"shape": null,"object": "place:shelbyville"}),
+                    ),
+                )
                 .await
                 .expect("a misuse is an answer, not a protocol failure"),
         );
@@ -553,11 +559,13 @@ mod tests {
         // malformed call rather than a combination — the line the orientation
         // essay draws, and this pins that the conversion did not blur it.
         let err = jojobot
-            .capture(Parameters(CaptureArgs {
-                shape: Some("nonsense".into()),
-                object: Some("place:shelbyville".into()),
-                ..capture_args("alpha", "was there")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("alpha", "was there"),
+                    json!({"shape": "nonsense","object": "place:shelbyville"}),
+                ),
+            )
             .await
             .expect_err("a token outside a closed set is malformed");
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
@@ -617,14 +625,12 @@ mod tests {
         // ── capture: every date argument, empty ──────────────────────────
         let blank = capture_ok(
             &jojobot,
-            CaptureArgs {
-                recorded_at: Some(String::new()),
-                // Whitespace, because a client that trimmed nothing sends this
-                // and it is as empty as the one above.
-                happened_at: Some("   ".into()),
-                stale_after: Some(String::new()),
-                ..capture_args("alpha", "the kiln reached temperature")
-            },
+            with_args(
+                capture_args("alpha", "the kiln reached temperature"),
+                json!({"recorded_at": String::new(),// Whitespace, because a client that trimmed nothing sends this
+// and it is as empty as the one above.
+"happened_at": "   ","stale_after": String::new()}),
+            ),
         )
         .await;
         assert_eq!(
@@ -643,12 +649,10 @@ mod tests {
         // ── capture: the same arguments, named ───────────────────────────
         let named = capture_ok(
             &jojobot,
-            CaptureArgs {
-                recorded_at: Some(NAMED.into()),
-                happened_at: Some(NAMED.into()),
-                stale_after: Some(NAMED.into()),
-                ..capture_args("alpha", "the glaze was mixed")
-            },
+            with_args(
+                capture_args("alpha", "the glaze was mixed"),
+                json!({"recorded_at": NAMED,"happened_at": NAMED,"stale_after": NAMED}),
+            ),
         )
         .await;
         assert_eq!(named["recorded_at"], NAMED, "a named date wins: {named}");
@@ -672,13 +676,7 @@ mod tests {
         let address = address_of(&blank);
         let patched = json_of(
             &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    recorded_at: Some(String::new()),
-                    happened_at: Some(String::new()),
-                    stale_after: Some("  ".into()),
-                    keep: Some(true),
-                    ..update_args(&address)
-                }))
+                .call("update_fact", with_args(update_args(&address), json!({"recorded_at": String::new(),"happened_at": String::new(),"stale_after": "  ","keep": true})))
                 .await
                 .expect("update ok"),
         );
@@ -698,11 +696,13 @@ mod tests {
         // ── update_fact: named, then omitted ─────────────────────────────
         let renamed = json_of(
             &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    recorded_at: Some(NAMED.into()),
-                    happened_at: Some(NAMED.into()),
-                    ..update_args(&address)
-                }))
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&address),
+                        json!({"recorded_at": NAMED,"happened_at": NAMED}),
+                    ),
+                )
                 .await
                 .expect("update ok"),
         );
@@ -714,11 +714,13 @@ mod tests {
 
         let untouched = json_of(
             &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    provenance: Some("inference".to_string()),
-                    content: Some("the kiln held temperature".into()),
-                    ..update_args(&address)
-                }))
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&address),
+                        json!({"provenance": "inference","content": "the kiln held temperature"}),
+                    ),
+                )
                 .await
                 .expect("update ok"),
         );
@@ -759,10 +761,10 @@ mod tests {
 
         let blank = capture_ok(
             &jojobot,
-            CaptureArgs {
-                recorded_at: Some(String::new()),
-                ..capture_args("alpha", "the glaze was mixed")
-            },
+            with_args(
+                capture_args("alpha", "the glaze was mixed"),
+                json!({"recorded_at": String::new()}),
+            ),
         )
         .await;
         assert_eq!(
@@ -773,10 +775,10 @@ mod tests {
 
         let named = capture_ok(
             &jojobot,
-            CaptureArgs {
-                recorded_at: Some("2026-03-04".into()),
-                ..capture_args("alpha", "the shelf was loaded")
-            },
+            with_args(
+                capture_args("alpha", "the shelf was loaded"),
+                json!({"recorded_at": "2026-03-04"}),
+            ),
         )
         .await;
         assert_eq!(

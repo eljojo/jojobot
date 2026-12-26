@@ -1,4 +1,5 @@
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
 use jojobot_domain::memory::FactId;
@@ -84,12 +85,10 @@ async fn search_lean_part2_counts_and_pages_distinct_session_passages() {
     for offset in (5..48).step_by(5) {
         let page = answer_args(
             &jojobot,
-            SearchArgs {
-                query: Some("damper".into()),
-                sid: Some(sid.clone()),
-                offset: Some(offset),
-                ..search_args()
-            },
+            with_args(
+                search_args(),
+                json!({"query": "damper","sid": sid.clone(),"offset": offset}),
+            ),
         )
         .await;
         assert_eq!(page["total"], 48, "{page}");
@@ -168,36 +167,32 @@ fn corpus(passage: &str) -> Vec<Hit> {
 async fn answer(jojobot: &Jojobot, query: &str, sid: Option<String>) -> serde_json::Value {
     answer_args(
         jojobot,
-        SearchArgs {
-            query: Some(query.into()),
-            sid,
-            ..search_args()
-        },
+        with_args(search_args(), json!({"query": query,"sid": sid})),
     )
     .await
 }
 
-async fn answer_args(jojobot: &Jojobot, args: SearchArgs) -> serde_json::Value {
+async fn answer_args(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
     let mut input = json!({
-        "query": args.query,
-        "kind": args.kind,
-        "status": args.status,
-        "provenance": args.provenance,
-        "standing": args.standing,
-        "subject": args.subject,
-        "edge": args.edge.map(|edge| json!({"shape": edge.shape, "object": edge.object})),
-        "answers_type": args.answers_type,
-        "fits_type": args.fits_type,
-        "include_mail": args.include_mail,
-        "include_links": args.include_links,
-        "include_history": args.include_history,
-        "limit": args.limit,
-        "offset": args.offset,
-        "details": args.details,
-        "review_marks": args.review_marks,
-        "clock": args.clock,
-        "reship": args.reship,
-        "sid": args.sid,
+        "query": args["query"],
+        "kind": args["kind"],
+        "status": args["status"],
+        "provenance": args["provenance"],
+        "standing": args["standing"],
+        "subject": args["subject"],
+        "edge": args["edge"],
+        "answers_type": args["answers_type"],
+        "fits_type": args["fits_type"],
+        "include_mail": args["include_mail"],
+        "include_links": args["include_links"],
+        "include_history": args["include_history"],
+        "limit": args["limit"],
+        "offset": args["offset"],
+        "details": args["details"],
+        "review_marks": args["review_marks"],
+        "clock": args["clock"],
+        "reship": args["reship"],
+        "sid": args["sid"],
     });
     for key in ["answers_type", "fits_type"] {
         if input[key].is_null() {
@@ -308,11 +303,7 @@ async fn search_lean_measure_fixed_real_queries() {
             set_search_mode(&jojobot, &sid, if token_saving { "on" } else { "off" }).await;
             let body = answer_args(
                 &jojobot,
-                SearchArgs {
-                    query: Some(query.into()),
-                    sid: Some(sid.clone()),
-                    ..search_args()
-                },
+                with_args(search_args(), json!({"query": query,"sid": sid.clone()})),
             )
             .await;
             let matched = body["results"].as_array().unwrap().iter().any(|hit| {
@@ -384,11 +375,7 @@ async fn search_lean_part2_pages_five_and_counts_every_remaining_match() {
     assert_eq!(first["not_shown"]["offset"], 5, "{first}");
     let next = answer_args(
         &jojobot,
-        SearchArgs {
-            query: Some(query.into()),
-            offset: Some(5),
-            ..search_args()
-        },
+        with_args(search_args(), json!({"query": query,"offset": 5})),
     )
     .await;
     assert_eq!(next["count"], 5, "{next}");
@@ -606,7 +593,6 @@ async fn search_lean_part4_teaches_each_note_once_without_spending_anonymous_not
 
 #[tokio::test]
 async fn search_lean_part4_leaves_unrelated_held_news_for_the_next_answer() {
-    use crate::mailboxes::MarkProcessedArgs;
     use crate::mailboxes::testing::{counting_handler, owning, send};
     let (jojobot, _) = counting_handler();
     let sid = owning(&jojobot, "otto").await;
@@ -623,25 +609,19 @@ async fn search_lean_part4_leaves_unrelated_held_news_for_the_next_answer() {
     );
     let other = as_bot(&jojobot, "otto");
     let retired = jojobot
-        .mark_processed(Parameters(MarkProcessedArgs {
-            message_id: id.clone(),
-            message_ids: None,
-            notes: None,
-            sid: Some(other),
-            request_id: None,
-            quarantine: None,
-        }))
+        .call(
+            "mark_processed",
+            json!({"message_id": id.clone(),"sid": other}),
+        )
         .await
         .unwrap();
     assert_eq!(json_of(&retired)["state"], "processed");
     let refused = answer_args(
         &jojobot,
-        SearchArgs {
-            query: Some("damper".into()),
-            answers_type: Some("contract-no-such-type".into()),
-            sid: Some(sid.clone()),
-            ..search_args()
-        },
+        with_args(
+            search_args(),
+            json!({"query": "damper","answers_type": "contract-no-such-type","sid": sid.clone()}),
+        ),
     )
     .await;
     assert_eq!(refused["status"], "blocked", "{refused}");
@@ -706,12 +686,7 @@ async fn search_lean_part4_keeps_news_about_a_hits_parent_and_subject() {
     spy.answer_with(vec![result]);
     for address in &addresses {
         jojobot
-            .update_fact(Parameters(crate::memory::UpdateFactArgs {
-                sid: Some(other.clone()),
-                content: Some("damper after".into()),
-                provenance: Some("inference".into()),
-                ..update_args(address)
-            }))
+            .call("update_fact", with_args(update_args(address), json!({"sid": other.clone(),"content": "damper after","provenance": "inference"})))
             .await
             .unwrap();
     }
@@ -777,12 +752,13 @@ async fn search_lean_part4_keeps_news_about_an_entity_hits_parent() {
         answers: None,
     }]);
     jojobot
-        .update_fact(Parameters(crate::memory::UpdateFactArgs {
-            sid: Some(other),
-            content: Some("damper after".into()),
-            provenance: Some("inference".into()),
-            ..update_args(&address)
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args(&address),
+                json!({"sid": other,"content": "damper after","provenance": "inference"}),
+            ),
+        )
         .await
         .unwrap();
     let body = answer(&jojobot, "damper", Some(sid)).await;
@@ -908,16 +884,16 @@ async fn search_lean_part5_an_empty_type_does_not_spend_unshown_teaching() {
         "{lean}"
     );
     set_search_mode(&jojobot, &sid, "off").await;
-    for (query, kind) in [(None, Some("person".into())), (Some("damper".into()), None)] {
+    for (query, kind) in [
+        (None, Some("person".to_string())),
+        (Some("damper".to_string()), None),
+    ] {
         let narrowed = answer_args(
             &jojobot,
-            SearchArgs {
-                answers_type: Some("trip".into()),
-                query,
-                kind,
-                sid: Some(sid.clone()),
-                ..search_args()
-            },
+            with_args(
+                search_args(),
+                json!({"answers_type": "trip","query": query,"kind": kind,"sid": sid.clone()}),
+            ),
         )
         .await;
         assert_eq!(narrowed["results"], serde_json::json!([]), "{narrowed}");
@@ -932,11 +908,7 @@ async fn search_lean_part5_an_empty_type_does_not_spend_unshown_teaching() {
     }
     let normal = answer_args(
         &jojobot,
-        SearchArgs {
-            answers_type: Some("trip".into()),
-            sid: Some(sid),
-            ..search_args()
-        },
+        with_args(search_args(), json!({"answers_type": "trip","sid": sid})),
     )
     .await;
     let expected = crate::teaching::empty_shipped_type_teaching("trip");
@@ -981,12 +953,9 @@ async fn search_lean_part5_waiting_mail_is_independent_of_the_layer_budget() {
 #[tokio::test]
 async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
     // A spawned transport does not inherit this component case's task-local budget.
-    async fn native_answer_args(jojobot: &Jojobot, args: SearchArgs) -> serde_json::Value {
-        let sid = args.sid.clone();
-        let answer = jojobot
-            .search(Parameters(args))
-            .await
-            .expect("search answers");
+    async fn native_answer_args(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+        let sid = args["sid"].as_str().map(str::to_string);
+        let answer = jojobot.call("search", args).await.expect("search answers");
         crate::harness::delivered(jojobot, answer, sid.as_deref(), "search").await
     }
 
@@ -1010,11 +979,7 @@ async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
             }),
             native_answer_args(
                 &jojobot,
-                SearchArgs {
-                    query: Some("damper".into()),
-                    sid: Some(sid.clone()),
-                    ..search_args()
-                },
+                with_args(search_args(), json!({"query": "damper","sid": sid.clone()})),
             ),
         )
         .await;
@@ -1038,12 +1003,10 @@ async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
             }),
             native_answer_args(
                 &jojobot,
-                SearchArgs {
-                    query: Some("damper".into()),
-                    sid: Some(sid),
-                    offset: Some(1),
-                    ..search_args()
-                },
+                with_args(
+                    search_args(),
+                    json!({"query": "damper","sid": sid,"offset": 1}),
+                ),
             ),
         )
         .await;

@@ -389,38 +389,20 @@ pub(crate) struct HeldRole {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::{capture_args, capture_ok, recall_args};
-    use crate::memory::{CaptureArgs, RecallArgs, UpdateFactArgs};
-    use crate::orientation::start_here::OrientArgs;
     use jojobot_domain::memory::NewEntity;
-    use rmcp::handler::server::wrapper::Parameters;
+    use serde_json::json;
 
-    fn boot(bot: &str, claim: Option<&str>) -> OrientArgs {
-        OrientArgs {
-            agent: None,
-            request_id: None,
-            compacted: None,
-            claim: claim.map(str::to_string),
-            timezone: None,
-            bot: Some(bot.into()),
-            brief: None,
-            skill: None,
-            section: None,
-            resume: Some("new".into()),
-            sid: None,
-            today: None,
-            ask_for_code: None,
-            challenge: None,
-            code: None,
-            offer_code: None,
-        }
+    fn boot(bot: &str, claim: Option<&str>) -> serde_json::Value {
+        json!({"claim": claim.map(str::to_string),"bot": bot,"resume": "new"})
     }
 
     async fn booted(jojobot: &Jojobot, bot: &str, claim: Option<&str>) -> serde_json::Value {
         json_of(
             &jojobot
-                .start_here(Parameters(boot(bot, claim)))
+                .call("start_here", boot(bot, claim))
                 .await
                 .expect("start_here ok"),
         )
@@ -538,13 +520,13 @@ mod tests {
 
         let under_gamma = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    subject: None,
-                    kind: Some("role".into()),
-                    parent: Some("bot:gamma".into()),
-                    facts: None,
-                    ..recall_args("bot:gamma")
-                }))
+                .call(
+                    "recall",
+                    with_args(
+                        recall_args("bot:gamma"),
+                        json!({"subject": null,"kind": "role","parent": "bot:gamma","facts": null}),
+                    ),
+                )
                 .await
                 .expect("recall ok"),
         );
@@ -563,12 +545,13 @@ mod tests {
 
         let every_role = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    subject: None,
-                    kind: Some("role".into()),
-                    facts: None,
-                    ..recall_args("bot:gamma")
-                }))
+                .call(
+                    "recall",
+                    with_args(
+                        recall_args("bot:gamma"),
+                        json!({"subject": null,"kind": "role","facts": null}),
+                    ),
+                )
                 .await
                 .expect("recall ok"),
         );
@@ -620,14 +603,13 @@ mod tests {
         for key in ["holder", "claimed_at"] {
             let refused = blocked(
                 &jojobot
-                    .capture(Parameters(CaptureArgs {
-                        fields: Some(
-                            [(key.to_string(), "anything".to_string())]
-                                .into_iter()
-                                .collect(),
+                    .call(
+                        "capture",
+                        with_args(
+                            capture_args("role:dev-dispatch", "taking the seat by hand"),
+                            json!({"fields": {(key.to_string()): "anything"}}),
                         ),
-                        ..capture_args("role:dev-dispatch", "taking the seat by hand")
-                    }))
+                    )
                     .await
                     .expect("a refusal is an answer"),
             );
@@ -636,14 +618,10 @@ mod tests {
 
         let landed = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [("agent".to_string(), "an-agent-id".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("role:dev-dispatch", "the line records its agent")
-            },
+            with_args(
+                capture_args("role:dev-dispatch", "the line records its agent"),
+                json!({"sets": {"agent": "an-agent-id"}}),
+            ),
         )
         .await;
         assert_ne!(landed["status"], "blocked", "{landed}");
@@ -658,10 +636,11 @@ mod tests {
             .expect("the claim record")
             .address()
             .to_string();
-        let edit = |set: Option<(&str, &str)>, clear: Option<&str>| UpdateFactArgs {
-            fields: set.map(|(k, v)| [(k.to_string(), v.to_string())].into_iter().collect()),
-            clear_fields: clear.map(|k| vec![k.to_string()]),
-            ..crate::memory::testing::update_args(&record)
+        let edit = |set: Option<(&str, &str)>, clear: Option<&str>| {
+            with_args(
+                crate::memory::testing::update_args(&record),
+                json!({"fields": set.map(|(k, v)| [(k.to_string(), v.to_string())].into_iter().collect::<std::collections::BTreeMap<String, String>>()),"clear_fields": clear.map(|k| vec![k.to_string()])}),
+            )
         };
         for args in [
             edit(Some(("holder", "me")), None),
@@ -669,7 +648,7 @@ mod tests {
         ] {
             let refused = blocked(
                 &jojobot
-                    .update_fact(Parameters(args))
+                    .call("update_fact", args)
                     .await
                     .expect("a refusal is an answer"),
             );

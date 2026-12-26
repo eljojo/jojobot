@@ -322,16 +322,12 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
-    use crate::mailboxes::{MarkProcessedArgs, PostMessageArgs};
-    use crate::memory::archive_entity::ArchiveEntityArgs;
-    use crate::memory::merge_entities::MergeArgs;
     use crate::memory::testing::{add_args, capture_args, recall_args, update_args};
-    use crate::memory::{
-        DeclareTypeArgs, RecallArgs, RenameEntityArgs, RetractArgs, SetCharterArgs,
-    };
     use crate::session::probes::{all_runs, runs_of};
     use crate::session::testing::*;
+    use serde_json::json;
 
     /// **A wrap names the state the run left, the closing entry it added and,
     /// when the wrap is the run's first write, the record it brought into
@@ -349,10 +345,10 @@ mod tests {
             async move {
                 json_of(
                     &jojobot
-                        .wrap_session(Parameters(WrapSessionArgs {
-                            story: "Read the plan and stopped.".into(),
-                            sid,
-                        }))
+                        .call(
+                            "wrap_session",
+                            json!({"story": "Read the plan and stopped.","sid": sid}),
+                        )
                         .await
                         .expect("wrap_session ok"),
                 )
@@ -411,24 +407,10 @@ mod tests {
 
         let claimed = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("dev-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -439,24 +421,10 @@ mod tests {
         // bot — the control that tells release from "clear everything".
         let other = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("reviewer-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: Some("new".into()),
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "reviewer-dispatch","bot": "gamma","resume": "new"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -464,10 +432,10 @@ mod tests {
         assert_eq!(other["session"]["claim"]["status"], "taken", "{other}");
 
         jojobot
-            .wrap_session(Parameters(WrapSessionArgs {
-                story: "done with dev-dispatch for now".into(),
-                sid: holder_sid.clone(),
-            }))
+            .call(
+                "wrap_session",
+                json!({"story": "done with dev-dispatch for now","sid": holder_sid.clone()}),
+            )
             .await
             .expect("wrap ok");
 
@@ -477,24 +445,10 @@ mod tests {
         // would meet that unrelated choice rather than a claimant to decide.
         let fresh = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("dev-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: Some("new".into()),
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma","resume": "new"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -507,24 +461,10 @@ mod tests {
         // The other session's own, unrelated role is untouched.
         let rival_on_other = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("reviewer-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: Some("new".into()),
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "reviewer-dispatch","bot": "gamma","resume": "new"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -545,27 +485,10 @@ mod tests {
     async fn a_renewal_after_a_wrap_does_not_lease_the_role_again() {
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
-        let boot = |claim: &str| OrientArgs {
-            agent: None,
-            request_id: None,
-            compacted: None,
-            claim: Some(claim.into()),
-            timezone: None,
-            bot: Some("gamma".into()),
-            brief: None,
-            skill: None,
-            section: None,
-            resume: Some("new".into()),
-            sid: None,
-            today: None,
-            ask_for_code: None,
-            challenge: None,
-            code: None,
-            offer_code: None,
-        };
+        let boot = |claim: &str| json!({"claim": claim,"bot": "gamma","resume": "new"});
         let claimed = json_of(
             &jojobot
-                .start_here(Parameters(boot("dev-dispatch")))
+                .call("start_here", boot("dev-dispatch"))
                 .await
                 .expect("start_here ok"),
         );
@@ -583,17 +506,17 @@ mod tests {
             .await;
         let rival = json_of(
             &jojobot
-                .start_here(Parameters(boot("dev-dispatch")))
+                .call("start_here", boot("dev-dispatch"))
                 .await
                 .expect("start_here ok"),
         );
         assert_lease_was_held(&rival, &holder_name);
 
         jojobot
-            .wrap_session(Parameters(WrapSessionArgs {
-                story: "done".into(),
-                sid: holder_sid.clone(),
-            }))
+            .call(
+                "wrap_session",
+                json!({"story": "done","sid": holder_sid.clone()}),
+            )
             .await
             .expect("wrap ok");
 
@@ -603,7 +526,7 @@ mod tests {
             .await;
         let fresh = json_of(
             &jojobot
-                .start_here(Parameters(boot("dev-dispatch")))
+                .call("start_here", boot("dev-dispatch"))
                 .await
                 .expect("start_here ok"),
         );
@@ -668,10 +591,7 @@ mod tests {
         };
         let retried = json_of(
             &retrying
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: story.into(),
-                    sid,
-                }))
+                .call("wrap_session", json!({"story": story,"sid": sid}))
                 .await
                 .expect("wrap answers"),
         );
@@ -717,10 +637,10 @@ mod tests {
         journal_entry(&jojobot, &first_key, "started").await;
         let first = json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "first story".into(),
-                    sid: first_key,
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "first story","sid": first_key}),
+                )
                 .await
                 .expect("wrap answers"),
         );
@@ -733,35 +653,30 @@ mod tests {
 
         let journaled = json_of(
             &jojobot
-                .journal(Parameters(JournalArgs {
-                    request_id: None,
-                    working_on: None,
-                    entry: "one last change".into(),
-                    focus: None,
-                    sid: key.clone(),
-                }))
+                .call(
+                    "journal",
+                    json!({"entry": "one last change","sid": key.clone()}),
+                )
                 .await
                 .expect("call ok"),
         );
         assert_ne!(journaled["status"], "blocked", "{journaled}");
         let amended = json_of(
             &jojobot
-                .amend_journal(Parameters(
-                    crate::session::amend_journal::AmendJournalArgs {
-                        entry: "one last change, amended".into(),
-                        sid: key.clone(),
-                    },
-                ))
+                .call(
+                    "amend_journal",
+                    json!({"entry": "one last change, amended","sid": key.clone()}),
+                )
                 .await
                 .expect("call ok"),
         );
         assert_ne!(amended["status"], "blocked", "{amended}");
         let second = json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "second story".into(),
-                    sid: key.clone(),
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "second story","sid": key.clone()}),
+                )
                 .await
                 .expect("wrap answers"),
         );
@@ -826,10 +741,10 @@ mod tests {
         journal_entry(&jojobot, &first_key, "started").await;
         let first = json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "first story".into(),
-                    sid: first_key,
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "first story","sid": first_key}),
+                )
                 .await
                 .expect("wrap answers"),
         );
@@ -841,14 +756,11 @@ mod tests {
             .to_string();
         let amend = |entry: &str| {
             let jojobot = jojobot.clone();
-            let args = crate::session::amend_journal::AmendJournalArgs {
-                entry: entry.into(),
-                sid: key.clone(),
-            };
+            let args = json!({"entry": entry,"sid": key.clone()});
             async move {
                 json_of(
                     &jojobot
-                        .amend_journal(Parameters(args))
+                        .call("amend_journal", args)
                         .await
                         .expect("an answer"),
                 )
@@ -894,10 +806,10 @@ mod tests {
         journal_entry(&jojobot, &first_key, "started").await;
         let first = json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "first story".into(),
-                    sid: first_key,
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "first story","sid": first_key}),
+                )
                 .await
                 .expect("wrap answers"),
         );
@@ -928,13 +840,7 @@ mod tests {
         };
         blocked(json_of(
             &later
-                .journal(Parameters(crate::session::JournalArgs {
-                    request_id: None,
-                    working_on: None,
-                    entry: "too late".into(),
-                    focus: None,
-                    sid: key.clone(),
-                }))
+                .call("journal", json!({"entry": "too late","sid": key.clone()}))
                 .await
                 .expect("an answer"),
         ));
@@ -946,19 +852,19 @@ mod tests {
         );
         blocked(json_of(
             &later
-                .amend_journal(Parameters(crate::session::AmendJournalArgs {
-                    entry: "too late, amended".into(),
-                    sid: key.clone(),
-                }))
+                .call(
+                    "amend_journal",
+                    json!({"entry": "too late, amended","sid": key.clone()}),
+                )
                 .await
                 .expect("an answer"),
         ));
         blocked(json_of(
             &later
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "a second story, too late".into(),
-                    sid: key,
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "a second story, too late","sid": key}),
+                )
                 .await
                 .expect("an answer"),
         ));
@@ -983,10 +889,10 @@ mod tests {
         journal_entry(&jojobot, &first_key, "started").await;
         let first = json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "first story".into(),
-                    sid: first_key,
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "first story","sid": first_key}),
+                )
                 .await
                 .expect("wrap answers"),
         );
@@ -1020,13 +926,7 @@ mod tests {
         retry(
             json_of(
                 &later
-                    .journal(Parameters(crate::session::JournalArgs {
-                        request_id: None,
-                        working_on: None,
-                        entry: "too late".into(),
-                        focus: None,
-                        sid: key.clone(),
-                    }))
+                    .call("journal", json!({"entry": "too late","sid": key.clone()}))
                     .await
                     .expect("an answer"),
             ),
@@ -1035,10 +935,10 @@ mod tests {
         retry(
             json_of(
                 &later
-                    .amend_journal(Parameters(crate::session::AmendJournalArgs {
-                        entry: "too late, amended".into(),
-                        sid: key.clone(),
-                    }))
+                    .call(
+                        "amend_journal",
+                        json!({"entry": "too late, amended","sid": key.clone()}),
+                    )
                     .await
                     .expect("an answer"),
             ),
@@ -1047,10 +947,10 @@ mod tests {
         retry(
             json_of(
                 &later
-                    .wrap_session(Parameters(WrapSessionArgs {
-                        story: "a second story, too late".into(),
-                        sid: key.clone(),
-                    }))
+                    .call(
+                        "wrap_session",
+                        json!({"story": "a second story, too late","sid": key.clone()}),
+                    )
                     .await
                     .expect("an answer"),
             ),
@@ -1059,10 +959,13 @@ mod tests {
         retry(
             json_of(
                 &later
-                    .capture(Parameters(CaptureArgs {
-                        sid: Some(key.clone()),
-                        ..capture_args("bot:gamma", "too late")
-                    }))
+                    .call(
+                        "capture",
+                        with_args(
+                            capture_args("bot:gamma", "too late"),
+                            json!({"sid": key.clone()}),
+                        ),
+                    )
                     .await
                     .expect("an answer"),
             ),
@@ -1088,10 +991,10 @@ mod tests {
             journal_entry(&jojobot, &first_key, "started").await;
             let first = json_of(
                 &jojobot
-                    .wrap_session(Parameters(WrapSessionArgs {
-                        story: "first story".into(),
-                        sid: first_key,
-                    }))
+                    .call(
+                        "wrap_session",
+                        json!({"story": "first story","sid": first_key}),
+                    )
                     .await
                     .expect("wrap answers"),
             );
@@ -1109,10 +1012,7 @@ mod tests {
                 .to_string();
             let second = json_of(
                 &jojobot
-                    .wrap_session(Parameters(WrapSessionArgs {
-                        story: second_story.into(),
-                        sid: key,
-                    }))
+                    .call("wrap_session", json!({"story": second_story,"sid": key}))
                     .await
                     .expect("wrap answers"),
             );
@@ -1137,10 +1037,7 @@ mod tests {
         journal_entry(&jojobot, &key, "started").await;
         let wrapped = json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "done".into(),
-                    sid: key,
-                }))
+                .call("wrap_session", json!({"story": "done","sid": key}))
                 .await
                 .expect("wrap answers"),
         );
@@ -1235,13 +1132,7 @@ mod tests {
 
         let started = json_of(
             &jojobot
-                .journal(Parameters(JournalArgs {
-                    request_id: None,
-                    working_on: None,
-                    entry: "read the hand-off".into(),
-                    focus: Some("cutting the codec seam".into()),
-                    sid: sid.clone(),
-                }))
+                .call("journal", json!({"entry": "read the hand-off","focus": "cutting the codec seam","sid": sid.clone()}))
                 .await
                 .expect("journal ok"),
         );
@@ -1254,10 +1145,10 @@ mod tests {
 
         let wrapped = json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "the seam is cut and the suite is green".into(),
-                    sid,
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "the seam is cut and the suite is green","sid": sid}),
+                )
                 .await
                 .expect("wrap ok"),
         );
@@ -1302,23 +1193,17 @@ mod tests {
         let sid = booted(&jojobot, "gamma").await;
         for nth in 0..20 {
             jojobot
-                .journal(Parameters(JournalArgs {
-                    request_id: None,
-                    working_on: None,
-                    entry: format!("beat {nth:02} {}", "w".repeat(1500)),
-                    focus: None,
-                    sid: sid.clone(),
-                }))
+                .call("journal", json!({"entry": format!("beat {nth:02} {}", "w".repeat(1500)),"sid": sid.clone()}))
                 .await
                 .expect("journal ok");
         }
 
         let wrapped = json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "the run is over and the story is told".into(),
-                    sid,
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "the run is over and the story is told","sid": sid}),
+                )
                 .await
                 .expect("wrap ok"),
         );
@@ -1363,23 +1248,17 @@ mod tests {
         let sid = booted(&jojobot, "gamma").await;
         for nth in 0..20 {
             jojobot
-                .journal(Parameters(JournalArgs {
-                    request_id: None,
-                    working_on: None,
-                    entry: format!("beat {nth:02} {}", "w".repeat(1500)),
-                    focus: None,
-                    sid: sid.clone(),
-                }))
+                .call("journal", json!({"entry": format!("beat {nth:02} {}", "w".repeat(1500)),"sid": sid.clone()}))
                 .await
                 .expect("journal ok");
         }
 
         let wrapped = json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "the run is over and the story is told".into(),
-                    sid: sid.clone(),
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "the run is over and the story is told","sid": sid.clone()}),
+                )
                 .await
                 .expect("wrap ok"),
         );
@@ -1420,48 +1299,10 @@ mod tests {
         let reader = booted(&jojobot, "gamma").await;
         let recalled = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    unreviewed: None,
-                    roots: None,
-                    details: None,
-                    view: None,
-                    inputs: None,
-                    subject: Some(format!("session:{session_id}")),
-                    kind: None,
-                    parent: None,
-                    answers_type: None,
-                    fields: None,
-                    expression: None,
-                    scope: None,
-                    order: None,
-                    facts: None,
-                    stood_for: None,
-                    counted: None,
-                    review_marks: None,
-                    status: None,
-                    prose: Some(true),
-                    charter: None,
-                    keys: None,
-                    record_keys: None,
-                    follow: None,
-                    overdue: None,
-                    near: None,
-                    sid: Some(reader),
-                    reship: None,
-                    history: None,
-                    history_record: None,
-                    records: None,
-                    history_most: None,
-                    ticks: None,
-                    ticks_offset: None,
-                    offset: None,
-                    limit: None,
-                    values: None,
-                    values_most: None,
-                    built_on: None,
-                    backing: None,
-                    held: None,
-                }))
+                .call(
+                    "recall",
+                    json!({"subject": format!("session:{session_id}"),"prose": true,"sid": reader}),
+                )
                 .await
                 .expect("recall answers rather than failing the protocol"),
         );
@@ -1484,10 +1325,10 @@ mod tests {
 
         let wrapped = json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "booted, found nothing to do".into(),
-                    sid,
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "booted, found nothing to do","sid": sid}),
+                )
                 .await
                 .expect("wrap ok"),
         );
@@ -1527,22 +1368,19 @@ mod tests {
 
         client
             .call()
-            .journal(Parameters(JournalArgs {
-                request_id: None,
-                working_on: None,
-                entry: "the first run".into(),
-                focus: None,
-                sid: first.clone(),
-            }))
+            .call(
+                "journal",
+                json!({"entry": "the first run","sid": first.clone()}),
+            )
             .await
             .expect("journal ok");
         let wrapped = json_of(
             &client
                 .call()
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "the first run is over".into(),
-                    sid: first.clone(),
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "the first run is over","sid": first.clone()}),
+                )
                 .await
                 .expect("wrap ok"),
         );
@@ -1555,13 +1393,10 @@ mod tests {
         let named = json_of(
             &client
                 .call()
-                .journal(Parameters(JournalArgs {
-                    request_id: None,
-                    working_on: None,
-                    entry: "one more thing".into(),
-                    focus: None,
-                    sid: first.clone(),
-                }))
+                .call(
+                    "journal",
+                    json!({"entry": "one more thing","sid": first.clone()}),
+                )
                 .await
                 .expect("call ok"),
         );
@@ -1576,13 +1411,7 @@ mod tests {
         let next = json_of(
             &client
                 .call()
-                .journal(Parameters(JournalArgs {
-                    request_id: None,
-                    working_on: None,
-                    entry: "the second run".into(),
-                    focus: None,
-                    sid: second,
-                }))
+                .call("journal", json!({"entry": "the second run","sid": second}))
                 .await
                 .expect("journal ok"),
         );
@@ -1615,10 +1444,7 @@ mod tests {
                      `dev` box was empty and there was no slice to build.";
         let body = json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: story.into(),
-                    sid,
-                }))
+                .call("wrap_session", json!({"story": story,"sid": sid}))
                 .await
                 .expect("a wrap as a first write must not error"),
         );
@@ -1643,10 +1469,7 @@ mod tests {
         journal_entry(&jojobot, &sid, "read the hand-off").await;
         let name = run_name(&jojobot, &sid);
         jojobot
-            .wrap_session(Parameters(WrapSessionArgs {
-                story: "done".into(),
-                sid: sid.clone(),
-            }))
+            .call("wrap_session", json!({"story": "done","sid": sid.clone()}))
             .await
             .expect("wrap ok");
 
@@ -1672,13 +1495,10 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .journal(Parameters(JournalArgs {
-                        request_id: None,
-                        working_on: None,
-                        entry: "one more thing".into(),
-                        focus: None,
-                        sid: sid.clone(),
-                    }))
+                    .call(
+                        "journal",
+                        json!({"entry": "one more thing","sid": sid.clone()}),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1687,10 +1507,10 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .amend_journal(Parameters(AmendJournalArgs {
-                        entry: "actually".into(),
-                        sid: sid.clone(),
-                    }))
+                    .call(
+                        "amend_journal",
+                        json!({"entry": "actually","sid": sid.clone()}),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1699,10 +1519,10 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .wrap_session(Parameters(WrapSessionArgs {
-                        story: "done again".into(),
-                        sid: sid.clone(),
-                    }))
+                    .call(
+                        "wrap_session",
+                        json!({"story": "done again","sid": sid.clone()}),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1739,10 +1559,10 @@ mod tests {
             async move {
                 json_of(
                     &jojobot
-                        .capture(Parameters(CaptureArgs {
-                            sid: Some(sid),
-                            ..capture_args("bot:gamma", "a fact")
-                        }))
+                        .call(
+                            "capture",
+                            with_args(capture_args("bot:gamma", "a fact"), json!({"sid": sid})),
+                        )
                         .await
                         .expect("capture call ok"),
                 )
@@ -1771,10 +1591,13 @@ mod tests {
 
         let before = json_of(
             &jojobot
-                .capture(Parameters(CaptureArgs {
-                    sid: Some(sid.clone()),
-                    ..capture_args("bot:gamma", "before the wrap")
-                }))
+                .call(
+                    "capture",
+                    with_args(
+                        capture_args("bot:gamma", "before the wrap"),
+                        json!({"sid": sid.clone()}),
+                    ),
+                )
                 .await
                 .expect("capture call ok"),
         );
@@ -1786,10 +1609,7 @@ mod tests {
         journal_entry(&jojobot, &sid, "read the hand-off").await;
         let name = run_name(&jojobot, &sid);
         jojobot
-            .wrap_session(Parameters(WrapSessionArgs {
-                story: "done".into(),
-                sid: sid.clone(),
-            }))
+            .call("wrap_session", json!({"story": "done","sid": sid.clone()}))
             .await
             .expect("wrap ok");
 
@@ -1811,10 +1631,13 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .capture(Parameters(CaptureArgs {
-                        sid: Some(sid.clone()),
-                        ..capture_args("bot:gamma", "after the wrap")
-                    }))
+                    .call(
+                        "capture",
+                        with_args(
+                            capture_args("bot:gamma", "after the wrap"),
+                            json!({"sid": sid.clone()}),
+                        ),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1823,10 +1646,10 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .update_fact(Parameters(UpdateFactArgs {
-                        sid: Some(sid.clone()),
-                        ..update_args("bot:gamma#f1")
-                    }))
+                    .call(
+                        "update_fact",
+                        with_args(update_args("bot:gamma#f1"), json!({"sid": sid.clone()})),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1835,10 +1658,13 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .add_entity(Parameters(AddEntityArgs {
-                        sid: Some(sid.clone()),
-                        ..add_args("topic", "widgets", "Widgets")
-                    }))
+                    .call(
+                        "add_entity",
+                        with_args(
+                            add_args("topic", "widgets", "Widgets"),
+                            json!({"sid": sid.clone()}),
+                        ),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1847,19 +1673,7 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .put_document(Parameters(crate::memory::PutDocumentArgs {
-                        request_id: None,
-                        document: "document:homer".into(),
-                        markdown: Some("# After the wrap\n".into()),
-                        restore_to: None,
-                        confirmed_by_user: None,
-                        after: None,
-                        provenance: None,
-                        source: None,
-                        source_ref: None,
-                        recorded_at: None,
-                        sid: Some(sid.clone()),
-                    }))
+                    .call("put_document", json!({"document": "document:homer","markdown": "# After the wrap\n","sid": sid.clone()}))
                     .await
                     .expect("call ok"),
             ),
@@ -1868,13 +1682,10 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .archive_entity(Parameters(ArchiveEntityArgs {
-                        request_id: None,
-                        handle: "bot:gamma".into(),
-                        reason: "test".into(),
-                        restore: None,
-                        sid: Some(sid.clone()),
-                    }))
+                    .call(
+                        "archive_entity",
+                        json!({"handle": "bot:gamma","reason": "test","sid": sid.clone()}),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1883,14 +1694,7 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .merge_entities(Parameters(MergeArgs {
-                        request_id: None,
-                        duplicate: "bot:gamma".into(),
-                        survivor: "bot:gamma".into(),
-                        reason: None,
-                        recorded_at: None,
-                        sid: Some(sid.clone()),
-                    }))
+                    .call("merge_entities", json!({"duplicate": "bot:gamma","survivor": "bot:gamma","sid": sid.clone()}))
                     .await
                     .expect("call ok"),
             ),
@@ -1899,16 +1703,10 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .rename_entity(Parameters(RenameEntityArgs {
-                        request_id: None,
-                        handle: "bot:gamma".into(),
-                        to: "gamma2".into(),
-                        parent: None,
-                        recorded_at: None,
-                        override_token: None,
-                        override_reason: None,
-                        sid: Some(sid.clone()),
-                    }))
+                    .call(
+                        "rename_entity",
+                        json!({"handle": "bot:gamma","to": "gamma2","sid": sid.clone()}),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1917,13 +1715,10 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .retract(Parameters(RetractArgs {
-                        request_id: None,
-                        address: "bot:gamma#f1".into(),
-                        reason: None,
-                        recorded_at: None,
-                        sid: Some(sid.clone()),
-                    }))
+                    .call(
+                        "retract",
+                        json!({"address": "bot:gamma#f1","sid": sid.clone()}),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1932,20 +1727,10 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .update_entity(Parameters(UpdateEntityArgs {
-                        receipt_input: None,
-                        reviewed: None,
-                        request_id: None,
-                        handle: "bot:gamma".into(),
-                        name: None,
-                        aliases: None,
-                        source: None,
-                        crm: None,
-                        sets: None,
-                        override_token: None,
-                        override_reason: None,
-                        sid: Some(sid.clone()),
-                    }))
+                    .call(
+                        "update_entity",
+                        json!({"handle": "bot:gamma","sid": sid.clone()}),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1954,12 +1739,10 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .set_charter(Parameters(SetCharterArgs {
-                        request_id: None,
-                        bot: "bot:gamma".into(),
-                        prose: "a new charter".into(),
-                        sid: Some(sid.clone()),
-                    }))
+                    .call(
+                        "set_charter",
+                        json!({"bot": "bot:gamma","prose": "a new charter","sid": sid.clone()}),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1968,15 +1751,10 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .post_message(Parameters(PostMessageArgs {
-                        request_id: None,
-                        to: "gamma".into(),
-                        body: "hi".into(),
-                        sid: sid.clone(),
-                        subject: None,
-                        in_reply_to: None,
-                        supersedes: None,
-                    }))
+                    .call(
+                        "post_message",
+                        json!({"to": "gamma","body": "hi","sid": sid.clone()}),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1985,11 +1763,10 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .mark_processed(Parameters(MarkProcessedArgs {
-                        message_id: "whatever".into(),
-                        sid: Some(sid.clone()),
-                        ..Default::default()
-                    }))
+                    .call(
+                        "mark_processed",
+                        json!({"message_id": "whatever","sid": sid.clone()}),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -1998,15 +1775,10 @@ mod tests {
         refused(
             json_of(
                 &jojobot
-                    .declare_type(Parameters(DeclareTypeArgs {
-                        must: None,
-                        request_id: None,
-                        override_token: None,
-                        override_reason: None,
-                        name: "whatever".into(),
-                        fields: Vec::new(),
-                        sid: Some(sid.clone()),
-                    }))
+                    .call(
+                        "declare_type",
+                        json!({"name": "whatever","fields": [],"sid": sid.clone()}),
+                    )
                     .await
                     .expect("call ok"),
             ),
@@ -2018,10 +1790,10 @@ mod tests {
         // answers, which is what keeps the refusal from reading as an outage.
         let with_the_old_key = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    sid: Some(sid.clone()),
-                    ..recall_args("bot:gamma")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("bot:gamma"), json!({"sid": sid.clone()})),
+                )
                 .await
                 .expect("recall answers rather than failing the protocol"),
         );
@@ -2031,10 +1803,10 @@ mod tests {
         );
         let anonymous = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    sid: None,
-                    ..recall_args("bot:gamma")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("bot:gamma"), json!({"sid": null})),
+                )
                 .await
                 .expect("recall answers rather than failing the protocol"),
         );
@@ -2160,10 +1932,7 @@ mod tests {
         let my_id = mine["session"].as_str().expect("a session id").to_string();
 
         jojobot
-            .wrap_session(Parameters(WrapSessionArgs {
-                story: "wrapping theirs".into(),
-                sid: as_run(&jojobot, "delta", &SessionId(theirs.0.clone())),
-            }))
+            .call("wrap_session", json!({"story": "wrapping theirs","sid": as_run(&jojobot, "delta", &SessionId(theirs.0.clone()))}))
             .await
             .expect("wrap ok");
 
@@ -2194,12 +1963,7 @@ mod tests {
         journal_entry(&jojobot, &sid, "read the hand-off").await;
 
         let story = "built the thing; the close is what failed";
-        let wrap = || {
-            jojobot.wrap_session(Parameters(WrapSessionArgs {
-                story: story.into(),
-                sid: sid.clone(),
-            }))
-        };
+        let wrap = || jojobot.call("wrap_session", json!({"story": story,"sid": sid.clone()}));
         assert!(
             wrap().await.is_err(),
             "the close refused, so the wrap failed"
@@ -2238,12 +2002,7 @@ mod tests {
         journal_entry(&jojobot, &sid, "read the hand-off").await;
 
         let story = "looked at @thing:omega and found nothing";
-        let wrap = || {
-            jojobot.wrap_session(Parameters(WrapSessionArgs {
-                story: story.into(),
-                sid: sid.clone(),
-            }))
-        };
+        let wrap = || jojobot.call("wrap_session", json!({"story": story,"sid": sid.clone()}));
         assert!(
             wrap().await.is_err(),
             "the close refused, so the wrap failed"
@@ -2277,12 +2036,7 @@ mod tests {
         journal_entry(&jojobot, &sid, "read the hand-off").await;
 
         let story = "built the thing; the close is what failed";
-        let wrap = || {
-            jojobot.wrap_session(Parameters(WrapSessionArgs {
-                story: story.into(),
-                sid: sid.clone(),
-            }))
-        };
+        let wrap = || jojobot.call("wrap_session", json!({"story": story,"sid": sid.clone()}));
         assert!(
             wrap().await.is_err(),
             "the close refused, so the wrap failed"
@@ -2316,24 +2070,10 @@ mod tests {
     async fn claiming(jojobot: &Jojobot, bot: &str, role: &str) -> String {
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some(role.into()),
-                    timezone: None,
-                    bot: Some(bot.into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: Some("new".into()),
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": role,"bot": bot,"resume": "new"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -2344,10 +2084,10 @@ mod tests {
     async fn wrapped(jojobot: &Jojobot, sid: String) -> serde_json::Value {
         json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "done with the dispatch for now".into(),
-                    sid,
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "done with the dispatch for now","sid": sid}),
+                )
                 .await
                 .expect("wrap ok"),
         )

@@ -131,6 +131,7 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::session::testing::with_sessions;
+    use serde_json::json;
 
     async fn fetch(jojobot: &Jojobot, bot: &str, sid: Option<String>) -> serde_json::Value {
         fetch_with(jojobot, Some(bot), sid, |_| {}).await
@@ -141,30 +142,13 @@ mod tests {
         jojobot: &Jojobot,
         bot: Option<&str>,
         sid: Option<String>,
-        set: impl FnOnce(&mut OrientArgs),
+        set: impl FnOnce(&mut serde_json::Value),
     ) -> serde_json::Value {
-        let mut args = OrientArgs {
-            agent: None,
-            request_id: None,
-            compacted: None,
-            claim: None,
-            timezone: None,
-            bot: bot.map(Into::into),
-            brief: None,
-            skill: Some("evidence".into()),
-            section: None,
-            resume: None,
-            sid,
-            today: None,
-            ask_for_code: None,
-            challenge: None,
-            code: None,
-            offer_code: None,
-        };
+        let mut args = json!({"bot": bot,"skill": "evidence","sid": sid});
         set(&mut args);
         json_of(
             &jojobot
-                .start_here(Parameters(args))
+                .call("start_here", args)
                 .await
                 .expect("start_here ok"),
         )
@@ -230,10 +214,10 @@ mod tests {
         let (jojobot, _, _) = two_bots().await;
         let finished = booted(&jojobot, "gamma").await;
         jojobot
-            .wrap_session(Parameters(crate::session::wrap_session::WrapSessionArgs {
-                story: "done".into(),
-                sid: finished.clone(),
-            }))
+            .call(
+                "wrap_session",
+                json!({"story": "done","sid": finished.clone()}),
+            )
             .await
             .expect("wrap ok");
         assert_refused(&fetch(&jojobot, "gamma", Some(finished)).await);
@@ -248,30 +232,27 @@ mod tests {
 
     /// One boot argument per class, each set to a value that would act if the
     /// call booted.
-    type Set = Box<dyn Fn(&mut OrientArgs)>;
+    type Set = Box<dyn Fn(&mut serde_json::Value)>;
 
     fn dropped_classes() -> Vec<(&'static str, Set)> {
         vec![
-            ("claim", Box::new(|a| a.claim = Some("role-x".into()))),
-            ("resume", Box::new(|a| a.resume = Some("new".into()))),
-            ("ask_for_code", Box::new(|a| a.ask_for_code = Some(true))),
-            ("challenge", Box::new(|a| a.challenge = Some("ch-x".into()))),
-            ("code", Box::new(|a| a.code = Some("123456".into()))),
+            ("claim", Box::new(|a| a["claim"] = "role-x".into())),
+            ("resume", Box::new(|a| a["resume"] = "new".into())),
             (
-                "offer_code",
-                Box::new(|a| a.offer_code = Some("oc-x".into())),
+                "ask_for_code",
+                Box::new(|a| a["ask_for_code"] = true.into()),
             ),
+            ("challenge", Box::new(|a| a["challenge"] = "ch-x".into())),
+            ("code", Box::new(|a| a["code"] = "123456".into())),
+            ("offer_code", Box::new(|a| a["offer_code"] = "oc-x".into())),
             (
                 "timezone",
-                Box::new(|a| a.timezone = Some("Europe/Paris".into())),
+                Box::new(|a| a["timezone"] = "Europe/Paris".into()),
             ),
-            ("today", Box::new(|a| a.today = Some("2026-01-02".into()))),
-            ("brief", Box::new(|a| a.brief = Some(true))),
-            (
-                "request_id",
-                Box::new(|a| a.request_id = Some("req-x".into())),
-            ),
-            ("section", Box::new(|a| a.section = Some("opening".into()))),
+            ("today", Box::new(|a| a["today"] = "2026-01-02".into())),
+            ("brief", Box::new(|a| a["brief"] = true.into())),
+            ("request_id", Box::new(|a| a["request_id"] = "req-x".into())),
+            ("section", Box::new(|a| a["section"] = "opening".into())),
         ]
     }
 
@@ -322,8 +303,8 @@ mod tests {
                 continue;
             }
             let refused = fetch_with(&jojobot, None, None, |a| {
-                a.skill = None;
-                a.section = Some("opening".into());
+                a["skill"] = serde_json::Value::Null;
+                a["section"] = "opening".into();
                 set(a)
             })
             .await;
@@ -344,10 +325,10 @@ mod tests {
         let (jojobot, _, _) = two_bots().await;
         let finished = booted(&jojobot, "gamma").await;
         jojobot
-            .wrap_session(Parameters(crate::session::wrap_session::WrapSessionArgs {
-                story: "done".into(),
-                sid: finished.clone(),
-            }))
+            .call(
+                "wrap_session",
+                json!({"story": "done","sid": finished.clone()}),
+            )
             .await
             .expect("wrap ok");
         let own = match jojobot.caller(Some(&finished)) {

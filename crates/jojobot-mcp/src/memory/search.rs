@@ -920,8 +920,10 @@ pub(crate) fn matching_note(query: &search::SearchQuery, with_note: bool) -> ser
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use serde_json::json;
 
     use jojobot_domain::memory::{Boot, FactId};
     use jojobot_domain::teaching::testing::InMemoryTeachings;
@@ -947,11 +949,10 @@ mod tests {
             let jojobot = handler_with(Arc::new(SpySearch::answering(hits)));
             let body = json_of(
                 &jojobot
-                    .search(Parameters(SearchArgs {
-                        query: Some("x".into()),
-                        limit: Some(1_000),
-                        ..search_args()
-                    }))
+                    .call(
+                        "search",
+                        with_args(search_args(), json!({"query": "x","limit": 1_000})),
+                    )
                     .await
                     .expect("search ok"),
             );
@@ -1079,10 +1080,10 @@ mod tests {
 
         let found = json_of(
             &jojobot
-                .search(Parameters(SearchArgs {
-                    answers_type: Some("roster".into()),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(search_args(), json!({"answers_type": "roster"})),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -1116,10 +1117,13 @@ mod tests {
 
         let found = json_of(
             &jojobot
-                .search(Parameters(SearchArgs {
-                    answers_type: Some("always-shipped-search".into()),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"answers_type": "always-shipped-search"}),
+                    ),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -1155,11 +1159,13 @@ mod tests {
     /// An answer of exactly `n` hits, from a session that is `sid`.
     async fn searched_with(jojobot: &Jojobot, sid: &str) -> serde_json::Value {
         let answer = jojobot
-            .search(Parameters(SearchArgs {
-                query: Some("committee meets".into()),
-                sid: Some(sid.into()),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(
+                    search_args(),
+                    json!({"query": "committee meets","sid": sid}),
+                ),
+            )
             .await
             .expect("search ok");
         delivered(jojobot, answer, Some(sid), "search").await
@@ -1244,10 +1250,10 @@ mod tests {
         for which in ["first", "second"] {
             let answer = json_of(
                 &jojobot
-                    .search(Parameters(SearchArgs {
-                        query: Some("committee meets".into()),
-                        ..search_args()
-                    }))
+                    .call(
+                        "search",
+                        with_args(search_args(), json!({"query": "committee meets"})),
+                    )
                     .await
                     .expect("search ok"),
             );
@@ -1266,14 +1272,15 @@ mod tests {
     /// not ask for mail carries no such claim, since it searched none.
     #[tokio::test]
     async fn a_mail_search_says_which_boxes_it_never_searches() {
-        let ask = |include_mail: bool| SearchArgs {
-            query: Some("kiln".into()),
-            include_mail: Some(include_mail),
-            ..search_args()
+        let ask = |include_mail: bool| {
+            with_args(
+                search_args(),
+                json!({"query": "kiln","include_mail": include_mail}),
+            )
         };
         let with_mail = json_of(
             &handler_with(Arc::new(SpySearch::answering(Vec::new())))
-                .search(Parameters(ask(true)))
+                .call("search", ask(true))
                 .await
                 .expect("search ok"),
         );
@@ -1299,7 +1306,7 @@ mod tests {
         // it claims nothing about whose box it left out.
         let without = json_of(
             &handler_with(Arc::new(SpySearch::answering(Vec::new())))
-                .search(Parameters(ask(false)))
+                .call("search", ask(false))
                 .await
                 .expect("search ok"),
         );
@@ -1322,11 +1329,13 @@ mod tests {
         for (asked, wanted) in [(None, false), (Some(false), false), (Some(true), true)] {
             let spy = Arc::new(SpySearch::default());
             handler_with(spy.clone())
-                .search(Parameters(SearchArgs {
-                    query: Some("damper".into()),
-                    include_mail: asked,
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "damper","include_mail": asked}),
+                    ),
+                )
                 .await
                 .expect("search ok");
             assert_eq!(
@@ -1346,11 +1355,13 @@ mod tests {
         for (asked, wanted) in [(None, false), (Some(false), false), (Some(true), true)] {
             let spy = Arc::new(SpySearch::default());
             handler_with(spy.clone())
-                .search(Parameters(SearchArgs {
-                    query: Some("damper".into()),
-                    include_history: asked,
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "damper","include_history": asked}),
+                    ),
+                )
                 .await
                 .expect("search ok");
             assert_eq!(
@@ -1368,23 +1379,7 @@ mod tests {
         let spy = Arc::new(SpySearch::default());
         let jojobot = handler_with(spy.clone());
         jojobot
-            .search(Parameters(SearchArgs {
-                query: Some("winter".into()),
-                kind: Some("person".into()),
-                status: Some("archived".into()),
-                provenance: Some("testimony".into()),
-                standing: Some("open".into()),
-                subject: Some("person:alpha".into()),
-                edge: Some(EdgeFilterArgs {
-                    shape: Some("location".into()),
-                    object: "place:shelbyville".into(),
-                }),
-                include_mail: Some(false),
-                include_history: Some(false),
-                limit: Some(5),
-                clock: Some("happened_at".into()),
-                ..search_args()
-            }))
+            .call("search", with_args(search_args(), json!({"query": "winter","kind": "person","status": "archived","provenance": "testimony","standing": "open","subject": "person:alpha","edge": {"shape": "location","object": "place:shelbyville"},"include_mail": false,"include_history": false,"limit": 5,"clock": "happened_at"})))
             .await
             .expect("search ok");
 
@@ -1420,14 +1415,7 @@ mod tests {
         for word in ["connection", "relatedTo"] {
             let spy = Arc::new(SpySearch::default());
             handler_with(spy.clone())
-                .search(Parameters(SearchArgs {
-                    edge: Some(EdgeFilterArgs {
-                        shape: Some(word.into()),
-                        object: "person:nelson".into(),
-                    }),
-                    query: Some("winter".into()),
-                    ..search_args()
-                }))
+                .call("search", with_args(search_args(), json!({"edge": {"shape": word,"object": "person:nelson"},"query": "winter"})))
                 .await
                 .expect("search ok");
             let edge = spy.query().edge.expect("the edge filter must survive");
@@ -1441,13 +1429,13 @@ mod tests {
     async fn a_shapeless_edge_filter_and_the_default_limit_reach_the_port() {
         let spy = Arc::new(SpySearch::default());
         handler_with(spy.clone())
-            .search(Parameters(SearchArgs {
-                edge: Some(EdgeFilterArgs {
-                    shape: None,
-                    object: "event:krusty-fest".into(),
-                }),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(
+                    search_args(),
+                    json!({"edge": {"object": "event:krusty-fest"}}),
+                ),
+            )
             .await
             .expect("search ok");
         let query = spy.query();
@@ -1461,7 +1449,7 @@ mod tests {
     async fn search_with_neither_text_nor_a_filter_is_a_blocked_answer() {
         let body = blocked(
             &handler()
-                .search(Parameters(search_args()))
+                .call("search", search_args())
                 .await
                 .expect("a caller mistake is an answer, not a protocol failure"),
         );
@@ -1497,40 +1485,22 @@ mod tests {
     #[tokio::test]
     async fn malformed_search_filters_are_refused() {
         let jojobot = handler();
-        let searching = || SearchArgs {
-            query: Some("winter".into()),
-            ..search_args()
-        };
+        let searching = || with_args(search_args(), json!({"query": "winter"}));
 
         // Decided at the edge: still errors.
         let unparsable = [
-            SearchArgs {
-                kind: Some("receipt".into()),
-                ..searching()
-            },
-            SearchArgs {
-                status: Some("retired".into()),
-                ..searching()
-            },
-            SearchArgs {
-                provenance: Some("maybe".into()),
-                ..searching()
-            },
-            SearchArgs {
-                edge: Some(EdgeFilterArgs {
-                    shape: Some("knows".into()),
-                    object: "place:contract-x".into(),
-                }),
-                ..searching()
-            },
-            SearchArgs {
-                clock: Some("taken_in".into()),
-                ..searching()
-            },
+            with_args(searching(), json!({"kind": "receipt"})),
+            with_args(searching(), json!({"status": "retired"})),
+            with_args(searching(), json!({"provenance": "maybe"})),
+            with_args(
+                searching(),
+                json!({"edge": {"shape": "knows","object": "place:contract-x"}}),
+            ),
+            with_args(searching(), json!({"clock": "taken_in"})),
         ];
         for args in unparsable {
             let err = jojobot
-                .search(Parameters(args))
+                .call("search", args)
                 .await
                 .expect_err("a malformed filter must be refused");
             assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
@@ -1540,26 +1510,17 @@ mod tests {
         let refused = [
             // A *bare* subject is read as a person, as everywhere else — so the
             // malformed case is one that can't be an id at all.
-            SearchArgs {
-                subject: Some("person:contract-a|b".into()),
-                ..searching()
-            },
-            SearchArgs {
-                edge: Some(EdgeFilterArgs {
-                    shape: None,
-                    object: "place:contract-a|b".into(),
-                }),
-                ..searching()
-            },
-            SearchArgs {
-                limit: Some(0),
-                ..searching()
-            },
+            with_args(searching(), json!({"subject": "person:contract-a|b"})),
+            with_args(
+                searching(),
+                json!({"edge": {"object": "place:contract-a|b"}}),
+            ),
+            with_args(searching(), json!({"limit": 0})),
         ];
         for args in refused {
             let body = blocked(
                 &jojobot
-                    .search(Parameters(args))
+                    .call("search", args)
                     .await
                     .expect("a caller mistake is an answer, not a protocol failure"),
             );
@@ -1600,10 +1561,10 @@ mod tests {
         let spy = Arc::new(SpySearch::answering(Vec::new()));
         let body = json_of(
             &handler_with(spy)
-                .search(Parameters(SearchArgs {
-                    query: Some("committee meets".into()),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(search_args(), json!({"query": "committee meets"})),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -1635,10 +1596,10 @@ mod tests {
         let spy = Arc::new(SpySearch::answering(Vec::new()));
         let handle = json_of(
             &handler_with(spy)
-                .search(Parameters(SearchArgs {
-                    query: Some("person:alpha".into()),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(search_args(), json!({"query": "person:alpha"})),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -1667,10 +1628,10 @@ mod tests {
         let spy = Arc::new(SpySearch::answering(Vec::new()));
         let body = json_of(
             &handler_with(spy)
-                .search(Parameters(SearchArgs {
-                    query: Some("person:alpha".into()),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(search_args(), json!({"query": "person:alpha"})),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -1708,11 +1669,13 @@ mod tests {
             let spy = Arc::new(SpySearch::answering(Vec::new()));
             let body = json_of(
                 &handler_with(spy)
-                    .search(Parameters(SearchArgs {
-                        query: Some("person:alpha".into()),
-                        include_history: asked,
-                        ..search_args()
-                    }))
+                    .call(
+                        "search",
+                        with_args(
+                            search_args(),
+                            json!({"query": "person:alpha","include_history": asked}),
+                        ),
+                    )
                     .await
                     .expect("search ok"),
             );
@@ -1772,12 +1735,13 @@ mod tests {
         crate::mailboxes::testing::owning(&jojobot, "pm").await;
         let body = json_of(
             &jojobot
-                .search(Parameters(SearchArgs {
-                    query: Some("damper".into()),
-                    include_mail: Some(true),
-                    sid: Some(sid),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "damper","include_mail": true,"sid": sid}),
+                    ),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -1827,11 +1791,13 @@ mod tests {
     async fn a_search_says_when_no_message_was_searched_at_all() {
         let body = json_of(
             &handler_with(Arc::new(SpySearch::with_no_mail_indexed()))
-                .search(Parameters(SearchArgs {
-                    query: Some("damper".into()),
-                    include_mail: Some(true),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "damper","include_mail": true}),
+                    ),
+                )
                 .await
                 .expect("a down mailbox world must not break search"),
         );
@@ -1845,11 +1811,13 @@ mod tests {
         // The caller's own exclusion is a different absence, and says so.
         let excluded = json_of(
             &handler_with(Arc::new(SpySearch::default()))
-                .search(Parameters(SearchArgs {
-                    query: Some("damper".into()),
-                    include_mail: Some(false),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "damper","include_mail": false}),
+                    ),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -1865,12 +1833,13 @@ mod tests {
         // …and so is a query that is about facts to begin with.
         let fact_scoped = json_of(
             &handler_with(Arc::new(SpySearch::default()))
-                .search(Parameters(SearchArgs {
-                    query: Some("damper".into()),
-                    provenance: Some("testimony".into()),
-                    include_mail: Some(true),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "damper","provenance": "testimony","include_mail": true}),
+                    ),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -1927,11 +1896,13 @@ mod tests {
         for coverage in [Coverage::Partial(Behind::Unscanned), Coverage::Loaded] {
             let body = json_of(
                 &handler_with(Arc::new(SpySearch::covering(coverage, hit())))
-                    .search(Parameters(SearchArgs {
-                        query: Some("damper".into()),
-                        include_mail: Some(true),
-                        ..search_args()
-                    }))
+                    .call(
+                        "search",
+                        with_args(
+                            search_args(),
+                            json!({"query": "damper","include_mail": true}),
+                        ),
+                    )
                     .await
                     .expect("search ok"),
             );
@@ -1957,11 +1928,13 @@ mod tests {
                 Coverage::Partial(Behind::Unscanned),
                 hit(),
             )))
-            .search(Parameters(SearchArgs {
-                query: Some("damper".into()),
-                include_mail: Some(true),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(
+                    search_args(),
+                    json!({"query": "damper","include_mail": true}),
+                ),
+            )
             .await
             .expect("search ok"),
         );
@@ -2015,10 +1988,10 @@ mod tests {
 
         let complete = json_of(
             &handler_with(Arc::new(SpySearch::over_memory(Coverage::Loaded, hit())))
-                .search(Parameters(SearchArgs {
-                    query: Some("alpha".into()),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(search_args(), json!({"query": "alpha"})),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -2036,10 +2009,10 @@ mod tests {
                 Coverage::Partial(Behind::Stale),
                 hit(),
             )))
-            .search(Parameters(SearchArgs {
-                query: Some("alpha".into()),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(search_args(), json!({"query": "alpha"})),
+            )
             .await
             .expect("search ok"),
         );
@@ -2063,10 +2036,10 @@ mod tests {
                 Coverage::Unread,
                 Vec::new(),
             )))
-            .search(Parameters(SearchArgs {
-                query: Some("alpha".into()),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(search_args(), json!({"query": "alpha"})),
+            )
             .await
             .expect("search ok"),
         );
@@ -2105,10 +2078,7 @@ mod tests {
 
         let complete = json_of(
             &handler_with(Arc::new(SpySearch::over_sessions(Coverage::Loaded, hit())))
-                .search(Parameters(SearchArgs {
-                    query: Some("kiln".into()),
-                    ..search_args()
-                }))
+                .call("search", with_args(search_args(), json!({"query": "kiln"})))
                 .await
                 .expect("search ok"),
         );
@@ -2131,10 +2101,7 @@ mod tests {
                 Coverage::Loaded,
                 Vec::new(),
             )))
-            .search(Parameters(SearchArgs {
-                query: Some("kiln".into()),
-                ..search_args()
-            }))
+            .call("search", with_args(search_args(), json!({"query": "kiln"})))
             .await
             .expect("search ok"),
         );
@@ -2152,10 +2119,7 @@ mod tests {
                 Coverage::Partial(Behind::Stale),
                 Vec::new(),
             )))
-            .search(Parameters(SearchArgs {
-                query: Some("kiln".into()),
-                ..search_args()
-            }))
+            .call("search", with_args(search_args(), json!({"query": "kiln"})))
             .await
             .expect("search ok"),
         );
@@ -2195,10 +2159,10 @@ mod tests {
                     Coverage::Partial(behind),
                     Vec::new(),
                 )))
-                .search(Parameters(SearchArgs {
-                    query: Some("alpha".into()),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(search_args(), json!({"query": "alpha"})),
+                )
                 .await
                 .expect("search ok"),
             )
@@ -2255,10 +2219,10 @@ mod tests {
                 Coverage::Partial(Behind::Stale),
                 Vec::new(),
             )))
-            .search(Parameters(SearchArgs {
-                query: Some("alpha".into()),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(search_args(), json!({"query": "alpha"})),
+            )
             .await
             .expect("search ok"),
         );
@@ -2318,15 +2282,16 @@ mod tests {
     /// attempt that left it that way is the server's business.
     #[tokio::test]
     async fn no_coverage_note_narrates_what_the_server_tried() {
-        let asking = || SearchArgs {
-            query: Some("alpha".into()),
-            include_mail: Some(true),
-            ..search_args()
+        let asking = || {
+            with_args(
+                search_args(),
+                json!({"query": "alpha","include_mail": true}),
+            )
         };
         let note = async |spy: SpySearch, half: &str| -> String {
             json_of(
                 &handler_with(Arc::new(spy))
-                    .search(Parameters(asking()))
+                    .call("search", asking())
                     .await
                     .expect("search ok"),
             )[half]["note"]
@@ -2491,12 +2456,13 @@ mod tests {
     async fn a_kind_filter_reports_that_mail_was_left_out() {
         let body = json_of(
             &handler_with(Arc::new(SpySearch::default()))
-                .search(Parameters(SearchArgs {
-                    query: Some("damper".into()),
-                    kind: Some("person".into()),
-                    include_mail: Some(true),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "damper","kind": "person","include_mail": true}),
+                    ),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -2754,13 +2720,14 @@ mod tests {
 
         let body = json_of(
             &handler_with(spy)
-                .search(Parameters(SearchArgs {
-                    query: Some("winter".into()),
-                    // The case compares the whole hit, details included.
-                    details: Some(true),
-                    include_links: Some(true),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "winter",// The case compares the whole hit, details included.
+"details": true,"include_links": true}),
+                    ),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -2867,11 +2834,13 @@ mod tests {
         ] {
             let spy = Arc::new(SpySearch::default());
             handler_with(spy.clone())
-                .search(Parameters(SearchArgs {
-                    query: Some("damper".into()),
-                    clock: asked.map(String::from),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "damper","clock": asked.map(String::from)}),
+                    ),
+                )
                 .await
                 .expect("search ok");
             assert_eq!(
@@ -2960,10 +2929,10 @@ mod tests {
 
         let default_clock = json_of(
             &handler_with(Arc::new(SpySearch::answering(hits.clone())))
-                .search(Parameters(SearchArgs {
-                    query: Some("claim".into()),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(search_args(), json!({"query": "claim"})),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -2976,11 +2945,13 @@ mod tests {
 
         let by_happened_at = json_of(
             &handler_with(Arc::new(SpySearch::answering(hits)))
-                .search(Parameters(SearchArgs {
-                    query: Some("claim".into()),
-                    clock: Some("happened_at".into()),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "claim","clock": "happened_at"}),
+                    ),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -3054,15 +3025,12 @@ mod tests {
                 .collect()
         };
 
-        let query = |sid: Option<String>| SearchArgs {
-            query: Some("damper".into()),
-            sid,
-            ..search_args()
-        };
+        let query =
+            |sid: Option<String>| with_args(search_args(), json!({"query": "damper","sid": sid}));
 
         let mine = json_of(
             &jojobot
-                .search(Parameters(query(Some(otto_sid))))
+                .call("search", query(Some(otto_sid)))
                 .await
                 .expect("search answers rather than failing the protocol"),
         );
@@ -3078,7 +3046,7 @@ mod tests {
 
         let anonymous = json_of(
             &jojobot
-                .search(Parameters(query(None)))
+                .call("search", query(None))
                 .await
                 .expect("search answers rather than failing the protocol"),
         );
@@ -3133,21 +3101,23 @@ mod tests {
             async move {
                 json_of(
                     &jojobot
-                        .add_entity(Parameters(AddEntityArgs {
-                            sid: Some(sid),
-                            ..add_args("place", "contract-wonder-road", "Wharf Road")
-                        }))
+                        .call(
+                            "add_entity",
+                            with_args(
+                                add_args("place", "contract-wonder-road", "Wharf Road"),
+                                json!({"sid": sid}),
+                            ),
+                        )
                         .await
                         .expect("add ok"),
                 )
             }
         };
         let answer = jojobot
-            .search(Parameters(SearchArgs {
-                query: Some("wharf".into()),
-                sid: Some(sid.clone()),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(search_args(), json!({"query": "wharf","sid": sid.clone()})),
+            )
             .await
             .expect("search ok");
         delivered(&jojobot, answer, Some(&sid), "search").await;
@@ -3162,10 +3132,13 @@ mod tests {
             // creates beside the same hit under another handle.
             json_of(
                 &jojobot
-                    .add_entity(Parameters(AddEntityArgs {
-                        sid: Some(sid),
-                        ..add_args("place", "contract-wonder-lane", "Wharf Lane")
-                    }))
+                    .call(
+                        "add_entity",
+                        with_args(
+                            add_args("place", "contract-wonder-lane", "Wharf Lane"),
+                            json!({"sid": sid}),
+                        ),
+                    )
                     .await
                     .expect("add ok"),
             )
@@ -3184,11 +3157,13 @@ mod tests {
     async fn an_empty_search_names_what_it_looked_through_and_a_hit_carries_no_such_line() {
         let empty = json_of(
             &handler_with(Arc::new(SpySearch::answering(Vec::new())))
-                .search(Parameters(SearchArgs {
-                    query: Some("committee meets".into()),
-                    kind: Some("place".into()),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "committee meets","kind": "place"}),
+                    ),
+                )
                 .await
                 .expect("search ok"),
         );
@@ -3237,11 +3212,13 @@ mod tests {
                 edges: Vec::new(),
                 answers: None,
             }])))
-            .search(Parameters(SearchArgs {
-                query: Some("committee meets".into()),
-                kind: Some("place".into()),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(
+                    search_args(),
+                    json!({"query": "committee meets","kind": "place"}),
+                ),
+            )
             .await
             .expect("search ok"),
         );
@@ -3267,12 +3244,13 @@ mod tests {
     async fn searched_over(hits: Vec<Hit>, limit: u32, offset: u32) -> serde_json::Value {
         let handler = handler_with(Arc::new(SpySearch::answering(hits)));
         let answer = handler
-            .search(Parameters(SearchArgs {
-                query: Some("kiln".into()),
-                limit: Some(limit),
-                offset: Some(offset),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(
+                    search_args(),
+                    json!({"query": "kiln","limit": limit,"offset": offset}),
+                ),
+            )
             .await
             .expect("search ok");
         let answer = handler
@@ -3544,12 +3522,13 @@ mod tests {
     async fn the_index_is_asked_for_everything_up_to_the_end_of_the_page() {
         let spy = Arc::new(SpySearch::answering(ranked_hits(45, 100)));
         handler_with(spy.clone())
-            .search(Parameters(SearchArgs {
-                query: Some("kiln".into()),
-                limit: Some(20),
-                offset: Some(20),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(
+                    search_args(),
+                    json!({"query": "kiln","limit": 20,"offset": 20}),
+                ),
+            )
             .await
             .expect("search ok");
         assert_eq!(spy.query().limit, 40);

@@ -752,7 +752,6 @@ mod tests {
     }
 
     use crate::memory::testing::add_args;
-    use rmcp::handler::server::wrapper::Parameters;
 
     /// **A State that cannot bind a view is a failure of the things it names, and one
     /// read gives both the choices and the values bound.** Each read of the question
@@ -763,7 +762,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let handler = crate::harness::handler_shipped();
         handler
-            .add_entity(Parameters(add_args("project", "project:alpha", "Alpha")))
+            .call("add_entity", add_args("project", "project:alpha", "Alpha"))
             .await
             .expect("add ok");
         let mut unbound = Vec::new();
@@ -821,7 +820,7 @@ mod tests {
     async fn a_list_whose_records_cannot_be_read_is_not_a_list_with_no_ticks() {
         let (healthy, served) = crate::harness::handler_staged();
         healthy
-            .add_entity(Parameters(add_args("list", "list:errands", "Errands")))
+            .call("add_entity", add_args("list", "list:errands", "Errands"))
             .await
             .expect("add ok");
         let question = Question::new(

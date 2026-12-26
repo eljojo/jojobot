@@ -4,8 +4,10 @@
 
 use super::testing::*;
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use jojobot_domain::mailbox::MessageState;
+use serde_json::json;
 
 /// Post as `sender` to `to`, answering `in_reply_to` when given. The id of the
 /// message posted comes back.
@@ -23,15 +25,7 @@ async fn post_receipt(
 ) -> serde_json::Value {
     let result = json_of(
         &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: to.into(),
-                sid: as_bot(jojobot, sender),
-                subject: None,
-                body: format!("{sender} to {to}"),
-                in_reply_to: in_reply_to.map(str::to_string),
-                supersedes: None,
-            }))
+            .call("post_message", json!({"to": to,"sid": as_bot(jojobot, sender),"body": format!("{sender} to {to}"),"in_reply_to": in_reply_to.map(str::to_string)}))
             .await
             .expect("post_message ok"),
     );
@@ -53,11 +47,7 @@ async fn held(jojobot: &Jojobot, id: &str) -> Message {
 async fn read_everything(jojobot: &Jojobot, bot: &str) -> serde_json::Value {
     json_of(
         &jojobot
-            .read_mailbox(Parameters(ReadMailboxArgs {
-                counts_only: None,
-                new_only: None,
-                sid: Some(as_bot(jojobot, bot)),
-            }))
+            .call("read_mailbox", json!({"sid": as_bot(jojobot, bot)}))
             .await
             .expect("read_mailbox ok"),
     )
@@ -71,14 +61,7 @@ async fn close_many(
 ) -> serde_json::Value {
     json_of(
         &jojobot
-            .mark_processed(Parameters(MarkProcessedArgs {
-                message_id: String::new(),
-                message_ids: Some(ids.iter().map(|id| id.to_string()).collect()),
-                notes: notes.map(str::to_string),
-                sid: Some(as_bot(jojobot, bot)),
-                request_id: None,
-                quarantine: None,
-            }))
+            .call("mark_processed", json!({"message_id": String::new(),"message_ids": ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),"notes": notes.map(str::to_string),"sid": as_bot(jojobot, bot)}))
             .await
             .expect("mark_processed ok"),
     )
@@ -195,13 +178,7 @@ async fn a_batch_sent_again_under_its_request_id_is_answered_with_its_first_rece
     read_everything(&jojobot, "otto").await;
     let sid = as_bot(&jojobot, "otto");
     let send = || async {
-        let args = MarkProcessedArgs {
-            message_ids: Some(vec![first.clone(), second.clone()]),
-            notes: Some("handled".into()),
-            sid: Some(sid.clone()),
-            request_id: Some("close-the-pair".into()),
-            ..Default::default()
-        };
+        let args = json!({"message_ids": [first.clone(), second.clone()],"notes": "handled","sid": sid.clone(),"request_id": "close-the-pair"});
         let params = rmcp::model::CallToolRequestParams::new("mark_processed").with_arguments(
             serde_json::json!({ "request_id": "close-the-pair" })
                 .as_object()
@@ -219,12 +196,10 @@ async fn a_batch_sent_again_under_its_request_id_is_answered_with_its_first_rece
             crate::request::Begun::Repeat(receipt) => return json_of(&receipt),
             _ => panic!("the id is new or spent"),
         };
-        let ran = jojobot_domain::request::within(
-            scope.clone(),
-            jojobot.mark_processed(Parameters(args)),
-        )
-        .await
-        .expect("mark_processed ok");
+        let ran =
+            jojobot_domain::request::within(scope.clone(), jojobot.call("mark_processed", args))
+                .await
+                .expect("mark_processed ok");
         let complete = jojobot
             .answer_call(
                 ran,
@@ -358,11 +333,10 @@ async fn the_leftovers_are_a_count_and_the_oldest_five_ids() {
     read_everything(&jojobot, "otto").await;
     let again = json_of(
         &jojobot
-            .read_mailbox(Parameters(ReadMailboxArgs {
-                counts_only: None,
-                new_only: Some(true),
-                sid: Some(as_bot(&jojobot, "otto")),
-            }))
+            .call(
+                "read_mailbox",
+                json!({"new_only": true,"sid": as_bot(&jojobot, "otto")}),
+            )
             .await
             .expect("read_mailbox ok"),
     );
@@ -379,11 +353,10 @@ async fn the_leftovers_are_a_count_and_the_oldest_five_ids() {
     }
     let fewer = json_of(
         &jojobot
-            .read_mailbox(Parameters(ReadMailboxArgs {
-                counts_only: None,
-                new_only: Some(true),
-                sid: Some(as_bot(&jojobot, "otto")),
-            }))
+            .call(
+                "read_mailbox",
+                json!({"new_only": true,"sid": as_bot(&jojobot, "otto")}),
+            )
             .await
             .expect("read_mailbox ok"),
     );
@@ -449,10 +422,10 @@ async fn the_pile_says_whom_to_tell() {
     crate::memory::testing::capture_as(
         &jojobot,
         &assistant,
-        crate::memory::capture::CaptureArgs {
-            sets: Some([("reports_to".to_string(), "bot:gamma".to_string())].into()),
-            ..crate::memory::testing::capture_args("bot:otto", "otto reports to gamma")
-        },
+        with_args(
+            crate::memory::testing::capture_args("bot:otto", "otto reports to gamma"),
+            json!({"sets": {"reports_to": "bot:gamma"}}),
+        ),
     )
     .await;
     for _ in 0..20 {
@@ -481,15 +454,7 @@ async fn a_reply_that_cannot_commit_leaves_its_closure_and_delivery_unwritten() 
     let before = jojobot.mailboxes.scan_messages().await.unwrap();
     faults.refuse_writes(true);
     let error = jojobot
-        .post_message(Parameters(PostMessageArgs {
-            request_id: None,
-            to: "gamma".into(),
-            sid: as_bot(&jojobot, "otto"),
-            subject: None,
-            body: "the reply".into(),
-            in_reply_to: Some(asked.clone()),
-            supersedes: None,
-        }))
+        .call("post_message", json!({"to": "gamma","sid": as_bot(&jojobot, "otto"),"body": "the reply","in_reply_to": asked.clone()}))
         .await
         .unwrap_err();
     assert_eq!(
@@ -561,15 +526,7 @@ async fn a_batch_receipt_holds_the_notes_as_stored_and_says_when_they_were_cut()
 async fn replace(jojobot: &Jojobot, to: &str, sender: &str, replaces: &str) -> String {
     let result = json_of(
         &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: to.into(),
-                sid: as_bot(jojobot, sender),
-                subject: None,
-                body: format!("{sender} to {to}, replaced"),
-                in_reply_to: None,
-                supersedes: Some(replaces.to_string()),
-            }))
+            .call("post_message", json!({"to": to,"sid": as_bot(jojobot, sender),"body": format!("{sender} to {to}, replaced"),"supersedes": replaces.to_string()}))
             .await
             .expect("post_message ok"),
     );
@@ -627,14 +584,7 @@ async fn closing_one_superseded_original_does_not_say_it_is_processed() {
         async move {
             json_of(
                 &jojobot
-                    .mark_processed(Parameters(MarkProcessedArgs {
-                        message_id: id,
-                        message_ids: None,
-                        notes: Some("handled".into()),
-                        sid: Some(as_bot(&jojobot, "otto")),
-                        request_id: None,
-                        quarantine: None,
-                    }))
+                    .call("mark_processed", json!({"message_id": id,"notes": "handled","sid": as_bot(&jojobot, "otto")}))
                     .await
                     .expect("mark_processed ok"),
             )
@@ -765,14 +715,7 @@ async fn a_reply_names_the_answered_message_it_could_not_close() {
     let ordinary = post(&jojobot, "otto", "gamma", None).await;
     read_everything(&jojobot, "otto").await;
     jojobot
-        .mark_processed(Parameters(MarkProcessedArgs {
-            message_id: aside.clone(),
-            message_ids: None,
-            notes: None,
-            sid: Some(as_bot(&jojobot, "otto")),
-            request_id: None,
-            quarantine: Some("set aside by the case".into()),
-        }))
+        .call("mark_processed", json!({"message_id": aside.clone(),"sid": as_bot(&jojobot, "otto"),"quarantine": "set aside by the case"}))
         .await
         .expect("mark_processed ok");
     let damaged = MessageId("9001".into());

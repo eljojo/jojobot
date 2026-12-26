@@ -1,7 +1,7 @@
-use super::*;
 use crate::harness::*;
 use crate::session::testing::{HeldUntilSettled, journal_entry, run_named};
 use jojobot_domain::usage::Counter;
+use serde_json::json;
 
 /// **A compaction restarts the running total after every answer counted before it**: the
 /// lane's counts queued before the report land before the reset, never after it.
@@ -22,10 +22,10 @@ async fn a_compaction_restarts_the_total_after_the_answers_queued_before_it() {
     held.add_served(&run, 100_000, jojobot_domain::usage::CountDay::Known(today));
     let reported = json_of(
         &jojobot
-            .start_here(Parameters(
-                serde_json::from_value(serde_json::json!({"sid": sid, "compacted": true}))
-                    .expect("boot args"),
-            ))
+            .call(
+                "start_here",
+                serde_json::json!({"sid": sid, "compacted": true}),
+            )
             .await
             .expect("the report answers"),
     );
@@ -64,20 +64,14 @@ async fn count_reads_show_the_last_flush_without_settling_pending_calls() {
         }
         let listed = json_of(
             &jojobot
-                .list_runs(Parameters(
-                    serde_json::from_value(serde_json::json!({"sid": sid})).unwrap(),
-                ))
+                .call("list_runs", serde_json::json!({"sid": sid}))
                 .await
                 .unwrap(),
         );
         assert_eq!(listed["runs"][0]["calls"], expected, "{listed}");
         let recalled = json_of(
             &jojobot
-                .recall(Parameters(crate::memory::recall::RecallArgs {
-                    subject: Some(format!("session:{}", run_named(&jojobot, &run).id.0)),
-                    sid: Some(sid.clone()),
-                    ..Default::default()
-                }))
+                .call("recall", json!({"subject": format!("session:{}", run_named(&jojobot, &run).id.0),"sid": sid.clone()}))
                 .await
                 .unwrap(),
         );

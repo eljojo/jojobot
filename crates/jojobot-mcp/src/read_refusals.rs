@@ -9,13 +9,10 @@
 //! **Paired with a write verb's own refusal**, which still says it: a build
 //! that rewrote every opening would pass the reads alone.
 
+use crate::harness::with_args;
 use crate::harness::*;
-use crate::mailboxes::list_sent::ListSentArgs;
-use crate::mailboxes::read_message::ReadMessageArgs;
-use crate::memory::list_entities::ListEntitiesArgs;
 use crate::memory::testing::*;
-use crate::*;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 fn advice(result: &crate::Answer) -> String {
     blocked(result)["how_to_proceed"]
@@ -34,10 +31,10 @@ async fn a_refusal_a_read_verb_earns_does_not_say_a_write_was_skipped() {
         "recall, a subject nobody holds",
         advice(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    sid: Some(sid.clone()),
-                    ..recall_args("person:milhouse")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("person:milhouse"), json!({"sid": sid.clone()})),
+                )
                 .await
                 .expect("an answer"),
         ),
@@ -46,10 +43,10 @@ async fn a_refusal_a_read_verb_earns_does_not_say_a_write_was_skipped() {
         "recall, a malformed sid",
         advice(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    sid: Some("!!".into()),
-                    ..recall_args("person:milhouse")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("person:milhouse"), json!({"sid": "!!"})),
+                )
                 .await
                 .expect("an answer"),
         ),
@@ -58,10 +55,10 @@ async fn a_refusal_a_read_verb_earns_does_not_say_a_write_was_skipped() {
         "recall, a sid nothing holds",
         advice(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    sid: Some("zzzz".into()),
-                    ..recall_args("person:milhouse")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("person:milhouse"), json!({"sid": "zzzz"})),
+                )
                 .await
                 .expect("an answer"),
         ),
@@ -70,10 +67,10 @@ async fn a_refusal_a_read_verb_earns_does_not_say_a_write_was_skipped() {
         "search, nothing to narrow by",
         advice(
             &jojobot
-                .search(Parameters(SearchArgs {
-                    sid: Some(sid.clone()),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(search_args(), json!({"sid": sid.clone()})),
+                )
                 .await
                 .expect("an answer"),
         ),
@@ -82,13 +79,10 @@ async fn a_refusal_a_read_verb_earns_does_not_say_a_write_was_skipped() {
         "list_entities, a parent nobody holds",
         advice(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: None,
-                    parent: Some("person:milhouse".into()),
-                    offset: None,
-                    sid: Some(sid.clone()),
-                    reship: None,
-                }))
+                .call(
+                    "list_entities",
+                    json!({"parent": "person:milhouse","sid": sid.clone()}),
+                )
                 .await
                 .expect("an answer"),
         ),
@@ -97,14 +91,7 @@ async fn a_refusal_a_read_verb_earns_does_not_say_a_write_was_skipped() {
         "list_sent, no sid",
         advice(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    sender: None,
-                    to: None,
-                    limit: None,
-                    offset: None,
-                    include_bodies: None,
-                    sid: None,
-                }))
+                .call("list_sent", json!({}))
                 .await
                 .expect("an answer"),
         ),
@@ -113,11 +100,10 @@ async fn a_refusal_a_read_verb_earns_does_not_say_a_write_was_skipped() {
         "read_message, an id nobody holds",
         advice(
             &jojobot
-                .read_message(Parameters(ReadMessageArgs {
-                    history: None,
-                    message_id: "nope99".into(),
-                    sid: Some(sid.clone()),
-                }))
+                .call(
+                    "read_message",
+                    json!({"message_id": "nope99","sid": sid.clone()}),
+                )
                 .await
                 .expect("an answer"),
         ),
@@ -147,10 +133,13 @@ async fn a_refusal_a_read_verb_earns_does_not_say_a_write_was_skipped() {
 
     // The positive: a verb that writes still says so where it is true.
     let capture = jojobot
-        .capture(Parameters(CaptureArgs {
-            sid: Some(sid),
-            ..capture_args("person:milhouse", "a claim about nobody")
-        }))
+        .call(
+            "capture",
+            with_args(
+                capture_args("person:milhouse", "a claim about nobody"),
+                json!({"sid": sid}),
+            ),
+        )
         .await
         .expect("an answer");
     assert!(
@@ -170,25 +159,12 @@ async fn a_quarantined_message_read_by_id_does_not_say_a_write_was_skipped() {
     let posted = send(&jojobot, "otto", "epsilon", "something to set aside").await;
     let id = posted["id"].as_str().expect("an id").to_string();
     jojobot
-        .mark_processed(Parameters(
-            crate::mailboxes::mark_processed::MarkProcessedArgs {
-                request_id: None,
-                message_id: id.clone(),
-                notes: None,
-                sid: Some(sid.clone()),
-                quarantine: Some("set aside on purpose".into()),
-                message_ids: None,
-            },
-        ))
+        .call("mark_processed", json!({"message_id": id.clone(),"sid": sid.clone(),"quarantine": "set aside on purpose"}))
         .await
         .expect("the quarantine lands");
 
     let refused = jojobot
-        .read_message(Parameters(ReadMessageArgs {
-            history: None,
-            message_id: id,
-            sid: Some(sid),
-        }))
+        .call("read_message", json!({"message_id": id,"sid": sid}))
         .await
         .expect("an answer");
     let said = advice(&refused);

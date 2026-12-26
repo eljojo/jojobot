@@ -1,12 +1,14 @@
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
+use serde_json::json;
 
 /// What `recall` serves for one subject's claims.
 async fn recall_of(jojobot: &Jojobot, subject: &str) -> serde_json::Value {
     json_of(
         &jojobot
-            .recall(Parameters(recall_args(subject)))
+            .call("recall", recall_args(subject))
             .await
             .expect("recall ok"),
     )
@@ -20,10 +22,10 @@ async fn read_keys_written_back_placement() {
     let first = capture_ok(&jojobot, capture_args("list:packing", "tent")).await;
     let moved = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                after: Some("first".into()),
-                ..update_args(&address_of(&first))
-            }))
+            .call(
+                "update_fact",
+                with_args(update_args(&address_of(&first)), json!({"after": "first"})),
+            )
             .await
             .expect("move answers"),
     );
@@ -41,10 +43,10 @@ async fn read_keys_written_back_placement() {
     let copied_order = fields["order"].clone();
     let landed = capture_ok(
         &jojobot,
-        CaptureArgs {
-            fields: Some(fields),
-            ..capture_args("list:packing", "stove")
-        },
+        with_args(
+            capture_args("list:packing", "stove"),
+            json!({"fields": fields}),
+        ),
     )
     .await;
     assert_eq!(
@@ -91,10 +93,10 @@ async fn read_keys_written_back_tick_account() {
         .expect("tick account");
     let copied = capture_ok(
         &jojobot,
-        CaptureArgs {
-            fields: Some(tick.fields.clone()),
-            ..capture_args("list:packing", "a copy of the tick")
-        },
+        with_args(
+            capture_args("list:packing", "a copy of the tick"),
+            json!({"fields": tick.fields.clone()}),
+        ),
     )
     .await;
     assert_eq!(
@@ -139,10 +141,10 @@ async fn read_keys_written_back_account_bookkeeping() {
     fields.insert("colour".into(), "green".into());
     let copied = capture_ok(
         &jojobot,
-        CaptureArgs {
-            fields: Some(fields),
-            ..capture_args("thing:kettle", "a copy of account labels")
-        },
+        with_args(
+            capture_args("thing:kettle", "a copy of account labels"),
+            json!({"fields": fields}),
+        ),
     )
     .await;
     assert_eq!(copied["dropped_keys"], serde_json::json!(keys), "{copied}");
@@ -169,14 +171,16 @@ async fn read_keys_written_back_account_bookkeeping() {
 async fn read_keys_written_back_other_write_doors() {
     let jojobot = handler();
     ensure(&jojobot, "thing:kettle").await;
-    let copied = || Some([("order".into(), "copied".into())].into());
+    let copied = || json!({"order": "copied"});
     let added = json_of(
         &jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                parent: Some("thing:kettle".into()),
-                sets: copied(),
-                ..add_args("list", "packing", "packing")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("list", "packing", "packing"),
+                    json!({"parent": "thing:kettle","sets": copied()}),
+                ),
+            )
             .await
             .expect("add"),
     );
@@ -196,12 +200,12 @@ async fn read_keys_written_back_other_write_doors() {
     );
     let updated = json_of(
         &jojobot
-            .update_entity(Parameters(
-                serde_json::from_value(serde_json::json!({
+            .call(
+                "update_entity",
+                serde_json::json!({
                     "handle": "list:packing", "sets": {"order": "copied"}, "sid": TEST_SID,
-                }))
-                .expect("update arguments"),
-            ))
+                }),
+            )
             .await
             .expect("update"),
     );
@@ -221,11 +225,10 @@ async fn read_keys_written_back_other_write_doors() {
     );
     let entry = capture_ok(
         &jojobot,
-        CaptureArgs {
-            fields: copied(),
-            sets: copied(),
-            ..capture_args("list:packing", "tent")
-        },
+        with_args(
+            capture_args("list:packing", "tent"),
+            json!({"fields": copied(),"sets": copied()}),
+        ),
     )
     .await;
     assert_eq!(
@@ -235,13 +238,7 @@ async fn read_keys_written_back_other_write_doors() {
     );
     let edited = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                fields: copied(),
-                sets: copied(),
-                clear_fields: Some(vec!["order".into()]),
-                content: Some("tent kept dry".into()),
-                ..update_args(&address_of(&entry))
-            }))
+            .call("update_fact", with_args(update_args(&address_of(&entry)), json!({"fields": copied(),"sets": copied(),"clear_fields": ["order"],"content": "tent kept dry"})))
             .await
             .expect("edit"),
     );
@@ -278,12 +275,12 @@ async fn read_keys_written_back_preserves_setting_reuse() {
         }
         let answer = json_of(
             &jojobot
-                .update_entity(Parameters(
-                    serde_json::from_value(serde_json::json!({
+                .call(
+                    "update_entity",
+                    serde_json::json!({
                         "handle": "thing:kettle", "sets": sets, "sid": TEST_SID,
-                    }))
-                    .expect("update arguments"),
-                ))
+                    }),
+                )
                 .await
                 .expect("update"),
         );
@@ -307,26 +304,18 @@ async fn read_keys_written_back_preserves_setting_reuse() {
 async fn a_weekly_rhythm(jojobot: &Jojobot, handle: &str, counts_from: &str, advances: &str) {
     ensure(jojobot, "thing:kettle").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", handle, handle)
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", handle, handle),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("add ok");
     capture_ok(
         jojobot,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("cadence_days".to_string(), "7".to_string()),
-                    ("advances_from".to_string(), advances.to_string()),
-                    ("counts_from".to_string(), counts_from.to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(&format!("rhythm:{handle}"), "every week")
-        },
+        with_args(capture_args(&format!("rhythm:{handle}"), "every week"), json!({"sets": {"cadence_days": "7", "advances_from": advances.to_string(), "counts_from": counts_from.to_string()}})),
     )
     .await;
 }
@@ -344,21 +333,15 @@ async fn a_check_in_keeps_its_backing(provenance: &str) {
     };
     let checked_in = capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            provenance: Some(provenance.into()),
-            fields: Some(fields),
-            recorded_at: Some("2026-08-10".into()),
-            ..capture_args("rhythm:descale", "the turn was completed")
-        },
+        with_args(capture_args("rhythm:descale", "the turn was completed"), json!({"check_in": "ran","provenance": provenance,"fields": fields,"recorded_at": "2026-08-10"})),
     )
     .await;
     let read = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                backing: Some(true),
-                ..recall_args("rhythm:descale")
-            }))
+            .call(
+                "recall",
+                with_args(recall_args("rhythm:descale"), json!({"backing": true})),
+            )
             .await
             .expect("recall answers"),
     );
@@ -428,10 +411,10 @@ async fn a_computed_schedule_does_not_inherit_the_callers_word() {
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
     let said = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            ..capture_args("rhythm:descale", "their own word: due fortnightly")
-        },
+        with_args(
+            capture_args("rhythm:descale", "their own word: due fortnightly"),
+            json!({"provenance": "testimony"}),
+        ),
     )
     .await;
     assert_eq!(
@@ -466,15 +449,10 @@ async fn a_plain_capture_that_moves_the_cadence_keeps_the_due_moment_current() {
 
     let edited = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: Some(
-                [("cadence_days".to_string(), "14".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("rhythm:descale", "let's do it every two weeks instead")
-        },
+        with_args(
+            capture_args("rhythm:descale", "let's do it every two weeks instead"),
+            json!({"provenance": "testimony","sets": {"cadence_days": "14"}}),
+        ),
     )
     .await;
     assert_eq!(
@@ -540,10 +518,10 @@ async fn a_stored_value_that_differs_from_the_sent_one_is_named() {
 
     let kept = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            ..capture_args("rhythm:descale", "their own word: due fortnightly")
-        },
+        with_args(
+            capture_args("rhythm:descale", "their own word: due fortnightly"),
+            json!({"provenance": "testimony"}),
+        ),
     )
     .await;
     assert_eq!(
@@ -555,12 +533,11 @@ async fn a_stored_value_that_differs_from_the_sent_one_is_named() {
 
 /// The plain capture still computes a due moment on the caller's record,
 /// so its provenance is substituted even though the check-in's is preserved.
-fn a_cadence_change() -> CaptureArgs {
-    CaptureArgs {
-        sets: Some([("cadence_days".to_string(), "14".to_string())].into()),
-        provenance: Some("testimony".into()),
-        ..capture_args("rhythm:descale", "the cadence changed")
-    }
+fn a_cadence_change() -> serde_json::Value {
+    with_args(
+        capture_args("rhythm:descale", "the cadence changed"),
+        json!({"sets": {"cadence_days": "14"},"provenance": "testimony"}),
+    )
 }
 
 /// **A write says what now stands and what it left alone.**
@@ -611,14 +588,10 @@ async fn a_capture_says_what_now_stands_and_what_it_left_alone() {
     // The same verb, this time displacing what a key answers.
     let with_keys = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("mood".to_string(), "delighted".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("person:alpha", "was pleased about it")
-        },
+        with_args(
+            capture_args("person:alpha", "was pleased about it"),
+            json!({"sets": {"mood": "delighted"}}),
+        ),
     )
     .await;
     let moved = postcondition_of(&with_keys);
@@ -676,13 +649,7 @@ async fn a_substitution_with_a_reason_carries_it() {
     // needs explaining — so `because` is absent rather than filled with a
     // sentence restating the comparison. This is the half that fails on a
     // build attaching the reason to every difference.
-    let qualified = capture_ok(
-        &jojobot,
-        CaptureArgs {
-            ..capture_args("alpha", "said the kiln was lit")
-        },
-    )
-    .await;
+    let qualified = capture_ok(&jojobot, capture_args("alpha", "said the kiln was lit")).await;
     assert_eq!(qualified["delta"][0]["field"], "subject", "{qualified}");
     assert_eq!(
         qualified["delta"][0]["because"],
@@ -692,17 +659,15 @@ async fn a_substitution_with_a_reason_carries_it() {
 }
 
 /// A snooze check-in on the weekly rhythm, naming the day it lasts until.
-fn a_snooze_until(day: Option<&str>, on: &str) -> CaptureArgs {
-    CaptureArgs {
-        check_in: Some("snoozed".into()),
-        recorded_at: Some(on.into()),
-        sets: day.map(|day| {
+fn a_snooze_until(day: Option<&str>, on: &str) -> serde_json::Value {
+    with_args(
+        capture_args("rhythm:descale", "away until then"),
+        json!({"check_in": "snoozed","recorded_at": on,"sets": day.map(|day| {
             [("snoozed_until".to_string(), day.to_string())]
                 .into_iter()
-                .collect()
-        }),
-        ..capture_args("rhythm:descale", "away until then")
-    }
+                .collect::<std::collections::BTreeMap<String, String>>()
+        })}),
+    )
 }
 
 /// **A check-in can carry the schedule's own keys in `sets`, and that opens a
@@ -713,28 +678,19 @@ async fn a_check_in_carrying_the_cadence_and_its_basis_opens_a_bare_rhythm() {
     let jojobot = handler();
     ensure(&jojobot, "thing:kettle").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", "descale", "descale")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", "descale", "descale"),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("add ok");
 
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-08-10".into()),
-            sets: Some(
-                [
-                    ("cadence_days".to_string(), "7".to_string()),
-                    ("advances_from".to_string(), "check_in_date".to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args("rhythm:descale", "descaled it")
-        },
+        with_args(capture_args("rhythm:descale", "descaled it"), json!({"check_in": "ran","recorded_at": "2026-08-10","sets": {"cadence_days": "7", "advances_from": "check_in_date"}})),
     )
     .await;
     let held = fields_of(&jojobot, "rhythm:descale").await;
@@ -752,16 +708,7 @@ async fn a_snooze_day_sent_in_fields_does_not_hold_the_loop_back() {
 
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("snoozed".into()),
-            recorded_at: Some("2026-08-10".into()),
-            fields: Some(
-                [("snoozed_until".to_string(), "2026-08-20".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("rhythm:descale", "away until then")
-        },
+        with_args(capture_args("rhythm:descale", "away until then"), json!({"check_in": "snoozed","recorded_at": "2026-08-10","fields": {"snoozed_until": "2026-08-20"}})),
     )
     .await;
     let held = fields_of(&jojobot, "rhythm:descale").await;
@@ -794,16 +741,14 @@ async fn an_edit_that_changes_only_the_outcome_moves_the_stored_due_moment() {
         "the snooze holds the loop back"
     );
 
-    let edit = |outcome: &str| UpdateFactArgs {
-        sets: Some(
-            [("outcome".to_string(), outcome.to_string())]
-                .into_iter()
-                .collect(),
-        ),
-        ..update_args(&address)
+    let edit = |outcome: &str| {
+        with_args(
+            update_args(&address),
+            json!({"sets": {"outcome": outcome.to_string()}}),
+        )
     };
     jojobot
-        .update_fact(Parameters(edit("ran")))
+        .call("update_fact", edit("ran"))
         .await
         .expect("update ok");
     assert_eq!(
@@ -813,7 +758,7 @@ async fn an_edit_that_changes_only_the_outcome_moves_the_stored_due_moment() {
     );
 
     jojobot
-        .update_fact(Parameters(edit("snoozed")))
+        .call("update_fact", edit("snoozed"))
         .await
         .expect("update ok");
     assert_eq!(
@@ -848,11 +793,10 @@ async fn a_recall_says_whether_the_snooze_day_is_in_force() {
 
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-08-12".into()),
-            ..capture_args("rhythm:descale", "back early, descaled it")
-        },
+        with_args(
+            capture_args("rhythm:descale", "back early, descaled it"),
+            json!({"check_in": "ran","recorded_at": "2026-08-12"}),
+        ),
     )
     .await;
     let snooze = snooze_of(&recalled().await);
@@ -879,7 +823,7 @@ async fn a_snooze_with_no_usable_day_is_refused_and_writes_nothing() {
     ] {
         let refused = json_of(
             &jojobot
-                .capture(Parameters(a_snooze_until(day, on)))
+                .call("capture", a_snooze_until(day, on))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -917,16 +861,7 @@ async fn a_run_that_sends_a_snooze_day_is_refused() {
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
     let refused = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                check_in: Some("ran".into()),
-                recorded_at: Some("2026-08-10".into()),
-                sets: Some(
-                    [("snoozed_until".to_string(), "2026-08-20".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("rhythm:descale", "did it")
-            }))
+            .call("capture", with_args(capture_args("rhythm:descale", "did it"), json!({"check_in": "ran","recorded_at": "2026-08-10","sets": {"snoozed_until": "2026-08-20"}})))
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -948,16 +883,10 @@ async fn a_check_in_carries_the_callers_own_measurement() {
 
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-08-12".into()),
-            sets: Some(
-                [("reading_kwh".to_string(), "4184".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("rhythm:read-meter", "read it off the dial")
-        },
+        with_args(
+            capture_args("rhythm:read-meter", "read it off the dial"),
+            json!({"check_in": "ran","recorded_at": "2026-08-12","sets": {"reading_kwh": "4184"}}),
+        ),
     )
     .await;
 
@@ -982,10 +911,13 @@ async fn a_rhythm_with_no_cadence_refuses_the_check_in_and_writes_nothing() {
     let (jojobot, served) = crate::harness::handler_staged();
     ensure(&jojobot, "thing:kettle").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", "half-made", "Half Made")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", "half-made", "Half Made"),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("add ok");
     // A loop made before the schedule was checked at the making: no verb
@@ -997,11 +929,13 @@ async fn a_rhythm_with_no_cadence_refuses_the_check_in_and_writes_nothing() {
 
     let refused = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                check_in: Some("ran".into()),
-                recorded_at: Some("2026-08-12".into()),
-                ..capture_args("rhythm:half-made", "did it")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("rhythm:half-made", "did it"),
+                    json!({"check_in": "ran","recorded_at": "2026-08-12"}),
+                ),
+            )
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -1036,19 +970,10 @@ async fn a_check_in_that_also_sends_a_computed_key_is_refused() {
 
     let refused = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                check_in: Some("ran".into()),
-                recorded_at: Some("2026-08-10".into()),
-                sets: Some(
-                    [("counts_from".to_string(), "2026-09-01".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args(
+            .call("capture", with_args(capture_args(
                     "rhythm:descale",
                     "descaled it, and moved the schedule myself",
-                )
-            }))
+                ), json!({"check_in": "ran","recorded_at": "2026-08-10","sets": {"counts_from": "2026-09-01"}})))
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -1074,11 +999,10 @@ async fn a_check_in_that_also_sends_a_computed_key_is_refused() {
     // refusal is about the contradiction and not about the check-in.
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-08-10".into()),
-            ..capture_args("rhythm:descale", "descaled it")
-        },
+        with_args(
+            capture_args("rhythm:descale", "descaled it"),
+            json!({"check_in": "ran","recorded_at": "2026-08-10"}),
+        ),
     )
     .await;
     let held = fields_of(&jojobot, "rhythm:descale").await;
@@ -1099,28 +1023,19 @@ async fn a_check_in_on_something_that_is_not_a_rhythm_is_refused() {
     let jojobot = handler();
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("cadence_days".to_string(), "7".to_string()),
-                    ("advances_from".to_string(), "check_in_date".to_string()),
-                    ("counts_from".to_string(), "2026-08-01".to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args("thing:kettle", "descaled weekly, in principle")
-        },
+        with_args(capture_args("thing:kettle", "descaled weekly, in principle"), json!({"sets": {"cadence_days": "7", "advances_from": "check_in_date", "counts_from": "2026-08-01"}})),
     )
     .await;
 
     let refused = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                check_in: Some("ran".into()),
-                recorded_at: Some("2026-08-10".into()),
-                ..capture_args("thing:kettle", "boiled it")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("thing:kettle", "boiled it"),
+                    json!({"check_in": "ran","recorded_at": "2026-08-10"}),
+                ),
+            )
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -1133,11 +1048,10 @@ async fn a_check_in_on_something_that_is_not_a_rhythm_is_refused() {
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-08-10".into()),
-            ..capture_args("rhythm:descale", "boiled it")
-        },
+        with_args(
+            capture_args("rhythm:descale", "boiled it"),
+            json!({"check_in": "ran","recorded_at": "2026-08-10"}),
+        ),
     )
     .await;
 
@@ -1164,14 +1078,10 @@ async fn a_hand_typed_schedule_basis_says_so_in_the_receipt_and_only_then() {
     // The failing path: `counts_from` sent by hand, no `check_in`.
     let hand_typed = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("counts_from".to_string(), "2026-09-01".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("rhythm:descale", "moved the schedule myself")
-        },
+        with_args(
+            capture_args("rhythm:descale", "moved the schedule myself"),
+            json!({"sets": {"counts_from": "2026-09-01"}}),
+        ),
     )
     .await;
     let note = hand_typed["postcondition"]
@@ -1187,11 +1097,10 @@ async fn a_hand_typed_schedule_basis_says_so_in_the_receipt_and_only_then() {
     // itself, so it is not this case.
     let checked_in = capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-08-10".into()),
-            ..capture_args("rhythm:descale", "descaled it")
-        },
+        with_args(
+            capture_args("rhythm:descale", "descaled it"),
+            json!({"check_in": "ran","recorded_at": "2026-08-10"}),
+        ),
     )
     .await;
     assert!(
@@ -1224,25 +1133,21 @@ async fn a_hand_typed_schedule_basis_says_so_in_the_receipt_and_only_then() {
 async fn a_cadenced_rhythm_with_no_basis(jojobot: &Jojobot, handle: &str, advances: &str) {
     ensure(jojobot, "thing:kettle").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", handle, handle)
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", handle, handle),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("add ok");
     capture_ok(
         jojobot,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("cadence_days".to_string(), "7".to_string()),
-                    ("advances_from".to_string(), advances.to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(&format!("rhythm:{handle}"), "every week")
-        },
+        with_args(
+            capture_args(&format!("rhythm:{handle}"), "every week"),
+            json!({"sets": {"cadence_days": "7", "advances_from": advances.to_string()}}),
+        ),
     )
     .await;
 }
@@ -1251,14 +1156,13 @@ async fn a_cadenced_rhythm_with_no_basis(jojobot: &Jojobot, handle: &str, advanc
 async fn quiet_as_of(jojobot: &Jojobot, as_of: &str) -> Vec<String> {
     let read = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                kind: Some("rhythm".into()),
-                subject: None,
-                overdue: Some(super::recall::OverdueArgs {
-                    as_of: Some(as_of.into()),
-                }),
-                ..recall_args("rhythm:descale")
-            }))
+            .call(
+                "recall",
+                with_args(
+                    recall_args("rhythm:descale"),
+                    json!({"kind": "rhythm","subject": null,"overdue": {"as_of": as_of}}),
+                ),
+            )
             .await
             .expect("recall ok"),
     );
@@ -1292,14 +1196,13 @@ async fn a_back_dated_check_in_alone_opens_a_loop_that_holds_a_cadence() {
 
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-06-14".into()),
-            ..capture_args(
+        with_args(
+            capture_args(
                 "rhythm:descale",
                 "did it back before this session opened it",
-            )
-        },
+            ),
+            json!({"check_in": "ran","recorded_at": "2026-06-14"}),
+        ),
     )
     .await;
 
@@ -1341,11 +1244,10 @@ async fn the_receipt_says_when_a_check_in_opened_the_loop_and_only_then() {
 
     let opening = capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-06-14".into()),
-            ..capture_args("rhythm:descale", "did it back then")
-        },
+        with_args(
+            capture_args("rhythm:descale", "did it back then"),
+            json!({"check_in": "ran","recorded_at": "2026-06-14"}),
+        ),
     )
     .await;
     let note = opening["postcondition"]
@@ -1360,11 +1262,10 @@ async fn the_receipt_says_when_a_check_in_opened_the_loop_and_only_then() {
     // basis that was already there, so it opened nothing.
     let later = capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-06-28".into()),
-            ..capture_args("rhythm:descale", "did it again")
-        },
+        with_args(
+            capture_args("rhythm:descale", "did it again"),
+            json!({"check_in": "ran","recorded_at": "2026-06-28"}),
+        ),
     )
     .await;
     assert!(
@@ -1404,16 +1305,7 @@ async fn a_snooze_cannot_open_a_loop_and_the_refusal_names_what_can() {
 
     let refused = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                check_in: Some("snoozed".into()),
-                recorded_at: Some("2026-06-14".into()),
-                sets: Some(
-                    [("snoozed_until".to_string(), "2026-06-20".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("rhythm:descale", "not today")
-            }))
+            .call("capture", with_args(capture_args("rhythm:descale", "not today"), json!({"check_in": "snoozed","recorded_at": "2026-06-14","sets": {"snoozed_until": "2026-06-20"}})))
             .await
             .expect("capture returns"),
     );
@@ -1432,11 +1324,13 @@ async fn a_snooze_cannot_open_a_loop_and_the_refusal_names_what_can() {
     // is not refused, so the refusal is about the outcome and not the loop.
     let opened = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                check_in: Some("skipped".into()),
-                recorded_at: Some("2026-06-14".into()),
-                ..capture_args("rhythm:descale", "did not do it, cycle moves on")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("rhythm:descale", "did not do it, cycle moves on"),
+                    json!({"check_in": "skipped","recorded_at": "2026-06-14"}),
+                ),
+            )
             .await
             .expect("capture returns"),
     );
@@ -1452,20 +1346,25 @@ async fn a_loop_short_of_its_cadence_still_names_the_key_to_capture() {
     let jojobot = handler();
     ensure(&jojobot, "thing:kettle").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", "half-made", "half-made")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", "half-made", "half-made"),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("add ok");
 
     let refused = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                check_in: Some("ran".into()),
-                recorded_at: Some("2026-06-14".into()),
-                ..capture_args("rhythm:half-made", "did it back then")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("rhythm:half-made", "did it back then"),
+                    json!({"check_in": "ran","recorded_at": "2026-06-14"}),
+                ),
+            )
             .await
             .expect("capture returns"),
     );
@@ -1509,11 +1408,13 @@ async fn a_backdated_claim_is_receipted_as_of_today() {
     ensure(&jojobot, "person:alpha").await;
     let receipt = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                recorded_at: Some("2026-01-10".into()),
-                stale_after: Some("2026-01-20".into()),
-                ..capture_args("person:alpha", "the rate the bank quoted")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("person:alpha", "the rate the bank quoted"),
+                    json!({"recorded_at": "2026-01-10","stale_after": "2026-01-20"}),
+                ),
+            )
             .await
             .expect("capture ok"),
     );
@@ -1557,14 +1458,13 @@ async fn an_own_key_that_stayed_is_told_first_and_a_setting_or_a_label_is_not() 
 
     let stayed = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                fields: Some(
-                    [("mood".to_string(), "delighted".to_string())]
-                        .into_iter()
-                        .collect(),
+            .call(
+                "capture",
+                with_args(
+                    capture_args("person:alpha", "the kiln was lit"),
+                    json!({"fields": {"mood": "delighted"}}),
                 ),
-                ..capture_args("person:alpha", "the kiln was lit")
-            }))
+            )
             .await
             .expect("capture ok"),
     );
@@ -1596,14 +1496,13 @@ async fn an_own_key_that_stayed_is_told_first_and_a_setting_or_a_label_is_not() 
     // **A setting reaches the thing: nothing stayed, nothing is said.**
     let set = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sets: Some(
-                    [("weather".to_string(), "clear".to_string())]
-                        .into_iter()
-                        .collect(),
+            .call(
+                "capture",
+                with_args(
+                    capture_args("person:alpha", "the weather was clear"),
+                    json!({"sets": {"weather": "clear"}}),
                 ),
-                ..capture_args("person:alpha", "the weather was clear")
-            }))
+            )
             .await
             .expect("capture ok"),
     );
@@ -1613,15 +1512,13 @@ async fn an_own_key_that_stayed_is_told_first_and_a_setting_or_a_label_is_not() 
     // sentence that says to send it in `sets` is not told for it.
     let labelled = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                provenance: Some("observation".into()),
-                fields: Some(
-                    [("read_from".to_string(), "the kiln log".to_string())]
-                        .into_iter()
-                        .collect(),
+            .call(
+                "capture",
+                with_args(
+                    capture_args("person:alpha", "the log says it was lit"),
+                    json!({"provenance": "observation","fields": {"read_from": "the kiln log"}}),
                 ),
-                ..capture_args("person:alpha", "the log says it was lit")
-            }))
+            )
             .await
             .expect("capture ok"),
     );
@@ -1650,15 +1547,7 @@ async fn a_capture_is_receipted_without_reading_the_record_back() {
 
     let body = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                details: Some("and that the flue was the problem".into()),
-                sets: Some(
-                    [("mood".to_string(), "delighted".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("person:alpha", content)
-            }))
+            .call("capture", with_args(capture_args("person:alpha", content), json!({"details": "and that the flue was the problem","sets": {"mood": "delighted"}})))
             .await
             .expect("capture ok"),
     );
@@ -1712,18 +1601,7 @@ async fn a_capture_carries_fields_with_no_label_and_reads_its_keys_back() {
 
     let body = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sets: Some(
-                    [
-                        ("mood".to_string(), "delighted".to_string()),
-                        ("weather".to_string(), "clear".to_string()),
-                    ]
-                    .into_iter()
-                    .collect(),
-                ),
-                refs: Some(vec!["person:milhouse".into()]),
-                ..capture_args("person:alpha", "the kiln was finally lit")
-            }))
+            .call("capture", with_args(capture_args("person:alpha", "the kiln was finally lit"), json!({"sets": {"mood": "delighted", "weather": "clear"},"refs": ["person:milhouse"]})))
             .await
             .expect("capture ok"),
     );
@@ -1781,10 +1659,13 @@ async fn a_ref_to_an_entity_nobody_created_is_blocked_and_writes_nothing() {
 
     let body = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                refs: Some(vec!["person:contract-ghost".into()]),
-                ..capture_args("person:alpha", "it happened")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("person:alpha", "it happened"),
+                    json!({"refs": ["person:contract-ghost"]}),
+                ),
+            )
             .await
             .expect("an answer"),
     );
@@ -1824,12 +1705,12 @@ async fn a_fact_can_be_about_any_kind() {
 async fn a_blocked_capture_says_to_add_the_entity_first() {
     let jojobot = handler();
     jojobot
-        .add_entity(Parameters(add_args("person", "zenith", "Zenith")))
+        .call("add_entity", add_args("person", "zenith", "Zenith"))
         .await
         .expect("add ok");
 
     let near = jojobot
-        .capture(Parameters(capture_args("zenit", "should not land")))
+        .call("capture", capture_args("zenit", "should not land"))
         .await
         .expect("call ok");
     let body = blocked(&near);
@@ -1857,7 +1738,7 @@ async fn a_blocked_capture_says_to_add_the_entity_first() {
 
     // A handle nothing resembles blocks too, with nothing to suggest.
     let stranger = jojobot
-        .capture(Parameters(capture_args("work:first-mix", "32 tracks")))
+        .call("capture", capture_args("work:first-mix", "32 tracks"))
         .await
         .expect("call ok");
     let body = blocked(&stranger);
@@ -1883,7 +1764,7 @@ async fn a_blocked_capture_says_to_add_the_entity_first() {
 
     // Two deliberate steps, and it lands.
     jojobot
-        .add_entity(Parameters(add_args("work", "first-mix", "First Mix")))
+        .call("add_entity", add_args("work", "first-mix", "First Mix"))
         .await
         .expect("add ok");
     let landed = capture_ok(&jojobot, capture_args("work:first-mix", "32 tracks")).await;
@@ -1904,37 +1785,33 @@ async fn every_edge_shape_returned_by_a_read_can_be_copied_to_capture() {
         let jojobot = handler_indexed();
         let captured = capture_ok(
             &jojobot,
-            CaptureArgs {
-                shape: Some(shape.into()),
-                object: Some(object.into()),
-                ..capture_args("alpha", "edgeword")
-            },
+            with_args(
+                capture_args("alpha", "edgeword"),
+                json!({"shape": shape,"object": object}),
+            ),
         )
         .await;
         let read = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    history_record: Some(address_of(&captured)),
-                    follow: Some(crate::memory::recall::FollowArgs {
-                        shape: Some(shape.into()),
-                        direction: None,
-                        depth: None,
-                        relation: None,
-                        fits_type: None,
-                        keeping: None,
-                    }),
-                    ..recall_args("alpha")
-                }))
+                .call(
+                    "recall",
+                    with_args(
+                        recall_args("alpha"),
+                        json!({"history_record": address_of(&captured),"follow": {"shape": shape}}),
+                    ),
+                )
                 .await
                 .expect("the edge reads"),
         );
         let found = json_of(
             &jojobot
-                .search(Parameters(SearchArgs {
-                    query: Some("edgeword".into()),
-                    include_links: Some(true),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "edgeword","include_links": true}),
+                    ),
+                )
                 .await
                 .expect("the edge is searchable"),
         );
@@ -1962,11 +1839,13 @@ async fn every_edge_shape_returned_by_a_read_can_be_copied_to_capture() {
             let shown = edge["type"].as_str().expect("an edge type");
             let target = edge["object"].as_str().expect("an edge object");
             let copied = jojobot
-                .capture(Parameters(CaptureArgs {
-                    shape: Some(shown.into()),
-                    object: Some(target.into()),
-                    ..capture_args("alpha", &format!("copied from {source}"))
-                }))
+                .call(
+                    "capture",
+                    with_args(
+                        capture_args("alpha", &format!("copied from {source}")),
+                        json!({"shape": shown,"object": target}),
+                    ),
+                )
                 .await;
             match copied {
                 Ok(result) => {
@@ -1997,11 +1876,10 @@ async fn capture_draws_an_edge_and_renders_its_writable_shape() {
     let jojobot = handler();
     let captured = capture_ok(
         &jojobot,
-        CaptureArgs {
-            shape: Some("membership".into()),
-            object: Some("org:springfield-town-council".into()),
-            ..capture_args("alpha", "rides with the club")
-        },
+        with_args(
+            capture_args("alpha", "rides with the club"),
+            json!({"shape": "membership","object": "org:springfield-town-council"}),
+        ),
     )
     .await;
     assert_eq!(captured["edge"]["type"], "membership");
@@ -2021,11 +1899,13 @@ async fn an_unknown_shape_is_a_client_error() {
     let jojobot = handler();
     for shape in ["knows", "memberOf", "Location", "attendee"] {
         let err = jojobot
-            .capture(Parameters(CaptureArgs {
-                shape: Some(shape.into()),
-                object: Some("place:daredevil-gorge".into()),
-                ..capture_args("alpha", "an unknown shape")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("alpha", "an unknown shape"),
+                    json!({"shape": shape,"object": "place:daredevil-gorge"}),
+                ),
+            )
             .await
             .expect_err("must reject shape {shape}");
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS, "for {shape}");
@@ -2042,11 +1922,13 @@ async fn an_unknown_shape_is_a_client_error() {
 #[tokio::test]
 async fn a_wrong_kind_edge_object_is_a_client_error() {
     let err = handler()
-        .capture(Parameters(CaptureArgs {
-            shape: Some("location".into()),
-            object: Some("person:beta".into()),
-            ..capture_args("alpha", "in the wrong kind of place")
-        }))
+        .call(
+            "capture",
+            with_args(
+                capture_args("alpha", "in the wrong kind of place"),
+                json!({"shape": "location","object": "person:beta"}),
+            ),
+        )
         .await
         .expect_err("a wrong-kind object must be refused");
     assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
@@ -2063,7 +1945,10 @@ async fn a_wrong_kind_edge_object_is_a_client_error() {
 async fn a_blocked_edge_object_returns_candidates() {
     let jojobot = handler();
     jojobot
-        .add_entity(Parameters(add_args("place", "shelbyville", "Shelbyville")))
+        .call(
+            "add_entity",
+            add_args("place", "shelbyville", "Shelbyville"),
+        )
         .await
         .expect("add ok");
     // The subject faces the gate too, and the guard reports the first handle
@@ -2071,11 +1956,13 @@ async fn a_blocked_edge_object_returns_candidates() {
     ensure(&jojobot, "alpha").await;
 
     let result = jojobot
-        .capture(Parameters(CaptureArgs {
-            shape: Some("location".into()),
-            object: Some("place:shelbyvlle".into()),
-            ..capture_args("alpha", "should not land")
-        }))
+        .call(
+            "capture",
+            with_args(
+                capture_args("alpha", "should not land"),
+                json!({"shape": "location","object": "place:shelbyvlle"}),
+            ),
+        )
         .await
         .expect("the call succeeds; the guard answers in the body");
     let body = blocked(&result);
@@ -2137,10 +2024,10 @@ async fn a_derived_from_must_name_a_claim_that_exists() {
 
     let linked = capture_ok(
         &jojobot,
-        CaptureArgs {
-            derived_from: Some(address.clone()),
-            ..capture_args("alpha", "so the crossing is longer")
-        },
+        with_args(
+            capture_args("alpha", "so the crossing is longer"),
+            json!({"derived_from": address.clone()}),
+        ),
     )
     .await;
     assert_eq!(
@@ -2150,10 +2037,13 @@ async fn a_derived_from_must_name_a_claim_that_exists() {
 
     let refused = blocked(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                derived_from: Some("person:alpha#f99".into()),
-                ..capture_args("alpha", "and the fare went up")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("alpha", "and the fare went up"),
+                    json!({"derived_from": "person:alpha#f99"}),
+                ),
+            )
             .await
             .expect("a miss is an answer, not a protocol failure"),
     );
@@ -2192,22 +2082,16 @@ async fn citing_an_archived_source_is_allowed_and_named_on_the_receipt() {
     let address = source["address"].as_str().expect("an address").to_string();
 
     jojobot
-        .retract(Parameters(crate::memory::retract::RetractArgs {
-            request_id: None,
-            address: address.clone(),
-            reason: Some("misread the notice".into()),
-            recorded_at: None,
-            sid: Some(crate::harness::TEST_SID.into()),
-        }))
+        .call("retract", json!({"address": address.clone(),"reason": "misread the notice","sid": crate::harness::TEST_SID}))
         .await
         .expect("retract answers");
 
     let linked = capture_ok(
         &jojobot,
-        CaptureArgs {
-            derived_from: Some(address.clone()),
-            ..capture_args("alpha", "so the crossing is longer")
-        },
+        with_args(
+            capture_args("alpha", "so the crossing is longer"),
+            json!({"derived_from": address.clone()}),
+        ),
     )
     .await;
     assert_eq!(
@@ -2240,11 +2124,10 @@ async fn the_standing_argument_travels_and_reads_back() {
     let jojobot = handler();
     let captured = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            standing: Some("open".into()),
-            ..capture_args("alpha", "thinks it shuts early")
-        },
+        with_args(
+            capture_args("alpha", "thinks it shuts early"),
+            json!({"provenance": "testimony","standing": "open"}),
+        ),
     )
     .await;
     // Paired: both halves, because `open` alone is what a default would
@@ -2268,10 +2151,13 @@ async fn the_standing_argument_travels_and_reads_back() {
 async fn an_unknown_standing_is_a_client_error() {
     let jojobot = handler();
     let refused = jojobot
-        .capture(Parameters(CaptureArgs {
-            standing: Some("maybe".into()),
-            ..capture_args("alpha", "something")
-        }))
+        .call(
+            "capture",
+            with_args(
+                capture_args("alpha", "something"),
+                json!({"standing": "maybe"}),
+            ),
+        )
         .await;
     assert!(refused.is_err(), "an unknown standing must be refused");
 }
@@ -2304,8 +2190,8 @@ async fn two_runs_in_two_zones_stamp_a_claim_with_their_own_day() {
 
     let stamped = async |sid: &str| {
         let mut args = capture_args("milhouse", "no date on this one");
-        args.sid = Some(sid.to_string());
-        args.recorded_at = None;
+        args["sid"] = serde_json::json!(sid.to_string());
+        args["recorded_at"] = serde_json::json!(null);
         capture_ok(&jojobot, args).await["recorded_at"]
             .as_str()
             .expect("a capture is stamped with a day")
@@ -2354,32 +2240,18 @@ async fn a_run_that_stated_its_day_writes_under_it() {
     // than a handle.
     let booted = json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                bot: Some("otto".into()),
-                today: Some("2026-03-15".into()),
-                resume: Some("new".into()),
-                brief: Some(true),
-                timezone: None,
-                skill: None,
-                section: None,
-                sid: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call(
+                "start_here",
+                json!({"bot": "otto","today": "2026-03-15","resume": "new","brief": true}),
+            )
             .await
             .expect("the boot call is ok"),
     );
     let acting = sid_of(&booted).unwrap_or_else(|| panic!("a boot that states a day: {booted}"));
 
     let mut args = capture_args("milhouse", "went to the fair");
-    args.sid = Some(acting.clone());
-    args.recorded_at = None;
+    args["sid"] = serde_json::json!(acting.clone());
+    args["recorded_at"] = serde_json::json!(null);
     let stated = capture_ok(&jojobot, args).await;
     assert_eq!(
         stated["recorded_at"], "2026-03-15",
@@ -2389,8 +2261,8 @@ async fn a_run_that_stated_its_day_writes_under_it() {
     // **A write naming its own date still wins.** A run acting out a period
     // records claims about other days, and this is how.
     let mut args = capture_args("milhouse", "had been at the fair the day before");
-    args.sid = Some(acting.clone());
-    args.recorded_at = Some("2026-03-14".into());
+    args["sid"] = serde_json::json!(acting.clone());
+    args["recorded_at"] = serde_json::json!("2026-03-14");
     let named = capture_ok(&jojobot, args).await;
     assert_eq!(named["recorded_at"], "2026-03-14");
 
@@ -2399,30 +2271,16 @@ async fn a_run_that_stated_its_day_writes_under_it() {
     // the handle is what tells them apart.
     let elsewhere = json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                bot: Some("otto".into()),
-                today: Some("2026-07-04".into()),
-                resume: Some("new".into()),
-                brief: Some(true),
-                timezone: None,
-                skill: None,
-                section: None,
-                sid: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call(
+                "start_here",
+                json!({"bot": "otto","today": "2026-07-04","resume": "new","brief": true}),
+            )
             .await
             .expect("the boot call is ok"),
     );
     let mut args = capture_args("milhouse", "was at the parade");
-    args.sid = sid_of(&elsewhere);
-    args.recorded_at = None;
+    args["sid"] = serde_json::json!(sid_of(&elsewhere));
+    args["recorded_at"] = serde_json::json!(null);
     let second = capture_ok(&jojobot, args).await;
     assert_eq!(
         second["recorded_at"], "2026-07-04",
@@ -2433,8 +2291,8 @@ async fn a_run_that_stated_its_day_writes_under_it() {
     // own zone. Without this the frame stops being optional.
     let now = booted_in(&jojobot, "otto", "Etc/GMT+12", Some("new")).await;
     let mut args = capture_args("milhouse", "happening now");
-    args.sid = Some(now);
-    args.recorded_at = None;
+    args["sid"] = serde_json::json!(now);
+    args["recorded_at"] = serde_json::json!(null);
     let clocked = capture_ok(&jojobot, args).await;
     assert_eq!(
         clocked["recorded_at"],
@@ -2459,24 +2317,10 @@ async fn the_receipt_names_a_recorded_at_that_differs_from_the_runs_day() {
 
     let booted = json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                bot: Some("otto".into()),
-                today: Some("2026-03-15".into()),
-                resume: Some("new".into()),
-                brief: Some(true),
-                timezone: None,
-                skill: None,
-                section: None,
-                sid: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call(
+                "start_here",
+                json!({"bot": "otto","today": "2026-03-15","resume": "new","brief": true}),
+            )
             .await
             .expect("the boot call is ok"),
     );
@@ -2484,8 +2328,8 @@ async fn the_receipt_names_a_recorded_at_that_differs_from_the_runs_day() {
 
     // A different day: the sentence names both.
     let mut args = capture_args("milhouse", "stated on a different day");
-    args.sid = Some(acting.clone());
-    args.recorded_at = Some("2026-03-01".into());
+    args["sid"] = serde_json::json!(acting.clone());
+    args["recorded_at"] = serde_json::json!("2026-03-01");
     let differing = capture_ok(&jojobot, args).await;
     let note = differing["recorded_at_note"]
         .as_str()
@@ -2497,15 +2341,15 @@ async fn the_receipt_names_a_recorded_at_that_differs_from_the_runs_day() {
 
     // The same day as the run: silent.
     let mut args = capture_args("milhouse", "stated on the run's own day");
-    args.sid = Some(acting.clone());
-    args.recorded_at = Some("2026-03-15".into());
+    args["sid"] = serde_json::json!(acting.clone());
+    args["recorded_at"] = serde_json::json!("2026-03-15");
     let same = capture_ok(&jojobot, args).await;
     assert!(same["recorded_at_note"].is_null(), "{same}");
 
     // No explicit day at all: silent.
     let mut args = capture_args("milhouse", "no day named at all");
-    args.sid = Some(acting.clone());
-    args.recorded_at = None;
+    args["sid"] = serde_json::json!(acting.clone());
+    args["recorded_at"] = serde_json::json!(null);
     let omitted = capture_ok(&jojobot, args).await;
     assert!(omitted["recorded_at_note"].is_null(), "{omitted}");
 
@@ -2513,8 +2357,8 @@ async fn the_receipt_names_a_recorded_at_that_differs_from_the_runs_day() {
     // otherwise disagree with the server's own clock.
     let undated = booted_in(&jojobot, "otto", "Etc/GMT+12", Some("new")).await;
     let mut args = capture_args("milhouse", "a run with no stated day");
-    args.sid = Some(undated);
-    args.recorded_at = Some("2026-01-01".into());
+    args["sid"] = serde_json::json!(undated);
+    args["recorded_at"] = serde_json::json!("2026-01-01");
     let no_stated_day = capture_ok(&jojobot, args).await;
     assert!(
         no_stated_day["recorded_at_note"].is_null(),
@@ -2544,11 +2388,10 @@ async fn explicit_testimony_is_honoured() {
     let jojobot = handler();
     let captured = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            recorded_at: Some("2026-01-01".into()),
-            ..capture_args("alpha", "speaks two languages")
-        },
+        with_args(
+            capture_args("alpha", "speaks two languages"),
+            json!({"provenance": "testimony","recorded_at": "2026-01-01"}),
+        ),
     )
     .await;
     assert_eq!(captured["provenance"], "testimony");
@@ -2558,10 +2401,10 @@ async fn explicit_testimony_is_honoured() {
 #[tokio::test]
 async fn unknown_provenance_is_a_client_error() {
     let err = handler()
-        .capture(Parameters(CaptureArgs {
-            provenance: Some("maybe".into()),
-            ..capture_args("alpha", "x")
-        }))
+        .call(
+            "capture",
+            with_args(capture_args("alpha", "x"), json!({"provenance": "maybe"})),
+        )
         .await
         .expect_err("must reject unknown provenance");
     assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
@@ -2570,10 +2413,13 @@ async fn unknown_provenance_is_a_client_error() {
 #[tokio::test]
 async fn malformed_date_is_a_client_error() {
     let err = handler()
-        .capture(Parameters(CaptureArgs {
-            recorded_at: Some("not-a-date".into()),
-            ..capture_args("alpha", "x")
-        }))
+        .call(
+            "capture",
+            with_args(
+                capture_args("alpha", "x"),
+                json!({"recorded_at": "not-a-date"}),
+            ),
+        )
         .await
         .expect_err("must reject a malformed date");
     assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
@@ -2585,7 +2431,7 @@ async fn malformed_date_is_a_client_error() {
 async fn empty_content_is_a_blocked_answer() {
     let body = blocked(
         &handler()
-            .capture(Parameters(capture_args("alpha", "   ")))
+            .call("capture", capture_args("alpha", "   "))
             .await
             .expect("a caller mistake is an answer, not a protocol failure"),
     );
@@ -2608,7 +2454,7 @@ async fn empty_content_is_a_blocked_answer() {
 async fn a_multi_line_claim_is_told_where_the_rest_goes() {
     let body = blocked(
         &handler()
-            .capture(Parameters(capture_args("alpha", "the claim\nand the rest")))
+            .call("capture", capture_args("alpha", "the claim\nand the rest"))
             .await
             .expect("a caller mistake is an answer, not a protocol failure"),
     );
@@ -2640,28 +2486,16 @@ async fn an_aged_thought_frees_the_room_and_the_refusal_still_counts_it() {
     ensure(&jojobot, bot).await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                    "1".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(bot, "capacity is one")
-        },
+        with_args(
+            capture_args(bot, "capacity is one"),
+            json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): "1"}}),
+        ),
     )
     .await;
 
     let old = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-            shape: Some("connection".into()),
-            object: Some("thing:the-couch".into()),
-            ..capture_args(bot, "the couch needs a leg fixed")
-        },
+        with_args(capture_args(bot, "the couch needs a leg fixed"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:the-couch"})),
     )
     .await;
     let old_address = address_of(&old);
@@ -2687,12 +2521,7 @@ async fn an_aged_thought_frees_the_room_and_the_refusal_still_counts_it() {
     // would refuse this. The old thought has aged out, so it lands.
     let fresh = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-            shape: Some("connection".into()),
-            object: Some("thing:the-fern".into()),
-            ..capture_args(bot, "the fern needs water")
-        },
+        with_args(capture_args(bot, "the fern needs water"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:the-fern"})),
     )
     .await;
     assert_ne!(
@@ -2708,12 +2537,7 @@ async fn an_aged_thought_frees_the_room_and_the_refusal_still_counts_it() {
     ensure(&jojobot, "thing:the-air-filter").await;
     let refused = blocked(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-                shape: Some("connection".into()),
-                object: Some("thing:the-air-filter".into()),
-                ..capture_args(bot, "the air filter is due")
-            }))
+            .call("capture", with_args(capture_args(bot, "the air filter is due"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:the-air-filter"})))
             .await
             .expect("capture answers rather than failing the protocol"),
     );
@@ -2737,7 +2561,7 @@ async fn an_aged_thought_frees_the_room_and_the_refusal_still_counts_it() {
     // active, exactly as it stood — findable by its own address.
     let recalled = json_of(
         &jojobot
-            .recall(Parameters(recall_args(bot)))
+            .call("recall", recall_args(bot))
             .await
             .expect("recall ok"),
     );
@@ -2775,20 +2599,15 @@ async fn a_full_room_of_one_old_thought(
     }
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(fields),
-            ..capture_args(bot, "capacity is one")
-        },
+        with_args(
+            capture_args(bot, "capacity is one"),
+            json!({"sets": fields}),
+        ),
     )
     .await;
     let old = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-            shape: Some("connection".into()),
-            object: Some("thing:the-couch".into()),
-            ..capture_args(bot, "the couch needs a leg fixed")
-        },
+        with_args(capture_args(bot, "the couch needs a leg fixed"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:the-couch"})),
     )
     .await;
     (jojobot, bot, address_of(&old))
@@ -2813,12 +2632,7 @@ async fn a_second_thought(jojobot: &Jojobot, bot: &str) -> serde_json::Value {
     ensure(jojobot, "thing:the-fern").await;
     json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sid: Some(crate::harness::writing_as_bot(jojobot, bot)),
-                shape: Some("connection".into()),
-                object: Some("thing:the-fern".into()),
-                ..capture_args(bot, "the fern needs water")
-            }))
+            .call("capture", with_args(capture_args(bot, "the fern needs water"), json!({"sid": crate::harness::writing_as_bot(jojobot, bot),"shape": "connection","object": "thing:the-fern"})))
             .await
             .expect("capture answers rather than failing the protocol"),
     )
@@ -2840,7 +2654,7 @@ async fn a_bot_with_an_ageing_setting_ages_a_thought_on_that_value() {
     );
     let recalled = json_of(
         &jojobot
-            .recall(Parameters(recall_args(bot)))
+            .call("recall", recall_args(bot))
             .await
             .expect("recall ok"),
     );
@@ -2886,7 +2700,7 @@ async fn a_bot_with_no_ageing_setting_ages_on_twenty_runs_and_not_before() {
     );
     let recalled = json_of(
         &jojobot
-            .recall(Parameters(recall_args(bot)))
+            .call("recall", recall_args(bot))
             .await
             .expect("recall ok"),
     );
@@ -2911,14 +2725,13 @@ async fn a_bot_cannot_set_its_own_ageing_setting() {
 
     let refused = blocked(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sets: Some(
-                    [("thought_ages_after_runs".to_string(), "1".to_string())]
-                        .into_iter()
-                        .collect(),
+            .call(
+                "capture",
+                with_args(
+                    capture_args("bot:otto", "shortening my own ageing"),
+                    json!({"sets": {"thought_ages_after_runs": "1"}}),
                 ),
-                ..capture_args("bot:otto", "shortening my own ageing")
-            }))
+            )
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -2938,14 +2751,10 @@ async fn a_different_bot_can_set_this_bots_ageing_setting() {
     let jojobot = handler();
     let landed = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("thought_ages_after_runs".to_string(), "7".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("bot:milhouse", "ageing is seven runs")
-        },
+        with_args(
+            capture_args("bot:milhouse", "ageing is seven runs"),
+            json!({"sets": {"thought_ages_after_runs": "7"}}),
+        ),
     )
     .await;
     assert_ne!(landed["status"], "blocked", "{landed}");
@@ -2970,17 +2779,13 @@ async fn a_bot_cannot_raise_its_own_thought_capacity() {
 
     let refused = blocked(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sets: Some(
-                    [(
-                        jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                        "5".to_string(),
-                    )]
-                    .into_iter()
-                    .collect(),
+            .call(
+                "capture",
+                with_args(
+                    capture_args("bot:otto", "raising my own ceiling"),
+                    json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): "5"}}),
                 ),
-                ..capture_args("bot:otto", "raising my own ceiling")
-            }))
+            )
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -3017,16 +2822,10 @@ async fn a_renamed_bot_cannot_raise_its_own_ceiling_through_its_former_handle() 
     for (from, to) in [("bot:otto", "bot:delta"), ("bot:milhouse", "bot:sigma")] {
         let renamed = json_of(
             &jojobot
-                .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
-                    request_id: None,
-                    handle: from.into(),
-                    to: to.into(),
-                    parent: None,
-                    recorded_at: None,
-                    override_token: None,
-                    override_reason: None,
-                    sid: Some(crate::harness::TEST_SID.into()),
-                }))
+                .call(
+                    "rename_entity",
+                    json!({"handle": from,"to": to,"sid": crate::harness::TEST_SID}),
+                )
                 .await
                 .expect("rename ok"),
         );
@@ -3039,16 +2838,19 @@ async fn a_renamed_bot_cannot_raise_its_own_ceiling_through_its_former_handle() 
                 "5".to_string(),
             )]
             .into_iter()
-            .collect(),
+            .collect::<std::collections::BTreeMap<String, String>>(),
         )
     };
 
     let refused = blocked(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sets: ceiling(),
-                ..capture_args("bot:otto", "raising my own ceiling by the old name")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("bot:otto", "raising my own ceiling by the old name"),
+                    json!({"sets": ceiling()}),
+                ),
+            )
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -3065,10 +2867,10 @@ async fn a_renamed_bot_cannot_raise_its_own_ceiling_through_its_former_handle() 
     // used to wear, is somebody else's to set and lands.
     let landed = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: ceiling(),
-            ..capture_args("bot:milhouse", "capacity is five")
-        },
+        with_args(
+            capture_args("bot:milhouse", "capacity is five"),
+            json!({"sets": ceiling()}),
+        ),
     )
     .await;
     assert_ne!(landed["status"], "blocked", "{landed}");
@@ -3091,17 +2893,10 @@ async fn a_different_bot_can_raise_this_bots_thought_capacity() {
     // DIFFERENT bot's own handle.
     let landed = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                    "5".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args("bot:milhouse", "capacity is five")
-        },
+        with_args(
+            capture_args("bot:milhouse", "capacity is five"),
+            json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): "5"}}),
+        ),
     )
     .await;
     assert_ne!(landed["status"], "blocked", "{landed}");
@@ -3130,14 +2925,13 @@ async fn a_role_holder_field_cannot_be_set_through_an_ordinary_capture() {
     for key in ["holder", "claimed_at"] {
         let refused = blocked(
             &jojobot
-                .capture(Parameters(CaptureArgs {
-                    sets: Some(
-                        [(key.to_string(), "bot:otto".to_string())]
-                            .into_iter()
-                            .collect(),
+                .call(
+                    "capture",
+                    with_args(
+                        capture_args("role:dev-dispatch", "taking the role directly"),
+                        json!({"sets": {(key.to_string()): "bot:otto"}}),
                     ),
-                    ..capture_args("role:dev-dispatch", "taking the role directly")
-                }))
+                )
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -3160,14 +2954,10 @@ async fn a_role_holder_field_cannot_be_set_through_an_ordinary_capture() {
     let old_key = "role/dev-dispatch/holder".to_string();
     let landed = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(old_key.clone(), "bot:otto".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("bot:otto", "an old key on a bot is an ordinary field")
-        },
+        with_args(
+            capture_args("bot:otto", "an old key on a bot is an ordinary field"),
+            json!({"sets": {(old_key.clone()): "bot:otto"}}),
+        ),
     )
     .await;
     assert_ne!(landed["status"], "blocked", "{landed}");
@@ -3193,30 +2983,33 @@ async fn a_role_field_beside_an_unlicensed_key_is_refused_for_the_role_field_by_
     };
     let captured = blocked(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sets: Some(both()),
-                ..capture_args("role:dev-dispatch", "two faults at once")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("role:dev-dispatch", "two faults at once"),
+                    json!({"sets": both()}),
+                ),
+            )
             .await
             .expect("a refusal is an answer"),
     );
     let updated = blocked(
         &jojobot
-            .update_entity(Parameters(
-                serde_json::from_value(serde_json::json!({
+            .call(
+                "update_entity",
+                serde_json::json!({
                     "handle": "role:dev-dispatch", "sets": both(), "sid": TEST_SID,
-                }))
-                .expect("update arguments"),
-            ))
+                }),
+            )
             .await
             .expect("a refusal is an answer"),
     );
     let added = blocked(
         &jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                sets: Some(both()),
-                ..add_args("role", "kappa", "kappa")
-            }))
+            .call(
+                "add_entity",
+                with_args(add_args("role", "kappa", "kappa"), json!({"sets": both()})),
+            )
             .await
             .expect("a refusal is an answer"),
     );
@@ -3243,27 +3036,15 @@ async fn a_borrow_lands_visibly_and_a_second_one_is_refused() {
     ensure(&jojobot, bot).await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                    "1".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(bot, "capacity is one")
-        },
+        with_args(
+            capture_args(bot, "capacity is one"),
+            json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): "1"}}),
+        ),
     )
     .await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-            shape: Some("connection".into()),
-            object: Some("thing:jukebox".into()),
-            ..capture_args(bot, "the jukebox needs a needle")
-        },
+        with_args(capture_args(bot, "the jukebox needs a needle"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:jukebox"})),
     )
     .await;
 
@@ -3272,12 +3053,7 @@ async fn a_borrow_lands_visibly_and_a_second_one_is_refused() {
     ensure(&jojobot, "thing:battery").await;
     let refused_at_capacity = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-                shape: Some("connection".into()),
-                object: Some("thing:battery".into()),
-                ..capture_args(bot, "the battery needs replacing")
-            }))
+            .call("capture", with_args(capture_args(bot, "the battery needs replacing"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:battery"})))
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -3297,13 +3073,7 @@ async fn a_borrow_lands_visibly_and_a_second_one_is_refused() {
     // Borrowing lands — over the ceiling, visibly, in this receipt.
     let borrowed = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-            shape: Some("connection".into()),
-            object: Some("thing:battery".into()),
-            borrow: Some(true),
-            ..capture_args(bot, "the battery needs replacing")
-        },
+        with_args(capture_args(bot, "the battery needs replacing"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:battery","borrow": true})),
     )
     .await;
     let receipt = borrowed["postcondition"]
@@ -3328,13 +3098,7 @@ async fn a_borrow_lands_visibly_and_a_second_one_is_refused() {
     ensure(&jojobot, "thing:the-fern").await;
     let refused_over_capacity = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-                shape: Some("connection".into()),
-                object: Some("thing:the-fern".into()),
-                borrow: Some(true),
-                ..capture_args(bot, "the fern needs water")
-            }))
+            .call("capture", with_args(capture_args(bot, "the fern needs water"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:the-fern","borrow": true})))
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -3375,38 +3139,28 @@ async fn a_borrow_receipt_keeps_the_reserve_notice_when_the_runs_cannot_be_read(
             let sid = crate::harness::booted(jojobot, bot).await;
             capture_ok(
                 jojobot,
-                CaptureArgs {
-                    sets: Some(
-                        [(
-                            jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                            "1".to_string(),
-                        )]
-                        .into_iter()
-                        .collect(),
-                    ),
-                    ..capture_args(bot, "capacity is one")
-                },
+                with_args(
+                    capture_args(bot, "capacity is one"),
+                    json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): "1"}}),
+                ),
             )
             .await;
             capture_ok(
                 jojobot,
-                CaptureArgs {
-                    sid: Some(sid.clone()),
-                    shape: Some("connection".into()),
-                    object: Some("thing:jukebox".into()),
-                    ..capture_args(bot, "the jukebox needs a needle")
-                },
+                with_args(
+                    capture_args(bot, "the jukebox needs a needle"),
+                    json!({"sid": sid.clone(),"shape": "connection","object": "thing:jukebox"}),
+                ),
             )
             .await;
             sid
         }
     };
-    let borrow = |bot: &str, sid: &str, object: &str, content: &str| CaptureArgs {
-        sid: Some(sid.to_string()),
-        shape: Some("connection".into()),
-        object: Some(object.into()),
-        borrow: Some(true),
-        ..capture_args(bot, content)
+    let borrow = |bot: &str, sid: &str, object: &str, content: &str| {
+        with_args(
+            capture_args(bot, content),
+            json!({"sid": sid.to_string(),"shape": "connection","object": object,"borrow": true}),
+        )
     };
 
     let bot = "bot:mcp-thought-borrow";
@@ -3461,12 +3215,10 @@ async fn a_borrow_receipt_keeps_the_reserve_notice_when_the_runs_cannot_be_read(
         let other_sid = a_full_room(other).await;
         faults.fail_after_reads(nth);
         let answered = jojobot
-            .capture(Parameters(borrow(
-                other,
-                &other_sid,
-                "thing:the-fern",
-                "the fern needs water",
-            )))
+            .call(
+                "capture",
+                borrow(other, &other_sid, "thing:the-fern", "the fern needs water"),
+            )
             .await;
         faults.fail_after_reads(0);
         // A refused read that fails the call outright is no answer here either.
@@ -3509,29 +3261,17 @@ async fn a_thought_over_the_body_cap_is_refused_through_the_served_surface() {
     ensure(&jojobot, "thing:jukebox").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                    "10".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(bot, "capacity is ten")
-        },
+        with_args(
+            capture_args(bot, "capacity is ten"),
+            json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): "10"}}),
+        ),
     )
     .await;
 
     let over_cap = "x".repeat(jojobot_domain::memory::DEFAULT_THOUGHT_BODY_CAP + 1);
     let refused = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-                shape: Some("connection".into()),
-                object: Some("thing:jukebox".into()),
-                ..capture_args(bot, &over_cap)
-            }))
+            .call("capture", with_args(capture_args(bot, &over_cap), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:jukebox"})))
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -3554,12 +3294,7 @@ async fn a_thought_over_the_body_cap_is_refused_through_the_served_surface() {
     ensure(&jojobot, "thing:battery").await;
     let landed = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-            shape: Some("connection".into()),
-            object: Some("thing:battery".into()),
-            ..capture_args(bot, &at_cap)
-        },
+        with_args(capture_args(bot, &at_cap), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:battery"})),
     )
     .await;
     assert_ne!(landed["status"], "blocked", "{landed}");
@@ -3568,12 +3303,7 @@ async fn a_thought_over_the_body_cap_is_refused_through_the_served_surface() {
     ensure(&jojobot, "bot:milhouse").await;
     let unbound = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(&jojobot, "bot:milhouse")),
-            shape: Some("connection".into()),
-            object: Some("thing:jukebox".into()),
-            ..capture_args("bot:milhouse", &over_cap)
-        },
+        with_args(capture_args("bot:milhouse", &over_cap), json!({"sid": crate::harness::writing_as_bot(&jojobot, "bot:milhouse"),"shape": "connection","object": "thing:jukebox"})),
     )
     .await;
     assert_ne!(unbound["status"], "blocked", "{unbound}");
@@ -3593,14 +3323,10 @@ async fn a_capture_starring_a_rule_into_full_seats_is_refused_naming_the_seated(
     for n in 0..jojobot_domain::text::CARRIED_RULES {
         let receipt = capture_ok(
             &jojobot,
-            CaptureArgs {
-                fields: Some(
-                    [("starred".to_string(), "true".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args(bot, &format!("starred rule {n}"))
-            },
+            with_args(
+                capture_args(bot, &format!("starred rule {n}")),
+                json!({"fields": {"starred": "true"}}),
+            ),
         )
         .await;
         assert_eq!(
@@ -3618,14 +3344,13 @@ async fn a_capture_starring_a_rule_into_full_seats_is_refused_naming_the_seated(
 
     let sixth = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                fields: Some(
-                    [("starred".to_string(), "true".to_string())]
-                        .into_iter()
-                        .collect(),
+            .call(
+                "capture",
+                with_args(
+                    capture_args(bot, "the sixth starred rule"),
+                    json!({"fields": {"starred": "true"}}),
                 ),
-                ..capture_args(bot, "the sixth starred rule")
-            }))
+            )
             .await
             .expect("capture answers"),
     );
@@ -3658,20 +3383,13 @@ async fn a_captured_field_equal_to_todays_default_is_named_in_the_receipt() {
 
     let echoing = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    "one_liner".to_string(),
-                    "The disposable implementer.".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(
+        with_args(
+            capture_args(
                 "person:milhouse",
                 "milhouse's own one-liner, matching today's default",
-            )
-        },
+            ),
+            json!({"sets": {"one_liner": "The disposable implementer."}}),
+        ),
     )
     .await;
     let notes = echoing["echoes_defaults"]
@@ -3688,14 +3406,10 @@ async fn a_captured_field_equal_to_todays_default_is_named_in_the_receipt() {
 
     let ordinary = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("greeting".to_string(), "Hey, it's Milhouse.".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("person:milhouse", "milhouse's own greeting field")
-        },
+        with_args(
+            capture_args("person:milhouse", "milhouse's own greeting field"),
+            json!({"sets": {"greeting": "Hey, it's Milhouse."}}),
+        ),
     )
     .await;
     assert!(
@@ -3732,10 +3446,10 @@ async fn a_supplied_record_does_not_refuse_a_write_that_walks_the_chart() {
     let landed = capture_as(
         &jojobot,
         &assistant,
-        CaptureArgs {
-            sets: Some([("reports_to".to_string(), "bot:gamma".to_string())].into()),
-            ..capture_args("bot:otto", "otto reports to gamma")
-        },
+        with_args(
+            capture_args("bot:otto", "otto reports to gamma"),
+            json!({"sets": {"reports_to": "bot:gamma"}}),
+        ),
     )
     .await;
     assert_ne!(landed["status"], "blocked", "{landed}");
@@ -3757,14 +3471,7 @@ async fn a_merged_thing_does_not_refuse_a_write_that_walks_the_chart() {
     ensure(&jojobot, "person:beta").await;
     let merged = json_of(
         &jojobot
-            .merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-                request_id: None,
-                duplicate: "person:alpha".into(),
-                survivor: "person:beta".into(),
-                reason: None,
-                recorded_at: None,
-                sid: Some(writing_as(&jojobot)),
-            }))
+            .call("merge_entities", json!({"duplicate": "person:alpha","survivor": "person:beta","sid": writing_as(&jojobot)}))
             .await
             .expect("merge answers"),
     );
@@ -3775,10 +3482,10 @@ async fn a_merged_thing_does_not_refuse_a_write_that_walks_the_chart() {
     let landed = capture_as(
         &jojobot,
         &assistant,
-        CaptureArgs {
-            sets: Some([("reports_to".to_string(), "bot:gamma".to_string())].into()),
-            ..capture_args("bot:otto", "otto reports to gamma")
-        },
+        with_args(
+            capture_args("bot:otto", "otto reports to gamma"),
+            json!({"sets": {"reports_to": "bot:gamma"}}),
+        ),
     )
     .await;
     assert_ne!(landed["status"], "blocked", "{landed}");
@@ -3793,10 +3500,13 @@ async fn a_merged_thing_does_not_refuse_a_write_that_walks_the_chart() {
 async fn a_promise(jojobot: &Jojobot, handle: &str) {
     ensure(jojobot, "person:ned-flanders").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("person:ned-flanders".into()),
-            ..add_args("promise", handle, handle)
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("promise", handle, handle),
+                json!({"parent": "person:ned-flanders"}),
+            ),
+        )
         .await
         .expect("add ok");
 }
@@ -3806,8 +3516,8 @@ async fn a_promise(jojobot: &Jojobot, handle: &str) {
 /// moment.
 async fn owed_both_ways(jojobot: &Jojobot, day: &str) -> (Vec<String>, Vec<String>) {
     let ask = |args: serde_json::Value| async move {
-        let args: RecallArgs = serde_json::from_value(args).expect("recall args");
-        let body = json_of(&jojobot.recall(Parameters(args)).await.expect("recall ok"));
+        let args: serde_json::Value = serde_json::from_value(args).expect("recall args");
+        let body = json_of(&jojobot.call("recall", args).await.expect("recall ok"));
         let mut handles: Vec<String> = body["objects"]
             .as_array()
             .expect("objects is an array")
@@ -3847,11 +3557,10 @@ async fn a_plain_capture_of_a_day_carrier_keeps_the_callers_word() {
     ] {
         let receipt = capture_ok(
             &jojobot,
-            CaptureArgs {
-                provenance: Some("testimony".into()),
-                sets: Some([(key.to_string(), day.to_string())].into_iter().collect()),
-                ..capture_args(subject, "the operator said the day")
-            },
+            with_args(
+                capture_args(subject, "the operator said the day"),
+                json!({"provenance": "testimony","sets": {(key.to_string()): day.to_string()}}),
+            ),
         )
         .await;
         assert_eq!(
@@ -3868,15 +3577,10 @@ async fn a_plain_capture_of_a_day_carrier_keeps_the_callers_word() {
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
     let moved = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: Some(
-                [("cadence_days".to_string(), "14".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("rhythm:descale", "fortnightly now")
-        },
+        with_args(
+            capture_args("rhythm:descale", "fortnightly now"),
+            json!({"provenance": "testimony","sets": {"cadence_days": "14"}}),
+        ),
     )
     .await;
     assert_eq!(
@@ -3897,18 +3601,7 @@ async fn a_capture_that_writes_the_due_moment_by_hand_is_refused() {
 
     let refused = blocked(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                provenance: Some("testimony".into()),
-                sets: Some(
-                    [
-                        ("promised_by".to_string(), "2026-01-16".to_string()),
-                        ("due_on".to_string(), "2026-01-16".to_string()),
-                    ]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..capture_args("promise:return-the-wrench", "back by the sixteenth")
-            }))
+            .call("capture", with_args(capture_args("promise:return-the-wrench", "back by the sixteenth"), json!({"provenance": "testimony","sets": {"promised_by": "2026-01-16", "due_on": "2026-01-16"}})))
             .await
             .expect("capture answers"),
     );
@@ -3927,15 +3620,10 @@ async fn a_capture_that_writes_the_due_moment_by_hand_is_refused() {
 
     let landed = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: Some(
-                [("promised_by".to_string(), "2026-01-16".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("promise:return-the-wrench", "back by the sixteenth")
-        },
+        with_args(
+            capture_args("promise:return-the-wrench", "back by the sixteenth"),
+            json!({"provenance": "testimony","sets": {"promised_by": "2026-01-16"}}),
+        ),
     )
     .await;
     assert_eq!(landed["provenance"], "testimony", "{landed}");
@@ -3990,14 +3678,10 @@ async fn a_promise_the_deployed_code_left_without_its_due_moment_is_healed_by_it
     ] {
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [("promised_by".to_string(), day.to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args(subject, "still the day")
-            },
+            with_args(
+                capture_args(subject, "still the day"),
+                json!({"sets": {"promised_by": day.to_string()}}),
+            ),
         )
         .await;
         assert_eq!(
@@ -4022,13 +3706,11 @@ async fn a_promise_the_deployed_code_left_without_its_due_moment_is_healed_by_it
 #[tokio::test]
 async fn a_capture_lists_its_claim_and_only_the_keys_that_moved() {
     let jojobot = handler();
-    let setting = |value: &str| CaptureArgs {
-        sets: Some(
-            [("mood".to_string(), value.to_string())]
-                .into_iter()
-                .collect(),
-        ),
-        ..capture_args("person:bart", "was in a mood")
+    let setting = |value: &str| {
+        with_args(
+            capture_args("person:bart", "was in a mood"),
+            json!({"sets": {"mood": value.to_string()}}),
+        )
     };
 
     let first = capture_ok(&jojobot, setting("cheerful")).await;
@@ -4077,10 +3759,13 @@ async fn a_capture_lists_its_claim_and_only_the_keys_that_moved() {
 async fn a_list(jojobot: &Jojobot, handle: &str) {
     ensure(jojobot, "thing:kettle").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("list", handle, handle)
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("list", handle, handle),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("add ok");
 }
@@ -4145,14 +3830,10 @@ fn two_connections() -> (Jojobot, Jojobot, crate::harness::Served) {
 async fn adding_to_depends_on(who: &Jojobot, item: &str) -> serde_json::Value {
     capture_ok(
         who,
-        CaptureArgs {
-            sets_add: Some(
-                [("depends_on".to_string(), item.to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("work:tau", "adds one")
-        },
+        with_args(
+            capture_args("work:tau", "adds one"),
+            json!({"sets_add": {"depends_on": item.to_string()}}),
+        ),
     )
     .await
 }
@@ -4175,17 +3856,10 @@ async fn two_items_added_to_a_list_at_the_same_moment_both_survive() {
     }
     capture_ok(
         &a,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    "depends_on".to_string(),
-                    "work:delta, work:epsilon".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args("work:tau", "waits on two")
-        },
+        with_args(
+            capture_args("work:tau", "waits on two"),
+            json!({"sets": {"depends_on": "work:delta, work:epsilon"}}),
+        ),
     )
     .await;
 
@@ -4230,33 +3904,22 @@ async fn two_items_added_through_update_fact_at_the_same_moment_both_survive() {
     }
     let first = capture_ok(
         &a,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    "depends_on".to_string(),
-                    "work:delta, work:epsilon".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args("work:tau", "waits on two")
-        },
+        with_args(
+            capture_args("work:tau", "waits on two"),
+            json!({"sets": {"depends_on": "work:delta, work:epsilon"}}),
+        ),
     )
     .await;
     let address = first["address"].as_str().expect("an address").to_string();
 
     let adding = |who: &Jojobot, item: &str| {
-        let args = crate::memory::update_fact::UpdateFactArgs {
-            sets_add: Some(
-                [("depends_on".to_string(), item.to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..update_args(&address)
-        };
+        let args = with_args(
+            update_args(&address),
+            json!({"sets_add": {"depends_on": item.to_string()}}),
+        );
         let who = who.clone();
         async move {
-            who.update_fact(Parameters(args))
+            who.call("update_fact", args)
                 .await
                 .expect("update_fact answers")
         }
@@ -4320,14 +3983,10 @@ async fn a_capture_and_a_merge_into_one_list_at_the_same_moment_give_every_entry
     };
     pause.reached().await;
     let merging = tokio::spawn(async move {
-        b.merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-            request_id: None,
-            duplicate: "list:errands".into(),
-            survivor: "list:packing".into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(sid),
-        }))
+        b.call(
+            "merge_entities",
+            json!({"duplicate": "list:errands","survivor": "list:packing","sid": sid}),
+        )
         .await
     });
     // The merge either lands now, or waits for the list's lock until the capture
@@ -4354,14 +4013,10 @@ async fn a_capture_and_a_merge_into_one_list_at_the_same_moment_give_every_entry
 async fn merging(who: &Jojobot, duplicate: &str, survivor: &str) -> serde_json::Value {
     let sid = writing_as(who);
     let result = who
-        .merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-            request_id: None,
-            duplicate: duplicate.into(),
-            survivor: survivor.into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(sid),
-        }))
+        .call(
+            "merge_entities",
+            json!({"duplicate": duplicate,"survivor": survivor,"sid": sid}),
+        )
         .await
         .expect("a merge answers");
     json_of(&result)
@@ -4479,30 +4134,19 @@ async fn two_specs_written_at_the_same_moment_get_two_generations() {
     async fn writing(who: &Jojobot, desired: &str) -> serde_json::Value {
         capture_ok(
             who,
-            CaptureArgs {
-                sets: Some(
-                    [("desired".to_string(), desired.to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("bot-request:theta", "a spec")
-            },
+            with_args(
+                capture_args("bot-request:theta", "a spec"),
+                json!({"sets": {"desired": desired.to_string()}}),
+            ),
         )
         .await
     }
     let first = capture_ok(
         &a,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("target_bot".to_string(), "bot:lisa".to_string()),
-                    ("desired".to_string(), "running".to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args("bot-request:theta", "the first spec")
-        },
+        with_args(
+            capture_args("bot-request:theta", "the first spec"),
+            json!({"sets": {"target_bot": "bot:lisa", "desired": "running"}}),
+        ),
     )
     .await;
     assert!(first["address"].as_str().is_some(), "{first}");
@@ -4536,12 +4180,7 @@ async fn a_capture_with_a_receipt_lands_only_when_it_lands_settled() {
         let mut args = args;
         args["standing"] = standing.into();
         args["receipt"] = serde_json::json!({"check": "openly-checked"});
-        let answer = json_of(
-            &jojobot
-                .capture(Parameters(serde_json::from_value(args).unwrap()))
-                .await
-                .unwrap(),
-        );
+        let answer = json_of(&jojobot.call("capture", args).await.unwrap());
         assert_eq!(
             answer["status"] == "blocked",
             standing == "open",
@@ -4553,7 +4192,7 @@ async fn a_capture_with_a_receipt_lands_only_when_it_lands_settled() {
     }
     let read = json_of(
         &jojobot
-            .recall(Parameters(recall_args("person:alpha")))
+            .call("recall", recall_args("person:alpha"))
             .await
             .unwrap(),
     );

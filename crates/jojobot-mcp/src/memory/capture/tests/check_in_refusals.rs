@@ -1,4 +1,6 @@
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// **A check-in that is sent beside a key it computes is refused, and the
 /// refusal does not offer to type the arithmetic by hand.** The way forward it
@@ -13,16 +15,7 @@ async fn a_check_in_beside_a_computed_key_is_refused_and_the_way_forward_is_the_
 
     let refused = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                check_in: Some("ran".into()),
-                sets: Some(
-                    [("counts_from".to_string(), "2026-08-10".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                recorded_at: Some("2026-08-10".into()),
-                ..capture_args("rhythm:descale", "did it this morning")
-            }))
+            .call("capture", with_args(capture_args("rhythm:descale", "did it this morning"), json!({"check_in": "ran","sets": {"counts_from": "2026-08-10"},"recorded_at": "2026-08-10"})))
             .await
             .expect("a refusal is an answer"),
     );
@@ -39,11 +32,10 @@ async fn a_check_in_beside_a_computed_key_is_refused_and_the_way_forward_is_the_
 
     let landed = capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-08-10".into()),
-            ..capture_args("rhythm:descale", "did it this morning")
-        },
+        with_args(
+            capture_args("rhythm:descale", "did it this morning"),
+            json!({"check_in": "ran","recorded_at": "2026-08-10"}),
+        ),
     )
     .await;
     assert!(landed["address"].is_string(), "{landed}");

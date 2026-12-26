@@ -2,18 +2,16 @@
 
 use crate::Jojobot;
 use crate::harness::{TEST_SID, json_of};
-use crate::memory::recall::RecallArgs;
 use crate::memory::testing::{Down, add_args, healthy_and_down};
 use jojobot_domain::memory::EntityId;
-use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};
 
 async fn recall_documents(jojobot: &Jojobot) -> Value {
-    let args: RecallArgs = serde_json::from_value(json!({
+    let args: serde_json::Value = serde_json::from_value(json!({
         "kind": "person", "facts": false, "sid": TEST_SID,
     }))
     .expect("recall args");
-    json_of(&jojobot.recall(Parameters(args)).await.expect("recall ok"))
+    json_of(&jojobot.call("recall", args).await.expect("recall ok"))
 }
 
 /// Both written pages are counted when prose is omitted; no unreadable-page mark escapes.
@@ -22,7 +20,7 @@ async fn readable_pages_left_out_are_counted_without_an_unreadable_mark() {
     let (healthy, _) = healthy_and_down(Down::Nothing);
     for (handle, name) in [("homer", "Homer"), ("lisa", "Lisa")] {
         healthy
-            .add_entity(Parameters(add_args("person", handle, name)))
+            .call("add_entity", add_args("person", handle, name))
             .await
             .expect("add_entity ok");
         healthy

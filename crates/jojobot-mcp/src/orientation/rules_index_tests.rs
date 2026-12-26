@@ -1,12 +1,13 @@
 //! A rule index names whole labels and leaves engine records out.
 
 use super::identity::unseated_rules;
-use super::{OrientArgs, Parameters};
+use crate::harness::with_args;
 use crate::harness::{Served, boot, handler_on, json_of, make_bot, text_of};
 use crate::memory::testing::{capture_args, capture_ok};
 use crate::session::testing::{fixture_sid, with_sessions};
 use jojobot_domain::memory::{EntityId, Fact};
 use jojobot_domain::session::SessionState;
+use serde_json::json;
 
 async fn unseated_rule() -> Fact {
     Served::plain()
@@ -184,16 +185,17 @@ fn rules_index_settings_label_cannot_be_smuggled_by_spaces() {
 async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules() {
     use crate::harness::{json_of, writing_as};
     use crate::memory::testing::{add_args, capture_args, capture_ok};
-    use crate::memory::{AddEntityArgs, CaptureArgs, UpdateEntityArgs};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (jojobot, memory) = crate::harness::handler_staged();
     let created = json_of(
         &jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                sets: Some([("example_mode".into(), "on".into())].into()),
-                ..add_args("bot", "gamma", "Gamma rule index fixture")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("bot", "gamma", "Gamma rule index fixture"),
+                    json!({"sets": {"example_mode": "on"}}),
+                ),
+            )
             .await
             .unwrap(),
     );
@@ -211,11 +213,11 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
     let writer = writing_as(&jojobot);
     crate::session::testing::stand_up_the_bot_of(&jojobot, &writer).await;
     for value in ["off", "on"] {
-        let args: UpdateEntityArgs = serde_json::from_value(serde_json::json!({
+        let args: serde_json::Value = serde_json::from_value(serde_json::json!({
             "handle": "bot:gamma", "sets": {"example_mode": value}, "sid": writer
         }))
         .unwrap();
-        let answer = json_of(&jojobot.update_entity(Parameters(args)).await.unwrap());
+        let answer = json_of(&jojobot.call("update_entity", args).await.unwrap());
         assert_ne!(answer["status"], "blocked", "{answer}");
     }
     let records = memory.reads.recall(&gamma).unwrap();
@@ -234,13 +236,13 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
     );
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("example_mode".into(), "on".into())].into()),
-            ..capture_args(
+        with_args(
+            capture_args(
                 "bot:gamma",
                 "Before editing workflows, keep every assertion.",
-            )
-        },
+            ),
+            json!({"sets": {"example_mode": "on"}}),
+        ),
     )
     .await;
     let records = memory.reads.recall(&gamma).unwrap();
@@ -325,27 +327,12 @@ async fn the_off_the_tree_warning_rides_every_named_boot_ahead_of_the_charter() 
         .expect("the offer carries a code")
         .to_string();
 
-    let call =
-        |compacted: Option<bool>, resume: Option<String>, sid: Option<String>, offer_code| {
-            jojobot.start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted,
-                claim: None,
-                timezone: None,
-                today: None,
-                bot: Some("gamma".into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume,
-                sid,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code,
-            }))
-        };
+    let call = |compacted: Option<bool>,
+                resume: Option<String>,
+                sid: Option<String>,
+                offer_code| {
+        jojobot.call("start_here", json!({"compacted": compacted,"bot": "gamma","resume": resume,"sid": sid,"offer_code": offer_code}))
+    };
     let answer = json_of(&call(None, Some(run), None, Some(code)).await.expect("ok"));
     assert_eq!(answer["identity"][key]["count"], 2, "{answer}");
     let sid = answer["session"]["sid"]

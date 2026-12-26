@@ -193,15 +193,11 @@ fn the_recall_description_names_every_way_a_call_narrows() {
 async fn shipped_view_slugs() -> Vec<String> {
     let jojobot = crate::harness::handler_shipped();
     let mut args = crate::memory::testing::recall_args("view:colleagues");
-    args.subject = None;
-    args.kind = Some("view".into());
-    args.facts = None;
-    let answer = crate::harness::json_of(
-        &jojobot
-            .recall(rmcp::handler::server::wrapper::Parameters(args))
-            .await
-            .expect("the views read"),
-    );
+    args["subject"] = serde_json::json!(null);
+    args["kind"] = serde_json::json!("view");
+    args["facts"] = serde_json::json!(null);
+    let answer =
+        crate::harness::json_of(&jojobot.call("recall", args).await.expect("the views read"));
     answer["objects"]
         .as_array()
         .expect("the views")
@@ -237,12 +233,8 @@ async fn the_view_argument_names_every_shipped_view() {
 async fn the_colleagues_view_shows_working_on() {
     let jojobot = crate::harness::handler_shipped();
     let args = crate::memory::testing::recall_args("view:colleagues");
-    let answer = crate::harness::json_of(
-        &jojobot
-            .recall(rmcp::handler::server::wrapper::Parameters(args))
-            .await
-            .expect("the view reads"),
-    );
+    let answer =
+        crate::harness::json_of(&jojobot.call("recall", args).await.expect("the view reads"));
     let shows = answer["objects"][0]["fields"]["shows_keys"]
         .as_str()
         .expect("the colleagues view says which keys it shows");

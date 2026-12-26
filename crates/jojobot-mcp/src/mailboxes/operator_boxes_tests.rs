@@ -2,20 +2,19 @@
 //! operator's page says.** One function renders it, so the verb and the page cannot
 //! tell a caller different things (rule 498).
 
-use super::post_message::PostMessageArgs;
 use super::testing::*;
 use crate::harness::json_of;
+use crate::harness::with_args;
 use jojobot_domain::mailbox::MailboxName;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 async fn posters(jojobot: &crate::Jojobot, sid: &str, value: &str) {
     crate::memory::testing::capture_ok(
         jojobot,
-        crate::memory::capture::CaptureArgs {
-            sid: Some(sid.into()),
-            sets: Some([("operator_posters".into(), value.into())].into()),
-            ..crate::memory::testing::capture_args("topic:instance", "who may post to the operator")
-        },
+        with_args(
+            crate::memory::testing::capture_args("topic:instance", "who may post to the operator"),
+            json!({"sid": sid,"sets": {"operator_posters": value}}),
+        ),
     )
     .await;
 }
@@ -23,15 +22,10 @@ async fn posters(jojobot: &crate::Jojobot, sid: &str, value: &str) {
 async fn post(jojobot: &crate::Jojobot, sid: &str) -> serde_json::Value {
     json_of(
         &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "person:milhouse".into(),
-                body: "the report".into(),
-                subject: None,
-                in_reply_to: None,
-                supersedes: None,
-                sid: sid.into(),
-            }))
+            .call(
+                "post_message",
+                json!({"to": "person:milhouse","body": "the report","sid": sid}),
+            )
             .await
             .expect("a post answers"),
     )
@@ -47,11 +41,7 @@ async fn operator_post_policy_uses_the_instance_list_and_routes_other_bots_to_th
     name_the_operator(&jojobot, "milhouse").await;
     crate::memory::testing::capture_ok(
         &jojobot,
-        crate::memory::capture::CaptureArgs {
-            sid: Some(crate::harness::as_bot(&jojobot, "assistant")),
-            sets: Some([("reports_to".into(), "bot:em".into())].into()),
-            ..crate::memory::testing::capture_args("bot:gamma", "who receives the report")
-        },
+        with_args(crate::memory::testing::capture_args("bot:gamma", "who receives the report"), json!({"sid": crate::harness::as_bot(&jojobot, "assistant"),"sets": {"reports_to": "bot:em"}})),
     )
     .await;
     posters(&jojobot, &manager, "bot:alpha").await;
@@ -95,19 +85,15 @@ async fn operator_post_policy_with_no_list_allows_only_the_chart_head() {
     crate::memory::testing::ensure(&jojobot, "person:milhouse").await;
     crate::memory::testing::capture_ok(
         &jojobot,
-        crate::memory::capture::CaptureArgs {
-            sets: Some([("operator".into(), "person:milhouse".into())].into()),
-            ..crate::memory::testing::capture_args("topic:instance", "who the operator is")
-        },
+        with_args(
+            crate::memory::testing::capture_args("topic:instance", "who the operator is"),
+            json!({"sets": {"operator": "person:milhouse"}}),
+        ),
     )
     .await;
     crate::memory::testing::capture_ok(
         &jojobot,
-        crate::memory::capture::CaptureArgs {
-            sid: Some(crate::harness::as_bot(&jojobot, "assistant")),
-            sets: Some([("reports_to".into(), "bot:em".into())].into()),
-            ..crate::memory::testing::capture_args("bot:gamma", "who receives the report")
-        },
+        with_args(crate::memory::testing::capture_args("bot:gamma", "who receives the report"), json!({"sid": crate::harness::as_bot(&jojobot, "assistant"),"sets": {"reports_to": "bot:em"}})),
     )
     .await;
     assert_eq!(post(&jojobot, &report).await["status"], "blocked");
@@ -143,15 +129,10 @@ async fn a_post_to_an_operator_owning_two_boxes_says_the_shared_sentence() {
 
     let refused = json_of(
         &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "person:milhouse".into(),
-                body: "the second note".into(),
-                in_reply_to: None,
-                subject: None,
-                sid: sender,
-                supersedes: None,
-            }))
+            .call(
+                "post_message",
+                json!({"to": "person:milhouse","body": "the second note","sid": sender}),
+            )
             .await
             .expect("a refusal is an answer"),
     );
@@ -173,21 +154,22 @@ async fn operator_post_policy_list_requires_the_head_for_its_first_write_and_lat
     owning(&jojobot, "assistant").await;
     crate::memory::testing::capture_ok(
         &jojobot,
-        crate::memory::capture::CaptureArgs {
-            sid: Some(crate::harness::as_bot(&jojobot, "assistant")),
-            sets: Some([("reports_to".into(), "bot:em".into())].into()),
-            ..crate::memory::testing::capture_args("bot:gamma", "who manages this bot")
-        },
+        with_args(crate::memory::testing::capture_args("bot:gamma", "who manages this bot"), json!({"sid": crate::harness::as_bot(&jojobot, "assistant"),"sets": {"reports_to": "bot:em"}})),
     )
     .await;
     for value in ["bot:gamma", ""] {
         let refused = json_of(
             &jojobot
-                .capture(Parameters(crate::memory::capture::CaptureArgs {
-                    sid: Some(leaf.clone()),
-                    sets: Some([("operator_posters".into(), value.into())].into()),
-                    ..crate::memory::testing::capture_args("topic:instance", "posting permission")
-                }))
+                .call(
+                    "capture",
+                    with_args(
+                        crate::memory::testing::capture_args(
+                            "topic:instance",
+                            "posting permission",
+                        ),
+                        json!({"sid": leaf.clone(),"sets": {"operator_posters": value}}),
+                    ),
+                )
                 .await
                 .expect("a refusal answers"),
         );
@@ -203,14 +185,16 @@ async fn operator_post_policy_list_requires_the_head_for_its_first_write_and_lat
     posters(&jojobot, &head, "bot:gamma").await;
     let refused = json_of(
         &jojobot
-            .capture(Parameters(crate::memory::capture::CaptureArgs {
-                sid: Some(leaf),
-                sets: Some([("operator_posters".into(), "".into())].into()),
-                ..crate::memory::testing::capture_args(
-                    "topic:instance",
-                    "remove posting permission",
-                )
-            }))
+            .call(
+                "capture",
+                with_args(
+                    crate::memory::testing::capture_args(
+                        "topic:instance",
+                        "remove posting permission",
+                    ),
+                    json!({"sid": leaf,"sets": {"operator_posters": ""}}),
+                ),
+            )
             .await
             .expect("a refusal answers"),
     );

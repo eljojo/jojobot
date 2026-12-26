@@ -1,39 +1,14 @@
 use crate::harness::TEST_SID;
-use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};
 
 /// **The body a single write hands over, and the answer composed from it.**
 async fn write_parts(handler: &crate::Jojobot, verb: &str, mut args: Value) -> (Value, Value) {
     args["sid"] = TEST_SID.into();
     let input = args.as_object().unwrap().clone();
-    let answer = match verb {
-        "add_entity" => {
-            let mut parsed: crate::memory::add_entity::AddEntityArgs =
-                serde_json::from_value(args.clone()).expect("arguments");
-            parsed.receipt_input = Some(input);
-            handler.add_entity(Parameters(parsed)).await
-        }
-        "capture" => {
-            let mut parsed: crate::memory::capture::CaptureArgs =
-                serde_json::from_value(args.clone()).expect("arguments");
-            parsed.receipt_input = Some(input);
-            handler.capture(Parameters(parsed)).await
-        }
-        "update_fact" => {
-            let mut parsed: crate::memory::update_fact::UpdateFactArgs =
-                serde_json::from_value(args.clone()).expect("arguments");
-            parsed.receipt_input = Some(input);
-            handler.update_fact(Parameters(parsed)).await
-        }
-        "update_entity" => {
-            let mut parsed: crate::memory::update_entity::UpdateEntityArgs =
-                serde_json::from_value(args.clone()).expect("arguments");
-            parsed.receipt_input = Some(input);
-            handler.update_entity(Parameters(parsed)).await
-        }
-        _ => panic!("the case names a write"),
-    }
-    .expect("the write answers");
+    let answer = handler
+        .call_with_input(verb, args, input)
+        .await
+        .expect("the write answers");
     let handed = answer.core();
     assert_eq!(handed["success"], true, "{handed}");
     let served =

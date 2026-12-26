@@ -297,8 +297,10 @@ pub(crate) fn zone_layers(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use serde_json::json;
 
     /// The day it is right now in a zone.
     fn day_in(zone: &str) -> String {
@@ -330,15 +332,15 @@ mod tests {
     /// Write the zone onto the instance's record, the way the operator does.
     async fn the_operator_sets_the_zone(jojobot: &Jojobot, zone: &str) {
         let mut args = capture_args(INSTANCE_RECORD, "where the operator lives");
-        args.provenance = Some("testimony".into());
-        args.sets = Some([(INSTANCE_ZONE_KEY.to_string(), zone.to_string())].into());
+        args["provenance"] = serde_json::json!("testimony");
+        args["sets"] = serde_json::json!({(INSTANCE_ZONE_KEY.to_string()): zone.to_string()});
         capture_ok(jojobot, args).await;
     }
 
     async fn stamped_with_no_date(jojobot: &Jojobot, sid: &str) -> String {
         let mut args = capture_args("person:milhouse", "no date on this one");
-        args.sid = Some(sid.to_string());
-        args.recorded_at = None;
+        args["sid"] = serde_json::json!(sid.to_string());
+        args["recorded_at"] = serde_json::json!(null);
         capture_ok(jojobot, args).await["recorded_at"]
             .as_str()
             .expect("a capture is stamped with a day")
@@ -497,15 +499,10 @@ mod tests {
         ensure(&jojobot, "person:milhouse").await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                stale_after: Some(day_in(instances)),
-                fields: Some(
-                    [("starred".to_string(), "true".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("bot:otto", "checks the board before starting")
-            },
+            with_args(
+                capture_args("bot:otto", "checks the board before starting"),
+                json!({"stale_after": day_in(instances),"fields": {"starred": "true"}}),
+            ),
         )
         .await;
         the_operator_sets_the_zone(&jojobot, instances).await;
@@ -560,8 +557,8 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
         let names = |handle: &str| {
             let mut args = capture_args(INSTANCE_RECORD, "who the operator is");
-            args.provenance = Some("testimony".into());
-            args.sets = Some([(INSTANCE_OPERATOR_KEY.to_string(), handle.to_string())].into());
+            args["provenance"] = serde_json::json!("testimony");
+            args["sets"] = serde_json::json!({(INSTANCE_OPERATOR_KEY): handle.to_string()});
             args
         };
 
@@ -598,10 +595,10 @@ mod tests {
         capture_as(
             &jojobot,
             &as_bot(&jojobot, "assistant"),
-            CaptureArgs {
-                sets: Some([("reports_to".to_string(), "bot:otto".to_string())].into()),
-                ..capture_args("bot:omega", "omega reports to otto")
-            },
+            with_args(
+                capture_args("bot:omega", "omega reports to otto"),
+                json!({"sets": {"reports_to": "bot:otto"}}),
+            ),
         )
         .await;
         ensure(&jojobot, "person:lisa").await;

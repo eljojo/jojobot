@@ -2,6 +2,8 @@
 //! was left out.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 use std::collections::BTreeMap;
 
 // ---------------------------------------------------------------------------
@@ -70,19 +72,20 @@ async fn a_view_whose_input_has_no_default_still_drops_its_term() {
     a_rhythm(&jojobot, "descale", "7", "2026-03-01").await;
     a_promise_due(&jojobot, "delta", "2026-03-18").await;
     let made = jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            sets: Some(
-                [
+        .call(
+            "add_entity",
+            with_args(
+                add_args("view", "my-bikes", "my-bikes"),
+                json!({"sets": ([
                     ("asks", "overdue"),
                     ("inputs", "by: date?"),
                     ("as_of", "$by"),
                 ]
                 .into_iter()
                 .map(|(key, value)| (key.to_string(), value.to_string()))
-                .collect(),
+                .collect::<std::collections::BTreeMap<_, _>>())}),
             ),
-            ..add_args("view", "my-bikes", "my-bikes")
-        }))
+        )
         .await
         .expect("add ok");
     assert_ne!(json_of(&made)["status"], "blocked", "{}", json_of(&made));
@@ -121,16 +124,13 @@ async fn a_due_view_names_why_it_left_things_out_and_the_call_that_lists_them() 
     // A cadence with no day to count from is a loop never checked in. A
     // rhythm cannot be left so, but any other kind carrying the keys can.
     let unopened = jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            sets: Some(
-                [
-                    ("cadence_days".to_string(), "7".to_string()),
-                    ("advances_from".to_string(), "due_date".to_string()),
-                ]
-                .into(),
+        .call(
+            "add_entity",
+            with_args(
+                add_args("thing", "fern", "fern"),
+                json!({"sets": {"cadence_days": "7", "advances_from": "due_date"}}),
             ),
-            ..add_args("thing", "fern", "fern")
-        }))
+        )
         .await
         .expect("add ok");
     assert_ne!(
@@ -187,11 +187,10 @@ async fn a_due_view_names_why_it_left_things_out_and_the_call_that_lists_them() 
     // overdue question, returns the things the note counted.
     let rhythms = recall_json(
         &jojobot,
-        RecallArgs {
-            kind: Some("rhythm".into()),
-            sid: Some(acting.clone()),
-            ..of_nothing()
-        },
+        with_args(
+            of_nothing(),
+            json!({"kind": "rhythm","sid": acting.clone()}),
+        ),
     )
     .await;
     assert_eq!(
@@ -203,11 +202,7 @@ async fn a_due_view_names_why_it_left_things_out_and_the_call_that_lists_them() 
     assert!(rhythms["overdue_excluded_because"].is_null(), "{rhythms}");
     let people = recall_json(
         &jojobot,
-        RecallArgs {
-            kind: Some("person".into()),
-            sid: Some(acting),
-            ..of_nothing()
-        },
+        with_args(of_nothing(), json!({"kind": "person","sid": acting})),
     )
     .await;
     assert_eq!(handles(&people), ["person:milhouse"], "{people}");
@@ -233,14 +228,15 @@ async fn an_ended_thing_is_left_out_as_finished_and_a_keyless_one_as_no_schedule
         ),
     ] {
         let made = jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                sets: Some(
-                    sets.iter()
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("thing", slug, slug),
+                    json!({"sets": (sets.iter()
                         .map(|(key, value)| (key.to_string(), value.to_string()))
-                        .collect(),
+                        .collect::<std::collections::BTreeMap<_, _>>())}),
                 ),
-                ..add_args("thing", slug, slug)
-            }))
+            )
             .await
             .expect("add ok");
         assert_ne!(json_of(&made)["status"], "blocked", "{}", json_of(&made));

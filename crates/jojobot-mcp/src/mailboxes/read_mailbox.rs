@@ -330,6 +330,7 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
+    use serde_json::json;
 
     /// **A poll whose counts reach the ceiling says it is over, and still takes
     /// no delivery.** Enough quarantined ids make the answer pass the read
@@ -380,11 +381,10 @@ mod tests {
 
         let counted = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: Some(true),
-                    new_only: None,
-                    sid: Some(reader.clone()),
-                }))
+                .call(
+                    "read_mailbox",
+                    json!({"counts_only": true,"sid": reader.clone()}),
+                )
                 .await
                 .expect("counting ok"),
         );
@@ -398,11 +398,7 @@ mod tests {
 
         let delivery = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader),
-                }))
+                .call("read_mailbox", json!({"sid": reader}))
                 .await
                 .expect("read ok"),
         );
@@ -429,11 +425,7 @@ mod tests {
         }
         let delivery = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader),
-                }))
+                .call("read_mailbox", json!({"sid": reader}))
                 .await
                 .expect("read ok"),
         );
@@ -465,26 +457,11 @@ mod tests {
         for n in 0..19 {
             send(&jojobot, "otto", "epsilon", &format!("earlier {n}")).await;
         }
-        let read = || ReadMailboxArgs {
-            counts_only: None,
-            new_only: None,
-            sid: Some(reader.clone()),
-        };
-        jojobot
-            .read_mailbox(Parameters(read()))
-            .await
-            .expect("read ok");
+        let read = || json!({"sid": reader.clone()});
+        jojobot.call("read_mailbox", read()).await.expect("read ok");
         let over = json_of(
             &jojobot
-                .post_message(Parameters(PostMessageArgs {
-                    request_id: None,
-                    to: "otto".into(),
-                    sid: crate::harness::as_bot(&jojobot, "epsilon"),
-                    subject: None,
-                    body: "x".repeat(40_000),
-                    in_reply_to: None,
-                    supersedes: None,
-                }))
+                .call("post_message", json!({"to": "otto","sid": crate::harness::as_bot(&jojobot, "epsilon"),"body": "x".repeat(40_000)}))
                 .await
                 .expect("post_message call ok"),
         );
@@ -501,21 +478,18 @@ mod tests {
             .expect("the refusal names its room");
         send(&jojobot, "otto", "epsilon", &"x".repeat(room)).await;
         jojobot
-            .set_charter(Parameters(
-                serde_json::from_value(serde_json::json!({
+            .call(
+                "set_charter",
+                serde_json::json!({
                     "bot": "bot:otto",
                     "prose": "Holds the plan.",
                     "sid": crate::harness::as_bot(&jojobot, "epsilon"),
-                }))
-                .expect("args"),
-            ))
+                }),
+            )
             .await
             .expect("charter ok");
 
-        let native = jojobot
-            .read_mailbox(Parameters(read()))
-            .await
-            .expect("read ok");
+        let native = jojobot.call("read_mailbox", read()).await.expect("read ok");
         let answered = jojobot
             .answer_call(
                 native,
@@ -550,21 +524,13 @@ mod tests {
         let reader = owning(&jojobot, "dev").await;
         send(&jojobot, "dev", "epsilon", "the shipment landed").await;
         jojobot
-            .read_mailbox(Parameters(ReadMailboxArgs {
-                counts_only: None,
-                new_only: None,
-                sid: Some(reader.clone()),
-            }))
+            .call("read_mailbox", json!({"sid": reader.clone()}))
             .await
             .expect("read ok");
 
         let counted = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: Some(true),
-                    new_only: None,
-                    sid: Some(reader),
-                }))
+                .call("read_mailbox", json!({"counts_only": true,"sid": reader}))
                 .await
                 .expect("counting ok"),
         );
@@ -599,11 +565,7 @@ mod tests {
 
         let counted = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: Some(true),
-                    new_only: None,
-                    sid: Some(reader),
-                }))
+                .call("read_mailbox", json!({"counts_only": true,"sid": reader}))
                 .await
                 .expect("counting ok"),
         );
@@ -624,11 +586,7 @@ mod tests {
         let jojobot = mailbox_handler();
         let counted = blocked(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: Some(true),
-                    new_only: None,
-                    sid: None,
-                }))
+                .call("read_mailbox", json!({"counts_only": true}))
                 .await
                 .expect("an answer, not a protocol failure"),
         );
@@ -674,11 +632,7 @@ mod tests {
 
         let delivery = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader.clone()),
-                }))
+                .call("read_mailbox", json!({"sid": reader.clone()}))
                 .await
                 .expect("read ok"),
         );
@@ -696,14 +650,7 @@ mod tests {
 
         let processed = json_of(
             &jojobot
-                .mark_processed(Parameters(MarkProcessedArgs {
-                    request_id: None,
-                    message_id: id.clone(),
-                    notes: Some("filed under shipments".into()),
-                    sid: Some(reader.clone()),
-                    quarantine: None,
-                    message_ids: None,
-                }))
+                .call("mark_processed", json!({"message_id": id.clone(),"notes": "filed under shipments","sid": reader.clone()}))
                 .await
                 .expect("mark_processed ok"),
         );
@@ -716,11 +663,7 @@ mod tests {
 
         let after = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader.clone()),
-                }))
+                .call("read_mailbox", json!({"sid": reader.clone()}))
                 .await
                 .expect("read ok"),
         );
@@ -738,21 +681,13 @@ mod tests {
         let reader = owning(&jojobot, "inbox").await;
         send(&jojobot, "inbox", "epsilon", "the shipment landed").await;
         jojobot
-            .read_mailbox(Parameters(ReadMailboxArgs {
-                counts_only: None,
-                new_only: None,
-                sid: Some(reader.clone()),
-            }))
+            .call("read_mailbox", json!({"sid": reader.clone()}))
             .await
             .expect("read ok");
 
         let again = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader.clone()),
-                }))
+                .call("read_mailbox", json!({"sid": reader.clone()}))
                 .await
                 .expect("read ok"),
         );
@@ -766,11 +701,10 @@ mod tests {
         // The recovery read hands it back whole and flagged.
         let recovery = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: Some(false),
-                    sid: Some(reader.clone()),
-                }))
+                .call(
+                    "read_mailbox",
+                    json!({"new_only": false,"sid": reader.clone()}),
+                )
                 .await
                 .expect("read ok"),
         );
@@ -794,11 +728,7 @@ mod tests {
 
         let delivery = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(sid),
-                }))
+                .call("read_mailbox", json!({"sid": sid}))
                 .await
                 .expect("read ok"),
         );
@@ -813,11 +743,10 @@ mod tests {
         // whether delta's mail is still waiting for delta.
         let theirs = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: Some(true),
-                    new_only: None,
-                    sid: Some(theirs_sid),
-                }))
+                .call(
+                    "read_mailbox",
+                    json!({"counts_only": true,"sid": theirs_sid}),
+                )
                 .await
                 .expect("counting ok"),
         );
@@ -842,11 +771,7 @@ mod tests {
         // 1. No handle at all.
         let anonymous = blocked(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: None,
-                }))
+                .call("read_mailbox", json!({}))
                 .await
                 .expect("an answer, not a protocol failure"),
         );
@@ -878,11 +803,7 @@ mod tests {
             .expect("the store writes it");
         let broken = blocked(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(as_bot(&jojobot, "gamma")),
-                }))
+                .call("read_mailbox", json!({"sid": as_bot(&jojobot, "gamma")}))
                 .await
                 .expect("an answer"),
         );
@@ -926,11 +847,7 @@ mod tests {
 
         let refused = blocked(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader.clone()),
-                }))
+                .call("read_mailbox", json!({"sid": reader.clone()}))
                 .await
                 .expect("an answer, not a protocol failure"),
         );
@@ -989,15 +906,10 @@ mod tests {
         let held_body = "a long hand-off that stays open until the round closes. ".repeat(40);
         let held = json_of(
             &jojobot
-                .post_message(Parameters(PostMessageArgs {
-                    request_id: None,
-                    to: "dev".into(),
-                    sid: as_bot(&jojobot, "delta"),
-                    body: held_body.clone(),
-                    subject: None,
-                    in_reply_to: None,
-                    supersedes: None,
-                }))
+                .call(
+                    "post_message",
+                    json!({"to": "dev","sid": as_bot(&jojobot, "delta"),"body": held_body.clone()}),
+                )
                 .await
                 .expect("post ok"),
         );
@@ -1006,11 +918,7 @@ mod tests {
         // Delivered once and deliberately not processed.
         json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader.clone()),
-                }))
+                .call("read_mailbox", json!({"sid": reader.clone()}))
                 .await
                 .expect("read ok"),
         );
@@ -1019,11 +927,7 @@ mod tests {
         // The plain read — no argument, no opinion.
         let plain = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader.clone()),
-                }))
+                .call("read_mailbox", json!({"sid": reader.clone()}))
                 .await
                 .expect("read ok"),
         );
@@ -1057,11 +961,10 @@ mod tests {
         // And the expensive read is still there for the caller who asks.
         let whole = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: Some(false),
-                    sid: Some(reader.clone()),
-                }))
+                .call(
+                    "read_mailbox",
+                    json!({"new_only": false,"sid": reader.clone()}),
+                )
                 .await
                 .expect("read ok"),
         );
@@ -1094,15 +997,10 @@ mod tests {
         let held_body = "a long hand-off that stays open until the round closes. ".repeat(40);
         let held = json_of(
             &jojobot
-                .post_message(Parameters(PostMessageArgs {
-                    request_id: None,
-                    to: "dev".into(),
-                    sid: as_bot(&jojobot, "delta"),
-                    body: held_body.clone(),
-                    subject: None,
-                    in_reply_to: None,
-                    supersedes: None,
-                }))
+                .call(
+                    "post_message",
+                    json!({"to": "dev","sid": as_bot(&jojobot, "delta"),"body": held_body.clone()}),
+                )
                 .await
                 .expect("post ok"),
         );
@@ -1111,11 +1009,7 @@ mod tests {
         // Take delivery once, and deliberately do NOT process it.
         let first = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader.clone()),
-                }))
+                .call("read_mailbox", json!({"sid": reader.clone()}))
                 .await
                 .expect("read ok"),
         );
@@ -1129,11 +1023,10 @@ mod tests {
         send(&jojobot, "dev", "delta", "and here is the next batch").await;
         let poll = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: Some(true),
-                    sid: Some(reader.clone()),
-                }))
+                .call(
+                    "read_mailbox",
+                    json!({"new_only": true,"sid": reader.clone()}),
+                )
                 .await
                 .expect("read ok"),
         );
@@ -1168,14 +1061,10 @@ mod tests {
         // And it is still owed: processing it is still the caller's job.
         let processed = json_of(
             &jojobot
-                .mark_processed(Parameters(MarkProcessedArgs {
-                    request_id: None,
-                    message_id: held_id,
-                    notes: None,
-                    sid: Some(reader.clone()),
-                    quarantine: None,
-                    message_ids: None,
-                }))
+                .call(
+                    "mark_processed",
+                    json!({"message_id": held_id,"sid": reader.clone()}),
+                )
                 .await
                 .expect("mark ok"),
         );
@@ -1193,11 +1082,7 @@ mod tests {
 
         let delivery = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader.clone()),
-                }))
+                .call("read_mailbox", json!({"sid": reader.clone()}))
                 .await
                 .expect("read ok"),
         );
@@ -1235,26 +1120,18 @@ mod tests {
         // "unknown".
         let run_a = as_bot(&jojobot, "dev");
         jojobot
-            .journal(Parameters(JournalArgs {
-                request_id: None,
-                working_on: None,
-                entry: "starting work".into(),
-                focus: None,
-                sid: run_a.clone(),
-            }))
+            .call(
+                "journal",
+                json!({"entry": "starting work","sid": run_a.clone()}),
+            )
             .await
             .expect("journal ok");
         let posted = json_of(
             &jojobot
-                .post_message(Parameters(PostMessageArgs {
-                    request_id: None,
-                    to: "dev".into(),
-                    sid: run_a.clone(),
-                    subject: None,
-                    body: "leaving myself a note".into(),
-                    in_reply_to: None,
-                    supersedes: None,
-                }))
+                .call(
+                    "post_message",
+                    json!({"to": "dev","sid": run_a.clone(),"body": "leaving myself a note"}),
+                )
                 .await
                 .expect("post ok"),
         );
@@ -1267,11 +1144,7 @@ mod tests {
         // Read inside run A: the same run posted and delivered it.
         let same_run = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(run_a.clone()),
-                }))
+                .call("read_mailbox", json!({"sid": run_a.clone()}))
                 .await
                 .expect("read ok"),
         );
@@ -1293,11 +1166,10 @@ mod tests {
         // does not ship it; the recovery read ships it, with the run marked.
         let cross_run = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: Some(false),
-                    sid: Some(run_b.clone()),
-                }))
+                .call(
+                    "read_mailbox",
+                    json!({"new_only": false,"sid": run_b.clone()}),
+                )
                 .await
                 .expect("read ok"),
         );
@@ -1337,11 +1209,7 @@ mod tests {
         // leftover, not a first delivery.
         let again = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: Some(false),
-                    sid: Some(run_b),
-                }))
+                .call("read_mailbox", json!({"new_only": false,"sid": run_b}))
                 .await
                 .expect("read ok"),
         );
@@ -1388,11 +1256,7 @@ mod tests {
 
         let delivery = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader),
-                }))
+                .call("read_mailbox", json!({"sid": reader}))
                 .await
                 .expect("read ok"),
         );
@@ -1437,22 +1301,17 @@ mod tests {
         for (sid, own_note) in [(writer, "note for epsilon"), (other, "note for sigma")] {
             let counted = json_of(
                 &jojobot
-                    .read_mailbox(Parameters(ReadMailboxArgs {
-                        counts_only: Some(true),
-                        new_only: None,
-                        sid: Some(sid.clone()),
-                    }))
+                    .call(
+                        "read_mailbox",
+                        json!({"counts_only": true,"sid": sid.clone()}),
+                    )
                     .await
                     .expect("counting ok"),
             );
             assert_eq!(counted["counts"]["new"], 1, "{counted}");
             let delivered = json_of(
                 &jojobot
-                    .read_mailbox(Parameters(ReadMailboxArgs {
-                        counts_only: None,
-                        new_only: None,
-                        sid: Some(sid),
-                    }))
+                    .call("read_mailbox", json!({"sid": sid}))
                     .await
                     .expect("read ok"),
             );
@@ -1502,11 +1361,10 @@ mod tests {
         for counts_only in [None, Some(true)] {
             let refused = json_of(
                 &jojobot
-                    .read_mailbox(Parameters(ReadMailboxArgs {
-                        counts_only,
-                        new_only: None,
-                        sid: Some(person.clone()),
-                    }))
+                    .call(
+                        "read_mailbox",
+                        json!({"counts_only": counts_only,"sid": person.clone()}),
+                    )
                     .await
                     .expect("a refusal is an answer"),
             );
@@ -1517,15 +1375,10 @@ mod tests {
         // ── a post that would hand over the sender's own box ────────────────
         let posted = json_of(
             &jojobot
-                .post_message(Parameters(PostMessageArgs {
-                    request_id: None,
-                    to: "sigma".into(),
-                    sid: person,
-                    subject: None,
-                    body: "from the person's handle".into(),
-                    in_reply_to: None,
-                    supersedes: None,
-                }))
+                .call(
+                    "post_message",
+                    json!({"to": "sigma","sid": person,"body": "from the person's handle"}),
+                )
                 .await
                 .expect("an answer"),
         );
@@ -1540,11 +1393,7 @@ mod tests {
         );
         let received = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(as_bot(&jojobot, "sigma")),
-                }))
+                .call("read_mailbox", json!({"sid": as_bot(&jojobot, "sigma")}))
                 .await
                 .expect("the recipient reads its own box"),
         );
@@ -1569,25 +1418,14 @@ mod tests {
         let reader = owning(&jojobot, "dev").await;
         let sent = send(&jojobot, "dev", "epsilon", "the shipment landed").await;
         jojobot
-            .mark_processed(Parameters(MarkProcessedArgs {
-                request_id: None,
-                message_id: sent["id"].as_str().expect("a message id").to_string(),
-                notes: None,
-                sid: Some(reader.clone()),
-                quarantine: None,
-                message_ids: None,
-            }))
+            .call("mark_processed", json!({"message_id": sent["id"].as_str().expect("a message id").to_string(),"sid": reader.clone()}))
             .await
             .expect("mark_processed ok");
-        let deliver = || ReadMailboxArgs {
-            counts_only: None,
-            new_only: None,
-            sid: Some(reader.clone()),
-        };
+        let deliver = || json!({"sid": reader.clone()});
 
         let empty = json_of(
             &jojobot
-                .read_mailbox(Parameters(deliver()))
+                .call("read_mailbox", deliver())
                 .await
                 .expect("read ok"),
         );
@@ -1610,7 +1448,7 @@ mod tests {
         send(&jojobot, "dev", "epsilon", "a second shipment").await;
         let full = json_of(
             &jojobot
-                .read_mailbox(Parameters(deliver()))
+                .call("read_mailbox", deliver())
                 .await
                 .expect("read ok"),
         );
@@ -1631,24 +1469,13 @@ mod tests {
         let reader = owning(&jojobot, "dev").await;
         let sent = send(&jojobot, "dev", "epsilon", "a count nobody can trust").await;
         jojobot
-            .mark_processed(Parameters(MarkProcessedArgs {
-                request_id: None,
-                message_id: sent["id"].as_str().expect("a message id").to_string(),
-                notes: None,
-                sid: Some(reader.clone()),
-                quarantine: Some("the count on this one cannot be trusted".into()),
-                message_ids: None,
-            }))
+            .call("mark_processed", json!({"message_id": sent["id"].as_str().expect("a message id").to_string(),"sid": reader.clone(),"quarantine": "the count on this one cannot be trusted"}))
             .await
             .expect("quarantining is an answer");
 
         let empty = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader),
-                }))
+                .call("read_mailbox", json!({"sid": reader}))
                 .await
                 .expect("read ok"),
         );
@@ -1668,13 +1495,7 @@ mod tests {
         }
     }
     async fn ask_box(jojobot: &Jojobot, sid: Option<String>) -> Result<Answer, McpError> {
-        jojobot
-            .read_mailbox(Parameters(ReadMailboxArgs {
-                counts_only: None,
-                new_only: None,
-                sid,
-            }))
-            .await
+        jojobot.call("read_mailbox", json!({"sid": sid})).await
     }
 
     /// 🚨 **The refusals a read gets when no box stands behind its handle each
@@ -1731,11 +1552,7 @@ mod tests {
             async move {
                 json_of(
                     &jojobot
-                        .read_mailbox(Parameters(ReadMailboxArgs {
-                            counts_only: None,
-                            new_only,
-                            sid: Some(reader),
-                        }))
+                        .call("read_mailbox", json!({"new_only": new_only,"sid": reader}))
                         .await
                         .expect("read ok"),
                 )

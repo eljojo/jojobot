@@ -191,8 +191,10 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use serde_json::json;
 
     const WORDS: &str = "The furnace's service is due in March";
 
@@ -216,27 +218,28 @@ mod tests {
         sid
     }
 
-    async fn capture_on(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
-        let sid = args.sid.clone();
-        let answer = jojobot.capture(Parameters(args)).await.expect("capture ok");
+    async fn capture_on(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+        let sid = args["sid"].as_str().map(str::to_string);
+        let answer = jojobot.call("capture", args).await.expect("capture ok");
         delivered(jojobot, answer, sid.as_deref(), "capture").await
     }
 
-    async fn capture_as(jojobot: &Jojobot, sid: &str, mut args: CaptureArgs) -> serde_json::Value {
-        ensure(jojobot, &args.subject).await;
-        if let Some(object) = args.object.as_deref() {
+    async fn capture_as(
+        jojobot: &Jojobot,
+        sid: &str,
+        mut args: serde_json::Value,
+    ) -> serde_json::Value {
+        ensure(jojobot, args["subject"].as_str().expect("a subject")).await;
+        if let Some(object) = args["object"].as_str() {
             ensure(jojobot, object).await;
         }
-        args.sid = Some(sid.to_string());
+        args["sid"] = serde_json::json!(sid.to_string());
         capture_on(jojobot, args).await
     }
 
-    async fn edited(jojobot: &Jojobot, args: UpdateFactArgs) -> serde_json::Value {
-        let sid = args.sid.clone();
-        let answer = jojobot
-            .update_fact(Parameters(args))
-            .await
-            .expect("update ok");
+    async fn edited(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+        let sid = args["sid"].as_str().map(str::to_string);
+        let answer = jojobot.call("update_fact", args).await.expect("update ok");
         delivered(jojobot, answer, sid.as_deref(), "update_fact").await
     }
 
@@ -270,10 +273,7 @@ mod tests {
         let positive = session("gamma").await;
         let filed = capture_on(
             &jojobot,
-            CaptureArgs {
-                sid: Some(positive),
-                ..capture_args("org:mr-plow", WORDS)
-            },
+            with_args(capture_args("org:mr-plow", WORDS), json!({"sid": positive})),
         )
         .await;
         assert_ne!(filed["status"], "blocked", "the write lands: {filed}");
@@ -291,31 +291,29 @@ mod tests {
         let in_a_field = session("kappa").await;
         let filed = capture_on(
             &jojobot,
-            CaptureArgs {
-                sid: Some(in_a_field),
-                fields: Some([("next_visit".to_string(), WORDS.to_string())].into()),
-                ..capture_args("org:mr-plow", "Invoices are paid on the first of the month")
-            },
+            with_args(
+                capture_args("org:mr-plow", "Invoices are paid on the first of the month"),
+                json!({"sid": in_a_field,"fields": {"next_visit": WORDS.to_string()}}),
+            ),
         )
         .await;
         let note = noted(&filed).unwrap_or_else(|| panic!("a field names the furnace: {filed}"));
         assert!(note.contains("thing:the-furnace"), "{note}");
 
-        let cases: Vec<(&str, CaptureArgs)> = vec![
+        let cases: Vec<(&str, serde_json::Value)> = vec![
             (
                 "delta",
-                CaptureArgs {
-                    shape: Some("about".into()),
-                    object: Some("thing:the-furnace".into()),
-                    ..capture_args("org:mr-plow", WORDS)
-                },
+                with_args(
+                    capture_args("org:mr-plow", WORDS),
+                    json!({"shape": "about","object": "thing:the-furnace"}),
+                ),
             ),
             (
                 "epsilon",
-                CaptureArgs {
-                    refs: Some(vec!["thing:the-furnace".into()]),
-                    ..capture_args("org:mr-plow", WORDS)
-                },
+                with_args(
+                    capture_args("org:mr-plow", WORDS),
+                    json!({"refs": ["thing:the-furnace"]}),
+                ),
             ),
             (
                 "omega",
@@ -332,22 +330,15 @@ mod tests {
             // The details are not read, so a thing named only there is not noted.
             (
                 "lambda",
-                CaptureArgs {
-                    details: Some(WORDS.into()),
-                    ..capture_args("org:mr-plow", "Invoices are paid on the first of the month")
-                },
+                with_args(
+                    capture_args("org:mr-plow", "Invoices are paid on the first of the month"),
+                    json!({"details": WORDS}),
+                ),
             ),
         ];
         for (slug, args) in cases {
             let sid = session(slug).await;
-            let receipt = capture_on(
-                &jojobot,
-                CaptureArgs {
-                    sid: Some(sid),
-                    ..args
-                },
-            )
-            .await;
+            let receipt = capture_on(&jojobot, with_args(args, json!({"sid": sid}))).await;
             assert_ne!(receipt["status"], "blocked", "{slug}: {receipt}");
             assert!(
                 noted(&receipt).is_none(),
@@ -410,10 +401,10 @@ mod tests {
             booted_taught(&jojobot, "delta").await,
         );
         let file = |sid: &str, words: &str| {
-            let args = CaptureArgs {
-                sid: Some(sid.to_string()),
-                ..capture_args("org:mr-plow", words)
-            };
+            let args = with_args(
+                capture_args("org:mr-plow", words),
+                json!({"sid": sid.to_string()}),
+            );
             let jojobot = &jojobot;
             async move { capture_on(jojobot, args).await }
         };
@@ -450,10 +441,10 @@ mod tests {
 
         let untouched = edited(
             &jojobot,
-            UpdateFactArgs {
-                details: Some("A note about the invoices".into()),
-                ..update_args(&address)
-            },
+            with_args(
+                update_args(&address),
+                json!({"details": "A note about the invoices"}),
+            ),
         )
         .await;
         assert_ne!(untouched["status"], "blocked", "{untouched}");
@@ -461,11 +452,7 @@ mod tests {
 
         let edited = edited(
             &jojobot,
-            UpdateFactArgs {
-                content: Some("The furnace's service moved to April".into()),
-                provenance: Some("inference".into()),
-                ..update_args(&address)
-            },
+            with_args(update_args(&address), json!({"content": "The furnace's service moved to April","provenance": "inference"})),
         )
         .await;
         let note = noted(&edited).unwrap_or_else(|| panic!("the edit is noted: {edited}"));
@@ -515,10 +502,7 @@ mod tests {
         ensure(&jojobot, "org:mr-plow").await;
         let created = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    parent: Some("person:randy".into()),
-                    sets: Some(
-                        [
+                .call("add_entity", with_args(add_args("rhythm", "call-randy", "Call Randy"), json!({"parent": "person:randy","sets": ([
                             ("name", "Call Randy"),
                             ("cadence_days", "7"),
                             ("advances_from", "check_in_date"),
@@ -527,11 +511,7 @@ mod tests {
                         ]
                         .into_iter()
                         .map(|(key, value)| (key.to_string(), value.to_string()))
-                        .collect(),
-                    ),
-                    sid: Some(writing_as(&jojobot)),
-                    ..add_args("rhythm", "call-randy", "Call Randy")
-                }))
+                        .collect::<std::collections::BTreeMap<_, _>>()),"sid": writing_as(&jojobot)})))
                 .await
                 .expect("add ok"),
         );
@@ -569,11 +549,10 @@ mod tests {
 
         let filed = capture_on(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid),
-                sets: Some([("depends_on".into(), "thing:beta".into())].into()),
-                ..capture_args("org:mr-plow", WORDS)
-            },
+            with_args(
+                capture_args("org:mr-plow", WORDS),
+                json!({"sid": sid,"sets": {"depends_on": "thing:beta"}}),
+            ),
         )
         .await;
 
@@ -602,10 +581,13 @@ mod tests {
             make_bot(&healthy, "gamma").await;
             let sid = booted_taught(&healthy, "gamma").await;
             let Ok(answered) = blind
-                .capture(Parameters(CaptureArgs {
-                    sid: Some(sid.clone()),
-                    ..capture_args("org:mr-plow", WORDS)
-                }))
+                .call(
+                    "capture",
+                    with_args(
+                        capture_args("org:mr-plow", WORDS),
+                        json!({"sid": sid.clone()}),
+                    ),
+                )
                 .await
             else {
                 continue;
@@ -637,19 +619,21 @@ mod tests {
             let sid = booted_taught(&healthy, "gamma").await;
             let filed = capture_on(
                 &healthy,
-                CaptureArgs {
-                    sid: Some(sid.clone()),
-                    ..capture_args("org:mr-plow", "Invoices are paid on the first of the month")
-                },
+                with_args(
+                    capture_args("org:mr-plow", "Invoices are paid on the first of the month"),
+                    json!({"sid": sid.clone()}),
+                ),
             )
             .await;
             let address = filed["address"].as_str().expect("an address").to_string();
             let Ok(answered) = blind
-                .update_fact(Parameters(super::super::update_fact::UpdateFactArgs {
-                    content: Some(WORDS.into()),
-                    sid: Some(sid.clone()),
-                    ..crate::memory::testing::update_args(&address)
-                }))
+                .call(
+                    "update_fact",
+                    with_args(
+                        crate::memory::testing::update_args(&address),
+                        json!({"content": WORDS,"sid": sid.clone()}),
+                    ),
+                )
                 .await
             else {
                 continue;

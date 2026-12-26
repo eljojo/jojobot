@@ -372,6 +372,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
+    use serde_json::json;
 
     /// **Wired to the mechanism, not merely beside it** (decision log 261,
     /// 262). `mailbox_declined`'s arms, `subject_declined` and
@@ -399,43 +400,29 @@ pub(crate) mod tests {
 
         // A body the record cannot carry — refused inside the domain's write.
         let empty_body = jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "inbox".into(),
-                sid: sid.clone(),
-                body: "   ".into(),
-                subject: None,
-                in_reply_to: None,
-                supersedes: None,
-            }))
+            .call(
+                "post_message",
+                json!({"to": "inbox","sid": sid.clone(),"body": "   "}),
+            )
             .await
             .expect("a caller mistake is an answer, not a protocol failure");
 
         // A name that is no name — refused before the box is even looked for,
         // so it is not the resemblance gate answering.
         let bad_name = jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "In Box!".into(),
-                sid: sid.clone(),
-                body: "the shipment landed".into(),
-                subject: None,
-                in_reply_to: None,
-                supersedes: None,
-            }))
+            .call(
+                "post_message",
+                json!({"to": "In Box!","sid": sid.clone(),"body": "the shipment landed"}),
+            )
             .await
             .expect("a caller mistake is an answer, not a protocol failure");
 
         // An id that is no id.
         let bad_id = jojobot
-            .mark_processed(Parameters(MarkProcessedArgs {
-                request_id: None,
-                message_id: "not an id!".into(),
-                notes: None,
-                sid: Some(as_bot(&jojobot, "inbox")),
-                quarantine: None,
-                message_ids: None,
-            }))
+            .call(
+                "mark_processed",
+                json!({"message_id": "not an id!","sid": as_bot(&jojobot, "inbox")}),
+            )
             .await
             .expect("a caller mistake is an answer, not a protocol failure");
 

@@ -4,8 +4,10 @@
 //! nothing answers to keeps its old advice.
 
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::mailboxes::testing::*;
+use serde_json::json;
 
 /// **A name that is a bot's alias is refused honestly** — named as an
 /// alias, naming the bot it belongs to, and never advised to boot a bot
@@ -14,24 +16,22 @@ use crate::mailboxes::testing::*;
 async fn posting_to_a_bots_alias_names_the_bot_and_the_address_that_works() {
     let jojobot = mailbox_handler();
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            aliases: Some(vec!["Dev Two".into()]),
-            ..crate::memory::testing::add_args("bot", "gamma", "gamma")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                crate::memory::testing::add_args("bot", "gamma", "gamma"),
+                json!({"aliases": ["Dev Two"]}),
+            ),
+        )
         .await
         .expect("add ok");
 
     let refused = json_of(
         &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "dev-two".into(),
-                sid: as_bot(&jojobot, "otto"),
-                body: "reporting in".into(),
-                subject: None,
-                in_reply_to: None,
-                supersedes: None,
-            }))
+            .call(
+                "post_message",
+                json!({"to": "dev-two","sid": as_bot(&jojobot, "otto"),"body": "reporting in"}),
+            )
             .await
             .expect("a bad address is an answer, not an error"),
     );
@@ -74,15 +74,10 @@ async fn posting_to_a_bot_that_has_no_box_says_it_has_no_mailbox() {
 
     let refused = json_of(
         &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "moe".into(),
-                sid: as_bot(&jojobot, "otto"),
-                body: "reporting in".into(),
-                subject: None,
-                in_reply_to: None,
-                supersedes: None,
-            }))
+            .call(
+                "post_message",
+                json!({"to": "moe","sid": as_bot(&jojobot, "otto"),"body": "reporting in"}),
+            )
             .await
             .expect("a bad address is an answer, not an error"),
     );
@@ -118,15 +113,7 @@ async fn posting_to_jojobot_names_the_operator_and_not_a_boot() {
 
     let refused = json_of(
         &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: crate::release_notes::SYSTEM_SENDER.into(),
-                sid: as_bot(&jojobot, "otto"),
-                body: "thanks".into(),
-                subject: None,
-                in_reply_to: None,
-                supersedes: None,
-            }))
+            .call("post_message", json!({"to": crate::release_notes::SYSTEM_SENDER,"sid": as_bot(&jojobot, "otto"),"body": "thanks"}))
             .await
             .expect("a bad address is an answer, not an error"),
     );
@@ -158,15 +145,10 @@ async fn posting_to_a_name_nothing_answers_to_names_a_move_that_works() {
 
     let refused = json_of(
         &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "nobody-here".into(),
-                sid: as_bot(&jojobot, "otto"),
-                body: "reporting in".into(),
-                subject: None,
-                in_reply_to: None,
-                supersedes: None,
-            }))
+            .call(
+                "post_message",
+                json!({"to": "nobody-here","sid": as_bot(&jojobot, "otto"),"body": "reporting in"}),
+            )
             .await
             .expect("a bad address is an answer, not an error"),
     );

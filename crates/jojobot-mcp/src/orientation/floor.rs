@@ -248,9 +248,11 @@ impl Jojobot {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::mailboxes::testing::mailbox_handler;
     use crate::memory::testing::*;
+    use serde_json::json;
 
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::{
@@ -618,11 +620,7 @@ pub(super) mod tests {
             .expect("the charter is stored");
         crate::mailboxes::testing::send(&jojobot, "gamma", "delta", "Read the rack.").await;
         jojobot
-            .read_mailbox(Parameters(crate::mailboxes::ReadMailboxArgs {
-                counts_only: None,
-                new_only: None,
-                sid: Some(as_bot(&jojobot, "gamma")),
-            }))
+            .call("read_mailbox", json!({"sid": as_bot(&jojobot, "gamma")}))
             .await
             .expect("the message is read and unfinished");
         let now = jojobot.clock().now();
@@ -730,16 +728,7 @@ pub(super) mod tests {
         assert!(budget - predicted < 2 * (to.as_str().len() - from.as_str().len()));
         let answer = json_of(
             &jojobot
-                .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
-                    request_id: None,
-                    handle: from.to_string(),
-                    to: to.to_string(),
-                    parent: None,
-                    recorded_at: None,
-                    override_token: None,
-                    override_reason: None,
-                    sid: Some(writing_as(&jojobot)),
-                }))
+                .call("rename_entity", json!({"handle": from.to_string(),"to": to.to_string(),"sid": writing_as(&jojobot)}))
                 .await
                 .unwrap(),
         );
@@ -810,11 +799,7 @@ pub(super) mod tests {
         }
         crate::mailboxes::testing::send(&jojobot, "gamma", "sigma", "the rack needs a look").await;
         jojobot
-            .read_mailbox(Parameters(crate::mailboxes::ReadMailboxArgs {
-                counts_only: None,
-                new_only: None,
-                sid: Some(as_bot(&jojobot, "gamma")),
-            }))
+            .call("read_mailbox", json!({"sid": as_bot(&jojobot, "gamma")}))
             .await
             .expect("gamma takes delivery and leaves the message unfinished");
         let budget = jojobot_domain::text::BOOT_ANSWER.budget;
@@ -844,13 +829,15 @@ pub(super) mod tests {
             }
         }
 
-        let args = |bot: &str| CaptureArgs {
-            fields: Some([("starred".to_string(), "true".to_string())].into()),
-            ..capture_args(bot, &"x".repeat(fits))
+        let args = |bot: &str| {
+            with_args(
+                capture_args(bot, &"x".repeat(fits)),
+                json!({"fields": {"starred": "true"}}),
+            )
         };
         let told = json_of(
             &jojobot
-                .capture(Parameters(args("bot:gamma")))
+                .call("capture", args("bot:gamma"))
                 .await
                 .expect("capture answers"),
         );
@@ -937,19 +924,18 @@ pub(super) mod tests {
             };
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    fields: Some([("starred".to_string(), "true".to_string())].into()),
-                    stale_after: Some(last_good),
-                    ..capture_args("bot:gamma", "a rule with a last good day")
-                },
+                with_args(
+                    capture_args("bot:gamma", "a rule with a last good day"),
+                    json!({"fields": {"starred": "true"},"stale_after": last_good}),
+                ),
             )
             .await;
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    sets: Some([("timezone".to_string(), zone.to_string())].into()),
-                    ..capture_args("topic:instance", "where the operator lives")
-                },
+                with_args(
+                    capture_args("topic:instance", "where the operator lives"),
+                    json!({"sets": {"timezone": zone.to_string()}}),
+                ),
             )
             .await;
             let held = jojobot

@@ -2,9 +2,10 @@
 //! the policy and keys they applied; unavailable dependencies are reported separately.
 
 use super::testing::*;
-use super::update_fact::UpdateFactArgs;
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
+use serde_json::json;
 async fn review_layers(handler: &Jojobot) -> Vec<crate::answer::compose::Layer> {
     let bot = EntityId("bot:defrag".into());
     let entity = handler
@@ -40,16 +41,10 @@ async fn a_status_word_over_an_unreadable_board_is_not_called_unmapped() {
     ensure(&healthy, "project:atlas").await;
     capture_ok(
         &healthy,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    "columns".to_string(),
-                    "someday, next, now, waiting, done, review".to_string(),
-                )]
-                .into(),
-            ),
-            ..capture_args("project:atlas", "the board has a review column")
-        },
+        with_args(
+            capture_args("project:atlas", "the board has a review column"),
+            json!({"sets": {"columns": "someday, next, now, waiting, done, review"}}),
+        ),
     )
     .await;
     let mut under = jojobot_domain::memory::NewEntity::new(
@@ -59,9 +54,11 @@ async fn a_status_word_over_an_unreadable_board_is_not_called_unmapped() {
     );
     under.parent = Some(jojobot_domain::memory::EntityId("project:atlas".into()));
     healthy.writes.add_entity(under).await.expect("added");
-    let in_review = || CaptureArgs {
-        sets: Some([("status".to_string(), "review".to_string())].into()),
-        ..capture_args("work:phi", "the roof is in review")
+    let in_review = || {
+        with_args(
+            capture_args("work:phi", "the roof is in review"),
+            json!({"sets": {"status": "review"}}),
+        )
     };
 
     let told = capture_ok(&healthy, in_review()).await;
@@ -71,7 +68,7 @@ async fn a_status_word_over_an_unreadable_board_is_not_called_unmapped() {
     world.damage_the_merge_chain_of("project:atlas");
     let blind_told = json_of(
         &healthy
-            .capture(rmcp::handler::server::wrapper::Parameters(in_review()))
+            .call("capture", in_review())
             .await
             .expect("the write lands"),
     );
@@ -102,45 +99,21 @@ async fn defrags_queue_counts_a_readable_store() {
 /// Sabotage: let admission proceed after the bot fields read fails.
 #[tokio::test]
 async fn a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role() {
-    use crate::orientation::OrientArgs;
-    let boot = || OrientArgs {
-        agent: None,
-        request_id: None,
-        compacted: None,
-        claim: None,
-        timezone: None,
-        bot: Some("gamma".into()),
-        brief: Some(true),
-        skill: None,
-        section: None,
-        resume: None,
-        sid: None,
-        today: None,
-        ask_for_code: None,
-        challenge: None,
-        code: None,
-        offer_code: None,
-    };
+    let boot = || json!({"bot": "gamma","brief": true});
     let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
     capture_ok(
         &healthy,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("rule_seats".to_string(), "20".to_string()),
-                    ("claims_role".to_string(), "dev-dispatch".to_string()),
-                ]
-                .into(),
-            ),
-            ..capture_args("bot:gamma", "twenty seats and a role")
-        },
+        with_args(
+            capture_args("bot:gamma", "twenty seats and a role"),
+            json!({"sets": {"rule_seats": "20", "claims_role": "dev-dispatch"}}),
+        ),
     )
     .await;
 
     let well = json_of(
         &healthy
-            .start_here(rmcp::handler::server::wrapper::Parameters(boot()))
+            .call("start_here", boot())
             .await
             .expect("the boot answers"),
     );
@@ -155,7 +128,7 @@ async fn a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role() {
     world.damage_the_merge_chain_of("bot:gamma");
     let told = json_of(
         &healthy
-            .start_here(rmcp::handler::server::wrapper::Parameters(boot()))
+            .call("start_here", boot())
             .await
             .expect("the boot answers"),
     );
@@ -182,7 +155,6 @@ async fn a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role() {
 /// Sabotage: log an unknown bot as a failed read.
 #[tokio::test]
 async fn a_boot_naming_a_bot_nobody_created_logs_no_failed_read() {
-    use crate::orientation::OrientArgs;
     #[derive(Clone, Default)]
     struct Lines(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
     impl std::io::Write for Lines {
@@ -197,24 +169,7 @@ async fn a_boot_naming_a_bot_nobody_created_logs_no_failed_read() {
             Ok(())
         }
     }
-    let boot = |bot: &str| OrientArgs {
-        agent: None,
-        request_id: None,
-        compacted: None,
-        claim: None,
-        timezone: None,
-        bot: Some(bot.into()),
-        brief: Some(true),
-        skill: None,
-        section: None,
-        resume: None,
-        sid: None,
-        today: None,
-        ask_for_code: None,
-        challenge: None,
-        code: None,
-        offer_code: None,
-    };
+    let boot = |bot: &str| json!({"bot": bot,"brief": true});
     let (healthy, _) = healthy_and_down(Down::Nothing);
     make_bot(&healthy, "gamma").await;
     let lines = Lines::default();
@@ -228,15 +183,13 @@ async fn a_boot_naming_a_bot_nobody_created_logs_no_failed_read() {
         let _for_this_thread = tracing::subscriber::set_default(subscriber);
         let unknown = json_of(
             &healthy
-                .start_here(rmcp::handler::server::wrapper::Parameters(boot(
-                    "no-such-bot",
-                )))
+                .call("start_here", boot("no-such-bot"))
                 .await
                 .expect("an unknown bot is an answer"),
         );
         let known = json_of(
             &healthy
-                .start_here(rmcp::handler::server::wrapper::Parameters(boot("gamma")))
+                .call("start_here", boot("gamma"))
                 .await
                 .expect("the boot answers"),
         );
@@ -254,11 +207,11 @@ async fn a_boot_naming_a_bot_nobody_created_logs_no_failed_read() {
 }
 
 /// A rule starred on a bot, as the bot's own claim.
-fn a_starred_rule(content: &str) -> CaptureArgs {
-    CaptureArgs {
-        fields: Some([("starred".to_string(), "true".to_string())].into()),
-        ..capture_args("bot:gamma", content)
-    }
+fn a_starred_rule(content: &str) -> serde_json::Value {
+    with_args(
+        capture_args("bot:gamma", content),
+        json!({"fields": {"starred": "true"}}),
+    )
 }
 
 /// A bot whose own `rule_seats` hold more than the default carries `seats` on a
@@ -267,10 +220,10 @@ async fn gamma_with_twenty_seats(healthy: &Jojobot) {
     make_bot(healthy, "gamma").await;
     capture_ok(
         healthy,
-        CaptureArgs {
-            sets: Some([("rule_seats".to_string(), "20".to_string())].into()),
-            ..capture_args("bot:gamma", "twenty seats")
-        },
+        with_args(
+            capture_args("bot:gamma", "twenty seats"),
+            json!({"sets": {"rule_seats": "20"}}),
+        ),
     )
     .await;
 }
@@ -321,17 +274,20 @@ async fn a_failed_read_of_the_source_is_said_where_the_archived_note_would_have_
             .expect("an address")
             .to_string();
         healthy
-            .update_fact(Parameters(UpdateFactArgs {
-                status: Some("archived".into()),
-                ..update_args(&source)
-            }))
+            .call(
+                "update_fact",
+                with_args(update_args(&source), json!({"status": "archived"})),
+            )
             .await
             .expect("the source is archived");
         let Ok(answered) = blind
-            .capture(Parameters(CaptureArgs {
-                derived_from: Some(source.clone()),
-                ..capture_args("person:alpha", "so the ferry is early")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("person:alpha", "so the ferry is early"),
+                    json!({"derived_from": source.clone()}),
+                ),
+            )
             .await
         else {
             continue;
@@ -354,26 +310,25 @@ async fn a_failed_read_of_the_source_is_said_where_the_archived_note_would_have_
 /// A bot with a room of one and a thought in it, in a store whose State stops
 /// answering from the `from`th read of the second handler on. Returns the handler
 /// that holds the failure and the one that does not, and the borrowing thought.
-async fn a_full_room(from: usize) -> (Jojobot, Jojobot, CaptureArgs) {
+async fn a_full_room(from: usize) -> (Jojobot, Jojobot, serde_json::Value) {
     let (healthy, blind, _) = healthy_and_failing_reads(move |read| read >= from);
     make_bot(&healthy, "gamma").await;
     capture_ok(
         &healthy,
-        CaptureArgs {
-            sets: Some([("thought_capacity".to_string(), "1".to_string())].into()),
-            ..capture_args("bot:gamma", "capacity is one")
-        },
+        with_args(
+            capture_args("bot:gamma", "capacity is one"),
+            json!({"sets": {"thought_capacity": "1"}}),
+        ),
     )
     .await;
     for handle in ["thing:jukebox", "thing:battery"] {
         ensure(&healthy, handle).await;
     }
-    let thought = |object: &str, content: &str, sid: String, borrow: bool| CaptureArgs {
-        sid: Some(sid),
-        shape: Some("connection".into()),
-        object: Some(object.into()),
-        borrow: Some(borrow),
-        ..capture_args("bot:gamma", content)
+    let thought = |object: &str, content: &str, sid: String, borrow: bool| {
+        with_args(
+            capture_args("bot:gamma", content),
+            json!({"sid": sid,"shape": "connection","object": object,"borrow": borrow}),
+        )
     };
     capture_ok(
         &healthy,
@@ -406,10 +361,7 @@ async fn a_borrow_whose_receipt_cannot_read_the_claims_names_what_it_left_off() 
     let mut landed = None;
     for from in 0..40 {
         let (_, blind, borrowing) = a_full_room(from).await;
-        if let Ok(answered) = blind
-            .capture(rmcp::handler::server::wrapper::Parameters(borrowing))
-            .await
-        {
+        if let Ok(answered) = blind.call("capture", borrowing).await {
             landed = Some((from, json_of(&answered)));
             break;
         }
@@ -434,7 +386,7 @@ async fn a_borrow_whose_receipt_cannot_read_the_claims_names_what_it_left_off() 
     let (healthy, _, borrowing) = a_full_room(from).await;
     let said = json_of(
         &healthy
-            .capture(rmcp::handler::server::wrapper::Parameters(borrowing))
+            .call("capture", borrowing)
             .await
             .expect("the write lands"),
     );
@@ -454,25 +406,7 @@ async fn a_borrow_whose_receipt_cannot_read_the_claims_names_what_it_left_off() 
 /// role and carries no block.
 #[tokio::test]
 async fn a_boot_over_a_state_that_cannot_answer_stops_before_creating_a_run() {
-    use crate::orientation::OrientArgs;
-    let boot = || OrientArgs {
-        agent: None,
-        request_id: None,
-        compacted: None,
-        claim: None,
-        timezone: None,
-        bot: Some("gamma".into()),
-        brief: Some(true),
-        skill: None,
-        section: None,
-        resume: None,
-        sid: None,
-        today: None,
-        ask_for_code: None,
-        challenge: None,
-        code: None,
-        offer_code: None,
-    };
+    let boot = || json!({"bot": "gamma","brief": true});
     let (healthy, blind) = healthy_and_down(Down::Nothing);
     // The State cannot answer for the second handler: its rail is uncertain and
     // unfilled.
@@ -490,22 +424,16 @@ async fn a_boot_over_a_state_that_cannot_answer_stops_before_creating_a_run() {
     make_bot(&healthy, "gamma").await;
     capture_ok(
         &healthy,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("rule_seats".to_string(), "20".to_string()),
-                    ("claims_role".to_string(), "dev-dispatch".to_string()),
-                ]
-                .into(),
-            ),
-            ..capture_args("bot:gamma", "twenty seats and a role")
-        },
+        with_args(
+            capture_args("bot:gamma", "twenty seats and a role"),
+            json!({"sets": {"rule_seats": "20", "claims_role": "dev-dispatch"}}),
+        ),
     )
     .await;
 
     let well = json_of(
         &healthy
-            .start_here(rmcp::handler::server::wrapper::Parameters(boot()))
+            .call("start_here", boot())
             .await
             .expect("the boot answers"),
     );
@@ -519,7 +447,7 @@ async fn a_boot_over_a_state_that_cannot_answer_stops_before_creating_a_run() {
         .len();
     let told = json_of(
         &blind
-            .start_here(rmcp::handler::server::wrapper::Parameters(boot()))
+            .call("start_here", boot())
             .await
             .expect("the boot answers"),
     );
@@ -606,11 +534,10 @@ async fn a_receipt_over_a_state_that_cannot_place_the_keys_does_not_claim_they_r
     ensure(&healthy, "person:homer").await;
     let healthy_told = capture_ok(
         &healthy,
-        CaptureArgs {
-            fields: Some([("mood".to_string(), "glad".to_string())].into()),
-            sets: Some([("favourite".to_string(), "donuts".to_string())].into()),
-            ..capture_args("person:homer", "homer likes donuts")
-        },
+        with_args(
+            capture_args("person:homer", "homer likes donuts"),
+            json!({"fields": {"mood": "glad"},"sets": {"favourite": "donuts"}}),
+        ),
     )
     .await;
     assert!(healthy_told.get("reads_left").is_none(), "{healthy_told}");
@@ -628,13 +555,12 @@ async fn a_receipt_over_a_state_that_cannot_place_the_keys_does_not_claim_they_r
     );
     let told = receipt_naming(reads_left::REACH_NOTE, |healthy, blind| async move {
         ensure(&healthy, "person:homer").await;
-        let write = CaptureArgs {
-            fields: Some([("mood".to_string(), "glad".to_string())].into()),
-            sets: Some([("favourite".to_string(), "donuts".to_string())].into()),
-            ..capture_args("person:homer", "homer likes donuts")
-        };
+        let write = with_args(
+            capture_args("person:homer", "homer likes donuts"),
+            json!({"fields": {"mood": "glad"},"sets": {"favourite": "donuts"}}),
+        );
         blind
-            .capture(rmcp::handler::server::wrapper::Parameters(write))
+            .call("capture", write)
             .await
             .ok()
             .map(|answered| json_of(&answered))
@@ -654,21 +580,20 @@ async fn a_rhythm_write_names_the_default_policy_it_applied() {
     let (healthy, _) = healthy_and_down(Down::Nothing);
     ensure(&healthy, "thing:kettle").await;
     healthy
-        .add_entity(rmcp::handler::server::wrapper::Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", "descale", "descale")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", "descale", "descale"),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("the rhythm is added");
-    let schedule = |content: &str| CaptureArgs {
-        sets: Some(
-            [
-                ("cadence_days".to_string(), "30".to_string()),
-                ("counts_from".to_string(), "2026-08-01".to_string()),
-            ]
-            .into(),
-        ),
-        ..capture_args("rhythm:descale", content)
+    let schedule = |content: &str| {
+        with_args(
+            capture_args("rhythm:descale", content),
+            json!({"sets": {"cadence_days": "30", "counts_from": "2026-08-01"}}),
+        )
     };
 
     // The healthy write applies the default for a number of days and says so.
@@ -692,25 +617,24 @@ async fn an_archive_names_the_keys_that_left_the_thing() {
     for n in 0..2 {
         let said = capture_ok(
             &healthy,
-            CaptureArgs {
-                sets: Some([("mood".to_string(), format!("glad {n}"))].into()),
-                ..capture_args("person:homer", &format!("homer is glad {n}"))
-            },
+            with_args(
+                capture_args("person:homer", &format!("homer is glad {n}")),
+                json!({"sets": {"mood": format!("glad {n}")}}),
+            ),
         )
         .await;
         addresses.push(address_of(&said));
     }
-    let archive = |address: &str| UpdateFactArgs {
-        status: Some("archived".into()),
-        details: Some("no longer so".into()),
-        ..update_args(address)
+    let archive = |address: &str| {
+        with_args(
+            update_args(address),
+            json!({"status": "archived","details": "no longer so"}),
+        )
     };
 
     let first_archive = json_of(
         &healthy
-            .update_fact(rmcp::handler::server::wrapper::Parameters(archive(
-                &addresses[0],
-            )))
+            .call("update_fact", archive(&addresses[0]))
             .await
             .expect("the archive lands"),
     );
@@ -718,9 +642,7 @@ async fn an_archive_names_the_keys_that_left_the_thing() {
 
     let told = json_of(
         &healthy
-            .update_fact(rmcp::handler::server::wrapper::Parameters(archive(
-                &addresses[1],
-            )))
+            .call("update_fact", archive(&addresses[1]))
             .await
             .expect("the archive lands"),
     );
@@ -730,43 +652,37 @@ async fn an_archive_names_the_keys_that_left_the_thing() {
 
 #[tokio::test]
 async fn a_half_cleared_schedule_keeps_and_reports_the_remaining_fields() {
-    use rmcp::handler::server::wrapper::Parameters;
     let (healthy, _) = handler_staged();
     ensure(&healthy, "thing:kettle").await;
     let mut addresses = Vec::new();
     for slug in ["polish", "descale"] {
         healthy
-            .add_entity(Parameters(AddEntityArgs {
-                parent: Some("thing:kettle".into()),
-                ..add_args("rhythm", slug, slug)
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("rhythm", slug, slug),
+                    json!({"parent": "thing:kettle"}),
+                ),
+            )
             .await
             .expect("the rhythm is created");
         let subject = format!("rhythm:{slug}");
         let written = capture_ok(
             &healthy,
-            CaptureArgs {
-                sets: Some(
-                    [
-                        ("cadence_days".into(), "7".into()),
-                        ("advances_from".into(), "check_in_date".into()),
-                        ("counts_from".into(), "2026-08-01".into()),
-                    ]
-                    .into(),
-                ),
-                ..capture_args(&subject, "the weekly schedule")
-            },
+            with_args(capture_args(&subject, "the weekly schedule"), json!({"sets": {"cadence_days": "7", "advances_from": "check_in_date", "counts_from": "2026-08-01"}})),
         )
         .await;
         addresses.push(address_of(&written));
     }
-    let clear = |address: &str| UpdateFactArgs {
-        clear_fields: Some(vec!["cadence_days".into(), "advances_from".into()]),
-        ..update_args(address)
+    let clear = |address: &str| {
+        with_args(
+            update_args(address),
+            json!({"clear_fields": ["cadence_days", "advances_from"]}),
+        )
     };
     let well = json_of(
         &healthy
-            .update_fact(Parameters(clear(&addresses[0])))
+            .call("update_fact", clear(&addresses[0]))
             .await
             .unwrap(),
     );
@@ -783,7 +699,7 @@ async fn a_half_cleared_schedule_keeps_and_reports_the_remaining_fields() {
 
     let receipt = json_of(
         &healthy
-            .update_fact(Parameters(clear(&addresses[1])))
+            .call("update_fact", clear(&addresses[1]))
             .await
             .unwrap(),
     );

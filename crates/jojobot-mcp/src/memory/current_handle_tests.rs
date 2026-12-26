@@ -9,12 +9,11 @@ use crate::memory::testing::*;
 use crate::*;
 use jojobot_domain::log::claims::State;
 use jojobot_domain::memory::resolve_handle;
-use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};
 
-fn args<T: serde::de::DeserializeOwned>(handler: &Jojobot, mut sent: Value) -> Parameters<T> {
+fn args(handler: &Jojobot, mut sent: Value) -> Value {
     sent["sid"] = writing_as(handler).into();
-    Parameters(serde_json::from_value(sent).expect("the arguments parse"))
+    sent
 }
 
 /// Rename a thing. A destination the screen finds near another fixture is sent again
@@ -22,7 +21,9 @@ fn args<T: serde::de::DeserializeOwned>(handler: &Jojobot, mut sent: Value) -> P
 async fn rename(handler: &Jojobot, from: &str, to: &str) {
     let mut sent = json!({"handle": from, "to": to});
     for _ in 0..2 {
-        let answer = handler.rename_entity(args(handler, sent.clone())).await;
+        let answer = handler
+            .call("rename_entity", args(handler, sent.clone()))
+            .await;
         let answer = json_of(&answer.expect("rename answers"));
         if answer["status"] != "blocked" {
             return;
@@ -41,7 +42,7 @@ async fn set(handler: &Jojobot, subject: &str, key: &str, value: &str) {
     let sent = json!({"subject": subject, "content": "kept by number", "sets": {key: value}});
     let answer = json_of(
         &handler
-            .capture(args(handler, sent))
+            .call("capture", args(handler, sent))
             .await
             .expect("capture answers"),
     );
@@ -52,7 +53,7 @@ async fn member(handler: &Jojobot, parent: &str, handle: &str, number: &str) {
     let (kind, slug) = handle.split_once(':').expect("a typed handle");
     let sent = json!({"kind": kind, "handle": slug, "name": slug, "source": "test-fixture",
         "parent": parent});
-    let Parameters(sent) = args(handler, sent);
+    let sent = args(handler, sent);
     add_fixture(handler, sent).await;
     set(handler, handle, "number", number).await;
 }
@@ -82,7 +83,12 @@ async fn every_way_a_name_can_answer_resolves_without_listing_every_thing() {
         &handler,
         json!({"duplicate": "thing:kappa", "survivor": "thing:epsilon"}),
     );
-    let merged = json_of(&handler.merge_entities(merged).await.expect("merge answers"));
+    let merged = json_of(
+        &handler
+            .call("merge_entities", merged)
+            .await
+            .expect("merge answers"),
+    );
     assert_ne!(merged["status"], "blocked", "{merged}");
 
     ensure(&handler, "topic:lambda").await;
@@ -152,7 +158,12 @@ async fn a_number_through_a_merged_collection_is_the_member_the_survivor_holds()
         &handler,
         json!({"duplicate": "topic:lambda", "survivor": "topic:omicron"}),
     );
-    let merged = json_of(&handler.merge_entities(merged).await.expect("merge answers"));
+    let merged = json_of(
+        &handler
+            .call("merge_entities", merged)
+            .await
+            .expect("merge answers"),
+    );
     assert_ne!(merged["status"], "blocked", "{merged}");
     for sent in ["topic:lambda/5", "topic:omicron/5"] {
         let sent = EntityId(sent.into());
@@ -174,18 +185,23 @@ async fn a_handle_folded_away_counts_none_of_its_survivors_children() {
     }
     let child = json!({"kind": "work", "handle": "kappa", "name": "kappa",
         "source": "test-fixture", "parent": "project:sigma"});
-    let Parameters(child) = args(&handler, child);
+    let child = args(&handler, child);
     add_fixture(&handler, child).await;
     let merged = args(
         &handler,
         json!({"duplicate": "project:tau", "survivor": "project:sigma"}),
     );
-    let merged = json_of(&handler.merge_entities(merged).await.expect("merge answers"));
+    let merged = json_of(
+        &handler
+            .call("merge_entities", merged)
+            .await
+            .expect("merge answers"),
+    );
     assert_ne!(merged["status"], "blocked", "{merged}");
     let mut read = Vec::new();
     for handle in ["project:sigma", "project:tau"] {
         let asked = args(&handler, json!({"subject": handle}));
-        let answer = json_of(&handler.recall(asked).await.expect("recall answers"));
+        let answer = json_of(&handler.call("recall", asked).await.expect("recall answers"));
         read.push(answer["objects"][0].clone());
     }
     assert_eq!(read[0]["children"]["count"], 1, "{}", read[0]);
@@ -244,12 +260,15 @@ async fn fields_from_apply_named_offsets_page_records_and_browse_offsets_page_ob
     }
     let declaration = json_of(
         &handler
-            .declare_type(args(
-                &handler,
-                json!({
-                    "name": "alpha", "fields": [{"key": "mood", "holds": "number"}]
-                }),
-            ))
+            .call(
+                "declare_type",
+                args(
+                    &handler,
+                    json!({
+                        "name": "alpha", "fields": [{"key": "mood", "holds": "number"}]
+                    }),
+                ),
+            )
             .await
             .expect("the type is declared"),
     );
@@ -270,7 +289,7 @@ async fn fields_from_apply_named_offsets_page_records_and_browse_offsets_page_ob
                "order": {"key": "mood"}, "offset": 1}),
     ] {
         let answer = handler
-            .recall(args(&handler, sent))
+            .call("recall", args(&handler, sent))
             .await
             .expect("recall answers");
         pages.push(delivered(&handler, answer, Some(&sid), "recall").await);
@@ -310,7 +329,7 @@ async fn fields_from_apply_named_view_offsets_keep_the_deferred_object_window() 
     ] {
         let answer = json_of(
             &handler
-                .add_entity(args(&handler, sent))
+                .call("add_entity", args(&handler, sent))
                 .await
                 .expect("add answers"),
         );
@@ -321,12 +340,15 @@ async fn fields_from_apply_named_view_offsets_keep_the_deferred_object_window() 
         let mut pages = Vec::new();
         for offset in [0, 1] {
             let answer = handler
-                .recall(args(
-                    &handler,
-                    json!({"subject": "work:kappa", "view": view,
+                .call(
+                    "recall",
+                    args(
+                        &handler,
+                        json!({"subject": "work:kappa", "view": view,
                            "inputs": {"project": "project:sigma"},
                            "offset": offset, "reship": true}),
-                ))
+                    ),
+                )
                 .await
                 .expect("recall answers");
             pages.push(json_of(&answer));
@@ -359,7 +381,7 @@ async fn a_recall_through_a_view_lists_no_more_than_the_same_recall_without_it()
     }
     let ask = async |sent: Value| {
         State::reset_listings_examined();
-        let answer = handler.recall(args(&handler, sent)).await;
+        let answer = handler.call("recall", args(&handler, sent)).await;
         let listed = State::listings_examined();
         (json_of(&answer.expect("recall answers")), listed)
     };

@@ -5,9 +5,9 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::{Down, healthy_and_down};
-use crate::orientation::OrientArgs;
 use crate::session::testing::with_sessions;
 use jojobot_domain::session::SessionState;
+use serde_json::json;
 
 /// A new run of `bot` that claims `role` at the door: the whole boot answer.
 async fn claiming(jojobot: &Jojobot, bot: &str, role: &str) -> serde_json::Value {
@@ -18,24 +18,10 @@ async fn claiming(jojobot: &Jojobot, bot: &str, role: &str) -> serde_json::Value
 async fn boot_new(jojobot: &Jojobot, bot: &str, role: Option<&str>) -> serde_json::Value {
     json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: role.map(Into::into),
-                timezone: None,
-                bot: Some(bot.into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: Some("new".into()),
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call(
+                "start_here",
+                json!({"claim": role,"bot": bot,"resume": "new"}),
+            )
             .await
             .expect("start_here ok"),
     )
@@ -52,13 +38,17 @@ async fn claiming_at_the_operators_word(
     let args = claim_args_at_the_operators_word(jojobot, bot, role).await;
     json_of(
         &jojobot
-            .start_here(Parameters(args))
+            .call("start_here", args)
             .await
             .expect("start_here ok"),
     )
 }
 
-async fn claim_args_at_the_operators_word(jojobot: &Jojobot, bot: &str, role: &str) -> OrientArgs {
+async fn claim_args_at_the_operators_word(
+    jojobot: &Jojobot,
+    bot: &str,
+    role: &str,
+) -> serde_json::Value {
     crate::mailboxes::testing::name_the_operator(jojobot, "milhouse").await;
     let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
     let asked = json_of(
@@ -84,33 +74,16 @@ async fn claim_args_at_the_operators_word(jojobot: &Jojobot, bot: &str, role: &s
         .expect("the code is in the operator's mail")
         .trim_end_matches('.')
         .to_string();
-    OrientArgs {
-        agent: None,
-        request_id: None,
-        compacted: None,
-        claim: Some(role.into()),
-        timezone: None,
-        bot: Some(bot.into()),
-        brief: None,
-        skill: None,
-        section: None,
-        resume: Some("new".into()),
-        sid: None,
-        today: None,
-        ask_for_code: None,
-        challenge: Some(handle),
-        code: Some(code),
-        offer_code: None,
-    }
+    json!({"claim": role,"bot": bot,"resume": "new","challenge": handle,"code": code})
 }
 
 async fn wrapped(jojobot: &Jojobot, sid: String) -> serde_json::Value {
     json_of(
         &jojobot
-            .wrap_session(Parameters(WrapSessionArgs {
-                story: "done with the dispatch for now".into(),
-                sid,
-            }))
+            .call(
+                "wrap_session",
+                json!({"story": "done with the dispatch for now","sid": sid}),
+            )
             .await
             .expect("wrap ok"),
     )
@@ -153,13 +126,7 @@ async fn a_wrapped_run_whose_release_failed_is_taken_over_like_an_open_one() {
 async fn journalled(jojobot: &Jojobot, sid: &str) -> serde_json::Value {
     json_of(
         &jojobot
-            .journal(Parameters(JournalArgs {
-                request_id: None,
-                working_on: None,
-                entry: "read the hand-off".into(),
-                focus: None,
-                sid: sid.into(),
-            }))
+            .call("journal", json!({"entry": "read the hand-off","sid": sid}))
             .await
             .expect("an answer"),
     )
@@ -237,24 +204,7 @@ async fn a_holder_is_not_displaced_when_the_claimants_release_of_its_role_fails(
 async fn claiming_more(jojobot: &Jojobot, bot: &str, sid: &str, role: &str) -> serde_json::Value {
     json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: Some(role.into()),
-                timezone: None,
-                bot: Some(bot.into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: None,
-                sid: Some(sid.into()),
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({"claim": role,"bot": bot,"sid": sid}))
             .await
             .expect("start_here ok"),
     )
@@ -571,7 +521,7 @@ async fn s3_a_conflicted_takeover_reports_the_roles_and_run_it_changed() {
         .with_writes(conflicting_world.writes.clone());
     let second = json_of(
         &conflicting
-            .start_here(Parameters(args))
+            .call("start_here", args)
             .await
             .expect("the boot reports the conflict"),
     );
@@ -613,25 +563,13 @@ async fn s3_a_conflicted_takeover_reports_the_roles_and_run_it_changed() {
 
 /// A boot of `bot` that claims `role`, in the day `today` when one is named, and as the
 /// run `sid` when one is named: the door a run already running claims by.
-fn claim_args(bot: &str, role: &str, sid: Option<String>, today: Option<&str>) -> OrientArgs {
-    OrientArgs {
-        agent: None,
-        request_id: None,
-        compacted: None,
-        claim: Some(role.into()),
-        timezone: None,
-        bot: Some(bot.into()),
-        brief: None,
-        skill: None,
-        section: None,
-        resume: sid.is_none().then(|| "new".into()),
-        sid,
-        today: today.map(Into::into),
-        ask_for_code: None,
-        challenge: None,
-        code: None,
-        offer_code: None,
-    }
+fn claim_args(
+    bot: &str,
+    role: &str,
+    sid: Option<String>,
+    today: Option<&str>,
+) -> serde_json::Value {
+    json!({"claim": role,"bot": bot,"resume": sid.is_none().then_some("new"),"sid": sid,"today": today})
 }
 
 /// **A run already running that claims a role over a quiet holder is told the holder is
@@ -669,12 +607,10 @@ async fn a_running_run_that_claims_over_a_quiet_holder_is_not_told_it_is_still_a
 
     let answer = json_of(
         &jojobot
-            .start_here(Parameters(claim_args(
-                "gamma",
-                "dev-dispatch",
-                Some(mine),
-                None,
-            )))
+            .call(
+                "start_here",
+                claim_args("gamma", "dev-dispatch", Some(mine), None),
+            )
             .await
             .expect("start_here ok"),
     );
@@ -697,12 +633,10 @@ async fn a_claim_that_states_no_day_does_not_take_a_role_from_a_live_holder_that
     make_bot(&jojobot, "gamma").await;
     let held = json_of(
         &jojobot
-            .start_here(Parameters(claim_args(
-                "gamma",
-                "dev-dispatch",
-                None,
-                Some("2026-03-01"),
-            )))
+            .call(
+                "start_here",
+                claim_args("gamma", "dev-dispatch", None, Some("2026-03-01")),
+            )
             .await
             .expect("start_here ok"),
     );

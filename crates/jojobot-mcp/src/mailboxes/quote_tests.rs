@@ -2,12 +2,12 @@
 //! Citation parsing uses the kinds held in memory. The stored body includes the
 //! claim's words beside its address.
 
-use super::post_message::PostMessageArgs;
 use super::testing::*;
+use crate::harness::with_args;
 use crate::harness::{as_bot, json_of};
 use crate::memory::testing::{capture_args, capture_ok};
 use jojobot_domain::memory::EntityId;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 const SAID: &str = "Prefers the window seat";
 
@@ -18,10 +18,10 @@ async fn a_world_with_a_claim_of_the_operator(jojobot: &crate::Jojobot) -> Strin
     name_the_operator(jojobot, "milhouse").await;
     capture_ok(
         jojobot,
-        crate::memory::capture::CaptureArgs {
-            provenance: Some("testimony".into()),
-            ..capture_args("person:milhouse", SAID)
-        },
+        with_args(
+            capture_args("person:milhouse", SAID),
+            json!({"provenance": "testimony"}),
+        ),
     )
     .await;
     let facts = jojobot
@@ -40,15 +40,7 @@ async fn post_citing(
     address: &str,
 ) -> Result<crate::answer::compose::Answer, rmcp::ErrorData> {
     jojobot
-        .post_message(Parameters(PostMessageArgs {
-            request_id: None,
-            to: "person:milhouse".into(),
-            body: format!("They said it: {address}"),
-            in_reply_to: None,
-            subject: None,
-            sid: as_bot(jojobot, "epsilon"),
-            supersedes: None,
-        }))
+        .call("post_message", json!({"to": "person:milhouse","body": format!("They said it: {address}"),"sid": as_bot(jojobot, "epsilon")}))
         .await
 }
 

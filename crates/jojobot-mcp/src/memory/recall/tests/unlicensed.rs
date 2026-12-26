@@ -1,4 +1,6 @@
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 
@@ -22,22 +24,17 @@ async fn a_call_naming_no_kind_counts_what_a_kind_without_a_licence_left_out() {
         ensure(&jojobot, handle).await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid.clone()),
-                sets: Some([("due".to_string(), "2026-10-01".to_string())].into()),
-                ..capture_args(handle, "due long ago")
-            },
+            with_args(
+                capture_args(handle, "due long ago"),
+                json!({"sid": sid.clone(),"sets": {"due": "2026-10-01"}}),
+            ),
         )
         .await;
     }
 
     let answer = recall_json(
         &jojobot,
-        RecallArgs {
-            sid: Some(sid.clone()),
-            expression: Some("due < 2026-10-15".into()),
-            ..Default::default()
-        },
+        json!({"sid": sid.clone(),"where": "due < 2026-10-15"}),
     )
     .await;
 
@@ -70,36 +67,14 @@ async fn a_walks_keeping_counts_what_a_kind_without_a_licence_dropped() {
         ensure(&jojobot, handle).await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid.clone()),
-                sets: Some(
-                    [
-                        ("due".to_string(), "2026-10-01".to_string()),
-                        ("owner".to_string(), "person:milhouse".to_string()),
-                    ]
-                    .into(),
-                ),
-                ..capture_args(handle, "owned, due long ago")
-            },
+            with_args(capture_args(handle, "owned, due long ago"), json!({"sid": sid.clone(),"sets": {"due": "2026-10-01", "owner": "person:milhouse"}})),
         )
         .await;
     }
 
     let walked = recall_json(
         &jojobot,
-        RecallArgs {
-            sid: Some(sid.clone()),
-            subject: Some("person:milhouse".into()),
-            follow: Some(FollowArgs {
-                shape: None,
-                relation: None,
-                direction: Some("in".into()),
-                depth: None,
-                keeping: Some(Keeping::Expression("due < 2026-10-15".into())),
-                fits_type: None,
-            }),
-            ..of_nothing()
-        },
+        with_args(of_nothing(), json!({"sid": sid.clone(),"subject": "person:milhouse","follow": {"direction": "in","keeping": "due < 2026-10-15"}})),
     )
     .await;
 

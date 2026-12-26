@@ -238,6 +238,7 @@ impl crate::answer::LaneError for SessionError {
 pub(crate) mod tests {
     use super::*;
     use crate::harness::*;
+    use serde_json::json;
 
     /// **The refusal to amend where nothing is open calls a closed run
     /// terminal, and says in the same sentence that a `wrap_code` is the
@@ -249,12 +250,7 @@ pub(crate) mod tests {
         let sid = booted(&jojobot, "gamma").await;
         let refused = blocked(
             &jojobot
-                .amend_journal(Parameters(
-                    crate::session::amend_journal::AmendJournalArgs {
-                        entry: "a correction".into(),
-                        sid,
-                    },
-                ))
+                .call("amend_journal", json!({"entry": "a correction","sid": sid}))
                 .await
                 .expect("a handle with no card behind it is an answer"),
         );
@@ -288,23 +284,14 @@ pub(crate) mod tests {
         // Refused by the append, on a session that already exists.
         let started = booted(&jojobot, "gamma").await;
         jojobot
-            .journal(Parameters(JournalArgs {
-                request_id: None,
-                working_on: None,
-                entry: "set out to read the box".into(),
-                focus: None,
-                sid: started.clone(),
-            }))
+            .call(
+                "journal",
+                json!({"entry": "set out to read the box","sid": started.clone()}),
+            )
             .await
             .expect("the first beat lands");
         let empty_entry = jojobot
-            .journal(Parameters(JournalArgs {
-                request_id: None,
-                working_on: None,
-                entry: "   ".into(),
-                focus: None,
-                sid: started,
-            }))
+            .call("journal", json!({"entry": "   ","sid": started}))
             .await
             .expect("a caller mistake is an answer, not a protocol failure");
 
@@ -314,13 +301,7 @@ pub(crate) mod tests {
         make_bot(&jojobot, "delta").await;
         let fresh = booted(&jojobot, "delta").await;
         let bad_focus = jojobot
-            .journal(Parameters(JournalArgs {
-                request_id: None,
-                working_on: None,
-                entry: "set out to read the box".into(),
-                focus: Some("reading `the box`".into()),
-                sid: fresh,
-            }))
+            .call("journal", json!({"entry": "set out to read the box","focus": "reading `the box`","sid": fresh}))
             .await
             .expect("a caller mistake is an answer, not a protocol failure");
 

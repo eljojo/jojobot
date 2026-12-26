@@ -1,6 +1,8 @@
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
+use serde_json::json;
 
 /// The keys the receipt carries the things and the sentence under. Spellings
 /// nothing outside this process declares, and a reader finds them by these.
@@ -25,8 +27,8 @@ fn sets_runs_out() -> Option<std::collections::BTreeMap<String, String>> {
     )
 }
 
-async fn capture_on(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
-    json_of(&jojobot.capture(Parameters(args)).await.expect("capture ok"))
+async fn capture_on(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+    json_of(&jojobot.call("capture", args).await.expect("capture ok"))
 }
 
 /// **A write that sets keys on its subject while its refs name another thing
@@ -37,11 +39,10 @@ async fn keys_landing_on_the_subject_while_a_ref_receives_none_are_said_to_have_
     known(&jojobot).await;
     let receipt = capture_on(
         &jojobot,
-        CaptureArgs {
-            refs: Some(vec!["thing:the-furnace".into()]),
-            sets: sets_runs_out(),
-            ..capture_args("org:mr-plow", "the plan lapses in March")
-        },
+        with_args(
+            capture_args("org:mr-plow", "the plan lapses in March"),
+            json!({"refs": ["thing:the-furnace"],"sets": sets_runs_out()}),
+        ),
     )
     .await;
     assert_eq!(
@@ -64,10 +65,10 @@ async fn the_sentence_is_silent_when_the_write_sets_no_key() {
     known(&jojobot).await;
     let no_sets = capture_on(
         &jojobot,
-        CaptureArgs {
-            refs: Some(vec!["thing:the-furnace".into()]),
-            ..capture_args("org:mr-plow", "they service it each spring")
-        },
+        with_args(
+            capture_args("org:mr-plow", "they service it each spring"),
+            json!({"refs": ["thing:the-furnace"]}),
+        ),
     )
     .await;
     assert!(silent(&no_sets), "{no_sets}");
@@ -80,19 +81,18 @@ async fn the_sentence_is_silent_when_the_named_thing_holds_the_key() {
     known(&jojobot).await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: sets_runs_out(),
-            ..capture_args("thing:the-furnace", "the warranty lapses in March")
-        },
+        with_args(
+            capture_args("thing:the-furnace", "the warranty lapses in March"),
+            json!({"sets": sets_runs_out()}),
+        ),
     )
     .await;
     let also_holds = capture_on(
         &jojobot,
-        CaptureArgs {
-            refs: Some(vec!["thing:the-furnace".into()]),
-            sets: sets_runs_out(),
-            ..capture_args("org:mr-plow", "their plan lapses in March too")
-        },
+        with_args(
+            capture_args("org:mr-plow", "their plan lapses in March too"),
+            json!({"refs": ["thing:the-furnace"],"sets": sets_runs_out()}),
+        ),
     )
     .await;
     assert!(silent(&also_holds), "{also_holds}");
@@ -109,35 +109,26 @@ async fn a_check_in_whose_words_name_another_thing_is_silent() {
     known(&jojobot).await;
     ensure(&jojobot, "thing:kettle").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", "descale", "descale")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", "descale", "descale"),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("add ok");
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("cadence_days".to_string(), "7".to_string()),
-                    ("advances_from".to_string(), "check_in_date".to_string()),
-                    ("counts_from".to_string(), "2026-08-01".to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args("rhythm:descale", "every week")
-        },
+        with_args(capture_args("rhythm:descale", "every week"), json!({"sets": {"cadence_days": "7", "advances_from": "check_in_date", "counts_from": "2026-08-01"}})),
     )
     .await;
     let receipt = capture_on(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-08-10".into()),
-            ..capture_args("rhythm:descale", FURNACE_WORDS)
-        },
+        with_args(
+            capture_args("rhythm:descale", FURNACE_WORDS),
+            json!({"check_in": "ran","recorded_at": "2026-08-10"}),
+        ),
     )
     .await;
     assert_eq!(
@@ -156,10 +147,10 @@ async fn a_write_by_defrag_is_silent_about_its_review_stamp() {
     make_bot(&jojobot, "defrag").await;
     let receipt = capture_on(
         &jojobot,
-        CaptureArgs {
-            sid: Some(as_bot(&jojobot, "defrag")),
-            ..capture_args("org:mr-plow", FURNACE_WORDS)
-        },
+        with_args(
+            capture_args("org:mr-plow", FURNACE_WORDS),
+            json!({"sid": as_bot(&jojobot, "defrag")}),
+        ),
     )
     .await;
     assert!(
@@ -178,10 +169,10 @@ async fn a_thing_named_in_the_words_is_said_to_be_named_in_the_words() {
     known(&jojobot).await;
     let receipt = capture_on(
         &jojobot,
-        CaptureArgs {
-            sets: sets_runs_out(),
-            ..capture_args("org:mr-plow", FURNACE_WORDS)
-        },
+        with_args(
+            capture_args("org:mr-plow", FURNACE_WORDS),
+            json!({"sets": sets_runs_out()}),
+        ),
     )
     .await;
     assert_eq!(
@@ -205,10 +196,10 @@ async fn a_handle_written_into_the_words_is_not_reported() {
     known(&jojobot).await;
     let receipt = capture_on(
         &jojobot,
-        CaptureArgs {
-            sets: sets_runs_out(),
-            ..capture_args("org:mr-plow", "Plan for thing:the-furnace, due in March")
-        },
+        with_args(
+            capture_args("org:mr-plow", "Plan for thing:the-furnace, due in March"),
+            json!({"sets": sets_runs_out()}),
+        ),
     )
     .await;
     assert!(silent(&receipt), "{receipt}");
@@ -224,22 +215,12 @@ async fn at_most_three_things_are_named_and_several_keys_say_them() {
     }
     let receipt = capture_on(
         &jojobot,
-        CaptureArgs {
-            refs: Some(
-                ["thing:delta", "thing:gamma", "thing:sigma", "thing:tau"]
+        with_args(
+            capture_args("org:mr-plow", "the plan"),
+            json!({"refs": (["thing:delta", "thing:gamma", "thing:sigma", "thing:tau"]
                     .map(String::from)
-                    .to_vec(),
-            ),
-            sets: Some(
-                [
-                    ("runs_out".to_string(), "2027-03-01".to_string()),
-                    ("decide_by".to_string(), "2027-02-01".to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args("org:mr-plow", "the plan")
-        },
+                    .to_vec()),"sets": {"runs_out": "2027-03-01", "decide_by": "2027-02-01"}}),
+        ),
     )
     .await;
     let said = receipt[SENTENCE_KEY].as_str().expect("the sentence");
@@ -263,18 +244,21 @@ async fn an_edit_that_sets_a_key_beside_a_ref_says_it_too() {
     known(&jojobot).await;
     let filed = capture_ok(
         &jojobot,
-        CaptureArgs {
-            refs: Some(vec!["thing:the-furnace".into()]),
-            ..capture_args("org:mr-plow", "they service it each spring")
-        },
+        with_args(
+            capture_args("org:mr-plow", "they service it each spring"),
+            json!({"refs": ["thing:the-furnace"]}),
+        ),
     )
     .await;
     let edited = json_of(
         &jojobot
-            .update_fact(Parameters(crate::memory::update_fact::UpdateFactArgs {
-                sets: sets_runs_out(),
-                ..update_args(&address_of(&filed))
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address_of(&filed)),
+                    json!({"sets": sets_runs_out()}),
+                ),
+            )
             .await
             .expect("update ok"),
     );
@@ -295,12 +279,10 @@ async fn the_edge_object_named_in_the_words_is_not_reported() {
     known(&jojobot).await;
     let edged = capture_on(
         &jojobot,
-        CaptureArgs {
-            shape: Some("about".into()),
-            object: Some("thing:the-furnace".into()),
-            sets: sets_runs_out(),
-            ..capture_args("org:mr-plow", FURNACE_WORDS)
-        },
+        with_args(
+            capture_args("org:mr-plow", FURNACE_WORDS),
+            json!({"shape": "about","object": "thing:the-furnace","sets": sets_runs_out()}),
+        ),
     )
     .await;
     assert!(
@@ -322,19 +304,22 @@ async fn the_parent_named_in_the_words_is_not_reported() {
     known(&jojobot).await;
     ensure(&jojobot, "thing:kettle").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("thing", "omega", "omega")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("thing", "omega", "omega"),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("add ok");
     let words = "The kettle is descaled in March";
     let stranger = capture_on(
         &jojobot,
-        CaptureArgs {
-            sets: sets_runs_out(),
-            ..capture_args("org:mr-plow", words)
-        },
+        with_args(
+            capture_args("org:mr-plow", words),
+            json!({"sets": sets_runs_out()}),
+        ),
     )
     .await;
     assert_eq!(
@@ -344,10 +329,10 @@ async fn the_parent_named_in_the_words_is_not_reported() {
     );
     let child = capture_on(
         &jojobot,
-        CaptureArgs {
-            sets: sets_runs_out(),
-            ..capture_args("thing:omega", words)
-        },
+        with_args(
+            capture_args("thing:omega", words),
+            json!({"sets": sets_runs_out()}),
+        ),
     )
     .await;
     assert!(
@@ -373,11 +358,13 @@ async fn a_failed_read_is_said_where_the_sentence_would_have_been() {
         writing_as(&blind);
         known(&healthy).await;
         let Ok(answered) = blind
-            .capture(Parameters(CaptureArgs {
-                refs: Some(vec!["thing:the-furnace".into()]),
-                sets: sets_runs_out(),
-                ..capture_args("org:mr-plow", "the plan lapses in March")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("org:mr-plow", "the plan lapses in March"),
+                    json!({"refs": ["thing:the-furnace"],"sets": sets_runs_out()}),
+                ),
+            )
             .await
         else {
             continue;

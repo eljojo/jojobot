@@ -140,7 +140,7 @@ async fn no_served_text_says_a_boot_leaves_nothing_behind() {
     ] {
         let args = serde_json::from_value(args).expect("boot arguments");
         jojobot
-            .start_here(rmcp::handler::server::wrapper::Parameters(args))
+            .call("start_here", args)
             .await
             .expect("start_here ok");
     }

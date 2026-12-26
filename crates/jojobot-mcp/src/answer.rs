@@ -1100,7 +1100,7 @@ pub(crate) fn type_displaced_layers(
 mod tests {
     use super::*;
     use crate::harness::*;
-    use rmcp::handler::server::wrapper::Parameters;
+    use serde_json::json;
 
     /// **The room reserved for the block that names what a list left out is the
     /// room the block takes WITH the key it rides under, at its widest.** A fill
@@ -1349,23 +1349,17 @@ mod tests {
             .key;
 
         jojobot
-            .journal(Parameters(JournalArgs {
-                request_id: None,
-                working_on: None,
-                entry: "first beat".into(),
-                focus: None,
-                sid: handed_sid.clone(),
-            }))
+            .call(
+                "journal",
+                json!({"entry": "first beat","sid": handed_sid.clone()}),
+            )
             .await
             .expect("journal ok");
         jojobot
-            .journal(Parameters(JournalArgs {
-                request_id: None,
-                working_on: None,
-                entry: "first beat".into(),
-                focus: None,
-                sid: untouched_sid.clone(),
-            }))
+            .call(
+                "journal",
+                json!({"entry": "first beat","sid": untouched_sid.clone()}),
+            )
             .await
             .expect("journal ok");
 

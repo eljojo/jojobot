@@ -5,18 +5,21 @@
 //! as one to send again.
 
 use super::testing::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::{capture_args, ensure};
-use crate::session::WrapSessionArgs;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 async fn capture_as(jojobot: &crate::Jojobot, key: &str, content: &str) -> serde_json::Value {
     json_of(
         &jojobot
-            .capture(Parameters(crate::memory::CaptureArgs {
-                sid: Some(key.to_string()),
-                ..capture_args("thread:alpha", content)
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("thread:alpha", content),
+                    json!({"sid": key.to_string()}),
+                ),
+            )
             .await
             .expect("capture answers"),
     )
@@ -35,10 +38,7 @@ async fn an_unreachable_state_is_still_retry() {
     journal_entry(&jojobot, &first, "started").await;
     let wrapped = json_of(
         &jojobot
-            .wrap_session(Parameters(WrapSessionArgs {
-                story: "done".into(),
-                sid: first,
-            }))
+            .call("wrap_session", json!({"story": "done","sid": first}))
             .await
             .expect("wrap answers"),
     );

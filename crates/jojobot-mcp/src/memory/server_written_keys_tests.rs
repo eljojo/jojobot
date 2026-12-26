@@ -2,10 +2,10 @@
 //! (the decider's reservation, asked through the door a caller uses), and nothing of the
 //! claim lands.
 
+use crate::harness::with_args;
 use crate::harness::*;
-use crate::memory::CaptureArgs;
 use crate::memory::testing::*;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 /// **Each key the server writes is refused on a verb capture and leaves the thing without
 /// it**, while an ordinary key written the same way lands, so the refusal is the key's.
@@ -23,10 +23,13 @@ async fn a_verb_capture_of_a_server_written_key_is_refused_and_leaves_the_thing_
         "archive_reason",
     ] {
         let sent = jojobot
-            .capture(Parameters(CaptureArgs {
-                sets: Some([(key.to_string(), "v".to_string())].into()),
-                ..capture_args("thing:alpha", "a claim")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("thing:alpha", "a claim"),
+                    json!({"sets": {(key.to_string()): "v"}}),
+                ),
+            )
             .await;
         let refused = match &sent {
             Err(error) => format!("{error:?}"),
@@ -44,10 +47,10 @@ async fn a_verb_capture_of_a_server_written_key_is_refused_and_leaves_the_thing_
     }
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("mood".to_string(), "quiet".to_string())].into()),
-            ..capture_args("thing:alpha", "an ordinary key")
-        },
+        with_args(
+            capture_args("thing:alpha", "an ordinary key"),
+            json!({"sets": {"mood": "quiet"}}),
+        ),
     )
     .await;
     assert_eq!(fields_of(&jojobot, "thing:alpha").await["mood"], "quiet");

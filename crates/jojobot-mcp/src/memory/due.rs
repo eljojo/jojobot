@@ -814,7 +814,9 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
+    use serde_json::json;
     use std::collections::BTreeMap;
 
     #[tokio::test]
@@ -828,9 +830,9 @@ mod tests {
         ] {
             let jojobot = handler();
             let mut args = add_args(kind, "alpha", "Alpha");
-            args.root = Some(true);
-            args.sets = serde_json::from_value(sets).unwrap();
-            let answer = json_of(&jojobot.add_entity(Parameters(args)).await.unwrap());
+            args["root"] = serde_json::json!(true);
+            args["sets"] = sets;
+            let answer = json_of(&jojobot.call("add_entity", args).await.unwrap());
             assert_ne!(answer["status"], "blocked", "{answer}");
             assert_eq!(
                 answer.get("narrows_nothing_note").is_some(),
@@ -1053,16 +1055,10 @@ mod tests {
         let jojobot = crate::harness::handler();
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                fields: Some(
-                    [
-                        ("status".into(), "next".into()),
-                        ("label".into(), "watch".into()),
-                    ]
-                    .into(),
-                ),
-                ..capture_args("work:phi", "a claim with own fields")
-            },
+            with_args(
+                capture_args("work:phi", "a claim with own fields"),
+                json!({"fields": {"status": "next", "label": "watch"}}),
+            ),
         )
         .await;
         let fact = jojobot

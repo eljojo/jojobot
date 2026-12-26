@@ -664,33 +664,16 @@ pub(crate) struct RevocationFailed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
-    use crate::orientation::start_here::OrientArgs;
     use jojobot_adapters::testing::log_harness::LogHarness;
     use jojobot_domain::memory::NewFact;
-    use rmcp::handler::server::wrapper::Parameters;
+    use serde_json::json;
     use std::sync::Arc;
     use std::time::Duration;
 
-    fn boot_with_code(bot: &str, challenge: &str, code: &str) -> OrientArgs {
-        OrientArgs {
-            agent: None,
-            request_id: None,
-            compacted: None,
-            claim: None,
-            timezone: None,
-            bot: Some(bot.into()),
-            brief: None,
-            skill: None,
-            section: None,
-            resume: None,
-            sid: None,
-            today: None,
-            ask_for_code: None,
-            challenge: Some(challenge.into()),
-            code: Some(code.into()),
-            offer_code: None,
-        }
+    fn boot_with_code(bot: &str, challenge: &str, code: &str) -> serde_json::Value {
+        json!({"bot": bot,"challenge": challenge,"code": code})
     }
 
     /// **The hash is keyed, and the key belongs to the process.** The same code
@@ -750,12 +733,13 @@ mod tests {
 
         let ordinary = tokio::time::timeout(
             Duration::from_secs(5),
-            jojobot.start_here(Parameters(OrientArgs {
-                compacted: None,
-                bot: Some("gamma".into()),
-                resume: Some("new".into()),
-                ..boot_with_code("gamma", "", "")
-            })),
+            jojobot.call(
+                "start_here",
+                with_args(
+                    boot_with_code("gamma", "", ""),
+                    json!({"compacted": null,"bot": "gamma","resume": "new"}),
+                ),
+            ),
         )
         .await;
         assert!(
@@ -765,11 +749,10 @@ mod tests {
 
         let coded = tokio::time::timeout(
             Duration::from_millis(300),
-            jojobot.start_here(Parameters(boot_with_code(
-                "gamma",
-                "challenge:nothing",
-                "abcd2345",
-            ))),
+            jojobot.call(
+                "start_here",
+                boot_with_code("gamma", "challenge:nothing", "abcd2345"),
+            ),
         )
         .await;
         assert!(coded.is_err(), "a coded boot went through a held lock");
@@ -777,11 +760,10 @@ mod tests {
         drop(held);
         let released = tokio::time::timeout(
             Duration::from_secs(5),
-            jojobot.start_here(Parameters(boot_with_code(
-                "gamma",
-                "challenge:nothing",
-                "abcd2345",
-            ))),
+            jojobot.call(
+                "start_here",
+                boot_with_code("gamma", "challenge:nothing", "abcd2345"),
+            ),
         )
         .await
         .expect("the lock is free, so the boot answers")
@@ -795,8 +777,6 @@ mod tests {
 
     // ── the Codex read of 22a8c631: nine findings, each with its case ────────
 
-    use crate::orientation::start_here::OrientArgs as Args;
-    use crate::session::WrapSessionArgs;
     use jojobot_domain::session::SessionState;
 
     fn day() -> Date {
@@ -972,11 +952,11 @@ mod tests {
             .expect("the manager marks the bot");
         let (challenge, code) = asked(&jojobot).await;
         let mut args = boot_with_code("gamma", challenge.as_str(), &code);
-        args.claim = Some("dev-dispatch".into());
-        args.resume = Some("new".into());
+        args["claim"] = json!("dev-dispatch");
+        args["resume"] = json!("new");
         let answer = json_of(
             &jojobot
-                .start_here(Parameters(args))
+                .call("start_here", args)
                 .await
                 .expect("boot answered"),
         );
@@ -998,9 +978,9 @@ mod tests {
             .expect("the manager marks the bot");
         let (challenge, code) = asked(&jojobot).await;
         let mut args = boot_with_code("gamma", challenge.as_str(), &code);
-        args.claim = Some("dev-dispatch".into());
-        args.resume = Some("new".into());
-        let opened = json_of(&jojobot.start_here(Parameters(args)).await.unwrap());
+        args["claim"] = json!("dev-dispatch");
+        args["resume"] = json!("new");
+        let opened = json_of(&jojobot.call("start_here", args).await.unwrap());
         assert_eq!(opened["session"]["claim"]["status"], "taken", "{opened}");
         let sid = opened["session"]["sid"].as_str().unwrap();
         let run = jojobot.registry.lookup_key(sid).unwrap();
@@ -1016,10 +996,10 @@ mod tests {
             .as_str()
             .expect("the first wrap opens a window");
         let mut args = boot_with_code("gamma", "", "");
-        args.challenge = None;
-        args.code = None;
-        args.resume = Some(code.into());
-        let resumed = json_of(&jojobot.start_here(Parameters(args)).await.unwrap());
+        args["challenge"] = json!(null);
+        args["code"] = json!(null);
+        args["resume"] = json!(code);
+        let resumed = json_of(&jojobot.call("start_here", args).await.unwrap());
         assert_eq!(resumed["session"]["resumed"], true, "{resumed}");
         assert_eq!(
             resumed["session"]["run"], opened["session"]["run"],
@@ -1074,32 +1054,27 @@ mod tests {
     #[tokio::test]
     async fn asking_for_a_code_waits_for_the_redeem_lock() {
         let jojobot = instance().await;
-        let ask = || Args {
-            ask_for_code: Some(true),
-            bot: Some("gamma".into()),
-            ..boot_with_code("gamma", "", "")
+        let ask = || {
+            with_args(
+                boot_with_code("gamma", "", ""),
+                json!({"ask_for_code": true,"bot": "gamma"}),
+            )
         };
         let ask = ask();
         let held = jojobot.registry.redeem_lock().lock().await;
-        let waiting = tokio::time::timeout(
-            Duration::from_millis(300),
-            jojobot.start_here(Parameters(ask)),
-        )
-        .await;
+        let waiting =
+            tokio::time::timeout(Duration::from_millis(300), jojobot.call("start_here", ask)).await;
         assert!(waiting.is_err(), "an ask went through a held lock");
         drop(held);
-        let again = Args {
-            ask_for_code: Some(true),
-            bot: Some("gamma".into()),
-            ..boot_with_code("gamma", "", "")
-        };
-        let answered = tokio::time::timeout(
-            Duration::from_secs(5),
-            jojobot.start_here(Parameters(again)),
-        )
-        .await
-        .expect("the lock is free")
-        .expect("start_here answers");
+        let again = with_args(
+            boot_with_code("gamma", "", ""),
+            json!({"ask_for_code": true,"bot": "gamma"}),
+        );
+        let answered =
+            tokio::time::timeout(Duration::from_secs(5), jojobot.call("start_here", again))
+                .await
+                .expect("the lock is free")
+                .expect("start_here answers");
         assert!(json_of(&answered)["challenge"]["handle"].is_string());
     }
 
@@ -1144,13 +1119,13 @@ mod tests {
         let jojobot =
             instance_over(Served::of(LogHarness::bare_over_store(fault.clone()).await)).await;
         let mut plain = boot_with_code("gamma", "none", "none");
-        plain.challenge = None;
-        plain.code = None;
-        plain.claim = Some("dev-dispatch".into());
-        plain.resume = Some("new".into());
+        plain["challenge"] = json!(null);
+        plain["code"] = json!(null);
+        plain["claim"] = json!("dev-dispatch");
+        plain["resume"] = json!("new");
         let holder = json_of(
             &jojobot
-                .start_here(Parameters(plain))
+                .call("start_here", plain)
                 .await
                 .expect("start_here ok"),
         );
@@ -1162,11 +1137,11 @@ mod tests {
         // could be displaced.
         fault.arm(handle.as_str(), crate::session::testing::Fault::Refuse);
         let mut coded = boot_with_code("gamma", handle.as_str(), &code);
-        coded.claim = Some("dev-dispatch".into());
-        coded.resume = Some("new".into());
+        coded["claim"] = json!("dev-dispatch");
+        coded["resume"] = json!("new");
         let second = json_of(
             &jojobot
-                .start_here(Parameters(coded))
+                .call("start_here", coded)
                 .await
                 .expect("start_here ok"),
         );
@@ -1345,10 +1320,10 @@ mod tests {
     async fn booted_sid(jojobot: &Jojobot) -> String {
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(Args {
-                    resume: Some("new".into()),
-                    ..boot_with_code("gamma", "", "")
-                }))
+                .call(
+                    "start_here",
+                    with_args(boot_with_code("gamma", "", ""), json!({"resume": "new"})),
+                )
                 .await
                 .expect("boot answers"),
         );
@@ -1358,10 +1333,7 @@ mod tests {
     async fn wrap(jojobot: &Jojobot, sid: &str) -> serde_json::Value {
         json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "done".into(),
-                    sid: sid.into(),
-                }))
+                .call("wrap_session", json!({"story": "done","sid": sid}))
                 .await
                 .expect("wrap answers"),
         )
@@ -1449,7 +1421,10 @@ mod tests {
         faults.read_down(true);
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(boot_with_code("gamma", handle.as_str(), &code)))
+                .call(
+                    "start_here",
+                    boot_with_code("gamma", handle.as_str(), &code),
+                )
                 .await
                 .expect("boot answers"),
         );

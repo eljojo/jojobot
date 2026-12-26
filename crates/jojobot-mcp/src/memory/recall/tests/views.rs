@@ -2,6 +2,8 @@
 //! caller's own arguments override, and the shipped colleagues view.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// **A colleague reads the whole charter of the identity the software
 /// ships, and stays nobody.**
@@ -25,27 +27,24 @@ use super::*;
 async fn a_charter_reads_whole_without_booting_as_the_bot_it_belongs_to() {
     let jojobot = handler();
     jojobot
-        .add_entity(Parameters(add_args("bot", "assistant", "Assistant")))
+        .call("add_entity", add_args("bot", "assistant", "Assistant"))
         .await
         .expect("the shipped identity is an entity like any other");
     let own = "Keeps the household ledger. Never writes to it on a Sunday.";
     jojobot
-        .set_charter(Parameters(SetCharterArgs {
-            request_id: None,
-            bot: "assistant".into(),
-            prose: own.into(),
-            sid: Some(crate::harness::TEST_SID.into()),
-        }))
+        .call(
+            "set_charter",
+            json!({"bot": "assistant","prose": own,"sid": crate::harness::TEST_SID}),
+        )
         .await
         .expect("set_charter ok");
 
     let body = recall_json(
         &jojobot,
-        RecallArgs {
-            charter: Some(true),
-            facts: Some(false),
-            ..recall_args("bot:assistant")
-        },
+        with_args(
+            recall_args("bot:assistant"),
+            json!({"charter": true,"facts": false}),
+        ),
     )
     .await;
     let read = body["objects"][0]["charter"]
@@ -74,11 +73,10 @@ async fn a_charter_reads_whole_without_booting_as_the_bot_it_belongs_to() {
     // it**, since a fraction of a charter reads exactly like all of one.
     let page = recall_json(
         &jojobot,
-        RecallArgs {
-            prose: Some(true),
-            facts: Some(false),
-            ..recall_args("bot:assistant")
-        },
+        with_args(
+            recall_args("bot:assistant"),
+            json!({"prose": true,"facts": false}),
+        ),
     )
     .await;
     assert_eq!(
@@ -104,21 +102,13 @@ async fn a_bot_recalled_without_charter_says_so_and_names_the_way_back() {
     let jojobot = handler();
     make_bot(&jojobot, "gamma").await;
     jojobot
-        .set_charter(Parameters(SetCharterArgs {
-            request_id: None,
-            bot: "gamma".into(),
-            prose: "Keeps the kitchen running.".into(),
-            sid: Some(crate::harness::TEST_SID.into()),
-        }))
+        .call("set_charter", json!({"bot": "gamma","prose": "Keeps the kitchen running.","sid": crate::harness::TEST_SID}))
         .await
         .expect("set_charter ok");
 
     let body = recall_json(
         &jojobot,
-        RecallArgs {
-            facts: Some(false),
-            ..recall_args("bot:gamma")
-        },
+        with_args(recall_args("bot:gamma"), json!({"facts": false})),
     )
     .await;
     let object = &body["objects"][0];
@@ -154,10 +144,7 @@ async fn a_bot_with_no_charter_is_not_told_to_ask_again_for_one() {
 
     let body = recall_json(
         &jojobot,
-        RecallArgs {
-            facts: Some(false),
-            ..recall_args("bot:gamma")
-        },
+        with_args(recall_args("bot:gamma"), json!({"facts": false})),
     )
     .await;
     let object = &body["objects"][0];
@@ -183,22 +170,19 @@ async fn asking_for_the_charter_lifts_the_elision() {
     make_bot(&jojobot, "gamma").await;
     let own = "Keeps the kitchen running.";
     jojobot
-        .set_charter(Parameters(SetCharterArgs {
-            request_id: None,
-            bot: "gamma".into(),
-            prose: own.into(),
-            sid: Some(crate::harness::TEST_SID.into()),
-        }))
+        .call(
+            "set_charter",
+            json!({"bot": "gamma","prose": own,"sid": crate::harness::TEST_SID}),
+        )
         .await
         .expect("set_charter ok");
 
     let body = recall_json(
         &jojobot,
-        RecallArgs {
-            charter: Some(true),
-            facts: Some(false),
-            ..recall_args("bot:gamma")
-        },
+        with_args(
+            recall_args("bot:gamma"),
+            json!({"charter": true,"facts": false}),
+        ),
     )
     .await;
     let object = &body["objects"][0];
@@ -225,12 +209,10 @@ async fn a_bot_selecting_view_answers_with_the_small_list_by_default() {
     let expensive = "X".repeat(5_000);
     for bot in ["gamma", "delta"] {
         jojobot
-            .set_charter(Parameters(SetCharterArgs {
-                request_id: None,
-                bot: bot.into(),
-                prose: expensive.clone(),
-                sid: Some(crate::harness::TEST_SID.into()),
-            }))
+            .call(
+                "set_charter",
+                json!({"bot": bot,"prose": expensive.clone(),"sid": crate::harness::TEST_SID}),
+            )
             .await
             .expect("set_charter ok");
     }
@@ -262,21 +244,16 @@ async fn a_bot_selecting_view_still_hands_over_a_charter_when_asked() {
     make_bot(&jojobot, "gamma").await;
     let own = "Keeps the kitchen running.";
     jojobot
-        .set_charter(Parameters(SetCharterArgs {
-            request_id: None,
-            bot: "gamma".into(),
-            prose: own.into(),
-            sid: Some(crate::harness::TEST_SID.into()),
-        }))
+        .call(
+            "set_charter",
+            json!({"bot": "gamma","prose": own,"sid": crate::harness::TEST_SID}),
+        )
         .await
         .expect("set_charter ok");
 
     let body = recall_json(
         &jojobot,
-        RecallArgs {
-            charter: Some(true),
-            ..by_view("colleagues")
-        },
+        with_args(by_view("colleagues"), json!({"charter": true})),
     )
     .await;
     let gamma = listed_object(&body, "bot:gamma");
@@ -335,12 +312,10 @@ async fn a_view_declaring_shows_prose_returns_the_prose_unasked() {
     make_bot(&jojobot, "gamma").await;
     let own = "Keeps the kitchen running.";
     jojobot
-        .set_charter(Parameters(SetCharterArgs {
-            request_id: None,
-            bot: "gamma".into(),
-            prose: own.into(),
-            sid: Some(crate::harness::TEST_SID.into()),
-        }))
+        .call(
+            "set_charter",
+            json!({"bot": "gamma","prose": own,"sid": crate::harness::TEST_SID}),
+        )
         .await
         .expect("set_charter ok");
 
@@ -375,12 +350,10 @@ async fn a_view_declaring_shows_charter_returns_the_charter_unasked() {
     make_bot(&jojobot, "gamma").await;
     let own = "Keeps the kitchen running.";
     jojobot
-        .set_charter(Parameters(SetCharterArgs {
-            request_id: None,
-            bot: "gamma".into(),
-            prose: own.into(),
-            sid: Some(crate::harness::TEST_SID.into()),
-        }))
+        .call(
+            "set_charter",
+            json!({"bot": "gamma","prose": own,"sid": crate::harness::TEST_SID}),
+        )
         .await
         .expect("set_charter ok");
 
@@ -405,19 +378,13 @@ async fn a_view_declaring_shows_charter_returns_the_charter_unasked() {
 async fn declared_view_filter(jojobot: &Jojobot, view_slug: &str, key: &str, value: &str) {
     capture_ok(
         jojobot,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("key".to_string(), key.to_string()),
-                    ("value".to_string(), value.to_string()),
-                ]
-                .into(),
-            ),
-            ..capture_args(
+        with_args(
+            capture_args(
                 &format!("view:{view_slug}"),
                 &format!("filters to {key} {value}"),
-            )
-        },
+            ),
+            json!({"sets": {"key": key.to_string(), "value": value.to_string()}}),
+        ),
     )
     .await;
 }
@@ -444,18 +411,18 @@ async fn a_view_carrying_a_filter_reaches_what_the_five_flags_alone_cannot() {
     declared_view_filter(&jojobot, "urgent-things", "priority", "urgent").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("priority".to_string(), "urgent".to_string())].into()),
-            ..capture_args("thing:contract-view-filter-urgent", "an urgent thing")
-        },
+        with_args(
+            capture_args("thing:contract-view-filter-urgent", "an urgent thing"),
+            json!({"sets": {"priority": "urgent"}}),
+        ),
     )
     .await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("priority".to_string(), "routine".to_string())].into()),
-            ..capture_args("thing:contract-view-filter-routine", "a routine thing")
-        },
+        with_args(
+            capture_args("thing:contract-view-filter-routine", "a routine thing"),
+            json!({"sets": {"priority": "routine"}}),
+        ),
     )
     .await;
 
@@ -486,11 +453,10 @@ async fn a_view_carrying_a_filter_reaches_what_the_five_flags_alone_cannot() {
 
     let bare = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: None,
-            kind: Some("thing".into()),
-            ..recall_args("unused")
-        },
+        with_args(
+            recall_args("unused"),
+            json!({"subject": null,"kind": "thing"}),
+        ),
     )
     .await;
     let bare_ids = ids(&bare);
@@ -515,32 +481,27 @@ async fn a_callers_own_fields_still_override_the_views_filter() {
     declared_view_filter(&jojobot, "urgent-things", "priority", "urgent").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("priority".to_string(), "urgent".to_string())].into()),
-            ..capture_args("thing:contract-view-filter-urgent", "an urgent thing")
-        },
+        with_args(
+            capture_args("thing:contract-view-filter-urgent", "an urgent thing"),
+            json!({"sets": {"priority": "urgent"}}),
+        ),
     )
     .await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("priority".to_string(), "routine".to_string())].into()),
-            ..capture_args("thing:contract-view-filter-routine", "a routine thing")
-        },
+        with_args(
+            capture_args("thing:contract-view-filter-routine", "a routine thing"),
+            json!({"sets": {"priority": "routine"}}),
+        ),
     )
     .await;
 
     let body = recall_json(
         &jojobot,
-        RecallArgs {
-            fields: Some(vec![KeyFilterArgs {
-                key: Some("priority".into()),
-                value: Some("routine".into()),
-                compare: None,
-                scope: None,
-            }]),
-            ..by_view("urgent-things")
-        },
+        with_args(
+            by_view("urgent-things"),
+            json!({"fields": [{"key": "priority","value": "routine"}]}),
+        ),
     )
     .await;
     let ids: Vec<String> = body["objects"]
@@ -580,29 +541,15 @@ async fn a_callers_own_fields_still_override_the_views_filter() {
 async fn a_view_naming_a_type_reaches_what_a_bare_kind_cannot() {
     let jojobot = handler();
     jojobot
-        .declare_type(Parameters(DeclareTypeArgs {
-            must: None,
-            request_id: None,
-            override_token: None,
-            override_reason: None,
-            name: "contract-view-answers-marker".into(),
-            fields: vec![FieldArgs {
-                key: "flagged".into(),
-                holds: None,
-                folds: None,
-                required: false,
-                one_of: None,
-            }],
-            sid: Some(crate::harness::TEST_SID.into()),
-        }))
+        .call("declare_type", json!({"name": "contract-view-answers-marker","fields": [{"key": "flagged","required": false}],"sid": crate::harness::TEST_SID}))
         .await
         .expect("declaring a type is accepted");
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("flagged".to_string(), "yes".to_string())].into()),
-            ..capture_args("thing:contract-view-answers-marked", "carries the marker")
-        },
+        with_args(
+            capture_args("thing:contract-view-answers-marked", "carries the marker"),
+            json!({"sets": {"flagged": "yes"}}),
+        ),
     )
     .await;
     ensure(&jojobot, "thing:contract-view-second-thing").await;
@@ -643,11 +590,10 @@ async fn a_view_naming_a_type_reaches_what_a_bare_kind_cannot() {
 
     let bare = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: None,
-            kind: Some("thing".into()),
-            ..recall_args("unused")
-        },
+        with_args(
+            recall_args("unused"),
+            json!({"subject": null,"kind": "thing"}),
+        ),
     )
     .await;
     let bare_ids = ids_of(&bare);
@@ -669,36 +615,16 @@ async fn a_view_naming_a_type_reaches_what_a_bare_kind_cannot() {
 async fn a_view_naming_a_walk_reaches_the_neighbour_a_bare_selection_cannot() {
     let jojobot = handler();
     jojobot
-        .declare_type(Parameters(DeclareTypeArgs {
-            must: None,
-            request_id: None,
-            override_token: None,
-            override_reason: None,
-            name: "contract-view-walk-pet".into(),
-            fields: vec![FieldArgs {
-                key: "owner".into(),
-                holds: Some("reference".into()),
-                folds: None,
-                required: false,
-                one_of: None,
-            }],
-            sid: Some(crate::harness::TEST_SID.into()),
-        }))
+        .call("declare_type", json!({"name": "contract-view-walk-pet","fields": [{"key": "owner","holds": "reference","required": false}],"sid": crate::harness::TEST_SID}))
         .await
         .expect("declaring a type is accepted");
     ensure(&jojobot, "person:contract-view-walk-owner").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    "owner".to_string(),
-                    "person:contract-view-walk-owner".to_string(),
-                )]
-                .into(),
-            ),
-            ..capture_args("pet:contract-view-walk-pet", "belongs to its owner")
-        },
+        with_args(
+            capture_args("pet:contract-view-walk-pet", "belongs to its owner"),
+            json!({"sets": {"owner": "person:contract-view-walk-owner"}}),
+        ),
     )
     .await;
 
@@ -711,10 +637,10 @@ async fn a_view_naming_a_walk_reaches_the_neighbour_a_bare_selection_cannot() {
 
     let body = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: Some("person:contract-view-walk-owner".into()),
-            ..by_view("my-pets")
-        },
+        with_args(
+            by_view("my-pets"),
+            json!({"subject": "person:contract-view-walk-owner"}),
+        ),
     )
     .await;
     let object = &body["objects"][0];
@@ -743,17 +669,7 @@ async fn a_colleagues_one_liner_rides_in_the_small_list_and_absence_is_plain() {
     make_bot(&jojobot, "delta").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    crate::orientation::charter::ONE_LINER_KEY.to_string(),
-                    "Keeps the kitchen running.".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args("bot:gamma", "wrote its own one-liner")
-        },
+        with_args(capture_args("bot:gamma", "wrote its own one-liner"), json!({"sets": {(crate::orientation::charter::ONE_LINER_KEY.to_string()): "Keeps the kitchen running."}})),
     )
     .await;
 
@@ -791,12 +707,10 @@ async fn the_shipped_colleagues_view_answers_with_the_small_list_by_default() {
     make_bot(&jojobot, "delta").await;
     let expensive = "X".repeat(5_000);
     jojobot
-        .set_charter(Parameters(SetCharterArgs {
-            request_id: None,
-            bot: "gamma".into(),
-            prose: expensive.clone(),
-            sid: Some(crate::harness::TEST_SID.into()),
-        }))
+        .call(
+            "set_charter",
+            json!({"bot": "gamma","prose": expensive.clone(),"sid": crate::harness::TEST_SID}),
+        )
         .await
         .expect("set_charter ok");
 
@@ -816,7 +730,7 @@ async fn an_unknown_view_name_is_refused_with_the_available_views() {
     let jojobot = handler_shipped();
     let refused = blocked(
         &jojobot
-            .recall(Parameters(by_view("bare-listing")))
+            .call("recall", by_view("bare-listing"))
             .await
             .unwrap(),
     );
@@ -836,7 +750,10 @@ async fn a_new_view_cannot_take_a_shipped_views_handle() {
     let jojobot = handler_shipped();
     let refused = blocked(
         &jojobot
-            .add_entity(Parameters(add_args("view", "colleagues", "My colleagues")))
+            .call(
+                "add_entity",
+                add_args("view", "colleagues", "My colleagues"),
+            )
             .await
             .unwrap(),
     );

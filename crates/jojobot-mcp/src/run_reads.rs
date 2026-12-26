@@ -7,10 +7,11 @@
 //! check makes of a live run. The tally of the beat that follows a write reads the
 //! run whole, and is not the check.
 
+use crate::harness::with_args;
+use serde_json::json;
 use std::sync::Arc;
 
 use crate::harness::*;
-use crate::memory::capture::EntryItem;
 use crate::memory::testing::*;
 use crate::session::faults::SessionFaults;
 
@@ -25,27 +26,22 @@ async fn a_run_with_a_card() -> (crate::Jojobot, Arc<SessionFaults>, String) {
     let sid = booted(&jojobot, bot).await;
     capture_ok(
         &jojobot,
-        crate::memory::CaptureArgs {
-            sid: Some(sid.clone()),
-            provenance: Some("testimony".into()),
-            ..capture_args("list:homer-chores", "warm the run up")
-        },
+        with_args(
+            capture_args("list:homer-chores", "warm the run up"),
+            json!({"sid": sid.clone(),"provenance": "testimony"}),
+        ),
     )
     .await;
     (jojobot, counting, sid)
 }
 
-fn entries(count: usize, sid: &str) -> crate::memory::CaptureArgs {
-    crate::memory::CaptureArgs {
-        sid: Some(sid.to_string()),
-        provenance: Some("testimony".into()),
-        entries: Some(
-            (0..count)
-                .map(|at| EntryItem::Text(format!("chore number {at}")))
-                .collect(),
-        ),
-        ..capture_args("list:homer-chores", "")
-    }
+fn entries(count: usize, sid: &str) -> serde_json::Value {
+    with_args(
+        capture_args("list:homer-chores", ""),
+        json!({"sid": sid.to_string(),"provenance": "testimony","entries": (0..count)
+                .map(|at| format!("chore number {at}"))
+                .collect::<Vec<_>>()}),
+    )
 }
 
 /// **Identifying a caller to write reads the run once**, and only as its
@@ -67,18 +63,12 @@ async fn a_run_that_cannot_be_read_still_refuses_the_write() {
     counting.read_down(true);
     for args in [
         entries(2, &sid),
-        crate::memory::CaptureArgs {
-            sid: Some(sid.clone()),
-            provenance: Some("testimony".into()),
-            ..capture_args("list:homer-chores", "mow the lawn")
-        },
+        with_args(
+            capture_args("list:homer-chores", "mow the lawn"),
+            json!({"sid": sid.clone(),"provenance": "testimony"}),
+        ),
     ] {
-        let refused = json_of(
-            &jojobot
-                .capture(rmcp::handler::server::wrapper::Parameters(args))
-                .await
-                .expect("an answer"),
-        );
+        let refused = json_of(&jojobot.call("capture", args).await.expect("an answer"));
         assert_eq!(refused["status"], "blocked", "{refused}");
         assert_eq!(refused["fix_by"], "retry", "{refused}");
         assert_eq!(refused["wrote"], false, "{refused}");

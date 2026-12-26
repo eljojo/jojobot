@@ -3,7 +3,7 @@
 
 use crate::harness::*;
 use crate::*;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Origin {
@@ -269,24 +269,10 @@ async fn boot(doc: &mut Doc, label: &str, bot: Option<&str>) {
         make_bot(&jojobot, slug).await;
     }
     let result = jojobot
-        .start_here(Parameters(crate::orientation::start_here::OrientArgs {
-            agent: None,
-            request_id: None,
-            compacted: None,
-            claim: None,
-            timezone: Some("UTC".into()),
-            bot: bot.map(str::to_string),
-            brief: None,
-            skill: None,
-            section: None,
-            resume: None,
-            sid: None,
-            today: Some("2026-01-01".into()),
-            ask_for_code: None,
-            challenge: None,
-            code: None,
-            offer_code: None,
-        }))
+        .call(
+            "start_here",
+            json!({"timezone": "UTC","bot": bot.map(str::to_string),"today": "2026-01-01"}),
+        )
         .await
         .expect("start_here answers");
     let mut found = Vec::new();
@@ -510,9 +496,9 @@ async fn status_note(doc: &mut Doc) {
     let jojobot = handler_shipped();
     crate::memory::testing::ensure(&jojobot, "work:atlas-root").await;
     let mut args = crate::memory::testing::capture_args("work:atlas-root", "a piece of work");
-    args.fields = Some([("status".to_string(), "nonsense".to_string())].into());
+    args["fields"] = serde_json::json!({"status": "nonsense".to_string()});
     let result = jojobot
-        .capture(Parameters(args))
+        .call("capture", args)
         .await
         .expect("a status outside the vocabulary lands");
     let answer = json_of(&result);

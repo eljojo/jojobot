@@ -90,6 +90,7 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::session::testing::*;
+    use serde_json::json;
 
     /// **`ping` says which BUILD is running, not which crate version.**
     ///
@@ -108,7 +109,7 @@ mod tests {
     async fn ping_identifies_the_running_build_and_not_just_the_crate_version() {
         let body = json_of(
             &handler()
-                .ping(Parameters(PingArgs { sid: None }))
+                .call("ping", json!({}))
                 .await
                 .expect("ping answers"),
         );
@@ -145,12 +146,7 @@ mod tests {
         let day: jiff::civil::Date = "2026-06-01".parse().expect("a day");
         let acting = handler().on_clock(jojobot_domain::clock::Clock::stating(day));
 
-        let body = json_of(
-            &acting
-                .ping(Parameters(PingArgs { sid: None }))
-                .await
-                .expect("ping answers"),
-        );
+        let body = json_of(&acting.call("ping", json!({})).await.expect("ping answers"));
         assert_eq!(body["clock"]["stated_day"], day.to_string(), "{body}");
         assert!(
             body["time"]
@@ -161,7 +157,7 @@ mod tests {
 
         let ordinary = json_of(
             &handler()
-                .ping(Parameters(PingArgs { sid: None }))
+                .call("ping", json!({}))
                 .await
                 .expect("ping answers"),
         );
@@ -201,9 +197,7 @@ mod tests {
 
         let held = json_of(
             &jojobot
-                .ping(Parameters(PingArgs {
-                    sid: Some(live.clone()),
-                }))
+                .call("ping", json!({"sid": live.clone()}))
                 .await
                 .expect("ping answers"),
         );
@@ -214,9 +208,7 @@ mod tests {
         let never_minted = jojobot_domain::session::mint_key();
         let lost = json_of(
             &jojobot
-                .ping(Parameters(PingArgs {
-                    sid: Some(never_minted.clone()),
-                }))
+                .call("ping", json!({"sid": never_minted.clone()}))
                 .await
                 .expect("ping answers"),
         );
@@ -238,9 +230,7 @@ mod tests {
         // either direction.
         let mistyped = json_of(
             &jojobot
-                .ping(Parameters(PingArgs {
-                    sid: Some(never_minted.to_uppercase()),
-                }))
+                .call("ping", json!({"sid": never_minted.to_uppercase()}))
                 .await
                 .expect("ping answers"),
         );
@@ -250,12 +240,7 @@ mod tests {
             "a probe carrying a handle it mistyped is answered, not refused: {mistyped}"
         );
 
-        let anonymous = json_of(
-            &jojobot
-                .ping(Parameters(PingArgs { sid: None }))
-                .await
-                .expect("ping answers"),
-        );
+        let anonymous = json_of(&jojobot.call("ping", json!({})).await.expect("ping answers"));
         assert!(
             anonymous["carried_session"].is_null(),
             "a probe carrying no handle is told nothing about one: {anonymous}"
@@ -282,9 +267,7 @@ mod tests {
         let lazy = booted(&jojobot, "gamma").await;
         let lazy_body = json_of(
             &jojobot
-                .ping(Parameters(PingArgs {
-                    sid: Some(lazy.clone()),
-                }))
+                .call("ping", json!({"sid": lazy.clone()}))
                 .await
                 .expect("ping answers"),
         );
@@ -292,20 +275,12 @@ mod tests {
 
         // Active: the first write materializes the card, and it is live.
         jojobot
-            .journal(Parameters(crate::session::JournalArgs {
-                request_id: None,
-                working_on: None,
-                entry: "starting".into(),
-                focus: None,
-                sid: lazy.clone(),
-            }))
+            .call("journal", json!({"entry": "starting","sid": lazy.clone()}))
             .await
             .expect("journal answers");
         let active_body = json_of(
             &jojobot
-                .ping(Parameters(PingArgs {
-                    sid: Some(lazy.clone()),
-                }))
+                .call("ping", json!({"sid": lazy.clone()}))
                 .await
                 .expect("ping answers"),
         );
@@ -314,17 +289,12 @@ mod tests {
         // Wrapped: the story is told and the run is over — the probe must not
         // say `held` about it.
         jojobot
-            .wrap_session(Parameters(crate::session::WrapSessionArgs {
-                story: "done".into(),
-                sid: lazy.clone(),
-            }))
+            .call("wrap_session", json!({"story": "done","sid": lazy.clone()}))
             .await
             .expect("wrap answers");
         let wrapped_body = json_of(
             &jojobot
-                .ping(Parameters(PingArgs {
-                    sid: Some(lazy.clone()),
-                }))
+                .call("ping", json!({"sid": lazy.clone()}))
                 .await
                 .expect("ping answers"),
         );
@@ -354,9 +324,7 @@ mod tests {
         );
         let abandoned_body = json_of(
             &jojobot
-                .ping(Parameters(PingArgs {
-                    sid: Some(abandoned_sid),
-                }))
+                .call("ping", json!({"sid": abandoned_sid}))
                 .await
                 .expect("ping answers"),
         );

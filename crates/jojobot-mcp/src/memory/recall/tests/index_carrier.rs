@@ -2,6 +2,8 @@
 //! browse that reads only what it serves.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// A scratch directory this test owns alone, removed when it is done —
 /// the same shape `boundary`'s own fixture uses, local here because this
@@ -71,16 +73,7 @@ async fn a_key_filtered_recall_over_the_shipped_views_names_every_one() {
     for value in [None, Some("bot")] {
         let answer = json_of(
             &crate::harness::handler_shipped()
-                .recall(Parameters(RecallArgs {
-                    kind: Some("view".into()),
-                    fields: Some(vec![KeyFilterArgs {
-                        key: Some("selects".into()),
-                        value: value.map(str::to_string),
-                        compare: None,
-                        scope: None,
-                    }]),
-                    ..of_nothing()
-                }))
+                .call("recall", with_args(of_nothing(), json!({"kind": "view","fields": [{"key": "selects","value": value.map(str::to_string)}]})))
                 .await
                 .expect("recall ok"),
         );
@@ -141,11 +134,11 @@ async fn a_browse_that_does_not_fit_reads_only_what_it_serves_and_counts_the_res
             .await
             .expect("the record is written");
     }
-    let browse = |offset: Option<u32>| RecallArgs {
-        kind: Some("place".into()),
-        facts: Some(true),
-        offset,
-        ..of_nothing()
+    let browse = |offset: Option<u32>| {
+        with_args(
+            of_nothing(),
+            json!({"kind": "place","facts": true,"offset": offset}),
+        )
     };
 
     let before = reads.load(std::sync::atomic::Ordering::SeqCst);

@@ -4,27 +4,20 @@
 //! move.
 
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
 use jojobot_adapters::testing::log_harness::LogHarness;
+use serde_json::json;
 
 async fn put_text(jojobot: &Jojobot, text: &str) {
     ensure(jojobot, "document:alpha").await;
     let put = json_of(
         &jojobot
-            .put_document(Parameters(PutDocumentArgs {
-                request_id: None,
-                document: "document:alpha".into(),
-                markdown: Some(text.into()),
-                restore_to: None,
-                confirmed_by_user: None,
-                after: None,
-                provenance: None,
-                source: None,
-                source_ref: None,
-                recorded_at: None,
-                sid: Some(TEST_SID.into()),
-            }))
+            .call(
+                "put_document",
+                json!({"document": "document:alpha","markdown": text,"sid": TEST_SID}),
+            )
             .await
             .expect("put_document answers"),
     );
@@ -32,10 +25,10 @@ async fn put_text(jojobot: &Jojobot, text: &str) {
 }
 
 /// An edit that must answer without a refusal.
-async fn update_ok(jojobot: &Jojobot, args: UpdateFactArgs) {
+async fn update_ok(jojobot: &Jojobot, args: serde_json::Value) {
     let body = json_of(
         &jojobot
-            .update_fact(Parameters(args))
+            .call("update_fact", args)
             .await
             .expect("update_fact answers"),
     );
@@ -48,10 +41,10 @@ async fn address_of(jojobot: &Jojobot, first_line: &str) -> String {
     loop {
         let body = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    offset: Some(offset),
-                    ..recall_args("document:alpha")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("document:alpha"), json!({"offset": offset})),
+                )
                 .await
                 .expect("recall answers"),
         );
@@ -77,12 +70,10 @@ async fn text_of(jojobot: &Jojobot) -> String {
     loop {
         let part = json_of(
             &jojobot
-                .read_document(Parameters(ReadDocumentArgs {
-                    document: "document:alpha".into(),
-                    offset,
-                    as_of: None,
-                    sid: Some(TEST_SID.into()),
-                }))
+                .call(
+                    "read_document",
+                    json!({"document": "document:alpha","offset": offset,"sid": TEST_SID}),
+                )
                 .await
                 .expect("read_document answers"),
         );
@@ -111,10 +102,10 @@ async fn a_refused_move_changes_nothing_and_the_resend_makes_the_whole_move() {
     let beta = address_of(&clean_handler, "# Beta").await;
     let gamma = address_of(&clean_handler, "# Gamma").await;
     clean_handler
-        .update_fact(Parameters(UpdateFactArgs {
-            after: Some(gamma),
-            ..update_args(&beta)
-        }))
+        .call(
+            "update_fact",
+            with_args(update_args(&beta), json!({"after": gamma})),
+        )
         .await
         .expect("a clean move answers");
     assert_eq!(
@@ -130,19 +121,19 @@ async fn a_refused_move_changes_nothing_and_the_resend_makes_the_whole_move() {
     let gamma = address_of(&healthy, "# Gamma").await;
     store.refuse_after("document:alpha", 0);
     let refused = healthy
-        .update_fact(Parameters(UpdateFactArgs {
-            after: Some(gamma.clone()),
-            ..update_args(&beta)
-        }))
+        .call(
+            "update_fact",
+            with_args(update_args(&beta), json!({"after": gamma.clone()})),
+        )
         .await;
     assert!(refused.is_err(), "the store refused the append");
     store.lift();
     assert_eq!(text_of(&healthy).await, GLUED, "no part of the move landed");
     healthy
-        .update_fact(Parameters(UpdateFactArgs {
-            after: Some(gamma),
-            ..update_args(&beta)
-        }))
+        .call(
+            "update_fact",
+            with_args(update_args(&beta), json!({"after": gamma})),
+        )
         .await
         .expect("the resend answers");
     assert_eq!(text_of(&healthy).await, MOVED);
@@ -153,9 +144,12 @@ async fn a_refused_move_changes_nothing_and_the_resend_makes_the_whole_move() {
 /// answer is handed back to the ledger.
 async fn sent_under_an_id(
     jojobot: &Jojobot,
-    args: UpdateFactArgs,
+    args: serde_json::Value,
 ) -> Result<rmcp::model::CallToolResult, McpError> {
-    let id = args.request_id.clone().expect("the call carries an id");
+    let id = args["request_id"]
+        .as_str()
+        .map(str::to_string)
+        .expect("the call carries an id");
     let params = rmcp::model::CallToolRequestParams::new("update_fact").with_arguments(
         serde_json::json!({ "request_id": id })
             .as_object()
@@ -174,8 +168,7 @@ async fn sent_under_an_id(
         _ => panic!("the id is new, only partly written, or spent"),
     };
     let answer =
-        jojobot_domain::request::within(scope.clone(), jojobot.update_fact(Parameters(args)))
-            .await?;
+        jojobot_domain::request::within(scope.clone(), jojobot.call("update_fact", args)).await?;
     let complete = jojobot
         .answer_call(
             answer,
@@ -207,14 +200,10 @@ async fn a_move_that_ended_what_was_owed_takes_the_due_moment_off_in_the_same_ap
     let alpha = address_of(&healthy, "# Alpha").await;
     update_ok(
         &healthy,
-        UpdateFactArgs {
-            sets: Some(
-                [("runs_out".to_string(), "2026-12-01".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..update_args(&alpha)
-        },
+        with_args(
+            update_args(&alpha),
+            json!({"sets": {"runs_out": "2026-12-01"}}),
+        ),
     )
     .await;
     assert_eq!(
@@ -223,16 +212,11 @@ async fn a_move_that_ended_what_was_owed_takes_the_due_moment_off_in_the_same_ap
         "the moment this case takes off has to be stored first"
     );
 
-    let ending = || UpdateFactArgs {
-        request_id: Some("end-and-move".into()),
-        after: Some(gamma.clone()),
-        sets: Some(
-            [("ended".to_string(), "2026-10-01".to_string())]
-                .into_iter()
-                .collect(),
-        ),
-        sid: Some(TEST_SID.into()),
-        ..update_args(&beta)
+    let ending = || {
+        with_args(
+            update_args(&beta),
+            json!({"request_id": "end-and-move","after": gamma.clone(),"sets": {"ended": "2026-10-01"},"sid": TEST_SID}),
+        )
     };
     store.refuse_after("document:alpha", 0);
     let cut = sent_under_an_id(&healthy, ending())

@@ -3,8 +3,9 @@
 //! append now, so no later call finishes a part. The answer tells the caller to read
 //! the thing back, and the call writes nothing.
 
+use crate::harness::with_args;
 use jojobot_domain::request::{self, Scope};
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 use std::sync::Arc;
 
 use super::testing::*;
@@ -108,12 +109,13 @@ async fn an_edit_left_as(part: &str) {
     let scope = begin(&jojobot, "update_fact", arguments, &sid).await;
     let answer = request::within(
         scope,
-        jojobot.update_fact(Parameters(UpdateFactArgs {
-            request_id: Some("edit-1".into()),
-            content: Some("the second words".into()),
-            sid: Some(sid),
-            ..update_args(&address)
-        })),
+        jojobot.call(
+            "update_fact",
+            with_args(
+                update_args(&address),
+                json!({"request_id": "edit-1","content": "the second words","sid": sid}),
+            ),
+        ),
     )
     .await
     .expect("the verb answers");
@@ -169,12 +171,13 @@ async fn a_section_move_under_an_id_left_in_parts_is_answered_unfinished() {
     let scope = begin(&jojobot, "update_fact", arguments, &sid).await;
     let answer = request::within(
         scope,
-        jojobot.update_fact(Parameters(UpdateFactArgs {
-            request_id: Some("move-1".into()),
-            after: Some(address.clone()),
-            sid: Some(sid),
-            ..update_args(&address)
-        })),
+        jojobot.call(
+            "update_fact",
+            with_args(
+                update_args(&address),
+                json!({"request_id": "move-1","after": address.clone(),"sid": sid}),
+            ),
+        ),
     )
     .await
     .expect("the verb answers");
@@ -208,13 +211,13 @@ async fn an_edit_of_a_thing_under_an_id_left_in_parts_is_answered_unfinished() {
     let scope = begin(&jojobot, "update_entity", arguments, &sid).await;
     let answer = request::within(
         scope,
-        jojobot.update_entity(Parameters(
-            serde_json::from_value(serde_json::json!({
+        jojobot.call(
+            "update_entity",
+            serde_json::json!({
                 "handle": "thing:alpha", "sets": {"ended": "kept"},
                 "request_id": "edit-2", "sid": sid,
-            }))
-            .expect("the arguments"),
-        )),
+            }),
+        ),
     )
     .await
     .expect("the verb answers");
@@ -248,11 +251,13 @@ async fn a_capture_left_as(part: &str) {
     let scope = begin(&jojobot, "capture", arguments, &sid).await;
     let answer = request::within(
         scope,
-        jojobot.capture(Parameters(CaptureArgs {
-            request_id: Some("check-in-1".into()),
-            sid: Some(sid),
-            ..capture_args("thing:alpha", "ran it")
-        })),
+        jojobot.call(
+            "capture",
+            with_args(
+                capture_args("thing:alpha", "ran it"),
+                json!({"request_id": "check-in-1","sid": sid}),
+            ),
+        ),
     )
     .await
     .expect("the verb answers");

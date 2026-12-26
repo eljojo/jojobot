@@ -420,9 +420,11 @@ fn unlisted_listing_json(message: &Message) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
     use jojobot_domain::log::mail::testing::take_messages_built;
+    use serde_json::json;
 
     /// **A listing counts the block it adds when it cuts, at every size of
     /// message.** Cutting adds `not_shown` to the answer after the messages are
@@ -443,14 +445,7 @@ mod tests {
                 }
                 let body = json_of(
                     &jojobot
-                        .list_sent(Parameters(ListSentArgs {
-                            limit: Some(1_000),
-                            offset: None,
-                            sender: Some("bot:otto".into()),
-                            to: None,
-                            include_bodies: Some(bodies),
-                            sid: Some(as_bot(&jojobot, "otto")),
-                        }))
+                        .call("list_sent", json!({"limit": 1_000,"sender": "bot:otto","include_bodies": bodies,"sid": as_bot(&jojobot, "otto")}))
                         .await
                         .expect("list_sent ok"),
                 );
@@ -590,14 +585,7 @@ mod tests {
     async fn receipts_from(jojobot: &Jojobot, offset: u32) -> serde_json::Value {
         json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: Some(1_000),
-                    offset: Some(offset),
-                    sender: Some("bot:otto".into()),
-                    to: None,
-                    include_bodies: Some(false),
-                    sid: Some(as_bot(jojobot, "otto")),
-                }))
+                .call("list_sent", json!({"limit": 1_000,"offset": offset,"sender": "bot:otto","include_bodies": false,"sid": as_bot(jojobot, "otto")}))
                 .await
                 .expect("list_sent ok"),
         )
@@ -670,14 +658,10 @@ mod tests {
 
         let sent = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: Some("bot:otto".into()),
-                    to: None,
-                    include_bodies: None,
-                    sid: Some(as_bot(&jojobot, "otto")),
-                }))
+                .call(
+                    "list_sent",
+                    json!({"sender": "bot:otto","sid": as_bot(&jojobot, "otto")}),
+                )
                 .await
                 .expect("list_sent ok"),
         );
@@ -732,14 +716,13 @@ mod tests {
         assert!(
             !json_of(
                 &jojobot
-                    .read_message(Parameters(ReadMessageArgs {
-                        history: None,
-                        message_id: theirs["id"].as_str().expect("an id").to_string(),
-                        // Asked of the box's OWN drainer, which is the only
-                        // caller that can take delivery — and the only one whose
-                        // `seen_before` answers the question being put here.
-                        sid: Some(as_bot(&jojobot, "pm"))
-                    }))
+                    .call(
+                        "read_message",
+                        json!({"message_id": theirs["id"].as_str().expect("an id").to_string(),// Asked of the box's OWN drainer, which is the only
+// caller that can take delivery — and the only one whose
+// `seen_before` answers the question being put here.
+"sid": as_bot(&jojobot, "pm")})
+                    )
                     .await
                     .expect("read ok")
             )["seen_before"]
@@ -762,39 +745,26 @@ mod tests {
         let straight_id = straight["id"].as_str().expect("an id").to_string();
         let opened_id = opened["id"].as_str().expect("an id").to_string();
         jojobot
-            .mark_processed(Parameters(
-                crate::mailboxes::mark_processed::MarkProcessedArgs {
-                    request_id: None,
-                    message_id: straight_id.clone(),
-                    notes: None,
-                    sid: Some(sid.clone()),
-                    quarantine: None,
-                    message_ids: None,
-                },
-            ))
+            .call(
+                "mark_processed",
+                json!({"message_id": straight_id.clone(),"sid": sid.clone()}),
+            )
             .await
             .expect("mark_processed ok");
         jojobot
-            .read_message(Parameters(
-                crate::mailboxes::read_message::ReadMessageArgs {
-                    history: None,
-                    message_id: opened_id.clone(),
-                    sid: Some(sid),
-                },
-            ))
+            .call(
+                "read_message",
+                json!({"message_id": opened_id.clone(),"sid": sid}),
+            )
             .await
             .expect("read_message ok");
 
         let sent = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: Some("bot:otto".into()),
-                    to: None,
-                    include_bodies: None,
-                    sid: Some(as_bot(&jojobot, "otto")),
-                }))
+                .call(
+                    "list_sent",
+                    json!({"sender": "bot:otto","sid": as_bot(&jojobot, "otto")}),
+                )
                 .await
                 .expect("list_sent ok"),
         );
@@ -823,14 +793,10 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: Some("bot:otto".into()),
-                    to: Some("epsilo".into()),
-                    include_bodies: None,
-                    sid: Some(as_bot(&jojobot, "otto")),
-                }))
+                .call(
+                    "list_sent",
+                    json!({"sender": "bot:otto","to": "epsilo","sid": as_bot(&jojobot, "otto")}),
+                )
                 .await
                 .expect("a near miss is an answer, not an error"),
         );
@@ -862,19 +828,12 @@ mod tests {
         let (jojobot, board) = counting_handler();
         make_box(&jojobot, "epsilon").await;
         send(&jojobot, "epsilon", "otto", "the kiln slice is done").await;
-        let asking = |to: Option<String>| ListSentArgs {
-            limit: None,
-            offset: None,
-            sender: Some("bot:otto".into()),
-            to,
-            include_bodies: None,
-            sid: Some(as_bot(&jojobot, "otto")),
-        };
+        let asking = |to: Option<String>| json!({"sender": "bot:otto","to": to,"sid": as_bot(&jojobot, "otto")});
 
         let before = board.reads();
         let everywhere = json_of(
             &jojobot
-                .list_sent(Parameters(asking(None)))
+                .call("list_sent", asking(None))
                 .await
                 .expect("list_sent ok"),
         );
@@ -883,7 +842,7 @@ mod tests {
         let before = board.reads();
         let narrowed = json_of(
             &jojobot
-                .list_sent(Parameters(asking(Some("epsilon".into()))))
+                .call("list_sent", asking(Some("epsilon".into())))
                 .await
                 .expect("list_sent ok"),
         );
@@ -918,14 +877,10 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: Some("dev (implementer)".into()),
-                    to: None,
-                    include_bodies: None,
-                    sid: Some(as_bot(&jojobot, "pm")),
-                }))
+                .call(
+                    "list_sent",
+                    json!({"sender": "dev (implementer)","sid": as_bot(&jojobot, "pm")}),
+                )
                 .await
                 .expect("list_sent ok"),
         );
@@ -962,14 +917,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: None,
-                    to: None,
-                    include_bodies: None,
-                    sid: Some(as_bot(&jojobot, "pm")),
-                }))
+                .call("list_sent", json!({"sid": as_bot(&jojobot, "pm")}))
                 .await
                 .expect("list_sent ok"),
         );
@@ -1011,14 +959,7 @@ mod tests {
         ).await;
         let body = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: None,
-                    to: None,
-                    include_bodies: None,
-                    sid: Some(as_bot(&jojobot, "pm")),
-                }))
+                .call("list_sent", json!({"sid": as_bot(&jojobot, "pm")}))
                 .await
                 .expect("list_sent ok"),
         );
@@ -1046,14 +987,10 @@ mod tests {
         let count_naming = async |to: Option<&str>| {
             let body = json_of(
                 &jojobot
-                    .list_sent(Parameters(ListSentArgs {
-                        limit: None,
-                        offset: None,
-                        sender: None,
-                        to: to.map(str::to_string),
-                        include_bodies: None,
-                        sid: Some(as_bot(&jojobot, "pm")),
-                    }))
+                    .call(
+                        "list_sent",
+                        json!({"to": to.map(str::to_string),"sid": as_bot(&jojobot, "pm")}),
+                    )
                     .await
                     .expect("list_sent ok"),
             );
@@ -1112,14 +1049,10 @@ mod tests {
         }
         let sent = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: Some("bot:gamma".into()),
-                    to: None,
-                    include_bodies: None,
-                    sid: Some(as_bot(&jojobot, "pm")),
-                }))
+                .call(
+                    "list_sent",
+                    json!({"sender": "bot:gamma","sid": as_bot(&jojobot, "pm")}),
+                )
                 .await
                 .unwrap(),
         );
@@ -1151,14 +1084,10 @@ mod tests {
 
         let sent = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: Some(2),
-                    offset: None,
-                    sender: None,
-                    to: None,
-                    include_bodies: None,
-                    sid: Some(as_bot(&jojobot, "otto")),
-                }))
+                .call(
+                    "list_sent",
+                    json!({"limit": 2,"sid": as_bot(&jojobot, "otto")}),
+                )
                 .await
                 .expect("list_sent ok"),
         );
@@ -1195,14 +1124,7 @@ mod tests {
         // saying nothing was left out.
         let whole = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: None,
-                    to: None,
-                    include_bodies: None,
-                    sid: Some(as_bot(&jojobot, "otto")),
-                }))
+                .call("list_sent", json!({"sid": as_bot(&jojobot, "otto")}))
                 .await
                 .expect("list_sent ok"),
         );
@@ -1221,14 +1143,7 @@ mod tests {
 
         let sent = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: Some("bot:otto".into()),
-                    to: None,
-                    include_bodies: Some(true),
-                    sid: Some(as_bot(&jojobot, "otto")),
-                }))
+                .call("list_sent", json!({"sender": "bot:otto","include_bodies": true,"sid": as_bot(&jojobot, "otto")}))
                 .await
                 .expect("list_sent ok"),
         );
@@ -1247,23 +1162,22 @@ mod tests {
     async fn asking_after_mail_sent_to_a_bots_alias_names_the_bot_it_belongs_to() {
         let jojobot = mailbox_handler();
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                aliases: Some(vec!["Dev Two".into()]),
-                ..crate::memory::testing::add_args("bot", "gamma", "gamma")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    crate::memory::testing::add_args("bot", "gamma", "gamma"),
+                    json!({"aliases": ["Dev Two"]}),
+                ),
+            )
             .await
             .expect("add ok");
 
         let refused = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: Some("bot:otto".into()),
-                    to: Some("dev-two".into()),
-                    include_bodies: None,
-                    sid: Some(as_bot(&jojobot, "otto")),
-                }))
+                .call(
+                    "list_sent",
+                    json!({"sender": "bot:otto","to": "dev-two","sid": as_bot(&jojobot, "otto")}),
+                )
                 .await
                 .expect("a bad address is an answer, not an error"),
         );
@@ -1313,14 +1227,7 @@ mod tests {
                     // Another bot's mail to the person is no business of this one.
                     let listed = json_of(
                         &jojobot
-                            .list_sent(Parameters(ListSentArgs {
-                                limit: None,
-                                offset: None,
-                                sender: sender.map(str::to_string),
-                                to: None,
-                                include_bodies,
-                                sid: sid.clone(),
-                            }))
+                            .call("list_sent", json!({"sender": sender.map(str::to_string),"include_bodies": include_bodies,"sid": sid.clone()}))
                             .await
                             .expect("list_sent ok"),
                     );
@@ -1337,14 +1244,7 @@ mod tests {
                 }
                 let listed = json_of(
                     &jojobot
-                        .list_sent(Parameters(ListSentArgs {
-                            limit: None,
-                            offset: None,
-                            sender: sender.map(str::to_string),
-                            to: None,
-                            include_bodies,
-                            sid: sid.clone(),
-                        }))
+                        .call("list_sent", json!({"sender": sender.map(str::to_string),"include_bodies": include_bodies,"sid": sid.clone()}))
                         .await
                         .expect("list_sent ok"),
                 );
@@ -1412,14 +1312,10 @@ mod tests {
         let ask = || async {
             json_of(
                 &jojobot
-                    .list_sent(Parameters(ListSentArgs {
-                        limit: None,
-                        offset: None,
-                        sender: None,
-                        to: Some("person:milhouse".into()),
-                        include_bodies: None,
-                        sid: Some(sender.clone()),
-                    }))
+                    .call(
+                        "list_sent",
+                        json!({"to": "person:milhouse","sid": sender.clone()}),
+                    )
                     .await
                     .expect("an answer"),
             )
@@ -1454,14 +1350,7 @@ mod tests {
         crate::memory::testing::ensure(&jojobot, "person:lisa").await;
         let refused = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: None,
-                    to: Some("person:lisa".into()),
-                    include_bodies: None,
-                    sid: Some(sender),
-                }))
+                .call("list_sent", json!({"to": "person:lisa","sid": sender}))
                 .await
                 .expect("an answer"),
         );
@@ -1500,14 +1389,10 @@ mod tests {
         let list = || async {
             json_of(
                 &jojobot
-                    .list_sent(Parameters(ListSentArgs {
-                        limit: None,
-                        offset: None,
-                        sender: None,
-                        to: None,
-                        include_bodies: Some(true),
-                        sid: Some(writer.clone()),
-                    }))
+                    .call(
+                        "list_sent",
+                        json!({"include_bodies": true,"sid": writer.clone()}),
+                    )
                     .await
                     .expect("list_sent ok"),
             )
@@ -1575,14 +1460,7 @@ mod tests {
         let list = || async {
             json_of(
                 &jojobot
-                    .list_sent(Parameters(ListSentArgs {
-                        limit: None,
-                        offset: None,
-                        sender: None,
-                        to: None,
-                        include_bodies: None,
-                        sid: Some(writer.clone()),
-                    }))
+                    .call("list_sent", json!({"sid": writer.clone()}))
                     .await
                     .expect("list_sent ok"),
             )
@@ -1632,14 +1510,7 @@ mod tests {
         send(&jojobot, "pm", "epsilon", "an ordinary report").await;
         let listed = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: None,
-                    to: None,
-                    include_bodies: None,
-                    sid: Some(writer),
-                }))
+                .call("list_sent", json!({"sid": writer}))
                 .await
                 .expect("list_sent ok"),
         );
@@ -1660,14 +1531,10 @@ mod tests {
             async move {
                 json_of(
                     &jojobot
-                        .list_sent(Parameters(ListSentArgs {
-                            limit: Some(1000),
-                            offset: None,
-                            sender: None,
-                            to: None,
-                            include_bodies: Some(true),
-                            sid: Some(sid),
-                        }))
+                        .call(
+                            "list_sent",
+                            json!({"limit": 1000,"include_bodies": true,"sid": sid}),
+                        )
                         .await
                         .expect("list_sent ok"),
                 )
@@ -1710,14 +1577,10 @@ mod tests {
         offset: Option<u32>,
     ) -> Answer {
         jojobot
-            .list_sent(Parameters(ListSentArgs {
-                limit,
-                offset,
-                sender: None,
-                to: None,
-                include_bodies: None,
-                sid: Some(sid.to_string()),
-            }))
+            .call(
+                "list_sent",
+                json!({"limit": limit,"offset": offset,"sid": sid.to_string()}),
+            )
             .await
             .expect("list_sent ok")
     }

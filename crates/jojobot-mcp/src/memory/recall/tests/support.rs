@@ -1,48 +1,37 @@
 //! Shared recall arguments and strict served-answer lookups.
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// The whole-page query for a `view`, spelled once: no subject, no facts —
 /// the view supplies what the call asks for a query of its own.
-pub(super) fn by_view(name: &str) -> RecallArgs {
-    RecallArgs {
-        view: Some(name.into()),
-        subject: None,
-        facts: None,
-        ..recall_args("unused")
-    }
+pub(super) fn by_view(name: &str) -> serde_json::Value {
+    with_args(
+        recall_args("unused"),
+        json!({"view": name,"subject": null,"facts": null}),
+    )
 }
 
-pub(super) fn no_follow() -> FollowArgs {
-    FollowArgs {
-        shape: None,
-        relation: None,
-        direction: None,
-        depth: None,
-        keeping: None,
-        fits_type: None,
-    }
+pub(super) fn no_follow() -> serde_json::Value {
+    json!({})
 }
 
 /// A call naming nothing at all — the base every case above varies.
-pub(super) fn of_nothing() -> RecallArgs {
-    RecallArgs {
-        ..Default::default()
-    }
+pub(super) fn of_nothing() -> serde_json::Value {
+    json!({})
 }
 
 /// A recall that selects nothing: the caller sets what it wants to test.
-pub(super) fn bare_recall(sid: &str) -> RecallArgs {
-    RecallArgs {
-        subject: None,
-        facts: None,
-        sid: Some(sid.into()),
-        ..of_nothing()
-    }
+pub(super) fn bare_recall(sid: &str) -> serde_json::Value {
+    with_args(
+        of_nothing(),
+        json!({"subject": null,"facts": null,"sid": sid}),
+    )
 }
 
 // Refusals are JSON answers too; each case decides which status it expects.
-pub(super) async fn recall_json(jojobot: &Jojobot, args: RecallArgs) -> serde_json::Value {
-    json_of(&jojobot.recall(Parameters(args)).await.expect("recall ok"))
+pub(super) async fn recall_json(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+    json_of(&jojobot.call("recall", args).await.expect("recall ok"))
 }
 
 /// The object an answer lists under a handle.
@@ -57,16 +46,12 @@ pub(super) fn listed_object<'a>(
 }
 
 /// The call that reads records by address: no subject, no facts, only the list.
-pub(super) fn of_records(addresses: &[&str]) -> RecallArgs {
-    RecallArgs {
-        subject: None,
-        facts: None,
-        records: Some(
-            addresses
+pub(super) fn of_records(addresses: &[&str]) -> serde_json::Value {
+    with_args(
+        recall_args("alpha"),
+        json!({"subject": null,"facts": null,"records": addresses
                 .iter()
                 .map(|address| address.to_string())
-                .collect(),
-        ),
-        ..recall_args("alpha")
-    }
+                .collect::<Vec<_>>()}),
+    )
 }

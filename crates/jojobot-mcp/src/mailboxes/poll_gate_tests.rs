@@ -12,6 +12,7 @@
 //! renewal does not build.
 
 use jojobot_adapters::testing::log_harness::LogHarness;
+use serde_json::json;
 use std::sync::Arc;
 
 #[allow(unused_imports)]
@@ -55,11 +56,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::Jojobot;
 use crate::harness::{Served, assert_lease_was_held, json_of, make_bot, run_name, sid_of};
-use crate::mailboxes::read_mailbox::ReadMailboxArgs;
 use crate::memory::testing::SpySearch;
-use crate::orientation::OrientArgs;
 use crate::session::testing::{Fault, FaultsAppendsNaming};
-use rmcp::handler::server::wrapper::Parameters;
 
 /// One world: a store whose writes to one thing wait for a gate, which holds the one writer
 /// the way a long merge does, and a server for each moment a case asks about.
@@ -108,11 +106,11 @@ impl World {
     async fn claimed(&self) -> String {
         let start = self.at(0);
         make_bot(&start, "gamma").await;
-        let args: OrientArgs = serde_json::from_value(serde_json::json!({
+        let args: serde_json::Value = serde_json::from_value(serde_json::json!({
             "bot": "gamma", "claim": "dev-dispatch", "resume": "new"
         }))
         .expect("boot arguments");
-        let claimed = json_of(&start.start_here(Parameters(args)).await.expect("boot"));
+        let claimed = json_of(&start.call("start_here", args).await.expect("boot"));
         assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
         // **The blocker's own thing waits for the gate**: a write to it enters the writer, is
         // counted and waits, so the renewal a poll makes queues behind it.
@@ -168,33 +166,23 @@ impl World {
     /// A second session claiming the same role at `secs`: it says whether the
     /// first run's lease was still fresh then.
     async fn rival_at(&self, secs: i64) -> serde_json::Value {
-        let args: OrientArgs = serde_json::from_value(serde_json::json!({
+        let args: serde_json::Value = serde_json::from_value(serde_json::json!({
             "bot": "gamma", "claim": "dev-dispatch", "resume": "new"
         }))
         .expect("boot arguments");
-        json_of(
-            &self
-                .at(secs)
-                .start_here(Parameters(args))
-                .await
-                .expect("boot"),
-        )
+        json_of(&self.at(secs).call("start_here", args).await.expect("boot"))
     }
 }
 
-fn poll(sid: &str, counts_only: bool) -> ReadMailboxArgs {
-    ReadMailboxArgs {
-        counts_only: Some(counts_only),
-        new_only: None,
-        sid: Some(sid.to_string()),
-    }
+fn poll(sid: &str, counts_only: bool) -> serde_json::Value {
+    json!({"counts_only": counts_only,"sid": sid.to_string()})
 }
 
 /// A poll that must answer without the gate: it fails rather than hangs.
 async fn polled(server: &Jojobot, sid: &str, counts_only: bool) -> serde_json::Value {
     let answered = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        server.read_mailbox(Parameters(poll(sid, counts_only))),
+        server.call("read_mailbox", poll(sid, counts_only)),
     )
     .await
     .unwrap_or_else(|_| panic!("the poll (counts_only {counts_only}) waited for the gate"))

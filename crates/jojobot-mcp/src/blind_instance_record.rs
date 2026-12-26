@@ -6,8 +6,7 @@
 use crate::harness::*;
 use crate::mailboxes::testing::name_the_operator;
 use crate::memory::testing::*;
-use crate::orientation::start_here::OrientArgs;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 fn blind_and_healthy() -> (crate::Jojobot, crate::Jojobot) {
     let (healthy, blind) = healthy_and_down(Down::Nothing);
@@ -28,24 +27,7 @@ fn blind_and_healthy() -> (crate::Jojobot, crate::Jojobot) {
 async fn ask_for_code(jojobot: &crate::Jojobot) -> serde_json::Value {
     json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                bot: Some("gamma".into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: None,
-                sid: None,
-                today: None,
-                ask_for_code: Some(true),
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({"bot": "gamma","ask_for_code": true}))
             .await
             .expect("an answer"),
     )
@@ -120,14 +102,7 @@ async fn a_list_sent_to_the_operator_over_an_unreadable_record_is_a_failed_read(
         async move {
             json_of(
                 &jojobot
-                    .list_sent(Parameters(crate::mailboxes::list_sent::ListSentArgs {
-                        limit: None,
-                        offset: None,
-                        sender: None,
-                        to: Some("person:milhouse".into()),
-                        include_bodies: None,
-                        sid: Some(sender),
-                    }))
+                    .call("list_sent", json!({"to": "person:milhouse","sid": sender}))
                     .await
                     .expect("an answer"),
             )

@@ -1,19 +1,17 @@
 //! **Reads a user story alone held, proven at the handler.** A story's failure
 //! points at a scenario; these point at the branch.
 
-use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
+use serde_json::json;
 
 /// The call that reads records by address: no subject, no facts, only the list.
-fn records_of(addresses: &[&str], offset: Option<u32>) -> RecallArgs {
-    RecallArgs {
-        subject: None,
-        facts: None,
-        records: Some(addresses.iter().map(|a| a.to_string()).collect()),
-        offset,
-        ..recall_args("alpha")
-    }
+fn records_of(addresses: &[&str], offset: Option<u32>) -> serde_json::Value {
+    with_args(
+        recall_args("alpha"),
+        json!({"subject": null,"facts": null,"records": addresses.iter().map(|a| a.to_string()).collect::<Vec<_>>(),"offset": offset}),
+    )
 }
 
 /// **An address on a thing merged away is named in its own place, with its
@@ -33,24 +31,23 @@ async fn a_record_address_on_a_merged_away_thing_is_named_with_its_survivor() {
     .await;
     capture_ok(&jojobot, capture_args("person:bart", "skates to school")).await;
     let merged = jojobot
-        .merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-            request_id: None,
-            duplicate: "person:bart".into(),
-            survivor: "person:milhouse".into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(sid),
-        }))
+        .call(
+            "merge_entities",
+            json!({"duplicate": "person:bart","survivor": "person:milhouse","sid": sid}),
+        )
         .await
         .expect("the merge answers");
     assert_ne!(json_of(&merged)["status"], "blocked", "{merged:?}");
 
     let answered = json_of(
         &jojobot
-            .recall(Parameters(records_of(
-                &["person:milhouse#f1", "person:bart#f9", "person:bart#f1"],
-                None,
-            )))
+            .call(
+                "recall",
+                records_of(
+                    &["person:milhouse#f1", "person:bart#f9", "person:bart#f1"],
+                    None,
+                ),
+            )
             .await
             .expect("recall answers"),
     );
@@ -88,7 +85,7 @@ async fn a_records_offset_at_the_end_says_how_many_there_are_and_one_inside_answ
     let read = |offset| async move {
         json_of(
             &jojobot
-                .recall(Parameters(records_of(&both, offset)))
+                .call("recall", records_of(&both, offset))
                 .await
                 .expect("recall answers"),
         )
@@ -134,35 +131,33 @@ async fn a_browse_cuts_a_long_list_and_names_the_rest_while_a_short_one_names_no
     for first in (1..=400).step_by(50) {
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                provenance: Some("testimony".into()),
-                entries: Some(
-                    (first..first + 50)
-                        .map(|n| crate::memory::capture::EntryItem::Text(text(n)))
-                        .collect(),
-                ),
-                ..capture_args("list:homer-chores", "")
-            },
+            with_args(
+                capture_args("list:homer-chores", ""),
+                json!({"provenance": "testimony","entries": (first..first + 50)
+                        .map(&text)
+                        .collect::<Vec<_>>()}),
+            ),
         )
         .await;
     }
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            ..capture_args("list:marge-errands", "buy stamps")
-        },
+        with_args(
+            capture_args("list:marge-errands", "buy stamps"),
+            json!({"provenance": "testimony"}),
+        ),
     )
     .await;
 
     let browse = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                subject: None,
-                facts: None,
-                kind: Some("list".into()),
-                ..recall_args("alpha")
-            }))
+            .call(
+                "recall",
+                with_args(
+                    recall_args("alpha"),
+                    json!({"subject": null,"facts": null,"kind": "list"}),
+                ),
+            )
             .await
             .expect("recall answers"),
     );
@@ -193,13 +188,13 @@ async fn a_browse_cuts_a_long_list_and_names_the_rest_while_a_short_one_names_no
     } else {
         let on = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    subject: None,
-                    facts: None,
-                    kind: Some("list".into()),
-                    offset: Some(1),
-                    ..recall_args("alpha")
-                }))
+                .call(
+                    "recall",
+                    with_args(
+                        recall_args("alpha"),
+                        json!({"subject": null,"facts": null,"kind": "list","offset": 1}),
+                    ),
+                )
                 .await
                 .expect("recall answers"),
         );

@@ -788,8 +788,10 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use serde_json::json;
 
     #[tokio::test]
     async fn a_set_with_other_keys_another_writer_or_a_counter_appends() {
@@ -802,9 +804,9 @@ mod tests {
             let theirs = booted(&jojobot, "marge").await;
             let key = if case == "counter" { "donuts" } else { "agent" };
             if case == "counter" {
-                jojobot.declare_type(Parameters(serde_json::from_value(serde_json::json!({
+                jojobot.call("declare_type", serde_json::json!({
                     "name": "snacking", "fields": [{"key": "donuts", "folds": "sum"}], "sid": ours
-                })).unwrap())).await.unwrap();
+                })).await.unwrap();
             }
             let second = if case == "other_writer" {
                 &theirs
@@ -818,12 +820,12 @@ mod tests {
                 }
                 let answer = json_of(
                     &jojobot
-                        .update_entity(Parameters(
-                            serde_json::from_value(serde_json::json!({
+                        .call(
+                            "update_entity",
+                            serde_json::json!({
                                 "handle": "person:alpha", "sets": sets, "sid": sid
-                            }))
-                            .unwrap(),
-                        ))
+                            }),
+                        )
                         .await
                         .unwrap(),
                 );
@@ -874,24 +876,12 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         ensure(&jojobot, "person:alpha").await;
-        let rename = |handle: &str, name: &str| UpdateEntityArgs {
-            receipt_input: None,
-            reviewed: None,
-            request_id: None,
-            handle: handle.into(),
-            name: Some(name.into()),
-            aliases: None,
-            source: None,
-            crm: None,
-            sets: None,
-            override_token: None,
-            override_reason: None,
-            sid: Some(sid.clone()),
-        };
+        let rename =
+            |handle: &str, name: &str| json!({"handle": handle,"name": name,"sid": sid.clone()});
 
         let bare = json_of(
             &jojobot
-                .update_entity(Parameters(rename("alpha", "Alpha the first")))
+                .call("update_entity", rename("alpha", "Alpha the first"))
                 .await
                 .expect("update_entity ok"),
         );
@@ -907,7 +897,7 @@ mod tests {
 
         let qualified = json_of(
             &jojobot
-                .update_entity(Parameters(rename("person:alpha", "Alpha the second")))
+                .call("update_entity", rename("person:alpha", "Alpha the second"))
                 .await
                 .expect("update_entity ok"),
         );
@@ -923,24 +913,11 @@ mod tests {
     async fn update_entity_edits_metadata() {
         let jojobot = handler();
         jojobot
-            .add_entity(Parameters(add_args("thing", "red-bike", "Red Bike")))
+            .call("add_entity", add_args("thing", "red-bike", "Red Bike"))
             .await
             .expect("add ok");
         let updated = jojobot
-            .update_entity(Parameters(UpdateEntityArgs {
-                receipt_input: None,
-                reviewed: None,
-                request_id: None,
-                handle: "thing:red-bike".into(),
-                name: Some("Red Bike (the gravel one)".into()),
-                aliases: None,
-                source: None,
-                crm: Some("card:551".into()),
-                sets: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(crate::harness::TEST_SID.into()),
-            }))
+            .call("update_entity", json!({"handle": "thing:red-bike","name": "Red Bike (the gravel one)","crm": "card:551","sid": crate::harness::TEST_SID}))
             .await
             .expect("update ok");
         let body = json_of(&updated);
@@ -959,31 +936,18 @@ mod tests {
     async fn a_rename_onto_an_existing_name_is_blocked() {
         let jojobot = handler();
         jojobot
-            .add_entity(Parameters(add_args("person", "alpha", "Alpha")))
+            .call("add_entity", add_args("person", "alpha", "Alpha"))
             .await
             .expect("add ok");
         jojobot
-            .add_entity(Parameters(add_args("person", "zenith", "Zenith")))
+            .call("add_entity", add_args("person", "zenith", "Zenith"))
             .await
             .expect("add ok");
 
-        let rename = |override_token: Option<String>| UpdateEntityArgs {
-            receipt_input: None,
-            reviewed: None,
-            override_reason: None,
-            request_id: None,
-            handle: "person:zenith".into(),
-            name: Some("Alpha".into()),
-            aliases: None,
-            source: None,
-            crm: None,
-            override_token,
-            sets: None,
-            sid: Some(crate::harness::TEST_SID.into()),
-        };
+        let rename = |override_token: Option<String>| json!({"handle": "person:zenith","name": "Alpha","override_token": override_token,"sid": crate::harness::TEST_SID});
 
         let result = jojobot
-            .update_entity(Parameters(rename(None)))
+            .call("update_entity", rename(None))
             .await
             .expect("the call succeeds; the guard answers in the body");
         let body = blocked(&result);
@@ -994,13 +958,10 @@ mod tests {
         // …and the name did not move.
         let listed = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: Some("person".into()),
-                    parent: None,
-                    offset: None,
-                    sid: Some(crate::harness::TEST_SID.into()),
-                    reship: None,
-                }))
+                .call(
+                    "list_entities",
+                    json!({"kind": "person","sid": crate::harness::TEST_SID}),
+                )
                 .await
                 .expect("list ok"),
         );
@@ -1016,7 +977,7 @@ mod tests {
         // assertion below holds identically on a build that accepts any string.
         let invented = json_of(
             &jojobot
-                .update_entity(Parameters(rename(Some("0000000000000000".into()))))
+                .call("update_entity", rename(Some("0000000000000000".into())))
                 .await
                 .expect("the call succeeds; the guard answers in the body"),
         );
@@ -1027,7 +988,7 @@ mod tests {
 
         let forced = json_of(
             &jojobot
-                .update_entity(Parameters(rename(Some(token))))
+                .call("update_entity", rename(Some(token)))
                 .await
                 .expect("confirmed rename ok"),
         );
@@ -1059,26 +1020,13 @@ mod tests {
         let jojobot = handler();
         for (handle, name) in [("homer-simpson", "Homer Simpson"), ("zenith", "Zenith")] {
             jojobot
-                .add_entity(Parameters(add_args("person", handle, name)))
+                .call("add_entity", add_args("person", handle, name))
                 .await
                 .expect("add ok");
         }
 
         let result = jojobot
-            .update_entity(Parameters(UpdateEntityArgs {
-                receipt_input: None,
-                reviewed: None,
-                request_id: None,
-                handle: "person:zenith".into(),
-                name: None,
-                aliases: Some(vec!["Homer Simpson".into()]),
-                source: None,
-                crm: None,
-                sets: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(crate::harness::TEST_SID.into()),
-            }))
+            .call("update_entity", json!({"handle": "person:zenith","aliases": ["Homer Simpson"],"sid": crate::harness::TEST_SID}))
             .await
             .expect("the call succeeds; the guard answers in the body");
         let body = blocked(&result);
@@ -1097,13 +1045,10 @@ mod tests {
         // …and the alias did not land.
         let listed = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: Some("person".into()),
-                    parent: None,
-                    offset: None,
-                    sid: Some(crate::harness::TEST_SID.into()),
-                    reship: None,
-                }))
+                .call(
+                    "list_entities",
+                    json!({"kind": "person","sid": crate::harness::TEST_SID}),
+                )
                 .await
                 .expect("list ok"),
         );
@@ -1128,34 +1073,24 @@ mod tests {
         let jojobot = handler();
         let added = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    aliases: Some(vec!["Max Power".into(), "H.".into()]),
-                    ..add_args("person", "homer-simpson", "Homer Simpson")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("person", "homer-simpson", "Homer Simpson"),
+                        json!({"aliases": ["Max Power", "H."]}),
+                    ),
+                )
                 .await
                 .expect("add ok"),
         );
         assert_eq!(added["alternateName"][0], "Max Power");
         assert_eq!(added["alternateName"][1], "H.");
 
-        let patch = |aliases: Vec<String>| UpdateEntityArgs {
-            receipt_input: None,
-            reviewed: None,
-            request_id: None,
-            handle: "person:homer-simpson".into(),
-            name: None,
-            aliases: Some(aliases),
-            source: None,
-            crm: None,
-            sets: None,
-            override_token: None,
-            override_reason: None,
-            sid: Some(crate::harness::TEST_SID.into()),
-        };
+        let patch = |aliases: Vec<String>| json!({"handle": "person:homer-simpson","aliases": aliases,"sid": crate::harness::TEST_SID});
 
         let replaced = json_of(
             &jojobot
-                .update_entity(Parameters(patch(vec!["Max Power".into()])))
+                .call("update_entity", patch(vec!["Max Power".into()]))
                 .await
                 .expect("update ok"),
         );
@@ -1167,7 +1102,7 @@ mod tests {
 
         let cleared = json_of(
             &jojobot
-                .update_entity(Parameters(patch(Vec::new())))
+                .call("update_entity", patch(Vec::new()))
                 .await
                 .expect("update ok"),
         );
@@ -1183,10 +1118,13 @@ mod tests {
         // (rule 68).
         let refused = blocked(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    aliases: Some(vec!["one, two".into()]),
-                    ..add_args("person", "contract-comma-carrier", "Comma Carrier")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("person", "contract-comma-carrier", "Comma Carrier"),
+                        json!({"aliases": ["one, two"]}),
+                    ),
+                )
                 .await
                 .expect("a caller mistake is an answer, not a protocol failure"),
         );
@@ -1199,24 +1137,14 @@ mod tests {
     async fn update_entity_unknown_handle_is_a_client_error() {
         let jojobot = handler();
         jojobot
-            .add_entity(Parameters(add_args("thing", "red-bike", "Red Bike")))
+            .call("add_entity", add_args("thing", "red-bike", "Red Bike"))
             .await
             .expect("add ok");
         let err = jojobot
-            .update_entity(Parameters(UpdateEntityArgs {
-                receipt_input: None,
-                reviewed: None,
-                request_id: None,
-                handle: "thing:red-bikee".into(),
-                name: Some("nope".into()),
-                aliases: None,
-                source: None,
-                crm: None,
-                sets: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(crate::harness::TEST_SID.into()),
-            }))
+            .call(
+                "update_entity",
+                json!({"handle": "thing:red-bikee","name": "nope","sid": crate::harness::TEST_SID}),
+            )
             .await
             .expect("an unknown handle is an answer, not a protocol failure");
         let body = blocked(&err);
@@ -1227,21 +1155,8 @@ mod tests {
         );
     }
     /// The call a caller sends to edit a record: only the pieces it names.
-    fn edit(handle: &str) -> UpdateEntityArgs {
-        UpdateEntityArgs {
-            receipt_input: None,
-            reviewed: None,
-            request_id: None,
-            handle: handle.into(),
-            name: None,
-            aliases: None,
-            source: None,
-            crm: None,
-            override_token: None,
-            override_reason: None,
-            sets: None,
-            sid: Some(crate::harness::TEST_SID.into()),
-        }
+    fn edit(handle: &str) -> serde_json::Value {
+        json!({"handle": handle,"sid": crate::harness::TEST_SID})
     }
 
     /// A run of sixteen hex digits, the shape of the token a refusal mints.
@@ -1277,30 +1192,23 @@ mod tests {
         let calls = [
             (
                 "source",
-                UpdateEntityArgs {
-                    source: Some("me".into()),
-                    ..edit("view:loops")
-                },
+                with_args(edit("view:loops"), json!({"source": "me"})),
             ),
             (
                 "crm",
-                UpdateEntityArgs {
-                    crm: Some("ref-1".into()),
-                    ..edit("view:loops")
-                },
+                with_args(edit("view:loops"), json!({"crm": "ref-1"})),
             ),
             (
                 "a token nobody minted",
-                UpdateEntityArgs {
-                    source: Some("me".into()),
-                    override_token: Some("0123456789abcdef".into()),
-                    ..edit("view:loops")
-                },
+                with_args(
+                    edit("view:loops"),
+                    json!({"source": "me","override_token": "0123456789abcdef"}),
+                ),
             ),
         ];
         for (label, args) in calls {
             let result = jojobot
-                .update_entity(Parameters(args))
+                .call("update_entity", args)
                 .await
                 .expect("a shipped record's refusal is an answer");
             let body = blocked(&result);
@@ -1319,10 +1227,10 @@ mod tests {
         // Nothing moved: the name the build ships is the name that reads back.
         let read = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    sid: Some(sid.clone()),
-                    ..recall_args("view:loops")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("view:loops"), json!({"sid": sid.clone()})),
+                )
                 .await
                 .expect("recall answers"),
         );
@@ -1331,11 +1239,13 @@ mod tests {
         // The write the refusal names, made on the same record, lands.
         let wrote = json_of(
             &jojobot
-                .capture(Parameters(CaptureArgs {
-                    sid: Some(sid),
-                    sets: Some([("note".to_string(), "kept on top".to_string())].into()),
-                    ..capture_args("view:loops", "A caller's own note on the loops view")
-                }))
+                .call(
+                    "capture",
+                    with_args(
+                        capture_args("view:loops", "A caller's own note on the loops view"),
+                        json!({"sid": sid,"sets": {"note": "kept on top"}}),
+                    ),
+                )
                 .await
                 .expect("a write to a shipped record answers"),
         );
@@ -1359,10 +1269,10 @@ mod tests {
 
         let landed = json_of(
             &jojobot
-                .update_entity(Parameters(UpdateEntityArgs {
-                    sets: Some([("note".to_string(), "kept on top".to_string())].into()),
-                    ..edit("view:loops")
-                }))
+                .call(
+                    "update_entity",
+                    with_args(edit("view:loops"), json!({"sets": {"note": "kept on top"}})),
+                )
                 .await
                 .expect("a sets-only edit answers"),
         );
@@ -1372,10 +1282,10 @@ mod tests {
 
         let read = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    sid: Some(sid.clone()),
-                    ..recall_args("view:loops")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("view:loops"), json!({"sid": sid.clone()})),
+                )
                 .await
                 .expect("recall answers"),
         );
@@ -1392,15 +1302,15 @@ mod tests {
 
         // The same call on a stored entity still lands, as before.
         jojobot
-            .add_entity(Parameters(add_args("thing", "red-bike", "Red Bike")))
+            .call("add_entity", add_args("thing", "red-bike", "Red Bike"))
             .await
             .expect("add ok");
         let stored = json_of(
             &jojobot
-                .update_entity(Parameters(UpdateEntityArgs {
-                    sets: Some([("colour".to_string(), "red".to_string())].into()),
-                    ..edit("thing:red-bike")
-                }))
+                .call(
+                    "update_entity",
+                    with_args(edit("thing:red-bike"), json!({"sets": {"colour": "red"}})),
+                )
                 .await
                 .expect("a stored entity's sets-only edit answers"),
         );
@@ -1417,21 +1327,23 @@ mod tests {
         let sid = writing_as(&jojobot);
         let whole = json_of(
             &jojobot
-                .update_entity(Parameters(UpdateEntityArgs {
-                    source: Some("me".into()),
-                    sets: Some([("other".to_string(), "x".to_string())].into()),
-                    ..edit("view:loops")
-                }))
+                .call(
+                    "update_entity",
+                    with_args(
+                        edit("view:loops"),
+                        json!({"source": "me","sets": {"other": "x"}}),
+                    ),
+                )
                 .await
                 .expect("answers"),
         );
         assert_eq!(whole["status"], "blocked", "{whole}");
         let after = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    sid: Some(sid),
-                    ..recall_args("view:loops")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("view:loops"), json!({"sid": sid})),
+                )
                 .await
                 .expect("recall answers"),
         );
@@ -1457,10 +1369,10 @@ mod tests {
             async move {
                 json_of(
                     &jojobot
-                        .recall(Parameters(RecallArgs {
-                            sid: Some(sid),
-                            ..recall_args("view:loops")
-                        }))
+                        .call(
+                            "recall",
+                            with_args(recall_args("view:loops"), json!({"sid": sid})),
+                        )
                         .await
                         .expect("recall answers"),
                 )
@@ -1471,11 +1383,13 @@ mod tests {
 
         let named = json_of(
             &jojobot
-                .update_entity(Parameters(UpdateEntityArgs {
-                    name: Some("Weekly rounds".into()),
-                    aliases: Some(vec!["Orbit".into()]),
-                    ..edit("view:loops")
-                }))
+                .call(
+                    "update_entity",
+                    with_args(
+                        edit("view:loops"),
+                        json!({"name": "Weekly rounds","aliases": ["Orbit"]}),
+                    ),
+                )
                 .await
                 .expect("a name on a shipped record answers"),
         );
@@ -1497,11 +1411,10 @@ mod tests {
         for word in ["Orbit", "Weekly"] {
             let found = json_of(
                 &jojobot
-                    .search(Parameters(SearchArgs {
-                        query: Some(word.into()),
-                        sid: Some(sid.clone()),
-                        ..search_args()
-                    }))
+                    .call(
+                        "search",
+                        with_args(search_args(), json!({"query": word,"sid": sid.clone()})),
+                    )
                     .await
                     .expect("search answers"),
             );
@@ -1517,7 +1430,7 @@ mod tests {
 
         let created = json_of(
             &jojobot
-                .add_entity(Parameters(add_args("view", "orbit", "Orbit")))
+                .call("add_entity", add_args("view", "orbit", "Orbit"))
                 .await
                 .expect("add answers"),
         );
@@ -1527,15 +1440,15 @@ mod tests {
         );
 
         jojobot
-            .add_entity(Parameters(add_args("thing", "red-bike", "Red Bike")))
+            .call("add_entity", add_args("thing", "red-bike", "Red Bike"))
             .await
             .expect("add ok");
         let taken = json_of(
             &jojobot
-                .update_entity(Parameters(UpdateEntityArgs {
-                    name: Some("Weekly rounds".into()),
-                    ..edit("thing:red-bike")
-                }))
+                .call(
+                    "update_entity",
+                    with_args(edit("thing:red-bike"), json!({"name": "Weekly rounds"})),
+                )
                 .await
                 .expect("answers"),
         );
@@ -1547,29 +1460,30 @@ mod tests {
 
     /// **A rename of `person:zenith` onto Alpha's name, as the call a caller sends
     /// once the near miss handed it a token**, with the reason given for it.
-    fn forced_onto_alpha(token: Option<String>, reason: Option<&str>) -> UpdateEntityArgs {
-        UpdateEntityArgs {
-            name: Some("Alpha".into()),
-            override_token: token,
-            override_reason: reason.map(str::to_string),
-            ..edit("person:zenith")
-        }
+    fn forced_onto_alpha(token: Option<String>, reason: Option<&str>) -> serde_json::Value {
+        with_args(
+            edit("person:zenith"),
+            json!({"name": "Alpha","override_token": token,"override_reason": reason.map(str::to_string)}),
+        )
     }
 
     /// Alpha and Zenith, Zenith already holding one reason under `told_apart_by`.
     async fn zenith_told_apart_by(jojobot: &Jojobot, held: &str) {
         for (slug, name) in [("alpha", "Alpha"), ("zenith", "Zenith")] {
             jojobot
-                .add_entity(Parameters(add_args("person", slug, name)))
+                .call("add_entity", add_args("person", slug, name))
                 .await
                 .expect("add ok");
         }
         let set = json_of(
             &jojobot
-                .update_entity(Parameters(UpdateEntityArgs {
-                    sets: Some([(guard::TOLD_APART_BY.to_string(), held.to_string())].into()),
-                    ..edit("person:zenith")
-                }))
+                .call(
+                    "update_entity",
+                    with_args(
+                        edit("person:zenith"),
+                        json!({"sets": {(guard::TOLD_APART_BY.to_string()): held.to_string()}}),
+                    ),
+                )
                 .await
                 .expect("a sets-only edit answers"),
         );
@@ -1589,7 +1503,7 @@ mod tests {
         zenith_told_apart_by(&jojobot, "the first one").await;
         let refused = json_of(
             &jojobot
-                .update_entity(Parameters(forced_onto_alpha(None, None)))
+                .call("update_entity", forced_onto_alpha(None, None))
                 .await
                 .expect("the guard answers in the body"),
         );
@@ -1597,12 +1511,13 @@ mod tests {
 
         let forced = json_of(
             &jojobot
-                .update_entity(Parameters(UpdateEntityArgs {
-                    sets: Some(
-                        [(guard::TOLD_APART_BY.to_string(), "the sent one".to_string())].into(),
+                .call(
+                    "update_entity",
+                    with_args(
+                        forced_onto_alpha(Some(token), Some("the second one")),
+                        json!({"sets": {(guard::TOLD_APART_BY.to_string()): "the sent one"}}),
                     ),
-                    ..forced_onto_alpha(Some(token), Some("the second one"))
-                }))
+                )
                 .await
                 .expect("the forced edit answers"),
         );
@@ -1644,24 +1559,11 @@ mod tests {
             }
             let gamma = booted(&jojobot, "gamma").await;
             let marge = booted(&jojobot, "marge").await;
-            let set_mood = |sid: &str, mood: &str| UpdateEntityArgs {
-                receipt_input: None,
-                reviewed: None,
-                request_id: None,
-                handle: "person:alpha".into(),
-                name: None,
-                aliases: None,
-                source: None,
-                crm: None,
-                sets: Some([("mood".to_string(), mood.to_string())].into()),
-                override_token: None,
-                override_reason: None,
-                sid: Some(sid.to_string()),
-            };
+            let set_mood = |sid: &str, mood: &str| json!({"handle": "person:alpha","sets": {"mood": mood.to_string()},"sid": sid.to_string()});
             for (sid, mood) in [(&gamma, "calm"), (&marge, "restless")] {
                 let written = json_of(
                     &jojobot
-                        .update_entity(Parameters(set_mood(sid, mood)))
+                        .call("update_entity", set_mood(sid, mood))
                         .await
                         .expect("update_entity ok"),
                 );
@@ -1678,7 +1580,7 @@ mod tests {
 
             let third = json_of(
                 &jojobot
-                    .update_entity(Parameters(set_mood(&gamma, "tired")))
+                    .call("update_entity", set_mood(&gamma, "tired"))
                     .await
                     .expect("update_entity ok"),
             );
@@ -1716,18 +1618,18 @@ mod tests {
                 crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
             let sid = writing_as(&healthy);
             ensure(&healthy, "person:alpha").await;
-            let set = |value: &str| UpdateEntityArgs {
-                handle: "person:alpha".into(),
-                sets: Some([("mood".to_string(), value.to_string())].into()),
-                sid: Some(sid.clone()),
-                ..serde_json::from_value(serde_json::json!({"handle": "person:alpha"}))
-                    .expect("arguments")
+            let set = |value: &str| {
+                with_args(
+                    serde_json::from_value(serde_json::json!({"handle": "person:alpha"}))
+                        .expect("arguments"),
+                    json!({"handle": "person:alpha","sets": {"mood": value.to_string()},"sid": sid.clone()}),
+                )
             };
             healthy
-                .update_entity(Parameters(set("calm")))
+                .call("update_entity", set("calm"))
                 .await
                 .expect("the first set lands");
-            let answered = blind.update_entity(Parameters(set("restless"))).await;
+            let answered = blind.call("update_entity", set("restless")).await;
             let mood = fields_of(&healthy, "person:alpha").await["mood"].clone();
             // The read counter passed the failing index: the injected failure happened.
             let injected = reads.load(std::sync::atomic::Ordering::SeqCst) > failing;
@@ -1769,7 +1671,7 @@ mod tests {
                 crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
             zenith_told_apart_by(&healthy, "the first one").await;
             let Ok(guarded) = blind
-                .update_entity(Parameters(forced_onto_alpha(None, None)))
+                .call("update_entity", forced_onto_alpha(None, None))
                 .await
             else {
                 continue;
@@ -1780,10 +1682,10 @@ mod tests {
             };
             let token = token_in(how);
             let answer = blind
-                .update_entity(Parameters(forced_onto_alpha(
-                    Some(token),
-                    Some("the second one"),
-                )))
+                .call(
+                    "update_entity",
+                    forced_onto_alpha(Some(token), Some("the second one")),
+                )
                 .await;
             let held = fields_of(&healthy, "person:zenith").await;
             let held = held[guard::TOLD_APART_BY].as_str().unwrap_or_default();
@@ -1795,7 +1697,7 @@ mod tests {
                 assert_eq!(held, "the first one", "a refusal writes nothing: {held}");
                 let listed = json_of(
                     &healthy
-                        .recall(Parameters(recall_args("person:zenith")))
+                        .call("recall", recall_args("person:zenith"))
                         .await
                         .expect("recall ok"),
                 );
@@ -1820,22 +1722,9 @@ mod tests {
             make_bot(&healthy, "defrag").await;
             ensure(&healthy, "thread:alpha").await;
             let sid = writing_as_bot(&healthy, "bot:defrag");
-            let mark = || UpdateEntityArgs {
-                receipt_input: None,
-                handle: "thread:alpha".into(),
-                reviewed: Some(true),
-                sid: Some(sid.clone()),
-                request_id: None,
-                name: None,
-                aliases: None,
-                source: None,
-                crm: None,
-                sets: None,
-                override_token: None,
-                override_reason: None,
-            };
+            let mark = || json!({"handle": "thread:alpha","reviewed": true,"sid": sid.clone()});
             healthy
-                .update_entity(Parameters(mark()))
+                .call("update_entity", mark())
                 .await
                 .expect("the first mark answers");
             let marks = || async {
@@ -1851,7 +1740,7 @@ mod tests {
                     .count()
             };
             assert_eq!(marks().await, 1, "the thing holds a standing mark");
-            let answered = blind.update_entity(Parameters(mark())).await;
+            let answered = blind.call("update_entity", mark()).await;
             refused_somewhere |= answered.is_err()
                 || answered
                     .as_ref()

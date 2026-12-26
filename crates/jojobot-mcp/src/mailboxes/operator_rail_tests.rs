@@ -5,11 +5,12 @@
 
 use super::operator_rail::{commands, rail};
 use super::testing::*;
-use super::*;
+use crate::harness::with_args;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::mailbox::{MessageId, MessageState};
 use jojobot_domain::memory::EntityId;
 use jojobot_query_api::{OperatorIs, Refused};
+use serde_json::json;
 
 /// A handler whose operator is milhouse and who has been left a message by
 /// epsilon, plus a message epsilon left gamma. Returns both ids.
@@ -255,10 +256,10 @@ async fn the_rail_answers_a_bot_only_what_the_chart_lets_it_read_and_the_operato
     crate::memory::testing::capture_as(
         &jojobot,
         &assistant,
-        crate::memory::capture::CaptureArgs {
-            sets: Some([("reports_to".into(), "bot:epsilon".into())].into()),
-            ..crate::memory::testing::capture_args("bot:gamma", "who manages this bot")
-        },
+        with_args(
+            crate::memory::testing::capture_args("bot:gamma", "who manages this bot"),
+            json!({"sets": {"reports_to": "bot:epsilon"}}),
+        ),
     )
     .await;
     name_the_operator(&jojobot, "milhouse").await;
@@ -344,10 +345,10 @@ async fn the_rail_takes_the_recipients_notes_off_mail_the_asker_wrote() {
     crate::memory::testing::capture_as(
         &jojobot,
         &assistant,
-        crate::memory::capture::CaptureArgs {
-            sets: Some([("reports_to".into(), "bot:epsilon".into())].into()),
-            ..crate::memory::testing::capture_args("bot:gamma", "who manages this bot")
-        },
+        with_args(
+            crate::memory::testing::capture_args("bot:gamma", "who manages this bot"),
+            json!({"sets": {"reports_to": "bot:epsilon"}}),
+        ),
     )
     .await;
     // Gamma wrote into delta's box (beside it) and into epsilon's (above it);
@@ -361,14 +362,7 @@ async fn the_rail_takes_the_recipients_notes_off_mail_the_asker_wrote() {
         (&strangers, &epsilon_sid),
     ] {
         jojobot
-            .mark_processed(Parameters(MarkProcessedArgs {
-                request_id: None,
-                message_id: sent["id"].as_str().expect("an id").into(),
-                notes: Some("recipient only".into()),
-                sid: Some(closer.clone()),
-                quarantine: None,
-                message_ids: None,
-            }))
+            .call("mark_processed", json!({"message_id": sent["id"].as_str().expect("an id"),"notes": "recipient only","sid": closer.clone()}))
             .await
             .expect("the recipient closes it");
     }

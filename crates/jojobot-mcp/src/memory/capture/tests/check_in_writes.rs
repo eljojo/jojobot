@@ -1,17 +1,19 @@
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// The same request boundary the dispatch uses: a spent request answers with its
 /// stored receipt.
-async fn capture_under_id(jojobot: &Jojobot, mut args: CaptureArgs) -> serde_json::Value {
+async fn capture_under_id(jojobot: &Jojobot, mut args: serde_json::Value) -> serde_json::Value {
     let sid = writing_as(jojobot);
-    args.sid = Some(sid.clone());
+    args["sid"] = serde_json::json!(sid.clone());
     let params = rmcp::model::CallToolRequestParams::new("capture").with_arguments(
         serde_json::json!({
-            "request_id": args.request_id,
-            "subject": args.subject,
-            "content": args.content,
-            "check_in": args.check_in,
-            "recorded_at": args.recorded_at,
+            "request_id": args["request_id"],
+            "subject": args["subject"],
+            "content": args["content"],
+            "check_in": args["check_in"],
+            "recorded_at": args["recorded_at"],
         })
         .as_object()
         .expect("arguments")
@@ -28,7 +30,7 @@ async fn capture_under_id(jojobot: &Jojobot, mut args: CaptureArgs) -> serde_jso
         crate::request::Begun::Repeat(receipt) => return json_of(&receipt),
         _ => panic!("the request can run or repeat"),
     };
-    let answer = jojobot_domain::request::within(scope.clone(), jojobot.capture(Parameters(args)))
+    let answer = jojobot_domain::request::within(scope.clone(), jojobot.call("capture", args))
         .await
         .expect("capture answers");
     let complete = jojobot
@@ -51,14 +53,7 @@ async fn a_check_in_lands_its_claim_and_its_schedule_in_one_append() {
         crate::harness::handler_on(&served.over(crate::harness::FailsFromCommit::wrapping(2)));
     let body = json_of(
         &one_commit
-            .capture(Parameters(CaptureArgs {
-                sid: Some(writing_as(&one_commit)),
-                check_in: Some("ran".into()),
-                provenance: Some("observation".into()),
-                fields: Some([("read_from".to_string(), "the kiln log".to_string())].into()),
-                recorded_at: Some("2026-08-10".into()),
-                ..capture_args("rhythm:descale", "the turn was completed")
-            }))
+            .call("capture", with_args(capture_args("rhythm:descale", "the turn was completed"), json!({"sid": writing_as(&one_commit),"check_in": "ran","provenance": "observation","fields": {"read_from": "the kiln log"},"recorded_at": "2026-08-10"})))
             .await
             .expect("the write answers"),
     );
@@ -94,13 +89,10 @@ async fn a_check_in_sent_again_under_its_id_writes_neither_record_twice() {
     let jojobot = jojobot.with_requests(world.requests());
     ensure(&jojobot, "bot:otto").await;
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "due_date").await;
-    let args = CaptureArgs {
-        request_id: Some("check-in-1".into()),
-        check_in: Some("ran".into()),
-        provenance: Some("testimony".into()),
-        recorded_at: Some("2026-08-10".into()),
-        ..capture_args("rhythm:descale", "the turn was completed")
-    };
+    let args = with_args(
+        capture_args("rhythm:descale", "the turn was completed"),
+        json!({"request_id": "check-in-1","check_in": "ran","provenance": "testimony","recorded_at": "2026-08-10"}),
+    );
     let first = capture_under_id(&jojobot, args.clone()).await;
     assert!(first["address"].is_string(), "{first}");
     let repeated = capture_under_id(&jojobot, args).await;
@@ -132,12 +124,7 @@ async fn an_observed_check_in_without_read_from_refuses_before_either_record() {
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
     let body = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                check_in: Some("ran".into()),
-                provenance: Some("observation".into()),
-                sid: Some(writing_as(&jojobot)),
-                ..capture_args("rhythm:descale", "the turn was completed")
-            }))
+            .call("capture", with_args(capture_args("rhythm:descale", "the turn was completed"), json!({"check_in": "ran","provenance": "observation","sid": writing_as(&jojobot)})))
             .await
             .expect("the refusal answers"),
     );
@@ -145,7 +132,7 @@ async fn an_observed_check_in_without_read_from_refuses_before_either_record() {
     assert_eq!(body["wrote"], false, "{body}");
     let read = json_of(
         &jojobot
-            .recall(Parameters(recall_args("rhythm:descale")))
+            .call("recall", recall_args("rhythm:descale"))
             .await
             .unwrap(),
     );
@@ -159,20 +146,18 @@ async fn a_check_in_schedule_takes_no_extra_slot_but_the_next_caller_claim_is_re
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("record_capacity".to_string(), "3".to_string())].into()),
-            ..capture_args("rhythm:descale", "three caller claims fit")
-        },
+        with_args(
+            capture_args("rhythm:descale", "three caller claims fit"),
+            json!({"sets": {"record_capacity": "3"}}),
+        ),
     )
     .await;
     let check_in = capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            provenance: Some("testimony".into()),
-            recorded_at: Some("2026-08-10".into()),
-            ..capture_args("rhythm:descale", "the turn was completed")
-        },
+        with_args(
+            capture_args("rhythm:descale", "the turn was completed"),
+            json!({"check_in": "ran","provenance": "testimony","recorded_at": "2026-08-10"}),
+        ),
     )
     .await;
     assert!(check_in["schedule_not_written"].is_null(), "{check_in}");
@@ -182,10 +167,10 @@ async fn a_check_in_schedule_takes_no_extra_slot_but_the_next_caller_claim_is_re
     );
     let refused = json_of(
         &jojobot
-            .capture(Parameters(capture_args(
-                "rhythm:descale",
-                "one claim too many",
-            )))
+            .call(
+                "capture",
+                capture_args("rhythm:descale", "one claim too many"),
+            )
             .await
             .unwrap(),
     );
@@ -201,11 +186,13 @@ async fn a_refused_check_in_leaves_neither_record(cause: Cause, word: &str) {
     );
     let body = told(
         refusing
-            .capture(Parameters(CaptureArgs {
-                sid: Some(writing_as(&refusing)),
-                check_in: Some("ran".into()),
-                ..capture_args("rhythm:descale", "the turn was completed")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("rhythm:descale", "the turn was completed"),
+                    json!({"sid": writing_as(&refusing),"check_in": "ran"}),
+                ),
+            )
             .await,
     );
     assert_eq!(body["fix_by"], word, "{body}");

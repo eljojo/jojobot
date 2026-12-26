@@ -10,11 +10,10 @@ use std::sync::Arc;
 
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
-use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};
 
+use crate::Jojobot;
 use crate::harness::{Served, TEST_SID, handler_indexed_on, handler_indexed_reading, json_of};
-use crate::{Jojobot, memory::recall::RecallArgs};
 
 /// A handle slug that is far from every other, so the near-miss screen has
 /// nothing to say about a fixture of hundreds.
@@ -133,10 +132,10 @@ async fn tracked(n: usize) -> Served {
 /// A recall, asked as a caller sends it.
 async fn asked(jojobot: &Jojobot, mut args: Value) -> Value {
     args["sid"] = json!(TEST_SID);
-    let parsed: RecallArgs = serde_json::from_value(args).expect("the arguments read");
+    let parsed: serde_json::Value = serde_json::from_value(args).expect("the arguments read");
     json_of(
         &jojobot
-            .recall(Parameters(parsed))
+            .call("recall", parsed)
             .await
             .expect("recall answers"),
     )

@@ -1,6 +1,7 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
+use serde_json::json;
 
 /// The current and former names must face the same size guard, while a small
 /// claim through the former name still lands on the renamed thing.
@@ -10,16 +11,10 @@ async fn a_claim_through_a_former_handle_is_measured_before_capture() {
     ensure(&jojobot, "person:alpha").await;
     let renamed = json_of(
         &jojobot
-            .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
-                request_id: None,
-                handle: "person:alpha".into(),
-                to: "person:beta".into(),
-                parent: None,
-                recorded_at: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(TEST_SID.into()),
-            }))
+            .call(
+                "rename_entity",
+                json!({"handle": "person:alpha","to": "person:beta","sid": TEST_SID}),
+            )
             .await
             .expect("rename answers"),
     );
@@ -27,10 +22,7 @@ async fn a_claim_through_a_former_handle_is_measured_before_capture() {
 
     let small = json_of(
         &jojobot
-            .capture(Parameters(capture_args(
-                "person:alpha",
-                "fits after rename",
-            )))
+            .call("capture", capture_args("person:alpha", "fits after rename"))
             .await
             .expect("capture answers"),
     );
@@ -49,7 +41,7 @@ async fn a_claim_through_a_former_handle_is_measured_before_capture() {
     for subject in ["person:beta", "person:alpha"] {
         let refused = json_of(
             &jojobot
-                .capture(Parameters(capture_args(subject, &over)))
+                .call("capture", capture_args(subject, &over))
                 .await
                 .expect("a refusal is an answer"),
         );
@@ -81,16 +73,10 @@ async fn a_claim_through_a_shorter_former_handle_meets_the_room_of_the_current_o
     ensure(&jojobot, "person:mu").await;
     let renamed = json_of(
         &jojobot
-            .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
-                request_id: None,
-                handle: "person:mu".into(),
-                to: "person:epsilon".into(),
-                parent: None,
-                recorded_at: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(TEST_SID.into()),
-            }))
+            .call(
+                "rename_entity",
+                json!({"handle": "person:mu","to": "person:epsilon","sid": TEST_SID}),
+            )
             .await
             .expect("rename answers"),
     );
@@ -314,14 +300,10 @@ async fn a_merge_of_an_already_folded_duplicate_answers_the_merges_own_refusal()
     ensure(&jojobot, "person:nelson").await;
     ensure(&jojobot, "person:milhouse").await;
     let merge = || {
-        jojobot.merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-            request_id: None,
-            duplicate: "person:nelson".into(),
-            survivor: "person:milhouse".into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(TEST_SID.into()),
-        }))
+        jojobot.call(
+            "merge_entities",
+            json!({"duplicate": "person:nelson","survivor": "person:milhouse","sid": TEST_SID}),
+        )
     };
     let first = json_of(&merge().await.expect("the first merge answers"));
     assert_ne!(first["status"], "blocked", "{first}");

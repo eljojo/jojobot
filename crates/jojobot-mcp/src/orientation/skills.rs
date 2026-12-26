@@ -194,11 +194,9 @@ mod tests {
         let jojobot = crate::harness::handler();
         for (name, page) in &pages {
             let (_, body) = page.split_once("\n---\n").expect("a page has a header");
-            let asked = serde_json::from_value(serde_json::json!({ "skill": name }))
-                .expect("a skill fetch parses");
             let fetched = crate::harness::json_of(
                 &jojobot
-                    .start_here(rmcp::handler::server::wrapper::Parameters(asked))
+                    .call("start_here", serde_json::json!({ "skill": name }))
                     .await
                     .expect("start_here answers"),
             );

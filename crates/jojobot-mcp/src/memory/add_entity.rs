@@ -688,7 +688,9 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
+    use serde_json::json;
 
     /// The creation receipt describes identifiers and an explicit read of its claim.
     #[test]
@@ -714,8 +716,7 @@ mod tests {
     #[test]
     fn the_kind_description_names_the_keys_a_work_or_project_carries() {
         use jojobot_domain::memory::kinds;
-        let schema = serde_json::to_value(schemars::schema_for!(AddEntityArgs))
-            .expect("the schema serialises");
+        let schema = crate::harness::published_schema("add_entity");
         let kind = schema["properties"]["kind"]["description"]
             .as_str()
             .expect("kind carries a description");
@@ -754,10 +755,13 @@ mod tests {
     async fn an_unknown_boot_token_is_a_client_error_rather_than_a_silent_default() {
         let jojobot = handler();
         let err = jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                boot: Some("gamma-inbox".into()),
-                ..add_args("bot", "gamma", "Gamma")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("bot", "gamma", "Gamma"),
+                    json!({"boot": "gamma-inbox"}),
+                ),
+            )
             .await
             .expect_err("a token that is no boot tier is a malformed call");
         assert!(
@@ -775,10 +779,10 @@ mod tests {
         ] {
             let body = json_of(
                 &jojobot
-                    .add_entity(Parameters(AddEntityArgs {
-                        boot: Some(token.into()),
-                        ..add_args("person", handle, name)
-                    }))
+                    .call(
+                        "add_entity",
+                        with_args(add_args("person", handle, name), json!({"boot": token})),
+                    )
                     .await
                     .expect("a known token is accepted"),
             );
@@ -806,11 +810,13 @@ mod tests {
 
         let bare = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    parent: Some("alpha".into()),
-                    sid: Some(sid.clone()),
-                    ..add_args("thing", "red-kite", "Red Kite")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("thing", "red-kite", "Red Kite"),
+                        json!({"parent": "alpha","sid": sid.clone()}),
+                    ),
+                )
                 .await
                 .expect("add_entity ok"),
         );
@@ -826,11 +832,13 @@ mod tests {
 
         let qualified = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    parent: Some("person:alpha".into()),
-                    sid: Some(sid.clone()),
-                    ..add_args("thing", "blue-kite", "Blue Kite")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("thing", "blue-kite", "Blue Kite"),
+                        json!({"parent": "person:alpha","sid": sid.clone()}),
+                    ),
+                )
                 .await
                 .expect("add_entity ok"),
         );
@@ -845,10 +853,13 @@ mod tests {
         // delta either.
         let rootless = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    sid: Some(sid),
-                    ..add_args("thing", "green-kite", "Green Kite")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("thing", "green-kite", "Green Kite"),
+                        json!({"sid": sid}),
+                    ),
+                )
                 .await
                 .expect("add_entity ok"),
         );
@@ -862,10 +873,13 @@ mod tests {
     async fn add_entity_then_list_entities_through_the_handler() {
         let jojobot = handler();
         let added = jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                crm: Some("card:874".into()),
-                ..add_args("project", "atlas", "Atlas")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("project", "atlas", "Atlas"),
+                    json!({"crm": "card:874"}),
+                ),
+            )
             .await
             .expect("add ok");
         let body = json_of(&added);
@@ -880,13 +894,7 @@ mod tests {
         assert_eq!(body["crm"], "card:874");
 
         let listed = jojobot
-            .list_entities(Parameters(ListEntitiesArgs {
-                kind: Some("project".into()),
-                parent: None,
-                offset: None,
-                sid: None,
-                reship: None,
-            }))
+            .call("list_entities", json!({"kind": "project"}))
             .await
             .expect("list ok");
         let body = json_of(&listed);
@@ -912,7 +920,7 @@ mod tests {
         for kind in ["rhythm", "promise"] {
             let refused = json_of(
                 &jojobot
-                    .add_entity(Parameters(add_args(kind, "descale", "Descale")))
+                    .call("add_entity", add_args(kind, "descale", "Descale"))
                     .await
                     .expect("a refusal is an answer, not a failure"),
             );
@@ -929,10 +937,13 @@ mod tests {
 
         let added = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    parent: Some("thing:kettle".into()),
-                    ..add_args("rhythm", "descale", "Descale")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("rhythm", "descale", "Descale"),
+                        json!({"parent": "thing:kettle"}),
+                    ),
+                )
                 .await
                 .expect("add ok"),
         );
@@ -949,25 +960,24 @@ mod tests {
     /// at the root.
     #[test]
     fn a_creation_with_no_parent_sits_under_the_calling_bot_except_where_it_must_not() {
-        let place = |args: AddEntityArgs, kind: EntityKind, caller: &str| {
-            let placed = effective_parent(&args, Some(kind), &EntityId(caller.into()), true);
+        let place = |args: serde_json::Value, kind: EntityKind, caller: &str| {
+            let placed = effective_parent(
+                &serde_json::from_value(args.clone()).expect("the arguments parse"),
+                Some(kind),
+                &EntityId(caller.into()),
+                true,
+            );
             (placed.parent.map(|parent| parent.0), placed.defaulted)
         };
         let bell = || add_args("thing", "brass-bell", "Brass Bell");
         let under_marge = (Some("bot:marge".to_string()), true);
         assert_eq!(place(bell(), EntityKind::THING, "bot:marge"), under_marge);
-        let named = AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..bell()
-        };
+        let named = with_args(bell(), json!({"parent": "thing:kettle"}));
         assert_eq!(
             place(named, EntityKind::THING, "bot:marge"),
             (Some("thing:kettle".to_string()), false)
         );
-        let root = AddEntityArgs {
-            root: Some(true),
-            ..bell()
-        };
+        let root = with_args(bell(), json!({"root": true}));
         assert_eq!(place(root, EntityKind::THING, "bot:marge"), (None, false));
         for kind in [EntityKind::RHYTHM, EntityKind::PROMISE] {
             assert_eq!(place(bell(), kind, "bot:marge"), (None, false));
@@ -986,12 +996,13 @@ mod tests {
         ensure(&jojobot, "thing:kettle").await;
         let refused = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    root: Some(true),
-                    parent: Some("thing:kettle".into()),
-                    sid: Some(sid),
-                    ..add_args("thing", "red-bike", "Red Bike")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("thing", "red-bike", "Red Bike"),
+                        json!({"root": true,"parent": "thing:kettle","sid": sid}),
+                    ),
+                )
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -1027,10 +1038,13 @@ mod tests {
 
         let missing = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    parent: Some("thing:no-such-bike".into()),
-                    ..add_args("thing", "tau", "Tau")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("thing", "tau", "Tau"),
+                        json!({"parent": "thing:no-such-bike"}),
+                    ),
+                )
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -1057,10 +1071,13 @@ mod tests {
 
         let itself = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    parent: Some("thing:sigma".into()),
-                    ..add_args("thing", "sigma", "Sigma")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("thing", "sigma", "Sigma"),
+                        json!({"parent": "thing:sigma"}),
+                    ),
+                )
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -1079,14 +1096,10 @@ mod tests {
         // is pinned shut here rather than only described.
         let forced = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    parent: Some("thing:no-such-bike".into()),
-                    override_token: Some(guard::override_token(
+                .call("add_entity", with_args(add_args("thing", "tau", "Tau"), json!({"parent": "thing:no-such-bike","override_token": guard::override_token(
                         &EntityId::person("thing:no-such-bike"),
                         &[],
-                    )),
-                    ..add_args("thing", "tau", "Tau")
-                }))
+                    )})))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -1100,7 +1113,7 @@ mod tests {
         // two above pass on a build that never offers one at all.
         let near_miss = json_of(
             &jojobot
-                .add_entity(Parameters(add_args("thing", "kettl", "Kettl")))
+                .call("add_entity", add_args("thing", "kettl", "Kettl"))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -1124,10 +1137,13 @@ mod tests {
             .to_string();
         let forced = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    override_token: Some(token),
-                    ..add_args("thing", "kettl", "Kettl")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("thing", "kettl", "Kettl"),
+                        json!({"override_token": token}),
+                    ),
+                )
                 .await
                 .expect("add ok"),
         );
@@ -1142,11 +1158,10 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_kind_is_a_client_error() {
         let err = handler()
-            .add_entity(Parameters(add_args(
-                "receipt",
-                "some-slug",
-                "An unknown kind",
-            )))
+            .call(
+                "add_entity",
+                add_args("receipt", "some-slug", "An unknown kind"),
+            )
             .await
             .expect_err("must reject an unknown kind");
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
@@ -1166,12 +1181,12 @@ mod tests {
     async fn a_blocked_add_returns_the_candidates_in_a_successful_result() {
         let jojobot = handler();
         jojobot
-            .add_entity(Parameters(add_args("person", "alpha", "Alpha")))
+            .call("add_entity", add_args("person", "alpha", "Alpha"))
             .await
             .expect("first add ok");
 
         let result = jojobot
-            .add_entity(Parameters(add_args("person", "alpha", "Alpha Two")))
+            .call("add_entity", add_args("person", "alpha", "Alpha Two"))
             .await
             .expect("the call succeeds; the guard answers in the body");
         let body = blocked(&result);
@@ -1183,13 +1198,7 @@ mod tests {
         // And nothing was written.
         let listed = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: Some("person".into()),
-                    parent: None,
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({"kind": "person"}))
                 .await
                 .expect("list ok"),
         );
@@ -1215,7 +1224,7 @@ mod tests {
         let jojobot = handler();
         let created = json_of(
             &jojobot
-                .add_entity(Parameters(add_args("bot", "gamma", "Gamma")))
+                .call("add_entity", add_args("bot", "gamma", "Gamma"))
                 .await
                 .expect("add_entity call ok"),
         );
@@ -1251,7 +1260,7 @@ mod tests {
         let jojobot = handler();
         let created = json_of(
             &jojobot
-                .add_entity(Parameters(add_args("bot", "sigma", "Sigma")))
+                .call("add_entity", add_args("bot", "sigma", "Sigma"))
                 .await
                 .expect("add_entity call ok"),
         );
@@ -1270,7 +1279,7 @@ mod tests {
     async fn standing_up_anything_but_a_bot_opens_no_box() {
         let jojobot = handler();
         jojobot
-            .add_entity(Parameters(add_args("person", "milhouse", "Milhouse")))
+            .call("add_entity", add_args("person", "milhouse", "Milhouse"))
             .await
             .expect("add_entity call ok");
         assert!(
@@ -1296,28 +1305,31 @@ mod tests {
             .unwrap_or_else(|| panic!("the refusal must carry the token it minted: {advice}"))
     }
 
-    async fn added(jojobot: &Jojobot, args: AddEntityArgs) -> serde_json::Value {
-        let sid = args.sid.clone();
+    async fn added(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+        let sid = args["sid"].as_str().map(str::to_string);
         let mut input = serde_json::json!({
-            "kind": args.kind,
-            "handle": args.handle,
-            "name": args.name,
-            "source": args.source,
-            "aliases": args.aliases,
-            "crm": args.crm,
-            "boot": args.boot,
-            "parent": args.parent,
-            "root": args.root,
-            "sets": args.sets,
-            "override_token": args.override_token,
-            "override_reason": args.override_reason,
-            "request_id": args.request_id,
-            "sid": args.sid,
+            "kind": args["kind"],
+            "handle": args["handle"],
+            "name": args["name"],
+            "source": args["source"],
+            "aliases": args["aliases"],
+            "crm": args["crm"],
+            "boot": args["boot"],
+            "parent": args["parent"],
+            "root": args["root"],
+            "sets": args["sets"],
+            "override_token": args["override_token"],
+            "override_reason": args["override_reason"],
+            "request_id": args["request_id"],
+            "sid": args["sid"],
         });
         let input = input.as_object_mut().expect("creation arguments");
         input.retain(|_, value| !value.is_null());
         let answer = jojobot
-            .add_entity_with_input(Parameters(args), input.clone())
+            .add_entity_with_input(
+                Parameters(serde_json::from_value(args).expect("the arguments parse")),
+                input.clone(),
+            )
             .await
             .expect("add_entity ok");
         delivered(jojobot, answer, sid.as_deref(), "add_entity").await
@@ -1334,10 +1346,10 @@ mod tests {
     ) -> serde_json::Value {
         let refused = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    sid: Some(sid.into()),
-                    ..add_args("place", handle, name)
-                }))
+                .call(
+                    "add_entity",
+                    with_args(add_args("place", handle, name), json!({"sid": sid})),
+                )
                 .await
                 .expect("add_entity ok"),
         );
@@ -1345,11 +1357,10 @@ mod tests {
         let token = token_in(refused["how_to_proceed"].as_str().expect("advice"));
         added(
             jojobot,
-            AddEntityArgs {
-                override_token: Some(token),
-                sid: Some(sid.into()),
-                ..add_args("place", handle, name)
-            },
+            with_args(
+                add_args("place", handle, name),
+                json!({"override_token": token,"sid": sid}),
+            ),
         )
         .await
     }
@@ -1377,10 +1388,13 @@ mod tests {
         let sid = writing_as(&jojobot);
         let plain = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    sid: Some(sid.clone()),
-                    ..add_args("place", "leftorium", "Leftorium")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("place", "leftorium", "Leftorium"),
+                        json!({"sid": sid.clone()}),
+                    ),
+                )
                 .await
                 .expect("add_entity ok"),
         );
@@ -1432,13 +1446,7 @@ mod tests {
     /// them to the session.
     async fn browsed(jojobot: &Jojobot, sid: &str, kind: &str) {
         let answer = jojobot
-            .list_entities(Parameters(crate::memory::list_entities::ListEntitiesArgs {
-                kind: Some(kind.into()),
-                parent: None,
-                offset: None,
-                sid: Some(sid.into()),
-                reship: None,
-            }))
+            .call("list_entities", json!({"kind": kind,"sid": sid}))
             .await
             .expect("list_entities ok");
         let shown = delivered(jojobot, answer, Some(sid), "list_entities").await;
@@ -1458,10 +1466,7 @@ mod tests {
     ) -> serde_json::Value {
         added(
             jojobot,
-            AddEntityArgs {
-                sid: Some(sid.into()),
-                ..add_args(kind, handle, name)
-            },
+            with_args(add_args(kind, handle, name), json!({"sid": sid})),
         )
         .await
     }
@@ -1541,10 +1546,13 @@ mod tests {
             created(&healthy, &sid, "place", "wonder-wharf", "Wonder Wharf").await;
             browsed(&healthy, &sid, "place").await;
             let Ok(answered) = blind
-                .add_entity(Parameters(AddEntityArgs {
-                    sid: Some(sid.clone()),
-                    ..add_args("place", "contract-wonder-road", "Wharf Road")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("place", "contract-wonder-road", "Wharf Road"),
+                        json!({"sid": sid.clone()}),
+                    ),
+                )
                 .await
             else {
                 continue;
@@ -1638,11 +1646,10 @@ mod tests {
     ) -> serde_json::Value {
         added(
             jojobot,
-            AddEntityArgs {
-                sid: Some(sid.into()),
-                parent: parent.map(str::to_string),
-                ..add_args(kind, handle, name)
-            },
+            with_args(
+                add_args(kind, handle, name),
+                json!({"sid": sid,"parent": parent.map(str::to_string)}),
+            ),
         )
         .await
     }
@@ -1767,14 +1774,10 @@ mod tests {
     async fn merged(jojobot: &Jojobot, sid: &str, duplicate: &str, survivor: &str) {
         let landed = json_of(
             &jojobot
-                .merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-                    request_id: None,
-                    duplicate: duplicate.into(),
-                    survivor: survivor.into(),
-                    reason: None,
-                    recorded_at: None,
-                    sid: Some(sid.into()),
-                }))
+                .call(
+                    "merge_entities",
+                    json!({"duplicate": duplicate,"survivor": survivor,"sid": sid}),
+                )
                 .await
                 .expect("merge ok"),
         );
@@ -1824,10 +1827,13 @@ mod tests {
         // husk, which makes the husk the most recently shown.
         browsed(&jojobot, &reader, "thing").await;
         jojobot
-            .recall(Parameters(crate::memory::recall::RecallArgs {
-                sid: Some(reader.clone()),
-                ..crate::memory::testing::recall_args("thing:teapot")
-            }))
+            .call(
+                "recall",
+                with_args(
+                    crate::memory::testing::recall_args("thing:teapot"),
+                    json!({"sid": reader.clone()}),
+                ),
+            )
             .await
             .expect("recall ok");
         let asked = created(
@@ -1866,13 +1872,7 @@ mod tests {
             async move {
                 json_of(
                     &jojobot
-                        .list_entities(Parameters(crate::memory::list_entities::ListEntitiesArgs {
-                            kind: Some("place".into()),
-                            parent: None,
-                            sid,
-                            offset: None,
-                            reship: None,
-                        }))
+                        .call("list_entities", json!({"kind": "place","sid": sid}))
                         .await
                         .expect("list_entities ok"),
                 )
@@ -1905,26 +1905,23 @@ mod tests {
         capture_as(
             &jojobot,
             &assistant,
-            CaptureArgs {
-                sets: Some([("reports_to".into(), "bot:assistant".into())].into()),
-                ..capture_args("bot:omega", "Omega reports to the assistant")
-            },
+            with_args(
+                capture_args("bot:omega", "Omega reports to the assistant"),
+                json!({"sets": {"reports_to": "bot:assistant"}}),
+            ),
         )
         .await;
-        let placing = |sid: String| AddEntityArgs {
-            sid: Some(sid),
-            sets: Some(
-                [("reports_to".to_string(), "bot:omega".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..add_args("bot", "sigma", "Sigma")
+        let placing = |sid: String| {
+            with_args(
+                add_args("bot", "sigma", "Sigma"),
+                json!({"sid": sid,"sets": {"reports_to": "bot:omega"}}),
+            )
         };
 
         // `TEST_SID` is bot:otto, who cannot adopt.
         let refused = blocked(
             &jojobot
-                .add_entity(Parameters(placing(TEST_SID.into())))
+                .call("add_entity", placing(TEST_SID.into()))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -1937,13 +1934,7 @@ mod tests {
         );
         let after = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: Some("bot".into()),
-                    parent: None,
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({"kind": "bot"}))
                 .await
                 .expect("list ok"),
         );
@@ -1956,7 +1947,7 @@ mod tests {
         let omega = as_bot(&jojobot, "omega");
         let landed = json_of(
             &jojobot
-                .add_entity(Parameters(placing(omega.clone())))
+                .call("add_entity", placing(omega.clone()))
                 .await
                 .expect("add ok"),
         );
@@ -1965,11 +1956,13 @@ mod tests {
         assert_eq!(held["reports_to"], "bot:omega", "{held}");
         let below = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    sid: Some(omega),
-                    sets: Some([("reports_to".into(), "bot:sigma".into())].into()),
-                    ..add_args("bot", "gamma", "Gamma")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("bot", "gamma", "Gamma"),
+                        json!({"sid": omega,"sets": {"reports_to": "bot:sigma"}}),
+                    ),
+                )
                 .await
                 .expect("create under a report"),
         );
@@ -1994,22 +1987,23 @@ mod tests {
             capture_as(
                 &jojobot,
                 &assistant,
-                CaptureArgs {
-                    sets: Some([("reports_to".into(), "bot:assistant".into())].into()),
-                    ..capture_args(bot, "reports to the assistant")
-                },
+                with_args(
+                    capture_args(bot, "reports to the assistant"),
+                    json!({"sets": {"reports_to": "bot:assistant"}}),
+                ),
             )
             .await;
         }
-        let placing = |sid: String| AddEntityArgs {
-            sid: Some(sid),
-            sets: Some([("reports_to".to_string(), "bot:omega".to_string())].into()),
-            ..add_args("bot", "sigma", "Sigma")
+        let placing = |sid: String| {
+            with_args(
+                add_args("bot", "sigma", "Sigma"),
+                json!({"sid": sid,"sets": {"reports_to": "bot:omega"}}),
+            )
         };
 
         let refused = blocked(
             &jojobot
-                .add_entity(Parameters(placing(as_bot(&jojobot, "bart"))))
+                .call("add_entity", placing(as_bot(&jojobot, "bart")))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -2023,7 +2017,7 @@ mod tests {
 
         let landed = json_of(
             &jojobot
-                .add_entity(Parameters(placing(as_bot(&jojobot, "omega"))))
+                .call("add_entity", placing(as_bot(&jojobot, "omega")))
                 .await
                 .expect("add ok"),
         );
@@ -2048,24 +2042,21 @@ mod tests {
         // Named apart from its slug, so the ordinary same-name screen has
         // nothing to say about the new bot that takes the freed handle.
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                sid: Some(TEST_SID.into()),
-                ..add_args("bot", "omega", "The Original")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("bot", "omega", "The Original"),
+                    json!({"sid": TEST_SID}),
+                ),
+            )
             .await
             .expect("add ok");
         let renamed = json_of(
             &jojobot
-                .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
-                    request_id: None,
-                    handle: "bot:omega".into(),
-                    to: "bot:delta".into(),
-                    parent: None,
-                    recorded_at: None,
-                    override_token: None,
-                    override_reason: None,
-                    sid: Some(TEST_SID.into()),
-                }))
+                .call(
+                    "rename_entity",
+                    json!({"handle": "bot:omega","to": "bot:delta","sid": TEST_SID}),
+                )
                 .await
                 .expect("rename ok"),
         );
@@ -2075,18 +2066,20 @@ mod tests {
             Some(
                 [("thought_capacity".to_string(), "5".to_string())]
                     .into_iter()
-                    .collect(),
+                    .collect::<std::collections::BTreeMap<String, String>>(),
             )
         };
 
         // The renamed bot sets a ceiling on a NEW bot at its old handle.
         let created = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    sid: Some(delta.clone()),
-                    sets: ceiling(),
-                    ..add_args("bot", "omega", "The Spare")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("bot", "omega", "The Spare"),
+                        json!({"sid": delta.clone(),"sets": ceiling()}),
+                    ),
+                )
                 .await
                 .expect("add ok"),
         );
@@ -2096,11 +2089,13 @@ mod tests {
         // The pair: the same bot setting its OWN ceiling is still refused.
         let own = blocked(
             &jojobot
-                .capture(Parameters(CaptureArgs {
-                    sid: Some(delta),
-                    fields: ceiling(),
-                    ..capture_args("bot:delta", "raising my own ceiling")
-                }))
+                .call(
+                    "capture",
+                    with_args(
+                        capture_args("bot:delta", "raising my own ceiling"),
+                        json!({"sid": delta,"fields": ceiling()}),
+                    ),
+                )
                 .await
                 .expect("a refusal is an answer"),
         );
@@ -2122,20 +2117,17 @@ mod tests {
         // The legacy row: alpha's manager is text naming `bot:sigma`, which does
         // not exist. The guard refuses this write, so it is staged past it.
         served.fields_past_the_guard("bot:alpha", &[("reports_to", "bot:sigma")]);
-        let placing = |sid: String| AddEntityArgs {
-            sid: Some(sid),
-            sets: Some(
-                [("reports_to".to_string(), "bot:omega".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..add_args("bot", "sigma", "Sigma")
+        let placing = |sid: String| {
+            with_args(
+                add_args("bot", "sigma", "Sigma"),
+                json!({"sid": sid,"sets": {"reports_to": "bot:omega"}}),
+            )
         };
 
         let omega = as_bot(&jojobot, "omega");
         let refused = blocked(
             &jojobot
-                .add_entity(Parameters(placing(omega)))
+                .call("add_entity", placing(omega))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -2151,13 +2143,7 @@ mod tests {
         );
         let after = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: Some("bot".into()),
-                    parent: None,
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({"kind": "bot"}))
                 .await
                 .expect("list ok"),
         );
@@ -2168,24 +2154,22 @@ mod tests {
 
         // **The route works.** The bot is made with no manager, and then, as
         // itself, it is placed under the bot that wanted it there.
-        let bare = AddEntityArgs {
-            sid: Some(as_bot(&jojobot, "omega")),
-            ..add_args("bot", "sigma", "Sigma")
-        };
-        let made = json_of(&jojobot.add_entity(Parameters(bare)).await.expect("add ok"));
+        let bare = with_args(
+            add_args("bot", "sigma", "Sigma"),
+            json!({"sid": as_bot(&jojobot, "omega")}),
+        );
+        let made = json_of(&jojobot.call("add_entity", bare).await.expect("add ok"));
         assert_ne!(made["status"], "blocked", "made with no manager: {made}");
         let as_itself = as_bot(&jojobot, "sigma");
         let placed = json_of(
             &jojobot
-                .capture(Parameters(CaptureArgs {
-                    sid: Some(as_itself),
-                    sets: Some(
-                        [("reports_to".to_string(), "bot:omega".to_string())]
-                            .into_iter()
-                            .collect(),
+                .call(
+                    "capture",
+                    with_args(
+                        capture_args("bot:sigma", "sigma reports to omega"),
+                        json!({"sid": as_itself,"sets": {"reports_to": "bot:omega"}}),
                     ),
-                    ..capture_args("bot:sigma", "sigma reports to omega")
-                }))
+                )
                 .await
                 .expect("capture ok"),
         );
@@ -2203,7 +2187,7 @@ mod tests {
 
         let bare = json_of(
             &jojobot
-                .add_entity(Parameters(add_args("person", "bart", "Bart")))
+                .call("add_entity", add_args("person", "bart", "Bart"))
                 .await
                 .expect("add ok"),
         );
@@ -2216,14 +2200,13 @@ mod tests {
 
         let with_sets = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    sets: Some(
-                        [("mood".to_string(), "cheerful".to_string())]
-                            .into_iter()
-                            .collect(),
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("person", "lisa", "Lisa"),
+                        json!({"sets": {"mood": "cheerful"}}),
                     ),
-                    ..add_args("person", "lisa", "Lisa")
-                }))
+                )
                 .await
                 .expect("add ok"),
         );
@@ -2266,7 +2249,7 @@ mod tests {
 
         let bot = json_of(
             &jojobot
-                .add_entity(Parameters(add_args("bot", "sigma", "Sigma")))
+                .call("add_entity", add_args("bot", "sigma", "Sigma"))
                 .await
                 .expect("add ok"),
         );
@@ -2284,7 +2267,7 @@ mod tests {
 
         let person = json_of(
             &jojobot
-                .add_entity(Parameters(add_args("person", "lisa", "Lisa")))
+                .call("add_entity", add_args("person", "lisa", "Lisa"))
                 .await
                 .expect("add ok"),
         );
@@ -2305,7 +2288,7 @@ mod tests {
         writing_as(&blind);
 
         let refused = blind
-            .add_entity(Parameters(add_args("person", "lisa", "Lisa")))
+            .call("add_entity", add_args("person", "lisa", "Lisa"))
             .await;
         assert!(refused.is_err(), "the failed read refuses the call");
         let made = healthy
@@ -2327,10 +2310,10 @@ mod tests {
                 serde_json::json!({}),
                 serde_json::json!({"rule_seats": "3"}),
             ] {
-                let answer = json_of(&jojobot.add_entity(Parameters(serde_json::from_value(serde_json::json!({
+                let answer = json_of(&jojobot.call("add_entity", serde_json::json!({
                     "kind": kind, "handle": "sigma", "name": "Sigma", "source": "user-named",
                     "sid": TEST_SID, "aliases": many, "sets": sets
-                })).unwrap())).await.unwrap());
+                })).await.unwrap());
                 assert_eq!(answer["status"], "blocked", "{answer}");
                 assert_eq!(answer["wrote"], false, "{answer}");
                 assert_eq!(answer["refusal_code"], "ThingTooLarge", "{answer}");
@@ -2346,13 +2329,13 @@ mod tests {
         ] {
             let answer = json_of(
                 &jojobot
-                    .add_entity(Parameters(
-                        serde_json::from_value(serde_json::json!({
+                    .call(
+                        "add_entity",
+                        serde_json::json!({
                             "kind": "bot", "handle": slug, "name": slug, "source": "user-named",
                             "sid": TEST_SID, "aliases": aliases, "sets": sets
-                        }))
-                        .unwrap(),
-                    ))
+                        }),
+                    )
                     .await
                     .unwrap(),
             );

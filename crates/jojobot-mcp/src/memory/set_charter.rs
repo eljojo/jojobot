@@ -170,8 +170,10 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::recall_args;
+    use serde_json::json;
 
     /// **The description says the boot ceiling holds a charter**, so a caller
     /// learns that a long one is refused, and by what, before it sends one.
@@ -201,12 +203,7 @@ mod tests {
 
         let written = json_of(
             &jojobot
-                .set_charter(Parameters(SetCharterArgs {
-                    request_id: None,
-                    bot: "gamma".into(),
-                    prose: "  Holds the plan. Does not implement.  ".into(),
-                    sid: Some(crate::harness::TEST_SID.into()),
-                }))
+                .call("set_charter", json!({"bot": "gamma","prose": "  Holds the plan. Does not implement.  ","sid": crate::harness::TEST_SID}))
                 .await
                 .expect("set_charter ok"),
         );
@@ -246,11 +243,13 @@ mod tests {
         // the rules forbid.
         let followed = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    prose: Some(true),
-                    sid: Some(TEST_SID.to_string()),
-                    ..recall_args("bot:gamma")
-                }))
+                .call(
+                    "recall",
+                    with_args(
+                        recall_args("bot:gamma"),
+                        json!({"prose": true,"sid": TEST_SID.to_string()}),
+                    ),
+                )
                 .await
                 .expect("the call the answer names is one a caller may make"),
         );
@@ -281,12 +280,7 @@ mod tests {
         // and the miss wears the same blocked shape every other absence does.
         let missed = blocked(
             &jojobot
-                .set_charter(Parameters(SetCharterArgs {
-                    request_id: None,
-                    bot: "nobody".into(),
-                    prose: "a charter for nobody".into(),
-                    sid: Some(crate::harness::TEST_SID.into()),
-                }))
+                .call("set_charter", json!({"bot": "nobody","prose": "a charter for nobody","sid": crate::harness::TEST_SID}))
                 .await
                 .expect("an unknown bot is an answer, not a protocol failure"),
         );

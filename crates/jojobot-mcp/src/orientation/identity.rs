@@ -945,10 +945,12 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
     use crate::memory::testing::*;
     use crate::session::testing::*;
+    use serde_json::json;
 
     /// **A role claim is never a rule, whatever it carries — the same
     /// exclusion the thought room already gets, on a different shape.** A
@@ -964,24 +966,7 @@ mod tests {
 
         let baseline = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: Some(false),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "gamma","brief": false}))
                 .await
                 .expect("start_here ok"),
         );
@@ -997,48 +982,17 @@ mod tests {
 
         for _ in 0..3 {
             jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("dev-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: Some(true),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma","brief": true}),
+                )
                 .await
                 .expect("start_here ok");
         }
 
         let after = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: Some(false),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "gamma","brief": false}))
                 .await
                 .expect("start_here ok"),
         );
@@ -1198,41 +1152,22 @@ mod tests {
         make_bot(&jojobot, "otto").await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                stale_after: Some("2026-04-01".into()),
-                // A boot only carries a marked rule (rule 306) — this test
-                // is about staleness, not about the cap.
-                fields: Some(
-                    [("starred".to_string(), "true".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("bot:otto", "checks the board before starting")
-            },
+            with_args(
+                capture_args("bot:otto", "checks the board before starting"),
+                json!({"stale_after": "2026-04-01",// A boot only carries a marked rule (rule 306) — this test
+// is about staleness, not about the cap.
+"fields": {"starred": "true"}}),
+            ),
         )
         .await;
 
         let stale_in = async |today: Option<&str>| {
             let booted = json_of(
                 &jojobot
-                    .start_here(Parameters(OrientArgs {
-                        agent: None,
-                        request_id: None,
-                        compacted: None,
-                        claim: None,
-                        bot: Some("otto".into()),
-                        today: today.map(str::to_string),
-                        resume: None,
-                        brief: Some(true),
-                        timezone: None,
-                        skill: None,
-                        section: None,
-                        sid: None,
-                        ask_for_code: None,
-                        challenge: None,
-                        code: None,
-                        offer_code: None,
-                    }))
+                    .call(
+                        "start_here",
+                        json!({"bot": "otto","today": today.map(str::to_string),"brief": true}),
+                    )
                     .await
                     .expect("the boot call is ok"),
             );
@@ -1272,29 +1207,16 @@ mod tests {
 
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                fields: Some(
-                    [("starred".to_string(), "true".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("bot:otto", "checks the board before starting")
-            },
+            with_args(
+                capture_args("bot:otto", "checks the board before starting"),
+                json!({"fields": {"starred": "true"}}),
+            ),
         )
         .await;
 
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                shape: Some("connection".into()),
-                object: Some("thing:battery".into()),
-                fields: Some(
-                    [("starred".to_string(), "true".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("bot:otto", "the kettle needs descaling")
-            },
+            with_args(capture_args("bot:otto", "the kettle needs descaling"), json!({"shape": "connection","object": "thing:battery","fields": {"starred": "true"}})),
         )
         .await;
 
@@ -1331,14 +1253,14 @@ mod tests {
         for n in 0..7 {
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    fields: (n < 2).then(|| {
+                with_args(
+                    capture_args("bot:gamma", &format!("rule number {n} binds this bot")),
+                    json!({"fields": (n < 2).then(|| {
                         [("starred".to_string(), "true".to_string())]
                             .into_iter()
-                            .collect()
-                    }),
-                    ..capture_args("bot:gamma", &format!("rule number {n} binds this bot"))
-                },
+                            .collect::<std::collections::BTreeMap<String, String>>()
+                    })}),
+                ),
             )
             .await;
         }
@@ -1382,19 +1304,17 @@ mod tests {
         for (n, purpose) in purposes.iter().enumerate() {
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    fields: Some(
-                        [("subject".to_string(), format!("rule {n}"))]
+                with_args(
+                    capture_args("bot:sigma", &format!("rule number {n} binds this bot")),
+                    json!({"fields": ([("subject".to_string(), format!("rule {n}"))]
                             .into_iter()
                             .chain(
                                 purpose
                                     .iter()
                                     .map(|purpose| ("purpose".to_string(), purpose.clone())),
                             )
-                            .collect(),
-                    ),
-                    ..capture_args("bot:sigma", &format!("rule number {n} binds this bot"))
-                },
+                            .collect::<std::collections::BTreeMap<_, _>>())}),
+                ),
             )
             .await;
         }
@@ -1534,31 +1454,14 @@ mod tests {
     async fn healing_opens_nothing_for_an_entity_that_is_not_a_bot() {
         let jojobot = handler();
         jojobot
-            .add_entity(Parameters(add_args("person", "milhouse", "Milhouse")))
+            .call("add_entity", add_args("person", "milhouse", "Milhouse"))
             .await
             .expect("add_entity call ok");
 
         // The one door refuses a non-bot handle outright, so the heal is never
         // reached with one…
         let err = jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                bot: Some("person:milhouse".into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: None,
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({"bot": "person:milhouse"}))
             .await
             .expect_err("this door boots bots");
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
@@ -1589,12 +1492,10 @@ mod tests {
         let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         jojobot
-            .set_charter(Parameters(SetCharterArgs {
-                request_id: None,
-                bot: "gamma".into(),
-                prose: "Holds the plan.".into(),
-                sid: Some(crate::harness::TEST_SID.into()),
-            }))
+            .call(
+                "set_charter",
+                json!({"bot": "gamma","prose": "Holds the plan.","sid": crate::harness::TEST_SID}),
+            )
             .await
             .expect("set_charter ok");
         seed_run(
@@ -1663,12 +1564,10 @@ mod tests {
         let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         jojobot
-            .set_charter(Parameters(SetCharterArgs {
-                request_id: None,
-                bot: "gamma".into(),
-                prose: "Holds the plan.".into(),
-                sid: Some(crate::harness::TEST_SID.into()),
-            }))
+            .call(
+                "set_charter",
+                json!({"bot": "gamma","prose": "Holds the plan.","sid": crate::harness::TEST_SID}),
+            )
             .await
             .expect("set_charter ok");
 
@@ -1939,7 +1838,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_rename_repair_keeps_boot_and_existing_mail_available() {
-        use crate::mailboxes::post_message::PostMessageArgs;
         use jojobot_adapters::testing::log_harness::LogHarness;
         use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 
@@ -1948,33 +1846,26 @@ mod tests {
         let jojobot = handler_on(&world);
         make_bot(&jojobot, "gamma").await;
         jojobot
-            .set_charter(Parameters(SetCharterArgs {
-                request_id: None,
-                bot: "gamma".into(),
-                prose: "Holds the plan.".into(),
-                sid: Some(writing_as(&jojobot)),
-            }))
+            .call(
+                "set_charter",
+                json!({"bot": "gamma","prose": "Holds the plan.","sid": writing_as(&jojobot)}),
+            )
             .await
             .expect("the charter is stored");
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                fields: Some([("starred".into(), "true".into())].into_iter().collect()),
-                ..capture_args("bot:gamma", "checks the board before starting")
-            },
+            with_args(
+                capture_args("bot:gamma", "checks the board before starting"),
+                json!({"fields": {"starred": "true"}}),
+            ),
         )
         .await;
         let writer = booted(&jojobot, "gamma").await;
         jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "gamma".into(),
-                body: "retained mail".into(),
-                sid: writer,
-                subject: None,
-                in_reply_to: None,
-                supersedes: None,
-            }))
+            .call(
+                "post_message",
+                json!({"to": "gamma","body": "retained mail","sid": writer}),
+            )
             .await
             .expect("the message is posted");
         jojobot
@@ -2014,11 +1905,10 @@ mod tests {
         let started = boot_answering(&jojobot, "sigma", sid::NEW).await;
         let mail = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: Some(true),
-                    new_only: None,
-                    sid: Some(started["session"]["sid"].as_str().unwrap().into()),
-                }))
+                .call(
+                    "read_mailbox",
+                    json!({"counts_only": true,"sid": started["session"]["sid"].as_str().unwrap()}),
+                )
                 .await
                 .expect("the boot's session can read existing mail"),
         );
@@ -2038,21 +1928,11 @@ mod tests {
     /// the box for real rather than only recognizing it.
     #[tokio::test]
     async fn a_boot_after_an_incomplete_rename_finds_the_real_mail_not_a_fresh_empty_box() {
-        use crate::mailboxes::post_message::PostMessageArgs;
-
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
         let writer = booted(&jojobot, "gamma").await;
         jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "gamma".into(),
-                body: "mail that has to survive an incomplete rename".into(),
-                sid: writer,
-                subject: None,
-                in_reply_to: None,
-                supersedes: None,
-            }))
+            .call("post_message", json!({"to": "gamma","body": "mail that has to survive an incomplete rename","sid": writer}))
             .await
             .expect("post ok");
 
@@ -2078,11 +1958,7 @@ mod tests {
             .expect("the answer to the offer hands back a handle");
         let mail = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: Some(true),
-                    new_only: None,
-                    sid: Some(reader),
-                }))
+                .call("read_mailbox", json!({"counts_only": true,"sid": reader}))
                 .await
                 .expect("read_mailbox ok"),
         );
@@ -2112,22 +1988,14 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
         let sid = writing_as(&jojobot);
 
-        let rename_of = |handle: &str, to: &str, sid: &str| crate::memory::RenameEntityArgs {
-            request_id: None,
-            handle: handle.into(),
-            to: to.into(),
-            parent: None,
-            recorded_at: None,
-            override_token: None,
-            override_reason: None,
-            sid: Some(sid.into()),
-        };
+        let rename_of =
+            |handle: &str, to: &str, sid: &str| json!({"handle": handle,"to": to,"sid": sid});
         jojobot
-            .rename_entity(Parameters(rename_of("bot:gamma", "bot:sigma", &sid)))
+            .call("rename_entity", rename_of("bot:gamma", "bot:sigma", &sid))
             .await
             .expect("rename ok");
         jojobot
-            .rename_entity(Parameters(rename_of("bot:sigma", "bot:gamma", &sid)))
+            .call("rename_entity", rename_of("bot:sigma", "bot:gamma", &sid))
             .await
             .expect("rename ok");
 

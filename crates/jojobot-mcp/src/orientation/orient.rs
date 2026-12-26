@@ -1761,10 +1761,11 @@ fn claim_unavailable_way_forward(role: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
-    use crate::memory::DeclareTypeArgs;
     use crate::memory::testing::*;
+    use serde_json::json;
 
     /// **A claim that collides with a real store's own optimistic
     /// concurrency tells the caller to retry, not that the role is
@@ -1787,24 +1788,10 @@ mod tests {
 
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("dev-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1837,24 +1824,10 @@ mod tests {
 
         let booted = json_of(
             &blind
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("dev-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1881,24 +1854,7 @@ mod tests {
     async fn claim_outcome(jojobot: &Jojobot, bot: &str, role: &str) -> serde_json::Value {
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some(role.into()),
-                    timezone: None,
-                    bot: Some(bot.into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"claim": role,"bot": bot}))
                 .await
                 .expect("start_here ok"),
         );
@@ -1935,7 +1891,7 @@ mod tests {
         .expect("boot arguments");
         let body = json_of(
             &jojobot
-                .start_here(Parameters(args))
+                .call("start_here", args)
                 .await
                 .expect("the boot answers"),
         );
@@ -2022,54 +1978,30 @@ mod tests {
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
         jojobot
-            .set_charter(Parameters(SetCharterArgs {
-                request_id: None,
-                bot: "gamma".into(),
-                prose: "Small charter.".into(),
-                sid: Some(crate::harness::TEST_SID.into()),
-            }))
+            .call(
+                "set_charter",
+                json!({"bot": "gamma","prose": "Small charter.","sid": crate::harness::TEST_SID}),
+            )
             .await
             .expect("set_charter ok");
 
         for n in 0..jojobot_domain::text::CARRIED_RULES {
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    details: Some(format!("rule {n} reasoning: {}", "x".repeat(3_000))),
-                    // A boot only carries a marked rule (rule 306) — every
-                    // one of these has to be marked, or the cap would drop
-                    // some before the details-ranking below ever runs.
-                    fields: Some(
-                        [("starred".to_string(), "true".to_string())]
-                            .into_iter()
-                            .collect(),
-                    ),
-                    ..capture_args("bot:gamma", &format!("rule {n}"))
-                },
+                with_args(
+                    capture_args("bot:gamma", &format!("rule {n}")),
+                    json!({"details": format!("rule {n} reasoning: {}", "x".repeat(3_000)),// A boot only carries a marked rule (rule 306) — every
+// one of these has to be marked, or the cap would drop
+// some before the details-ranking below ever runs.
+"fields": {"starred": "true"}}),
+                ),
             )
             .await;
         }
 
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: Some(false),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "gamma","brief": false}))
                 .await
                 .expect("start_here ok"),
         );
@@ -2147,53 +2079,28 @@ mod tests {
             Some(
                 [("starred".to_string(), "true".to_string())]
                     .into_iter()
-                    .collect(),
+                    .collect::<std::collections::BTreeMap<String, String>>(),
             )
         };
         let empty = capture_ok(
             &jojobot,
-            CaptureArgs {
-                fields: starred(),
-                ..capture_args("bot:gamma", "an ordinary rule")
-            },
+            with_args(
+                capture_args("bot:gamma", "an ordinary rule"),
+                json!({"fields": starred()}),
+            ),
         )
         .await;
         let empty_address = address_of(&empty);
 
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                shape: Some("about".into()),
-                object: Some("person:milhouse".into()),
-                derived_from: Some(empty_address.clone()),
-                happened_at: Some("2026-01-05".into()),
-                stale_after: Some("2026-02-01".into()),
-                fields: starred(),
-                ..capture_args("bot:gamma", "a rule with every optional key set")
-            },
+            with_args(capture_args("bot:gamma", "a rule with every optional key set"), json!({"shape": "about","object": "person:milhouse","derived_from": empty_address.clone(),"happened_at": "2026-01-05","stale_after": "2026-02-01","fields": starred()})),
         )
         .await;
 
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: Some(false),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "gamma","brief": false}))
                 .await
                 .expect("start_here ok"),
         );
@@ -2251,49 +2158,30 @@ mod tests {
         let retiring = capture_ok(&jojobot, capture_args("bot:gamma", "an old instruction")).await;
         let retiring_address = address_of(&retiring);
         jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                status: Some("archived".into()),
-                details: Some("superseded, kept for history".into()),
-                ..update_args(&retiring_address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&retiring_address),
+                    json!({"status": "archived","details": "superseded, kept for history"}),
+                ),
+            )
             .await
             .expect("update ok");
 
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                // A boot only carries a marked rule (rule 306) — this test is
-                // about status filtering, not about the cap.
-                fields: Some(
-                    [("starred".to_string(), "true".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("bot:gamma", "the rule that still binds")
-            },
+            with_args(
+                capture_args("bot:gamma", "the rule that still binds"),
+                json!({// A boot only carries a marked rule (rule 306) — this test is
+// about status filtering, not about the cap.
+"fields": {"starred": "true"}}),
+            ),
         )
         .await;
 
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: Some(false),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "gamma","brief": false}))
                 .await
                 .expect("start_here ok"),
         );
@@ -2340,47 +2228,27 @@ mod tests {
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
         jojobot
-            .set_charter(Parameters(SetCharterArgs {
-                request_id: None,
-                bot: "gamma".into(),
-                prose: "x".repeat(12_000),
-                sid: Some(crate::harness::TEST_SID.into()),
-            }))
+            .call(
+                "set_charter",
+                json!({"bot": "gamma","prose": "x".repeat(12_000),"sid": crate::harness::TEST_SID}),
+            )
             .await
             .expect("set_charter ok");
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                details: Some(format!("rule 0 reasoning: {}", "x".repeat(4_000))),
-                // A boot only carries a marked rule (rule 306) — this test is
-                // about charter/details ranking against the ceiling, not
-                // about the cap. The unfiled rule keeps its warning in the floor.
-                fields: Some([("starred".to_string(), "true".to_string())].into()),
-                ..capture_args("bot:gamma", "rule 0")
-            },
+            with_args(
+                capture_args("bot:gamma", "rule 0"),
+                json!({"details": format!("rule 0 reasoning: {}", "x".repeat(4_000)),// A boot only carries a marked rule (rule 306) — this test is
+// about charter/details ranking against the ceiling, not
+// about the cap. The unfiled rule keeps its warning in the floor.
+"fields": {"starred": "true"}}),
+            ),
         )
         .await;
 
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: Some(false),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "gamma","brief": false}))
                 .await
                 .expect("start_here ok"),
         );
@@ -2494,24 +2362,7 @@ mod tests {
             .expect("the store keeps the prose");
 
         let result = jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                bot: Some("gamma".into()),
-                brief: Some(false),
-                skill: None,
-                section: None,
-                resume: None,
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({"bot": "gamma","brief": false}))
             .await;
 
         let booted = json_of(&result.expect("a floor that cannot fit still answers Ok today"));
@@ -2560,24 +2411,7 @@ mod tests {
         let jojobot = handler_bare();
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: Some(false),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"brief": false}))
                 .await
                 .expect("start_here ok"),
         );
@@ -2621,24 +2455,7 @@ mod tests {
         let jojobot = handler_bare();
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: Some(false),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"brief": false}))
                 .await
                 .expect("start_here ok"),
         );
@@ -2676,24 +2493,7 @@ mod tests {
             make_bot(&jojobot, &format!("{letter}{letter}{letter}")).await;
             let booted = json_of(
                 &jojobot
-                    .start_here(Parameters(OrientArgs {
-                        agent: None,
-                        request_id: None,
-                        compacted: None,
-                        claim: None,
-                        timezone: None,
-                        bot: None,
-                        brief: Some(false),
-                        skill: None,
-                        section: None,
-                        resume: None,
-                        sid: None,
-                        today: None,
-                        ask_for_code: None,
-                        challenge: None,
-                        code: None,
-                        offer_code: None,
-                    }))
+                    .call("start_here", json!({"brief": false}))
                     .await
                     .expect("start_here ok"),
             );
@@ -2736,15 +2536,10 @@ mod tests {
         for n in 0..4 {
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    details: Some(heavy.clone()),
-                    fields: Some(
-                        [("starred".to_string(), "true".to_string())]
-                            .into_iter()
-                            .collect(),
-                    ),
-                    ..capture_args("bot:gamma", &format!("rule number {n}"))
-                },
+                with_args(
+                    capture_args("bot:gamma", &format!("rule number {n}")),
+                    json!({"details": heavy.clone(),"fields": {"starred": "true"}}),
+                ),
             )
             .await;
         }
@@ -2776,35 +2571,16 @@ mod tests {
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
         jojobot
-            .set_charter(Parameters(SetCharterArgs {
-                request_id: None,
-                bot: "gamma".into(),
-                prose: "Small charter.".into(),
-                sid: Some(crate::harness::TEST_SID.into()),
-            }))
+            .call(
+                "set_charter",
+                json!({"bot": "gamma","prose": "Small charter.","sid": crate::harness::TEST_SID}),
+            )
             .await
             .expect("set_charter ok");
 
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: Some(false),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "gamma","brief": false}))
                 .await
                 .expect("start_here ok"),
         );
@@ -2846,11 +2622,11 @@ mod tests {
             Arc::new(|| Ok(())),
         ));
         // Anonymous: an empty State knows no bot to boot as.
-        let anonymous: crate::orientation::start_here::OrientArgs =
+        let anonymous: serde_json::Value =
             serde_json::from_value(serde_json::json!({})).expect("the arguments of a bare boot");
         let read = crate::harness::json_of(
             &unloaded
-                .start_here(rmcp::handler::server::wrapper::Parameters(anonymous))
+                .call("start_here", anonymous)
                 .await
                 .expect("the boot answers"),
         );
@@ -3074,23 +2850,12 @@ mod tests {
     async fn the_boots_vocabulary_names_no_origin_though_declaring_one_still_does() {
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
-        let field = || crate::memory::FieldArgs {
-            key: "cost".into(),
-            holds: None,
-            folds: None,
-            required: false,
-            one_of: None,
-        };
+        let field = || json!({"key": "cost","required": false});
         jojobot
-            .declare_type(Parameters(DeclareTypeArgs {
-                must: None,
-                request_id: None,
-                override_token: None,
-                override_reason: None,
-                name: "own-vocab-test".into(),
-                fields: vec![field()],
-                sid: Some(writing_as(&jojobot)),
-            }))
+            .call(
+                "declare_type",
+                json!({"name": "own-vocab-test","fields": [field()],"sid": writing_as(&jojobot)}),
+            )
             .await
             .expect("declare_type call ok");
 
@@ -3110,15 +2875,7 @@ mod tests {
 
         let declared = json_of(
             &jojobot
-                .declare_type(Parameters(DeclareTypeArgs {
-                    must: None,
-                    request_id: None,
-                    override_token: None,
-                    override_reason: None,
-                    name: "own-vocab-test".into(),
-                    fields: vec![field()],
-                    sid: Some(writing_as(&jojobot)),
-                }))
+                .call("declare_type", json!({"name": "own-vocab-test","fields": [field()],"sid": writing_as(&jojobot)}))
                 .await
                 .expect("declare_type call ok"),
         );
@@ -3315,24 +3072,7 @@ mod tests {
 
         let anonymous = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({}))
                 .await
                 .expect("start_here ok"),
         );
@@ -3394,24 +3134,7 @@ mod tests {
 
         let anonymous = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({}))
                 .await
                 .expect("start_here ok"),
         );
@@ -3455,14 +3178,7 @@ mod tests {
         make_bot(&jojobot, "delta").await;
         let landed = json_of(
             &jojobot
-                .merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-                    request_id: None,
-                    duplicate: "bot:delta".into(),
-                    survivor: "bot:gamma".into(),
-                    reason: None,
-                    recorded_at: None,
-                    sid: Some(writing_as(&jojobot)),
-                }))
+                .call("merge_entities", json!({"duplicate": "bot:delta","survivor": "bot:gamma","sid": writing_as(&jojobot)}))
                 .await
                 .expect("merge ok"),
         );
@@ -3470,24 +3186,7 @@ mod tests {
 
         let anonymous = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({}))
                 .await
                 .expect("start_here ok"),
         );
@@ -3520,14 +3219,10 @@ mod tests {
 
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                fields: Some(
-                    [("starred".to_string(), "true".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("bot:gamma", "a rule the writer chose to carry")
-            },
+            with_args(
+                capture_args("bot:gamma", "a rule the writer chose to carry"),
+                json!({"fields": {"starred": "true"}}),
+            ),
         )
         .await;
 
@@ -3539,24 +3234,7 @@ mod tests {
 
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: Some(false),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "gamma","brief": false}))
                 .await
                 .expect("start_here ok"),
         );
@@ -3605,14 +3283,10 @@ mod tests {
         for n in 0..jojobot_domain::text::CARRIED_RULES {
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    fields: Some(
-                        [("starred".to_string(), "true".to_string())]
-                            .into_iter()
-                            .collect(),
-                    ),
-                    ..capture_args("bot:gamma", &format!("starred rule {n}"))
-                },
+                with_args(
+                    capture_args("bot:gamma", &format!("starred rule {n}")),
+                    json!({"fields": {"starred": "true"}}),
+                ),
             )
             .await;
         }
@@ -3635,14 +3309,10 @@ mod tests {
         for n in 0..jojobot_domain::text::CARRIED_RULES - 1 {
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    fields: Some(
-                        [("starred".to_string(), "true".to_string())]
-                            .into_iter()
-                            .collect(),
-                    ),
-                    ..capture_args("bot:delta", &format!("starred rule {n}"))
-                },
+                with_args(
+                    capture_args("bot:delta", &format!("starred rule {n}")),
+                    json!({"fields": {"starred": "true"}}),
+                ),
             )
             .await;
         }
@@ -3737,24 +3407,7 @@ mod tests {
     async fn anonymous_boot(jojobot: &Jojobot) -> serde_json::Value {
         json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({}))
                 .await
                 .expect("start_here ok"),
         )
@@ -3784,24 +3437,7 @@ mod tests {
 
         let anonymous = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({}))
                 .await
                 .expect("start_here ok"),
         );
@@ -3898,24 +3534,7 @@ mod tests {
 
         let anonymous = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({}))
                 .await
                 .expect("start_here ok"),
         );
@@ -3968,12 +3587,10 @@ mod tests {
         .with_writes(world.writes.clone());
         make_bot(&healthy, "gamma").await;
         healthy
-            .set_charter(Parameters(SetCharterArgs {
-                request_id: None,
-                bot: "gamma".into(),
-                prose: "Holds the plan.".into(),
-                sid: Some(crate::harness::TEST_SID.into()),
-            }))
+            .call(
+                "set_charter",
+                json!({"bot": "gamma","prose": "Holds the plan.","sid": crate::harness::TEST_SID}),
+            )
             .await
             .expect("set_charter ok");
 
@@ -4038,9 +3655,9 @@ mod tests {
 /// list rather than two.
 #[cfg(test)]
 mod skills_are_indexed_not_shipped {
-    use super::*;
     use crate::harness::*;
     use crate::orientation::skills;
+    use serde_json::json;
 
     /// **A skill scoped to one bot is listed in that bot's boot and in no other
     /// boot, the anonymous one included — and any caller can still fetch it by
@@ -4069,24 +3686,7 @@ mod skills_are_indexed_not_shipped {
         );
         let anonymous = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    resume: None,
-                    skill: None,
-                    section: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({}))
                 .await
                 .expect("start_here answers"),
         );
@@ -4094,24 +3694,7 @@ mod skills_are_indexed_not_shipped {
 
         let fetched = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    resume: None,
-                    skill: Some("probe-for-gamma".into()),
-                    section: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"skill": "probe-for-gamma"}))
                 .await
                 .expect("start_here answers"),
         );
@@ -4130,24 +3713,7 @@ mod skills_are_indexed_not_shipped {
     async fn a_boot_names_the_skills_and_carries_none_of_their_bodies() {
         let booted = json_of(
             &handler()
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    resume: None,
-                    skill: None,
-                    section: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({}))
                 .await
                 .expect("start_here answers"),
         );
@@ -4196,24 +3762,7 @@ mod skills_are_indexed_not_shipped {
     async fn a_skill_body_is_fetched_by_name() {
         let body = json_of(
             &handler()
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    resume: None,
-                    skill: Some("recommend".into()),
-                    section: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"skill": "recommend"}))
                 .await
                 .expect("start_here answers"),
         );
@@ -4244,24 +3793,7 @@ mod skills_are_indexed_not_shipped {
         let jojobot = handler();
         let body = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("otto".into()),
-                    brief: None,
-                    skill: Some("recommend".into()),
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "otto","skill": "recommend"}))
                 .await
                 .expect("start_here answers"),
         );
@@ -4294,24 +3826,7 @@ mod skills_are_indexed_not_shipped {
     async fn an_unknown_skill_is_blocked_and_names_the_ones_that_exist() {
         let body = json_of(
             &handler()
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    resume: None,
-                    skill: Some("recomend".into()),
-                    section: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"skill": "recomend"}))
                 .await
                 .expect("start_here answers"),
         );

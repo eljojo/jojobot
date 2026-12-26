@@ -2,6 +2,8 @@
 //! and the room the blockers take.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 // ---------------------------------------------------------------------------
 // The shipped `ready` view: what can be started next.
@@ -119,13 +121,7 @@ async fn an_archived_dependency_blocks_and_is_named() {
     .await;
     assert_eq!(listed(&ready_view(&jojobot, None).await), ["work:phi"]);
     jojobot
-        .archive_entity(Parameters(ArchiveEntityArgs {
-            request_id: None,
-            handle: "work:sigma".into(),
-            reason: "no longer tracked".into(),
-            restore: None,
-            sid: Some(writing_as(&jojobot)),
-        }))
+        .call("archive_entity", json!({"handle": "work:sigma","reason": "no longer tracked","sid": writing_as(&jojobot)}))
         .await
         .expect("archive ok");
     let body = ready_view(&jojobot, None).await;
@@ -161,13 +157,10 @@ async fn an_ordinary_read_of_work_carries_no_readiness() {
     work_with(&jojobot, "work:sigma", &[("status", "next")]).await;
     let body = recall_json(
         &jojobot,
-        RecallArgs {
-            kind: Some("work".into()),
-            subject: None,
-            facts: None,
-            sid: Some(writing_as(&jojobot)),
-            ..recall_args("work:sigma")
-        },
+        with_args(
+            recall_args("work:sigma"),
+            json!({"kind": "work","subject": null,"facts": null,"sid": writing_as(&jojobot)}),
+        ),
     )
     .await;
     assert_eq!(listed(&body), ["work:sigma"], "{body}");
@@ -250,11 +243,10 @@ async fn a_dependency_finished_by_a_mapped_status_word_does_not_block() {
     assert_eq!(before["objects"][0]["ready"], false, "{before}");
     let mapped = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: Some([("status_word/shipped".to_string(), "done".to_string())].into()),
-            ..capture_args("topic:instance", "how this instance words its statuses")
-        },
+        with_args(
+            capture_args("topic:instance", "how this instance words its statuses"),
+            json!({"provenance": "testimony","sets": {"status_word/shipped": "done"}}),
+        ),
     )
     .await;
     assert_ne!(mapped["status"], "blocked", "{mapped}");
@@ -309,15 +301,15 @@ async fn one_blocker_larger_than_the_room_is_still_named() {
 /// A thing with its first fields, made through the surface.
 async fn thing_with(jojobot: &Jojobot, slug: &str, sets: &[(&str, &str)]) {
     let made = jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            sets: Some(
-                sets.iter()
+        .call(
+            "add_entity",
+            with_args(
+                add_args("thing", slug, slug),
+                json!({"sets": (sets.iter()
                     .map(|(key, value)| (key.to_string(), value.to_string()))
-                    .collect(),
+                    .collect::<std::collections::BTreeMap<_, _>>()),"sid": writing_as(jojobot)}),
             ),
-            sid: Some(writing_as(jojobot)),
-            ..add_args("thing", slug, slug)
-        }))
+        )
         .await
         .expect("add_entity call ok");
     let made = json_of(&made);
@@ -348,11 +340,7 @@ async fn the_blockers_share_the_ceiling_with_the_row_they_ride_on() {
         loop {
             let landed = json_of(
                 &jojobot
-                    .capture(Parameters(CaptureArgs {
-                        sets: Some([(format!("part_{grown}"), "x".repeat(part))].into()),
-                        sid: Some(writing_as(&jojobot)),
-                        ..capture_args("work:phi", "a part of the row")
-                    }))
+                    .call("capture", with_args(capture_args("work:phi", "a part of the row"), json!({"sets": {(format!("part_{grown}")): "x".repeat(part)},"sid": writing_as(&jojobot)})))
                     .await
                     .expect("capture call ok"),
             );
@@ -464,14 +452,7 @@ async fn paging_the_ready_view_walks_ready_work_only() {
         assert!(pages < 20, "the pages never ended: served {}", served.len());
         let part = recall_json(
             &jojobot,
-            RecallArgs {
-                view: Some("ready".into()),
-                subject: None,
-                offset: Some(offset as u32),
-                facts: None,
-                sid: Some(writing_as(&jojobot)),
-                ..recall_args("work:phi")
-            },
+            with_args(recall_args("work:phi"), json!({"view": "ready","subject": null,"offset": offset as u32,"facts": null,"sid": writing_as(&jojobot)})),
         )
         .await;
         let objects = listed(&part);
@@ -527,14 +508,7 @@ async fn the_plan_view_answers_a_whole_plan_in_one_call() {
 
     let body = recall_json(
         &jojobot,
-        RecallArgs {
-            view: Some("plan".into()),
-            parent: Some("project:atlas".into()),
-            subject: None,
-            facts: None,
-            sid: Some(writing_as(&jojobot)),
-            ..recall_args("work:kappa")
-        },
+        with_args(recall_args("work:kappa"), json!({"view": "plan","parent": "project:atlas","subject": null,"facts": null,"sid": writing_as(&jojobot)})),
     )
     .await;
 
@@ -589,13 +563,7 @@ async fn the_plan_note_is_true_of_a_finished_piece_named_by_subject() {
 
     let body = recall_json(
         &jojobot,
-        RecallArgs {
-            view: Some("plan".into()),
-            subject: Some("work:omega".into()),
-            facts: None,
-            sid: Some(writing_as(&jojobot)),
-            ..recall_args("work:omega")
-        },
+        with_args(recall_args("work:omega"), json!({"view": "plan","subject": "work:omega","facts": null,"sid": writing_as(&jojobot)})),
     )
     .await;
 
@@ -658,14 +626,7 @@ async fn a_record_address_is_no_subject_for_the_ready_view_and_selects_nothing_b
     for address in [&work_address, &person_address] {
         let listed_by_address = recall_json(
             &jojobot,
-            RecallArgs {
-                view: Some("ready".into()),
-                history_record: Some(address.clone()),
-                subject: None,
-                facts: None,
-                sid: Some(writing_as(&jojobot)),
-                ..recall_args("work:phi")
-            },
+            with_args(recall_args("work:phi"), json!({"view": "ready","history_record": address.clone(),"subject": null,"facts": null,"sid": writing_as(&jojobot)})),
         )
         .await;
         assert_eq!(

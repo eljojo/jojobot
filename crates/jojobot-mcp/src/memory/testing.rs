@@ -6,8 +6,10 @@
 //! Memory lives here.
 
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use jojobot_domain::memory::search::{EntityRef, RankedPage};
+use serde_json::json;
 use std::sync::Mutex;
 
 impl Default for SpySearch {
@@ -149,13 +151,8 @@ pub(crate) struct SpySearch {
     related_fails: bool,
 }
 
-pub(crate) fn capture_args(subject: &str, content: &str) -> CaptureArgs {
-    CaptureArgs {
-        subject: subject.into(),
-        content: content.into(),
-        sid: Some(crate::harness::TEST_SID.into()),
-        ..Default::default()
-    }
+pub(crate) fn capture_args(subject: &str, content: &str) -> serde_json::Value {
+    json!({"subject": subject,"content": content,"sid": crate::harness::TEST_SID})
 }
 
 /// **The whole-page query**: one handle, its records, no walk. What `recall`
@@ -163,20 +160,12 @@ pub(crate) fn capture_args(subject: &str, content: &str) -> CaptureArgs {
 ///
 /// **It asks for the records explicitly**, since they are off by default: a
 /// case that asserts on what a claim SAYS has to ask for the claim.
-pub(crate) fn recall_args(subject: &str) -> RecallArgs {
-    RecallArgs {
-        subject: Some(subject.into()),
-        facts: Some(true),
-        ..Default::default()
-    }
+pub(crate) fn recall_args(subject: &str) -> serde_json::Value {
+    json!({"subject": subject,"facts": true})
 }
 
-pub(crate) fn update_args(address: &str) -> UpdateFactArgs {
-    UpdateFactArgs {
-        address: address.into(),
-        sid: Some(crate::harness::TEST_SID.into()),
-        ..Default::default()
-    }
+pub(crate) fn update_args(address: &str) -> serde_json::Value {
+    json!({"address": address,"sid": crate::harness::TEST_SID})
 }
 
 /// Make sure a handle names an entity, so the write guard's **existence
@@ -187,25 +176,9 @@ pub(crate) async fn ensure(jojobot: &Jojobot, handle: &str) {
     let kind = id.kind().expect("test handles are well-formed");
     add_fixture(
         jojobot,
-        AddEntityArgs {
-            receipt_input: None,
-            request_id: None,
-            kind: kind.as_token().into(),
-            handle: id.slug().into(),
-            name: id.slug().into(),
-            aliases: None,
-            source: "test-fixture".into(),
-            crm: None,
-            boot: None,
-            parent: None,
-            root: None,
-            sets: None,
-            override_token: None,
-            override_reason: None,
-            // The handler's own registry, for the same reason `make_bot` uses
-            // it: a bare-registry test must be able to provision a subject.
-            sid: Some(crate::harness::writing_as(jojobot)),
-        },
+        json!({"kind": kind.as_token(),"handle": id.slug(),"name": id.slug(),"source": "test-fixture",// The handler's own registry, for the same reason `make_bot` uses
+// it: a bare-registry test must be able to provision a subject.
+"sid": crate::harness::writing_as(jojobot)}),
     )
     .await;
 }
@@ -217,10 +190,10 @@ pub(crate) async fn ensure_as(jojobot: &Jojobot, sid: &str, handle: &str) {
     let kind = id.kind().expect("test handles are well-formed");
     add_fixture(
         jojobot,
-        AddEntityArgs {
-            sid: Some(sid.to_string()),
-            ..add_args(kind.as_token(), id.slug(), id.slug())
-        },
+        with_args(
+            add_args(kind.as_token(), id.slug(), id.slug()),
+            json!({"sid": sid.to_string()}),
+        ),
     )
     .await;
 }
@@ -232,25 +205,9 @@ pub(crate) async fn ensure_as(jojobot: &Jojobot, sid: &str, handle: &str) {
 /// so the refusal is lifted with the token it minted and a reason. Any other
 /// refusal is left as it came: an add that comes back blocked means the thing
 /// is already there.
-pub(crate) async fn add_fixture(jojobot: &Jojobot, args: AddEntityArgs) {
+pub(crate) async fn add_fixture(jojobot: &Jojobot, args: serde_json::Value) {
     let result = jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            receipt_input: None,
-            override_token: args.override_token.clone(),
-            override_reason: args.override_reason.clone(),
-            request_id: args.request_id.clone(),
-            kind: args.kind.clone(),
-            handle: args.handle.clone(),
-            name: args.name.clone(),
-            aliases: args.aliases.clone(),
-            source: args.source.clone(),
-            crm: args.crm.clone(),
-            boot: args.boot.clone(),
-            parent: args.parent.clone(),
-            root: args.root,
-            sets: args.sets.clone(),
-            sid: args.sid.clone(),
-        }))
+        .call("add_entity", args.clone())
         .await
         .expect("add_entity call ok");
     let body = json_of(&result);
@@ -266,11 +223,7 @@ pub(crate) async fn add_fixture(jojobot: &Jojobot, args: AddEntityArgs) {
     let from = advice.find(marker).expect("the refusal names its token") + marker.len();
     let token = &advice[from..from + advice[from..].find('"').expect("the token ends")];
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            override_token: Some(token.to_string()),
-            override_reason: Some("a fixture of the same family".into()),
-            ..args
-        }))
+        .call("add_entity", with_args(args, json!({"override_token": token.to_string(),"override_reason": "a fixture of the same family"})))
         .await
         .expect("add_entity call ok");
 }
@@ -279,27 +232,20 @@ pub(crate) async fn add_fixture(jojobot: &Jojobot, args: AddEntityArgs) {
 pub(crate) async fn capture_as(
     jojobot: &Jojobot,
     sid: &str,
-    args: CaptureArgs,
+    args: serde_json::Value,
 ) -> serde_json::Value {
-    capture_ok(
-        jojobot,
-        CaptureArgs {
-            sid: Some(sid.to_string()),
-            ..args
-        },
-    )
-    .await
+    capture_ok(jojobot, with_args(args, json!({"sid": sid.to_string()}))).await
 }
 
 /// Capture through the handler, expecting the guard to wave it through —
 /// provisioning the subject and any edge object first, because every write
 /// that names an entity now requires one that exists.
-pub(crate) async fn capture_ok(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
-    ensure(jojobot, &args.subject).await;
-    if let Some(object) = args.object.as_deref() {
+pub(crate) async fn capture_ok(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+    ensure(jojobot, args["subject"].as_str().expect("a subject")).await;
+    if let Some(object) = args["object"].as_str() {
         ensure(jojobot, object).await;
     }
-    let result = jojobot.capture(Parameters(args)).await.expect("capture ok");
+    let result = jojobot.call("capture", args).await.expect("capture ok");
     let body = json_of(&result);
     assert_ne!(body["status"], "blocked", "the guard blocked: {body}");
     body
@@ -309,7 +255,7 @@ pub(crate) async fn capture_ok(jojobot: &Jojobot, args: CaptureArgs) -> serde_js
 pub(crate) async fn fields_of(jojobot: &Jojobot, subject: &str) -> serde_json::Value {
     let body = json_of(
         &jojobot
-            .recall(Parameters(recall_args(subject)))
+            .call("recall", recall_args(subject))
             .await
             .expect("recall ok"),
     );
@@ -324,48 +270,12 @@ pub(crate) fn address_of(fact: &serde_json::Value) -> String {
         .to_string()
 }
 
-pub(crate) fn add_args(kind: &str, handle: &str, name: &str) -> AddEntityArgs {
-    AddEntityArgs {
-        receipt_input: None,
-        request_id: None,
-        kind: kind.into(),
-        handle: handle.into(),
-        name: name.into(),
-        aliases: None,
-        source: "user-named".into(),
-        crm: None,
-        boot: None,
-        parent: None,
-        root: None,
-        sets: None,
-        override_token: None,
-        override_reason: None,
-        sid: Some(crate::harness::TEST_SID.into()),
-    }
+pub(crate) fn add_args(kind: &str, handle: &str, name: &str) -> serde_json::Value {
+    json!({"kind": kind,"handle": handle,"name": name,"source": "user-named","sid": crate::harness::TEST_SID})
 }
 
-pub(crate) fn search_args() -> SearchArgs {
-    SearchArgs {
-        details: None,
-        review_marks: None,
-        answers_type: None,
-        query: None,
-        kind: None,
-        status: None,
-        provenance: None,
-        standing: None,
-        subject: None,
-        edge: None,
-        include_mail: None,
-        include_links: None,
-        include_history: None,
-        limit: None,
-        offset: None,
-        clock: None,
-        sid: None,
-        reship: None,
-        fits_type: None,
-    }
+pub(crate) fn search_args() -> serde_json::Value {
+    json!({})
 }
 
 /// **Why a store write fails**, for [`Down::WritesAfter`]: a store that could not
@@ -635,24 +545,10 @@ pub(crate) async fn a_claimed_role(jojobot: &Jojobot) -> String {
     make_bot(jojobot, "gamma").await;
     let booted = json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: Some("dev-dispatch".into()),
-                timezone: None,
-                bot: Some("gamma".into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: None,
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call(
+                "start_here",
+                json!({"claim": "dev-dispatch","bot": "gamma"}),
+            )
             .await
             .expect("start_here ok"),
     );
@@ -688,16 +584,10 @@ pub(crate) async fn a_role_and_an_ordinary_claim_under_a_former_handle(
     let owner = crate::harness::as_bot(jojobot, "gamma");
     let renamed = json_of(
         &jojobot
-            .rename_entity(Parameters(RenameEntityArgs {
-                request_id: None,
-                handle: "role:dev-dispatch".into(),
-                to: "role:dev-desk".into(),
-                parent: None,
-                recorded_at: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(owner),
-            }))
+            .call(
+                "rename_entity",
+                json!({"handle": "role:dev-dispatch","to": "role:dev-desk","sid": owner}),
+            )
             .await
             .expect("rename ok"),
     );
@@ -749,18 +639,13 @@ async fn a_repeated_set_does_not_rewrite_a_shape_changed_between_its_reads() {
     let sid = sid_of(&boot(&jojobot, "gamma").await).expect("gamma boots");
     ensure(&jojobot, "person:alpha").await;
     let setting = |agent: &str| {
-        serde_json::from_value::<UpdateEntityArgs>(serde_json::json!({
+        serde_json::from_value::<serde_json::Value>(serde_json::json!({
             "handle": "person:alpha", "sets": {"agent": agent}, "sid": sid
         }))
         .unwrap()
     };
     for agent in ["a0", "a1"] {
-        let receipt = json_of(
-            &jojobot
-                .update_entity(Parameters(setting(agent)))
-                .await
-                .unwrap(),
-        );
+        let receipt = json_of(&jojobot.call("update_entity", setting(agent)).await.unwrap());
         assert_ne!(receipt["status"], "blocked", "{receipt}");
     }
     let before = world
@@ -815,12 +700,7 @@ async fn a_repeated_set_does_not_rewrite_a_shape_changed_between_its_reads() {
         }
     });
     let jojobot = jojobot.with_writes(hooked);
-    let receipt = json_of(
-        &jojobot
-            .update_entity(Parameters(setting("a3")))
-            .await
-            .unwrap(),
-    );
+    let receipt = json_of(&jojobot.call("update_entity", setting("a3")).await.unwrap());
     assert_ne!(receipt["status"], "blocked", "{receipt}");
     assert!(moved.load(std::sync::atomic::Ordering::SeqCst));
     let after = world.reads.recall(&address.home).unwrap();

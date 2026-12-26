@@ -31,7 +31,7 @@ async fn a_wrap_whose_release_fails_says_the_role_is_still_held_and_until_when()
 
     let held = json_of(
         &healthy
-            .recall(Parameters(recall_args("role:dev-dispatch")))
+            .call("recall", recall_args("role:dev-dispatch"))
             .await
             .expect("recall ok"),
     );

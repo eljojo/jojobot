@@ -2,6 +2,8 @@
 //! are withheld and counted, and a room says what aged out.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// **A session's chronology is recalled, and capture onto its handle
 /// stays refused — the read half and the protecting half proved in one
@@ -31,10 +33,7 @@ async fn a_sessions_chronology_is_recalled_and_capture_onto_it_stays_refused() {
 
     let found = recall_json(
         &jojobot,
-        RecallArgs {
-            sid: Some(sid.clone()),
-            ..recall_args(&handle)
-        },
+        with_args(recall_args(&handle), json!({"sid": sid.clone()})),
     )
     .await
     .to_string();
@@ -45,13 +44,16 @@ async fn a_sessions_chronology_is_recalled_and_capture_onto_it_stays_refused() {
 
     let refused = blocked(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sid: Some(sid),
-                ..capture_args(
-                    &handle,
-                    "a claim about the run, not written through journal",
-                )
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args(
+                        &handle,
+                        "a claim about the run, not written through journal",
+                    ),
+                    json!({"sid": sid}),
+                ),
+            )
             .await
             .expect("capture answers rather than failing the protocol"),
     )
@@ -89,10 +91,10 @@ async fn a_bots_session_is_not_readable_by_a_different_bot() {
 
     let refused = blocked(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                sid: Some(other_sid),
-                ..recall_args(&handle)
-            }))
+            .call(
+                "recall",
+                with_args(recall_args(&handle), json!({"sid": other_sid})),
+            )
             .await
             .expect("recall answers rather than failing the protocol"),
     );
@@ -153,13 +155,10 @@ async fn browsing_runs_by_kind_finds_only_the_callers_own_and_counts_the_rest() 
 
     let answer = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: None,
-            kind: Some("session".into()),
-            prose: Some(true),
-            sid: Some(sid),
-            ..recall_args("unused")
-        },
+        with_args(
+            recall_args("unused"),
+            json!({"subject": null,"kind": "session","prose": true,"sid": sid}),
+        ),
     )
     .await;
     assert_ne!(answer["status"], "blocked", "{answer}");
@@ -215,11 +214,10 @@ async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
     }
     let answer = recall_json(
         &jojobot,
-        RecallArgs {
-            sid: Some(last_sid),
-            prose: Some(true),
-            ..recall_args(&wanted_handle)
-        },
+        with_args(
+            recall_args(&wanted_handle),
+            json!({"sid": last_sid,"prose": true}),
+        ),
     )
     .await;
     assert_ne!(answer["status"], "blocked", "{answer}");
@@ -249,28 +247,16 @@ async fn a_bots_room_read_says_what_aged_out_without_a_write() {
     ensure(&jojobot, bot).await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                    "1".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(bot, "capacity is one")
-        },
+        with_args(
+            capture_args(bot, "capacity is one"),
+            json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): "1"}}),
+        ),
     )
     .await;
 
     let old = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-            shape: Some("connection".into()),
-            object: Some("thing:the-couch".into()),
-            ..capture_args(bot, "the couch needs a leg fixed")
-        },
+        with_args(capture_args(bot, "the couch needs a leg fixed"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:the-couch"})),
     )
     .await;
     let old_address = address_of(&old);
@@ -346,10 +332,7 @@ async fn naming_a_run_withholds_nothing_and_a_browse_of_runs_still_counts_the_re
     seeded_journal_entry(&jojobot, &epsilon, "epsilon's own beat").await;
     let own_handle = format!("session:{own}");
 
-    let named = |subject: &str| RecallArgs {
-        sid: Some(gamma.clone()),
-        ..recall_args(subject)
-    };
+    let named = |subject: &str| with_args(recall_args(subject), json!({"sid": gamma.clone()}));
 
     // Its own run: shown, and nothing is withheld.
     let mine = recall_json(&jojobot, named(&own_handle)).await;
@@ -363,7 +346,7 @@ async fn naming_a_run_withholds_nothing_and_a_browse_of_runs_still_counts_the_re
     // anybody's runs.
     let refused = blocked(
         &jojobot
-            .recall(Parameters(named(&delta_runs[0])))
+            .call("recall", named(&delta_runs[0]))
             .await
             .expect("recall answers"),
     );
@@ -383,12 +366,10 @@ async fn naming_a_run_withholds_nothing_and_a_browse_of_runs_still_counts_the_re
     // counted.
     let browse = recall_json(
         &jojobot,
-        RecallArgs {
-            kind: Some("session".into()),
-            subject: None,
-            sid: Some(gamma.clone()),
-            ..recall_args("unused")
-        },
+        with_args(
+            recall_args("unused"),
+            json!({"kind": "session","subject": null,"sid": gamma.clone()}),
+        ),
     )
     .await;
     assert_eq!(
@@ -446,12 +427,11 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
     }
     let own_handle = format!("session:{own}");
 
-    let ask = |sid: Option<&str>, subject: Option<&str>, parent: Option<&str>| RecallArgs {
-        subject: subject.map(str::to_string),
-        kind: subject.is_none().then(|| "session".to_string()),
-        parent: parent.map(str::to_string),
-        sid: sid.map(str::to_string),
-        ..recall_args("unused")
+    let ask = |sid: Option<&str>, subject: Option<&str>, parent: Option<&str>| {
+        with_args(
+            recall_args("unused"),
+            json!({"subject": subject.map(str::to_string),"kind": subject.is_none().then(|| "session".to_string()),"parent": parent.map(str::to_string),"sid": sid.map(str::to_string)}),
+        )
     };
 
     // A browse: the caller's own, and the two of the other bot counted.
@@ -482,7 +462,7 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
     typo.push('d');
     let missed = blocked(
         &jojobot
-            .recall(Parameters(ask(Some(&sid), None, Some(&typo))))
+            .call("recall", ask(Some(&sid), None, Some(&typo)))
             .await
             .expect("recall answers"),
     );
@@ -504,7 +484,7 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
     // Naming another bot's run: theirs, never absent, and not leaked.
     let refused = blocked(
         &jojobot
-            .recall(Parameters(ask(Some(&sid), Some(&theirs[0]), None)))
+            .call("recall", ask(Some(&sid), Some(&theirs[0]), None))
             .await
             .expect("recall answers"),
     );
@@ -525,7 +505,7 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
     near.push(if last == 'a' { 'b' } else { 'a' });
     let missed = blocked(
         &jojobot
-            .recall(Parameters(ask(Some(&sid), Some(&near), None)))
+            .call("recall", ask(Some(&sid), Some(&near), None))
             .await
             .expect("recall answers"),
     )
@@ -567,11 +547,11 @@ async fn a_caller_with_no_identity_is_told_how_many_runs_exist_and_nothing_else(
     let sid = writing_as(&jojobot);
     seeded_journal(&jojobot, &sid, "started on the wheels", Some(FOCUS)).await;
 
-    let runs_query = |sid: Option<String>, subject: Option<String>| RecallArgs {
-        subject,
-        kind: Some("session".into()),
-        sid,
-        ..recall_args("person:bart")
+    let runs_query = |sid: Option<String>, subject: Option<String>| {
+        with_args(
+            recall_args("person:bart"),
+            json!({"subject": subject,"kind": "session","sid": sid}),
+        )
     };
     // What an identified caller sees: its own run shown, the rest counted.
     let identified = recall_json(&jojobot, runs_query(Some(sid.clone()), None)).await;
@@ -610,7 +590,7 @@ async fn a_caller_with_no_identity_is_told_how_many_runs_exist_and_nothing_else(
     for subject in [near_miss, by_focus, run_id] {
         let text = text_of_answer(
             jojobot
-                .recall(Parameters(runs_query(None, Some(subject.clone()))))
+                .call("recall", runs_query(None, Some(subject.clone())))
                 .await,
         );
         assert!(!text.is_empty(), "{subject} got no answer at all");
@@ -634,34 +614,15 @@ async fn a_caller_with_no_identity_is_told_how_many_runs_exist_and_nothing_else(
 async fn a_fits_type_that_reached_nothing_names_the_types_keys() {
     let jojobot = handler();
     jojobot
-        .declare_type(Parameters(DeclareTypeArgs {
-            must: None,
-            request_id: None,
-            override_token: None,
-            override_reason: None,
-            name: "trip".into(),
-            fields: vec![FieldArgs {
-                key: "leaves_on".into(),
-                holds: Some("date".into()),
-                folds: None,
-                required: false,
-                one_of: None,
-            }],
-            sid: Some(crate::harness::TEST_SID.into()),
-        }))
+        .call("declare_type", json!({"name": "trip","fields": [{"key": "leaves_on","holds": "date","required": false}],"sid": crate::harness::TEST_SID}))
         .await
         .expect("declare_type ok");
     ensure(&jojobot, "person:alpha").await;
-    let walk = |fits: &str| RecallArgs {
-        follow: Some(FollowArgs {
-            shape: None,
-            relation: None,
-            direction: Some("out".into()),
-            depth: None,
-            keeping: None,
-            fits_type: Some(fits.into()),
-        }),
-        ..recall_args("person:alpha")
+    let walk = |fits: &str| {
+        with_args(
+            recall_args("person:alpha"),
+            json!({"follow": {"direction": "out","fits_type": fits}}),
+        )
     };
 
     let empty = recall_json(&jojobot, walk("trip")).await;
@@ -698,20 +659,15 @@ async fn a_room_read_ages_on_the_bots_own_setting_and_names_where_it_came_from()
         }
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some(fields),
-                ..capture_args(bot, "capacity is one")
-            },
+            with_args(
+                capture_args(bot, "capacity is one"),
+                json!({"sets": fields}),
+            ),
         )
         .await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-                shape: Some("connection".into()),
-                object: Some("thing:the-couch".into()),
-                ..capture_args(bot, "the couch needs a leg fixed")
-            },
+            with_args(capture_args(bot, "the couch needs a leg fixed"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:the-couch"})),
         )
         .await;
         for n in 0..runs {
@@ -747,27 +703,15 @@ async fn a_room_nothing_has_aged_out_of_carries_no_room_block() {
     ensure(&jojobot, bot).await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                    "2".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(bot, "capacity is two")
-        },
+        with_args(
+            capture_args(bot, "capacity is two"),
+            json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): "2"}}),
+        ),
     )
     .await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-            shape: Some("connection".into()),
-            object: Some("thing:the-couch".into()),
-            ..capture_args(bot, "the couch needs a leg fixed")
-        },
+        with_args(capture_args(bot, "the couch needs a leg fixed"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:the-couch"})),
     )
     .await;
 
@@ -808,12 +752,10 @@ async fn a_quiet_run_is_recalled_as_abandoned() {
     );
     let answer = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: None,
-            kind: Some("session".into()),
-            sid: Some(sid),
-            ..recall_args("unused")
-        },
+        with_args(
+            recall_args("unused"),
+            json!({"subject": null,"kind": "session","sid": sid}),
+        ),
     )
     .await;
     let objects = answer["objects"].as_array().expect("a list");
@@ -847,10 +789,7 @@ async fn a_quiet_run_named_by_its_handle_is_recalled_as_abandoned() {
     let handle = format!("session:{}", quiet.0);
     let answer = recall_json(
         &jojobot,
-        RecallArgs {
-            sid: Some(sid),
-            ..recall_args(&handle)
-        },
+        with_args(recall_args(&handle), json!({"sid": sid})),
     )
     .await;
     assert_eq!(answer["objects"][0]["id"], handle.as_str(), "{answer}");
@@ -874,10 +813,7 @@ async fn recall_reads_a_quiet_active_run_in_the_callers_stated_day() {
         let caller = boot_answering_dated(&jojobot, "gamma", "new", Some(day), None).await;
         let answer = recall_json(
             &jojobot,
-            RecallArgs {
-                sid: sid_of(&caller),
-                ..recall_args(&handle)
-            },
+            with_args(recall_args(&handle), json!({"sid": sid_of(&caller)})),
         )
         .await;
         assert_eq!(

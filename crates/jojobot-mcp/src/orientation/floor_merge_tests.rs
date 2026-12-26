@@ -1,12 +1,12 @@
 //! **A merge or a rename of a bot is measured against the boot ceiling**, as every
 //! other write that grows a bot's boot is.
 
+use crate::harness::with_args;
 use crate::harness::*;
-use crate::memory::merge_entities::MergeArgs;
 use crate::memory::reads_left::ReadsLeft;
 use crate::memory::testing::*;
 use jojobot_domain::memory::{EntityId, NewFact};
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 fn starred(jojobot: &crate::Jojobot, bot: &str, content: String) -> NewFact {
     let mut new = NewFact::about(
@@ -40,10 +40,10 @@ pub(super) async fn a_bot_at_the_brink(jojobot: &crate::Jojobot, slug: &str) -> 
     }
     let landed = capture_ok(
         jojobot,
-        crate::memory::CaptureArgs {
-            fields: Some([("starred".to_string(), "true".to_string())].into()),
-            ..capture_args(handle.as_str(), &"x".repeat(fits))
-        },
+        with_args(
+            capture_args(handle.as_str(), &"x".repeat(fits)),
+            json!({"fields": {"starred": "true"}}),
+        ),
     )
     .await;
     assert_ne!(
@@ -66,27 +66,21 @@ async fn a_merge_that_takes_a_bots_boot_over_the_ceiling_is_refused() {
     for duplicate in ["bot:delta", "bot:omega"] {
         capture_ok(
             &jojobot,
-            crate::memory::CaptureArgs {
-                fields: Some([("starred".to_string(), "true".to_string())].into()),
-                ..capture_args(duplicate, "a rule the duplicate carries")
-            },
+            with_args(
+                capture_args(duplicate, "a rule the duplicate carries"),
+                json!({"fields": {"starred": "true"}}),
+            ),
         )
         .await;
     }
     let merge = |duplicate: &str, survivor: &str| {
         let jojobot = &jojobot;
-        let args = MergeArgs {
-            request_id: None,
-            duplicate: duplicate.into(),
-            survivor: survivor.into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(as_bot(jojobot, "sigma")),
-        };
+        let args =
+            json!({"duplicate": duplicate,"survivor": survivor,"sid": as_bot(jojobot, "sigma")});
         async move {
             json_of(
                 &jojobot
-                    .merge_entities(Parameters(args))
+                    .call("merge_entities", args)
                     .await
                     .expect("merge answers"),
             )
@@ -141,20 +135,11 @@ async fn a_rename_that_takes_a_bots_boot_over_the_ceiling_is_refused() {
     make_bot(&jojobot, "delta").await;
     let rename = |handle: &str, to: &str| {
         let jojobot = &jojobot;
-        let args = crate::memory::rename_entity::RenameEntityArgs {
-            request_id: None,
-            handle: handle.into(),
-            to: to.into(),
-            parent: None,
-            recorded_at: None,
-            override_token: None,
-            override_reason: None,
-            sid: Some(writing_as(jojobot)),
-        };
+        let args = json!({"handle": handle,"to": to,"sid": writing_as(jojobot)});
         async move {
             json_of(
                 &jojobot
-                    .rename_entity(Parameters(args))
+                    .call("rename_entity", args)
                     .await
                     .expect("rename answers"),
             )

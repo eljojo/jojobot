@@ -1,14 +1,16 @@
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::span_in_words::names_a_span;
 use crate::memory::testing::*;
+use serde_json::json;
 
 const SPAN_WORDS: &str = "Started the course: six Tuesday evenings, 6 October to 10 November 2026";
 
-async fn capture_on_project(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
+async fn capture_on_project(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
     ensure(jojobot, "project:backyard-shed").await;
-    let sid = args.sid.clone();
-    let answer = jojobot.capture(Parameters(args)).await.expect("capture ok");
+    let sid = args["sid"].as_str().map(str::to_string);
+    let answer = jojobot.call("capture", args).await.expect("capture ok");
     let receipt = delivered(jojobot, answer, sid.as_deref(), "capture").await;
     assert!(
         receipt["address"].is_string(),
@@ -66,11 +68,10 @@ async fn a_write_that_sent_the_span_keys_is_not_taught() {
     let jojobot = handler();
     let receipt = capture_on_project(
         &jojobot,
-        CaptureArgs {
-            happened_at: Some("2026-10-06".into()),
-            happened_through: Some("2026-11-10".into()),
-            ..capture_args("project:backyard-shed", SPAN_WORDS)
-        },
+        with_args(
+            capture_args("project:backyard-shed", SPAN_WORDS),
+            json!({"happened_at": "2026-10-06","happened_through": "2026-11-10"}),
+        ),
     )
     .await;
     assert!(!taught(&receipt), "{receipt}");
@@ -113,10 +114,10 @@ async fn a_write_that_sent_one_span_key_is_not_taught() {
     let jojobot = handler();
     let receipt = capture_on_project(
         &jojobot,
-        CaptureArgs {
-            happened_at: Some("2026-10-06".into()),
-            ..capture_args("project:backyard-shed", SPAN_WORDS)
-        },
+        with_args(
+            capture_args("project:backyard-shed", SPAN_WORDS),
+            json!({"happened_at": "2026-10-06"}),
+        ),
     )
     .await;
     assert!(!taught(&receipt), "{receipt}");

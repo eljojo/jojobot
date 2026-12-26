@@ -5,8 +5,10 @@
 //! [`crate::harness`]; what is ABOUT mailboxes lives here.
 
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::SpySearch;
+use serde_json::json;
 
 pub(crate) fn mailbox_handler() -> Jojobot {
     mailbox_world().0
@@ -37,11 +39,7 @@ pub(crate) async fn counts(jojobot: &Jojobot, bot: &str) -> serde_json::Value {
     let sid = as_bot(jojobot, bot);
     json_of(
         &jojobot
-            .read_mailbox(Parameters(ReadMailboxArgs {
-                counts_only: Some(true),
-                new_only: None,
-                sid: Some(sid),
-            }))
+            .call("read_mailbox", json!({"counts_only": true,"sid": sid}))
             .await
             .expect("counting ok"),
     )
@@ -90,15 +88,7 @@ pub(crate) async fn send_titled(
 ) -> serde_json::Value {
     ensure_bot(jojobot, sender).await;
     let result = jojobot
-        .post_message(Parameters(PostMessageArgs {
-            request_id: None,
-            to: mailbox.into(),
-            sid: as_bot(jojobot, sender),
-            subject: subject.map(str::to_string),
-            body: body.into(),
-            in_reply_to: None,
-            supersedes: None,
-        }))
+        .call("post_message", json!({"to": mailbox,"sid": as_bot(jojobot, sender),"subject": subject.map(str::to_string),"body": body}))
         .await
         .expect("post_message call ok");
     let body = json_of(&result);
@@ -228,12 +218,10 @@ pub(crate) async fn name_the_operator_as(jojobot: &Jojobot, sid: &str, person: &
     }
     crate::memory::testing::capture_ok(
         jojobot,
-        CaptureArgs {
-            sets: Some([("operator".to_string(), handle)].into()),
-            provenance: Some("testimony".into()),
-            sid: Some(sid.to_string()),
-            ..crate::memory::testing::capture_args("topic:instance", "who the operator is")
-        },
+        with_args(
+            crate::memory::testing::capture_args("topic:instance", "who the operator is"),
+            json!({"sets": {"operator": handle},"provenance": "testimony","sid": sid.to_string()}),
+        ),
     )
     .await;
 }

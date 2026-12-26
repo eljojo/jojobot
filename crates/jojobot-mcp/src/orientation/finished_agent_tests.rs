@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::harness::*;
-use crate::session::WrapSessionArgs;
 use jojobot_domain::memory::{FactPatch, NewFact};
 use jojobot_domain::session::SessionId;
+use serde_json::json;
 
 /// The run a card holds, read off the sessions log.
 fn read_run(
@@ -28,7 +28,7 @@ async fn host_run(jojobot: &Jojobot, run: &jojobot_domain::log::sessions::Run, a
 async fn boot_args(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
     json_of(
         &jojobot
-            .start_here(Parameters(serde_json::from_value(args).expect("boot args")))
+            .call("start_here", args)
             .await
             .expect("boot answered"),
     )
@@ -37,10 +37,10 @@ async fn boot_args(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Va
 async fn wrap(jojobot: &Jojobot, sid: String) -> serde_json::Value {
     json_of(
         &jojobot
-            .wrap_session(Parameters(WrapSessionArgs {
-                sid,
-                story: "finished the dispatch".into(),
-            }))
+            .call(
+                "wrap_session",
+                json!({"sid": sid,"story": "finished the dispatch"}),
+            )
             .await
             .expect("wrap answered"),
     )
@@ -500,12 +500,12 @@ async fn p1_the_first_claim_of_a_role_is_not_filed_under_the_claimant() {
     let sid = sid_of(&booted).expect("key");
     let noted = json_of(
         &jojobot
-            .capture(Parameters(
-                serde_json::from_value(serde_json::json!({
+            .call(
+                "capture",
+                serde_json::json!({
                     "subject": "bot:gamma", "content": "a note", "sid": sid
-                }))
-                .expect("capture args"),
-            ))
+                }),
+            )
             .await
             .expect("capture answered"),
     );
@@ -519,12 +519,12 @@ async fn p1_the_first_claim_of_a_role_is_not_filed_under_the_claimant() {
 
     let asked = json_of(
         &jojobot
-            .recall(Parameters(
-                serde_json::from_value(serde_json::json!({
+            .call(
+                "recall",
+                serde_json::json!({
                     "subject": "role:dev-dispatch", "history": "holder"
-                }))
-                .expect("recall args"),
-            ))
+                }),
+            )
             .await
             .expect("recall answered"),
     );
@@ -539,24 +539,24 @@ async fn p1_the_first_claim_of_a_role_is_not_filed_under_the_claimant() {
     // absence above is the first claim's and not a history that never names a writer.
     json_of(
         &jojobot
-            .capture(Parameters(
-                serde_json::from_value(serde_json::json!({
+            .call(
+                "capture",
+                serde_json::json!({
                     "subject": "bot:gamma", "content": "a setting", "sid": sid,
                     "sets": {"shelf": "green"}
-                }))
-                .expect("capture args"),
-            ))
+                }),
+            )
             .await
             .expect("capture answered"),
     );
     let own = json_of(
         &jojobot
-            .recall(Parameters(
-                serde_json::from_value(serde_json::json!({
+            .call(
+                "recall",
+                serde_json::json!({
                     "subject": "bot:gamma", "history": "shelf"
-                }))
-                .expect("recall args"),
-            ))
+                }),
+            )
             .await
             .expect("recall answered"),
     );

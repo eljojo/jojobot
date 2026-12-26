@@ -1,6 +1,8 @@
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
+use serde_json::json;
 
 /// A `thing` retyped to a `list`: the stored kind is list, and the handle it
 /// wore before is `thing:delta`.
@@ -8,16 +10,7 @@ async fn a_list_that_used_to_be_a_thing(jojobot: &Jojobot) {
     ensure(jojobot, "thing:delta").await;
     let renamed = json_of(
         &jojobot
-            .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
-                request_id: None,
-                handle: "thing:delta".into(),
-                to: "list:homer-chores".into(),
-                parent: None,
-                recorded_at: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(crate::harness::TEST_SID.into()),
-            }))
+            .call("rename_entity", json!({"handle": "thing:delta","to": "list:homer-chores","sid": crate::harness::TEST_SID}))
             .await
             .expect("rename ok"),
     );
@@ -36,13 +29,13 @@ async fn a_tick_through_a_lists_former_handle_ticks_the_entry() {
 
     let ticked = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                tick: Some(TickArg {
-                    entry: address,
-                    act: "done".into(),
-                }),
-                ..capture_args("thing:delta", "done")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("thing:delta", "done"),
+                    json!({"tick": {"entry": address,"act": "done"}}),
+                ),
+            )
             .await
             .expect("capture ok"),
     );
@@ -60,14 +53,13 @@ async fn a_batch_of_ticks_through_a_lists_former_handle_ticks_the_entries() {
 
     let ticked = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                content: String::new(),
-                ticks: Some(vec![TickArg {
-                    entry: address,
-                    act: "done".into(),
-                }]),
-                ..capture_args("thing:delta", "")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("thing:delta", ""),
+                    json!({"content": String::new(),"ticks": [{"entry": address,"act": "done"}]}),
+                ),
+            )
             .await
             .expect("capture ok"),
     );
@@ -114,7 +106,7 @@ async fn empty_words_through_a_lists_former_handle_are_told_the_list_routes() {
     a_list_that_used_to_be_a_thing(&jojobot).await;
     let refused = json_of(
         &jojobot
-            .capture(Parameters(capture_args("thing:delta", "")))
+            .call("capture", capture_args("thing:delta", ""))
             .await
             .expect("a refusal is an answer"),
     );
@@ -127,19 +119,13 @@ async fn empty_words_through_a_lists_former_handle_are_told_the_list_routes() {
     );
 }
 
-fn a_tick_batch(subject: &str, address: &str, acts: &[&str]) -> CaptureArgs {
-    CaptureArgs {
-        content: String::new(),
-        ticks: Some(
-            acts.iter()
-                .map(|act| TickArg {
-                    entry: address.into(),
-                    act: (*act).into(),
-                })
-                .collect(),
-        ),
-        ..capture_args(subject, "")
-    }
+fn a_tick_batch(subject: &str, address: &str, acts: &[&str]) -> serde_json::Value {
+    with_args(
+        capture_args(subject, ""),
+        json!({"content": String::new(),"ticks": acts.iter()
+                .map(|act| json!({"entry": address,"act": (*act)}))
+                .collect::<Vec<_>>()}),
+    )
 }
 
 /// **A batch through a former handle is judged in order, as through the current
@@ -155,11 +141,10 @@ async fn a_batch_through_a_lists_former_handle_is_judged_in_order() {
 
         let twice = json_of(
             &jojobot
-                .capture(Parameters(a_tick_batch(
-                    subject,
-                    &address,
-                    &["done", "done"],
-                )))
+                .call(
+                    "capture",
+                    a_tick_batch(subject, &address, &["done", "done"]),
+                )
                 .await
                 .expect("a refusal is an answer"),
         );
@@ -168,11 +153,10 @@ async fn a_batch_through_a_lists_former_handle_is_judged_in_order() {
 
         let there_and_back = json_of(
             &jojobot
-                .capture(Parameters(a_tick_batch(
-                    subject,
-                    &address,
-                    &["done", "undone"],
-                )))
+                .call(
+                    "capture",
+                    a_tick_batch(subject, &address, &["done", "undone"]),
+                )
                 .await
                 .expect("capture ok"),
         );

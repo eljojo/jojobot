@@ -1,6 +1,7 @@
 //! Identity policy at the caller boundary.
 
-use crate::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// **A memory write carries an identity, or it does not land.**
 ///
@@ -28,10 +29,6 @@ mod a_write_needs_an_identity {
     use super::*;
     use crate::harness::*;
     use crate::memory::testing::*;
-    use crate::memory::{
-        AddEntityArgs, CaptureArgs, ListEntitiesArgs, RetractArgs, SetCharterArgs, UpdateEntityArgs,
-    };
-    use rmcp::handler::server::wrapper::Parameters;
 
     /// What an anonymous write must come back with: a blocked answer naming the
     /// door, never a bare error and never a silent success (rule 68).
@@ -60,15 +57,18 @@ mod a_write_needs_an_identity {
         // any other failure wearing the same shape.
         let sid = writing_as(&jojobot);
         let made = jojobot
-            .add_entity(Parameters(add_args("place", "springfield", "Springfield")))
+            .call(
+                "add_entity",
+                add_args("place", "springfield", "Springfield"),
+            )
             .await
             .expect("an identified add_entity answers");
         assert_ne!(json_of(&made)["status"], "blocked", "{:?}", json_of(&made));
         let captured = jojobot
-            .capture(Parameters(capture_args(
-                "place:springfield",
-                "has a water tower",
-            )))
+            .call(
+                "capture",
+                capture_args("place:springfield", "has a water tower"),
+            )
             .await
             .expect("an identified capture answers");
         let address = address_of(&json_of(&captured));
@@ -78,10 +78,10 @@ mod a_write_needs_an_identity {
         // second one. A record nothing has taken back is such an input, and
         // identity is then the only thing left to refuse it for.
         let second = jojobot
-            .capture(Parameters(capture_args(
-                "place:springfield",
-                "the inspector came by",
-            )))
+            .call(
+                "capture",
+                capture_args("place:springfield", "the inspector came by"),
+            )
             .await
             .expect("a second identified capture answers");
         let second_address = address_of(&json_of(&second));
@@ -92,75 +92,63 @@ mod a_write_needs_an_identity {
         // the first version of this test came to pass while proving nothing.
         refused(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    sid: None,
-                    ..add_args("place", "shelbyville", "Shelbyville")
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("place", "shelbyville", "Shelbyville"),
+                        json!({"sid": null}),
+                    ),
+                )
                 .await
                 .expect("add_entity answers"),
             "add_entity",
         );
         refused(
             &jojobot
-                .capture(Parameters(CaptureArgs {
-                    sid: None,
-                    ..capture_args("place:springfield", "has a monorail")
-                }))
+                .call(
+                    "capture",
+                    with_args(
+                        capture_args("place:springfield", "has a monorail"),
+                        json!({"sid": null}),
+                    ),
+                )
                 .await
                 .expect("capture answers"),
             "capture",
         );
         refused(
             &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    sid: None,
-                    ..update_args(&address)
-                }))
+                .call(
+                    "update_fact",
+                    with_args(update_args(&address), json!({"sid": null})),
+                )
                 .await
                 .expect("update_fact answers"),
             "update_fact",
         );
         refused(
             &jojobot
-                .update_entity(Parameters(UpdateEntityArgs {
-                    receipt_input: None,
-                    reviewed: None,
-                    request_id: None,
-                    handle: "place:springfield".into(),
-                    name: Some("Springfield Renamed".into()),
-                    aliases: None,
-                    source: None,
-                    crm: None,
-                    sets: None,
-                    override_token: None,
-                    override_reason: None,
-                    sid: None,
-                }))
+                .call(
+                    "update_entity",
+                    json!({"handle": "place:springfield","name": "Springfield Renamed"}),
+                )
                 .await
                 .expect("update_entity answers"),
             "update_entity",
         );
         refused(
             &jojobot
-                .retract(Parameters(RetractArgs {
-                    request_id: None,
-                    address: second_address.clone(),
-                    reason: None,
-                    sid: None,
-                    recorded_at: None,
-                }))
+                .call("retract", json!({"address": second_address.clone()}))
                 .await
                 .expect("retract answers"),
             "retract",
         );
         refused(
             &jojobot
-                .set_charter(Parameters(SetCharterArgs {
-                    request_id: None,
-                    bot: "bot:otto".into(),
-                    prose: "a charter".into(),
-                    sid: None,
-                }))
+                .call(
+                    "set_charter",
+                    json!({"bot": "bot:otto","prose": "a charter"}),
+                )
                 .await
                 .expect("set_charter answers"),
             "set_charter",
@@ -170,13 +158,7 @@ mod a_write_needs_an_identity {
         // cannot see — paired against the identified writes above, which are.
         let listed = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: Some("place".into()),
-                    parent: None,
-                    offset: None,
-                    sid: Some(sid.clone()),
-                    reship: None,
-                }))
+                .call("list_entities", json!({"kind": "place","sid": sid.clone()}))
                 .await
                 .expect("list_entities answers"),
         )
@@ -203,26 +185,17 @@ mod a_write_needs_an_identity {
             "person:nelson",
         ] {
             let made = jojobot
-                .add_entity(Parameters(add_args("person", handle, handle)))
+                .call("add_entity", add_args("person", handle, handle))
                 .await
                 .expect("the fixture entity is created");
             assert_ne!(json_of(&made)["status"], "blocked", "{handle}");
         }
-        let args =
-            |duplicate: &str, survivor: &str, sid| crate::memory::merge_entities::MergeArgs {
-                duplicate: duplicate.into(),
-                survivor: survivor.into(),
-                sid,
-                reason: None,
-                recorded_at: None,
-                request_id: None,
-            };
+        let args = |duplicate: &str, survivor: &str, sid| json!({"duplicate": duplicate,"survivor": survivor,"sid": sid});
         let identified = jojobot
-            .merge_entities(Parameters(args(
-                "person:milhouse",
-                "person:alpha",
-                Some(sid.clone()),
-            )))
+            .call(
+                "merge_entities",
+                args("person:milhouse", "person:alpha", Some(sid.clone())),
+            )
             .await
             .expect("the identified merge answers");
         assert_ne!(
@@ -233,10 +206,10 @@ mod a_write_needs_an_identity {
         );
         let folded = json_of(
             &jojobot
-                .recall(Parameters(crate::memory::RecallArgs {
-                    sid: Some(sid.clone()),
-                    ..recall_args("person:milhouse")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("person:milhouse"), json!({"sid": sid.clone()})),
+                )
                 .await
                 .expect("the merged handle can be read"),
         );
@@ -247,17 +220,17 @@ mod a_write_needs_an_identity {
         );
 
         let anonymous = jojobot
-            .merge_entities(Parameters(args("person:bart", "person:nelson", None)))
+            .call("merge_entities", args("person:bart", "person:nelson", None))
             .await
             .expect("the anonymous merge answers");
         refused(&anonymous, "merge_entities");
         for handle in ["person:bart", "person:nelson"] {
             let body = json_of(
                 &jojobot
-                    .recall(Parameters(crate::memory::RecallArgs {
-                        sid: Some(sid.clone()),
-                        ..recall_args(handle)
-                    }))
+                    .call(
+                        "recall",
+                        with_args(recall_args(handle), json!({"sid": sid.clone()})),
+                    )
                     .await
                     .expect("the untouched handle can be read"),
             );
@@ -285,10 +258,13 @@ mod a_write_needs_an_identity {
         let jojobot = handler();
         let body = json_of(
             &jojobot
-                .capture(Parameters(CaptureArgs {
-                    sid: None,
-                    ..capture_args("place:springfield", "something")
-                }))
+                .call(
+                    "capture",
+                    with_args(
+                        capture_args("place:springfield", "something"),
+                        json!({"sid": null}),
+                    ),
+                )
                 .await
                 .expect("capture answers"),
         );
@@ -306,19 +282,16 @@ mod a_write_needs_an_identity {
     async fn a_read_without_an_identity_is_still_answered() {
         let jojobot = handler();
         jojobot
-            .add_entity(Parameters(add_args("place", "springfield", "Springfield")))
+            .call(
+                "add_entity",
+                add_args("place", "springfield", "Springfield"),
+            )
             .await
             .expect("setup");
 
         let body = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: Some("place".into()),
-                    parent: None,
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({"kind": "place"}))
                 .await
                 .expect("an anonymous read answers"),
         );

@@ -59,10 +59,8 @@ impl Jojobot {
 mod tests {
     use super::*;
     use crate::harness::*;
-    use crate::mailboxes::PostMessageArgs;
-    use crate::session::{JournalArgs, WrapSessionArgs};
     use jojobot_domain::clock::Clock;
-    use rmcp::handler::server::wrapper::Parameters;
+    use serde_json::json;
 
     /// The day these cases act out.
     const JUNE: &str = "2026-06-01";
@@ -90,13 +88,10 @@ mod tests {
 
         let beat = json_of(
             &jojobot
-                .journal(Parameters(JournalArgs {
-                    request_id: None,
-                    working_on: None,
-                    entry: "read the hand-off and scoped the slice".into(),
-                    focus: None,
-                    sid: sid.clone(),
-                }))
+                .call(
+                    "journal",
+                    json!({"entry": "read the hand-off and scoped the slice","sid": sid.clone()}),
+                )
                 .await
                 .expect("journal ok"),
         );
@@ -109,15 +104,7 @@ mod tests {
 
         let posted = json_of(
             &jojobot
-                .post_message(Parameters(PostMessageArgs {
-                    request_id: None,
-                    to: "gamma".into(),
-                    sid: sid.clone(),
-                    body: "the kiln reached temperature".into(),
-                    subject: None,
-                    in_reply_to: None,
-                    supersedes: None,
-                }))
+                .call("post_message", json!({"to": "gamma","sid": sid.clone(),"body": "the kiln reached temperature"}))
                 .await
                 .expect("post ok"),
         );
@@ -130,10 +117,10 @@ mod tests {
 
         let wrapped = json_of(
             &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "the slice is built and the bar is green".into(),
-                    sid,
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "the slice is built and the bar is green","sid": sid}),
+                )
                 .await
                 .expect("wrap ok"),
         );
@@ -158,13 +145,10 @@ mod tests {
 
         let beat = json_of(
             &jojobot
-                .journal(Parameters(JournalArgs {
-                    request_id: None,
-                    working_on: None,
-                    entry: "read the hand-off and scoped the slice".into(),
-                    focus: None,
-                    sid,
-                }))
+                .call(
+                    "journal",
+                    json!({"entry": "read the hand-off and scoped the slice","sid": sid}),
+                )
                 .await
                 .expect("journal ok"),
         );

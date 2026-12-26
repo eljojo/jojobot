@@ -180,8 +180,10 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::add_args;
+    use serde_json::json;
 
     /// **Naming one handle as both sides is an answer, not a protocol
     /// failure** — the tool's own description promises `status: blocked`,
@@ -192,23 +194,18 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(add_args(
-                "person",
-                "person:milhouse",
-                "Milhouse",
-            )))
+            .call(
+                "add_entity",
+                add_args("person", "person:milhouse", "Milhouse"),
+            )
             .await
             .expect("add ok");
 
         let result = jojobot
-            .merge_entities(Parameters(MergeArgs {
-                request_id: None,
-                duplicate: "person:milhouse".into(),
-                survivor: "person:milhouse".into(),
-                reason: None,
-                recorded_at: None,
-                sid: Some(sid),
-            }))
+            .call(
+                "merge_entities",
+                json!({"duplicate": "person:milhouse","survivor": "person:milhouse","sid": sid}),
+            )
             .await
             .expect("folding a handle into itself is an answer, not a protocol failure");
         let body = blocked(&result);
@@ -232,32 +229,18 @@ mod tests {
         let sid = writing_as(&jojobot);
         for handle in ["person:milhouse", "person:alpha", "person:bart"] {
             jojobot
-                .add_entity(Parameters(add_args("person", handle, handle)))
+                .call("add_entity", add_args("person", handle, handle))
                 .await
                 .expect("add ok");
         }
         jojobot
-            .merge_entities(Parameters(MergeArgs {
-                request_id: None,
-                duplicate: "person:milhouse".into(),
-                survivor: "person:alpha".into(),
-                reason: None,
-                recorded_at: None,
-                sid: Some(sid.clone()),
-            }))
+            .call("merge_entities", json!({"duplicate": "person:milhouse","survivor": "person:alpha","sid": sid.clone()}))
             .await
             .expect("the first fold lands");
 
         // The forwarding handle named again, as the duplicate.
         let result = jojobot
-            .merge_entities(Parameters(MergeArgs {
-                request_id: None,
-                duplicate: "person:milhouse".into(),
-                survivor: "person:bart".into(),
-                reason: None,
-                recorded_at: None,
-                sid: Some(sid.clone()),
-            }))
+            .call("merge_entities", json!({"duplicate": "person:milhouse","survivor": "person:bart","sid": sid.clone()}))
             .await
             .expect("a folded handle named again is an answer, not a protocol failure");
         let body = blocked(&result);
@@ -272,14 +255,10 @@ mod tests {
 
         // The forwarding handle named again, as the survivor.
         let as_survivor = jojobot
-            .merge_entities(Parameters(MergeArgs {
-                request_id: None,
-                duplicate: "person:bart".into(),
-                survivor: "person:milhouse".into(),
-                reason: None,
-                recorded_at: None,
-                sid: Some(sid),
-            }))
+            .call(
+                "merge_entities",
+                json!({"duplicate": "person:bart","survivor": "person:milhouse","sid": sid}),
+            )
             .await
             .expect("a folded handle named as the survivor is an answer too");
         let body = blocked(&as_survivor);
@@ -311,32 +290,18 @@ mod tests {
         }
         let landed = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [(
-                        jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                        "5".to_string(),
-                    )]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..capture_args("bot:milhouse", "capacity is five")
-            },
+            with_args(
+                capture_args("bot:milhouse", "capacity is five"),
+                json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): "5"}}),
+            ),
         )
         .await;
         assert_ne!(landed["status"], "blocked", "{landed}");
-        let merge = |duplicate: &str, survivor: &str| MergeArgs {
-            request_id: None,
-            duplicate: duplicate.into(),
-            survivor: survivor.into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(sid.clone()),
-        };
+        let merge = |duplicate: &str, survivor: &str| json!({"duplicate": duplicate,"survivor": survivor,"sid": sid.clone()});
 
         let refused = blocked(
             &jojobot
-                .merge_entities(Parameters(merge("bot:milhouse", "bot:otto")))
+                .call("merge_entities", merge("bot:milhouse", "bot:otto"))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -376,41 +341,37 @@ mod tests {
         ensure(&jojobot, "bot:epsilon").await;
         let carrier = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [(
-                        jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                        "7".to_string(),
-                    )]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..capture_args("bot:epsilon", "capacity is seven")
-            },
+            with_args(
+                capture_args("bot:epsilon", "capacity is seven"),
+                json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): "7"}}),
+            ),
         )
         .await;
         let refused_again = blocked(
             &jojobot
-                .merge_entities(Parameters(merge("bot:epsilon", "bot:otto")))
+                .call("merge_entities", merge("bot:epsilon", "bot:otto"))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
         assert_eq!(refused_again["wrote"], false, "{refused_again}");
         let cleared = json_of(
             &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    status: Some("archived".into()),
-                    ..crate::memory::testing::update_args(&crate::memory::testing::address_of(
-                        &carrier,
-                    ))
-                }))
+                .call(
+                    "update_fact",
+                    with_args(
+                        crate::memory::testing::update_args(&crate::memory::testing::address_of(
+                            &carrier,
+                        )),
+                        json!({"status": "archived"}),
+                    ),
+                )
                 .await
                 .expect("update_fact ok"),
         );
         assert_ne!(cleared["status"], "blocked", "{cleared}");
         let after_clearing = json_of(
             &jojobot
-                .merge_entities(Parameters(merge("bot:epsilon", "bot:otto")))
+                .call("merge_entities", merge("bot:epsilon", "bot:otto"))
                 .await
                 .expect("merge ok"),
         );
@@ -430,14 +391,14 @@ mod tests {
         // The positive halves.
         let ordinary = json_of(
             &jojobot
-                .merge_entities(Parameters(merge("bot:sigma", "bot:otto")))
+                .call("merge_entities", merge("bot:sigma", "bot:otto"))
                 .await
                 .expect("merge ok"),
         );
         assert_ne!(ordinary["status"], "blocked", "{ordinary}");
         let elsewhere = json_of(
             &jojobot
-                .merge_entities(Parameters(merge("bot:milhouse", "bot:delta")))
+                .call("merge_entities", merge("bot:milhouse", "bot:delta"))
                 .await
                 .expect("merge ok"),
         );
@@ -462,30 +423,18 @@ mod tests {
 
         let jojobot = handler();
         let sid = writing_as(&jojobot);
-        let merge = |duplicate: &str, survivor: &str| MergeArgs {
-            request_id: None,
-            duplicate: duplicate.into(),
-            survivor: survivor.into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(sid.clone()),
+        let merge = |duplicate: &str, survivor: &str| json!({"duplicate": duplicate,"survivor": survivor,"sid": sid.clone()});
+        let thought = |subject: &str, content: &str, object: &str| {
+            with_args(
+                capture_args(subject, content),
+                json!({"sid": crate::harness::writing_as_bot(&jojobot, "bot:milhouse"),"shape": "connection","object": object}),
+            )
         };
-        let thought = |subject: &str, content: &str, object: &str| CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(&jojobot, "bot:milhouse")),
-            shape: Some("connection".into()),
-            object: Some(object.into()),
-            ..capture_args(subject, content)
-        };
-        let capacity = |bot: &str, held: &str| CaptureArgs {
-            sets: Some(
-                [(
-                    jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                    held.to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(bot, "capacity is set")
+        let capacity = |bot: &str, held: &str| {
+            with_args(
+                capture_args(bot, "capacity is set"),
+                json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): held.to_string()}}),
+            )
         };
 
         // The harness caller is bot:otto; the survivor is another bot, so the
@@ -513,7 +462,7 @@ mod tests {
 
         let refused = blocked(
             &jojobot
-                .merge_entities(Parameters(merge("thing:jukebox", "bot:milhouse")))
+                .call("merge_entities", merge("thing:jukebox", "bot:milhouse"))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -544,9 +493,10 @@ mod tests {
         let survivor = serde_json::to_string(
             &json_of(
                 &jojobot
-                    .recall(Parameters(crate::memory::testing::recall_args(
-                        "bot:milhouse",
-                    )))
+                    .call(
+                        "recall",
+                        crate::memory::testing::recall_args("bot:milhouse"),
+                    )
                     .await
                     .expect("recall ok"),
             )["objects"][0]["facts"],
@@ -560,18 +510,20 @@ mod tests {
         // **The way forward, taken exactly as the refusal says.**
         let archived = json_of(
             &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    status: Some("archived".into()),
-                    details: Some("no longer earns its slot".into()),
-                    ..crate::memory::testing::update_args(&address_of(&held))
-                }))
+                .call(
+                    "update_fact",
+                    with_args(
+                        crate::memory::testing::update_args(&address_of(&held)),
+                        json!({"status": "archived","details": "no longer earns its slot"}),
+                    ),
+                )
                 .await
                 .expect("update_fact ok"),
         );
         assert_ne!(archived["status"], "blocked", "{archived}");
         let landed = json_of(
             &jojobot
-                .merge_entities(Parameters(merge("thing:jukebox", "bot:milhouse")))
+                .call("merge_entities", merge("thing:jukebox", "bot:milhouse"))
                 .await
                 .expect("merge ok"),
         );
@@ -596,7 +548,7 @@ mod tests {
         .await;
         let fits = json_of(
             &jojobot
-                .merge_entities(Parameters(merge("thing:kettle", "bot:sigma")))
+                .call("merge_entities", merge("thing:kettle", "bot:sigma"))
                 .await
                 .expect("merge ok"),
         );
@@ -618,40 +570,21 @@ mod tests {
         ensure(&jojobot, "bot:otto").await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [(
-                        jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                        "0".to_string(),
-                    )]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..capture_args("bot:milhouse", "capacity is none")
-            },
+            with_args(
+                capture_args("bot:milhouse", "capacity is none"),
+                json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): "0"}}),
+            ),
         )
         .await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(crate::harness::writing_as_bot(&jojobot, "bot:milhouse")),
-                shape: Some("connection".into()),
-                object: Some("thing:the-air-filter".into()),
-                ..capture_args("thing:jukebox", "the jukebox needs a needle")
-            },
+            with_args(capture_args("thing:jukebox", "the jukebox needs a needle"), json!({"sid": crate::harness::writing_as_bot(&jojobot, "bot:milhouse"),"shape": "connection","object": "thing:the-air-filter"})),
         )
         .await;
 
         let refused = blocked(
             &jojobot
-                .merge_entities(Parameters(MergeArgs {
-                    request_id: None,
-                    duplicate: "thing:jukebox".into(),
-                    survivor: "bot:milhouse".into(),
-                    reason: None,
-                    recorded_at: None,
-                    sid: Some(sid.clone()),
-                }))
+                .call("merge_entities", json!({"duplicate": "thing:jukebox","survivor": "bot:milhouse","sid": sid.clone()}))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -692,41 +625,23 @@ mod tests {
         ensure(&jojobot, "bot:otto").await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [(
-                        jojobot_domain::memory::THOUGHT_BODY_CAP.to_string(),
-                        "5".to_string(),
-                    )]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..capture_args("bot:milhouse", "cap is five")
-            },
+            with_args(
+                capture_args("bot:milhouse", "cap is five"),
+                json!({"sets": {(jojobot_domain::memory::THOUGHT_BODY_CAP.to_string()): "5"}}),
+            ),
         )
         .await;
         let long = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(crate::harness::writing_as_bot(&jojobot, "bot:milhouse")),
-                shape: Some("connection".into()),
-                object: Some("thing:the-air-filter".into()),
-                ..capture_args("thing:jukebox", "abcdef")
-            },
+            with_args(capture_args("thing:jukebox", "abcdef"), json!({"sid": crate::harness::writing_as_bot(&jojobot, "bot:milhouse"),"shape": "connection","object": "thing:the-air-filter"})),
         )
         .await;
-        let merge = || MergeArgs {
-            request_id: None,
-            duplicate: "thing:jukebox".into(),
-            survivor: "bot:milhouse".into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(sid.clone()),
-        };
+        let merge =
+            || json!({"duplicate": "thing:jukebox","survivor": "bot:milhouse","sid": sid.clone()});
 
         let refused = blocked(
             &jojobot
-                .merge_entities(Parameters(merge()))
+                .call("merge_entities", merge())
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -744,18 +659,20 @@ mod tests {
         // **The way forward, taken exactly as the refusal says.**
         let shortened = json_of(
             &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    content: Some("abcde".into()),
-                    provenance: Some("inference".into()),
-                    ..crate::memory::testing::update_args(&address_of(&long))
-                }))
+                .call(
+                    "update_fact",
+                    with_args(
+                        crate::memory::testing::update_args(&address_of(&long)),
+                        json!({"content": "abcde","provenance": "inference"}),
+                    ),
+                )
                 .await
                 .expect("update_fact ok"),
         );
         assert_ne!(shortened["status"], "blocked", "{shortened}");
         let landed = json_of(
             &jojobot
-                .merge_entities(Parameters(merge()))
+                .call("merge_entities", merge())
                 .await
                 .expect("merge ok"),
         );
@@ -793,14 +710,10 @@ mod tests {
         }
         async fn merge(jojobot: &Jojobot, sid: &str, duplicate: &str) -> Result<Answer, McpError> {
             jojobot
-                .merge_entities(Parameters(MergeArgs {
-                    request_id: None,
-                    duplicate: duplicate.into(),
-                    survivor: "bot:otto".into(),
-                    reason: None,
-                    recorded_at: None,
-                    sid: Some(sid.to_string()),
-                }))
+                .call(
+                    "merge_entities",
+                    json!({"duplicate": duplicate,"survivor": "bot:otto","sid": sid.to_string()}),
+                )
                 .await
         }
 
@@ -841,14 +754,7 @@ mod tests {
 
         let merged = json_of(
             &jojobot
-                .merge_entities(Parameters(MergeArgs {
-                    request_id: None,
-                    duplicate: "person:homer".into(),
-                    survivor: "person:lisa".into(),
-                    reason: Some("one person".into()),
-                    recorded_at: None,
-                    sid: Some(sid),
-                }))
+                .call("merge_entities", json!({"duplicate": "person:homer","survivor": "person:lisa","reason": "one person","sid": sid}))
                 .await
                 .expect("merge ok"),
         );
@@ -901,26 +807,14 @@ mod tests {
         }
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(assistant.clone()),
-                sets: Some(
-                    [("reports_to".to_string(), "bot:otto".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("bot:marge", "marge reports to otto")
-            },
+            with_args(
+                capture_args("bot:marge", "marge reports to otto"),
+                json!({"sid": assistant.clone(),"sets": {"reports_to": "bot:otto"}}),
+            ),
         )
         .await;
         let number = jojobot_domain::memory::capacity::RECORD_CAPACITY;
-        let merge = |sid: &str, duplicate: &str, survivor: &str| MergeArgs {
-            request_id: None,
-            duplicate: duplicate.into(),
-            survivor: survivor.into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(sid.into()),
-        };
+        let merge = |sid: &str, duplicate: &str, survivor: &str| json!({"duplicate": duplicate,"survivor": survivor,"sid": sid});
         // Two threads, each filled by marge with two plain notes, each beside a
         // duplicate that carries the number five (set by otto).
         let pairs = [
@@ -933,24 +827,19 @@ mod tests {
             for n in 1..=2 {
                 capture_ok(
                     &jojobot,
-                    CaptureArgs {
-                        sid: Some(marge.clone()),
-                        ..capture_args(survivor, &format!("note {n} from marge"))
-                    },
+                    with_args(
+                        capture_args(survivor, &format!("note {n} from marge")),
+                        json!({"sid": marge.clone()}),
+                    ),
                 )
                 .await;
             }
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    sid: Some(otto.clone()),
-                    sets: Some(
-                        [(number.to_string(), "5".to_string())]
-                            .into_iter()
-                            .collect(),
-                    ),
-                    ..capture_args(duplicate, "how many notes it holds")
-                },
+                with_args(
+                    capture_args(duplicate, "how many notes it holds"),
+                    json!({"sid": otto.clone(),"sets": {(number.to_string()): "5"}}),
+                ),
             )
             .await;
         }
@@ -959,7 +848,7 @@ mod tests {
         let (survivor, duplicate) = pairs[0];
         let refused = blocked(
             &jojobot
-                .merge_entities(Parameters(merge(&marge, duplicate, survivor)))
+                .call("merge_entities", merge(&marge, duplicate, survivor))
                 .await
                 .expect("a refusal is an answer"),
         );
@@ -976,7 +865,7 @@ mod tests {
         // ── the positives: otto, above marge and no writer, and the assistant ──
         for (sid, (survivor, duplicate)) in [(otto, pairs[0]), (assistant, pairs[1])] {
             let landed = jojobot
-                .merge_entities(Parameters(merge(&sid, duplicate, survivor)))
+                .call("merge_entities", merge(&sid, duplicate, survivor))
                 .await
                 .expect("the merge answers");
             assert_ne!(
@@ -1014,17 +903,10 @@ mod tests {
             .expect("the chart is placed");
         capture_ok(
             jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [
-                        ("target_bot".to_string(), "bot:lisa".to_string()),
-                        ("desired".to_string(), "running".to_string()),
-                    ]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..capture_args("bot-request:theta", "the first spec")
-            },
+            with_args(
+                capture_args("bot-request:theta", "the first spec"),
+                json!({"sets": {"target_bot": "bot:lisa", "desired": "running"}}),
+            ),
         )
         .await;
     }
@@ -1036,27 +918,16 @@ mod tests {
         ensure(jojobot, "topic:tarps").await;
         capture_ok(
             jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [("model".to_string(), "model-b".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("topic:tarps", "a model")
-            },
+            with_args(
+                capture_args("topic:tarps", "a model"),
+                json!({"sets": {"model": "model-b"}}),
+            ),
         )
         .await;
     }
 
-    fn merging(sid: &str, duplicate: &str, survivor: &str) -> MergeArgs {
-        MergeArgs {
-            request_id: None,
-            duplicate: duplicate.into(),
-            survivor: survivor.into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(sid.into()),
-        }
+    fn merging(sid: &str, duplicate: &str, survivor: &str) -> serde_json::Value {
+        json!({"duplicate": duplicate,"survivor": survivor,"sid": sid})
     }
 
     /// **A list merged into a bot request takes each placement lock once.** The
@@ -1068,17 +939,16 @@ mod tests {
         let sid = writing_as(&jojobot);
         a_request_otto_manages(&jojobot).await;
         jojobot
-            .add_entity(Parameters(add_args("list", "list:errands", "Errands")))
+            .call("add_entity", add_args("list", "list:errands", "Errands"))
             .await
             .expect("add ok");
 
         let answered = tokio::time::timeout(
             std::time::Duration::from_secs(20),
-            jojobot.merge_entities(Parameters(merging(
-                &sid,
-                "list:errands",
-                "bot-request:theta",
-            ))),
+            jojobot.call(
+                "merge_entities",
+                merging(&sid, "list:errands", "bot-request:theta"),
+            ),
         )
         .await;
         assert!(
@@ -1097,11 +967,10 @@ mod tests {
         a_note_with_a_model(&jojobot).await;
 
         let result = jojobot
-            .merge_entities(Parameters(merging(
-                &sid,
-                "topic:tarps",
-                "bot-request:contract-fusion-ask",
-            )))
+            .call(
+                "merge_entities",
+                merging(&sid, "topic:tarps", "bot-request:contract-fusion-ask"),
+            )
             .await
             .expect("a refusal is an answer");
         let body = blocked(&result);
@@ -1154,14 +1023,7 @@ mod tests {
             let caller = crate::harness::handler_on(&served);
             let answer = json_of(
                 &caller
-                    .merge_entities(Parameters(MergeArgs {
-                        request_id: None,
-                        duplicate: "role:alpha".into(),
-                        survivor: "thing:beta".into(),
-                        reason: None,
-                        recorded_at: None,
-                        sid: Some(writing_as(&caller)),
-                    }))
+                    .call("merge_entities", json!({"duplicate": "role:alpha","survivor": "thing:beta","sid": writing_as(&caller)}))
                     .await
                     .unwrap(),
             );
@@ -1231,14 +1093,10 @@ mod tests {
             };
             let answer = json_of(
                 &caller
-                    .merge_entities(Parameters(MergeArgs {
-                        request_id: None,
-                        duplicate: "role:alpha".into(),
-                        survivor: "thing:beta".into(),
-                        reason: None,
-                        recorded_at: None,
-                        sid: Some(sid),
-                    }))
+                    .call(
+                        "merge_entities",
+                        json!({"duplicate": "role:alpha","survivor": "thing:beta","sid": sid}),
+                    )
                     .await
                     .unwrap(),
             );

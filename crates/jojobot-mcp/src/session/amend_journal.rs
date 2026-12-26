@@ -139,10 +139,10 @@ fn newest_entry(read: Option<Run>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::harness::*;
     use crate::memory::testing::ensure;
     use crate::session::testing::*;
+    use serde_json::json;
 
     /// **An amendment names the entry it rewrote by the size of its words**
     /// (card 1333), never by the words, on the run's public name. Amending to
@@ -159,7 +159,7 @@ mod tests {
             async move {
                 json_of(
                     &jojobot
-                        .amend_journal(Parameters(AmendJournalArgs { entry, sid }))
+                        .call("amend_journal", json!({"entry": entry,"sid": sid}))
                         .await
                         .expect("amend ok"),
                 )
@@ -214,13 +214,10 @@ mod tests {
         let sid = booted(&jojobot, "gamma").await;
         let first = json_of(
             &jojobot
-                .journal(Parameters(crate::session::journal::JournalArgs {
-                    request_id: None,
-                    working_on: None,
-                    entry: "set out to read the box".into(),
-                    focus: None,
-                    sid: sid.clone(),
-                }))
+                .call(
+                    "journal",
+                    json!({"entry": "set out to read the box","sid": sid.clone()}),
+                )
                 .await
                 .expect("journal ok"),
         );
@@ -228,10 +225,10 @@ mod tests {
         let amended_text = "read the hand-off and scoped the slice properly";
         let body = json_of(
             &jojobot
-                .amend_journal(Parameters(AmendJournalArgs {
-                    entry: amended_text.into(),
-                    sid: sid.clone(),
-                }))
+                .call(
+                    "amend_journal",
+                    json!({"entry": amended_text,"sid": sid.clone()}),
+                )
                 .await
                 .expect("amend ok"),
         );
@@ -274,10 +271,10 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .amend_journal(Parameters(AmendJournalArgs {
-                    entry: "there is nothing to correct".into(),
-                    sid,
-                }))
+                .call(
+                    "amend_journal",
+                    json!({"entry": "there is nothing to correct","sid": sid}),
+                )
                 .await
                 .expect("call ok"),
         );
@@ -296,13 +293,13 @@ mod tests {
         let jojobot = with_sessions();
         let body = json_of(
             &jojobot
-                .amend_journal(Parameters(AmendJournalArgs {
-                    entry: "actually, it was the other thing".into(),
-                    // No boot, so no handle to carry. `sid` is a required
-                    // parameter now, so "never booted" reaches the verb as an
-                    // empty one rather than as an absent field.
-                    sid: String::new(),
-                }))
+                .call(
+                    "amend_journal",
+                    json!({"entry": "actually, it was the other thing",// No boot, so no handle to carry. `sid` is a required
+// parameter now, so "never booted" reaches the verb as an
+// empty one rather than as an absent field.
+"sid": String::new()}),
+                )
                 .await
                 .expect("call ok"),
         );

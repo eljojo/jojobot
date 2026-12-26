@@ -3,10 +3,10 @@
 //! supplied home as the store did.
 
 use super::testing::*;
-use super::update_fact::UpdateFactArgs;
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 const WORDS: &str = "first paragraph\n\nsecond paragraph has a typo in it\n\nthird paragraph";
 
@@ -18,16 +18,10 @@ async fn current_and_former_handle_read_builds_stay_constant_when_the_world_doub
     ensure(&handler, "thing:alpha").await;
     let renamed = json_of(
         &handler
-            .rename_entity(Parameters(super::rename_entity::RenameEntityArgs {
-                request_id: None,
-                handle: "thing:alpha".into(),
-                to: "thing:beta".into(),
-                parent: None,
-                recorded_at: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(writing_as(&handler)),
-            }))
+            .call(
+                "rename_entity",
+                json!({"handle": "thing:alpha","to": "thing:beta","sid": writing_as(&handler)}),
+            )
             .await
             .expect("rename answers"),
     );
@@ -39,13 +33,13 @@ async fn current_and_former_handle_read_builds_stay_constant_when_the_world_doub
     let mut measured = Vec::new();
     for (size, half) in [(8, &neighbours[..7]), (16, &neighbours[7..])] {
         for name in half {
-            let args = AddEntityArgs {
-                sid: Some(writing_as(&handler)),
-                ..add_args("thing", name, name)
-            };
+            let args = with_args(
+                add_args("thing", name, name),
+                json!({"sid": writing_as(&handler)}),
+            );
             let mut added = json_of(
                 &handler
-                    .add_entity(Parameters(args.clone()))
+                    .call("add_entity", args.clone())
                     .await
                     .expect("fixture creation answers"),
             );
@@ -56,13 +50,7 @@ async fn current_and_former_handle_read_builds_stay_constant_when_the_world_doub
                 let token = advice[from..].split('"').next().unwrap().to_string();
                 added = json_of(
                     &handler
-                        .add_entity(Parameters(AddEntityArgs {
-                            override_token: Some(token),
-                            override_reason: Some(
-                                "distinct fixture for the read cost population".into(),
-                            ),
-                            ..args
-                        }))
+                        .call("add_entity", with_args(args, json!({"override_token": token,"override_reason": "distinct fixture for the read cost population"})))
                         .await
                         .expect("fixture override answers"),
                 );
@@ -100,25 +88,21 @@ async fn current_and_former_handle_read_builds_stay_constant_when_the_world_doub
     );
 }
 
-fn typo_fix(address: &str) -> UpdateFactArgs {
-    UpdateFactArgs {
-        provenance: Some("inference".into()),
-        find: Some("a typo".into()),
-        replace: Some("a fix".into()),
-        field: Some("details".into()),
-        ..update_args(address)
-    }
+fn typo_fix(address: &str) -> serde_json::Value {
+    with_args(
+        update_args(address),
+        json!({"provenance": "inference","find": "a typo","replace": "a fix","field": "details"}),
+    )
 }
 
 async fn claim_on(jojobot: &Jojobot, handle: &str) -> String {
     ensure(jojobot, handle).await;
     let claim = capture_ok(
         jojobot,
-        CaptureArgs {
-            details: Some(WORDS.into()),
-            provenance: Some("inference".into()),
-            ..capture_args(handle, "a line")
-        },
+        with_args(
+            capture_args(handle, "a line"),
+            json!({"details": WORDS,"provenance": "inference"}),
+        ),
     )
     .await;
     claim["address"].as_str().expect("an address").to_string()
@@ -133,20 +117,16 @@ async fn a_text_edit_at_a_merged_away_address_lands_on_the_moved_claim() {
     ensure(&jojobot, "topic:pegs").await;
     let address = claim_on(&jojobot, "topic:tarps").await;
     jojobot
-        .merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-            request_id: None,
-            duplicate: "topic:tarps".into(),
-            survivor: "topic:pegs".into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(TEST_SID.into()),
-        }))
+        .call(
+            "merge_entities",
+            json!({"duplicate": "topic:tarps","survivor": "topic:pegs","sid": TEST_SID}),
+        )
         .await
         .expect("the merge answers");
 
     let edited = json_of(
         &jojobot
-            .update_fact(Parameters(typo_fix(&address)))
+            .call("update_fact", typo_fix(&address))
             .await
             .expect("an answer"),
     );
@@ -172,18 +152,17 @@ async fn a_text_edit_on_a_claim_of_a_supplied_record_is_answered() {
     let address = {
         let claim = capture_ok(
             &jojobot,
-            CaptureArgs {
-                details: Some(WORDS.into()),
-                provenance: Some("inference".into()),
-                ..capture_args("view:colleagues", "a line")
-            },
+            with_args(
+                capture_args("view:colleagues", "a line"),
+                json!({"details": WORDS,"provenance": "inference"}),
+            ),
         )
         .await;
         claim["address"].as_str().expect("an address").to_string()
     };
     let edited = json_of(
         &jojobot
-            .update_fact(Parameters(typo_fix(&address)))
+            .call("update_fact", typo_fix(&address))
             .await
             .expect("an answer"),
     );
@@ -208,7 +187,7 @@ async fn a_text_edit_whose_claim_cannot_be_read_is_refused_and_writes_nothing() 
     let blind = handler_on(&store).with_reads(blind_reads(&healthy));
     writing_as(&blind);
     let refused = blind
-        .update_fact(Parameters(typo_fix(&address)))
+        .call("update_fact", typo_fix(&address))
         .await
         .expect_err("a read that failed is an error, not a write");
     let data = refused.data.expect("the refusal says who fixes it");

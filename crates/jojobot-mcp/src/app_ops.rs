@@ -601,7 +601,6 @@ mod tests {
     use super::*;
     use crate::harness::json_of;
     use crate::mailboxes::testing::{counting_handler, counts, owning, send};
-    use rmcp::handler::server::wrapper::Parameters;
     use rmcp::model::ErrorData;
 
     /// App and bot counts leave mail new; one metadata read supplies counts and age.
@@ -643,8 +642,12 @@ mod tests {
         assert_eq!(counted["counts"]["total"], 1);
         assert_eq!(counted["delivered"], false);
         assert!(counted["messages"].is_null() && counted["leftovers"].is_null());
-        let args = serde_json::from_value(serde_json::json!({"sid": reader})).unwrap();
-        let delivery = json_of(&handler.read_mailbox(Parameters(args)).await.unwrap());
+        let delivery = json_of(
+            &handler
+                .call("read_mailbox", serde_json::json!({"sid": reader}))
+                .await
+                .unwrap(),
+        );
         assert_eq!(delivery["count"], 1);
         assert_eq!(delivery["messages"][0]["seen_before"], false);
         assert_eq!(delivery["messages"][0]["body"], "the shipment landed");

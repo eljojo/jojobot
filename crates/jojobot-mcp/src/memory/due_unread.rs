@@ -5,26 +5,21 @@
 //! Later creations use the same State with that record unreadable.
 
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
+use serde_json::json;
 
 /// An instance that maps `shipped` to `done`, written through the healthy handler.
 async fn an_instance_mapping_shipped_to_done(healthy: &Jojobot) {
     let _ = writing_as(healthy);
     healthy
-        .add_entity(Parameters(add_args("topic", "instance", "Instance")))
+        .call("add_entity", add_args("topic", "instance", "Instance"))
         .await
         .expect("add ok");
     capture_ok(
         healthy,
-        CaptureArgs {
-            sets: Some(std::collections::BTreeMap::from([(
-                format!("{}shipped", jojobot_domain::memory::kinds::STATUS_WORD),
-                "done".to_string(),
-            )])),
-            provenance: Some("testimony".into()),
-            ..capture_args("topic:instance", "maps shipped to done")
-        },
+        with_args(capture_args("topic:instance", "maps shipped to done"), json!({"sets": {(format!("{}shipped", jojobot_domain::memory::kinds::STATUS_WORD)): "done"},"provenance": "testimony"})),
     )
     .await;
 }
@@ -32,14 +27,7 @@ async fn an_instance_mapping_shipped_to_done(healthy: &Jojobot) {
 /// A piece of work made with a decision day and a status, through `jojobot`.
 async fn made_with_status(jojobot: &Jojobot, slug: &str, status: &str) -> serde_json::Value {
     let made = jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            sets: Some(std::collections::BTreeMap::from([
-                ("decide_by".to_string(), "2031-11-01".to_string()),
-                ("status".to_string(), status.to_string()),
-            ])),
-            sid: Some(writing_as(jojobot)),
-            ..add_args("work", slug, slug)
-        }))
+        .call("add_entity", with_args(add_args("work", slug, slug), json!({"sets": {"decide_by": "2031-11-01", "status": status.to_string()},"sid": writing_as(jojobot)})))
         .await
         .expect("add_entity call ok");
     let body = json_of(&made);
@@ -129,15 +117,9 @@ async fn a_thing_the_unread_words_cannot_finish_stores_its_due_day() {
     ] {
         let receipt = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    sets: Some(
-                        sets.iter()
+                .call("add_entity", with_args(add_args(kind, slug, slug), json!({"sets": (sets.iter()
                             .map(|(key, value)| (key.to_string(), value.to_string()))
-                            .collect(),
-                    ),
-                    sid: Some(writing_as(&jojobot)),
-                    ..add_args(kind, slug, slug)
-                }))
+                            .collect::<std::collections::BTreeMap<_, _>>()),"sid": writing_as(&jojobot)})))
                 .await
                 .expect("add_entity call ok"),
         );

@@ -833,6 +833,8 @@ pub(crate) fn settling_receipt_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
+    use serde_json::json;
 
     /// **A rule a stored type holds reads back as it was declared**, and a type with
     /// none says nothing about one.
@@ -858,19 +860,10 @@ mod tests {
         let (jojobot, served) = crate::harness::handler_staged();
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                fields: Some(
-                    [("mood".to_string(), "x".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                sets: Some(
-                    [("hat".to_string(), "red".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("person:alpha", "at the party")
-            },
+            with_args(
+                capture_args("person:alpha", "at the party"),
+                json!({"fields": {"mood": "x"},"sets": {"hat": "red"}}),
+            ),
         )
         .await;
         let mut fact = served

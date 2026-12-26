@@ -2,6 +2,8 @@
 //! under the ceiling, and refused beside another selection.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// 🚨 **Records on two subjects come back in one call, each as it stands now.**
 ///
@@ -20,11 +22,13 @@ async fn recall_reads_records_on_two_subjects_in_one_call_with_only_their_curren
     capture_ok(&jojobot, capture_args("beta", "keeps bees")).await;
     for wording in ["works at the new place", "works from home"] {
         jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some(wording.into()),
-                ..update_args("person:alpha#f1")
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args("person:alpha#f1"),
+                    json!({"provenance": "inference","content": wording}),
+                ),
+            )
             .await
             .expect("update ok");
     }
@@ -133,10 +137,7 @@ async fn recall_reads_records_in_parts_under_the_answer_ceiling() {
     loop {
         let part = recall_json(
             &jojobot,
-            RecallArgs {
-                offset: Some(offset),
-                ..of_records(&asked)
-            },
+            with_args(of_records(&asked), json!({"offset": offset})),
         )
         .await;
         parts += 1;
@@ -190,10 +191,10 @@ async fn recall_reads_records_whole_with_room_for_the_details_line() {
     }
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            details: Some("why it is so".into()),
-            ..capture_args("beta", "swings")
-        },
+        with_args(
+            capture_args("beta", "swings"),
+            json!({"details": "why it is so"}),
+        ),
     )
     .await;
     addresses.push("person:beta#f1".into());
@@ -208,10 +209,13 @@ async fn recall_reads_records_whole_with_room_for_the_details_line() {
     let mut whole = 0;
     for width in (headroom - 120)..=(headroom + 100) {
         jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                content: Some("z".repeat("swings".len() + width)),
-                ..update_args("person:beta#f1")
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args("person:beta#f1"),
+                    json!({"content": "z".repeat("swings".len() + width)}),
+                ),
+            )
             .await
             .expect("update ok");
         let answer = ask().await;
@@ -257,10 +261,13 @@ async fn a_page_of_records_keeps_the_last_record_whole_up_to_the_exact_ceiling()
     let headroom = jojobot_domain::text::ANSWER_CEILING - served(&base);
     for (extra, kept) in [(headroom, 6), (headroom + 1, 5)] {
         jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                content: Some("z".repeat("swings".len() + extra)),
-                ..update_args("person:beta#f1")
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args("person:beta#f1"),
+                    json!({"content": "z".repeat("swings".len() + extra)}),
+                ),
+            )
             .await
             .expect("update ok");
         let answer = ask().await;
@@ -318,10 +325,10 @@ async fn recall_refuses_records_beside_another_selection_or_with_none() {
 
     let beside = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: Some("person:beta".into()),
-            ..of_records(&["person:alpha#f1"])
-        },
+        with_args(
+            of_records(&["person:alpha#f1"]),
+            json!({"subject": "person:beta"}),
+        ),
     )
     .await;
     assert!(
@@ -332,10 +339,7 @@ async fn recall_refuses_records_beside_another_selection_or_with_none() {
     );
     let shaped = recall_json(
         &jojobot,
-        RecallArgs {
-            kind: Some("person".into()),
-            ..of_records(&["person:alpha#f1"])
-        },
+        with_args(of_records(&["person:alpha#f1"]), json!({"kind": "person"})),
     )
     .await;
     assert!(
@@ -345,11 +349,10 @@ async fn recall_refuses_records_beside_another_selection_or_with_none() {
     for (ticks, ticks_offset) in [(Some(false), None), (Some(true), None), (None, Some(0))] {
         let answer = recall_json(
             &jojobot,
-            RecallArgs {
-                ticks,
-                ticks_offset,
-                ..of_records(&["person:alpha#f1"])
-            },
+            with_args(
+                of_records(&["person:alpha#f1"]),
+                json!({"ticks": ticks,"ticks_offset": ticks_offset}),
+            ),
         )
         .await;
         assert_eq!(answer["status"], "blocked", "{answer}");

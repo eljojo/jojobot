@@ -301,20 +301,13 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use serde_json::json;
 
-    fn args(handle: &str, to: &str, sid: &str) -> RenameEntityArgs {
-        RenameEntityArgs {
-            request_id: None,
-            handle: handle.into(),
-            to: to.into(),
-            parent: None,
-            recorded_at: None,
-            override_token: None,
-            override_reason: None,
-            sid: Some(sid.into()),
-        }
+    fn args(handle: &str, to: &str, sid: &str) -> serde_json::Value {
+        json!({"handle": handle,"to": to,"sid": sid})
     }
 
     /// 🚨 **The mailbox case is its own, never riding a general assertion: a
@@ -332,26 +325,18 @@ mod tests {
     async fn a_renamed_bots_mailbox_follows_to_its_new_handle() {
         let jojobot = handler();
         jojobot
-            .add_entity(Parameters(add_args("bot", "gamma", "Gamma")))
+            .call("add_entity", add_args("bot", "gamma", "Gamma"))
             .await
             .expect("add ok");
         let writer = booted(&jojobot, "gamma").await;
         jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "gamma".into(),
-                body: "mail that has to survive the rename".into(),
-                sid: writer.clone(),
-                subject: None,
-                in_reply_to: None,
-                supersedes: None,
-            }))
+            .call("post_message", json!({"to": "gamma","body": "mail that has to survive the rename","sid": writer.clone()}))
             .await
             .expect("post ok");
 
         let renamed = json_of(
             &jojobot
-                .rename_entity(Parameters(args("bot:gamma", "bot:sigma", &writer)))
+                .call("rename_entity", args("bot:gamma", "bot:sigma", &writer))
                 .await
                 .expect("rename ok"),
         );
@@ -390,11 +375,7 @@ mod tests {
         let reader = crate::session::testing::resumed(&jojobot, "sigma").await;
         let mail = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: Some(true),
-                    new_only: None,
-                    sid: Some(reader),
-                }))
+                .call("read_mailbox", json!({"counts_only": true,"sid": reader}))
                 .await
                 .expect("read_mailbox ok"),
         );
@@ -412,16 +393,16 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(add_args("person", "alpha", "Alpha")))
+            .call("add_entity", add_args("person", "alpha", "Alpha"))
             .await
             .expect("add ok");
         jojobot
-            .add_entity(Parameters(add_args("person", "zenith", "Zenith")))
+            .call("add_entity", add_args("person", "zenith", "Zenith"))
             .await
             .expect("add ok");
 
         let result = jojobot
-            .rename_entity(Parameters(args("person:zenith", "person:alpha", &sid)))
+            .call("rename_entity", args("person:zenith", "person:alpha", &sid))
             .await
             .expect("the call succeeds; the guard answers in the body");
         let body = blocked(&result);
@@ -432,13 +413,7 @@ mod tests {
         // …and nothing moved.
         let listed = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: Some("person".into()),
-                    parent: None,
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({"kind": "person"}))
                 .await
                 .expect("list ok"),
         );
@@ -463,21 +438,23 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(add_args("person", "alpha", "Alpha")))
+            .call("add_entity", add_args("person", "alpha", "Alpha"))
             .await
             .expect("add ok");
         jojobot
-            .add_entity(Parameters(add_args("person", "beta", "Beta")))
+            .call("add_entity", add_args("person", "beta", "Beta"))
             .await
             .expect("add ok");
 
-        let rename = |token: Option<String>| RenameEntityArgs {
-            override_token: token,
-            ..args("person:beta", "person:alphaa", &sid)
+        let rename = |token: Option<String>| {
+            with_args(
+                args("person:beta", "person:alphaa", &sid),
+                json!({"override_token": token}),
+            )
         };
 
         let result = jojobot
-            .rename_entity(Parameters(rename(None)))
+            .call("rename_entity", rename(None))
             .await
             .expect("the call succeeds; the guard answers in the body");
         let body = blocked(&result);
@@ -503,7 +480,7 @@ mod tests {
         // string.
         let invented = json_of(
             &jojobot
-                .rename_entity(Parameters(rename(Some("0000000000000000".into()))))
+                .call("rename_entity", rename(Some("0000000000000000".into())))
                 .await
                 .expect("the call succeeds; the guard answers in the body"),
         );
@@ -514,7 +491,7 @@ mod tests {
 
         let forced = json_of(
             &jojobot
-                .rename_entity(Parameters(rename(Some(token))))
+                .call("rename_entity", rename(Some(token)))
                 .await
                 .expect("confirmed rename ok"),
         );
@@ -528,13 +505,16 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(add_args("thing", "red-bike", "Red Bike")))
+            .call("add_entity", add_args("thing", "red-bike", "Red Bike"))
             .await
             .expect("add ok");
 
         let renamed = json_of(
             &jojobot
-                .rename_entity(Parameters(args("thing:red-bike", "work:red-bike", &sid)))
+                .call(
+                    "rename_entity",
+                    args("thing:red-bike", "work:red-bike", &sid),
+                )
                 .await
                 .expect("rename ok"),
         );
@@ -551,13 +531,16 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(add_args("thing", "red-bike", "Red Bike")))
+            .call("add_entity", add_args("thing", "red-bike", "Red Bike"))
             .await
             .expect("add ok");
 
         let renamed = json_of(
             &jojobot
-                .rename_entity(Parameters(args("thing:red-bike", "thing:road-bike", &sid)))
+                .call(
+                    "rename_entity",
+                    args("thing:red-bike", "thing:road-bike", &sid),
+                )
                 .await
                 .expect("rename ok"),
         );
@@ -577,17 +560,16 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(add_args("thing", "fat-bike", "Gravel Bike")))
+            .call("add_entity", add_args("thing", "fat-bike", "Gravel Bike"))
             .await
             .expect("add ok");
 
         let reslugged = json_of(
             &jojobot
-                .rename_entity(Parameters(args(
-                    "thing:fat-bike",
-                    "thing:gravel-bike",
-                    &sid,
-                )))
+                .call(
+                    "rename_entity",
+                    args("thing:fat-bike", "thing:gravel-bike", &sid),
+                )
                 .await
                 .expect("rename ok"),
         );
@@ -597,12 +579,15 @@ mod tests {
         // The name here does NOT spell the slug, so only the unchanged slug
         // keeps the note away.
         jojobot
-            .add_entity(Parameters(add_args("thing", "red-bike", "Crimson Cycle")))
+            .call("add_entity", add_args("thing", "red-bike", "Crimson Cycle"))
             .await
             .expect("add ok");
         let retyped = json_of(
             &jojobot
-                .rename_entity(Parameters(args("thing:red-bike", "work:red-bike", &sid)))
+                .call(
+                    "rename_entity",
+                    args("thing:red-bike", "work:red-bike", &sid),
+                )
                 .await
                 .expect("rename ok"),
         );
@@ -628,14 +613,14 @@ mod tests {
     async fn a_renamed_bots_old_sid_keeps_working_as_the_new_identity() {
         let jojobot = handler();
         jojobot
-            .add_entity(Parameters(add_args("bot", "gamma", "Gamma")))
+            .call("add_entity", add_args("bot", "gamma", "Gamma"))
             .await
             .expect("add ok");
         let writer = booted(&jojobot, "gamma").await;
 
         let renamed = json_of(
             &jojobot
-                .rename_entity(Parameters(args("bot:gamma", "bot:sigma", &writer)))
+                .call("rename_entity", args("bot:gamma", "bot:sigma", &writer))
                 .await
                 .expect("rename ok"),
         );
@@ -645,15 +630,10 @@ mod tests {
         crate::mailboxes::testing::ensure_bot(&jojobot, "otto").await;
         let other = writing_as(&jojobot);
         let posted = jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "sigma".into(),
-                body: "mail sent after the rename".into(),
-                sid: other,
-                subject: None,
-                in_reply_to: None,
-                supersedes: None,
-            }))
+            .call(
+                "post_message",
+                json!({"to": "sigma","body": "mail sent after the rename","sid": other}),
+            )
             .await
             .expect("post ok");
         assert_ne!(
@@ -667,11 +647,7 @@ mod tests {
         // proof that this process now attributes it to sigma, not gamma.
         let mail = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: Some(true),
-                    new_only: None,
-                    sid: Some(writer),
-                }))
+                .call("read_mailbox", json!({"counts_only": true,"sid": writer}))
                 .await
                 .expect("read_mailbox ok"),
         );
@@ -708,7 +684,7 @@ mod tests {
         journal_entry(&jojobot, &writer, "before the rename").await;
 
         jojobot
-            .rename_entity(Parameters(args("bot:gamma", "bot:sigma", &writer)))
+            .call("rename_entity", args("bot:gamma", "bot:sigma", &writer))
             .await
             .expect("rename ok");
 
@@ -763,11 +739,11 @@ mod tests {
     async fn a_mailbox_name_collision_refuses_the_whole_rename() {
         let jojobot = handler();
         jojobot
-            .add_entity(Parameters(add_args("bot", "epsilon", "Epsilon")))
+            .call("add_entity", add_args("bot", "epsilon", "Epsilon"))
             .await
             .expect("add ok");
         jojobot
-            .add_entity(Parameters(add_args("bot", "milhouse", "Milhouse")))
+            .call("add_entity", add_args("bot", "milhouse", "Milhouse"))
             .await
             .expect("add ok");
         let sid = writing_as(&jojobot);
@@ -779,7 +755,7 @@ mod tests {
         // empty `candidates` and its own wording, neither of which the
         // entity guard would produce.
         let result = jojobot
-            .rename_entity(Parameters(args("bot:epsilon", "bot:milhouse", &sid)))
+            .call("rename_entity", args("bot:epsilon", "bot:milhouse", &sid))
             .await
             .expect("the call succeeds; the guard answers in the body");
         let body = blocked(&result);
@@ -801,13 +777,7 @@ mod tests {
         // box was touched.
         let listed = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: Some("bot".into()),
-                    parent: None,
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({"kind": "bot"}))
                 .await
                 .expect("list ok"),
         );
@@ -863,22 +833,13 @@ mod tests {
         let sid = writing_as(&jojobot);
         ensure(&jojobot, "thing:kettle").await;
         jojobot
-            .add_entity(Parameters(add_args("thing", "tau", "Tau")))
+            .call("add_entity", add_args("thing", "tau", "Tau"))
             .await
             .expect("add ok");
 
         let missing = json_of(
             &jojobot
-                .rename_entity(Parameters(RenameEntityArgs {
-                    request_id: None,
-                    handle: "thing:tau".into(),
-                    to: "work:sigma".into(),
-                    parent: Some("thing:no-such-bike".into()),
-                    recorded_at: None,
-                    override_token: None,
-                    override_reason: None,
-                    sid: Some(sid.clone()),
-                }))
+                .call("rename_entity", json!({"handle": "thing:tau","to": "work:sigma","parent": "thing:no-such-bike","sid": sid.clone()}))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -904,16 +865,7 @@ mod tests {
         // Self-parent: the destination named as its own parent.
         let itself = json_of(
             &jojobot
-                .rename_entity(Parameters(RenameEntityArgs {
-                    request_id: None,
-                    handle: "thing:tau".into(),
-                    to: "work:sigma".into(),
-                    parent: Some("work:sigma".into()),
-                    recorded_at: None,
-                    override_token: None,
-                    override_reason: None,
-                    sid: Some(sid.clone()),
-                }))
+                .call("rename_entity", json!({"handle": "thing:tau","to": "work:sigma","parent": "work:sigma","sid": sid.clone()}))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -932,19 +884,10 @@ mod tests {
         // opened is pinned shut here rather than only described.
         let forced = json_of(
             &jojobot
-                .rename_entity(Parameters(RenameEntityArgs {
-                    request_id: None,
-                    handle: "thing:tau".into(),
-                    to: "work:sigma".into(),
-                    parent: Some("thing:no-such-bike".into()),
-                    recorded_at: None,
-                    override_token: Some(guard::override_token(
+                .call("rename_entity", json!({"handle": "thing:tau","to": "work:sigma","parent": "thing:no-such-bike","override_token": guard::override_token(
                         &EntityId::person("thing:no-such-bike"),
                         &[],
-                    )),
-                    override_reason: None,
-                    sid: Some(sid.clone()),
-                }))
+                    ),"sid": sid.clone()}))
                 .await
                 .expect("a refusal is an answer, not a failure"),
         );
@@ -956,16 +899,7 @@ mod tests {
         // The positive: a parent that DOES exist still reparents.
         let ok = json_of(
             &jojobot
-                .rename_entity(Parameters(RenameEntityArgs {
-                    request_id: None,
-                    handle: "thing:tau".into(),
-                    to: "work:sigma".into(),
-                    parent: Some("thing:kettle".into()),
-                    recorded_at: None,
-                    override_token: None,
-                    override_reason: None,
-                    sid: Some(sid),
-                }))
+                .call("rename_entity", json!({"handle": "thing:tau","to": "work:sigma","parent": "thing:kettle","sid": sid}))
                 .await
                 .expect("a real parent must still let the rename through"),
         );
@@ -987,17 +921,20 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(add_args("thing", "red-bike", "Red Bike")))
+            .call("add_entity", add_args("thing", "red-bike", "Red Bike"))
             .await
             .expect("add ok");
         jojobot
-            .rename_entity(Parameters(args("thing:red-bike", "work:red-bike", &sid)))
+            .call(
+                "rename_entity",
+                args("thing:red-bike", "work:red-bike", &sid),
+            )
             .await
             .expect("rename ok");
 
         // "thing:red-bike" is now stale: it answers to "work:red-bike".
         let result = jojobot
-            .rename_entity(Parameters(args("thing:red-bike", "work:sigma", &sid)))
+            .call("rename_entity", args("thing:red-bike", "work:sigma", &sid))
             .await
             .expect("a stale handle is an answer, not a protocol failure");
         let body = blocked(&result);
@@ -1020,12 +957,15 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(add_args("thing", "red-bike", "Red Bike")))
+            .call("add_entity", add_args("thing", "red-bike", "Red Bike"))
             .await
             .expect("add ok");
 
         let result = jojobot
-            .rename_entity(Parameters(args("thing:red-bike", "thing:red-bike", &sid)))
+            .call(
+                "rename_entity",
+                args("thing:red-bike", "thing:red-bike", &sid),
+            )
             .await
             .expect("renaming to itself is an answer, not a protocol failure");
         let body = blocked(&result);
@@ -1053,11 +993,10 @@ mod tests {
         let sid = writing_as(&jojobot);
 
         let result = jojobot
-            .rename_entity(Parameters(args(
-                "view:loops",
-                "view:contract-supplied-rename-target",
-                &sid,
-            )))
+            .call(
+                "rename_entity",
+                args("view:loops", "view:contract-supplied-rename-target", &sid),
+            )
             .await
             .expect("a build-supplied handle is an answer, not a protocol failure");
         let body = blocked(&result);
@@ -1080,11 +1019,10 @@ mod tests {
         let sid = writing_as(&jojobot);
 
         let result = jojobot
-            .rename_entity(Parameters(args(
-                "view:loops",
-                "view:contract-supplied-rename-target",
-                &sid,
-            )))
+            .call(
+                "rename_entity",
+                args("view:loops", "view:contract-supplied-rename-target", &sid),
+            )
             .await
             .expect("a supplied record's rename is an answer, not a protocol failure");
         let body = blocked(&result);
@@ -1103,13 +1041,13 @@ mod tests {
         let jojobot = handler_shipped();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(add_args("view", "my-bikes", "My Bikes")))
+            .call("add_entity", add_args("view", "my-bikes", "My Bikes"))
             .await
             .expect("add ok");
 
         let renamed = json_of(
             &jojobot
-                .rename_entity(Parameters(args("view:my-bikes", "view:my-pets", &sid)))
+                .call("rename_entity", args("view:my-bikes", "view:my-pets", &sid))
                 .await
                 .expect("rename ok"),
         );
@@ -1123,11 +1061,14 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(add_args("thing", "red-bike", "Red Bike")))
+            .call("add_entity", add_args("thing", "red-bike", "Red Bike"))
             .await
             .expect("add ok");
         let err = jojobot
-            .rename_entity(Parameters(args("thing:red-bikee", "work:red-bike", &sid)))
+            .call(
+                "rename_entity",
+                args("thing:red-bikee", "work:red-bike", &sid),
+            )
             .await
             .expect("an unknown handle is an answer, not a protocol failure");
         let body = blocked(&err);
@@ -1150,9 +1091,6 @@ mod tests {
     /// fix cannot be told from deleting the filter.
     #[tokio::test]
     async fn a_renamed_bots_sent_mail_still_counts_as_theirs() {
-        use crate::mailboxes::list_sent::ListSentArgs;
-        use crate::mailboxes::post_message::PostMessageArgs;
-
         let memory = crate::harness::Served::bare();
         let mailboxes = memory.mail.clone();
         let jojobot = Jojobot::new(
@@ -1164,45 +1102,33 @@ mod tests {
         );
 
         jojobot
-            .add_entity(Parameters(add_args("bot", "otto", "Otto")))
+            .call("add_entity", add_args("bot", "otto", "Otto"))
             .await
             .expect("add ok");
         jojobot
-            .add_entity(Parameters(add_args("bot", "gamma", "Gamma")))
+            .call("add_entity", add_args("bot", "gamma", "Gamma"))
             .await
             .expect("add ok");
         let writer = booted(&jojobot, "gamma").await;
 
         for body in ["first report", "second report"] {
             jojobot
-                .post_message(Parameters(PostMessageArgs {
-                    request_id: None,
-                    to: "otto".into(),
-                    body: body.into(),
-                    sid: writer.clone(),
-                    subject: None,
-                    in_reply_to: None,
-                    supersedes: None,
-                }))
+                .call(
+                    "post_message",
+                    json!({"to": "otto","body": body,"sid": writer.clone()}),
+                )
                 .await
                 .expect("post ok");
         }
 
         jojobot
-            .rename_entity(Parameters(args("bot:gamma", "bot:sigma", &writer)))
+            .call("rename_entity", args("bot:gamma", "bot:sigma", &writer))
             .await
             .expect("rename ok");
 
         let sent = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: None,
-                    to: None,
-                    include_bodies: None,
-                    sid: Some(writer.clone()),
-                }))
+                .call("list_sent", json!({"sid": writer.clone()}))
                 .await
                 .expect("list_sent ok"),
         );
@@ -1224,20 +1150,13 @@ mod tests {
 
         // PAIRED — a bot that genuinely sent nothing is still told zero.
         jojobot
-            .add_entity(Parameters(add_args("bot", "epsilon", "Epsilon")))
+            .call("add_entity", add_args("bot", "epsilon", "Epsilon"))
             .await
             .expect("add ok");
         let other = booted(&jojobot, "epsilon").await;
         let empty = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: None,
-                    to: None,
-                    include_bodies: None,
-                    sid: Some(other),
-                }))
+                .call("list_sent", json!({"sid": other}))
                 .await
                 .expect("list_sent ok"),
         );
@@ -1274,7 +1193,7 @@ mod tests {
         for to in ["bot:milhouse", "thing:handcart"] {
             let refused = json_of(
                 &jojobot
-                    .rename_entity(Parameters(args("person:milhouse", to, &writer)))
+                    .call("rename_entity", args("person:milhouse", to, &writer))
                     .await
                     .expect("a refusal is an answer"),
             );
@@ -1292,11 +1211,10 @@ mod tests {
         );
         let after = json_of(
             &jojobot
-                .read_message(Parameters(ReadMessageArgs {
-                    history: None,
-                    message_id: id.clone(),
-                    sid: Some(writer.clone()),
-                }))
+                .call(
+                    "read_message",
+                    json!({"message_id": id.clone(),"sid": writer.clone()}),
+                )
                 .await
                 .expect("an answer"),
         );
@@ -1306,11 +1224,10 @@ mod tests {
         // ── the positive: a rename that keeps the kind goes through ─────────
         let renamed = json_of(
             &jojobot
-                .rename_entity(Parameters(args(
-                    "person:milhouse",
-                    "person:ned-flanders",
-                    &writer,
-                )))
+                .call(
+                    "rename_entity",
+                    args("person:milhouse", "person:ned-flanders", &writer),
+                )
                 .await
                 .expect("rename ok"),
         );
@@ -1328,11 +1245,7 @@ mod tests {
         );
         let still = json_of(
             &jojobot
-                .read_message(Parameters(ReadMessageArgs {
-                    history: None,
-                    message_id: id,
-                    sid: Some(writer),
-                }))
+                .call("read_message", json!({"message_id": id,"sid": writer}))
                 .await
                 .expect("an answer"),
         );
@@ -1354,7 +1267,7 @@ mod tests {
 
         let refused = json_of(
             &jojobot
-                .rename_entity(Parameters(args("bot:gamma", "person:gamma", &gamma)))
+                .call("rename_entity", args("bot:gamma", "person:gamma", &gamma))
                 .await
                 .expect("a refusal is an answer"),
         );
@@ -1364,11 +1277,7 @@ mod tests {
         // The positive: the bot still reads its own box through the same handle.
         let delivered = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(gamma),
-                }))
+                .call("read_mailbox", json!({"sid": gamma}))
                 .await
                 .expect("read ok"),
         );
@@ -1398,11 +1307,10 @@ mod tests {
         );
         let retyped = json_of(
             &jojobot
-                .rename_entity(Parameters(args(
-                    "person:ned-flanders",
-                    "thing:handcart",
-                    &writer,
-                )))
+                .call(
+                    "rename_entity",
+                    args("person:ned-flanders", "thing:handcart", &writer),
+                )
                 .await
                 .expect("rename ok"),
         );
@@ -1412,7 +1320,7 @@ mod tests {
         // A bot with a box, renamed within the bot kind: the box follows.
         let renamed = json_of(
             &jojobot
-                .rename_entity(Parameters(args("bot:gamma", "bot:delta", &writer)))
+                .call("rename_entity", args("bot:gamma", "bot:delta", &writer))
                 .await
                 .expect("rename ok"),
         );
@@ -1440,7 +1348,7 @@ mod tests {
         for to in ["bot:milhouse", "thing:handcart"] {
             let refused = json_of(
                 &jojobot
-                    .rename_entity(Parameters(args("person:milhouse", to, &writer)))
+                    .call("rename_entity", args("person:milhouse", to, &writer))
                     .await
                     .expect("a refusal is an answer"),
             );
@@ -1461,11 +1369,10 @@ mod tests {
         crate::memory::testing::ensure(&jojobot, "person:ned-flanders").await;
         let free = json_of(
             &jojobot
-                .rename_entity(Parameters(args(
-                    "person:ned-flanders",
-                    "thing:handcart",
-                    &writer,
-                )))
+                .call(
+                    "rename_entity",
+                    args("person:ned-flanders", "thing:handcart", &writer),
+                )
                 .await
                 .expect("rename ok"),
         );
@@ -1473,7 +1380,10 @@ mod tests {
         // The operator renamed within the person kind lands, and the record follows.
         let moved = json_of(
             &jojobot
-                .rename_entity(Parameters(args("person:milhouse", "person:lisa", &writer)))
+                .call(
+                    "rename_entity",
+                    args("person:milhouse", "person:lisa", &writer),
+                )
                 .await
                 .expect("rename ok"),
         );
@@ -1493,7 +1403,10 @@ mod tests {
 
         let renamed = json_of(
             &jojobot
-                .rename_entity(Parameters(args("thing:red-bike", "thing:road-bike", &sid)))
+                .call(
+                    "rename_entity",
+                    args("thing:red-bike", "thing:road-bike", &sid),
+                )
                 .await
                 .expect("rename ok"),
         );
@@ -1516,25 +1429,29 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(add_args("person", "person:ralph", "Moes")))
+            .call("add_entity", add_args("person", "person:ralph", "Moes"))
             .await
             .expect("add ok");
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                sets: Some([(guard::TOLD_APART_BY.to_string(), "a shop".to_string())].into()),
-                ..add_args("place", "place:leftorium", "Leftorium")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("place", "place:leftorium", "Leftorium"),
+                    json!({"sets": {(guard::TOLD_APART_BY.to_string()): "a shop"}}),
+                ),
+            )
             .await
             .expect("add ok");
 
-        let rename = |token: Option<String>, reason: Option<&str>| RenameEntityArgs {
-            override_token: token,
-            override_reason: reason.map(str::to_string),
-            ..args("place:leftorium", "place:moes", &sid)
+        let rename = |token: Option<String>, reason: Option<&str>| {
+            with_args(
+                args("place:leftorium", "place:moes", &sid),
+                json!({"override_token": token,"override_reason": reason.map(str::to_string)}),
+            )
         };
         let refused = json_of(
             &jojobot
-                .rename_entity(Parameters(rename(None, None)))
+                .call("rename_entity", rename(None, None))
                 .await
                 .expect("the guard answers in the body"),
         );
@@ -1548,10 +1465,10 @@ mod tests {
 
         let renamed = json_of(
             &jojobot
-                .rename_entity(Parameters(rename(
-                    Some(token),
-                    Some("a place, not a person"),
-                )))
+                .call(
+                    "rename_entity",
+                    rename(Some(token), Some("a place, not a person")),
+                )
                 .await
                 .expect("the rename answers"),
         );

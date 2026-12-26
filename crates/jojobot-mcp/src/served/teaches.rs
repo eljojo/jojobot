@@ -142,8 +142,7 @@ fn the_falls_due_paragraph_is_on_sets_and_says_so() {
 /// `scope: record`**, because no thing holds it.
 #[test]
 fn the_scope_of_a_key_filter_names_the_claims_own_fields() {
-    let schema = serde_json::to_value(schemars::schema_for!(crate::memory::recall::KeyFilterArgs))
-        .expect("the schema serializes");
+    let schema = crate::harness::published_schema("recall")["$defs"]["KeyFilterArgs"].clone();
     let scope = schema["properties"]["scope"]["description"]
         .as_str()
         .expect("scope is described");

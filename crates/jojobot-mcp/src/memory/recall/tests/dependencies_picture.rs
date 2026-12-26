@@ -1,6 +1,8 @@
 //! **The dependency picture, as a caller reaches it**: the `ready` and `plan` views asked of one
 //! named piece of work. Nothing else carries it.
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// A release `theta` over `sigma` and `tau`, which both need `phi`; `sigma` also needs
 /// `omega`. One board of work a caller recognises, none of it finished.
@@ -84,13 +86,7 @@ async fn a_release_read_answers_the_whole_picture_once() {
 
     let plan = recall_json(
         &jojobot,
-        RecallArgs {
-            view: Some("plan".into()),
-            subject: Some("work:theta".into()),
-            facts: None,
-            sid: Some(writing_as(&jojobot)),
-            ..recall_args("work:phi")
-        },
+        with_args(recall_args("work:phi"), json!({"view": "plan","subject": "work:theta","facts": null,"sid": writing_as(&jojobot)})),
     )
     .await;
     assert_eq!(
@@ -160,11 +156,10 @@ async fn picture_and_reads(
                 work_with(&jojobot, handle, &[("status", status)]).await;
                 capture_ok(
                     &jojobot,
-                    CaptureArgs {
-                        provenance: Some("testimony".into()),
-                        sets: Some([("depends_on".to_string(), next.to_string())].into()),
-                        ..capture_args(handle, "needs the next one")
-                    },
+                    with_args(
+                        capture_args(handle, "needs the next one"),
+                        json!({"provenance": "testimony","sets": {"depends_on": next.to_string()}}),
+                    ),
                 )
                 .await;
             }
@@ -481,13 +476,10 @@ async fn a_dependency_taken_off_is_not_in_the_picture() {
 
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets_remove: Some(std::collections::BTreeMap::from([(
-                "depends_on".to_string(),
-                "work:omega".to_string(),
-            )])),
-            ..capture_args("work:sigma", "no longer needs omega")
-        },
+        with_args(
+            capture_args("work:sigma", "no longer needs omega"),
+            json!({"sets_remove": {"depends_on": "work:omega"}}),
+        ),
     )
     .await;
 
@@ -522,13 +514,10 @@ async fn a_node_of_the_picture_names_its_status_and_what_stops_it() {
     ensure(&jojobot, "person:lisa").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(std::collections::BTreeMap::from([(
-                "waiting_on".to_string(),
-                "person:lisa".to_string(),
-            )])),
-            ..capture_args("work:tau", "waits on lisa")
-        },
+        with_args(
+            capture_args("work:tau", "waits on lisa"),
+            json!({"sets": {"waiting_on": "person:lisa"}}),
+        ),
     )
     .await;
     let body = ready_view(&jojobot, Some("work:theta")).await;

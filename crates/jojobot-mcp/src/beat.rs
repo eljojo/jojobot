@@ -142,14 +142,12 @@ impl Jojobot {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
-    use crate::memory::RenameEntityArgs;
-    use crate::memory::merge_entities::MergeArgs;
     use crate::memory::testing::*;
     use crate::session::probes::runs_of;
     use crate::session::testing::*;
-    use rmcp::handler::server::wrapper::Parameters;
+    use serde_json::json;
 
     /// **A session's own entries come back e1, e3, e5 — and the gaps are
     /// jojobot's beats, not lost writes.**
@@ -365,13 +363,10 @@ mod tests {
         // working on keeps its own words.
         let theirs = "chasing the boot that takes nine seconds";
         jojobot
-            .journal(Parameters(crate::session::JournalArgs {
-                request_id: None,
-                working_on: None,
-                sid: sid.clone(),
-                entry: "started on the slow boot".into(),
-                focus: Some(theirs.into()),
-            }))
+            .call(
+                "journal",
+                json!({"sid": sid.clone(),"entry": "started on the slow boot","focus": theirs}),
+            )
             .await
             .expect("journal ok");
         assert_eq!(
@@ -481,10 +476,10 @@ mod tests {
         let sid = booted(&jojobot, "gamma").await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid.clone()),
-                ..capture_args("alpha", "plays go")
-            },
+            with_args(
+                capture_args("alpha", "plays go"),
+                json!({"sid": sid.clone()}),
+            ),
         )
         .await;
         let chronology = || async {
@@ -510,20 +505,10 @@ mod tests {
         // does not have opens a new one.
         capture_ok(&jojobot, capture_args("alpha", "plays go on tuesdays")).await;
         jojobot
-            .update_entity(Parameters(UpdateEntityArgs {
-                receipt_input: None,
-                reviewed: None,
-                request_id: None,
-                handle: "person:alpha".into(),
-                name: Some("Alpha, renamed by nobody".into()),
-                aliases: None,
-                source: None,
-                crm: None,
-                sets: None,
-                override_token: None,
-                override_reason: None,
-                sid: None,
-            }))
+            .call(
+                "update_entity",
+                json!({"handle": "person:alpha","name": "Alpha, renamed by nobody"}),
+            )
             .await
             .expect("update ok");
 
@@ -561,37 +546,21 @@ mod tests {
             .to_string();
 
         jojobot
-            .retract(Parameters(RetractArgs {
-                request_id: None,
-                address,
-                reason: None,
-                recorded_at: None,
-                sid: Some(sid.clone()),
-            }))
+            .call("retract", json!({"address": address,"sid": sid.clone()}))
             .await
             .expect("retract ok");
         jojobot
-            .rename_entity(Parameters(RenameEntityArgs {
-                request_id: None,
-                handle: "person:milhouse".into(),
-                to: "person:bart".into(),
-                parent: None,
-                recorded_at: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(sid.clone()),
-            }))
+            .call(
+                "rename_entity",
+                json!({"handle": "person:milhouse","to": "person:bart","sid": sid.clone()}),
+            )
             .await
             .expect("rename ok");
         jojobot
-            .merge_entities(Parameters(MergeArgs {
-                request_id: None,
-                duplicate: "person:beta".into(),
-                survivor: "person:kappa".into(),
-                reason: None,
-                recorded_at: None,
-                sid: Some(sid.clone()),
-            }))
+            .call(
+                "merge_entities",
+                json!({"duplicate": "person:beta","survivor": "person:kappa","sid": sid.clone()}),
+            )
             .await
             .expect("merge ok");
 
@@ -626,14 +595,20 @@ mod tests {
         ensure(&jojobot, "milhouse").await;
 
         let (a, b) = tokio::join!(
-            jojobot.capture(Parameters(CaptureArgs {
-                sid: Some(sid.clone()),
-                ..capture_args("alpha", "plays go")
-            })),
-            jojobot.capture(Parameters(CaptureArgs {
-                sid: Some(sid.clone()),
-                ..capture_args("milhouse", "plays chess")
-            })),
+            jojobot.call(
+                "capture",
+                with_args(
+                    capture_args("alpha", "plays go"),
+                    json!({"sid": sid.clone()})
+                )
+            ),
+            jojobot.call(
+                "capture",
+                with_args(
+                    capture_args("milhouse", "plays chess"),
+                    json!({"sid": sid.clone()})
+                )
+            ),
         );
         a.expect("capture ok");
         b.expect("capture ok");

@@ -10,6 +10,7 @@ use super::*;
 use crate::harness::*;
 use crate::memory::testing::SpySearch;
 use jojobot_adapters::testing::log_harness::LogHarness;
+use serde_json::json;
 
 use jojobot_domain::session::Sid;
 use std::sync::Mutex;
@@ -150,13 +151,7 @@ pub(crate) async fn stand_up_bot(jojobot: &Jojobot, bot: &str) {
 pub(crate) async fn journal_entry(jojobot: &Jojobot, sid: &str, entry: &str) -> serde_json::Value {
     stand_up_the_bot_of(jojobot, sid).await;
     let result = jojobot
-        .journal(Parameters(JournalArgs {
-            request_id: None,
-            working_on: None,
-            entry: entry.into(),
-            focus: None,
-            sid: sid.into(),
-        }))
+        .call("journal", json!({"entry": entry,"sid": sid}))
         .await
         .expect("journal call ok");
     let body = json_of(&result);

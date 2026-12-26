@@ -1,11 +1,10 @@
 //! Selection and teaching ownership over native receipt candidates.
 
 use crate::answer::compose::{Answer, Budget, TeachingNote, Tier, compose};
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::possible_subject::PossibleSubject;
 use crate::memory::testing::*;
-use crate::{CaptureArgs, memory::UpdateFactArgs};
-use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};
 
 fn native_parts(
@@ -33,10 +32,10 @@ fn native_parts(
     answer
 }
 
-async fn capture_body(jojobot: &crate::Jojobot, args: CaptureArgs) -> Value {
-    let sid = args.sid.clone();
+async fn capture_body(jojobot: &crate::Jojobot, args: serde_json::Value) -> Value {
+    let sid = args["sid"].as_str().map(str::to_string);
     let answer = jojobot
-        .capture(Parameters(args))
+        .call("capture", args)
         .await
         .expect("capture answers");
     let crate::CallToolResponse::Complete(answer) = jojobot
@@ -116,10 +115,10 @@ async fn two_suggestions_on_one_write_ship_the_top_ranked_and_name_the_other() {
     after_the_first_contact_teaching(&jojobot, &sid).await;
     let receipt = capture_body(
         &jojobot,
-        CaptureArgs {
-            sid: Some(sid),
-            ..capture_args("document:alpha", "# The furnace's service is due in March")
-        },
+        with_args(
+            capture_args("document:alpha", "# The furnace's service is due in March"),
+            json!({"sid": sid}),
+        ),
     )
     .await;
     assert_ne!(receipt["status"], "blocked", "the write lands: {receipt}");
@@ -152,11 +151,10 @@ async fn a_status_word_note_ships_beside_a_suggestion() {
     after_the_first_contact_teaching(&jojobot, &sid).await;
     let receipt = capture_body(
         &jojobot,
-        CaptureArgs {
-            sid: Some(sid),
-            fields: Some([("status".to_string(), "nonsense".to_string())].into()),
-            ..capture_args("work:atlas-root", "The furnace's service is due in March")
-        },
+        with_args(
+            capture_args("work:atlas-root", "The furnace's service is due in March"),
+            json!({"sid": sid,"fields": {"status": "nonsense"}}),
+        ),
     )
     .await;
     assert!(
@@ -175,10 +173,10 @@ async fn a_status_word_note_ships_beside_a_suggestion() {
 async fn after_the_first_contact_teaching(jojobot: &crate::Jojobot, sid: &str) {
     capture_body(
         jojobot,
-        CaptureArgs {
-            sid: Some(sid.to_string()),
-            ..capture_args("thing:the-furnace", "keeps the house warm")
-        },
+        with_args(
+            capture_args("thing:the-furnace", "keeps the house warm"),
+            json!({"sid": sid.to_string()}),
+        ),
     )
     .await;
 }
@@ -728,42 +726,45 @@ async fn each_write_that_sets_a_status_names_only_an_outside_word() {
     for (slug, word) in [("phi", "considering"), ("tau", "now")] {
         let made = json_of(
             &jojobot
-                .add_entity(Parameters(
-                    serde_json::from_value(json!({
+                .call(
+                    "add_entity",
+                    json!({
                         "kind": "work", "handle": slug, "name": "Alpha",
                         "source": "user-named", "sid": TEST_SID, "sets": {"status": word}
-                    }))
-                    .unwrap(),
-                ))
+                    }),
+                )
                 .await
                 .unwrap(),
         );
         let handle = format!("work:{slug}");
         let captured = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("status".into(), word.into())].into()),
-                ..capture_args(&handle, "where it stands")
-            },
+            with_args(
+                capture_args(&handle, "where it stands"),
+                json!({"sets": {"status": word}}),
+            ),
         )
         .await;
         let edited = json_of(
             &jojobot
-                .update_entity(Parameters(
-                    serde_json::from_value(json!({
+                .call(
+                    "update_entity",
+                    json!({
                         "handle": handle, "sid": TEST_SID, "sets": {"status": word}
-                    }))
-                    .unwrap(),
-                ))
+                    }),
+                )
                 .await
                 .unwrap(),
         );
         let rewritten = json_of(
             &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    sets: Some([("status".into(), word.into())].into()),
-                    ..update_args(&address_of(&captured))
-                }))
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&address_of(&captured)),
+                        json!({"sets": {"status": word}}),
+                    ),
+                )
                 .await
                 .unwrap(),
         );

@@ -8,6 +8,7 @@ use crate::harness::{as_bot, json_of};
 use crate::mailboxes::testing::{boxes_owned_by, counts, mailbox_handler, owning, send};
 use crate::memory::testing::{Down, healthy_and_down};
 use jojobot_domain::memory::{EntityId, EntityKind, MemoryError};
+use serde_json::json;
 
 /// Judge PORT: a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_post.
 /// The old SQL edits are represented by imported identities and a retained former handle.
@@ -139,12 +140,12 @@ async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
     assert!(memory.reads.merge_events(None).is_empty());
     let renamed = json_of(
         &jojobot
-            .rename_entity(Parameters(
-                serde_json::from_value::<crate::memory::RenameEntityArgs>(serde_json::json!({
+            .call(
+                "rename_entity",
+                serde_json::json!({
                     "handle": "bot:marge", "to": "bot:delta", "sid": as_bot(&jojobot, "marge"),
-                }))
-                .unwrap(),
-            ))
+                }),
+            )
             .await
             .expect("the survivor is renamed"),
     );
@@ -172,14 +173,7 @@ async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
 async fn fold(jojobot: &Jojobot, duplicate: &str, survivor: &str) {
     let landed = json_of(
         &jojobot
-            .merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-                request_id: None,
-                duplicate: duplicate.into(),
-                survivor: survivor.into(),
-                reason: None,
-                recorded_at: None,
-                sid: Some(as_bot(jojobot, survivor.trim_start_matches("bot:"))),
-            }))
+            .call("merge_entities", json!({"duplicate": duplicate,"survivor": survivor,"sid": as_bot(jojobot, survivor.trim_start_matches("bot:"))}))
             .await
             .expect("merge ok"),
     );
@@ -207,11 +201,7 @@ async fn mail_to_a_folded_bot_lands_in_the_survivors_box_and_the_receipt_names_t
     assert_eq!(boxes_owned_by(&jojobot, "bot:lisa").await.len(), 1);
     let retained = json_of(
         &jojobot
-            .read_message(Parameters(crate::mailboxes::ReadMessageArgs {
-                message_id: retained["id"].as_str().expect("a retained message").into(),
-                sid: Some(lisa),
-                history: None,
-            }))
+            .call("read_message", json!({"message_id": retained["id"].as_str().expect("a retained message"),"sid": lisa}))
             .await
             .expect("the old owner can still read the retained mail"),
     );
@@ -239,15 +229,10 @@ async fn mail_to_an_archived_bot_is_answered_as_before() {
     owning(&jojobot, "marge").await;
     owning(&jojobot, "bart").await;
     jojobot
-        .archive_entity(Parameters(
-            crate::memory::archive_entity::ArchiveEntityArgs {
-                handle: "bot:marge".into(),
-                reason: "retired".into(),
-                restore: None,
-                sid: Some(as_bot(&jojobot, "bart")),
-                request_id: None,
-            },
-        ))
+        .call(
+            "archive_entity",
+            json!({"handle": "bot:marge","reason": "retired","sid": as_bot(&jojobot, "bart")}),
+        )
         .await
         .expect("archive ok");
 
@@ -311,15 +296,10 @@ async fn a_post_over_an_unreadable_bots_listing_is_refused_with_retry_and_writes
     fold(&jojobot, "bot:lisa", "bot:delta").await;
 
     let refused = blind
-        .post_message(Parameters(PostMessageArgs {
-            request_id: None,
-            to: "bot:lisa".into(),
-            sid: as_bot(&jojobot, "bart"),
-            subject: None,
-            body: "the damper is stuck".into(),
-            in_reply_to: None,
-            supersedes: None,
-        }))
+        .call(
+            "post_message",
+            json!({"to": "bot:lisa","sid": as_bot(&jojobot, "bart"),"body": "the damper is stuck"}),
+        )
         .await
         .expect_err("a store that cannot be read is an error to retry");
     assert_eq!(

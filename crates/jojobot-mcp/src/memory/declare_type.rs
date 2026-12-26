@@ -529,28 +529,16 @@ fn why_no_field(set: &kinds::KindSet, token: &str) -> McpError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use jojobot_domain::memory::types::Origin;
+    use serde_json::json;
 
-    fn declare_args(name: &str, keys: &[&str]) -> DeclareTypeArgs {
-        DeclareTypeArgs {
-            must: None,
-            request_id: None,
-            override_token: None,
-            override_reason: None,
-            name: name.to_string(),
-            fields: keys
+    fn declare_args(name: &str, keys: &[&str]) -> serde_json::Value {
+        json!({"name": name.to_string(),"fields": (keys
                 .iter()
-                .map(|key| FieldArgs {
-                    key: (*key).to_string(),
-                    holds: None,
-                    folds: None,
-                    required: false,
-                    one_of: None,
-                })
-                .collect(),
-            sid: Some(TEST_SID.to_string()),
-        }
+                .map(|key| json!({"key": (*key).to_string(),"required": false}))
+                .collect::<Vec<_>>()),"sid": TEST_SID.to_string()})
     }
 
     /// **A declaration always has a run behind it.** A call carrying a session
@@ -565,9 +553,9 @@ mod tests {
         writing_as(&jojobot);
 
         let mut anonymous = declare_args("recipe", &["flavor"]);
-        anonymous.sid = None;
+        anonymous["sid"] = serde_json::json!(null);
         let refused = jojobot
-            .declare_type(Parameters(anonymous))
+            .call("declare_type", anonymous)
             .await
             .expect("declare answers");
         let body = blocked(&refused);
@@ -585,7 +573,7 @@ mod tests {
         );
 
         jojobot
-            .declare_type(Parameters(declare_args("recipe", &["flavor"])))
+            .call("declare_type", declare_args("recipe", &["flavor"]))
             .await
             .expect("declare ok");
         assert_eq!(
@@ -605,12 +593,12 @@ mod tests {
     #[tokio::test]
     async fn a_declaration_names_what_it_changed_in_the_type() {
         let jojobot = handler();
-        let declare = |args: DeclareTypeArgs| {
+        let declare = |args: serde_json::Value| {
             let jojobot = &jojobot;
             async move {
                 json_of(
                     &jojobot
-                        .declare_type(Parameters(args))
+                        .call("declare_type", args)
                         .await
                         .expect("declare_type answers"),
                 )
@@ -629,10 +617,10 @@ mod tests {
         assert_eq!(again["changed"], "nothing", "{again}");
 
         let mut redeclared = declare_args("rota", &["ends", "weight"]);
-        redeclared.fields[0].holds = Some("date".into());
-        redeclared.fields[1].holds = Some("number".into());
-        redeclared.fields[1].folds = Some("sum".into());
-        redeclared.fields[1].required = true;
+        redeclared["fields"][0]["holds"] = serde_json::json!("date");
+        redeclared["fields"][1]["holds"] = serde_json::json!("number");
+        redeclared["fields"][1]["folds"] = serde_json::json!("sum");
+        redeclared["fields"][1]["required"] = serde_json::json!(true);
         let second = declare(redeclared).await;
         let changed = second["changed"]
             .as_array()
@@ -655,16 +643,15 @@ mod tests {
 
     /// A thing that wrote `visits` 3 and then 5, so it reads 5 until a type counts.
     async fn kettle_with_visits(jojobot: &Jojobot) {
-        use crate::memory::capture::CaptureArgs;
         use crate::memory::testing::{capture_args, capture_ok, ensure};
         ensure(jojobot, "thing:kettle").await;
         for visits in ["3", "5"] {
             capture_ok(
                 jojobot,
-                CaptureArgs {
-                    sets: Some([("visits".to_string(), visits.to_string())].into()),
-                    ..capture_args("thing:kettle", &format!("visited, total {visits}"))
-                },
+                with_args(
+                    capture_args("thing:kettle", &format!("visited, total {visits}")),
+                    json!({"sets": {"visits": visits.to_string()}}),
+                ),
             )
             .await;
         }
@@ -681,10 +668,10 @@ mod tests {
 
     /// A declaration of `name` whose one key `key` is a counter (or, with `sum`
     /// false, a plain number).
-    fn naming_visits(name: &str, key: &str, sum: bool) -> DeclareTypeArgs {
+    fn naming_visits(name: &str, key: &str, sum: bool) -> serde_json::Value {
         let mut args = declare_args(name, &[key]);
-        args.fields[0].holds = Some("number".into());
-        args.fields[0].folds = Some(if sum { "sum" } else { "newest" }.into());
+        args["fields"][0]["holds"] = serde_json::json!("number");
+        args["fields"][0]["folds"] = serde_json::json!(if sum { "sum" } else { "newest" });
         args
     }
 
@@ -698,9 +685,9 @@ mod tests {
         after.split('"').next().expect("a token").to_string()
     }
 
-    async fn declared(jojobot: &Jojobot, args: DeclareTypeArgs) -> Answer {
+    async fn declared(jojobot: &Jojobot, args: serde_json::Value) -> Answer {
         jojobot
-            .declare_type(Parameters(args))
+            .call("declare_type", args)
             .await
             .expect("declare_type answers")
     }
@@ -762,8 +749,8 @@ mod tests {
         let refused = blocked(&declared(&jojobot, naming_visits("rota", "visits", true)).await);
         assert_eq!(refused["refusal_code"], "RefusalForFoldMoves", "{refused}");
         let mut lifted = naming_visits("rota", "visits", true);
-        lifted.override_token = Some(token_in(&refused));
-        lifted.override_reason = Some("count the visits".into());
+        lifted["override_token"] = serde_json::json!(token_in(&refused));
+        lifted["override_reason"] = serde_json::json!("count the visits");
         let refused = blocked(&declared(&jojobot, lifted).await);
         assert_eq!(refused["refusal_code"], "ShippedType", "{refused}");
         let plain = blocked(&declared(&jojobot, naming_visits("rota", "visits", false)).await);
@@ -826,8 +813,8 @@ mod tests {
         let refused = blocked(&declared(&jojobot, naming_visits("tally", "number", true)).await);
         assert_eq!(refused["refusal_code"], "RefusalForFoldMoves", "{refused}");
         let mut lifted = naming_visits("tally", "number", true);
-        lifted.override_token = Some(token_in(&refused));
-        lifted.override_reason = Some("count the number writes".into());
+        lifted["override_token"] = serde_json::json!(token_in(&refused));
+        lifted["override_reason"] = serde_json::json!("count the number writes");
         let refused = blocked(&declared(&jojobot, lifted).await);
         assert_eq!(refused["refusal_code"], "NumberFreed", "{refused}");
         assert!(!type_names(&jojobot).await.contains(&"tally".to_string()));
@@ -868,18 +855,18 @@ mod tests {
         // ── a token alone, or a reason beside a wrong token, lifts nothing ──
         let token = token_in(&refused);
         let mut token_only = naming_visits("tally", "visits", true);
-        token_only.override_token = Some(token.clone());
+        token_only["override_token"] = serde_json::json!(token.clone());
         blocked(&declared(&jojobot, token_only).await);
         let mut wrong = naming_visits("tally", "visits", true);
-        wrong.override_token = Some("not-the-token".into());
-        wrong.override_reason = Some("the kettle really is a counter".into());
+        wrong["override_token"] = serde_json::json!("not-the-token");
+        wrong["override_reason"] = serde_json::json!("the kettle really is a counter");
         blocked(&declared(&jojobot, wrong).await);
         assert_eq!(kettle_visits(&jojobot).await.as_deref(), Some("5"));
 
         // ── the token and a written reason land it, and the receipt counts ──
         let mut lifted = naming_visits("tally", "visits", true);
-        lifted.override_token = Some(token);
-        lifted.override_reason = Some("the kettle really is a counter".into());
+        lifted["override_token"] = serde_json::json!(token);
+        lifted["override_reason"] = serde_json::json!("the kettle really is a counter");
         let landed = json_of(&declared(&jojobot, lifted).await);
         assert_ne!(landed["status"], "blocked", "{landed}");
         assert_eq!(landed["fold_moved"][0]["key"], "visits", "{landed}");
@@ -897,8 +884,8 @@ mod tests {
         kettle_with_visits(&jojobot).await;
         let first = blocked(&declared(&jojobot, naming_visits("tally", "visits", true)).await);
         let mut counting = naming_visits("tally", "visits", true);
-        counting.override_token = Some(token_in(&first));
-        counting.override_reason = Some("the kettle really is a counter".into());
+        counting["override_token"] = serde_json::json!(token_in(&first));
+        counting["override_reason"] = serde_json::json!("the kettle really is a counter");
         declared(&jojobot, counting).await;
         assert_eq!(kettle_visits(&jojobot).await.as_deref(), Some("8"));
 
@@ -913,8 +900,8 @@ mod tests {
         );
 
         let mut stopping = naming_visits("tally", "visits", false);
-        stopping.override_token = Some(token_in(&refused));
-        stopping.override_reason = Some("it was never a counter".into());
+        stopping["override_token"] = serde_json::json!(token_in(&refused));
+        stopping["override_reason"] = serde_json::json!("it was never a counter");
         let landed = json_of(&declared(&jojobot, stopping).await);
         assert_eq!(landed["fold_moved"][0]["now"], "newest", "{landed}");
         assert_eq!(kettle_visits(&jojobot).await.as_deref(), Some("5"));
@@ -1015,8 +1002,8 @@ mod tests {
             "a refused declaration moves nothing, so it logs no override"
         );
         let mut lifted = naming_visits("tallyho", "visits", true);
-        lifted.override_token = Some(token_in(&refused));
-        lifted.override_reason = Some("every kettle visit adds up".into());
+        lifted["override_token"] = serde_json::json!(token_in(&refused));
+        lifted["override_reason"] = serde_json::json!("every kettle visit adds up");
         let landed = json_of(&declared(&jojobot, lifted).await);
         assert_eq!(
             landed["override_reason"], "every kettle visit adds up",
@@ -1046,9 +1033,9 @@ mod tests {
         writing_as(&jojobot);
         kettle_with_visits(&jojobot).await;
         let mut args = declare_args("tallyfour", &["visits", "visits"]);
-        for field in &mut args.fields {
-            field.holds = Some("number".into());
-            field.folds = Some("sum".into());
+        for field in args["fields"].as_array_mut().expect("the keys") {
+            field["holds"] = json!("number");
+            field["folds"] = json!("sum");
         }
         let refused = blocked(&declared(&jojobot, args).await);
         let advice = refused["how_to_proceed"].as_str().expect("advice");
@@ -1084,8 +1071,8 @@ mod tests {
         let refused =
             blocked(&declared(&jojobot, naming_visits("tallyfive", "visits", true)).await);
         let mut lifted = naming_visits("tallyfive", "visits", true);
-        lifted.override_token = Some(token_in(&refused));
-        lifted.override_reason = Some(format!(
+        lifted["override_token"] = serde_json::json!(token_in(&refused));
+        lifted["override_reason"] = serde_json::json!(format!(
             "first line\nWARN forgedmark a second record\n{}",
             "x".repeat(5000)
         ));
@@ -1118,10 +1105,10 @@ mod tests {
         kettle_with_visits(&jojobot).await;
         let refused = blocked(&declared(&jojobot, naming_visits("tallysix", "visits", true)).await);
         let mut other = declare_args("tallysix", &["visits", "laps"]);
-        other.fields[0].holds = Some("number".into());
-        other.fields[0].folds = Some("sum".into());
-        other.override_token = Some(token_in(&refused));
-        other.override_reason = Some("it is the same type".into());
+        other["fields"][0]["holds"] = serde_json::json!("number");
+        other["fields"][0]["folds"] = serde_json::json!("sum");
+        other["override_token"] = serde_json::json!(token_in(&refused));
+        other["override_reason"] = serde_json::json!("it is the same type");
         let answer = blocked(&declared(&jojobot, other).await);
         assert!(
             !type_names(&jojobot).await.contains(&"tallysix".to_string()),
@@ -1129,8 +1116,8 @@ mod tests {
         );
         // The paired positive: the token lifts the declaration it was issued for.
         let mut same = naming_visits("tallysix", "visits", true);
-        same.override_token = Some(token_in(&refused));
-        same.override_reason = Some("it is the same type".into());
+        same["override_token"] = serde_json::json!(token_in(&refused));
+        same["override_reason"] = serde_json::json!("it is the same type");
         let landed = json_of(&declared(&jojobot, same).await);
         assert_ne!(landed["status"], "blocked", "{landed}");
     }
@@ -1147,8 +1134,8 @@ mod tests {
         let refused =
             blocked(&declared(&watching, naming_visits("tallyseven", "visits", true)).await);
         let mut lifted = naming_visits("tallyseven", "visits", true);
-        lifted.override_token = Some(token_in(&refused));
-        lifted.override_reason = Some("the kettle counts visits".into());
+        lifted["override_token"] = serde_json::json!(token_in(&refused));
+        lifted["override_reason"] = serde_json::json!("the kettle counts visits");
         let landed = json_of(&declared(&watching, lifted).await);
         assert_ne!(landed["status"], "blocked", "{landed}");
         assert!(
@@ -1190,9 +1177,9 @@ mod tests {
     async fn a_caller_cannot_declare_a_key_that_describes_its_record() {
         let jojobot = handler();
         let mut args = declare_args("my-labels", &["my_label"]);
-        args.fields[0].folds = Some("describes".into());
+        args["fields"][0]["folds"] = serde_json::json!("describes");
         let refused = jojobot
-            .declare_type(Parameters(args))
+            .call("declare_type", args)
             .await
             .expect("a caller mistake is an answer, not a protocol failure");
         let body = blocked(&refused);
@@ -1200,10 +1187,10 @@ mod tests {
         // And a plain declaration of the same key lands, so the refusal is about
         // the fold and not the type.
         let mut plain = declare_args("my-labels", &["my_label"]);
-        plain.fields[0].folds = Some("newest".into());
+        plain["fields"][0]["folds"] = serde_json::json!("newest");
         let landed = json_of(
             &jojobot
-                .declare_type(Parameters(plain))
+                .call("declare_type", plain)
                 .await
                 .expect("a plain declaration is taken"),
         );
@@ -1225,21 +1212,16 @@ mod tests {
     #[tokio::test]
     async fn a_trimmed_set_value_is_reported_and_a_clean_one_is_not() {
         let jojobot = handler();
-        let narrowed = |name: &str, values: &[&str]| DeclareTypeArgs {
-            must: None,
-            fields: vec![FieldArgs {
-                key: "outcome".into(),
-                holds: None,
-                folds: None,
-                required: false,
-                one_of: Some(values.iter().map(|v| (*v).to_string()).collect()),
-            }],
-            ..declare_args(name, &[])
+        let narrowed = |name: &str, values: &[&str]| {
+            with_args(
+                declare_args(name, &[]),
+                json!({"fields": [{"key": "outcome","required": false,"one_of": values.iter().map(|v| (*v).to_string()).collect::<Vec<_>>()}]}),
+            )
         };
 
         let padded = json_of(
             &jojobot
-                .declare_type(Parameters(narrowed("chore", &[" ran ", "skipped"])))
+                .call("declare_type", narrowed("chore", &[" ran ", "skipped"]))
                 .await
                 .expect("declare_type ok"),
         );
@@ -1257,7 +1239,7 @@ mod tests {
 
         let clean = json_of(
             &jojobot
-                .declare_type(Parameters(narrowed("errand", &["ran", "skipped"])))
+                .call("declare_type", narrowed("errand", &["ran", "skipped"]))
                 .await
                 .expect("declare_type ok"),
         );
@@ -1302,7 +1284,7 @@ mod tests {
             .expect("the software declares its own types");
 
         let result = jojobot
-            .declare_type(Parameters(declare_args("rota", &["starts"])))
+            .call("declare_type", declare_args("rota", &["starts"]))
             .await
             .expect("a refusal is an answer, not a protocol failure");
 
@@ -1346,7 +1328,7 @@ mod tests {
         let jojobot = handler();
         writing_as(&jojobot);
         jojobot
-            .declare_type(Parameters(declare_args("roster", &["shift_lead"])))
+            .call("declare_type", declare_args("roster", &["shift_lead"]))
             .await
             .expect("the caller's own declaration lands");
 
@@ -1363,7 +1345,7 @@ mod tests {
             .expect("the software's own write replaces a caller's");
 
         let result = jojobot
-            .declare_type(Parameters(declare_args("roster", &["starts"])))
+            .call("declare_type", declare_args("roster", &["starts"]))
             .await
             .expect("a refusal is an answer, not a protocol failure");
 
@@ -1402,7 +1384,7 @@ mod tests {
             .expect("the software declares its own types");
 
         let result = jojobot
-            .declare_type(Parameters(declare_args("always-shipped", &["starts"])))
+            .call("declare_type", declare_args("always-shipped", &["starts"]))
             .await
             .expect("a refusal is an answer, not a protocol failure");
 
@@ -1443,7 +1425,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .declare_type(Parameters(declare_args("service", &["cost"])))
+                .call("declare_type", declare_args("service", &["cost"]))
                 .await
                 .expect("declaring a name of my own is accepted"),
         );
@@ -1487,30 +1469,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .declare_type(Parameters(DeclareTypeArgs {
-                    must: None,
-                    request_id: None,
-                    override_token: None,
-                    override_reason: None,
-                    name: "stay".to_string(),
-                    fields: vec![
-                        FieldArgs {
-                            key: "venue".to_string(),
-                            holds: Some("reference:place".to_string()),
-                            folds: None,
-                            required: false,
-                            one_of: None,
-                        },
-                        FieldArgs {
-                            key: "booked_by".to_string(),
-                            holds: Some("reference".to_string()),
-                            folds: None,
-                            required: false,
-                            one_of: None,
-                        },
-                    ],
-                    sid: Some(TEST_SID.to_string()),
-                }))
+                .call("declare_type", json!({"name": "stay","fields": [{"key": "venue","holds": "reference:place","required": false}, {"key": "booked_by","holds": "reference","required": false}],"sid": TEST_SID.to_string()}))
                 .await
                 .expect("declaring a type of my own is accepted"),
         );
@@ -1546,21 +1505,7 @@ mod tests {
 
         let refused = json_of(
             &jojobot
-                .declare_type(Parameters(DeclareTypeArgs {
-                    must: None,
-                    request_id: None,
-                    override_token: None,
-                    override_reason: None,
-                    name: "stray".to_string(),
-                    fields: vec![FieldArgs {
-                        key: "venue".to_string(),
-                        holds: Some("reference:retired-walrus-six".to_string()),
-                        folds: None,
-                        required: false,
-                        one_of: None,
-                    }],
-                    sid: Some(TEST_SID.to_string()),
-                }))
+                .call("declare_type", json!({"name": "stray","fields": [{"key": "venue","holds": "reference:retired-walrus-six","required": false}],"sid": TEST_SID.to_string()}))
                 .await
                 .expect("the verb answers"),
         );
@@ -1588,34 +1533,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .declare_type(Parameters(DeclareTypeArgs {
-                    must: None,
-                    request_id: None,
-                    override_token: None,
-                    override_reason: None,
-                    name: "errand".to_string(),
-                    fields: vec![
-                        FieldArgs {
-                            key: "stage".to_string(),
-                            holds: None,
-                            folds: None,
-                            required: false,
-                            one_of: Some(vec![
-                                "draft".to_string(),
-                                "building".to_string(),
-                                "done".to_string(),
-                            ]),
-                        },
-                        FieldArgs {
-                            key: "note".to_string(),
-                            holds: None,
-                            folds: None,
-                            required: false,
-                            one_of: None,
-                        },
-                    ],
-                    sid: Some(TEST_SID.to_string()),
-                }))
+                .call("declare_type", json!({"name": "errand","fields": [{"key": "stage","required": false,"one_of": ["draft", "building", "done"]}, {"key": "note","required": false}],"sid": TEST_SID.to_string()}))
                 .await
                 .expect("a key may be narrowed to a named set"),
         );
@@ -1650,21 +1568,7 @@ mod tests {
         writing_as(&jojobot);
         let declaring = |values: Vec<&str>| {
             let values: Vec<String> = values.into_iter().map(str::to_string).collect();
-            jojobot.declare_type(Parameters(DeclareTypeArgs {
-                must: None,
-                request_id: None,
-                override_token: None,
-                override_reason: None,
-                name: "errand".to_string(),
-                fields: vec![FieldArgs {
-                    key: "stage".to_string(),
-                    holds: None,
-                    folds: None,
-                    required: false,
-                    one_of: Some(values),
-                }],
-                sid: Some(TEST_SID.to_string()),
-            }))
+            jojobot.call("declare_type", json!({"name": "errand","fields": [{"key": "stage","required": false,"one_of": values}],"sid": TEST_SID.to_string()}))
         };
 
         for (sent, names) in [
@@ -1705,21 +1609,7 @@ mod tests {
             let folds = folds.map(str::to_string);
             let one_of = (!values.is_empty())
                 .then(|| values.into_iter().map(str::to_string).collect::<Vec<_>>());
-            jojobot.declare_type(Parameters(DeclareTypeArgs {
-                must: None,
-                request_id: None,
-                override_token: None,
-                override_reason: None,
-                name: "snacking".to_string(),
-                fields: vec![FieldArgs {
-                    key: "donuts".to_string(),
-                    holds,
-                    folds,
-                    required: false,
-                    one_of,
-                }],
-                sid: Some(TEST_SID.to_string()),
-            }))
+            jojobot.call("declare_type", json!({"name": "snacking","fields": [{"key": "donuts","holds": holds,"folds": folds,"required": false,"one_of": one_of}],"sid": TEST_SID.to_string()}))
         };
 
         // A set naming nothing the key holds.
@@ -1772,37 +1662,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .declare_type(Parameters(DeclareTypeArgs {
-                    must: None,
-                    request_id: None,
-                    override_token: None,
-                    override_reason: None,
-                    name: "errand".to_string(),
-                    fields: vec![
-                        FieldArgs {
-                            key: "stage".to_string(),
-                            holds: None,
-                            folds: None,
-                            required: true,
-                            one_of: Some(vec!["draft".to_string(), "done".to_string()]),
-                        },
-                        FieldArgs {
-                            key: "spent".to_string(),
-                            holds: Some("number".to_string()),
-                            folds: Some("sum".to_string()),
-                            required: false,
-                            one_of: None,
-                        },
-                        FieldArgs {
-                            key: "venue".to_string(),
-                            holds: Some("reference:place".to_string()),
-                            folds: None,
-                            required: false,
-                            one_of: None,
-                        },
-                    ],
-                    sid: Some(TEST_SID.to_string()),
-                }))
+                .call("declare_type", json!({"name": "errand","fields": [{"key": "stage","required": true,"one_of": ["draft", "done"]}, {"key": "spent","holds": "number","folds": "sum","required": false}, {"key": "venue","holds": "reference:place","required": false}],"sid": TEST_SID.to_string()}))
                 .await
                 .expect("declare ok"),
         );
@@ -1824,31 +1684,20 @@ mod tests {
         // **The round trip.** Every field, read off the answer and sent
         // straight back — nothing here names a property, so this goes on
         // holding when the declaration grows one.
-        let sent_back: Vec<FieldArgs> = served
+        let sent_back: Vec<serde_json::Value> = served
             .iter()
-            .map(|f| FieldArgs {
-                key: f["key"].as_str().expect("a key").to_string(),
-                holds: f["holds"].as_str().map(str::to_string),
-                folds: f["folds"].as_str().map(str::to_string),
-                required: f["required"].as_bool().expect("required is stated"),
-                one_of: f["one_of"].as_array().map(|values| {
+            .map(|f| json!({"key": f["key"].as_str().expect("a key").to_string(),"holds": f["holds"].as_str().map(str::to_string),"folds": f["folds"].as_str().map(str::to_string),"required": f["required"].as_bool().expect("required is stated"),"one_of": f["one_of"].as_array().map(|values| {
                     values
                         .iter()
                         .map(|v| v.as_str().expect("a set value").to_string())
-                        .collect()
-                }),
-            })
+                        .collect::<Vec<_>>()
+                })}))
             .collect();
         jojobot
-            .declare_type(Parameters(DeclareTypeArgs {
-                must: None,
-                request_id: None,
-                override_token: None,
-                override_reason: None,
-                name: "errand".to_string(),
-                fields: sent_back,
-                sid: Some(TEST_SID.to_string()),
-            }))
+            .call(
+                "declare_type",
+                json!({"name": "errand","fields": sent_back,"sid": TEST_SID.to_string()}),
+            )
             .await
             .expect("what came back is a declaration this verb takes");
         assert_eq!(
@@ -1878,21 +1727,7 @@ mod tests {
         writing_as(&jojobot);
         let declaring = |holds: &str| {
             let holds = holds.to_string();
-            jojobot.declare_type(Parameters(DeclareTypeArgs {
-                must: None,
-                request_id: None,
-                override_token: None,
-                override_reason: None,
-                name: "stay".to_string(),
-                fields: vec![FieldArgs {
-                    key: "venue".to_string(),
-                    holds: Some(holds),
-                    folds: None,
-                    required: false,
-                    one_of: None,
-                }],
-                sid: Some(TEST_SID.to_string()),
-            }))
+            jojobot.call("declare_type", json!({"name": "stay","fields": [{"key": "venue","holds": holds,"required": false}],"sid": TEST_SID.to_string()}))
         };
         let refused = declaring("reference:sofa")
             .await
@@ -1919,7 +1754,7 @@ mod tests {
         writing_as(&jojobot);
 
         jojobot
-            .declare_type(Parameters(declare_args("kiln-firing", &["glaze"])))
+            .call("declare_type", declare_args("kiln-firing", &["glaze"]))
             .await
             .expect("declare ok");
         assert_eq!(
@@ -1929,7 +1764,10 @@ mod tests {
         );
 
         jojobot
-            .declare_type(Parameters(declare_args("kiln-firing", &["cone", "peak"])))
+            .call(
+                "declare_type",
+                declare_args("kiln-firing", &["cone", "peak"]),
+            )
             .await
             .expect("a caller's own type is theirs to redeclare");
         let held = stored(&jojobot, "kiln-firing").await;

@@ -2,6 +2,8 @@
 //! that narrow a call and the one that does not.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 // ---------------------------------------------------------------------------
 // A read that names keys ships those keys, and says once what it left out
@@ -10,10 +12,13 @@ use super::*;
 /// A project that exists, to be a parent.
 async fn project_named(jojobot: &Jojobot, slug: &str) {
     let result = jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            sid: Some(writing_as(jojobot)),
-            ..add_args("project", slug, slug)
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("project", slug, slug),
+                json!({"sid": writing_as(jojobot)}),
+            ),
+        )
         .await
         .expect("add_entity call ok");
     assert_ne!(
@@ -33,15 +38,7 @@ async fn ready_under(
 ) -> serde_json::Value {
     recall_json(
         jojobot,
-        RecallArgs {
-            view: Some("ready".into()),
-            subject: None,
-            parent: Some(parent.into()),
-            keys: keys.map(|keys| keys.iter().map(|key| key.to_string()).collect()),
-            facts,
-            sid: Some(writing_as(jojobot)),
-            ..recall_args("work:phi")
-        },
+        with_args(recall_args("work:phi"), json!({"view": "ready","subject": null,"parent": parent,"keys": keys.map(|keys| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>()),"facts": facts,"sid": writing_as(jojobot)})),
     )
     .await
 }
@@ -219,37 +216,19 @@ async fn narrowing_table_keeps_requested_fields_identity_and_walk_controls() {
                     ("person", "ned-flanders", "Ned Flanders"),
                 ] {
                     jojobot
-                        .add_entity(Parameters(add_args(kind, slug, name)))
+                        .call("add_entity", add_args(kind, slug, name))
                         .await
                         .expect("add_entity ok");
                 }
                 capture_ok(
                     &jojobot,
-                    CaptureArgs {
-                        shape: Some("attendance".into()),
-                        object: Some("event:birthday-party".into()),
-                        sets: Some([("nick".to_string(), "pat".to_string())].into()),
-                        ..capture_args("ned-flanders", "coming to the party")
-                    },
+                    with_args(capture_args("ned-flanders", "coming to the party"), json!({"shape": "attendance","object": "event:birthday-party","sets": {"nick": "pat"}})),
                 )
                 .await;
 
                 let walked = recall_json(
                     &jojobot,
-                    RecallArgs {
-                        subject: Some("event:birthday-party".into()),
-                        follow: Some(FollowArgs {
-                            shape: Some("attendance".into()),
-                            relation: None,
-                            direction: Some("in".into()),
-                            depth: None,
-                            keeping: None,
-                            fits_type: None,
-                        }),
-                        keys: Some(vec!["nick".into()]),
-                        facts: None,
-                        ..of_nothing()
-                    },
+                    with_args(of_nothing(), json!({"subject": "event:birthday-party","follow": {"shape": "attendance","direction": "in"},"keys": ["nick"],"facts": null})),
                 )
                 .await;
                 let root = &walked["objects"][0];
@@ -296,16 +275,11 @@ async fn a_narrowed_read_of_many_things_is_smaller_than_one_that_asks_for_held()
     project_named(&jojobot, "atlas").await;
     hostile_children(&jojobot, "project:atlas", 200).await;
 
-    let args = |held, limit| RecallArgs {
-        view: Some("ready".into()),
-        subject: None,
-        parent: Some("project:atlas".into()),
-        keys: Some(vec!["status".into()]),
-        facts: None,
-        held,
-        limit,
-        sid: Some(writing_as(&jojobot)),
-        ..recall_args("work:phi")
+    let args = |held, limit| {
+        with_args(
+            recall_args("work:phi"),
+            json!({"view": "ready","subject": null,"parent": "project:atlas","keys": ["status"],"facts": null,"held": held,"limit": limit,"sid": writing_as(&jojobot)}),
+        )
     };
     // Equal prefixes measure the per-row saving; full pages measure capacity.
     let prefix = recall_json(&jojobot, args(None, Some(20))).await;
@@ -343,15 +317,14 @@ async fn a_narrowed_read_of_many_things_is_smaller_than_one_that_asks_for_held()
 async fn the_narrowed_note_says_only_what_is_true_of_the_answer() {
     let jojobot = handler();
     jojobot
-        .add_entity(Parameters(add_args("person", "homer", "Homer")))
+        .call("add_entity", add_args("person", "homer", "Homer"))
         .await
         .expect("add_entity ok");
     let narrowed = |jojobot: &Jojobot| {
-        let asked = RecallArgs {
-            keys: Some(vec!["nick".into()]),
-            facts: None,
-            ..recall_args("person:homer")
-        };
+        let asked = with_args(
+            recall_args("person:homer"),
+            json!({"keys": ["nick"],"facts": null}),
+        );
         let jojobot = jojobot.clone();
         async move { recall_json(&jojobot, asked).await["narrowed"].clone() }
     };
@@ -381,10 +354,10 @@ async fn the_narrowed_note_says_only_what_is_true_of_the_answer() {
     // A field the read did not ask for: all of it is true.
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("mood".to_string(), "calm".to_string())].into()),
-            ..capture_args("person:homer", "was calm today")
-        },
+        with_args(
+            capture_args("person:homer", "was calm today"),
+            json!({"sets": {"mood": "calm"}}),
+        ),
     )
     .await;
     let with_field = narrowed(&jojobot).await;
@@ -434,37 +407,24 @@ async fn unreviewed_and_near_narrow_a_call_alone_and_overdue_does_not() {
     let jojobot = crate::harness::handler_shipped();
     let sid = writing_as(&jojobot);
     let blocked = |answered: &serde_json::Value| answered["status"] == "blocked";
-    let ask = |args: RecallArgs| {
+    let ask = |args: serde_json::Value| {
         let jojobot = &jojobot;
         async move { recall_json(jojobot, args).await }
     };
-    let unreviewed = ask(RecallArgs {
-        unreviewed: Some(true),
-        ..bare_recall(&sid)
-    })
-    .await;
+    let unreviewed = ask(with_args(bare_recall(&sid), json!({"unreviewed": true}))).await;
     assert!(!blocked(&unreviewed), "unreviewed alone: {unreviewed}");
-    let near = ask(RecallArgs {
-        near: Some(NearArgs {
-            day: Some("2027-06-04".into()),
-            within_days: Some(7),
-            clock: None,
-        }),
-        ..bare_recall(&sid)
-    })
+    let near = ask(with_args(
+        bare_recall(&sid),
+        json!({"near": {"day": "2027-06-04","within_days": 7}}),
+    ))
     .await;
     assert!(!blocked(&near), "near alone: {near}");
-    let overdue_alone = ask(RecallArgs {
-        overdue: Some(OverdueArgs { as_of: None }),
-        ..bare_recall(&sid)
-    })
-    .await;
+    let overdue_alone = ask(with_args(bare_recall(&sid), json!({"overdue": {}}))).await;
     assert!(blocked(&overdue_alone), "overdue alone: {overdue_alone}");
-    let beside_a_kind = ask(RecallArgs {
-        kind: Some("rhythm".into()),
-        overdue: Some(OverdueArgs { as_of: None }),
-        ..bare_recall(&sid)
-    })
+    let beside_a_kind = ask(with_args(
+        bare_recall(&sid),
+        json!({"kind": "rhythm","overdue": {}}),
+    ))
     .await;
     assert!(
         !blocked(&beside_a_kind),
@@ -481,33 +441,30 @@ async fn a_named_subject_is_dropped_by_overdue_and_kept_without_it() {
     let jojobot = crate::harness::handler_shipped();
     let sid = writing_as(&jojobot);
     jojobot
-        .add_entity(Parameters(add_args(
-            "person",
-            "ned-flanders",
-            "Ned Flanders",
-        )))
+        .call(
+            "add_entity",
+            add_args("person", "ned-flanders", "Ned Flanders"),
+        )
         .await
         .expect("add ok");
-    let ask = |overdue: Option<OverdueArgs>| {
+    let ask = |overdue: Option<serde_json::Value>| {
         let jojobot = &jojobot;
         let sid = sid.clone();
         async move {
             handles(
                 &recall_json(
                     jojobot,
-                    RecallArgs {
-                        subject: Some("person:ned-flanders".into()),
-                        overdue,
-                        sid: Some(sid),
-                        ..of_nothing()
-                    },
+                    with_args(
+                        of_nothing(),
+                        json!({"subject": "person:ned-flanders","overdue": overdue,"sid": sid}),
+                    ),
                 )
                 .await,
             )
         }
     };
     assert_eq!(ask(None).await, vec!["person:ned-flanders".to_string()]);
-    assert!(ask(Some(OverdueArgs { as_of: None })).await.is_empty());
+    assert!(ask(Some(json!({}))).await.is_empty());
 }
 
 #[tokio::test]
@@ -520,20 +477,16 @@ async fn backing_follows_the_latest_write_in_both_provenance_orders() {
         for (at, provenance) in order.into_iter().enumerate() {
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    provenance: Some(provenance.into()),
-                    sets: Some([(key.into(), ["narrow", "wide"][at].into())].into()),
-                    ..capture_args("alpha", "measured")
-                },
+                with_args(
+                    capture_args("alpha", "measured"),
+                    json!({"provenance": provenance,"sets": {(key): (["narrow", "wide"][at])}}),
+                ),
             )
             .await;
         }
         let backed = recall_json(
             &jojobot,
-            RecallArgs {
-                backing: Some(true),
-                ..recall_args("person:alpha")
-            },
+            with_args(recall_args("person:alpha"), json!({"backing": true})),
         )
         .await;
         let object = &backed["objects"][0];

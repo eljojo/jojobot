@@ -164,20 +164,19 @@ mod tests {
     use crate::harness::*;
     use crate::memory::testing::*;
     use jojobot_domain::memory::{EntityId, EntityKind, words::sharing_a_word};
-    use rmcp::handler::server::wrapper::Parameters;
 
     #[tokio::test]
     async fn a_parent_word_is_not_shared_evidence_but_an_own_word_is() {
         let jojobot = handler();
         ensure(&jojobot, "project:atlas").await;
         jojobot
-            .add_entity(Parameters(
-                serde_json::from_value(serde_json::json!({
+            .call(
+                "add_entity",
+                serde_json::json!({
                     "kind": "work", "handle": "atlas-x-donut-stand", "name": "Donut Stand",
                     "parent": "project:atlas", "source": "user-named", "sid": TEST_SID
-                }))
-                .unwrap(),
-            ))
+                }),
+            )
             .await
             .unwrap();
         let entities = jojobot.reads.list_entities(Some(EntityKind::WORK)).unwrap();

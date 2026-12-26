@@ -2,6 +2,8 @@
 //! lists its children.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 // ---------------------------------------------------------------------------
 // A one-subject recall says whether the thing is a parent.
@@ -14,13 +16,7 @@ async fn project_with_children(jojobot: &Jojobot) {
         child_work(jojobot, slug, "project:atlas").await;
     }
     jojobot
-        .archive_entity(Parameters(ArchiveEntityArgs {
-            request_id: None,
-            handle: "work:omega".into(),
-            reason: "no longer part of the plan".into(),
-            restore: None,
-            sid: Some(writing_as(jojobot)),
-        }))
+        .call("archive_entity", json!({"handle": "work:omega","reason": "no longer part of the plan","sid": writing_as(jojobot)}))
         .await
         .expect("archive ok");
 }
@@ -56,13 +52,7 @@ async fn the_parent_call_a_children_count_names_lists_those_children() {
 
     let body = recall_json(
         &jojobot,
-        RecallArgs {
-            parent: Some("project:atlas".into()),
-            subject: None,
-            facts: None,
-            sid: Some(writing_as(&jojobot)),
-            ..recall_args("project:atlas")
-        },
+        with_args(recall_args("project:atlas"), json!({"parent": "project:atlas","subject": null,"facts": null,"sid": writing_as(&jojobot)})),
     )
     .await;
 
@@ -95,30 +85,16 @@ async fn a_thing_reached_by_a_walk_does_not_carry_a_child_count() {
     project_with_children(&jojobot).await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            shape: Some("connection".into()),
-            object: Some("project:atlas".into()),
-            ..capture_args("work:sigma", "work connects to its project")
-        },
+        with_args(
+            capture_args("work:sigma", "work connects to its project"),
+            json!({"shape": "connection","object": "project:atlas"}),
+        ),
     )
     .await;
 
     let body = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: Some("work:sigma".into()),
-            follow: Some(FollowArgs {
-                shape: Some("connection".into()),
-                relation: None,
-                direction: None,
-                depth: Some(1),
-                keeping: None,
-                fits_type: None,
-            }),
-            facts: None,
-            sid: Some(writing_as(&jojobot)),
-            ..recall_args("work:sigma")
-        },
+        with_args(recall_args("work:sigma"), json!({"subject": "work:sigma","follow": {"shape": "connection","depth": 1},"facts": null,"sid": writing_as(&jojobot)})),
     )
     .await;
 
@@ -144,14 +120,7 @@ async fn a_folded_child_is_neither_counted_nor_listed_and_a_live_sibling_is_both
     project_with_children(&jojobot).await;
     let landed = json_of(
         &jojobot
-            .merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-                request_id: None,
-                duplicate: "work:tau".into(),
-                survivor: "work:sigma".into(),
-                reason: None,
-                recorded_at: None,
-                sid: Some(writing_as(&jojobot)),
-            }))
+            .call("merge_entities", json!({"duplicate": "work:tau","survivor": "work:sigma","sid": writing_as(&jojobot)}))
             .await
             .expect("merge ok"),
     );
@@ -173,13 +142,7 @@ async fn a_folded_child_is_neither_counted_nor_listed_and_a_live_sibling_is_both
 
     let listed_under = recall_json(
         &jojobot,
-        RecallArgs {
-            parent: Some("project:atlas".into()),
-            subject: None,
-            facts: None,
-            sid: Some(writing_as(&jojobot)),
-            ..recall_args("project:atlas")
-        },
+        with_args(recall_args("project:atlas"), json!({"parent": "project:atlas","subject": null,"facts": null,"sid": writing_as(&jojobot)})),
     )
     .await;
     assert_eq!(

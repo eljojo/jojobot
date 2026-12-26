@@ -1,9 +1,10 @@
 //! **What a batch says when one of its items is refused**: the reason the item
 //! was refused, without the prefix the domain's error puts before it.
 
-use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
+use serde_json::json;
 
 /// **An item the guard refuses as an invalid claim is told by its reason alone.**
 /// The domain's refusal reads `bad claim: <reason>`; the batch names the item and
@@ -15,19 +16,13 @@ async fn an_item_refused_as_a_bad_claim_is_told_by_its_reason_without_the_prefix
 
     let refused = blocked(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                entries: Some(vec![
-                    crate::memory::capture::EntryItem::Text("mow the lawn".into()),
-                    crate::memory::capture::EntryItem::Full {
-                        content: "".into(),
-                        details: None,
-                        shape: None,
-                        object: None,
-                    },
-                ]),
-                provenance: Some("testimony".into()),
-                ..capture_args("list:homer-chores", "")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("list:homer-chores", ""),
+                    json!({"entries": ["mow the lawn", {"content": ""}],"provenance": "testimony"}),
+                ),
+            )
             .await
             .expect("a refused batch answers"),
     );
@@ -48,7 +43,8 @@ async fn capture_preflight_uses_domain_admission_without_writing() {
     ensure(&jojobot, "list:homer-chores").await;
     let check = jojobot
         .capture_one(
-            capture_args("list:homer-chores", "rake"),
+            serde_json::from_value(capture_args("list:homer-chores", "rake"))
+                .expect("the arguments parse"),
             crate::memory::capture::Mode {
                 check_only: true,
                 ..Default::default()
@@ -70,15 +66,16 @@ async fn capture_preflight_uses_domain_admission_without_writing() {
 
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("record_capacity".into(), "1".into())].into()),
-            ..capture_args("list:homer-chores", "the list holds one")
-        },
+        with_args(
+            capture_args("list:homer-chores", "the list holds one"),
+            json!({"sets": {"record_capacity": "1"}}),
+        ),
     )
     .await;
     let refused = jojobot
         .capture_one(
-            capture_args("list:homer-chores", "rake"),
+            serde_json::from_value(capture_args("list:homer-chores", "rake"))
+                .expect("the arguments parse"),
             crate::memory::capture::Mode {
                 check_only: true,
                 ..Default::default()

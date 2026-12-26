@@ -747,6 +747,8 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
+    use serde_json::json;
 
     use crate::harness::*;
     use crate::memory::testing::*;
@@ -757,14 +759,13 @@ mod tests {
         ensure(&healthy, "list:alpha").await;
         let failing = handler_on(&world.over(FailsFromCommit::wrapping(1)));
         let answered = failing
-            .capture(Parameters(CaptureArgs {
-                entries: Some(vec![
-                    EntryItem::Text("alpha".into()),
-                    EntryItem::Text("beta".into()),
-                    EntryItem::Text("gamma".into()),
-                ]),
-                ..capture_args("list:alpha", "")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("list:alpha", ""),
+                    json!({"entries": ["alpha", "beta", "gamma"]}),
+                ),
+            )
             .await;
         assert!(
             answered.is_err() || json_of(&answered.unwrap())["wrote"] != true,
@@ -1031,10 +1032,10 @@ mod tests {
         ensure(&healthy, "list:alpha").await;
         capture_ok(
             &healthy,
-            CaptureArgs {
-                sets: Some([("runs_out".into(), "2026-11-01".into())].into()),
-                ..capture_args("list:alpha", "the list runs out in november")
-            },
+            with_args(
+                capture_args("list:alpha", "the list runs out in november"),
+                json!({"sets": {"runs_out": "2026-11-01"}}),
+            ),
         )
         .await;
         let entries_before = world
@@ -1120,10 +1121,10 @@ mod tests {
             ensure(&healthy, "thing:the-furnace").await;
             capture_ok(
                 &healthy,
-                CaptureArgs {
-                    sets: Some([("runs_out".into(), "2026-11-01".into())].into()),
-                    ..capture_args("list:alpha", "the list runs out in november")
-                },
+                with_args(
+                    capture_args("list:alpha", "the list runs out in november"),
+                    json!({"sets": {"runs_out": "2026-11-01"}}),
+                ),
             )
             .await;
             let failing = crate::harness::handler_on(&world.over(FailsFromCommit::wrapping(2)))
@@ -1213,10 +1214,10 @@ mod tests {
         ensure(&jojobot, "document:beta").await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("record_capacity".into(), "3".into())].into()),
-                ..capture_args("document:alpha", "the document holds three records")
-            },
+            with_args(
+                capture_args("document:alpha", "the document holds three records"),
+                json!({"sets": {"record_capacity": "3"}}),
+            ),
         )
         .await;
         let before = jojobot
@@ -1294,10 +1295,10 @@ mod tests {
         for text in ["mow the lawn", "wash the car"] {
             let landed = capture_ok(
                 jojobot,
-                CaptureArgs {
-                    provenance: Some("testimony".into()),
-                    ..capture_args("list:homer-chores", text)
-                },
+                with_args(
+                    capture_args("list:homer-chores", text),
+                    json!({"provenance": "testimony"}),
+                ),
             )
             .await;
             addresses.push(
@@ -1310,31 +1311,24 @@ mod tests {
         (addresses[0].clone(), addresses[1].clone())
     }
 
-    fn ticking(ticks: &[(&str, &str)], request_id: Option<&str>) -> CaptureArgs {
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            ticks: Some(
-                ticks
+    fn ticking(ticks: &[(&str, &str)], request_id: Option<&str>) -> serde_json::Value {
+        with_args(
+            capture_args("list:homer-chores", ""),
+            json!({"provenance": "testimony","ticks": ticks
                     .iter()
-                    .map(|(entry, act)| TickArg {
-                        entry: entry.to_string(),
-                        act: act.to_string(),
-                    })
-                    .collect(),
-            ),
-            request_id: request_id.map(str::to_string),
-            ..capture_args("list:homer-chores", "")
-        }
+                    .map(|(entry, act)| json!({"entry": entry.to_string(),"act": act.to_string()}))
+                    .collect::<Vec<_>>(),"request_id": request_id.map(str::to_string)}),
+        )
     }
 
     /// The ticks the list holds and the state each entry reads, by text.
     async fn the_list(jojobot: &Jojobot) -> (usize, Vec<String>) {
         let read = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    ticks: Some(true),
-                    ..recall_args("list:homer-chores")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("list:homer-chores"), json!({"ticks": true})),
+                )
                 .await
                 .expect("recall ok"),
         );
@@ -1356,18 +1350,14 @@ mod tests {
     }
 
     /// A batch of entries on the chores list, as one call.
-    fn entries_of(words: &[&str], request_id: Option<&str>) -> CaptureArgs {
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            entries: Some(
-                words
+    fn entries_of(words: &[&str], request_id: Option<&str>) -> serde_json::Value {
+        with_args(
+            capture_args("list:homer-chores", ""),
+            json!({"provenance": "testimony","entries": words
                     .iter()
-                    .map(|text| crate::memory::capture::EntryItem::Text(text.to_string()))
-                    .collect(),
-            ),
-            request_id: request_id.map(str::to_string),
-            ..capture_args("list:homer-chores", "")
-        }
+                    .map(|text| text.to_string())
+                    .collect::<Vec<_>>(),"request_id": request_id.map(str::to_string)}),
+        )
     }
 
     /// The paragraphs of a batch's `possible_subject_note`, none when it has none.
@@ -1390,13 +1380,13 @@ mod tests {
         // a suggestion out of a receipt; an earlier capture says it, so the batch
         // under test carries the note and nothing else.
         let first_contact = jojobot
-            .capture(Parameters(capture_args("person:marge", "plays go")))
+            .call("capture", capture_args("person:marge", "plays go"))
             .await
             .expect("the first capture answers");
         delivered(&jojobot, first_contact, Some(TEST_SID), "capture").await;
 
         let first = jojobot
-            .capture(Parameters(entries_of(&["call marge", "email marge"], None)))
+            .call("capture", entries_of(&["call marge", "email marge"], None))
             .await
             .expect("the batch answers");
         let first = delivered(&jojobot, first, Some(TEST_SID), "capture").await;
@@ -1409,7 +1399,7 @@ mod tests {
         assert_eq!(note_paragraphs(&first), 1, "once, not once for each item");
 
         let repeat = jojobot
-            .capture(Parameters(entries_of(&["phone marge", "text marge"], None)))
+            .call("capture", entries_of(&["phone marge", "text marge"], None))
             .await
             .expect("the batch answers");
         let repeat = delivered(&jojobot, repeat, Some(TEST_SID), "capture").await;
@@ -1431,10 +1421,10 @@ mod tests {
         for second in ["dropped", "done"] {
             let refused = blocked(
                 &jojobot
-                    .capture(Parameters(ticking(
-                        &[(&lawn, "dropped"), (&lawn, second)],
-                        None,
-                    )))
+                    .call(
+                        "capture",
+                        ticking(&[(&lawn, "dropped"), (&lawn, second)], None),
+                    )
                     .await
                     .expect("a refusal is an answer"),
             );
@@ -1455,14 +1445,10 @@ mod tests {
         // The pair: ticks that stand only in order land.
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                tick: Some(TickArg {
-                    entry: lawn.clone(),
-                    act: "dropped".into(),
-                }),
-                provenance: Some("testimony".into()),
-                ..capture_args("list:homer-chores", "not the lawn")
-            },
+            with_args(
+                capture_args("list:homer-chores", "not the lawn"),
+                json!({"tick": {"entry": lawn.clone(),"act": "dropped"},"provenance": "testimony"}),
+            ),
         )
         .await;
         capture_ok(
@@ -1489,10 +1475,13 @@ mod tests {
             for id in [None, Some("single-r1")] {
                 let (healthy, blind) = healthy_and_down(Down::WritesAfter(0, cause));
                 ensure(&healthy, "person:homer").await;
-                let call = blind.capture(Parameters(CaptureArgs {
-                    request_id: id.map(Into::into),
-                    ..capture_args("person:homer", "likes donuts")
-                }));
+                let call = blind.call(
+                    "capture",
+                    with_args(
+                        capture_args("person:homer", "likes donuts"),
+                        json!({"request_id": id}),
+                    ),
+                );
                 let answered = match id {
                     Some(id) => {
                         let scope =

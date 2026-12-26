@@ -831,14 +831,15 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use serde_json::json;
 
     /// Sampling an answer's held claims needs versions, not rendered histories or homes.
     #[tokio::test]
     async fn held_claim_versions_render_no_chains_or_home_per_answer() {
         use jojobot_domain::memory::mention::testing::take_claim_writes_rendered;
-        use rmcp::handler::server::wrapper::Parameters;
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -852,17 +853,18 @@ mod tests {
         let derived = address_of(
             &capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    derived_from: Some(source.clone()),
-                    ..capture_args("person:homer", "visits the diner")
-                },
+                with_args(
+                    capture_args("person:homer", "visits the diner"),
+                    json!({"derived_from": source.clone()}),
+                ),
             )
             .await,
         );
-        let args = || RecallArgs {
-            sid: Some(sid.clone()),
-            facts: Some(true),
-            ..recall_args("person:homer")
+        let args = || {
+            with_args(
+                recall_args("person:homer"),
+                json!({"sid": sid.clone(),"facts": true}),
+            )
         };
         let homes = Arc::new(AtomicUsize::new(0));
         jojobot.reads = jojobot.reads.clone().with_subject_fault({
@@ -884,7 +886,7 @@ mod tests {
             "the home-read counter observes the real read"
         );
         for _ in 0..2 {
-            let native = jojobot.recall(Parameters(args())).await.unwrap();
+            let native = jojobot.call("recall", args()).await.unwrap();
             assert_eq!(
                 json_of(&native)["objects"][0]["facts"]
                     .as_array()
@@ -1017,25 +1019,18 @@ mod tests {
             .unwrap();
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [
-                        ("status".into(), status.into()),
-                        ("depends_on".into(), "work:phi".into()),
-                    ]
-                    .into(),
-                ),
-                ..capture_args("project:atlas", "has a dependency")
-            },
+            with_args(
+                capture_args("project:atlas", "has a dependency"),
+                json!({"sets": {"status": status, "depends_on": "work:phi"}}),
+            ),
         )
         .await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                shape: Some("about".into()),
-                object: Some("project:atlas".into()),
-                ..capture_args("list:checklist", "finish the project")
-            },
+            with_args(
+                capture_args("list:checklist", "finish the project"),
+                json!({"shape": "about","object": "project:atlas"}),
+            ),
         )
         .await;
         jojobot
@@ -1043,13 +1038,9 @@ mod tests {
 
     #[tokio::test]
     async fn one_position_linked_projects_watch_their_dependencies() {
-        use rmcp::handler::server::wrapper::Parameters;
         let jojobot = linked_project_fixture("next").await;
         let body = jojobot
-            .recall(Parameters(RecallArgs {
-                subject: Some("list:checklist".into()),
-                ..Default::default()
-            }))
+            .call("recall", json!({"subject": "list:checklist"}))
             .await
             .unwrap();
         assert_eq!(
@@ -1062,10 +1053,10 @@ mod tests {
         ];
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("status".into(), "done".into())].into()),
-                ..capture_args("work:phi", "is finished")
-            },
+            with_args(
+                capture_args("work:phi", "is finished"),
+                json!({"sets": {"status": "done"}}),
+            ),
         )
         .await;
         let after = [
@@ -1080,13 +1071,9 @@ mod tests {
 
     #[tokio::test]
     async fn one_position_linked_projects_watch_status_word_mappings() {
-        use rmcp::handler::server::wrapper::Parameters;
         let jojobot = linked_project_fixture("finished").await;
-        let recall = || RecallArgs {
-            subject: Some("list:checklist".into()),
-            ..Default::default()
-        };
-        let body = jojobot.recall(Parameters(recall())).await.unwrap();
+        let recall = || json!({"subject": "list:checklist"});
+        let body = jojobot.call("recall", recall()).await.unwrap();
         assert_eq!(
             crate::harness::json_of(&body)["objects"][0]["progress"]["done"],
             0
@@ -1097,16 +1084,16 @@ mod tests {
         ];
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("status_word/finished".into(), "done".into())].into()),
-                ..capture_args(
+            with_args(
+                capture_args(
                     jojobot_domain::memory::INSTANCE_RECORD,
                     "maps a status word",
-                )
-            },
+                ),
+                json!({"sets": {"status_word/finished": "done"}}),
+            ),
         )
         .await;
-        let body = jojobot.recall(Parameters(recall())).await.unwrap();
+        let body = jojobot.call("recall", recall()).await.unwrap();
         assert_eq!(
             crate::harness::json_of(&body)["objects"][0]["progress"]["done"],
             1
@@ -1123,7 +1110,6 @@ mod tests {
 
     #[tokio::test]
     async fn one_position_a_raced_first_read_still_owes_later_news() {
-        use rmcp::handler::server::wrapper::Parameters;
         let jojobot = handler();
         let reader = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
         let writer = crate::mailboxes::testing::owning(&jojobot, "delta").await;
@@ -1132,26 +1118,21 @@ mod tests {
         }
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(writer.clone()),
-                sets: Some([("status".into(), "next".into())].into()),
-                ..capture_args("work:alpha", "is queued")
-            },
+            with_args(
+                capture_args("work:alpha", "is queued"),
+                json!({"sid": writer.clone(),"sets": {"status": "next"}}),
+            ),
         )
         .await;
-        let recall = || RecallArgs {
-            sid: Some(reader.clone()),
-            subject: Some("work:alpha".into()),
-            ..Default::default()
-        };
-        let first = jojobot.recall(Parameters(recall())).await.unwrap();
-        let queued = jojobot.recall(Parameters(recall())).await.unwrap();
+        let recall = || json!({"sid": reader.clone(),"subject": "work:alpha"});
+        let first = jojobot.call("recall", recall()).await.unwrap();
+        let queued = jojobot.call("recall", recall()).await.unwrap();
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(writer.clone()),
-                ..capture_args("work:beta", "changes independently")
-            },
+            with_args(
+                capture_args("work:beta", "changes independently"),
+                json!({"sid": writer.clone()}),
+            ),
         )
         .await;
         let _ = jojobot
@@ -1170,11 +1151,10 @@ mod tests {
         );
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(writer),
-                sets: Some([("status".into(), "done".into())].into()),
-                ..capture_args("work:alpha", "is finished")
-            },
+            with_args(
+                capture_args("work:alpha", "is finished"),
+                json!({"sid": writer,"sets": {"status": "done"}}),
+            ),
         )
         .await;
         let mut unrelated = answered(serde_json::json!({"status": "ok"}));
@@ -1193,7 +1173,6 @@ mod tests {
     #[tokio::test]
     async fn one_position_card_miss_preserves_served_damage() {
         use jojobot_domain::log::{Event, claims::ClaimEvent};
-        use rmcp::handler::server::wrapper::Parameters;
         let healthy = handler();
         for handle in ["work:alpha", "work:beta"] {
             ensure(&healthy, handle).await;
@@ -1234,11 +1213,7 @@ mod tests {
         let reader = healthy.with_reads(reads);
         for parent in [false, true] {
             let answer = reader
-                .recall(Parameters(RecallArgs {
-                    subject: (!parent).then(|| "work:q-2742".into()),
-                    parent: parent.then(|| "work:q-2742".into()),
-                    ..Default::default()
-                }))
+                .call("recall", json!({"subject": (!parent).then_some("work:q-2742"),"parent": parent.then_some("work:q-2742")}))
                 .await;
             let error = answer.expect_err("a damaged card lookup keeps its refusal");
             let data = error.data.expect("the refusal is classified");
@@ -1250,26 +1225,21 @@ mod tests {
     #[tokio::test]
     async fn one_position_only_delivered_entities_sample_dependencies() {
         use jojobot_domain::log::claims::State;
-        use rmcp::handler::server::wrapper::Parameters;
         let jojobot = handler();
         for (handle, status) in [("work:alpha", "next"), ("work:beta", "done")] {
             ensure(&jojobot, handle).await;
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    sets: Some([("status".to_string(), status.to_string())].into()),
-                    ..capture_args(handle, "has a status")
-                },
+                with_args(
+                    capture_args(handle, "has a status"),
+                    json!({"sets": {"status": status.to_string()}}),
+                ),
             )
             .await;
         }
         State::reset_held_reads();
         let anonymous = jojobot
-            .recall(Parameters(RecallArgs {
-                kind: Some("work".into()),
-                expression: Some("status = next".into()),
-                ..Default::default()
-            }))
+            .call("recall", json!({"kind": "work","where": "status = next"}))
             .await
             .unwrap();
         assert_eq!(
@@ -1287,12 +1257,10 @@ mod tests {
         let sid = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
         State::reset_held_reads();
         let result = jojobot
-            .recall(Parameters(RecallArgs {
-                sid: Some(sid.clone()),
-                kind: Some("work".into()),
-                expression: Some("status = next".into()),
-                ..Default::default()
-            }))
+            .call(
+                "recall",
+                json!({"sid": sid.clone(),"kind": "work","where": "status = next"}),
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -1354,10 +1322,10 @@ mod tests {
         ensure(&healthy, "work:beta").await;
         capture_ok(
             &healthy,
-            CaptureArgs {
-                sets: Some([("card".into(), "2742".into())].into()),
-                ..capture_args("work:beta", "numbered card")
-            },
+            with_args(
+                capture_args("work:beta", "numbered card"),
+                json!({"sets": {"card": "2742"}}),
+            ),
         )
         .await;
         let query = GraphQuery::subject(EntityId("work:q-2742".into()));
@@ -1378,22 +1346,18 @@ mod tests {
 
     #[tokio::test]
     async fn one_position_unknown_parent_offers_the_card_holder() {
-        use rmcp::handler::server::wrapper::Parameters;
         let reader = handler();
         ensure(&reader, "work:alpha").await;
         capture_ok(
             &reader,
-            CaptureArgs {
-                sets: Some([("card".into(), "2742".into())].into()),
-                ..capture_args("work:alpha", "numbered card")
-            },
+            with_args(
+                capture_args("work:alpha", "numbered card"),
+                json!({"sets": {"card": "2742"}}),
+            ),
         )
         .await;
         let answer = reader
-            .recall(Parameters(RecallArgs {
-                parent: Some("work:q-2742".into()),
-                ..Default::default()
-            }))
+            .call("recall", json!({"parent": "work:q-2742"}))
             .await
             .unwrap();
         let body = crate::harness::json_of(&answer);
@@ -1413,10 +1377,10 @@ mod tests {
         ensure(&healthy, "topic:alpha").await;
         capture_ok(
             &healthy,
-            CaptureArgs {
-                sets: Some([("numbers_by".into(), "number".into())].into()),
-                ..capture_args("topic:alpha", "numbered collection")
-            },
+            with_args(
+                capture_args("topic:alpha", "numbered collection"),
+                json!({"sets": {"numbers_by": "number"}}),
+            ),
         )
         .await;
         let older = healthy.reads.list_entities(None).unwrap();
@@ -1432,10 +1396,10 @@ mod tests {
             .unwrap();
         capture_ok(
             &healthy,
-            CaptureArgs {
-                sets: Some([("number".into(), "1".into())].into()),
-                ..capture_args("work:beta", "numbered member")
-            },
+            with_args(
+                capture_args("work:beta", "numbered member"),
+                json!({"sets": {"number": "1"}}),
+            ),
         )
         .await;
         let query = GraphQuery::subject(EntityId("topic:alpha/9".into()));
@@ -1456,15 +1420,14 @@ mod tests {
 
     #[tokio::test]
     async fn one_position_former_collection_miss_offers_current_numbers() {
-        use rmcp::handler::server::wrapper::Parameters;
         let reader = handler();
         ensure(&reader, "topic:alpha").await;
         capture_ok(
             &reader,
-            CaptureArgs {
-                sets: Some([("numbers_by".into(), "number".into())].into()),
-                ..capture_args("topic:alpha", "numbered collection")
-            },
+            with_args(
+                capture_args("topic:alpha", "numbered collection"),
+                json!({"sets": {"numbers_by": "number"}}),
+            ),
         )
         .await;
         reader
@@ -1479,10 +1442,10 @@ mod tests {
             .unwrap();
         capture_ok(
             &reader,
-            CaptureArgs {
-                sets: Some([("number".into(), "1".into())].into()),
-                ..capture_args("work:beta", "numbered member")
-            },
+            with_args(
+                capture_args("work:beta", "numbered member"),
+                json!({"sets": {"number": "1"}}),
+            ),
         )
         .await;
         reader
@@ -1505,10 +1468,7 @@ mod tests {
             .unwrap();
         assert_eq!(fields.get("numbers_by").map(String::as_str), Some("number"));
         let answer = reader
-            .recall(Parameters(RecallArgs {
-                subject: Some("topic:alpha/9".into()),
-                ..Default::default()
-            }))
+            .call("recall", json!({"subject": "topic:alpha/9"}))
             .await
             .unwrap();
         let body = crate::harness::json_of(&answer);
@@ -1518,19 +1478,18 @@ mod tests {
 
     #[tokio::test]
     async fn one_position_other_reads_do_not_add_card_offers() {
-        use rmcp::handler::server::wrapper::Parameters;
         let reader = handler();
         ensure(&reader, "work:alpha").await;
         capture_ok(
             &reader,
-            CaptureArgs {
-                sets: Some([("card".into(), "2742".into())].into()),
-                ..capture_args("work:alpha", "numbered card")
-            },
+            with_args(
+                capture_args("work:alpha", "numbered card"),
+                json!({"sets": {"card": "2742"}}),
+            ),
         )
         .await;
         let answer = reader
-            .capture(Parameters(capture_args("work:q-2742", "new claim")))
+            .call("capture", capture_args("work:q-2742", "new claim"))
             .await
             .unwrap();
         let body = crate::harness::json_of(&answer);
@@ -1564,10 +1523,10 @@ mod tests {
         ensure(&jojobot, "work:alpha").await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("card".into(), "2742".into())].into()),
-                ..capture_args("work:alpha", "numbered card")
-            },
+            with_args(
+                capture_args("work:alpha", "numbered card"),
+                json!({"sets": {"card": "2742"}}),
+            ),
         )
         .await;
         let error = missing_in_domain(&jojobot.reads, "work:q-2742").await;
@@ -1586,25 +1545,18 @@ mod tests {
     /// Put the card number 2742 on a work item, as a claim's field.
     async fn holding_card_2742(jojobot: &Jojobot, handle: &str) {
         ensure(jojobot, handle).await;
-        let sets = Some([("card".into(), "2742".into())].into());
+        let sets = json!({"card": "2742"});
         capture_ok(
             jojobot,
-            CaptureArgs {
-                sets,
-                ..capture_args(handle, "numbered card")
-            },
+            with_args(capture_args(handle, "numbered card"), json!({"sets": sets})),
         )
         .await;
     }
 
     /// What a recall of `subject` answers, found or refused.
     async fn recalled_body(jojobot: &Jojobot, subject: &str) -> serde_json::Value {
-        use rmcp::handler::server::wrapper::Parameters;
-        let args = RecallArgs {
-            subject: Some(subject.into()),
-            ..Default::default()
-        };
-        crate::harness::json_of(&jojobot.recall(Parameters(args)).await.unwrap())
+        let args = json!({"subject": subject});
+        crate::harness::json_of(&jojobot.call("recall", args).await.unwrap())
     }
 
     #[tokio::test]
@@ -1618,21 +1570,16 @@ mod tests {
 
     #[tokio::test]
     async fn one_position_an_archived_card_number_holder_is_not_suggested() {
-        use crate::memory::archive_entity::ArchiveEntityArgs;
-        use rmcp::handler::server::wrapper::Parameters;
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         holding_card_2742(&jojobot, "work:alpha").await;
         let before = recalled_body(&jojobot, "work:q-2742").await;
         assert_eq!(before["candidates"][0]["handle"], "work:alpha", "{before}");
         jojobot
-            .archive_entity(Parameters(ArchiveEntityArgs {
-                request_id: None,
-                handle: "work:alpha".into(),
-                reason: "the item is retired".into(),
-                restore: None,
-                sid: Some(sid),
-            }))
+            .call(
+                "archive_entity",
+                json!({"handle": "work:alpha","reason": "the item is retired","sid": sid}),
+            )
             .await
             .expect("archive ok");
         let held = recalled_body(&jojobot, "work:alpha").await;
@@ -1680,41 +1627,33 @@ mod tests {
     /// version of that write: the next read still owes the new value.
     #[tokio::test]
     async fn one_position_read_does_not_hold_a_field_at_a_later_version() {
-        use rmcp::handler::server::wrapper::Parameters;
-
         let jojobot = handler();
         let reader = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
         let writer = crate::mailboxes::testing::owning(&jojobot, "delta").await;
         ensure(&jojobot, "work:alpha").await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(writer.clone()),
-                sets: Some([("status".into(), "next".into())].into()),
-                ..capture_args("work:alpha", "queued")
-            },
+            with_args(
+                capture_args("work:alpha", "queued"),
+                json!({"sid": writer.clone(),"sets": {"status": "next"}}),
+            ),
         )
         .await;
-        let read = || RecallArgs {
-            sid: Some(reader.clone()),
-            subject: Some("work:alpha".into()),
-            ..Default::default()
-        };
-        let first = jojobot.recall(Parameters(read())).await.unwrap();
+        let read = || json!({"sid": reader.clone(),"subject": "work:alpha"});
+        let first = jojobot.call("recall", read()).await.unwrap();
         assert_eq!(json_of(&first)["objects"][0]["fields"]["status"], "next");
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(writer),
-                sets: Some([("status".into(), "done".into())].into()),
-                ..capture_args("work:alpha", "finished")
-            },
+            with_args(
+                capture_args("work:alpha", "finished"),
+                json!({"sid": writer,"sets": {"status": "done"}}),
+            ),
         )
         .await;
         let _ = jojobot
             .answer_call(first, &jojobot.call_context(Some(&reader), "recall", false))
             .await;
-        let second = jojobot.recall(Parameters(read())).await.unwrap();
+        let second = jojobot.call("recall", read()).await.unwrap();
         let second = jojobot
             .answer_call(
                 second,
@@ -1726,8 +1665,6 @@ mod tests {
 
     #[tokio::test]
     async fn s6_search_projection_defers_news_outside_the_selected_results() {
-        use rmcp::handler::server::wrapper::Parameters;
-
         let jojobot = handler_indexed();
         let reader = as_bot(&jojobot, "otto");
         let writer = as_bot(&jojobot, "gamma");
@@ -1737,10 +1674,10 @@ mod tests {
             let claim = capture_as(&jojobot, &writer, capture_args(home, "damper before")).await;
             addresses.push(address_of(&claim));
             let read = jojobot
-                .recall(Parameters(crate::memory::recall::RecallArgs {
-                    sid: Some(reader.clone()),
-                    ..recall_args(home)
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args(home), json!({"sid": reader.clone()})),
+                )
                 .await
                 .unwrap();
             let _ = jojobot
@@ -1755,23 +1692,19 @@ mod tests {
                     .any(|(what, _)| what == &Held::Claim(address.clone()))
             );
             let updated = jojobot
-                .update_fact(Parameters(crate::memory::UpdateFactArgs {
-                    sid: Some(writer.clone()),
-                    content: Some("damper after".into()),
-                    provenance: Some("inference".into()),
-                    ..update_args(address)
-                }))
+                .call("update_fact", with_args(update_args(address), json!({"sid": writer.clone(),"content": "damper after","provenance": "inference"})))
                 .await
                 .unwrap();
             assert_eq!(json_of(&updated)["address"], address.as_str());
         }
         let mut candidates = jojobot
-            .search(Parameters(crate::memory::search::SearchArgs {
-                query: Some("damper".into()),
-                sid: Some(reader.clone()),
-                limit: Some(2),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(
+                    search_args(),
+                    json!({"query": "damper","sid": reader.clone(),"limit": 2}),
+                ),
+            )
             .await
             .unwrap();
         let marks = native_call_marks(&mut candidates, "search", false);
@@ -1783,12 +1716,13 @@ mod tests {
         }
         let selected = json_of(
             &jojobot
-                .search(Parameters(crate::memory::search::SearchArgs {
-                    query: Some("damper".into()),
-                    sid: Some(reader.clone()),
-                    limit: Some(1),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "damper","sid": reader.clone(),"limit": 1}),
+                    ),
+                )
                 .await
                 .unwrap(),
         );
@@ -1829,10 +1763,10 @@ mod tests {
         );
         ensure(&jojobot, "person:delta").await;
         let unrelated = jojobot
-            .recall(Parameters(crate::memory::recall::RecallArgs {
-                sid: Some(reader.clone()),
-                ..recall_args("person:delta")
-            }))
+            .call(
+                "recall",
+                with_args(recall_args("person:delta"), json!({"sid": reader.clone()})),
+            )
             .await
             .unwrap();
         let unrelated = jojobot
@@ -1851,7 +1785,6 @@ mod tests {
     #[tokio::test]
     async fn s6_held_projection_uses_only_selected_messages_and_delivered_news() {
         use crate::mailboxes::testing::{mailbox_world, owning, send};
-        use rmcp::handler::server::wrapper::Parameters;
 
         let (jojobot, _) = mailbox_world();
         let reader = owning(&jojobot, "otto").await;
@@ -1864,12 +1797,12 @@ mod tests {
             newer["id"].as_str().unwrap().to_string(),
         ];
         let first = jojobot
-            .list_sent(Parameters(
-                serde_json::from_value(serde_json::json!({
+            .call(
+                "list_sent",
+                serde_json::json!({
                     "sid": reader, "include_bodies": true,
-                }))
-                .unwrap(),
-            ))
+                }),
+            )
             .await
             .unwrap();
         let _ = jojobot
@@ -1885,20 +1818,18 @@ mod tests {
             }));
         }
         let read = jojobot
-            .read_mailbox(Parameters(
-                serde_json::from_value(serde_json::json!({"sid": recipient})).unwrap(),
-            ))
+            .call("read_mailbox", serde_json::json!({"sid": recipient}))
             .await
             .unwrap();
         assert_eq!(json_of(&read)["count"], 2);
         for id in &old_ids {
             let processed = jojobot
-                .mark_processed(Parameters(
-                    serde_json::from_value(serde_json::json!({
+                .call(
+                    "mark_processed",
+                    serde_json::json!({
                         "sid": recipient, "message_id": id,
-                    }))
-                    .unwrap(),
-                ))
+                    }),
+                )
                 .await
                 .unwrap();
             assert_eq!(json_of(&processed)["state"], "processed");
@@ -1906,12 +1837,12 @@ mod tests {
         let fresh = send(&jojobot, "gamma", "otto", "third errand").await;
         let candidates = json_of(
             &jojobot
-                .list_sent(Parameters(
-                    serde_json::from_value(serde_json::json!({
+                .call(
+                    "list_sent",
+                    serde_json::json!({
                         "sid": reader, "include_bodies": true,
-                    }))
-                    .unwrap(),
-                ))
+                    }),
+                )
                 .await
                 .unwrap(),
         );
@@ -1930,12 +1861,12 @@ mod tests {
         }
         let selected = json_of(
             &jojobot
-                .list_sent(Parameters(
-                    serde_json::from_value(serde_json::json!({
+                .call(
+                    "list_sent",
+                    serde_json::json!({
                         "sid": reader, "include_bodies": true, "offset": 1, "limit": 1,
-                    }))
-                    .unwrap(),
-                ))
+                    }),
+                )
                 .await
                 .unwrap(),
         );
@@ -1993,8 +1924,6 @@ mod tests {
 
     #[tokio::test]
     async fn s6_preparing_a_held_notice_does_not_acknowledge_an_unsent_answer() {
-        use rmcp::handler::server::wrapper::Parameters;
-
         let jojobot = handler();
         let reader = crate::mailboxes::testing::owning(&jojobot, "otto").await;
         let writer = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
@@ -2003,31 +1932,26 @@ mod tests {
         let claim =
             address_of(&capture_ok(&jojobot, capture_args("person:homer", "likes donuts")).await);
         let read = jojobot
-            .recall(Parameters(RecallArgs {
-                sid: Some(reader.clone()),
-                ..recall_args("person:homer")
-            }))
+            .call(
+                "recall",
+                with_args(recall_args("person:homer"), json!({"sid": reader.clone()})),
+            )
             .await
             .unwrap();
         let read = jojobot
             .answer_call(read, &jojobot.call_context(Some(&reader), "recall", false))
             .await;
         jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sid: Some(writer),
-                content: Some("likes donuts and beer".into()),
-                provenance: Some("inference".into()),
-                ..update_args(&claim)
-            }))
+            .call("update_fact", with_args(update_args(&claim), json!({"sid": writer,"content": "likes donuts and beer","provenance": "inference"})))
             .await
             .unwrap();
         let quiet = jojobot
-            .read_mailbox(Parameters(
-                serde_json::from_value(serde_json::json!({
+            .call(
+                "read_mailbox",
+                serde_json::json!({
                     "sid": reader, "counts_only": true,
-                }))
-                .unwrap(),
-            ))
+                }),
+            )
             .await
             .unwrap();
         let before = jojobot.registry.held_by(run.as_str());
@@ -2080,13 +2004,13 @@ mod tests {
     async fn collapse_guard_accepts_both_received_forms_of_each_graph_root() {
         async fn read(jojobot: &Jojobot, sid: &str) -> CallToolResponse {
             let native = jojobot
-                .recall(rmcp::handler::server::wrapper::Parameters(
-                    serde_json::from_value(serde_json::json!({
+                .call(
+                    "recall",
+                    serde_json::json!({
                         "kind":"person", "facts":false, "sid":sid,
                         "follow":{"shape":"connection", "direction":"out", "depth":1}
-                    }))
-                    .expect("recall arguments"),
-                ))
+                    }),
+                )
                 .await
                 .expect("the graph read answers");
             jojobot
@@ -2102,12 +2026,10 @@ mod tests {
         ] {
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    sid: Some(sid.clone()),
-                    shape: Some("connection".into()),
-                    object: Some(object.into()),
-                    ..capture_args(subject, content)
-                },
+                with_args(
+                    capture_args(subject, content),
+                    json!({"sid": sid.clone(),"shape": "connection","object": object}),
+                ),
             )
             .await;
         }
@@ -2241,13 +2163,7 @@ mod tests {
         // ── another run of the box takes delivery, so the four have moved ───
         let other = crate::harness::as_bot(&jojobot, "otto");
         jojobot
-            .read_mailbox(rmcp::handler::server::wrapper::Parameters(
-                crate::mailboxes::ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(other),
-                },
-            ))
+            .call("read_mailbox", json!({"sid": other}))
             .await
             .expect("the other run takes delivery");
 
@@ -2297,11 +2213,10 @@ mod tests {
 
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                shape: Some("about".into()),
-                object: Some("person:homer".into()),
-                ..capture_args("person:lisa", "is proud of her father")
-            },
+            with_args(
+                capture_args("person:lisa", "is proud of her father"),
+                json!({"shape": "about","object": "person:homer"}),
+            ),
         )
         .await;
         assert_eq!(
@@ -2353,19 +2268,18 @@ mod tests {
         }
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("ruled_by".to_string(), "thing:alpha".to_string())].into()),
-                ..capture_args("thing:omega", "is ruled by alpha")
-            },
+            with_args(
+                capture_args("thing:omega", "is ruled by alpha"),
+                json!({"sets": {"ruled_by": "thing:alpha"}}),
+            ),
         )
         .await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                shape: Some("about".into()),
-                object: Some("work:sigma".into()),
-                ..capture_args("list:checklist", "finish sigma")
-            },
+            with_args(
+                capture_args("list:checklist", "finish sigma"),
+                json!({"shape": "about","object": "work:sigma"}),
+            ),
         )
         .await;
         capture_ok(&jojobot, capture_args("work:sigma", "has begun")).await;
@@ -2402,10 +2316,10 @@ mod tests {
 
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("status".to_string(), "done".to_string())].into()),
-                ..capture_args("work:sigma", "is finished")
-            },
+            with_args(
+                capture_args("work:sigma", "is finished"),
+                json!({"sets": {"status": "done"}}),
+            ),
         )
         .await;
         assert_ne!(
@@ -2420,19 +2334,19 @@ mod tests {
         ensure(&jojobot, "work:phi").await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("depends_on".to_string(), "work:phi".to_string())].into()),
-                ..capture_args("work:sigma", "waits for the slab")
-            },
+            with_args(
+                capture_args("work:sigma", "waits for the slab"),
+                json!({"sets": {"depends_on": "work:phi"}}),
+            ),
         )
         .await;
         let list = version(&jojobot, "list:checklist").await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("status".to_string(), "done".to_string())].into()),
-                ..capture_args("work:phi", "is poured")
-            },
+            with_args(
+                capture_args("work:phi", "is poured"),
+                json!({"sets": {"status": "done"}}),
+            ),
         )
         .await;
         assert_ne!(
@@ -2457,19 +2371,19 @@ mod tests {
 
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("looks_after".to_string(), "person:lisa".to_string())].into()),
-                ..capture_args("person:bart", "looks after lisa")
-            },
+            with_args(
+                capture_args("person:bart", "looks after lisa"),
+                json!({"sets": {"looks_after": "person:lisa"}}),
+            ),
         )
         .await;
         let lisa = version(&jojobot, "person:lisa").await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("mood".to_string(), "proud".to_string())].into()),
-                ..capture_args("person:bart", "is proud")
-            },
+            with_args(
+                capture_args("person:bart", "is proud"),
+                json!({"sets": {"mood": "proud"}}),
+            ),
         )
         .await;
         assert_ne!(
@@ -2494,10 +2408,10 @@ mod tests {
                 .to_string();
         let derived = capture_ok(
             &jojobot,
-            CaptureArgs {
-                derived_from: Some(source.clone()),
-                ..capture_args("person:homer", "so he is often at the diner")
-            },
+            with_args(
+                capture_args("person:homer", "so he is often at the diner"),
+                json!({"derived_from": source.clone()}),
+            ),
         )
         .await["address"]
             .as_str()
@@ -2612,11 +2526,10 @@ mod tests {
         for (list, linked) in [("list:packing", "work:sigma"), ("list:errands", "work:phi")] {
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    shape: Some("about".into()),
-                    object: Some(linked.into()),
-                    ..capture_args(list, "finish it")
-                },
+                with_args(
+                    capture_args(list, "finish it"),
+                    json!({"shape": "about","object": linked}),
+                ),
             )
             .await;
         }
@@ -2624,10 +2537,10 @@ mod tests {
 
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("status".to_string(), "done".to_string())].into()),
-                ..capture_args("work:sigma", "is finished")
-            },
+            with_args(
+                capture_args("work:sigma", "is finished"),
+                json!({"sets": {"status": "done"}}),
+            ),
         )
         .await;
         assert_eq!(
@@ -2638,10 +2551,10 @@ mod tests {
 
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("status".to_string(), "done".to_string())].into()),
-                ..capture_args("work:phi", "is finished")
-            },
+            with_args(
+                capture_args("work:phi", "is finished"),
+                json!({"sets": {"status": "done"}}),
+            ),
         )
         .await;
         assert_ne!(
@@ -2655,8 +2568,6 @@ mod tests {
     /// version that write made. The second read has to carry the changed row.
     #[tokio::test]
     async fn a_bundle_progress_read_is_not_held_at_a_newer_version_than_its_rows() {
-        use rmcp::handler::server::wrapper::Parameters;
-
         let jojobot = handler();
         let reader = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
         let writer = crate::mailboxes::testing::owning(&jojobot, "delta").await;
@@ -2674,21 +2585,19 @@ mod tests {
             .expect("nothing blocks it");
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                shape: Some("about".into()),
-                object: Some("work:beta".into()),
-                ..capture_args("list:errands", "finish beta")
-            },
+            with_args(
+                capture_args("list:errands", "finish beta"),
+                json!({"shape": "about","object": "work:beta"}),
+            ),
         )
         .await;
 
         // The router renders the read before its shared held pass runs.
         let first = jojobot
-            .recall(Parameters(RecallArgs {
-                sid: Some(reader.clone()),
-                subject: Some("work:alpha".into()),
-                ..Default::default()
-            }))
+            .call(
+                "recall",
+                json!({"sid": reader.clone(),"subject": "work:alpha"}),
+            )
             .await
             .expect("the first recall answers");
         assert_eq!(first.candidates()["objects"][0]["progress"][0]["done"], 0);
@@ -2696,11 +2605,10 @@ mod tests {
 
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(writer),
-                sets: Some([("status".to_string(), "done".to_string())].into()),
-                ..capture_args("work:beta", "is finished")
-            },
+            with_args(
+                capture_args("work:beta", "is finished"),
+                json!({"sid": writer,"sets": {"status": "done"}}),
+            ),
         )
         .await;
 
@@ -2710,11 +2618,10 @@ mod tests {
         assert_eq!(body_in(&first)["objects"][0]["progress"][0]["done"], 0);
 
         let second = jojobot
-            .recall(Parameters(RecallArgs {
-                sid: Some(reader.clone()),
-                subject: Some("work:alpha".into()),
-                ..Default::default()
-            }))
+            .call(
+                "recall",
+                json!({"sid": reader.clone(),"subject": "work:alpha"}),
+            )
             .await
             .expect("the second recall answers");
         let second = jojobot
@@ -2821,7 +2728,6 @@ mod tests {
     /// read that never failed.
     #[tokio::test]
     async fn a_history_read_that_fails_once_keeps_the_held_version_for_the_next_answer() {
-        use rmcp::handler::server::wrapper::Parameters;
         use std::sync::atomic::{AtomicUsize, Ordering};
         let counter = Arc::new(AtomicUsize::new(0));
         let (healthy, blind) = healthy_and_failing_history_read(counter.clone());
@@ -2843,12 +2749,7 @@ mod tests {
 
         // Another session edits it.
         healthy
-            .update_fact(Parameters(UpdateFactArgs {
-                sid: Some(other),
-                content: Some("likes donuts and beer".into()),
-                provenance: Some("inference".into()),
-                ..update_args(&claim)
-            }))
+            .call("update_fact", with_args(update_args(&claim), json!({"sid": other,"content": "likes donuts and beer","provenance": "inference"})))
             .await
             .expect("the other session edits the claim");
 
@@ -2904,10 +2805,10 @@ mod tests {
 
         let added = capture_ok(
             &healthy,
-            CaptureArgs {
-                sid: Some(other),
-                ..capture_args("person:homer", "likes beer")
-            },
+            with_args(
+                capture_args("person:homer", "likes beer"),
+                json!({"sid": other}),
+            ),
         )
         .await;
         let new_claim = address_of(&added);
@@ -2994,8 +2895,6 @@ mod tests {
     /// work an entry links both moved; the second read has to carry them.
     #[tokio::test]
     async fn a_list_read_is_not_held_at_a_newer_version_than_its_blocks() {
-        use rmcp::handler::server::wrapper::Parameters;
-
         let jojobot = handler();
         let reader = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
         let writer = crate::mailboxes::testing::owning(&jojobot, "delta").await;
@@ -3013,21 +2912,16 @@ mod tests {
             .expect("nothing blocks it");
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                shape: Some("about".into()),
-                object: Some("work:beta".into()),
-                ..capture_args("list:errands", "finish beta")
-            },
+            with_args(
+                capture_args("list:errands", "finish beta"),
+                json!({"shape": "about","object": "work:beta"}),
+            ),
         )
         .await;
-        let read = |sid: String| RecallArgs {
-            sid: Some(sid),
-            subject: Some("list:errands".into()),
-            ..Default::default()
-        };
+        let read = |sid: String| json!({"sid": sid,"subject": "list:errands"});
 
         let first = jojobot
-            .recall(Parameters(read(reader.clone())))
+            .call("recall", read(reader.clone()))
             .await
             .expect("the first recall answers");
         let list = |answer: &Value| answer["objects"][0].clone();
@@ -3041,11 +2935,10 @@ mod tests {
 
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(writer),
-                sets: Some([("status".to_string(), "done".to_string())].into()),
-                ..capture_args("work:beta", "is finished")
-            },
+            with_args(
+                capture_args("work:beta", "is finished"),
+                json!({"sid": writer,"sets": {"status": "done"}}),
+            ),
         )
         .await;
 
@@ -3055,7 +2948,7 @@ mod tests {
         assert_eq!(list(&body_in(&first))["progress"]["done"], 0);
 
         let second = jojobot
-            .recall(Parameters(read(reader.clone())))
+            .call("recall", read(reader.clone()))
             .await
             .expect("the second recall answers");
         let second = jojobot
@@ -3078,17 +2971,12 @@ mod tests {
     /// render would leave every list unheld, and no case above would notice.
     #[tokio::test]
     async fn a_list_read_twice_with_no_write_between_is_held() {
-        use rmcp::handler::server::wrapper::Parameters;
         let jojobot = handler();
         let reader = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
         errands_over(&jojobot, &["work:beta"], false).await;
-        let read = || RecallArgs {
-            sid: Some(reader.clone()),
-            subject: Some("list:errands".into()),
-            ..Default::default()
-        };
+        let read = || json!({"sid": reader.clone(),"subject": "list:errands"});
         let first = jojobot
-            .recall(Parameters(read()))
+            .call("recall", read())
             .await
             .expect("the first recall answers");
         let first = jojobot
@@ -3096,7 +2984,7 @@ mod tests {
             .await;
         assert!(body_in(&first)["held_collapsed"].is_null(), "{first:?}");
         let second = jojobot
-            .recall(Parameters(read()))
+            .call("recall", read())
             .await
             .expect("the second recall answers");
         let second = jojobot
@@ -3128,10 +3016,10 @@ mod tests {
         if leave {
             capture_ok(
                 jojobot,
-                CaptureArgs {
-                    sets: Some([("tick".to_string(), "leave".to_string())].into()),
-                    ..capture_args("list:errands", "done entries leave the view")
-                },
+                with_args(
+                    capture_args("list:errands", "done entries leave the view"),
+                    json!({"sets": {"tick": "leave"}}),
+                ),
             )
             .await;
         }
@@ -3140,11 +3028,10 @@ mod tests {
             ensure(jojobot, work).await;
             let entry = capture_ok(
                 jojobot,
-                CaptureArgs {
-                    shape: Some("about".into()),
-                    object: Some((*work).into()),
-                    ..capture_args("list:errands", "finish it")
-                },
+                with_args(
+                    capture_args("list:errands", "finish it"),
+                    json!({"shape": "about","object": (*work)}),
+                ),
             )
             .await;
             addresses.push(address_of(&entry));
@@ -3159,14 +3046,9 @@ mod tests {
         reader: &str,
         write: impl std::future::Future<Output = ()>,
     ) -> (Value, Value) {
-        use rmcp::handler::server::wrapper::Parameters;
-        let read = || RecallArgs {
-            sid: Some(reader.to_string()),
-            subject: Some("list:errands".into()),
-            ..Default::default()
-        };
+        let read = || json!({"sid": reader.to_string(),"subject": "list:errands"});
         let first = jojobot
-            .recall(Parameters(read()))
+            .call("recall", read())
             .await
             .expect("the first recall answers");
         let rendered = first.candidates()["objects"][0].clone();
@@ -3176,7 +3058,7 @@ mod tests {
             .answer_call(first, &jojobot.call_context(Some(reader), "recall", false))
             .await;
         let second = jojobot
-            .recall(Parameters(read()))
+            .call("recall", read())
             .await
             .expect("the second recall answers");
         let second = jojobot
@@ -3197,11 +3079,10 @@ mod tests {
         let (rendered, after) = list_read_around(&jojobot, &reader, async {
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    sid: Some(writer.clone()),
-                    sets: Some([("status".to_string(), "now".to_string())].into()),
-                    ..capture_args("work:beta", "is started")
-                },
+                with_args(
+                    capture_args("work:beta", "is started"),
+                    json!({"sid": writer.clone(),"sets": {"status": "now"}}),
+                ),
             )
             .await;
         })
@@ -3220,30 +3101,25 @@ mod tests {
     /// compared as well as the entries.
     #[tokio::test]
     async fn a_list_read_is_not_held_past_a_move_of_work_no_entry_in_view_shows() {
-        use crate::memory::capture::TickArg;
         let jojobot = handler();
         let reader = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
         let writer = crate::mailboxes::testing::owning(&jojobot, "delta").await;
         let entries = errands_over(&jojobot, &["work:beta", "work:sigma"], true).await;
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                tick: Some(TickArg {
-                    entry: entries[0].clone(),
-                    act: "done".into(),
-                }),
-                ..capture_args("list:errands", "ticked it")
-            },
+            with_args(
+                capture_args("list:errands", "ticked it"),
+                json!({"tick": {"entry": entries[0].clone(),"act": "done"}}),
+            ),
         )
         .await;
         let (rendered, after) = list_read_around(&jojobot, &reader, async {
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    sid: Some(writer.clone()),
-                    sets: Some([("status".to_string(), "done".to_string())].into()),
-                    ..capture_args("work:beta", "is finished")
-                },
+                with_args(
+                    capture_args("work:beta", "is finished"),
+                    json!({"sid": writer.clone(),"sets": {"status": "done"}}),
+                ),
             )
             .await;
         })
@@ -3336,13 +3212,7 @@ mod tests {
 
         let other = crate::harness::as_bot(&jojobot, "otto");
         jojobot
-            .read_mailbox(rmcp::handler::server::wrapper::Parameters(
-                crate::mailboxes::ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(other),
-                },
-            ))
+            .call("read_mailbox", json!({"sid": other}))
             .await
             .expect("the other run takes delivery");
 

@@ -2,6 +2,7 @@
 
 use super::delivery_tests::{composed, finished, served};
 use crate::harness::TEST_SID;
+use crate::harness::with_args;
 use crate::memory::testing::{capture_args, capture_ok, ensure};
 use jojobot_domain::log::{
     Append, LogError, LogStore, Position, SealedBatch, ValidatedSnapshot, Validity,
@@ -16,15 +17,12 @@ async fn native_answer_teaching_once(joined: bool) {
     use crate::answer::compose::{Answer, Budget, Tier};
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (mut handler, world) = mailbox_world();
     let reader = owning(&handler, "otto").await;
     let core = json_of(
         &handler
-            .read_mailbox(Parameters(
-                serde_json::from_value(json!({"sid": reader, "counts_only": true})).unwrap(),
-            ))
+            .call("read_mailbox", json!({"sid": reader, "counts_only": true}))
             .await
             .unwrap(),
     );
@@ -95,15 +93,12 @@ async fn s6_interface_counts_the_joined_status_in_the_final_floor() {
     use crate::answer::compose::Budget;
     use crate::mailboxes::testing::{mailbox_world, owning, send};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (mut handler, world) = mailbox_world();
     let reader = owning(&handler, "otto").await;
     send(&handler, "otto", "epsilon", "an errand").await;
     let result = handler
-        .read_mailbox(Parameters(
-            serde_json::from_value(json!({"sid": reader, "counts_only": true})).unwrap(),
-        ))
+        .call("read_mailbox", json!({"sid": reader, "counts_only": true}))
         .await
         .unwrap();
     let core = result.candidates();
@@ -198,7 +193,6 @@ async fn s6_interface_native_page(nested: bool) {
     use crate::mailboxes::testing::{mailbox_world, owning, send};
     use crate::settings::{CALL_BUDGET, TokenSaving};
     use jojobot_domain::mailbox::MessageId;
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (mut handler, world) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -207,19 +201,17 @@ async fn s6_interface_native_page(nested: bool) {
     let id = MessageId(sent["id"].as_str().unwrap().into());
     let result = if nested {
         handler
-            .post_message(Parameters(
-                serde_json::from_value(json!({
+            .call(
+                "post_message",
+                json!({
                     "sid": reader, "to": "epsilon", "body": "reporting in",
-                }))
-                .unwrap(),
-            ))
+                }),
+            )
             .await
             .unwrap()
     } else {
         handler
-            .read_mailbox(Parameters(
-                serde_json::from_value(json!({"sid": reader})).unwrap(),
-            ))
+            .call("read_mailbox", json!({"sid": reader}))
             .await
             .unwrap()
     };
@@ -307,7 +299,6 @@ async fn s6_interface_native_page(nested: bool) {
 async fn s6_a_full_status_bar_and_delivery_share_the_served_ceiling() {
     use crate::harness::{as_bot, json_of};
     use crate::mailboxes::testing::{mailbox_handler, owning, send};
-    use rmcp::handler::server::wrapper::Parameters;
 
     for slug in ["otto".to_string(), format!("alpha{}", "x".repeat(59))] {
         let handler = mailbox_handler();
@@ -316,24 +307,12 @@ async fn s6_a_full_status_bar_and_delivery_share_the_served_ceiling() {
             send(&handler, &slug, "epsilon", &format!("earlier {n}")).await;
         }
         handler
-            .read_mailbox(Parameters(crate::ReadMailboxArgs {
-                counts_only: None,
-                new_only: None,
-                sid: Some(reader.clone()),
-            }))
+            .call("read_mailbox", json!({"sid": reader.clone()}))
             .await
             .expect("the earlier mail is taken");
         let refused = json_of(
             &handler
-                .post_message(Parameters(crate::PostMessageArgs {
-                    request_id: None,
-                    to: slug.clone(),
-                    sid: as_bot(&handler, "epsilon"),
-                    subject: None,
-                    body: "x".repeat(40_000),
-                    in_reply_to: None,
-                    supersedes: None,
-                }))
+                .call("post_message", json!({"to": slug.clone(),"sid": as_bot(&handler, "epsilon"),"body": "x".repeat(40_000)}))
                 .await
                 .expect("the size guard answers"),
         );
@@ -350,14 +329,14 @@ async fn s6_a_full_status_bar_and_delivery_share_the_served_ceiling() {
             .expect("the guard names the accepted body size");
         let posted = send(&handler, &slug, "epsilon", &"x".repeat(room)).await;
         handler
-            .set_charter(Parameters(
-                serde_json::from_value(json!({
+            .call(
+                "set_charter",
+                json!({
                     "bot": format!("bot:{slug}"),
                     "prose": "Holds the plan.",
                     "sid": as_bot(&handler, "epsilon"),
-                }))
-                .expect("charter arguments"),
-            ))
+                }),
+            )
             .await
             .expect("another bot changes the charter");
 
@@ -397,19 +376,14 @@ async fn s6_delivery_and_status_use_the_call_owners_actual_budget() {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning, send};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (mut handler, world) = mailbox_world();
     let reader = owning(&handler, "otto").await;
     for n in 0..19 {
         send(&handler, "otto", "epsilon", &format!("earlier {n}")).await;
     }
-    let read = || crate::ReadMailboxArgs {
-        counts_only: None,
-        new_only: None,
-        sid: Some(reader.clone()),
-    };
-    handler.read_mailbox(Parameters(read())).await.unwrap();
+    let read = || json!({"sid": reader.clone()});
+    handler.call("read_mailbox", read()).await.unwrap();
     let posted = send(&handler, "otto", "epsilon", &"x".repeat(1_000)).await;
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         Arc::new(
@@ -428,7 +402,7 @@ async fn s6_delivery_and_status_use_the_call_owners_actual_budget() {
     .expect("the native call owner reads the request");
     let (body, ceiling) = async {
         let result = handler
-            .read_mailbox(Parameters(read()))
+            .call("read_mailbox", read())
             .await
             .expect("the delivery answers");
         let preview = result.candidates();
@@ -480,7 +454,6 @@ async fn s6_list_runs_keeps_candidates_until_the_final_status_bar() {
     use crate::mailboxes::testing::{mailbox_world, owning, send};
     use crate::session::testing::{fixture_sid, seed_run};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (mut handler, world) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -514,10 +487,7 @@ async fn s6_list_runs_keeps_candidates_until_the_final_status_bar() {
     }))
     .unwrap();
     let (body, ceiling, ids) = async {
-        let result = handler
-            .list_runs(Parameters(serde_json::from_value(args).unwrap()))
-            .await
-            .unwrap();
+        let result = handler.call("list_runs", args).await.unwrap();
         let preview = result.candidates();
         let runs = preview["runs"].as_array().expect("actual listed runs");
         assert_eq!(runs.len(), 4, "{preview}");
@@ -574,7 +544,6 @@ async fn s6_sent_page_with_status(include_bodies: bool) {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{a_persons_box, mailbox_world, owning, send, send_titled};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (mut handler, world) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -599,10 +568,7 @@ async fn s6_sent_page_with_status(include_bodies: bool) {
     }))
     .unwrap();
     let full = async {
-        let answered = handler
-            .list_sent(Parameters(serde_json::from_value(args.clone()).unwrap()))
-            .await
-            .unwrap();
+        let answered = handler.call("list_sent", args.clone()).await.unwrap();
         let answered = finished(&handler, answered, &request, Some(&reader)).await;
         let crate::CallToolResponse::Complete(result) = answered else {
             panic!("the full sent list completed");
@@ -614,10 +580,7 @@ async fn s6_sent_page_with_status(include_bodies: bool) {
     let ceiling = crate::answer::served_len(&full) - 1;
     handler.teachings = teachings.clone();
     let (body, ceiling) = async {
-        let result = handler
-            .list_sent(Parameters(serde_json::from_value(args).unwrap()))
-            .await
-            .unwrap();
+        let result = handler.call("list_sent", args).await.unwrap();
         let preview = result.candidates();
         let messages = preview["messages"]
             .as_array()
@@ -678,7 +641,6 @@ async fn s6_native_candidates_keep_the_unfitted_requested_page() {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{a_persons_box, mailbox_world, owning, send, send_titled};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (handler, _) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -688,12 +650,7 @@ async fn s6_native_candidates_keep_the_unfitted_requested_page() {
     let ordinary = send(&handler, "epsilon", "otto", &"x".repeat(2000)).await;
     let private = send_titled(&handler, "person:milhouse", "otto", Some("beta"), "kappa").await;
     let args = json!({"sid": reader, "limit": 2, "include_bodies": true});
-    let expected = json_of(
-        &handler
-            .list_sent(Parameters(serde_json::from_value(args.clone()).unwrap()))
-            .await
-            .unwrap(),
-    );
+    let expected = json_of(&handler.call("list_sent", args.clone()).await.unwrap());
     assert_eq!(expected["messages"].as_array().map(Vec::len), Some(2));
     assert_eq!(expected["messages"][0]["id"], private["id"]);
     assert_eq!(expected["messages"][1]["id"], ordinary["id"]);
@@ -712,10 +669,7 @@ async fn s6_native_candidates_keep_the_unfitted_requested_page() {
                     ceiling: 1,
                 }),
                 async {
-                    let result = handler
-                        .list_sent(Parameters(serde_json::from_value(args).unwrap()))
-                        .await
-                        .unwrap();
+                    let result = handler.call("list_sent", args).await.unwrap();
                     let preview = result.candidates();
                     assert_eq!(preview["messages"], expected["messages"]);
                     let selection = result.with_layers(
@@ -781,7 +735,6 @@ async fn s6_a_post_budgets_its_collected_mail_with_the_status_bar() {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning, send};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (mut handler, world) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -790,9 +743,7 @@ async fn s6_a_post_budgets_its_collected_mail_with_the_status_bar() {
         send(&handler, "otto", "epsilon", &format!("earlier {n}")).await;
     }
     handler
-        .read_mailbox(Parameters(
-            serde_json::from_value(json!({"sid": reader})).unwrap(),
-        ))
+        .call("read_mailbox", json!({"sid": reader}))
         .await
         .unwrap();
     let fresh = send(&handler, "otto", "epsilon", &"x".repeat(1_000)).await;
@@ -813,10 +764,7 @@ async fn s6_a_post_budgets_its_collected_mail_with_the_status_bar() {
     }))
     .unwrap();
     let (body, ceiling) = async {
-        let result = handler
-            .post_message(Parameters(serde_json::from_value(args).unwrap()))
-            .await
-            .unwrap();
+        let result = handler.call("post_message", args).await.unwrap();
         let preview = result.candidates();
         assert_ne!(preview["status"], "blocked", "{preview}");
         assert_eq!(
@@ -873,7 +821,6 @@ async fn s6_ended_key_floor() {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_handler, owning};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let handler = mailbox_handler().quiet_after(jiff::SignedDuration::ZERO);
     let old = owning(&handler, "epsilon").await;
@@ -881,14 +828,14 @@ async fn s6_ended_key_floor() {
         "sid": old, "entry": "read the hand-off", "focus": "the dispatch",
     }))
     .unwrap();
-    let written = json_of(&handler.journal(Parameters(entry)).await.unwrap());
+    let written = json_of(&handler.call("journal", entry).await.unwrap());
     assert_ne!(written["status"], "blocked", "{written}");
     let run = handler.registry.lookup_key(&old).unwrap().name;
     let resume = serde_json::from_value(json!({
         "bot": "epsilon", "resume": run.as_str(), "brief": true,
     }))
     .unwrap();
-    let resumed = json_of(&handler.start_here(Parameters(resume)).await.unwrap());
+    let resumed = json_of(&handler.call("start_here", resume).await.unwrap());
     assert_eq!(resumed["session"]["resumed"], true, "{resumed}");
     assert!(handler.registry.retired(&old).is_some());
 
@@ -905,7 +852,7 @@ async fn s6_ended_key_floor() {
                 }),
                 async {
                     let args = serde_json::from_value(json!({"sid": old})).unwrap();
-                    let result = handler.read_mailbox(Parameters(args)).await.unwrap();
+                    let result = handler.call("read_mailbox", args).await.unwrap();
                     let answered = result;
                     let answered = finished(&handler, answered, &request, Some(&old)).await;
                     let crate::CallToolResponse::Complete(result) = answered else {
@@ -943,7 +890,7 @@ async fn s3_fetch_core(key: &str, name: &str) {
             }),
             async {
                 let native = handler
-                    .start_here(rmcp::handler::server::wrapper::Parameters(args))
+                    .call("start_here", args)
                     .await
                     .expect("the fetch answers");
                 assert!(native.candidates().get("over_budget").is_none());
@@ -1094,13 +1041,7 @@ async fn a6c_served_ping_keeps_mail_waiting_and_mail_pile() {
         crate::mailboxes::testing::send(&handler, "otto", "gamma", "the shipment landed").await;
     }
     handler
-        .read_mailbox(rmcp::handler::server::wrapper::Parameters(
-            crate::ReadMailboxArgs {
-                counts_only: None,
-                new_only: None,
-                sid: Some(TEST_SID.into()),
-            },
-        ))
+        .call("read_mailbox", json!({"sid": TEST_SID}))
         .await
         .expect("read mail");
     crate::mailboxes::testing::send(&handler, "otto", "gamma", "the next shipment landed").await;
@@ -1377,13 +1318,7 @@ async fn a6c_a_served_receipt_and_mail_pile_share_one_selection() {
         crate::mailboxes::testing::send(&handler, "otto", "gamma", "the shipment landed").await;
     }
     handler
-        .read_mailbox(rmcp::handler::server::wrapper::Parameters(
-            crate::ReadMailboxArgs {
-                counts_only: None,
-                new_only: None,
-                sid: Some(TEST_SID.into()),
-            },
-        ))
+        .call("read_mailbox", json!({"sid": TEST_SID}))
         .await
         .expect("read mail");
     let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
@@ -1692,10 +1627,10 @@ async fn counter_derivation(lean: bool) {
     if lean {
         capture_ok(
             &handler,
-            crate::memory::capture::CaptureArgs {
-                sets: Some([("setting_token_saving".into(), "on".into())].into()),
-                ..capture_args("bot:otto", "Use lean receipts")
-            },
+            with_args(
+                capture_args("bot:otto", "Use lean receipts"),
+                json!({"sets": {"setting_token_saving": "on"}}),
+            ),
         )
         .await;
     }
@@ -1766,10 +1701,10 @@ async fn lean_receipts_explain_an_unreadable_setting_over_the_served_tools() {
         ensure(&healthy, "person:alpha").await;
         capture_ok(
             &healthy,
-            crate::memory::capture::CaptureArgs {
-                sets: Some([("setting_token_saving".into(), "on".into())].into()),
-                ..capture_args("bot:otto", "Use lean receipts")
-            },
+            with_args(
+                capture_args("bot:otto", "Use lean receipts"),
+                json!({"sets": {"setting_token_saving": "on"}}),
+            ),
         )
         .await;
         if reads == 0 {
@@ -1815,10 +1750,10 @@ async fn lean_receipts_replay_an_unreadable_setting_with_a_readable_control() {
     ensure(&healthy, "person:alpha").await;
     capture_ok(
         &healthy,
-        crate::memory::capture::CaptureArgs {
-            sets: Some([("setting_token_saving".into(), "on".into())].into()),
-            ..capture_args("bot:otto", "Use lean receipts")
-        },
+        with_args(
+            capture_args("bot:otto", "Use lean receipts"),
+            json!({"sets": {"setting_token_saving": "on"}}),
+        ),
     )
     .await;
     let blind = healthy
@@ -1880,11 +1815,7 @@ async fn s3_ping_call_keeps_its_core_and_marks_a_composer_floor() {
             }),
             async {
                 let native = handler
-                    .ping(rmcp::handler::server::wrapper::Parameters(
-                        crate::orientation::ping::PingArgs {
-                            sid: Some(TEST_SID.into()),
-                        },
-                    ))
+                    .call("ping", json!({"sid": TEST_SID}))
                     .await
                     .expect("the handler answers");
                 assert!(native.candidates().get("over_budget").is_none());

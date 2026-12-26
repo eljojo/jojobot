@@ -17,12 +17,13 @@
 //! Test-only, and declared by `lib.rs`.
 
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
 use jojobot_domain::attention;
 use jojobot_domain::memory::capacity::ENGINE_RECORD;
 use jojobot_domain::memory::types::ValueType;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 use std::collections::BTreeSet;
 
 /// **What a record holds and what its thing holds**, as a reader sees them: the
@@ -34,7 +35,7 @@ async fn record_and_thing(
 ) -> (BTreeSet<String>, BTreeSet<String>) {
     let body = json_of(
         &jojobot
-            .recall(Parameters(recall_args(subject)))
+            .call("recall", recall_args(subject))
             .await
             .expect("recall ok"),
     );
@@ -77,10 +78,10 @@ async fn a_key_sent_as_an_own_field_stays_on_the_record_in_a_switched_store() {
     ensure(&jojobot, "thing:shelf").await;
     let wrote = capture_ok(
         &jojobot,
-        CaptureArgs {
-            fields: Some([("colour".to_string(), "green".to_string())].into()),
-            ..capture_args("thing:shelf", "painted")
-        },
+        with_args(
+            capture_args("thing:shelf", "painted"),
+            json!({"fields": {"colour": "green"}}),
+        ),
     )
     .await;
     let (record, thing) =
@@ -90,10 +91,10 @@ async fn a_key_sent_as_an_own_field_stays_on_the_record_in_a_switched_store() {
 
     let set = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("size".to_string(), "large".to_string())].into()),
-            ..capture_args("thing:shelf", "measured")
-        },
+        with_args(
+            capture_args("thing:shelf", "measured"),
+            json!({"sets": {"size": "large"}}),
+        ),
     )
     .await;
     let (_, thing) =
@@ -135,10 +136,10 @@ async fn every_key_a_carrier_computes_reaches_its_thing() {
         ensure(&jojobot, handle).await;
         let wrote = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some(sent.clone()),
-                ..capture_args(handle, "set the schedule")
-            },
+            with_args(
+                capture_args(handle, "set the schedule"),
+                json!({"sets": sent.clone()}),
+            ),
         )
         .await;
         let (record, thing) =
@@ -172,10 +173,13 @@ async fn every_key_a_check_in_computes_reaches_the_rhythm() {
     let jojobot = handler();
     ensure(&jojobot, "thing:kettle").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", "descale", "descale")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", "descale", "descale"),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("add ok");
     let bag: std::collections::BTreeMap<String, String> = [
@@ -187,24 +191,23 @@ async fn every_key_a_check_in_computes_reaches_the_rhythm() {
     .collect();
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(bag),
-            ..capture_args("rhythm:descale", "every week")
-        },
+        with_args(
+            capture_args("rhythm:descale", "every week"),
+            json!({"sets": bag}),
+        ),
     )
     .await;
     let checked = capture_ok(
         &jojobot,
-        CaptureArgs {
-            check_in: Some("ran".into()),
-            recorded_at: Some("2026-08-10".into()),
-            ..capture_args("rhythm:descale", "did it this morning")
-        },
+        with_args(
+            capture_args("rhythm:descale", "did it this morning"),
+            json!({"check_in": "ran","recorded_at": "2026-08-10"}),
+        ),
     )
     .await;
     let read = json_of(
         &jojobot
-            .recall(Parameters(recall_args("rhythm:descale")))
+            .call("recall", recall_args("rhythm:descale"))
             .await
             .expect("recall ok"),
     );
@@ -247,31 +250,17 @@ async fn the_role_keys_a_claim_writes_reach_the_role_object() {
     make_bot(&jojobot, "alpha").await;
     let booted = json_of(
         &jojobot
-            .start_here(Parameters(crate::orientation::start_here::OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: Some("gamma".into()),
-                timezone: None,
-                bot: Some("alpha".into()),
-                brief: Some(true),
-                skill: None,
-                section: None,
-                resume: Some("new".into()),
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call(
+                "start_here",
+                json!({"claim": "gamma","bot": "alpha","brief": true,"resume": "new"}),
+            )
             .await
             .expect("start_here ok"),
     );
     assert_eq!(booted["session"]["claim"]["status"], "taken", "{booted}");
     let body = json_of(
         &jojobot
-            .recall(Parameters(recall_args("role:gamma")))
+            .call("recall", recall_args("role:gamma"))
             .await
             .expect("recall ok"),
     );
@@ -293,16 +282,13 @@ async fn the_role_keys_a_claim_writes_reach_the_role_object() {
         .expect("a sid")
         .to_string();
     let wrapped = jojobot
-        .wrap_session(Parameters(crate::session::wrap_session::WrapSessionArgs {
-            story: "done".into(),
-            sid,
-        }))
+        .call("wrap_session", json!({"story": "done","sid": sid}))
         .await
         .expect("wrap ok");
     assert_ne!(json_of(&wrapped)["status"], "blocked", "{wrapped:?}");
     let body = json_of(
         &jojobot
-            .recall(Parameters(recall_args("role:gamma")))
+            .call("recall", recall_args("role:gamma"))
             .await
             .expect("recall ok"),
     );
@@ -323,7 +309,7 @@ async fn the_role_keys_a_claim_writes_reach_the_role_object() {
 async fn thing_keys(jojobot: &Jojobot, subject: &str) -> BTreeSet<String> {
     let body = json_of(
         &jojobot
-            .recall(Parameters(recall_args(subject)))
+            .call("recall", recall_args(subject))
             .await
             .expect("recall ok"),
     );
@@ -340,31 +326,18 @@ async fn a_shelf_with_a_record_to_take_back(jojobot: &Jojobot) -> String {
     ensure(jojobot, "thing:shelf").await;
     capture_ok(
         jojobot,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("size".to_string(), "small".to_string()),
-                    ("depth".to_string(), "deep".to_string()),
-                ]
-                .into(),
-            ),
-            ..capture_args("thing:shelf", "measured")
-        },
+        with_args(
+            capture_args("thing:shelf", "measured"),
+            json!({"sets": {"size": "small", "depth": "deep"}}),
+        ),
     )
     .await;
     let second = capture_ok(
         jojobot,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("size".to_string(), "large".to_string()),
-                    ("tint".to_string(), "red".to_string()),
-                ]
-                .into(),
-            ),
-            fields: Some([("colour".to_string(), "green".to_string())].into()),
-            ..capture_args("thing:shelf", "measured again and painted")
-        },
+        with_args(
+            capture_args("thing:shelf", "measured again and painted"),
+            json!({"sets": {"size": "large", "tint": "red"},"fields": {"colour": "green"}}),
+        ),
     )
     .await;
     let held = thing_keys(jojobot, "thing:shelf").await;
@@ -384,10 +357,10 @@ async fn archiving_a_record_names_the_keys_that_left_the_thing() {
     let address = a_shelf_with_a_record_to_take_back(&jojobot).await;
     let receipt = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                status: Some("archived".into()),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(update_args(&address), json!({"status": "archived"})),
+            )
             .await
             .expect("update ok"),
     );
@@ -414,13 +387,10 @@ async fn retracting_a_record_takes_back_what_it_set_and_names_the_keys_that_left
     let sid = writing_as(&jojobot);
     let receipt = json_of(
         &jojobot
-            .retract(Parameters(RetractArgs {
-                request_id: None,
-                address,
-                reason: Some("measured the wrong shelf".into()),
-                recorded_at: None,
-                sid: Some(sid),
-            }))
+            .call(
+                "retract",
+                json!({"address": address,"reason": "measured the wrong shelf","sid": sid}),
+            )
             .await
             .expect("retract ok"),
     );
@@ -443,19 +413,19 @@ async fn archiving_a_record_that_took_nothing_with_it_says_so() {
     for said in ["measured", "measured again"] {
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("size".to_string(), "small".to_string())].into()),
-                ..capture_args("thing:shelf", said)
-            },
+            with_args(
+                capture_args("thing:shelf", said),
+                json!({"sets": {"size": "small"}}),
+            ),
         )
         .await;
     }
     let body = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                facts: Some(true),
-                ..recall_args("thing:shelf")
-            }))
+            .call(
+                "recall",
+                with_args(recall_args("thing:shelf"), json!({"facts": true})),
+            )
             .await
             .expect("recall ok"),
     );
@@ -469,10 +439,10 @@ async fn archiving_a_record_that_took_nothing_with_it_says_so() {
         .to_string();
     let receipt = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                status: Some("archived".into()),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(update_args(&address), json!({"status": "archived"})),
+            )
             .await
             .expect("update ok"),
     );
@@ -493,11 +463,10 @@ async fn a_receipt_places_each_key_by_the_class_the_store_kept() {
     ensure(&jojobot, "thing:shelf").await;
     let receipt = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("size".to_string(), "large".to_string())].into()),
-            fields: Some([("colour".to_string(), "green".to_string())].into()),
-            ..capture_args("thing:shelf", "measured and painted")
-        },
+        with_args(
+            capture_args("thing:shelf", "measured and painted"),
+            json!({"sets": {"size": "large"},"fields": {"colour": "green"}}),
+        ),
     )
     .await;
     assert_eq!(
@@ -513,10 +482,13 @@ async fn a_receipt_places_each_key_by_the_class_the_store_kept() {
 
     let edited = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                fields: Some([("colour".to_string(), "blue".to_string())].into()),
-                ..update_args(receipt["address"].as_str().expect("an address"))
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(receipt["address"].as_str().expect("an address")),
+                    json!({"fields": {"colour": "blue"}}),
+                ),
+            )
             .await
             .expect("update ok"),
     );

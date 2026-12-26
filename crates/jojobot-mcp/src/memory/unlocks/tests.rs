@@ -1,6 +1,7 @@
 use crate::harness::handler;
-use crate::memory::capture::CaptureArgs;
+use crate::harness::with_args;
 use crate::memory::testing::*;
+use serde_json::json;
 
 #[tokio::test]
 async fn a_write_receipt_offers_no_unlocks() {
@@ -11,27 +12,22 @@ async fn a_write_receipt_offers_no_unlocks() {
         capture_args("thing:kettle", "keeps the water hot"),
     )
     .await;
-    use crate::memory::add_entity::AddEntityArgs;
-    use rmcp::handler::server::wrapper::Parameters;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", "rhythm:descale", "Descale")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", "rhythm:descale", "Descale"),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .unwrap();
     let receipt = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("cadence_days".into(), "7".into()),
-                    ("advances_from".into(), "check_in_date".into()),
-                ]
-                .into(),
-            ),
-            ..capture_args("rhythm:descale", "runs weekly")
-        },
+        with_args(
+            capture_args("rhythm:descale", "runs weekly"),
+            json!({"sets": {"cadence_days": "7", "advances_from": "check_in_date"}}),
+        ),
     )
     .await;
     assert!(receipt.get("unlocks").is_none(), "{receipt}");

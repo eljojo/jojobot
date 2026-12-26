@@ -3,11 +3,10 @@
 //! identifier the engine owns: an argument name, a key an answer carries, a
 //! constant.
 
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::{Down, capture_args, capture_ok, healthy_and_down};
-use crate::orientation::OrientArgs;
-use crate::session::WrapSessionArgs;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 /// What a verb says about itself, as the served surface describes it.
 fn tool_description(verb: &str) -> String {
@@ -23,8 +22,8 @@ fn tool_description(verb: &str) -> String {
 }
 
 /// The names of the arguments of a verb's published schema.
-fn argument_names(schema: schemars::Schema) -> Vec<String> {
-    serde_json::to_value(schema).expect("the schema serialises")["properties"]
+fn argument_names(schema: serde_json::Value) -> Vec<String> {
+    schema["properties"]
         .as_object()
         .expect("a schema lists its properties")
         .keys()
@@ -41,33 +40,16 @@ async fn the_wrap_description_names_the_keys_of_the_roles_block_it_serves() {
     make_bot(&healthy, "gamma").await;
     let booted = json_of(
         &blind
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: Some("dev-dispatch".into()),
-                timezone: None,
-                bot: Some("gamma".into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: Some("new".into()),
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call(
+                "start_here",
+                json!({"claim": "dev-dispatch","bot": "gamma","resume": "new"}),
+            )
             .await
             .expect("start_here ok"),
     );
     let wrapped = json_of(
         &blind
-            .wrap_session(Parameters(WrapSessionArgs {
-                story: "done with the dispatch for now".into(),
-                sid: sid_of(&booted).expect("a handle"),
-            }))
+            .call("wrap_session", json!({"story": "done with the dispatch for now","sid": sid_of(&booted).expect("a handle")}))
             .await
             .expect("wrap ok"),
     );
@@ -102,8 +84,7 @@ async fn the_wrap_description_names_the_keys_of_the_roles_block_it_serves() {
 #[test]
 fn the_add_entity_kind_list_says_which_kinds_the_engine_issues() {
     use jojobot_domain::memory::EntityKind;
-    let schema = serde_json::to_value(schemars::schema_for!(crate::memory::AddEntityArgs))
-        .expect("the schema serialises");
+    let schema = crate::harness::published_schema("add_entity");
     let kind = schema["properties"]["kind"]["description"]
         .as_str()
         .expect("kind carries a description");
@@ -141,10 +122,10 @@ async fn what_a_left_out_line_says_to_ask_names_arguments_recall_has() {
     let jojobot = handler();
     let receipt = capture_ok(
         &jojobot,
-        crate::memory::CaptureArgs {
-            details: Some("the held explanation".into()),
-            ..capture_args("person:homer", "a headline")
-        },
+        with_args(
+            capture_args("person:homer", "a headline"),
+            json!({"details": "the held explanation"}),
+        ),
     )
     .await;
     let address = crate::memory::testing::address_of(&receipt);
@@ -159,13 +140,13 @@ async fn what_a_left_out_line_says_to_ask_names_arguments_recall_has() {
         .unwrap();
     let omitted = json_of(
         &jojobot
-            .recall(Parameters(
-                serde_json::from_value::<crate::memory::RecallArgs>(serde_json::json!({
+            .call(
+                "recall",
+                serde_json::json!({
                     "subject": "person:homer", "facts": true, "details": false,
                     "prose": false, "sid": TEST_SID,
-                }))
-                .unwrap(),
-            ))
+                }),
+            )
             .await
             .unwrap(),
     );
@@ -175,7 +156,7 @@ async fn what_a_left_out_line_says_to_ask_names_arguments_recall_has() {
         "{omitted}"
     );
     assert_eq!(omitted["prose_left_out"]["count"], 1, "{omitted}");
-    let recall = argument_names(schemars::schema_for!(crate::memory::RecallArgs));
+    let recall = argument_names(crate::harness::published_schema("recall"));
     let how = omitted["details_left_out"]["how_to_ask"]
         .as_str()
         .expect("a way to ask");
@@ -189,11 +170,9 @@ async fn what_a_left_out_line_says_to_ask_names_arguments_recall_has() {
             "the details line names `{argument}`: {how}"
         );
     }
-    let followed = json_of(&jojobot.recall(Parameters(
-        serde_json::from_value::<crate::memory::RecallArgs>(serde_json::json!({
+    let followed = json_of(&jojobot.call("recall", serde_json::json!({
             "records": omitted["details_left_out"]["addresses"], "details": true, "sid": TEST_SID,
-        })).unwrap(),
-    )).await.unwrap());
+        })).await.unwrap());
     assert_eq!(
         followed["records"][0]["details"], "the held explanation",
         "{followed}"
@@ -213,12 +192,12 @@ async fn what_a_left_out_line_says_to_ask_names_arguments_recall_has() {
     }
     let followed = json_of(
         &jojobot
-            .recall(Parameters(
-                serde_json::from_value::<crate::memory::RecallArgs>(serde_json::json!({
+            .call(
+                "recall",
+                serde_json::json!({
                     "subject": "person:homer", "prose": true, "sid": TEST_SID,
-                }))
-                .unwrap(),
-            ))
+                }),
+            )
             .await
             .unwrap(),
     );
@@ -276,8 +255,7 @@ fn a_refusal_naming_the_assistant_says_nothing_of_the_operator() {
 /// publishes no `must` argument either.
 #[test]
 fn the_key_descriptions_of_declare_type_offer_no_rule_that_refuses() {
-    let schema = serde_json::to_value(schemars::schema_for!(crate::memory::DeclareTypeArgs))
-        .expect("the schema serialises");
+    let schema = crate::harness::published_schema("declare_type");
     let key = &schema["$defs"]["FieldArgs"]["properties"];
     for argument in ["holds", "one_of"] {
         let described = key[argument]["description"]

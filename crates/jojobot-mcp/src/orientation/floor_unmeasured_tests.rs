@@ -4,20 +4,18 @@
 //! The cases compare readable floors with omitted measurements and check that
 //! an invalid seat count is refused before a State read.
 
+use crate::harness::with_args;
 use crate::harness::*;
-use crate::memory::SetCharterArgs;
 use crate::memory::testing::*;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 async fn charter_of(jojobot: &crate::Jojobot, prose: &str) -> serde_json::Value {
     json_of(
         &jojobot
-            .set_charter(Parameters(SetCharterArgs {
-                bot: "bot:gamma".into(),
-                prose: prose.into(),
-                sid: Some(writing_as(jojobot)),
-                request_id: None,
-            }))
+            .call(
+                "set_charter",
+                json!({"bot": "bot:gamma","prose": prose,"sid": writing_as(jojobot)}),
+            )
             .await
             .expect("set_charter answers"),
     )
@@ -99,19 +97,8 @@ fn unread() -> std::sync::Arc<crate::memory::reads_left::ReadsLeft> {
 }
 
 async fn renamed_to_epsilon(healthy: &crate::Jojobot) {
-    use rmcp::handler::server::wrapper::Parameters;
-
-    let args = crate::memory::rename_entity::RenameEntityArgs {
-        request_id: None,
-        handle: "bot:gamma".into(),
-        to: "bot:epsilon".into(),
-        parent: None,
-        recorded_at: None,
-        override_token: None,
-        override_reason: None,
-        sid: Some(writing_as(healthy)),
-    };
-    let answer = healthy.rename_entity(Parameters(args)).await;
+    let args = json!({"handle": "bot:gamma","to": "bot:epsilon","sid": writing_as(healthy)});
+    let answer = healthy.call("rename_entity", args).await;
     let renamed = json_of(&answer.expect("rename answers"));
     assert_ne!(renamed["status"], "blocked", "{renamed}");
 }
@@ -308,10 +295,13 @@ async fn creating_a_bot_over_unreadable_claims_names_each_unmeasured_bot_once() 
 
     let created = json_of(
         &healthy
-            .add_entity(Parameters(crate::memory::AddEntityArgs {
-                sid: Some(writing_as(&healthy)),
-                ..add_args("bot", "delta", "delta")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("bot", "delta", "delta"),
+                    json!({"sid": writing_as(&healthy)}),
+                ),
+            )
             .await
             .expect("add_entity answers"),
     );
@@ -331,15 +321,15 @@ async fn creating_a_bot_names_a_bot_only_the_second_measure_could_not_read() {
     let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
     let create = |jojobot: &crate::Jojobot, slug: &'static str| {
-        let args = crate::memory::AddEntityArgs {
-            sid: Some(writing_as(jojobot)),
-            ..add_args("bot", slug, slug)
-        };
+        let args = with_args(
+            add_args("bot", slug, slug),
+            json!({"sid": writing_as(jojobot)}),
+        );
         let jojobot = jojobot.clone();
         async move {
             json_of(
                 &jojobot
-                    .add_entity(Parameters(args))
+                    .call("add_entity", args)
                     .await
                     .expect("add_entity answers"),
             )
@@ -471,9 +461,11 @@ async fn a_served_capture_through_a_former_handle_has_no_unmeasured_floor() {
     make_bot(&healthy, "gamma").await;
     renamed_to_epsilon(&healthy).await;
 
-    let starred = |handle: &str, content: &str| crate::memory::CaptureArgs {
-        fields: Some([("starred".to_string(), "true".to_string())].into()),
-        ..capture_args(handle, content)
+    let starred = |handle: &str, content: &str| {
+        with_args(
+            capture_args(handle, content),
+            json!({"fields": {"starred": "true"}}),
+        )
     };
     let current = capture_ok(&healthy, starred("bot:epsilon", "Label the rack.")).await;
     assert_ne!(current["status"], "blocked", "{current}");

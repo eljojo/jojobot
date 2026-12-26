@@ -2,6 +2,8 @@
 //! and the verb's own description of them.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// **`follow`'s own served description names what an unscoped walk now
 /// reaches** — a capability whose own verb description does not mention
@@ -61,32 +63,29 @@ async fn three_routes_into_all_rules() -> Jojobot {
     ensure(&jojobot, "topic:all-rules").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            object: Some("topic:all-rules".into()),
-            shape: Some("connection".into()),
-            ..capture_args(
+        with_args(
+            capture_args(
                 "person:homer",
                 "draws an edge, its own words never repeat the target's name",
-            )
-        },
+            ),
+            json!({"object": "topic:all-rules","shape": "connection"}),
+        ),
     )
     .await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            ..capture_args(
-                "person:gayle",
-                "mentions @topic:all-rules directly in its own words",
-            )
-        },
+        capture_args(
+            "person:gayle",
+            "mentions @topic:all-rules directly in its own words",
+        ),
     )
     .await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            refs: Some(vec!["topic:all-rules".into()]),
-            ..capture_args("person:hugo", "touches it without saying how")
-        },
+        with_args(
+            capture_args("person:hugo", "touches it without saying how"),
+            json!({"refs": ["topic:all-rules"]}),
+        ),
     )
     .await;
     jojobot
@@ -103,14 +102,7 @@ async fn an_unscoped_follow_in_reaches_the_edge_the_mention_and_the_ref_labelled
 
     let walked = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: Some("topic:all-rules".into()),
-            follow: Some(FollowArgs {
-                direction: Some("in".into()),
-                ..no_follow()
-            }),
-            ..of_nothing()
-        },
+        with_args(of_nothing(), json!({"subject": "topic:all-rules","follow": with_args(no_follow(), json!({"direction": "in"}))})),
     )
     .await;
     let reached = walked["objects"][0]["connected"]
@@ -150,15 +142,7 @@ async fn a_follow_scoped_to_one_edge_shape_never_returns_a_mention_or_a_ref() {
 
     let walked = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: Some("topic:all-rules".into()),
-            follow: Some(FollowArgs {
-                shape: Some("connection".into()),
-                direction: Some("in".into()),
-                ..no_follow()
-            }),
-            ..of_nothing()
-        },
+        with_args(of_nothing(), json!({"subject": "topic:all-rules","follow": with_args(no_follow(), json!({"shape": "connection","direction": "in"}))})),
     )
     .await;
     let reached = walked["objects"][0]["connected"]
@@ -179,25 +163,16 @@ async fn an_unscoped_follow_out_reaches_the_target_of_its_own_mention() {
     ensure(&jojobot, "topic:all-rules").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            ..capture_args(
-                "person:gayle",
-                "mentions @topic:all-rules directly in its own words",
-            )
-        },
+        capture_args(
+            "person:gayle",
+            "mentions @topic:all-rules directly in its own words",
+        ),
     )
     .await;
 
     let walked = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: Some("person:gayle".into()),
-            follow: Some(FollowArgs {
-                direction: Some("out".into()),
-                ..no_follow()
-            }),
-            ..of_nothing()
-        },
+        with_args(of_nothing(), json!({"subject": "person:gayle","follow": with_args(no_follow(), json!({"direction": "out"}))})),
     )
     .await;
     let reached = walked["objects"][0]["connected"]
@@ -251,18 +226,18 @@ async fn an_unscoped_follow_reaches_a_handle_held_under_an_undeclared_key() {
     ensure(&jojobot, "topic:all-rules").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("favourite".to_string(), "topic:all-rules".to_string())].into()),
-            ..capture_args("person:homer", "holds a handle under a key nobody declared")
-        },
+        with_args(
+            capture_args("person:homer", "holds a handle under a key nobody declared"),
+            json!({"sets": {"favourite": "topic:all-rules"}}),
+        ),
     )
     .await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("note".to_string(), "read topic:all-rules first".to_string())].into()),
-            ..capture_args("person:hugo", "holds the handle inside a longer string")
-        },
+        with_args(
+            capture_args("person:hugo", "holds the handle inside a longer string"),
+            json!({"sets": {"note": "read topic:all-rules first"}}),
+        ),
     )
     .await;
 
@@ -271,15 +246,7 @@ async fn an_unscoped_follow_reaches_a_handle_held_under_an_undeclared_key() {
         async move {
             recall_json(
                 jojobot,
-                RecallArgs {
-                    subject: Some(subject.into()),
-                    follow: Some(FollowArgs {
-                        shape: shape.map(Into::into),
-                        direction: Some(direction.into()),
-                        ..no_follow()
-                    }),
-                    ..of_nothing()
-                },
+                with_args(of_nothing(), json!({"subject": subject,"follow": with_args(no_follow(), json!({"shape": shape,"direction": direction}))})),
             )
             .await
         }
@@ -322,27 +289,19 @@ async fn a_rename_of_the_target_is_still_followed_through_a_mention() {
     ensure(&jojobot, "topic:all-rules").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            ..capture_args(
-                "person:gayle",
-                "mentions @topic:all-rules directly in its own words",
-            )
-        },
+        capture_args(
+            "person:gayle",
+            "mentions @topic:all-rules directly in its own words",
+        ),
     )
     .await;
 
     let sid = writing_as(&jojobot);
     let renamed = jojobot
-        .rename_entity(Parameters(RenameEntityArgs {
-            request_id: None,
-            handle: "topic:all-rules".into(),
-            to: "topic:the-five-words".into(),
-            parent: None,
-            recorded_at: None,
-            override_token: None,
-            override_reason: None,
-            sid: Some(sid),
-        }))
+        .call(
+            "rename_entity",
+            json!({"handle": "topic:all-rules","to": "topic:the-five-words","sid": sid}),
+        )
         .await
         .expect("rename_entity call ok");
     assert_ne!(
@@ -354,14 +313,7 @@ async fn a_rename_of_the_target_is_still_followed_through_a_mention() {
 
     let walked = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: Some("topic:the-five-words".into()),
-            follow: Some(FollowArgs {
-                direction: Some("in".into()),
-                ..no_follow()
-            }),
-            ..of_nothing()
-        },
+        with_args(of_nothing(), json!({"subject": "topic:the-five-words","follow": with_args(no_follow(), json!({"direction": "in"}))})),
     )
     .await;
     let reached = walked["objects"][0]["connected"]
@@ -421,14 +373,10 @@ async fn an_inbound_walk_reads_no_document_of_a_thing_that_does_not_link_in() {
 
     let answer = recall_json(
         &jojobot,
-        RecallArgs {
-            follow: Some(FollowArgs {
-                direction: Some("in".into()),
-                ..no_follow()
-            }),
-            sid: Some(acting),
-            ..recall_args("bot:otto")
-        },
+        with_args(
+            recall_args("bot:otto"),
+            json!({"follow": with_args(no_follow(), json!({"direction": "in"})),"sid": acting}),
+        ),
     )
     .await;
 
@@ -474,10 +422,10 @@ async fn an_inbound_walk_answers_a_link_written_while_it_reads() {
                             .expect("a runtime for the write")
                             .block_on(capture_ok(
                                 &writer,
-                                CaptureArgs {
-                                    sid: Some(sid),
-                                    ..capture_args("work:gamma", "it waits on @bot:otto")
-                                },
+                                with_args(
+                                    capture_args("work:gamma", "it waits on @bot:otto"),
+                                    json!({"sid": sid}),
+                                ),
                             ));
                     })
                     .join()
@@ -489,14 +437,10 @@ async fn an_inbound_walk_answers_a_link_written_while_it_reads() {
 
     let answer = recall_json(
         &jojobot,
-        RecallArgs {
-            follow: Some(FollowArgs {
-                direction: Some("in".into()),
-                ..no_follow()
-            }),
-            sid: Some(acting),
-            ..recall_args("bot:otto")
-        },
+        with_args(
+            recall_args("bot:otto"),
+            json!({"follow": with_args(no_follow(), json!({"direction": "in"})),"sid": acting}),
+        ),
     )
     .await;
 
@@ -524,14 +468,10 @@ async fn an_inbound_walk_names_a_thing_that_links_in_and_cannot_be_read() {
 
     let answer = recall_json(
         &jojobot,
-        RecallArgs {
-            follow: Some(FollowArgs {
-                direction: Some("in".into()),
-                ..no_follow()
-            }),
-            sid: Some(acting),
-            ..recall_args("bot:otto")
-        },
+        with_args(
+            recall_args("bot:otto"),
+            json!({"follow": with_args(no_follow(), json!({"direction": "in"})),"sid": acting}),
+        ),
     )
     .await;
 

@@ -102,9 +102,7 @@ async fn room_harness_reads_preserve_the_occupants_boot_both_ways() {
     assert_eq!(crate::session::probes::all_runs(&handler), before);
     let boot = body(
         handler
-            .start_here(Parameters(
-                decode(json!({"bot":"assistant", "brief":true})).unwrap(),
-            ))
+            .call("start_here", json!({"bot":"assistant", "brief":true}))
             .await
             .unwrap(),
     )
@@ -113,13 +111,7 @@ async fn room_harness_reads_preserve_the_occupants_boot_both_ways() {
         .as_str()
         .unwrap_or_else(|| panic!("the occupant could not boot: {boot}"));
     let args = json!({"bot":"assistant", "sid":key, "brief":true});
-    let mut expected = body(
-        handler
-            .start_here(Parameters(decode(args.clone()).unwrap()))
-            .await
-            .unwrap(),
-    )
-    .unwrap();
+    let mut expected = body(handler.call("start_here", args.clone()).await.unwrap()).unwrap();
     let held_before = held_names();
     grader
         .read("start_here", json!({"bot":"assistant", "brief":true}))
@@ -130,13 +122,7 @@ async fn room_harness_reads_preserve_the_occupants_boot_both_ways() {
         held_before,
         "the grader changed a booted occupant's runs"
     );
-    let mut after = body(
-        handler
-            .start_here(Parameters(decode(args).unwrap()))
-            .await
-            .unwrap(),
-    )
-    .unwrap();
+    let mut after = body(handler.call("start_here", args).await.unwrap()).unwrap();
     // A boot deliberately draws a new name and key. Nothing else is omitted.
     for answer in [&mut expected, &mut after] {
         for key in ["sid", "run"] {
@@ -324,13 +310,7 @@ async fn room_harness_creation_keeps_the_served_first_claim_writer() {
     let sid = crate::harness::as_bot(&handler, "assistant");
     let mut args = json!({"kind":"thread", "handle":"alpha", "name":"Alpha",
         "source":"the room", "sets":{"colour":"blue"}, "sid":sid});
-    let created = body(
-        handler
-            .add_entity(Parameters(decode(args.clone()).unwrap()))
-            .await
-            .unwrap(),
-    )
-    .unwrap();
+    let created = body(handler.call("add_entity", args.clone()).await.unwrap()).unwrap();
     assert_ne!(created["status"], "blocked", "{created}");
     let thread = EntityId("thread:alpha".into());
     let claim = handler.reads.recall(&thread).unwrap().remove(0);
@@ -438,13 +418,7 @@ async fn room_harness_resume_choices_match_a_boot_on_its_stated_day_without_writ
                 .len(),
             held.len()
         );
-        let boot = body(
-            handler
-                .start_here(Parameters(decode(args).unwrap()))
-                .await
-                .unwrap(),
-        )
-        .unwrap();
+        let boot = body(handler.call("start_here", args).await.unwrap()).unwrap();
         assert!(boot["session"]["choices"].is_array(), "{boot}");
         assert_eq!(
             observed["session"]["choices"], boot["session"]["choices"],

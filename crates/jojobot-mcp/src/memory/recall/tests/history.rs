@@ -2,6 +2,8 @@
 //! chronology through `history`, and the wording a part keeps when the ceiling cuts it.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 #[tokio::test]
 async fn a_runs_charter_history_names_never_told_and_then_the_reading_time() {
@@ -10,12 +12,10 @@ async fn a_runs_charter_history_names_never_told_and_then_the_reading_time() {
     let sid = writing_as(&jojobot);
     let written = json_of(
         &jojobot
-            .set_charter(Parameters(SetCharterArgs {
-                request_id: None,
-                bot: "otto".into(),
-                prose: "Read the alpha charter.".into(),
-                sid: Some(sid.clone()),
-            }))
+            .call(
+                "set_charter",
+                json!({"bot": "otto","prose": "Read the alpha charter.","sid": sid.clone()}),
+            )
             .await
             .expect("the charter is written"),
     );
@@ -28,10 +28,11 @@ async fn a_runs_charter_history_names_never_told_and_then_the_reading_time() {
         "otto",
         &jojobot_domain::session::SessionId(journal["session"].as_str().unwrap().into()),
     );
-    let history = |sid: String| RecallArgs {
-        sid: Some(sid),
-        history: Some("charter_told".into()),
-        ..recall_args(&handle)
+    let history = |sid: String| {
+        with_args(
+            recall_args(&handle),
+            json!({"sid": sid,"history": "charter_told"}),
+        )
     };
     let before = recall_json(&jojobot, history(sid.clone())).await;
     let writes = before["objects"][0]["history"]["writes"]
@@ -41,11 +42,13 @@ async fn a_runs_charter_history_names_never_told_and_then_the_reading_time() {
     assert_eq!(writes[0]["value"], "never told", "{before}");
 
     let charter = jojobot
-        .recall(Parameters(RecallArgs {
-            sid: Some(sid.clone()),
-            charter: Some(true),
-            ..recall_args("bot:otto")
-        }))
+        .call(
+            "recall",
+            with_args(
+                recall_args("bot:otto"),
+                json!({"sid": sid.clone(),"charter": true}),
+            ),
+        )
         .await
         .expect("the charter read answers");
     let served = delivered(&jojobot, charter, Some(&sid), "recall").await;
@@ -77,24 +80,17 @@ async fn recall_answers_with_the_writes_behind_a_key_when_asked() {
     for nth in 1..=3 {
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [("donuts_eaten".to_string(), nth.to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("alpha", &format!("ate one, number {nth}"))
-            },
+            with_args(
+                capture_args("alpha", &format!("ate one, number {nth}")),
+                json!({"sets": {"donuts_eaten": nth.to_string()}}),
+            ),
         )
         .await;
     }
 
     let asked = recall_json(
         &jojobot,
-        RecallArgs {
-            history: Some("donuts_eaten".into()),
-            ..recall_args("alpha")
-        },
+        with_args(recall_args("alpha"), json!({"history": "donuts_eaten"})),
     )
     .await;
     let history = &asked["objects"][0]["history"];
@@ -143,20 +139,17 @@ async fn recall_answers_with_the_folded_row_and_names_what_it_left_out() {
     ] {
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([(key.to_string(), value.to_string())].into_iter().collect()),
-                ..capture_args("thing:gravel-bike", content)
-            },
+            with_args(
+                capture_args("thing:gravel-bike", content),
+                json!({"sets": {(key.to_string()): value.to_string()}}),
+            ),
         )
         .await;
     }
 
     let dense = recall_json(
         &jojobot,
-        RecallArgs {
-            facts: Some(false),
-            ..recall_args("thing:gravel-bike")
-        },
+        with_args(recall_args("thing:gravel-bike"), json!({"facts": false})),
     )
     .await;
     let object = &dense["objects"][0];
@@ -182,10 +175,7 @@ async fn recall_answers_with_the_folded_row_and_names_what_it_left_out() {
     // is the only one.
     let whole = recall_json(
         &jojobot,
-        RecallArgs {
-            facts: Some(true),
-            ..recall_args("thing:gravel-bike")
-        },
+        with_args(recall_args("thing:gravel-bike"), json!({"facts": true})),
     )
     .await;
     let object = &whole["objects"][0];
@@ -216,23 +206,16 @@ async fn a_plain_recall_ships_the_fields_and_not_the_records() {
     let jojobot = handler();
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("weight".to_string(), "11".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("thing:gravel-bike", "weighed at the bench")
-        },
+        with_args(
+            capture_args("thing:gravel-bike", "weighed at the bench"),
+            json!({"sets": {"weight": "11"}}),
+        ),
     )
     .await;
 
     let plain = recall_json(
         &jojobot,
-        RecallArgs {
-            subject: Some("thing:gravel-bike".into()),
-            ..of_nothing()
-        },
+        with_args(of_nothing(), json!({"subject": "thing:gravel-bike"})),
     )
     .await;
     let object = &plain["objects"][0];
@@ -265,25 +248,20 @@ async fn a_long_history_is_capped_on_the_wire_and_says_what_it_left_out() {
     for nth in 1..=written {
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [("donuts_eaten".to_string(), nth.to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("alpha", &format!("ate one, number {nth}"))
-            },
+            with_args(
+                capture_args("alpha", &format!("ate one, number {nth}")),
+                json!({"sets": {"donuts_eaten": nth.to_string()}}),
+            ),
         )
         .await;
     }
 
     let capped = recall_json(
         &jojobot,
-        RecallArgs {
-            history: Some("donuts_eaten".into()),
-            facts: Some(false),
-            ..recall_args("alpha")
-        },
+        with_args(
+            recall_args("alpha"),
+            json!({"history": "donuts_eaten","facts": false}),
+        ),
     )
     .await;
     let history = &capped["objects"][0]["history"];
@@ -329,24 +307,19 @@ async fn a_long_history_is_capped_on_the_wire_and_says_what_it_left_out() {
     for nth in 1..=3 {
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [("donuts_shared".to_string(), nth.to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("alpha", &format!("shared one, number {nth}"))
-            },
+            with_args(
+                capture_args("alpha", &format!("shared one, number {nth}")),
+                json!({"sets": {"donuts_shared": nth.to_string()}}),
+            ),
         )
         .await;
     }
     let short = recall_json(
         &jojobot,
-        RecallArgs {
-            history: Some("donuts_shared".into()),
-            facts: Some(false),
-            ..recall_args("alpha")
-        },
+        with_args(
+            recall_args("alpha"),
+            json!({"history": "donuts_shared","facts": false}),
+        ),
     )
     .await;
     let history = &short["objects"][0]["history"];
@@ -361,12 +334,10 @@ async fn a_long_history_is_capped_on_the_wire_and_says_what_it_left_out() {
     // and no note, because nothing was left out.
     let whole = recall_json(
         &jojobot,
-        RecallArgs {
-            history: Some("donuts_eaten".into()),
-            history_most: Some(written as u32),
-            facts: Some(false),
-            ..recall_args("alpha")
-        },
+        with_args(
+            recall_args("alpha"),
+            json!({"history": "donuts_eaten","history_most": written as u32,"facts": false}),
+        ),
     )
     .await;
     let history = &whole["objects"][0]["history"];
@@ -397,21 +368,22 @@ async fn recall_answers_with_the_writes_behind_a_record_when_asked() {
     capture_ok(&jojobot, capture_args("alpha", "works at the old place")).await;
     capture_ok(&jojobot, capture_args("alpha", "rides to work")).await;
     jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            provenance: Some("inference".to_string()),
-            content: Some("works at the new place".into()),
-            ..update_args("person:alpha#f1")
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args("person:alpha#f1"),
+                json!({"provenance": "inference","content": "works at the new place"}),
+            ),
+        )
         .await
         .expect("update ok");
 
     let asked = recall_json(
         &jojobot,
-        RecallArgs {
-            history_record: Some("person:alpha#f1".into()),
-            facts: Some(false),
-            ..recall_args("alpha")
-        },
+        with_args(
+            recall_args("alpha"),
+            json!({"history_record": "person:alpha#f1","facts": false}),
+        ),
     )
     .await;
     let chain = &asked["objects"][0]["record_history"];
@@ -459,11 +431,10 @@ async fn recall_answers_with_the_writes_behind_a_record_when_asked() {
     // record, on the same object, through the same call.
     let untouched = recall_json(
         &jojobot,
-        RecallArgs {
-            history_record: Some("person:alpha#f2".into()),
-            facts: Some(false),
-            ..recall_args("alpha")
-        },
+        with_args(
+            recall_args("alpha"),
+            json!({"history_record": "person:alpha#f2","facts": false}),
+        ),
     )
     .await;
     let alone = &untouched["objects"][0]["record_history"];
@@ -496,73 +467,46 @@ async fn recall_answers_with_the_writes_behind_a_thing_when_its_handle_is_the_hi
     let sid = writing_as(&jojobot);
     let run = TEST_RUN;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            sid: Some(sid.clone()),
-            ..add_args("person", "teddy", "Teddy")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("person", "teddy", "Teddy"),
+                json!({"sid": sid.clone()}),
+            ),
+        )
         .await
         .expect("add ok");
     jojobot
-        .update_entity(Parameters(UpdateEntityArgs {
-            receipt_input: None,
-            reviewed: None,
-            request_id: None,
-            handle: "person:teddy".into(),
-            name: Some("Theodore".into()),
-            aliases: Some(vec!["Ted".into()]),
-            source: None,
-            crm: None,
-            override_token: None,
-            override_reason: None,
-            sets: None,
-            sid: Some(sid.clone()),
-        }))
+        .call("update_entity", json!({"handle": "person:teddy","name": "Theodore","aliases": ["Ted"],"sid": sid.clone()}))
         .await
         .expect("update ok");
     jojobot
-        .archive_entity(Parameters(ArchiveEntityArgs {
-            request_id: None,
-            handle: "person:teddy".into(),
-            reason: "entered twice".into(),
-            restore: None,
-            sid: Some(sid.clone()),
-        }))
+        .call(
+            "archive_entity",
+            json!({"handle": "person:teddy","reason": "entered twice","sid": sid.clone()}),
+        )
         .await
         .expect("archive ok");
     jojobot
-        .archive_entity(Parameters(ArchiveEntityArgs {
-            request_id: None,
-            handle: "person:teddy".into(),
-            reason: "it was real".into(),
-            restore: Some(true),
-            sid: Some(sid.clone()),
-        }))
+        .call("archive_entity", json!({"handle": "person:teddy","reason": "it was real","restore": true,"sid": sid.clone()}))
         .await
         .expect("restore ok");
 
     jojobot
-        .rename_entity(Parameters(RenameEntityArgs {
-            request_id: None,
-            handle: "person:teddy".into(),
-            to: "person:lisa".into(),
-            parent: None,
-            recorded_at: None,
-            override_token: None,
-            override_reason: None,
-            sid: Some(sid.clone()),
-        }))
+        .call(
+            "rename_entity",
+            json!({"handle": "person:teddy","to": "person:lisa","sid": sid.clone()}),
+        )
         .await
         .expect("rename ok");
 
     // Asked by the handle it wears now; the thing was made as person:teddy.
     let asked = recall_json(
         &jojobot,
-        RecallArgs {
-            history_record: Some("person:lisa".into()),
-            facts: Some(false),
-            subject: None,
-            ..recall_args("person:lisa")
-        },
+        with_args(
+            recall_args("person:lisa"),
+            json!({"history_record": "person:lisa","facts": false,"subject": null}),
+        ),
     )
     .await;
     let chain = &asked["objects"][0]["entity_history"];
@@ -603,13 +547,7 @@ async fn recall_answers_with_the_writes_behind_a_thing_when_its_handle_is_the_hi
     // **A window cuts from the old end and says so.**
     let cut = recall_json(
         &jojobot,
-        RecallArgs {
-            history_record: Some("person:lisa".into()),
-            history_most: Some(2),
-            facts: Some(false),
-            subject: None,
-            ..recall_args("person:lisa")
-        },
+        with_args(recall_args("person:lisa"), json!({"history_record": "person:lisa","history_most": 2,"facts": false,"subject": null})),
     )
     .await;
     let newest = &cut["objects"][0]["entity_history"];
@@ -620,10 +558,10 @@ async fn recall_answers_with_the_writes_behind_a_thing_when_its_handle_is_the_hi
     // **A subject beside the handle has to be the same thing.**
     let refused = recall_json(
         &jojobot,
-        RecallArgs {
-            history_record: Some("person:lisa".into()),
-            ..recall_args("person:alpha")
-        },
+        with_args(
+            recall_args("person:alpha"),
+            json!({"history_record": "person:lisa"}),
+        ),
     )
     .await;
     assert!(
@@ -654,11 +592,13 @@ async fn an_ordinary_read_says_a_claim_was_written_more_than_once() {
     capture_ok(&jojobot, capture_args("alpha", "lent the drill to Ralph")).await;
     capture_ok(&jojobot, capture_args("alpha", "rides to work")).await;
     jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            provenance: Some("inference".to_string()),
-            content: Some("Ralph gave the drill back".into()),
-            ..update_args("person:alpha#f1")
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args("person:alpha#f1"),
+                json!({"provenance": "inference","content": "Ralph gave the drill back"}),
+            ),
+        )
         .await
         .expect("update ok");
 
@@ -730,13 +670,10 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
         async move {
             recall_json(
                 jojobot,
-                RecallArgs {
-                    sid: Some(sid),
-                    history: Some(key.into()),
-                    offset,
-                    limit,
-                    ..recall_args(&handle)
-                },
+                with_args(
+                    recall_args(&handle),
+                    json!({"sid": sid,"history": key,"offset": offset,"limit": limit}),
+                ),
             )
             .await
         }
@@ -744,10 +681,7 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
 
     let plain = recall_json(
         &jojobot,
-        RecallArgs {
-            sid: Some(sid.clone()),
-            ..recall_args(&handle)
-        },
+        with_args(recall_args(&handle), json!({"sid": sid.clone()})),
     )
     .await;
 
@@ -890,11 +824,10 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
         .to_string();
     let keyed = recall_json(
         &jojobot,
-        RecallArgs {
-            sid: Some(reader),
-            history: Some("key".into()),
-            ..recall_args(&handle)
-        },
+        with_args(
+            recall_args(&handle),
+            json!({"sid": reader,"history": "key"}),
+        ),
     )
     .await;
     let writes = keyed["objects"][0]["history"]["writes"]
@@ -948,13 +881,7 @@ async fn a_large_journal_history_reads_back_in_parts_and_a_small_one_whole() {
         async move {
             recall_json(
                 jojobot,
-                RecallArgs {
-                    sid: Some(sid),
-                    history: Some("journal".into()),
-                    history_most,
-                    offset,
-                    ..recall_args(&handle)
-                },
+                with_args(recall_args(&handle), json!({"sid": sid,"history": "journal","history_most": history_most,"offset": offset})),
             )
             .await
         }
@@ -1032,13 +959,10 @@ async fn a_large_journal_history_reads_back_in_parts_and_a_small_one_whole() {
         async move {
             recall_json(
                 jojobot,
-                RecallArgs {
-                    sid: Some(sid),
-                    history: Some("journal".into()),
-                    offset,
-                    limit,
-                    ..recall_args(&handle)
-                },
+                with_args(
+                    recall_args(&handle),
+                    json!({"sid": sid,"history": "journal","offset": offset,"limit": limit}),
+                ),
             )
             .await
         }
@@ -1201,12 +1125,11 @@ async fn a_page_of_no_changes_is_refused_and_one_moves_forward() {
         let answer = journal_with_focus(&jojobot, &sid, focus, focus).await;
         handle = format!("session:{}", answer["session"].as_str().unwrap());
     }
-    let args = |most, offset| RecallArgs {
-        sid: Some(sid.clone()),
-        history: Some("focus".into()),
-        history_most: Some(most),
-        offset,
-        ..recall_args(&handle)
+    let args = |most, offset| {
+        with_args(
+            recall_args(&handle),
+            json!({"sid": sid.clone(),"history": "focus","history_most": most,"offset": offset}),
+        )
     };
     let zero = recall_json(&jojobot, args(0, None)).await;
     assert_eq!(zero["status"], "blocked", "{zero}");

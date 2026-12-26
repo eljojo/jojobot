@@ -189,8 +189,10 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use serde_json::json;
 
     #[tokio::test]
     async fn s7_inventory_handler_defers_composition() {
@@ -204,7 +206,7 @@ mod tests {
         .with_composition_counter(Some(count));
         let args = serde_json::from_value(serde_json::json!({})).expect("inventory arguments");
         let _answer = crate::settings::CALL_BUDGET
-            .scope(setting, handler.list_entities(Parameters(args)))
+            .scope(setting, handler.call("list_entities", args))
             .await
             .expect("the inventory read answers");
         assert_eq!(
@@ -272,10 +274,7 @@ mod tests {
                     crate::settings::CALL_BUDGET.scope(
                     crate::settings::TokenSaving::with_budget(budget),
                     ENTITY_RENDERS.scope(std::cell::Cell::new(0), async {
-                        let answer = jojobot.list_entities(Parameters(ListEntitiesArgs {
-                            kind: None, parent: None, offset: Some(offset as u32),
-                            sid: sid.map(str::to_string), reship: Some(reship),
-                        })).await.unwrap();
+                        let answer = jojobot.call("list_entities", json!({"offset": offset as u32,"sid": sid.map(str::to_string),"reship": reship})).await.unwrap();
                         let renders = ENTITY_RENDERS.with(std::cell::Cell::get);
                         let mut core = answer.core();
                         core["count"] = all.len().into();
@@ -312,49 +311,8 @@ mod tests {
     }
 
     /// A `recall` call naming nothing but a subject — the direct door.
-    fn of_subject(subject: &str) -> RecallArgs {
-        RecallArgs {
-            ticks: None,
-            ticks_offset: None,
-            unreviewed: None,
-            roots: None,
-            details: None,
-            subject: Some(subject.into()),
-            kind: None,
-            parent: None,
-            answers_type: None,
-            fields: None,
-            expression: None,
-            scope: None,
-            order: None,
-            facts: None,
-            stood_for: None,
-            counted: None,
-            review_marks: None,
-            status: None,
-            prose: None,
-            charter: None,
-            keys: None,
-            record_keys: None,
-            history: None,
-            history_record: None,
-            records: None,
-            history_most: None,
-            offset: None,
-            limit: None,
-            backing: None,
-            held: None,
-            built_on: None,
-            values: None,
-            values_most: None,
-            overdue: None,
-            near: None,
-            follow: None,
-            view: None,
-            inputs: None,
-            sid: None,
-            reship: None,
-        }
+    fn of_subject(subject: &str) -> serde_json::Value {
+        json!({"subject": subject})
     }
 
     /// 🚨 **The pair that proves the default door and the direct door differ.**
@@ -373,13 +331,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: None,
-                    parent: None,
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({}))
                 .await
                 .expect("list_entities ok"),
         );
@@ -415,13 +367,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: None,
-                    parent: None,
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({}))
                 .await
                 .expect("list_entities ok"),
         );
@@ -436,13 +382,7 @@ mod tests {
         ensure(&clean_jojobot, "person:milhouse").await;
         let clean = json_of(
             &clean_jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: None,
-                    parent: None,
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({}))
                 .await
                 .expect("list_entities ok"),
         );
@@ -465,17 +405,11 @@ mod tests {
             .archive_entity(&EntityId("thing:jukebox".into()), "a mistaken write", None)
             .await
             .expect("archive_entity ok");
-        let asked = |kind: &str| ListEntitiesArgs {
-            kind: Some(kind.into()),
-            parent: None,
-            offset: None,
-            sid: None,
-            reship: None,
-        };
+        let asked = |kind: &str| json!({"kind": kind});
 
         let empty = json_of(
             &jojobot
-                .list_entities(Parameters(asked("thing")))
+                .call("list_entities", asked("thing"))
                 .await
                 .expect("list_entities ok"),
         );
@@ -499,7 +433,7 @@ mod tests {
         ensure(&jojobot, "thing:teapot").await;
         let full = json_of(
             &jojobot
-                .list_entities(Parameters(asked("thing")))
+                .call("list_entities", asked("thing"))
                 .await
                 .expect("list_entities ok"),
         );
@@ -518,13 +452,7 @@ mod tests {
         ensure(&jojobot, "person:alpha").await;
         let body = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: None,
-                    parent: Some("person:alpha".into()),
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({"parent": "person:alpha"}))
                 .await
                 .expect("list_entities ok"),
         );
@@ -550,7 +478,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .recall(Parameters(of_subject("person:bart")))
+                .call("recall", of_subject("person:bart"))
                 .await
                 .expect("recall ok"),
         );
@@ -586,7 +514,7 @@ mod tests {
             async move {
                 json_of(
                     &jojobot
-                        .recall(Parameters(of_subject(handle)))
+                        .call("recall", of_subject(handle))
                         .await
                         .expect("recall ok"),
                 )
@@ -617,38 +545,39 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                sid: Some(sid.clone()),
-                ..add_args("person", "alpha", "Alpha")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("person", "alpha", "Alpha"),
+                    json!({"sid": sid.clone()}),
+                ),
+            )
             .await
             .expect("add ok");
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                parent: Some("person:alpha".into()),
-                sid: Some(sid.clone()),
-                ..add_args("thing", "jukebox", "The Jukebox")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("thing", "jukebox", "The Jukebox"),
+                    json!({"parent": "person:alpha","sid": sid.clone()}),
+                ),
+            )
             .await
             .expect("add ok");
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                parent: Some("thing:jukebox".into()),
-                sid: Some(sid),
-                ..add_args("topic", "the-five-words", "The Five Words")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("topic", "the-five-words", "The Five Words"),
+                    json!({"parent": "thing:jukebox","sid": sid}),
+                ),
+            )
             .await
             .expect("add ok");
 
         let body = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: None,
-                    parent: Some("person:alpha".into()),
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({"parent": "person:alpha"}))
                 .await
                 .expect("list_entities ok"),
         );
@@ -677,38 +606,42 @@ mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                sid: Some(sid.clone()),
-                ..add_args("person", "alpha", "Alpha")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("person", "alpha", "Alpha"),
+                    json!({"sid": sid.clone()}),
+                ),
+            )
             .await
             .expect("add ok");
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                parent: Some("person:alpha".into()),
-                sid: Some(sid.clone()),
-                ..add_args("thing", "jukebox", "The Jukebox")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("thing", "jukebox", "The Jukebox"),
+                    json!({"parent": "person:alpha","sid": sid.clone()}),
+                ),
+            )
             .await
             .expect("add ok");
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                parent: Some("person:alpha".into()),
-                sid: Some(sid),
-                ..add_args("topic", "widgets", "Widgets")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("topic", "widgets", "Widgets"),
+                    json!({"parent": "person:alpha","sid": sid}),
+                ),
+            )
             .await
             .expect("add ok");
 
         let body = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: Some("thing".into()),
-                    parent: Some("person:alpha".into()),
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call(
+                    "list_entities",
+                    json!({"kind": "thing","parent": "person:alpha"}),
+                )
                 .await
                 .expect("list_entities ok"),
         );
@@ -734,13 +667,7 @@ mod tests {
         ensure(&jojobot, "person:alpha").await;
 
         let result = jojobot
-            .list_entities(Parameters(ListEntitiesArgs {
-                kind: None,
-                parent: Some("person:alphaa".into()),
-                offset: None,
-                sid: None,
-                reship: None,
-            }))
+            .call("list_entities", json!({"parent": "person:alphaa"}))
             .await
             .expect("the call succeeds; the guard answers in the body");
         let body = blocked(&result);
@@ -776,14 +703,10 @@ mod tests {
     async fn merged(jojobot: &Jojobot, duplicate: &str, survivor: &str) {
         let landed = json_of(
             &jojobot
-                .merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-                    request_id: None,
-                    duplicate: duplicate.into(),
-                    survivor: survivor.into(),
-                    reason: None,
-                    recorded_at: None,
-                    sid: Some(writing_as(jojobot)),
-                }))
+                .call(
+                    "merge_entities",
+                    json!({"duplicate": duplicate,"survivor": survivor,"sid": writing_as(jojobot)}),
+                )
                 .await
                 .expect("merge ok"),
         );
@@ -803,13 +726,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: None,
-                    parent: None,
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({}))
                 .await
                 .expect("list_entities ok"),
         );
@@ -838,7 +755,7 @@ mod tests {
 
         let recalled = json_of(
             &jojobot
-                .recall(Parameters(of_subject("person:bart")))
+                .call("recall", of_subject("person:bart"))
                 .await
                 .expect("recall ok"),
         );
@@ -888,13 +805,7 @@ mod tests {
     async fn listed(jojobot: &Jojobot, offset: Option<u32>) -> serde_json::Value {
         json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: None,
-                    parent: None,
-                    offset,
-                    sid: None,
-                    reship: None,
-                }))
+                .call("list_entities", json!({"offset": offset}))
                 .await
                 .expect("list_entities ok"),
         )

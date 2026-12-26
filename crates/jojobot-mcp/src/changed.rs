@@ -607,12 +607,10 @@ impl crate::Jojobot {
 #[cfg(test)]
 mod tests {
     use crate::Jojobot;
+    use crate::harness::with_args;
     use crate::harness::*;
-    use crate::memory::set_charter::SetCharterArgs;
     use crate::memory::testing::*;
-    use crate::memory::update_entity::UpdateEntityArgs;
-    use crate::memory::update_fact::UpdateFactArgs;
-    use rmcp::handler::server::wrapper::Parameters;
+    use serde_json::json;
 
     /// **The verbs that only read.** Every other tool is a write and must
     /// carry `changed`, so a tool added later is a write until it is named
@@ -642,18 +640,6 @@ mod tests {
     async fn every_write(
         jojobot: &Jojobot,
     ) -> std::collections::BTreeMap<String, serde_json::Value> {
-        use crate::mailboxes::mark_processed::MarkProcessedArgs;
-        use crate::mailboxes::post_message::PostMessageArgs;
-        use crate::memory::archive_entity::ArchiveEntityArgs;
-        use crate::memory::declare_type::{DeclareTypeArgs, FieldArgs};
-        use crate::memory::merge_entities::MergeArgs;
-        use crate::memory::put_document::PutDocumentArgs;
-        use crate::memory::rename_entity::RenameEntityArgs;
-        use crate::memory::retract::RetractArgs;
-        use crate::session::amend_journal::AmendJournalArgs;
-        use crate::session::journal::JournalArgs;
-        use crate::session::wrap_session::WrapSessionArgs;
-
         let sid = writing_as(jojobot);
         let mut answers = std::collections::BTreeMap::new();
         let mut keep = |verb: &str, result: crate::Answer| {
@@ -665,7 +651,7 @@ mod tests {
         keep(
             "add_entity",
             jojobot
-                .add_entity(Parameters(add_args("person", "milhouse", "Milhouse")))
+                .call("add_entity", add_args("person", "milhouse", "Milhouse"))
                 .await
                 .expect("add_entity answers"),
         );
@@ -676,31 +662,34 @@ mod tests {
             .expect("an address")
             .to_string();
         let mut capture = capture_args("person:milhouse", "plays the oboe");
-        capture.sid = Some(sid.clone());
+        capture["sid"] = serde_json::json!(sid.clone());
         keep(
             "capture",
             jojobot
-                .capture(Parameters(capture))
+                .call("capture", capture)
                 .await
                 .expect("capture answers"),
         );
         keep(
             "update_fact",
             jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    content: Some("likes comic books".into()),
-                    ..update_args(&address)
-                }))
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&address),
+                        json!({"content": "likes comic books"}),
+                    ),
+                )
                 .await
                 .expect("update_fact answers"),
         );
         keep(
             "update_entity",
             jojobot
-                .update_entity(Parameters(renaming(
-                    "person:milhouse",
-                    "Milhouse Van Houten",
-                )))
+                .call(
+                    "update_entity",
+                    renaming("person:milhouse", "Milhouse Van Houten"),
+                )
                 .await
                 .expect("update_entity answers"),
         );
@@ -708,62 +697,37 @@ mod tests {
         keep(
             "rename_entity",
             jojobot
-                .rename_entity(Parameters(RenameEntityArgs {
-                    request_id: None,
-                    handle: "thing:red-bike".into(),
-                    to: "thing:road-bike".into(),
-                    parent: None,
-                    recorded_at: None,
-                    override_token: None,
-                    override_reason: None,
-                    sid: Some(sid.clone()),
-                }))
+                .call(
+                    "rename_entity",
+                    json!({"handle": "thing:red-bike","to": "thing:road-bike","sid": sid.clone()}),
+                )
                 .await
                 .expect("rename_entity answers"),
         );
         keep(
             "archive_entity",
             jojobot
-                .archive_entity(Parameters(ArchiveEntityArgs {
-                    request_id: None,
-                    handle: "thing:road-bike".into(),
-                    reason: "sold".into(),
-                    restore: None,
-                    sid: Some(sid.clone()),
-                }))
+                .call(
+                    "archive_entity",
+                    json!({"handle": "thing:road-bike","reason": "sold","sid": sid.clone()}),
+                )
                 .await
                 .expect("archive_entity answers"),
         );
         keep(
             "set_charter",
             jojobot
-                .set_charter(Parameters(SetCharterArgs {
-                    request_id: None,
-                    bot: "gamma".into(),
-                    prose: "Holds the plan.".into(),
-                    sid: Some(sid.clone()),
-                }))
+                .call(
+                    "set_charter",
+                    json!({"bot": "gamma","prose": "Holds the plan.","sid": sid.clone()}),
+                )
                 .await
                 .expect("set_charter answers"),
         );
         keep(
             "declare_type",
             jojobot
-                .declare_type(Parameters(DeclareTypeArgs {
-                    must: None,
-                    request_id: None,
-                    override_token: None,
-                    override_reason: None,
-                    name: "rota".into(),
-                    fields: vec![FieldArgs {
-                        key: "starts".into(),
-                        holds: None,
-                        folds: None,
-                        required: false,
-                        one_of: None,
-                    }],
-                    sid: Some(sid.clone()),
-                }))
+                .call("declare_type", json!({"name": "rota","fields": [{"key": "starts","required": false}],"sid": sid.clone()}))
                 .await
                 .expect("declare_type answers"),
         );
@@ -772,27 +736,17 @@ mod tests {
         keep(
             "merge_entities",
             jojobot
-                .merge_entities(Parameters(MergeArgs {
-                    request_id: None,
-                    duplicate: "person:homer".into(),
-                    survivor: "person:lisa".into(),
-                    reason: Some("one person".into()),
-                    recorded_at: None,
-                    sid: Some(sid.clone()),
-                }))
+                .call("merge_entities", json!({"duplicate": "person:homer","survivor": "person:lisa","reason": "one person","sid": sid.clone()}))
                 .await
                 .expect("merge_entities answers"),
         );
         keep(
             "retract",
             jojobot
-                .retract(Parameters(RetractArgs {
-                    request_id: None,
-                    address: address.clone(),
-                    reason: Some("never said".into()),
-                    recorded_at: None,
-                    sid: Some(sid.clone()),
-                }))
+                .call(
+                    "retract",
+                    json!({"address": address.clone(),"reason": "never said","sid": sid.clone()}),
+                )
                 .await
                 .expect("retract answers"),
         );
@@ -800,33 +754,16 @@ mod tests {
         keep(
             "put_document",
             jojobot
-                .put_document(Parameters(PutDocumentArgs {
-                    request_id: None,
-                    document: "document:krusty".into(),
-                    markdown: Some("# One\n\nThe first part.\n".into()),
-                    restore_to: None,
-                    confirmed_by_user: None,
-                    after: None,
-                    provenance: None,
-                    source: None,
-                    source_ref: None,
-                    recorded_at: None,
-                    sid: Some(sid.clone()),
-                }))
+                .call("put_document", json!({"document": "document:krusty","markdown": "# One\n\nThe first part.\n","sid": sid.clone()}))
                 .await
                 .expect("put_document answers"),
         );
         crate::mailboxes::testing::ensure_bot(jojobot, "otto").await;
         let posted = jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "gamma".into(),
-                body: "the plan is ready".into(),
-                sid: sid.clone(),
-                subject: None,
-                in_reply_to: None,
-                supersedes: None,
-            }))
+            .call(
+                "post_message",
+                json!({"to": "gamma","body": "the plan is ready","sid": sid.clone()}),
+            )
             .await
             .expect("post_message answers");
         assert_ne!(
@@ -840,14 +777,7 @@ mod tests {
         keep(
             "mark_processed",
             jojobot
-                .mark_processed(Parameters(MarkProcessedArgs {
-                    request_id: None,
-                    message_id: message,
-                    notes: Some("read it".into()),
-                    sid: Some(as_bot(jojobot, "gamma")),
-                    quarantine: None,
-                    message_ids: None,
-                }))
+                .call("mark_processed", json!({"message_id": message,"notes": "read it","sid": as_bot(jojobot, "gamma")}))
                 .await
                 .expect("mark_processed answers"),
         );
@@ -856,33 +786,30 @@ mod tests {
         keep(
             "journal",
             jojobot
-                .journal(Parameters(JournalArgs {
-                    request_id: None,
-                    working_on: None,
-                    entry: "Read the plan.".into(),
-                    focus: Some("the plan".into()),
-                    sid: run.clone(),
-                }))
+                .call(
+                    "journal",
+                    json!({"entry": "Read the plan.","focus": "the plan","sid": run.clone()}),
+                )
                 .await
                 .expect("journal answers"),
         );
         keep(
             "amend_journal",
             jojobot
-                .amend_journal(Parameters(AmendJournalArgs {
-                    entry: "Read the whole plan.".into(),
-                    sid: run.clone(),
-                }))
+                .call(
+                    "amend_journal",
+                    json!({"entry": "Read the whole plan.","sid": run.clone()}),
+                )
                 .await
                 .expect("amend_journal answers"),
         );
         keep(
             "wrap_session",
             jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "Read the plan and stopped.".into(),
-                    sid: run,
-                }))
+                .call(
+                    "wrap_session",
+                    json!({"story": "Read the plan and stopped.","sid": run}),
+                )
                 .await
                 .expect("wrap_session answers"),
         );
@@ -968,21 +895,8 @@ mod tests {
         }
     }
 
-    fn renaming(handle: &str, name: &str) -> UpdateEntityArgs {
-        UpdateEntityArgs {
-            receipt_input: None,
-            reviewed: None,
-            request_id: None,
-            handle: handle.into(),
-            name: Some(name.into()),
-            aliases: None,
-            source: None,
-            crm: None,
-            sets: None,
-            override_token: None,
-            override_reason: None,
-            sid: Some(TEST_SID.into()),
-        }
+    fn renaming(handle: &str, name: &str) -> serde_json::Value {
+        json!({"handle": handle,"name": name,"sid": TEST_SID})
     }
 
     /// **A new display name is named, with what it was and what it is**, and
@@ -995,10 +909,10 @@ mod tests {
 
         let renamed = json_of(
             &jojobot
-                .update_entity(Parameters(renaming(
-                    "person:milhouse",
-                    "Milhouse Van Houten",
-                )))
+                .call(
+                    "update_entity",
+                    renaming("person:milhouse", "Milhouse Van Houten"),
+                )
                 .await
                 .expect("update_entity answers"),
         );
@@ -1013,10 +927,10 @@ mod tests {
 
         let again = json_of(
             &jojobot
-                .update_entity(Parameters(renaming(
-                    "person:milhouse",
-                    "Milhouse Van Houten",
-                )))
+                .call(
+                    "update_entity",
+                    renaming("person:milhouse", "Milhouse Van Houten"),
+                )
                 .await
                 .expect("update_entity answers"),
         );
@@ -1050,7 +964,7 @@ mod tests {
             .expect("the read answers")
             .expect("the thing is there");
         jojobot
-            .update_entity(Parameters(renaming("person:lisa", "Lisa Simpson")))
+            .call("update_entity", renaming("person:lisa", "Lisa Simpson"))
             .await
             .expect("update_entity answers");
         let after = jojobot
@@ -1154,12 +1068,15 @@ mod tests {
         writing_as(&jojobot);
         ensure(&jojobot, "person:lisa").await;
         jojobot
-            .update_entity(Parameters(renaming("person:lisa", "Lisa Simpson")))
+            .call("update_entity", renaming("person:lisa", "Lisa Simpson"))
             .await
             .expect("update_entity answers");
         let reading = json_of(
             &jojobot
-                .update_entity(Parameters(renaming("person:lisa", "Lisa Marie Simpson")))
+                .call(
+                    "update_entity",
+                    renaming("person:lisa", "Lisa Marie Simpson"),
+                )
                 .await
                 .expect("update_entity answers"),
         );
@@ -1174,16 +1091,11 @@ mod tests {
     async fn the_same_charter_again_is_nothing_and_a_new_one_is_named_by_size() {
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
-        let charter = |prose: &str| SetCharterArgs {
-            request_id: None,
-            bot: "gamma".into(),
-            prose: prose.into(),
-            sid: Some(TEST_SID.into()),
-        };
+        let charter = |prose: &str| json!({"bot": "gamma","prose": prose,"sid": TEST_SID});
 
         let first = json_of(
             &jojobot
-                .set_charter(Parameters(charter("Holds the plan.")))
+                .call("set_charter", charter("Holds the plan."))
                 .await
                 .expect("set_charter answers"),
         );
@@ -1200,7 +1112,7 @@ mod tests {
 
         let again = json_of(
             &jojobot
-                .set_charter(Parameters(charter("Holds the plan.")))
+                .call("set_charter", charter("Holds the plan."))
                 .await
                 .expect("set_charter answers"),
         );

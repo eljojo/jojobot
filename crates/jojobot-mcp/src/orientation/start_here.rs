@@ -491,6 +491,7 @@ mod tests {
     use crate::mailboxes::testing::*;
     use crate::memory::testing::*;
     use crate::session::testing::*;
+    use serde_json::json;
 
     /// **Which guard answers a `skill` call that also carries `resume`.**
     ///
@@ -508,24 +509,7 @@ mod tests {
         // No bot: the malformed-resume refusal answers, before the skill guard
         // is reached at all.
         let out = jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                bot: None,
-                brief: None,
-                skill: Some("evidence".into()),
-                section: None,
-                resume: Some("jm7z".into()),
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({"skill": "evidence","resume": "jm7z"}))
             .await
             .expect("start_here ok");
         let body: serde_json::Value = serde_json::from_str(&text_of(&out)).expect("json");
@@ -541,24 +525,10 @@ mod tests {
         // With a bot, the skill guard answers, and it answers because of the
         // bot rather than the resume.
         let out = jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                bot: Some("dev".into()),
-                brief: None,
-                skill: Some("evidence".into()),
-                section: None,
-                resume: Some("jm7z".into()),
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call(
+                "start_here",
+                json!({"bot": "dev","skill": "evidence","resume": "jm7z"}),
+            )
             .await
             .expect("start_here ok");
         let body: serde_json::Value = serde_json::from_str(&text_of(&out)).expect("json");
@@ -589,24 +559,10 @@ mod tests {
 
         let fetched = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    skill: Some("evidence".into()),
-                    section: None,
-                    resume: None,
-                    sid: Some(live.clone()),
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"skill": "evidence","sid": live.clone()}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -647,24 +603,7 @@ mod tests {
         let orienting = async |sid: Option<String>| {
             json_of(
                 &jojobot
-                    .start_here(Parameters(OrientArgs {
-                        agent: None,
-                        request_id: None,
-                        compacted: None,
-                        claim: None,
-                        timezone: None,
-                        bot: None,
-                        brief: Some(true),
-                        skill: None,
-                        section: None,
-                        resume: None,
-                        sid,
-                        today: None,
-                        ask_for_code: None,
-                        challenge: None,
-                        code: None,
-                        offer_code: None,
-                    }))
+                    .call("start_here", json!({"brief": true,"sid": sid}))
                     .await
                     .expect("start_here ok"),
             )
@@ -711,23 +650,7 @@ mod tests {
     async fn start_here_lands_a_fresh_agent_with_the_world_and_a_snapshot() {
         let jojobot = handler();
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                receipt_input: None,
-                request_id: None,
-                kind: "person".into(),
-                handle: "milhouse".into(),
-                name: "Milhouse".into(),
-                aliases: None,
-                source: "user-named".into(),
-                crm: None,
-                boot: None,
-                parent: None,
-                root: None,
-                sets: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(crate::harness::TEST_SID.into()),
-            }))
+            .call("add_entity", json!({"kind": "person","handle": "milhouse","name": "Milhouse","source": "user-named","sid": crate::harness::TEST_SID}))
             .await
             .expect("entity ok");
         make_box(&jojobot, "inbox").await;
@@ -735,24 +658,7 @@ mod tests {
         send(&jojobot, "inbox", "epsilon", "the shipment landed").await;
 
         let out = jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                bot: None,
-                brief: None,
-                skill: None,
-                section: None,
-                resume: None,
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({}))
             .await
             .expect("start_here ok");
         let body: serde_json::Value = serde_json::from_str(&text_of(&out)).expect("json");
@@ -823,24 +729,7 @@ mod tests {
 
         let full = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({}))
                 .await
                 .expect("start_here ok"),
         );
@@ -849,24 +738,7 @@ mod tests {
 
         let brief = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: Some(true),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"brief": true}))
                 .await
                 .expect("start_here ok"),
         );
@@ -923,47 +795,13 @@ mod tests {
         let answers = [
             json_of(
                 &jojobot
-                    .start_here(Parameters(OrientArgs {
-                        agent: None,
-                        request_id: None,
-                        compacted: None,
-                        claim: None,
-                        timezone: None,
-                        bot: None,
-                        brief: None,
-                        skill: None,
-                        section: None,
-                        resume: None,
-                        sid: None,
-                        today: None,
-                        ask_for_code: None,
-                        challenge: None,
-                        code: None,
-                        offer_code: None,
-                    }))
+                    .call("start_here", json!({}))
                     .await
                     .expect("start_here ok"),
             ),
             json_of(
                 &jojobot
-                    .start_here(Parameters(OrientArgs {
-                        agent: None,
-                        request_id: None,
-                        compacted: None,
-                        claim: None,
-                        timezone: None,
-                        bot: None,
-                        brief: Some(true),
-                        skill: None,
-                        section: None,
-                        resume: None,
-                        sid: None,
-                        today: None,
-                        ask_for_code: None,
-                        challenge: None,
-                        code: None,
-                        offer_code: None,
-                    }))
+                    .call("start_here", json!({"brief": true}))
                     .await
                     .expect("start_here ok"),
             ),
@@ -1002,24 +840,7 @@ mod tests {
 
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: Some(true),
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "gamma","brief": true}))
                 .await
                 .expect("boot ok"),
         );
@@ -1035,24 +856,7 @@ mod tests {
     #[tokio::test]
     async fn start_here_survives_a_world_that_is_down() {
         let out = handler_with_mailboxes_down(crate::harness::Served::bare())
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                bot: None,
-                brief: None,
-                skill: None,
-                section: None,
-                resume: None,
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({}))
             .await
             .expect("orientation still lands");
         let body: serde_json::Value = serde_json::from_str(&text_of(&out)).expect("json");
@@ -1074,24 +878,7 @@ mod tests {
     async fn resume_without_a_bot_is_a_blocked_answer_rather_than_a_thrown_error() {
         let jojobot = handler();
         let out = jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                bot: None,
-                brief: None,
-                skill: None,
-                section: None,
-                resume: Some("new".into()),
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({"resume": "new"}))
             .await
             .expect("a misuse is an answer, not a protocol failure");
         let body = blocked(&out);
@@ -1127,24 +914,7 @@ mod tests {
         );
 
         let err = jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                bot: Some("person:milhouse".into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: None,
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({"bot": "person:milhouse"}))
             .await
             .expect_err("another kind must be refused");
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
@@ -1174,24 +944,7 @@ mod tests {
         // A near miss: the candidates are the guards' own answer, and they stay.
         let near = blocked(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("gamm".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "gamm"}))
                 .await
                 .expect("an unknown bot is an answer, not a protocol failure"),
         );
@@ -1202,24 +955,7 @@ mod tests {
         // answer still has to be useful.
         let stranger = blocked(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("nobody".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "nobody"}))
                 .await
                 .expect("an unknown bot is an answer, not a protocol failure"),
         );
@@ -1258,13 +994,10 @@ mod tests {
         // **Nothing was written.** Not the identity, not a session, not a box.
         let listed = json_of(
             &jojobot
-                .list_entities(Parameters(ListEntitiesArgs {
-                    kind: Some("bot".into()),
-                    parent: None,
-                    offset: None,
-                    sid: Some(crate::harness::TEST_SID.into()),
-                    reship: None,
-                }))
+                .call(
+                    "list_entities",
+                    json!({"kind": "bot","sid": crate::harness::TEST_SID}),
+                )
                 .await
                 .expect("list ok"),
         );
@@ -1281,24 +1014,7 @@ mod tests {
         let jojobot = handler();
         let body = blocked(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"bot": "gamma"}))
                 .await
                 .expect("an unknown bot is an answer, not a protocol failure"),
         );
@@ -1318,24 +1034,10 @@ mod tests {
 
         let booted = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("dev-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1356,29 +1058,12 @@ mod tests {
     async fn a_running_session_claims_its_role_with_its_own_sid() {
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
-        let args = |sid: Option<String>, claim: Option<&str>, resume: Option<&str>| OrientArgs {
-            agent: None,
-            request_id: None,
-            compacted: None,
-            claim: claim.map(str::to_string),
-            timezone: None,
-            bot: Some("gamma".into()),
-            brief: Some(true),
-            skill: None,
-            section: None,
-            resume: resume.map(str::to_string),
-            sid,
-            today: None,
-            ask_for_code: None,
-            challenge: None,
-            code: None,
-            offer_code: None,
-        };
+        let args = |sid: Option<String>, claim: Option<&str>, resume: Option<&str>| json!({"claim": claim.map(str::to_string),"bot": "gamma","brief": true,"resume": resume.map(str::to_string),"sid": sid});
 
         // The boot claims nothing and hands the session its sid.
         let first = json_of(
             &jojobot
-                .start_here(Parameters(args(None, None, None)))
+                .call("start_here", args(None, None, None))
                 .await
                 .expect("start_here ok"),
         );
@@ -1388,11 +1073,10 @@ mod tests {
         // The same session names the role, carrying its sid.
         let claimed = json_of(
             &jojobot
-                .start_here(Parameters(args(
-                    Some(first_sid.clone()),
-                    Some("dev-dispatch"),
-                    None,
-                )))
+                .call(
+                    "start_here",
+                    args(Some(first_sid.clone()), Some("dev-dispatch"), None),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1411,7 +1095,7 @@ mod tests {
         // lease is fresh, is refused naming the first.
         let second = json_of(
             &jojobot
-                .start_here(Parameters(args(None, None, Some("new"))))
+                .call("start_here", args(None, None, Some("new")))
                 .await
                 .expect("start_here ok"),
         );
@@ -1419,11 +1103,10 @@ mod tests {
         assert_ne!(second_sid, first_sid);
         let refused = json_of(
             &jojobot
-                .start_here(Parameters(args(
-                    Some(second_sid.clone()),
-                    Some("dev-dispatch"),
-                    None,
-                )))
+                .call(
+                    "start_here",
+                    args(Some(second_sid.clone()), Some("dev-dispatch"), None),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1439,24 +1122,10 @@ mod tests {
 
         let first = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("dev-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1466,24 +1135,10 @@ mod tests {
         // A distinct session of the SAME bot, naming the SAME role.
         let second = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("dev-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: Some("new".into()),
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma","resume": "new"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1525,24 +1180,10 @@ mod tests {
 
         let first = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("dev-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1550,24 +1191,7 @@ mod tests {
         // The same claimant, naming the same role again: not refused.
         let renewed = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("dev-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: Some(run_of(&first).expect("a run name")),
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"claim": "dev-dispatch","bot": "gamma","resume": run_of(&first).expect("a run name")}))
                 .await
                 .expect("start_here ok"),
         );
@@ -1580,24 +1204,10 @@ mod tests {
         // first role's lease.
         let unrelated = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("reviewer-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: Some("new".into()),
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "reviewer-dispatch","bot": "gamma","resume": "new"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1652,24 +1262,10 @@ mod tests {
         let t0 = at(0);
         make_bot(&t0, "gamma").await;
         let claimed = json_of(
-            &t0.start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: Some("dev-dispatch".into()),
-                timezone: None,
-                bot: Some("gamma".into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: None,
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            &t0.call(
+                "start_here",
+                json!({"claim": "dev-dispatch","bot": "gamma"}),
+            )
             .await
             .expect("start_here ok"),
         );
@@ -1685,24 +1281,10 @@ mod tests {
         // < 2700).
         let rival = json_of(
             &at(3000)
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: Some("dev-dispatch".into()),
-                    timezone: None,
-                    bot: Some("gamma".into()),
-                    brief: None,
-                    skill: None,
-                    section: None,
-                    resume: Some("new".into()),
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma","resume": "new"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1749,29 +1331,12 @@ mod tests {
                     began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),
                 })
             };
-            let claim = |resume: Option<&str>| OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: Some("dev-dispatch".into()),
-                timezone: None,
-                bot: Some("gamma".into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: resume.map(str::to_string),
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            };
+            let claim = |resume: Option<&str>| json!({"claim": "dev-dispatch","bot": "gamma","resume": resume.map(str::to_string)});
 
             let t0 = at(0);
             make_bot(&t0, "gamma").await;
             let claimed = json_of(
-                &t0.start_here(Parameters(claim(None)))
+                &t0.call("start_here", claim(None))
                     .await
                     .expect("start_here ok"),
             );
@@ -1780,13 +1345,7 @@ mod tests {
             // The beat to amend: written inside the renewal age, so it renews nothing.
             if write == "amend_journal" {
                 at(10)
-                    .journal(Parameters(crate::session::journal::JournalArgs {
-                        entry: "set out".into(),
-                        focus: None,
-                        working_on: None,
-                        request_id: None,
-                        sid: sid.clone(),
-                    }))
+                    .call("journal", json!({"entry": "set out","sid": sid.clone()}))
                     .await
                     .expect("journal ok");
             }
@@ -1796,33 +1355,17 @@ mod tests {
                 "add_entity" => ensure_as(&later, &sid, "alpha").await,
                 "declare_type" => {
                     later
-                        .declare_type(Parameters(crate::memory::declare_type::DeclareTypeArgs {
-                            must: None,
-                            request_id: None,
-                            name: "journey".into(),
-                            fields: vec![crate::memory::declare_type::FieldArgs {
-                                key: "miles".into(),
-                                holds: Some("number".into()),
-                                folds: None,
-                                required: false,
-                                one_of: None,
-                            }],
-                            override_reason: None,
-                            override_token: None,
-                            sid: Some(sid.clone()),
-                        }))
+                        .call("declare_type", json!({"name": "journey","fields": [{"key": "miles","holds": "number","required": false}],"sid": sid.clone()}))
                         .await
                         .expect("declare_type ok");
                 }
                 "nothing" => {}
                 _ => {
                     later
-                        .amend_journal(Parameters(
-                            crate::session::amend_journal::AmendJournalArgs {
-                                entry: "set out again".into(),
-                                sid: sid.clone(),
-                            },
-                        ))
+                        .call(
+                            "amend_journal",
+                            json!({"entry": "set out again","sid": sid.clone()}),
+                        )
                         .await
                         .expect("amend_journal ok");
                 }
@@ -1830,7 +1373,7 @@ mod tests {
 
             let rival = json_of(
                 &at(3000)
-                    .start_here(Parameters(claim(Some("new"))))
+                    .call("start_here", claim(Some("new")))
                     .await
                     .expect("start_here ok"),
             );
@@ -1891,29 +1434,8 @@ mod tests {
                 })
             }
         }
-        let boot = |bot: &str, claim: Option<&str>| OrientArgs {
-            agent: None,
-            request_id: None,
-            compacted: None,
-            claim: claim.map(str::to_string),
-            timezone: None,
-            bot: Some(bot.into()),
-            brief: None,
-            skill: None,
-            section: None,
-            resume: Some("new".into()),
-            sid: None,
-            today: None,
-            ask_for_code: None,
-            challenge: None,
-            code: None,
-            offer_code: None,
-        };
-        let poll = |sid: &str, counts_only: bool| ReadMailboxArgs {
-            counts_only: Some(counts_only),
-            new_only: None,
-            sid: Some(sid.to_string()),
-        };
+        let boot = |bot: &str, claim: Option<&str>| json!({"claim": claim.map(str::to_string),"bot": bot,"resume": "new"});
+        let poll = |sid: &str, counts_only: bool| json!({"counts_only": counts_only,"sid": sid.to_string()});
         // The claim is taken at t0 by a session of `gamma`.
         let claimed_in = |world: &World| {
             let t0 = world.at(0);
@@ -1922,7 +1444,7 @@ mod tests {
                 make_bot(&t0, "gamma").await;
                 make_bot(&t0, "alpha").await;
                 let claimed = json_of(
-                    &t0.start_here(Parameters(boot("gamma", Some("dev-dispatch"))))
+                    &t0.call("start_here", boot("gamma", Some("dev-dispatch")))
                         .await
                         .expect("start_here ok"),
                 );
@@ -1936,7 +1458,7 @@ mod tests {
             async move {
                 json_of(
                     &server
-                        .start_here(Parameters(boot("gamma", Some("dev-dispatch"))))
+                        .call("start_here", boot("gamma", Some("dev-dispatch")))
                         .await
                         .expect("start_here ok"),
                 )
@@ -1949,7 +1471,7 @@ mod tests {
             let holder = claimed_in(&world).await;
             let server = world.at(2000);
             server
-                .read_mailbox(Parameters(poll(&holder, counts_only)))
+                .call("read_mailbox", poll(&holder, counts_only))
                 .await
                 .expect("poll ok");
             // The renewal runs after the answer; the lease is read once it has.
@@ -1971,14 +1493,14 @@ mod tests {
         let other = sid_of(&json_of(
             &world
                 .at(1000)
-                .start_here(Parameters(boot("alpha", None)))
+                .call("start_here", boot("alpha", None))
                 .await
                 .expect("start_here ok"),
         ))
         .expect("a handle");
         let server = world.at(2000);
         server
-            .read_mailbox(Parameters(poll(&other, true)))
+            .call("read_mailbox", poll(&other, true))
             .await
             .expect("poll ok");
         server.registry.role_renewals().settled().await;
@@ -1990,15 +1512,15 @@ mod tests {
         let holder = claimed_in(&world).await;
         world
             .at(100)
-            .wrap_session(Parameters(WrapSessionArgs {
-                story: "done".into(),
-                sid: holder.clone(),
-            }))
+            .call(
+                "wrap_session",
+                json!({"story": "done","sid": holder.clone()}),
+            )
             .await
             .expect("wrap ok");
         let server = world.at(200);
         server
-            .read_mailbox(Parameters(poll(&holder, true)))
+            .call("read_mailbox", poll(&holder, true))
             .await
             .expect("a poll from a wrapped session is an answer");
         server.registry.role_renewals().settled().await;
@@ -2055,24 +1577,7 @@ mod tests {
                 })
             }
         }
-        let boot = |bot: &str, claim: Option<&str>| OrientArgs {
-            agent: None,
-            request_id: None,
-            compacted: None,
-            claim: claim.map(str::to_string),
-            timezone: None,
-            bot: Some(bot.into()),
-            brief: None,
-            skill: None,
-            section: None,
-            resume: Some("new".into()),
-            sid: None,
-            today: None,
-            ask_for_code: None,
-            challenge: None,
-            code: None,
-            offer_code: None,
-        };
+        let boot = |bot: &str, claim: Option<&str>| json!({"claim": claim.map(str::to_string),"bot": bot,"resume": "new"});
         // The holder claims at t0; `alpha` is another bot with a box of its own.
         let set_up = |world: &World| {
             let t0 = world.at(0);
@@ -2081,13 +1586,13 @@ mod tests {
                 make_bot(&t0, "gamma").await;
                 make_bot(&t0, "alpha").await;
                 let claimed = json_of(
-                    &t0.start_here(Parameters(boot("gamma", Some("dev-dispatch"))))
+                    &t0.call("start_here", boot("gamma", Some("dev-dispatch")))
                         .await
                         .expect("start_here ok"),
                 );
                 assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
                 let alpha = sid_of(&json_of(
-                    &t0.start_here(Parameters(boot("alpha", None)))
+                    &t0.call("start_here", boot("alpha", None))
                         .await
                         .expect("start_here ok"),
                 ))
@@ -2101,7 +1606,7 @@ mod tests {
             async move {
                 json_of(
                     &server
-                        .start_here(Parameters(boot("gamma", Some("dev-dispatch"))))
+                        .call("start_here", boot("gamma", Some("dev-dispatch")))
                         .await
                         .expect("start_here ok"),
                 )
@@ -2113,15 +1618,10 @@ mod tests {
             let alpha = alpha.to_string();
             async move {
                 let posted = json_of(
-                    &t10.post_message(Parameters(PostMessageArgs {
-                        request_id: None,
-                        to: "gamma".into(),
-                        sid: alpha,
-                        subject: None,
-                        body: "for you".into(),
-                        in_reply_to: None,
-                        supersedes: None,
-                    }))
+                    &t10.call(
+                        "post_message",
+                        json!({"to": "gamma","sid": alpha,"body": "for you"}),
+                    )
                     .await
                     .expect("post ok"),
                 );
@@ -2137,57 +1637,26 @@ mod tests {
             let message = mail_for_gamma(&world, &alpha).await;
             world
                 .at(-10)
-                .journal(Parameters(JournalArgs {
-                    request_id: None,
-                    working_on: None,
-                    entry: "started".into(),
-                    focus: None,
-                    sid: holder.clone(),
-                }))
+                .call("journal", json!({"entry": "started","sid": holder.clone()}))
                 .await
                 .expect("journal ok");
             let server = world.at(2000);
             let answered = match verb {
                 "declare_type" => json_of(
                     &server
-                        .declare_type(Parameters(crate::memory::declare_type::DeclareTypeArgs {
-                            must: None,
-                            request_id: None,
-                            override_token: None,
-                            override_reason: None,
-                            name: "lease-vocabulary".into(),
-                            fields: vec![crate::memory::FieldArgs {
-                                key: "cost".into(),
-                                holds: None,
-                                folds: None,
-                                required: false,
-                                one_of: None,
-                            }],
-                            sid: Some(holder.clone()),
-                        }))
+                        .call("declare_type", json!({"name": "lease-vocabulary","fields": [{"key": "cost","required": false}],"sid": holder.clone()}))
                         .await
                         .expect("declare_type ok"),
                 ),
                 "amend_journal" => json_of(
                     &server
-                        .amend_journal(Parameters(
-                            crate::session::amend_journal::AmendJournalArgs {
-                                entry: "started, said better".into(),
-                                sid: holder.clone(),
-                            },
-                        ))
+                        .call("amend_journal", json!({"entry": "started, said better","sid": holder.clone()}))
                         .await
                         .expect("amend_journal ok"),
                 ),
                 _ => json_of(
                     &server
-                        .read_message(Parameters(
-                            crate::mailboxes::read_message::ReadMessageArgs {
-                                message_id: message.clone(),
-                                sid: Some(holder.clone()),
-                                history: None,
-                            },
-                        ))
+                        .call("read_message", json!({"message_id": message.clone(),"sid": holder.clone()}))
                         .await
                         .expect("read_message ok"),
                 ),
@@ -2217,15 +1686,10 @@ mod tests {
         let message = {
             let t10 = world.at(-10);
             let posted = json_of(
-                &t10.post_message(Parameters(PostMessageArgs {
-                    request_id: None,
-                    to: "alpha".into(),
-                    sid: alpha.clone(),
-                    subject: None,
-                    body: "a note to self".into(),
-                    in_reply_to: None,
-                    supersedes: None,
-                }))
+                &t10.call(
+                    "post_message",
+                    json!({"to": "alpha","sid": alpha.clone(),"body": "a note to self"}),
+                )
                 .await
                 .expect("post ok"),
             );
@@ -2233,13 +1697,7 @@ mod tests {
         };
         let server = world.at(2000);
         server
-            .read_message(Parameters(
-                crate::mailboxes::read_message::ReadMessageArgs {
-                    message_id: message,
-                    sid: Some(alpha),
-                    history: None,
-                },
-            ))
+            .call("read_message", json!({"message_id": message,"sid": alpha}))
             .await
             .expect("read_message ok");
         // Settled first, so a renewal that ran late cannot hide behind the order.
@@ -2266,24 +1724,7 @@ mod tests {
 
         let fetched = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    skill: None,
-                    section: Some("## Bots".into()),
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"section": "## Bots"}))
                 .await
                 .expect("start_here ok"),
         );
@@ -2315,24 +1756,7 @@ mod tests {
 
         let fetched = json_of(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    skill: None,
-                    section: Some("opening".into()),
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"section": "opening"}))
                 .await
                 .expect("start_here ok"),
         );
@@ -2355,24 +1779,7 @@ mod tests {
 
         let refused = blocked(
             &jojobot
-                .start_here(Parameters(OrientArgs {
-                    agent: None,
-                    request_id: None,
-                    compacted: None,
-                    claim: None,
-                    timezone: None,
-                    bot: None,
-                    brief: None,
-                    skill: None,
-                    section: Some("## Nonexistent".into()),
-                    resume: None,
-                    sid: None,
-                    today: None,
-                    ask_for_code: None,
-                    challenge: None,
-                    code: None,
-                    offer_code: None,
-                }))
+                .call("start_here", json!({"section": "## Nonexistent"}))
                 .await
                 .expect("an unknown section is an answer, not a protocol failure"),
         );
@@ -2393,24 +1800,7 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
 
         let out = jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                timezone: None,
-                bot: Some("gamma".into()),
-                brief: None,
-                skill: None,
-                section: Some("## Bots".into()),
-                resume: None,
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call("start_here", json!({"bot": "gamma","section": "## Bots"}))
             .await
             .expect("start_here ok");
         let body: serde_json::Value = serde_json::from_str(&text_of(&out)).expect("json");

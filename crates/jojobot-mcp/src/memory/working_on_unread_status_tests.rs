@@ -5,7 +5,9 @@
 
 use super::testing::*;
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
+use serde_json::json;
 
 /// What the bot holds under `working_on`, or none.
 async fn working_on(jojobot: &Jojobot) -> Option<String> {
@@ -30,31 +32,19 @@ async fn owned_work_in_status_map() -> (Jojobot, Served) {
     ensure(&healthy, "work:kappa").await;
     capture_ok(
         &healthy,
-        CaptureArgs {
-            sets: Some(
-                [("status_word/going".to_string(), "now".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("topic:instance", "the instance names a status word")
-        },
+        with_args(
+            capture_args("topic:instance", "the instance names a status word"),
+            json!({"sets": {"status_word/going": "now"}}),
+        ),
     )
     .await;
     for work in ["work:phi", "work:kappa"] {
         capture_ok(
             &healthy,
-            CaptureArgs {
-                provenance: Some("testimony".into()),
-                sets: Some(
-                    [
-                        ("owner".to_string(), "bot:otto".to_string()),
-                        ("status".to_string(), "next".to_string()),
-                    ]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..capture_args(work, "own it")
-            },
+            with_args(
+                capture_args(work, "own it"),
+                json!({"provenance": "testimony","sets": {"owner": "bot:otto", "status": "next"}}),
+            ),
         )
         .await;
     }
@@ -72,15 +62,10 @@ async fn a_status_word_that_cannot_be_read_leaves_working_on_unfilled_and_says_s
     world.damage_the_merge_chain_of("topic:instance");
     let landed = capture_ok(
         &healthy,
-        CaptureArgs {
-            sid: Some(TEST_SID.into()),
-            sets: Some(
-                [("status".to_string(), "going".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("work:phi", "started")
-        },
+        with_args(
+            capture_args("work:phi", "started"),
+            json!({"sid": TEST_SID,"sets": {"status": "going"}}),
+        ),
     )
     .await;
     assert_eq!(
@@ -101,15 +86,10 @@ async fn a_status_word_that_cannot_be_read_leaves_working_on_unfilled_and_says_s
     let (healthy, _) = owned_work_in_status_map().await;
     let filled = capture_ok(
         &healthy,
-        CaptureArgs {
-            sid: Some(TEST_SID.into()),
-            sets: Some(
-                [("status".to_string(), "going".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("work:kappa", "started too")
-        },
+        with_args(
+            capture_args("work:kappa", "started too"),
+            json!({"sid": TEST_SID,"sets": {"status": "going"}}),
+        ),
     )
     .await;
     assert_eq!(
@@ -145,18 +125,10 @@ async fn a_shipped_now_over_an_unreadable_instance_record_fills_working_on() {
     ensure(&healthy, "work:phi").await;
     capture_ok(
         &healthy,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: Some(
-                [
-                    ("owner".to_string(), "bot:otto".to_string()),
-                    ("status".to_string(), "next".to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args("work:phi", "own it")
-        },
+        with_args(
+            capture_args("work:phi", "own it"),
+            json!({"provenance": "testimony","sets": {"owner": "bot:otto", "status": "next"}}),
+        ),
     )
     .await;
     assert_eq!(working_on(&healthy).await, None);
@@ -164,15 +136,10 @@ async fn a_shipped_now_over_an_unreadable_instance_record_fills_working_on() {
     world.damage_the_merge_chain_of("topic:instance");
     let landed = capture_ok(
         &healthy,
-        CaptureArgs {
-            sid: Some(TEST_SID.into()),
-            sets: Some(
-                [("status".to_string(), "now".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("work:phi", "started")
-        },
+        with_args(
+            capture_args("work:phi", "started"),
+            json!({"sid": TEST_SID,"sets": {"status": "now"}}),
+        ),
     )
     .await;
     assert_eq!(fields_of(&healthy, "work:phi").await["status"], "now");

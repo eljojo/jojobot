@@ -1,6 +1,8 @@
 //! The caller's setting selects the answer shape, without a per-call switch.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 /// Judge PORT: search_lean_setting_unavailable_image_serves_normal_and_says_why.
 /// Sabotage: treat an unavailable setting image as a readable enabled setting.
 #[tokio::test]
@@ -220,11 +222,7 @@ async fn a4_strict_empty_typed_search_names_the_setting_write_for_its_notes() {
         .expect("the software's own write replaces a caller's");
     let body = answer_args(
         &jojobot,
-        SearchArgs {
-            answers_type: Some("roster".into()),
-            sid: Some(sid),
-            ..search_args()
-        },
+        with_args(search_args(), json!({"answers_type": "roster","sid": sid})),
     )
     .await;
     assert_recovery_writes_the_setting(
@@ -261,10 +259,10 @@ async fn searched_under(jojobot: &Jojobot, ceiling: usize) -> serde_json::Value 
     let body = crate::settings::CALL_BUDGET
         .scope(crate::settings::TokenSaving::with_budget(budget), async {
             let answer = jojobot
-                .search(Parameters(SearchArgs {
-                    query: Some("damper".into()),
-                    ..search_args()
-                }))
+                .call(
+                    "search",
+                    with_args(search_args(), json!({"query": "damper"})),
+                )
                 .await
                 .expect("search ok");
             jojobot

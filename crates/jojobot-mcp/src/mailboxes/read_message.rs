@@ -261,6 +261,7 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
+    use serde_json::json;
 
     /// **A subject travels the whole surface.** It goes in on the post and comes
     /// back on the post, the delivery and the archive — a title only the poster
@@ -286,11 +287,7 @@ mod tests {
 
         let delivery = json_of(
             &jojobot
-                .read_mailbox(Parameters(ReadMailboxArgs {
-                    counts_only: None,
-                    new_only: None,
-                    sid: Some(reader.clone()),
-                }))
+                .call("read_mailbox", json!({"sid": reader.clone()}))
                 .await
                 .expect("read ok"),
         );
@@ -298,14 +295,10 @@ mod tests {
 
         let processed = json_of(
             &jojobot
-                .mark_processed(Parameters(MarkProcessedArgs {
-                    request_id: None,
-                    message_id: id,
-                    notes: None,
-                    sid: Some(reader.clone()),
-                    quarantine: None,
-                    message_ids: None,
-                }))
+                .call(
+                    "mark_processed",
+                    json!({"message_id": id,"sid": reader.clone()}),
+                )
                 .await
                 .expect("mark_processed ok"),
         );
@@ -314,11 +307,7 @@ mod tests {
         assert!(processed.get("subject").is_none(), "{processed}");
         let archived = json_of(
             &jojobot
-                .read_message(Parameters(ReadMessageArgs {
-                    history: None,
-                    message_id: processed["id"].as_str().expect("an id").to_string(),
-                    sid: Some(reader),
-                }))
+                .call("read_message", json!({"message_id": processed["id"].as_str().expect("an id").to_string(),"sid": reader}))
                 .await
                 .expect("read_message ok"),
         );
@@ -343,11 +332,10 @@ mod tests {
 
         let delivered = json_of(
             &jojobot
-                .read_message(Parameters(ReadMessageArgs {
-                    history: None,
-                    message_id: id.clone(),
-                    sid: Some(reader.clone()),
-                }))
+                .call(
+                    "read_message",
+                    json!({"message_id": id.clone(),"sid": reader.clone()}),
+                )
                 .await
                 .expect("read_message ok"),
         );
@@ -369,11 +357,7 @@ mod tests {
         // Taken again: a leftover, not a second delivery.
         let again = json_of(
             &jojobot
-                .read_message(Parameters(ReadMessageArgs {
-                    history: None,
-                    message_id: id,
-                    sid: Some(reader),
-                }))
+                .call("read_message", json!({"message_id": id,"sid": reader}))
                 .await
                 .expect("read_message ok"),
         );
@@ -398,11 +382,10 @@ mod tests {
 
         let refused = blocked(
             &jojobot
-                .read_message(Parameters(ReadMessageArgs {
-                    history: None,
-                    message_id: id.clone(),
-                    sid: Some(gamma),
-                }))
+                .call(
+                    "read_message",
+                    json!({"message_id": id.clone(),"sid": gamma}),
+                )
                 .await
                 .expect("a refusal is a successful call"),
         );
@@ -439,11 +422,7 @@ mod tests {
 
         let refused = blocked(
             &jojobot
-                .read_message(Parameters(ReadMessageArgs {
-                    history: None,
-                    message_id: id,
-                    sid: None,
-                }))
+                .call("read_message", json!({"message_id": id}))
                 .await
                 .expect("a refusal is a successful call"),
         );
@@ -464,24 +443,19 @@ mod tests {
         let theirs = send(&jojobot, "delta", "epsilon", "a finding worth filing").await;
         let id = theirs["id"].as_str().expect("an id").to_string();
         jojobot
-            .mark_processed(Parameters(MarkProcessedArgs {
-                request_id: None,
-                message_id: id.clone(),
-                notes: Some("acted on".into()),
-                sid: Some(delta.clone()),
-                quarantine: None,
-                message_ids: None,
-            }))
+            .call(
+                "mark_processed",
+                json!({"message_id": id.clone(),"notes": "acted on","sid": delta.clone()}),
+            )
             .await
             .expect("mark_processed ok");
 
         let read = json_of(
             &jojobot
-                .read_message(Parameters(ReadMessageArgs {
-                    history: None,
-                    message_id: id.clone(),
-                    sid: Some(delta),
-                }))
+                .call(
+                    "read_message",
+                    json!({"message_id": id.clone(),"sid": delta}),
+                )
                 .await
                 .expect("read_message ok"),
         );
@@ -502,14 +476,10 @@ mod tests {
         let theirs = send(&jojobot, "delta", "epsilon", "a finding worth filing").await;
         let id = theirs["id"].as_str().expect("an id").to_string();
         jojobot
-            .mark_processed(Parameters(MarkProcessedArgs {
-                request_id: None,
-                message_id: id.clone(),
-                notes: Some("acted on".into()),
-                sid: Some(delta.clone()),
-                quarantine: None,
-                message_ids: None,
-            }))
+            .call(
+                "mark_processed",
+                json!({"message_id": id.clone(),"notes": "acted on","sid": delta.clone()}),
+            )
             .await
             .expect("mark_processed ok");
         let ask = |sid: &str, history: bool| {
@@ -519,11 +489,10 @@ mod tests {
             async move {
                 json_of(
                     &jojobot
-                        .read_message(Parameters(ReadMessageArgs {
-                            history: Some(history),
-                            message_id: id,
-                            sid: Some(sid),
-                        }))
+                        .call(
+                            "read_message",
+                            json!({"history": history,"message_id": id,"sid": sid}),
+                        )
                         .await
                         .expect("read_message answers"),
                 )
@@ -556,11 +525,7 @@ mod tests {
         make_box(&jojobot, "inbox").await;
 
         let result = jojobot
-            .read_message(Parameters(ReadMessageArgs {
-                history: None,
-                message_id: "999999".into(),
-                sid: None,
-            }))
+            .call("read_message", json!({"message_id": "999999"}))
             .await
             .expect("a blocked read is a successful call");
         let body = blocked(&result);
@@ -609,11 +574,10 @@ mod tests {
         for id in ids {
             read.push(json_of(
                 &jojobot
-                    .read_message(Parameters(ReadMessageArgs {
-                        history: None,
-                        message_id: id,
-                        sid: Some(reader.clone()),
-                    }))
+                    .call(
+                        "read_message",
+                        json!({"message_id": id,"sid": reader.clone()}),
+                    )
                     .await
                     .expect("read ok"),
             ));
@@ -641,11 +605,7 @@ mod tests {
         ).await;
 
         let result = jojobot
-            .read_message(Parameters(ReadMessageArgs {
-                history: None,
-                message_id: id.clone(),
-                sid: None,
-            }))
+            .call("read_message", json!({"message_id": id.clone()}))
             .await
             .expect("a quarantined card is a successful, refusing call");
         let body = blocked(&result);
@@ -725,11 +685,10 @@ mod tests {
             for reader in &readers {
                 let refused = json_of(
                     &jojobot
-                        .read_message(Parameters(ReadMessageArgs {
-                            history: None,
-                            message_id: id.clone(),
-                            sid: reader.clone(),
-                        }))
+                        .call(
+                            "read_message",
+                            json!({"message_id": id.clone(),"sid": reader.clone()}),
+                        )
                         .await
                         .expect("a refusal is an answer"),
                 );
@@ -786,24 +745,16 @@ mod tests {
         for reader in [&writer, &other] {
             let read = json_of(
                 &jojobot
-                    .read_message(Parameters(ReadMessageArgs {
-                        history: None,
-                        message_id: private_id.clone(),
-                        sid: Some(reader.clone()),
-                    }))
+                    .call(
+                        "read_message",
+                        json!({"message_id": private_id.clone(),"sid": reader.clone()}),
+                    )
                     .await
                     .expect("a refusal is an answer"),
             );
             let retire = json_of(
                 &jojobot
-                    .mark_processed(Parameters(MarkProcessedArgs {
-                        request_id: None,
-                        message_id: private_id.clone(),
-                        notes: Some("handled".into()),
-                        sid: Some(reader.clone()),
-                        quarantine: None,
-                        message_ids: None,
-                    }))
+                    .call("mark_processed", json!({"message_id": private_id.clone(),"notes": "handled","sid": reader.clone()}))
                     .await
                     .expect("a refusal is an answer"),
             );
@@ -818,14 +769,7 @@ mod tests {
         // ── the listing does not name the person's box or its ids ───────────
         let listed = json_of(
             &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: None,
-                    offset: None,
-                    sender: None,
-                    to: None,
-                    include_bodies: None,
-                    sid: Some(other),
-                }))
+                .call("list_sent", json!({"sid": other}))
                 .await
                 .expect("list_sent ok"),
         );
@@ -880,11 +824,7 @@ mod tests {
             async move {
                 json_of(
                     &jojobot
-                        .read_message(Parameters(ReadMessageArgs {
-                            history: None,
-                            message_id: id,
-                            sid: Some(sid),
-                        }))
+                        .call("read_message", json!({"message_id": id,"sid": sid}))
                         .await
                         .expect("a refusal is an answer"),
                 )

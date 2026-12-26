@@ -4,10 +4,10 @@
 //! the same `request_id` writes both once.
 
 use super::testing::*;
-use super::update_fact::UpdateFactArgs;
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 /// A handler over `world`, keeping the ids it is sent in `ledger`.
 fn healthy(world: Served) -> Jojobot {
@@ -55,16 +55,12 @@ async fn defrag_archives_after(
     after: Option<&str>,
 ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
     let sid = as_bot(jojobot, "defrag");
-    let args = UpdateFactArgs {
-        status: Some("archived".into()),
-        details: Some("folded into the timetable".into()),
-        sid: Some(sid.clone()),
-        request_id: request_id.map(str::to_string),
-        after: after.map(str::to_string),
-        ..update_args(address)
-    };
+    let args = with_args(
+        update_args(address),
+        json!({"status": "archived","details": "folded into the timetable","sid": sid.clone(),"request_id": request_id.map(str::to_string),"after": after.map(str::to_string)}),
+    );
     let Some(id) = request_id else {
-        let answer = jojobot.update_fact(Parameters(args)).await?;
+        let answer = jojobot.call("update_fact", args).await?;
         let rmcp::model::CallToolResponse::Complete(result) = jojobot
             .answer_call(
                 answer,
@@ -95,8 +91,7 @@ async fn defrag_archives_after(
         _ => panic!("the id is new, only partly written, or spent"),
     };
     let answer =
-        jojobot_domain::request::within(scope.clone(), jojobot.update_fact(Parameters(args)))
-            .await?;
+        jojobot_domain::request::within(scope.clone(), jojobot.call("update_fact", args)).await?;
     let complete = jojobot
         .answer_call(
             answer,
@@ -119,10 +114,10 @@ async fn the_queue(jojobot: &Jojobot) -> Vec<String> {
 async fn the_queue_of(jojobot: &Jojobot, subject: &str) -> Vec<String> {
     let read = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                unreviewed: Some(true),
-                ..recall_args(subject)
-            }))
+            .call(
+                "recall",
+                with_args(recall_args(subject), json!({"unreviewed": true})),
+            )
             .await
             .expect("recall ok"),
     );
@@ -184,10 +179,10 @@ async fn a_refused_append_writes_neither_the_archive_nor_the_mark() {
     );
     let held = json_of(
         &reading
-            .recall(Parameters(RecallArgs {
-                facts: Some(true),
-                ..recall_args("thread:alpha")
-            }))
+            .call(
+                "recall",
+                with_args(recall_args("thread:alpha"), json!({"facts": true})),
+            )
             .await
             .expect("recall ok"),
     );
@@ -222,11 +217,13 @@ async fn a_resend_under_the_same_id_makes_the_mark_once() {
     // The mark exists once, and the claim was archived once.
     let facts = json_of(
         &back
-            .recall(Parameters(RecallArgs {
-                facts: Some(true),
-                review_marks: Some(true),
-                ..recall_args("thread:alpha")
-            }))
+            .call(
+                "recall",
+                with_args(
+                    recall_args("thread:alpha"),
+                    json!({"facts": true,"review_marks": true}),
+                ),
+            )
             .await
             .expect("recall ok"),
     );
@@ -246,20 +243,7 @@ async fn an_archive_under_an_id_on_a_thing_already_marked_answers_and_marks_once
     let jojobot = healthy(memory.clone());
     let marked = json_of(
         &jojobot
-            .update_entity(Parameters(super::update_entity::UpdateEntityArgs {
-                receipt_input: None,
-                handle: "thread:alpha".into(),
-                reviewed: Some(true),
-                sid: Some(as_bot(&jojobot, "defrag")),
-                request_id: None,
-                name: None,
-                aliases: None,
-                source: None,
-                crm: None,
-                sets: None,
-                override_token: None,
-                override_reason: None,
-            }))
+            .call("update_entity", json!({"handle": "thread:alpha","reviewed": true,"sid": as_bot(&jojobot, "defrag")}))
             .await
             .expect("the first mark answers"),
     );
@@ -352,29 +336,17 @@ async fn an_archive_that_also_moves_a_section_marks_the_thing() {
     ensure(&writer, "document:alpha").await;
     let put = json_of(
         &writer
-            .put_document(Parameters(super::put_document::PutDocumentArgs {
-                request_id: None,
-                document: "document:alpha".into(),
-                markdown: Some("# One\n\none\n\n# Two\n\ntwo\n\n# Three\n\nthree\n".into()),
-                restore_to: None,
-                confirmed_by_user: None,
-                after: None,
-                provenance: None,
-                source: None,
-                source_ref: None,
-                recorded_at: None,
-                sid: Some(TEST_SID.into()),
-            }))
+            .call("put_document", json!({"document": "document:alpha","markdown": "# One\n\none\n\n# Two\n\ntwo\n\n# Three\n\nthree\n","sid": TEST_SID}))
             .await
             .expect("put_document answers"),
     );
     assert_ne!(put["status"], "blocked", "{put}");
     let read = json_of(
         &writer
-            .recall(Parameters(RecallArgs {
-                facts: Some(true),
-                ..recall_args("document:alpha")
-            }))
+            .call(
+                "recall",
+                with_args(recall_args("document:alpha"), json!({"facts": true})),
+            )
             .await
             .expect("recall ok"),
     );
@@ -426,10 +398,10 @@ async fn an_append_refused_by_a_rule_is_told_to_change_and_the_resend_meets_it_a
     let reading = healthy(memory.clone());
     let held = json_of(
         &reading
-            .recall(Parameters(RecallArgs {
-                facts: Some(true),
-                ..recall_args("thread:alpha")
-            }))
+            .call(
+                "recall",
+                with_args(recall_args("thread:alpha"), json!({"facts": true})),
+            )
             .await
             .expect("recall ok"),
     );
@@ -491,21 +463,7 @@ async fn an_archive_by_defrag_that_adds_a_list_item_to_a_request_finishes_and_ma
     // A list key of its own, declared on no kind: any thing may carry it.
     let declared = json_of(
         &writer
-            .declare_type(Parameters(super::declare_type::DeclareTypeArgs {
-                must: None,
-                request_id: None,
-                override_token: None,
-                override_reason: None,
-                name: "sightings".into(),
-                fields: vec![super::declare_type::FieldArgs {
-                    key: "seen_items".into(),
-                    holds: Some("list:text".into()),
-                    folds: None,
-                    required: false,
-                    one_of: None,
-                }],
-                sid: Some(as_bot(&writer, "defrag")),
-            }))
+            .call("declare_type", json!({"name": "sightings","fields": [{"key": "seen_items","holds": "list:text","required": false}],"sid": as_bot(&writer, "defrag")}))
             .await
             .expect("declare_type answers"),
     );
@@ -515,20 +473,13 @@ async fn an_archive_by_defrag_that_adds_a_list_item_to_a_request_finishes_and_ma
     let jojobot = healthy(memory.clone());
 
     let sid = as_bot(&jojobot, "defrag");
-    let args = UpdateFactArgs {
-        status: Some("archived".into()),
-        details: Some("folded into the timetable".into()),
-        sets_add: Some(
-            [("seen_items".to_string(), "alpha".to_string())]
-                .into_iter()
-                .collect(),
-        ),
-        sid: Some(sid),
-        ..update_args(&address)
-    };
+    let args = with_args(
+        update_args(&address),
+        json!({"status": "archived","details": "folded into the timetable","sets_add": {"seen_items": "alpha"},"sid": sid}),
+    );
     let answered = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        jojobot.update_fact(Parameters(args)),
+        jojobot.call("update_fact", args),
     )
     .await
     .expect("the archive finishes and does not wait on its own lock")

@@ -1912,8 +1912,10 @@ impl crate::answer::LaneError for MemoryError {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use serde_json::json;
 
     /// **Wired to the mechanism, not merely beside it** (decision log 261,
     /// 262). Every arm of `memory_declined` funnels through `blocked_body`,
@@ -1946,33 +1948,36 @@ pub(crate) mod tests {
         let jojobot = handler();
         let sid = writing_as(&jojobot);
         jojobot
-            .add_entity(Parameters(add_args("person", "person:alpha", "Alpha")))
+            .call("add_entity", add_args("person", "person:alpha", "Alpha"))
             .await
             .expect("add ok");
 
         // Refused inside the domain's own write.
         let empty_claim = jojobot
-            .capture(Parameters(CaptureArgs {
-                sid: Some(sid.clone()),
-                ..capture_args("person:alpha", "   ")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("person:alpha", "   "),
+                    json!({"sid": sid.clone()}),
+                ),
+            )
             .await
             .expect("a caller mistake is an answer, not a protocol failure");
 
         let bad_entity = jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                sid: Some(sid.clone()),
-                ..add_args("person", "person:beta", "   ")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("person", "person:beta", "   "),
+                    json!({"sid": sid.clone()}),
+                ),
+            )
             .await
             .expect("a caller mistake is an answer, not a protocol failure");
 
         // Refused by the query's own validation, before the index is read.
         let empty_query = jojobot
-            .search(Parameters(SearchArgs {
-                sid: Some(sid),
-                ..search_args()
-            }))
+            .call("search", with_args(search_args(), json!({"sid": sid})))
             .await
             .expect("a caller mistake is an answer, not a protocol failure");
 
@@ -3350,41 +3355,31 @@ pub(crate) mod tests {
         let jojobot = handler();
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("thought_capacity".into(), "0".into())].into()),
-                ..capture_args("bot:epsilon", "an empty room")
-            },
+            with_args(
+                capture_args("bot:epsilon", "an empty room"),
+                json!({"sets": {"thought_capacity": "0"}}),
+            ),
         )
         .await;
         ensure(&jojobot, "thing:the-fern").await;
         let sid = as_bot(&jojobot, "epsilon");
         let claim = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid.clone()),
-                ..capture_args("bot:epsilon", "the fern is on the sill")
-            },
+            with_args(
+                capture_args("bot:epsilon", "the fern is on the sill"),
+                json!({"sid": sid.clone()}),
+            ),
         )
         .await;
         for verb in ["capture", "update_fact"] {
             let answer = json_of(&if verb == "capture" {
                 jojobot
-                    .capture(Parameters(CaptureArgs {
-                        sid: Some(sid.clone()),
-                        shape: Some("connection".into()),
-                        object: Some("thing:the-fern".into()),
-                        ..capture_args("bot:epsilon", "the fern needs water")
-                    }))
+                    .call("capture", with_args(capture_args("bot:epsilon", "the fern needs water"), json!({"sid": sid.clone(),"shape": "connection","object": "thing:the-fern"})))
                     .await
                     .unwrap()
             } else {
                 jojobot
-                    .update_fact(Parameters(UpdateFactArgs {
-                        sid: Some(sid.clone()),
-                        shape: Some("connection".into()),
-                        object: Some("thing:the-fern".into()),
-                        ..update_args(&address_of(&claim))
-                    }))
+                    .call("update_fact", with_args(update_args(&address_of(&claim)), json!({"sid": sid.clone(),"shape": "connection","object": "thing:the-fern"})))
                     .await
                     .unwrap()
             });
@@ -3457,11 +3452,11 @@ pub(crate) mod tests {
                 let content = format!("live record {n}");
                 let written = capture_ok(
                     &jojobot,
-                    CaptureArgs {
-                        sets: (from_setting && n == 0)
-                            .then(|| [("record_capacity".into(), "3".into())].into()),
-                        ..capture_args("thread:milhouse-moves", &content)
-                    },
+                    with_args(
+                        capture_args("thread:milhouse-moves", &content),
+                        json!({"sets": (from_setting && n == 0)
+                            .then(|| json!({"record_capacity": "3"}))}),
+                    ),
                 )
                 .await;
                 records
@@ -3469,10 +3464,10 @@ pub(crate) mod tests {
             }
             let answer = json_of(
                 &jojobot
-                    .capture(Parameters(capture_args(
-                        "thread:milhouse-moves",
-                        "one too many",
-                    )))
+                    .call(
+                        "capture",
+                        capture_args("thread:milhouse-moves", "one too many"),
+                    )
                     .await
                     .expect("a blocked answer"),
             );
@@ -3562,7 +3557,7 @@ pub(crate) mod tests {
         ensure(&jojobot, "person:alpha").await;
         let landed = json_of(
             &jojobot
-                .capture(Parameters(capture_args("person:alpha", "likes the diner")))
+                .call("capture", capture_args("person:alpha", "likes the diner"))
                 .await
                 .expect("capture ok"),
         );
@@ -3575,7 +3570,14 @@ pub(crate) mod tests {
     #[test]
     fn every_gate_that_blocks_a_write_wears_the_change_word() {
         use jojobot_domain::memory::guard::{EntityMatch, MatchReason};
-        let slot = || TokenSlot::from(&add_args("person", "alpha", "Alpha"));
+        let slot = || {
+            TokenSlot::from(
+                &serde_json::from_value::<crate::memory::add_entity::AddEntityArgs>(add_args(
+                    "person", "alpha", "Alpha",
+                ))
+                .expect("the arguments parse"),
+            )
+        };
         let attempted = EntityId("person:alpha".into());
         let near = |reason| {
             vec![EntityMatch {
@@ -3657,56 +3659,35 @@ pub(crate) mod tests {
     /// the engine refused would be worse than none.
     #[tokio::test]
     async fn a_supplied_records_refusal_points_at_the_write_that_extends_it() {
-        use crate::memory::archive_entity::ArchiveEntityArgs;
-        use crate::memory::merge_entities::MergeArgs;
-        use crate::memory::rename_entity::RenameEntityArgs;
-
         let jojobot = handler_shipped();
         let sid = writing_as(&jojobot);
 
         let renamed = jojobot
-            .rename_entity(Parameters(RenameEntityArgs {
-                request_id: None,
-                handle: "view:loops".into(),
-                to: "view:my-bikes".into(),
-                parent: None,
-                recorded_at: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(sid.clone()),
-            }))
+            .call(
+                "rename_entity",
+                json!({"handle": "view:loops","to": "view:my-bikes","sid": sid.clone()}),
+            )
             .await
             .expect("a supplied record's rename is an answer");
         let archived = jojobot
-            .archive_entity(Parameters(ArchiveEntityArgs {
-                request_id: None,
-                handle: "view:loops".into(),
-                reason: "a test".into(),
-                restore: None,
-                sid: Some(sid.clone()),
-            }))
+            .call(
+                "archive_entity",
+                json!({"handle": "view:loops","reason": "a test","sid": sid.clone()}),
+            )
             .await
             .expect("a supplied record's archive is an answer");
         let folded_away = jojobot
-            .merge_entities(Parameters(MergeArgs {
-                request_id: None,
-                duplicate: "view:loops".into(),
-                survivor: "view:colleagues".into(),
-                reason: None,
-                recorded_at: None,
-                sid: Some(sid.clone()),
-            }))
+            .call(
+                "merge_entities",
+                json!({"duplicate": "view:loops","survivor": "view:colleagues","sid": sid.clone()}),
+            )
             .await
             .expect("a supplied record folded away is an answer");
         let survivor = jojobot
-            .merge_entities(Parameters(MergeArgs {
-                request_id: None,
-                duplicate: "view:colleagues".into(),
-                survivor: "view:loops".into(),
-                reason: None,
-                recorded_at: None,
-                sid: Some(sid.clone()),
-            }))
+            .call(
+                "merge_entities",
+                json!({"duplicate": "view:colleagues","survivor": "view:loops","sid": sid.clone()}),
+            )
             .await
             .expect("a supplied record kept as the survivor is an answer");
 
@@ -3732,21 +3713,23 @@ pub(crate) mod tests {
         // reads back on top of what the build ships.
         let wrote = json_of(
             &jojobot
-                .capture(Parameters(CaptureArgs {
-                    sid: Some(sid.clone()),
-                    sets: Some([("note".to_string(), "kept on top".to_string())].into()),
-                    ..capture_args("view:loops", "A caller's own note on the loops view")
-                }))
+                .call(
+                    "capture",
+                    with_args(
+                        capture_args("view:loops", "A caller's own note on the loops view"),
+                        json!({"sid": sid.clone(),"sets": {"note": "kept on top"}}),
+                    ),
+                )
                 .await
                 .expect("a write to a supplied record answers"),
         );
         assert_ne!(wrote["status"], "blocked", "{wrote}");
         let read = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    sid: Some(sid),
-                    ..recall_args("view:loops")
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args("view:loops"), json!({"sid": sid})),
+                )
                 .await
                 .expect("recall answers"),
         );

@@ -1,27 +1,25 @@
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
-use crate::memory::recall::FollowArgs;
 use crate::memory::testing::*;
 use crate::session::testing::journal_entry;
+use serde_json::json;
 
-async fn captured_and_delivered(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
-    ensure(jojobot, &args.subject).await;
-    if let Some(object) = args.object.as_deref() {
+async fn captured_and_delivered(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+    ensure(jojobot, args["subject"].as_str().expect("a subject")).await;
+    if let Some(object) = args["object"].as_str() {
         ensure(jojobot, object).await;
     }
-    let sid = args.sid.clone();
-    let answer = jojobot.capture(Parameters(args)).await.expect("capture ok");
+    let sid = args["sid"].as_str().map(str::to_string);
+    let answer = jojobot.call("capture", args).await.expect("capture ok");
     let body = delivered(jojobot, answer, sid.as_deref(), "capture").await;
     assert_ne!(body["status"], "blocked", "the guard blocked: {body}");
     body
 }
 
-async fn updated_and_delivered(jojobot: &Jojobot, args: UpdateFactArgs) -> serde_json::Value {
-    let sid = args.sid.clone();
-    let answer = jojobot
-        .update_fact(Parameters(args))
-        .await
-        .expect("update ok");
+async fn updated_and_delivered(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+    let sid = args["sid"].as_str().map(str::to_string);
+    let answer = jojobot.call("update_fact", args).await.expect("update ok");
     delivered(jojobot, answer, sid.as_deref(), "update_fact").await
 }
 
@@ -43,11 +41,13 @@ async fn a_rewrite_says_the_words_it_replaced_are_still_readable() {
 
     let edited = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("works at the new place".into()),
-                ..update_args("person:alpha#f1")
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args("person:alpha#f1"),
+                    json!({"provenance": "inference","content": "works at the new place"}),
+                ),
+            )
             .await
             .expect("update ok"),
     );
@@ -78,34 +78,30 @@ async fn another_session_rewriting_the_words_must_restate_provenance() {
     let jojobot = handler();
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("observation".into()),
-            fields: pairs(&[("read_from", "the kiln log")]),
-            ..capture_args("alpha", "works at the old place")
-        },
+        with_args(
+            capture_args("alpha", "works at the old place"),
+            json!({"provenance": "observation","fields": pairs(&[("read_from", "the kiln log")])}),
+        ),
     )
     .await;
     let other = as_bot(&jojobot, "gamma");
-    let by_other = |edit: UpdateFactArgs| {
+    let by_other = |edit: serde_json::Value| {
         let jojobot = &jojobot;
         let sid = other.clone();
         async move {
             json_of(
                 &jojobot
-                    .update_fact(Parameters(UpdateFactArgs {
-                        sid: Some(sid),
-                        ..edit
-                    }))
+                    .call("update_fact", with_args(edit, json!({"sid": sid})))
                     .await
                     .expect("a refusal is an answer"),
             )
         }
     };
 
-    let refused = by_other(UpdateFactArgs {
-        content: Some("works at the new place".into()),
-        ..update_args("person:alpha#f1")
-    })
+    let refused = by_other(with_args(
+        update_args("person:alpha#f1"),
+        json!({"content": "works at the new place"}),
+    ))
     .await;
     assert_eq!(refused["status"], "blocked", "{refused}");
     assert_eq!(refused["wrote"], false, "{refused}");
@@ -119,10 +115,10 @@ async fn another_session_rewriting_the_words_must_restate_provenance() {
 
     // A details-only edit by the same other session says nothing new about the
     // words, so it lands and the claim keeps its provenance.
-    let kept = by_other(UpdateFactArgs {
-        details: Some("a note about the old place".into()),
-        ..update_args("person:alpha#f1")
-    })
+    let kept = by_other(with_args(
+        update_args("person:alpha#f1"),
+        json!({"details": "a note about the old place"}),
+    ))
     .await;
     assert_ne!(kept["status"], "blocked", "{kept}");
     let claim = recalled_claim(&jojobot).await;
@@ -133,10 +129,10 @@ async fn another_session_rewriting_the_words_must_restate_provenance() {
     // keeps it.
     let own = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            content: Some("works at the new place".into()),
-            ..update_args("person:alpha#f1")
-        },
+        with_args(
+            update_args("person:alpha#f1"),
+            json!({"content": "works at the new place"}),
+        ),
     )
     .await;
     assert_eq!(own["provenance"], "observation", "{own}");
@@ -167,32 +163,29 @@ async fn negating_a_past_event_names_retraction_and_nothing_else_does() {
     ensure(&jojobot, "event:leaving-party").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            recorded_at: Some("2026-03-01".into()),
-            shape: Some("attendance".into()),
-            object: Some("event:leaving-party".into()),
-            ..capture_args("alpha", "was at the leaving party")
-        },
+        with_args(capture_args("alpha", "was at the leaving party"), json!({"recorded_at": "2026-03-01","shape": "attendance","object": "event:leaving-party"})),
     )
     .await;
     // An ordinary claim on the same thing, about no event at all.
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            recorded_at: Some("2026-03-01".into()),
-            ..capture_args("alpha", "closes the shop at six")
-        },
+        with_args(
+            capture_args("alpha", "closes the shop at six"),
+            json!({"recorded_at": "2026-03-01"}),
+        ),
     )
     .await;
 
     let said = async |address: &str, content: &str| {
         json_of(
             &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    provenance: Some("inference".to_string()),
-                    content: Some(content.into()),
-                    ..update_args(address)
-                }))
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(address),
+                        json!({"provenance": "inference","content": content}),
+                    ),
+                )
                 .await
                 .expect("update ok"),
         )["postcondition"]
@@ -220,12 +213,7 @@ async fn negating_a_past_event_names_retraction_and_nothing_else_does() {
     // NOT: negating what is already negative adds nothing.
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            recorded_at: Some("2026-03-01".into()),
-            shape: Some("attendance".into()),
-            object: Some("event:leaving-party".into()),
-            ..capture_args("alpha", "stayed to the end of the leaving party")
-        },
+        with_args(capture_args("alpha", "stayed to the end of the leaving party"), json!({"recorded_at": "2026-03-01","shape": "attendance","object": "event:leaving-party"})),
     )
     .await;
     let shortened = said("person:alpha#f3", "wasn't there at the end").await;
@@ -259,10 +247,10 @@ async fn an_update_says_what_it_replaced_and_what_it_left_alone() {
     let jojobot = handler();
     let first = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: pairs(&[("mood", "delighted")]),
-            ..capture_args("person:alpha", "said the kiln was lit")
-        },
+        with_args(
+            capture_args("person:alpha", "said the kiln was lit"),
+            json!({"sets": pairs(&[("mood", "delighted")])}),
+        ),
     )
     .await;
     capture_ok(
@@ -274,11 +262,10 @@ async fn an_update_says_what_it_replaced_and_what_it_left_alone() {
 
     let rewritten = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            provenance: Some("inference".to_string()),
-            content: Some("said the kiln was NOT lit — confirmed".into()),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"provenance": "inference","content": "said the kiln was NOT lit — confirmed"}),
+        ),
     )
     .await;
     let replaced = postcondition_line(&rewritten);
@@ -297,10 +284,7 @@ async fn an_update_says_what_it_replaced_and_what_it_left_alone() {
 
     let cleared = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            clear_fields: Some(vec!["mood".into()]),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"clear_fields": ["mood"]})),
     )
     .await;
     assert!(
@@ -318,21 +302,20 @@ async fn a_key_cleared_and_set_again_in_one_call_is_not_reported_as_taken_off() 
     let jojobot = handler();
     let first = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: pairs(&[("mood", "delighted")]),
-            ..capture_args("person:alpha", "said the kiln was lit")
-        },
+        with_args(
+            capture_args("person:alpha", "said the kiln was lit"),
+            json!({"sets": pairs(&[("mood", "delighted")])}),
+        ),
     )
     .await;
     let address = address_of(&first);
 
     let replaced = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            clear_fields: Some(vec!["mood".into()]),
-            sets: pairs(&[("mood", "furious")]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"clear_fields": ["mood"],"sets": pairs(&[("mood", "furious")])}),
+        ),
     )
     .await;
     let line = postcondition_line(&replaced);
@@ -343,10 +326,7 @@ async fn a_key_cleared_and_set_again_in_one_call_is_not_reported_as_taken_off() 
 
     let cleared = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            clear_fields: Some(vec!["mood".into()]),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"clear_fields": ["mood"]})),
     )
     .await;
     assert!(
@@ -378,12 +358,7 @@ async fn an_edit_against_a_stale_revision_is_refused_with_retry_and_the_current_
 
     let landed = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            provenance: Some("inference".into()),
-            content: Some("works at the second place".into()),
-            expected_revision: Some(1),
-            ..update_args("person:alpha#f1")
-        },
+        with_args(update_args("person:alpha#f1"), json!({"provenance": "inference","content": "works at the second place","expected_revision": 1})),
     )
     .await;
     assert_eq!(
@@ -393,12 +368,7 @@ async fn an_edit_against_a_stale_revision_is_refused_with_retry_and_the_current_
 
     let refused = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".into()),
-                content: Some("works at the third place".into()),
-                expected_revision: Some(1),
-                ..update_args("person:alpha#f1")
-            }))
+            .call("update_fact", with_args(update_args("person:alpha#f1"), json!({"provenance": "inference","content": "works at the third place","expected_revision": 1})))
             .await
             .expect("a stale edit is an answer, not an error"),
     );
@@ -417,12 +387,7 @@ async fn an_edit_against_a_stale_revision_is_refused_with_retry_and_the_current_
 
     let current = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            provenance: Some("inference".into()),
-            content: Some("works at the third place".into()),
-            expected_revision: Some(2),
-            ..update_args("person:alpha#f1")
-        },
+        with_args(update_args("person:alpha#f1"), json!({"provenance": "inference","content": "works at the third place","expected_revision": 2})),
     )
     .await;
     assert_eq!(
@@ -440,10 +405,13 @@ async fn an_expected_revision_alone_still_names_no_change() {
     capture_ok(&jojobot, capture_args("alpha", "works at the old place")).await;
     let refused = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                expected_revision: Some(1),
-                ..update_args("person:alpha#f1")
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args("person:alpha#f1"),
+                    json!({"expected_revision": 1}),
+                ),
+            )
             .await
             .expect("an answer"),
     );
@@ -463,11 +431,10 @@ const PARAGRAPHS: &str = "first paragraph\n\nsecond paragraph has a typo in it\n
 async fn claim_with_details(jojobot: &Jojobot) {
     capture_ok(
         jojobot,
-        CaptureArgs {
-            details: Some(PARAGRAPHS.into()),
-            provenance: Some("inference".into()),
-            ..capture_args("alpha", "a line with a typo")
-        },
+        with_args(
+            capture_args("alpha", "a line with a typo"),
+            json!({"details": PARAGRAPHS,"provenance": "inference"}),
+        ),
     )
     .await;
 }
@@ -476,19 +443,16 @@ async fn claim_with_details(jojobot: &Jojobot) {
 async fn recalled_claim(jojobot: &Jojobot) -> serde_json::Value {
     // The details are what these cases compare, so the read asks for them.
     let mut args = recall_args("person:alpha");
-    args.details = Some(true);
-    let body = json_of(&jojobot.recall(Parameters(args)).await.expect("recall ok"));
+    args["details"] = serde_json::json!(true);
+    let body = json_of(&jojobot.call("recall", args).await.expect("recall ok"));
     body["objects"][0]["facts"][0].clone()
 }
 
-fn find_args(field: &str, find: &str, replace: &str) -> UpdateFactArgs {
-    UpdateFactArgs {
-        provenance: Some("inference".into()),
-        find: Some(find.into()),
-        replace: Some(replace.into()),
-        field: Some(field.into()),
-        ..update_args("person:alpha#f1")
-    }
+fn find_args(field: &str, find: &str, replace: &str) -> serde_json::Value {
+    with_args(
+        update_args("person:alpha#f1"),
+        json!({"provenance": "inference","find": find,"replace": replace,"field": field}),
+    )
 }
 
 /// **The same edit on the content**, where the details hold the same words and
@@ -515,7 +479,7 @@ async fn a_find_that_matches_twice_is_refused_with_the_count_and_the_text_stays(
 
     let refused = json_of(
         &jojobot
-            .update_fact(Parameters(find_args("details", "paragraph", "part")))
+            .call("update_fact", find_args("details", "paragraph", "part"))
             .await
             .expect("an answer"),
     );
@@ -569,11 +533,10 @@ async fn removed_words_over_the_bound_are_shown_cut_and_marked() {
     let long = "x".repeat(900);
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            details: Some(format!("keep {long} keep")),
-            provenance: Some("inference".into()),
-            ..capture_args("alpha", "a line")
-        },
+        with_args(
+            capture_args("alpha", "a line"),
+            json!({"details": format!("keep {long} keep"),"provenance": "inference"}),
+        ),
     )
     .await;
 
@@ -599,31 +562,28 @@ async fn a_find_call_that_is_not_whole_is_refused_and_writes_nothing() {
     // a build that let the call through would write it. Without that, a refusal of
     // "names no change" would stand in for the refusal under test, and a change
     // to the content would be refused by the same-text rule instead.
-    let also = |args: UpdateFactArgs| UpdateFactArgs {
-        happened_at: Some("2026-01-01".into()),
-        ..args
-    };
+    let also = |args: serde_json::Value| with_args(args, json!({"happened_at": "2026-01-01"}));
     let broken = [
         (
             "find without field",
-            also(UpdateFactArgs {
-                field: None,
-                ..find_args("details", "a typo", "a fix")
-            }),
+            also(with_args(
+                find_args("details", "a typo", "a fix"),
+                json!({"field": null}),
+            )),
         ),
         (
             "find without replace",
-            also(UpdateFactArgs {
-                replace: None,
-                ..find_args("details", "a typo", "a fix")
-            }),
+            also(with_args(
+                find_args("details", "a typo", "a fix"),
+                json!({"replace": null}),
+            )),
         ),
         (
             "replace without find",
-            also(UpdateFactArgs {
-                find: None,
-                ..find_args("details", "a typo", "a fix")
-            }),
+            also(with_args(
+                find_args("details", "a typo", "a fix"),
+                json!({"find": null}),
+            )),
         ),
         ("an empty find", also(find_args("details", "", "a fix"))),
         (
@@ -632,19 +592,14 @@ async fn a_find_call_that_is_not_whole_is_refused_and_writes_nothing() {
         ),
         (
             "a whole replacement of the same text",
-            UpdateFactArgs {
-                details: Some("something else".into()),
-                ..find_args("details", "a typo", "a fix")
-            },
+            with_args(
+                find_args("details", "a typo", "a fix"),
+                json!({"details": "something else"}),
+            ),
         ),
     ];
     for (what, args) in broken {
-        let refused = json_of(
-            &jojobot
-                .update_fact(Parameters(args))
-                .await
-                .expect("an answer"),
-        );
+        let refused = json_of(&jojobot.call("update_fact", args).await.expect("an answer"));
         assert_eq!(refused["status"], "blocked", "{what}: {refused}");
         assert_eq!(refused["fix_by"], "change", "{what}: {refused}");
         assert_eq!(refused["wrote"], false, "{what}: {refused}");
@@ -661,10 +616,10 @@ async fn a_find_call_that_is_not_whole_is_refused_and_writes_nothing() {
     // refusal above could be a build that refuses any second argument.
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            content: Some("a whole new line".into()),
-            ..find_args("details", "a typo", "a fix")
-        },
+        with_args(
+            find_args("details", "a typo", "a fix"),
+            json!({"content": "a whole new line"}),
+        ),
     )
     .await;
     let claim = recalled_claim(&jojobot).await;
@@ -722,7 +677,7 @@ async fn a_find_is_refused_when_the_claim_is_written_between_the_read_and_the_wr
 
     let refused = json_of(
         &racing
-            .update_fact(Parameters(find_args("details", "a typo", "a fix")))
+            .call("update_fact", find_args("details", "a typo", "a fix"))
             .await
             .expect("an answer"),
     );
@@ -764,10 +719,13 @@ async fn a_find_that_named_a_revision_is_refused_in_the_words_about_that_revisio
 
     let refused = json_of(
         &racing
-            .update_fact(Parameters(UpdateFactArgs {
-                expected_revision: Some(1),
-                ..find_args("details", "a typo", "a fix")
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    find_args("details", "a typo", "a fix"),
+                    json!({"expected_revision": 1}),
+                ),
+            )
             .await
             .expect("an answer"),
     );
@@ -794,10 +752,10 @@ async fn an_own_key_named_in_sets_moves_to_the_thing_in_one_call() {
     let jojobot = handler();
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            fields: pairs(&[("mood", "delighted")]),
-            ..capture_args("person:alpha", "the kiln was lit")
-        },
+        with_args(
+            capture_args("person:alpha", "the kiln was lit"),
+            json!({"fields": pairs(&[("mood", "delighted")])}),
+        ),
     )
     .await;
     let recalled = |jojobot: &Jojobot| {
@@ -816,10 +774,13 @@ async fn an_own_key_named_in_sets_moves_to_the_thing_in_one_call() {
 
     let moved = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: pairs(&[("mood", "delighted")]),
-                ..update_args("person:alpha#f1")
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args("person:alpha#f1"),
+                    json!({"sets": pairs(&[("mood", "delighted")])}),
+                ),
+            )
             .await
             .expect("an answer"),
     );
@@ -855,10 +816,13 @@ async fn an_own_key_named_in_sets_moves_to_the_thing_in_one_call() {
     // receipt's list is the keys that moved and not the keys that were sent.
     let plain = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: pairs(&[("weather", "clear")]),
-                ..update_args("person:alpha#f1")
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args("person:alpha#f1"),
+                    json!({"sets": pairs(&[("weather", "clear")])}),
+                ),
+            )
             .await
             .expect("an answer"),
     );
@@ -879,10 +843,10 @@ async fn an_own_key_named_in_sets_moves_to_the_thing_in_one_call() {
 }
 
 /// Update through the handler, expecting the guard to wave it through.
-async fn update_ok(jojobot: &Jojobot, args: UpdateFactArgs) -> serde_json::Value {
+async fn update_ok(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
     let body = json_of(
         &jojobot
-            .update_fact(Parameters(args))
+            .call("update_fact", args)
             .await
             .expect("update_fact ok"),
     );
@@ -891,7 +855,7 @@ async fn update_ok(jojobot: &Jojobot, args: UpdateFactArgs) -> serde_json::Value
 }
 
 /// A map of keys to values, as `sets`, `fields` and `clear` arguments take it.
-fn pairs<M: FromIterator<(String, String)>>(pairs: &[(&str, &str)]) -> Option<M> {
+fn pairs(pairs: &[(&str, &str)]) -> Option<std::collections::BTreeMap<String, String>> {
     Some(
         pairs
             .iter()
@@ -904,25 +868,28 @@ fn pairs<M: FromIterator<(String, String)>>(pairs: &[(&str, &str)]) -> Option<M>
 async fn a_rhythm_claim(jojobot: &Jojobot) -> String {
     ensure(jojobot, "thing:kettle").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", "descale", "descale")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", "descale", "descale"),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("add ok");
     let captured = capture_ok(
         jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            ..capture_args("rhythm:descale", "we should descale this regularly")
-        },
+        with_args(
+            capture_args("rhythm:descale", "we should descale this regularly"),
+            json!({"provenance": "testimony"}),
+        ),
     )
     .await;
     address_of(&captured)
 }
 
 /// The schedule that makes a rhythm fall due a week after 2026-08-01.
-fn weekly_schedule<M: FromIterator<(String, String)>>() -> Option<M> {
+fn weekly_schedule() -> Option<std::collections::BTreeMap<String, String>> {
     pairs(&[
         ("cadence_days", "7"),
         ("advances_from", "check_in_date"),
@@ -934,7 +901,7 @@ fn weekly_schedule<M: FromIterator<(String, String)>>() -> Option<M> {
 async fn recall_of(jojobot: &Jojobot, subject: &str) -> serde_json::Value {
     json_of(
         &jojobot
-            .recall(Parameters(recall_args(subject)))
+            .call("recall", recall_args(subject))
             .await
             .expect("recall ok"),
     )
@@ -942,13 +909,8 @@ async fn recall_of(jojobot: &Jojobot, subject: &str) -> serde_json::Value {
 
 /// What `recall`'s overdue view serves for `subject` on `as_of`.
 async fn owed_on(jojobot: &Jojobot, subject: &str, as_of: &str) -> serde_json::Value {
-    let args = RecallArgs {
-        overdue: Some(super::recall::OverdueArgs {
-            as_of: Some(as_of.into()),
-        }),
-        ..recall_args(subject)
-    };
-    json_of(&jojobot.recall(Parameters(args)).await.expect("recall ok"))
+    let args = with_args(recall_args(subject), json!({"overdue": {"as_of": as_of}}));
+    json_of(&jojobot.call("recall", args).await.expect("recall ok"))
 }
 
 /// **The clause about what was left alone reads as English, and vanishes
@@ -972,11 +934,10 @@ async fn what_an_edit_left_alone_reads_as_english_at_every_count() {
     // Nothing else stands on the thing, so the clause is not there at all.
     let alone = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            provenance: Some("inference".to_string()),
-            content: Some("said the kiln was NOT lit".into()),
-            ..update_args(&address_of(&only))
-        },
+        with_args(
+            update_args(&address_of(&only)),
+            json!({"provenance": "inference","content": "said the kiln was NOT lit"}),
+        ),
     )
     .await;
     let line = postcondition_line(&alone);
@@ -993,11 +954,10 @@ async fn what_an_edit_left_alone_reads_as_english_at_every_count() {
     let one = postcondition_line(
         &update_ok(
             &jojobot,
-            UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("the kiln was cold all week".into()),
-                ..update_args(&address_of(&only))
-            },
+            with_args(
+                update_args(&address_of(&only)),
+                json!({"provenance": "inference","content": "the kiln was cold all week"}),
+            ),
         )
         .await,
     );
@@ -1010,11 +970,10 @@ async fn what_an_edit_left_alone_reads_as_english_at_every_count() {
     let two = postcondition_line(
         &update_ok(
             &jojobot,
-            UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("the kiln is lit again".into()),
-                ..update_args(&address_of(&only))
-            },
+            with_args(
+                update_args(&address_of(&only)),
+                json!({"provenance": "inference","content": "the kiln is lit again"}),
+            ),
         )
         .await,
     );
@@ -1054,23 +1013,26 @@ async fn a_clear_that_would_break_a_fit_is_blocked_and_says_what_it_would_cost()
 
     let whole = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: pairs(&[
+        with_args(
+            capture_args("trip:kappa", "the annual trip"),
+            json!({"sets": pairs(&[
                 ("departs_from", "place:omega"),
                 ("arrives_at", "place:epsilon"),
                 ("leaves_on", "2026-04-18"),
                 ("returns_on", "2026-04-25"),
-            ]),
-            ..capture_args("trip:kappa", "the annual trip")
-        },
+            ])}),
+        ),
     )
     .await;
     let refused = blocked(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                clear_fields: Some(vec!["leaves_on".into()]),
-                ..update_args(&address_of(&whole))
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address_of(&whole)),
+                    json!({"clear_fields": ["leaves_on"]}),
+                ),
+            )
             .await
             .expect("a refusal is an answer, not a protocol failure"),
     );
@@ -1087,18 +1049,21 @@ async fn a_clear_that_would_break_a_fit_is_blocked_and_says_what_it_would_cost()
     // than a record with a key missing.
     let loose = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: pairs(&[("leaves_on", "2026-04-18")]),
-            ..capture_args("trip:lambda", "somebody wrote down a day")
-        },
+        with_args(
+            capture_args("trip:lambda", "somebody wrote down a day"),
+            json!({"sets": pairs(&[("leaves_on", "2026-04-18")])}),
+        ),
     )
     .await;
     let edited = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                clear_fields: Some(vec!["leaves_on".into()]),
-                ..update_args(&address_of(&loose))
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address_of(&loose)),
+                    json!({"clear_fields": ["leaves_on"]}),
+                ),
+            )
             .await
             .expect("update ok"),
     );
@@ -1117,20 +1082,23 @@ async fn update_fact_sets_and_clears_a_field() {
     let jojobot = handler();
     let captured = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: pairs(&[("cost", "40"), ("done_on", "2026-04-18")]),
-            ..capture_args("alpha", "the annual service")
-        },
+        with_args(
+            capture_args("alpha", "the annual service"),
+            json!({"sets": pairs(&[("cost", "40"), ("done_on", "2026-04-18")])}),
+        ),
     )
     .await;
     let address = address_of(&captured);
 
     let set = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: pairs(&[("cost", "45")]),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address),
+                    json!({"sets": pairs(&[("cost", "45")])}),
+                ),
+            )
             .await
             .expect("update ok"),
     );
@@ -1143,10 +1111,10 @@ async fn update_fact_sets_and_clears_a_field() {
 
     let cleared = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                clear_fields: Some(vec!["done_on".into()]),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(update_args(&address), json!({"clear_fields": ["done_on"]})),
+            )
             .await
             .expect("update ok"),
     );
@@ -1186,10 +1154,10 @@ async fn an_edit_that_moves_the_cadence_keeps_the_due_moment_current() {
     // this is the patch's own provenance forcing, not inherited.
     let opened = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: weekly_schedule(),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(update_args(&address), json!({"sets": weekly_schedule()})),
+            )
             .await
             .expect("update ok"),
     );
@@ -1202,10 +1170,13 @@ async fn an_edit_that_moves_the_cadence_keeps_the_due_moment_current() {
     // Now the case that matters: ONE input changes, on a second patch.
     let edited = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: pairs(&[("cadence_days", "14")]),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address),
+                    json!({"sets": pairs(&[("cadence_days", "14")])}),
+                ),
+            )
             .await
             .expect("update ok"),
     );
@@ -1229,10 +1200,10 @@ async fn clearing_a_due_source_removes_its_stored_day_through_both_routes() {
         let jojobot = handler();
         let captured = capture_ok(
             &jojobot,
-            CaptureArgs {
-                sets: Some([("decide_by".into(), "2026-09-01".into())].into()),
-                ..capture_args("thing:kettle", "a decision has a day")
-            },
+            with_args(
+                capture_args("thing:kettle", "a decision has a day"),
+                json!({"sets": {"decide_by": "2026-09-01"}}),
+            ),
         )
         .await;
         assert_eq!(
@@ -1242,19 +1213,19 @@ async fn clearing_a_due_source_removes_its_stored_day_through_both_routes() {
         if route == "clear_fields" {
             update_ok(
                 &jojobot,
-                UpdateFactArgs {
-                    clear_fields: Some(vec!["decide_by".into()]),
-                    ..update_args(&address_of(&captured))
-                },
+                with_args(
+                    update_args(&address_of(&captured)),
+                    json!({"clear_fields": ["decide_by"]}),
+                ),
             )
             .await;
         } else {
             capture_ok(
                 &jojobot,
-                CaptureArgs {
-                    sets: Some([("decide_by".into(), String::new())].into()),
-                    ..capture_args("thing:kettle", "the decision has no day")
-                },
+                with_args(
+                    capture_args("thing:kettle", "the decision has no day"),
+                    json!({"sets": {"decide_by": String::new()}}),
+                ),
             )
             .await;
         }
@@ -1281,10 +1252,7 @@ async fn a_schedule_cleared_in_part_names_what_is_left_and_the_act_that_finishes
 
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            sets: weekly_schedule(),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"sets": weekly_schedule()})),
     )
     .await;
 
@@ -1293,10 +1261,13 @@ async fn a_schedule_cleared_in_part_names_what_is_left_and_the_act_that_finishes
     // leaves `counts_from` behind.
     let refused = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                clear_fields: Some(vec!["cadence_days".into()]),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address),
+                    json!({"clear_fields": ["cadence_days"]}),
+                ),
+            )
             .await
             .expect("a refusal is an answer"),
     );
@@ -1304,10 +1275,10 @@ async fn a_schedule_cleared_in_part_names_what_is_left_and_the_act_that_finishes
     assert_eq!(refused["wrote"], false, "{refused}");
     let half_cleared = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            clear_fields: Some(vec!["cadence_days".into(), "advances_from".into()]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"clear_fields": ["cadence_days", "advances_from"]}),
+        ),
     )
     .await;
     let said = postcondition_line(&half_cleared);
@@ -1331,10 +1302,10 @@ async fn a_schedule_cleared_in_part_names_what_is_left_and_the_act_that_finishes
     // The finishing act the postcondition points at: clear what is left.
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            clear_fields: Some(vec!["counts_from".into()]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"clear_fields": ["counts_from"]}),
+        ),
     )
     .await;
     let finished = owed_on(&jojobot, "rhythm:descale", "2026-08-02").await;
@@ -1356,11 +1327,7 @@ async fn update_fact_drops_the_copied_reserved_key() {
 
     let edited = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                content: Some("a claim, clarified".into()),
-                sets: pairs(&[("retracts", "person:alpha#f1")]),
-                ..update_args(&address_of(&captured))
-            }))
+            .call("update_fact", with_args(update_args(&address_of(&captured)), json!({"content": "a claim, clarified","sets": pairs(&[("retracts", "person:alpha#f1")])})))
             .await
             .expect("a caller mistake is an answer, not a protocol failure"),
     );
@@ -1382,11 +1349,13 @@ async fn update_fact_attaches_an_edge() {
 
     let updated = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                shape: Some("attendance".into()),
-                object: Some("event:krusty-fest".into()),
-                ..update_args(&address_of(&captured))
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address_of(&captured)),
+                    json!({"shape": "attendance","object": "event:krusty-fest"}),
+                ),
+            )
             .await
             .expect("update ok"),
     );
@@ -1414,10 +1383,10 @@ async fn a_correction_carries_the_day_it_is_given_and_leaves_it_otherwise() {
     let jojobot = handler();
     let captured = capture_ok(
         &jojobot,
-        CaptureArgs {
-            recorded_at: Some("2026-06-01".into()),
-            ..capture_args("alpha", "the club meets on Tuesdays")
-        },
+        with_args(
+            capture_args("alpha", "the club meets on Tuesdays"),
+            json!({"recorded_at": "2026-06-01"}),
+        ),
     )
     .await;
     let address = address_of(&captured);
@@ -1425,12 +1394,7 @@ async fn a_correction_carries_the_day_it_is_given_and_leaves_it_otherwise() {
 
     let redated = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("the club meets on Wednesdays".into()),
-                recorded_at: Some("2026-08-15".into()),
-                ..update_args(&address)
-            }))
+            .call("update_fact", with_args(update_args(&address), json!({"provenance": "inference","content": "the club meets on Wednesdays","recorded_at": "2026-08-15"})))
             .await
             .expect("update ok"),
     );
@@ -1442,11 +1406,13 @@ async fn a_correction_carries_the_day_it_is_given_and_leaves_it_otherwise() {
 
     let untouched = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("the club meets on Thursdays".into()),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address),
+                    json!({"provenance": "inference","content": "the club meets on Thursdays"}),
+                ),
+            )
             .await
             .expect("update ok"),
     );
@@ -1466,24 +1432,10 @@ async fn the_update_receipt_names_a_recorded_at_that_differs_from_the_runs_day()
 
     let booted = json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: None,
-                bot: Some("otto".into()),
-                today: Some("2026-03-15".into()),
-                resume: Some("new".into()),
-                brief: Some(true),
-                timezone: None,
-                skill: None,
-                section: None,
-                sid: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call(
+                "start_here",
+                json!({"bot": "otto","today": "2026-03-15","resume": "new","brief": true}),
+            )
             .await
             .expect("the boot call is ok"),
     );
@@ -1491,10 +1443,10 @@ async fn the_update_receipt_names_a_recorded_at_that_differs_from_the_runs_day()
 
     let captured = captured_and_delivered(
         &jojobot,
-        CaptureArgs {
-            sid: Some(acting.clone()),
-            ..capture_args("alpha", "the club meets on Tuesdays")
-        },
+        with_args(
+            capture_args("alpha", "the club meets on Tuesdays"),
+            json!({"sid": acting.clone()}),
+        ),
     )
     .await;
     let address = address_of(&captured);
@@ -1502,13 +1454,7 @@ async fn the_update_receipt_names_a_recorded_at_that_differs_from_the_runs_day()
     // A different day: the sentence names both.
     let differing = updated_and_delivered(
         &jojobot,
-        UpdateFactArgs {
-            provenance: Some("inference".to_string()),
-            content: Some("the club meets on Wednesdays".into()),
-            recorded_at: Some("2026-03-01".into()),
-            sid: Some(acting.clone()),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"provenance": "inference","content": "the club meets on Wednesdays","recorded_at": "2026-03-01","sid": acting.clone()})),
     )
     .await;
     let note = differing["recorded_at_note"]
@@ -1522,13 +1468,7 @@ async fn the_update_receipt_names_a_recorded_at_that_differs_from_the_runs_day()
     // The same day as the run: silent.
     let same = updated_and_delivered(
         &jojobot,
-        UpdateFactArgs {
-            provenance: Some("inference".to_string()),
-            content: Some("the club meets on Thursdays".into()),
-            recorded_at: Some("2026-03-15".into()),
-            sid: Some(acting.clone()),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"provenance": "inference","content": "the club meets on Thursdays","recorded_at": "2026-03-15","sid": acting.clone()})),
     )
     .await;
     assert!(same["recorded_at_note"].is_null(), "{same}");
@@ -1536,12 +1476,7 @@ async fn the_update_receipt_names_a_recorded_at_that_differs_from_the_runs_day()
     // No explicit day at all: silent.
     let omitted = updated_and_delivered(
         &jojobot,
-        UpdateFactArgs {
-            provenance: Some("inference".to_string()),
-            content: Some("the club meets on Fridays".into()),
-            sid: Some(acting.clone()),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"provenance": "inference","content": "the club meets on Fridays","sid": acting.clone()})),
     )
     .await;
     assert!(omitted["recorded_at_note"].is_null(), "{omitted}");
@@ -1551,12 +1486,7 @@ async fn the_update_receipt_names_a_recorded_at_that_differs_from_the_runs_day()
     // otherwise disagree.
     let no_stated_day = updated_and_delivered(
         &jojobot,
-        UpdateFactArgs {
-            provenance: Some("inference".to_string()),
-            content: Some("the club meets on Saturdays".into()),
-            recorded_at: Some("2026-01-01".into()),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"provenance": "inference","content": "the club meets on Saturdays","recorded_at": "2026-01-01"})),
     )
     .await;
     assert!(
@@ -1580,10 +1510,13 @@ async fn a_refutation_is_a_content_edit_and_negated_is_refused() {
     .await;
 
     let err = jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            status: Some("negated".into()),
-            ..update_args(&address_of(&captured))
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args(&address_of(&captured)),
+                json!({"status": "negated"}),
+            ),
+        )
         .await
         .expect_err("the retired status must be refused, not aliased");
     assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
@@ -1601,11 +1534,7 @@ async fn a_refutation_is_a_content_edit_and_negated_is_refused() {
 
     let updated = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("NOT a close contact — do not re-infer".into()),
-                ..update_args(&address_of(&captured))
-            }))
+            .call("update_fact", with_args(update_args(&address_of(&captured)), json!({"provenance": "inference","content": "NOT a close contact — do not re-infer"})))
             .await
             .expect("the refutation is an ordinary edit"),
     );
@@ -1646,47 +1575,36 @@ async fn a_walks_retracted_note_names_the_path_to_a_replacement_when_one_exists(
     ensure(&jojobot, "person:beta").await;
     let original = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sid: Some(sid.clone()),
-            shape: Some("attendance".into()),
-            object: Some("event:birthday-party".into()),
-            ..capture_args("person:beta", "was at the party")
-        },
+        with_args(
+            capture_args("person:beta", "was at the party"),
+            json!({"sid": sid.clone(),"shape": "attendance","object": "event:birthday-party"}),
+        ),
     )
     .await;
     let address = address_of(&original);
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            status: Some("archived".into()),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"status": "archived"})),
     )
     .await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sid: Some(sid.clone()),
-            derived_from: Some(address.clone()),
-            ..capture_args("person:beta", "actually only stopped by for cake")
-        },
+        with_args(
+            capture_args("person:beta", "actually only stopped by for cake"),
+            json!({"sid": sid.clone(),"derived_from": address.clone()}),
+        ),
     )
     .await;
 
     let walked = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                follow: Some(FollowArgs {
-                    shape: Some("attendance".into()),
-                    relation: None,
-                    direction: Some("in".into()),
-                    depth: None,
-                    keeping: None,
-                    fits_type: None,
-                }),
-                sid: Some(sid.clone()),
-                ..recall_args("event:birthday-party")
-            }))
+            .call(
+                "recall",
+                with_args(
+                    recall_args("event:birthday-party"),
+                    json!({"follow": {"shape": "attendance","direction": "in"},"sid": sid.clone()}),
+                ),
+            )
             .await
             .expect("a walk from the party"),
     );
@@ -1712,10 +1630,11 @@ async fn a_walks_retracted_note_names_the_path_to_a_replacement_when_one_exists(
 async fn promoting_to_testimony_requires_the_confirmation_flag() {
     let jojobot = handler();
     let captured = capture_ok(&jojobot, capture_args("alpha", "prefers mornings")).await;
-    let promote = |confirmed: Option<bool>| UpdateFactArgs {
-        provenance: Some("testimony".into()),
-        confirmed_by_user: confirmed,
-        ..update_args(&address_of(&captured))
+    let promote = |confirmed: Option<bool>| {
+        with_args(
+            update_args(&address_of(&captured)),
+            json!({"provenance": "testimony","confirmed_by_user": confirmed}),
+        )
     };
 
     // Refused as a blocked ANSWER: the call is well formed and jojobot is
@@ -1723,7 +1642,7 @@ async fn promoting_to_testimony_requires_the_confirmation_flag() {
     // next move rather than a failure (rule 68).
     let refused = blocked(
         &jojobot
-            .update_fact(Parameters(promote(None)))
+            .call("update_fact", promote(None))
             .await
             .expect("an unconfirmed promotion is an answer, not a protocol failure"),
     );
@@ -1736,7 +1655,7 @@ async fn promoting_to_testimony_requires_the_confirmation_flag() {
 
     let ok = json_of(
         &jojobot
-            .update_fact(Parameters(promote(Some(true))))
+            .call("update_fact", promote(Some(true)))
             .await
             .expect("a confirmed promotion is allowed"),
     );
@@ -1762,11 +1681,10 @@ async fn the_confirmation_gate_is_on_promotion_and_not_on_assertion() {
     // Asserted, and ungated: nobody is asked to confirm this.
     let asserted = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("inference".into()),
-            standing: Some("settled".into()),
-            ..capture_args("alpha", "shuts early on sundays")
-        },
+        with_args(
+            capture_args("alpha", "shuts early on sundays"),
+            json!({"provenance": "inference","standing": "settled"}),
+        ),
     )
     .await;
     assert_eq!(asserted["provenance"], "inference", "{asserted}");
@@ -1779,19 +1697,21 @@ async fn the_confirmation_gate_is_on_promotion_and_not_on_assertion() {
     // operator withdraws the hedge.
     let hedged = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            standing: Some("open".into()),
-            ..capture_args("alpha", "thinks the ferry moved")
-        },
+        with_args(
+            capture_args("alpha", "thinks the ferry moved"),
+            json!({"provenance": "testimony","standing": "open"}),
+        ),
     )
     .await;
     let refused = blocked(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                standing: Some("settled".into()),
-                ..update_args(&address_of(&hedged))
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address_of(&hedged)),
+                    json!({"standing": "settled"}),
+                ),
+            )
             .await
             .expect("an unreceipted settling is an answer, not a protocol failure"),
     );
@@ -1806,17 +1726,7 @@ async fn the_confirmation_gate_is_on_promotion_and_not_on_assertion() {
     // The same promotion with its receipt lands, and reads back with it.
     let settled = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                standing: Some("settled".into()),
-                receipt: Some(crate::memory::receipt::ReceiptArg {
-                    check: None,
-                    confirmed: Some(crate::memory::receipt::ConfirmedArg {
-                        on: "2026-03-14".into(),
-                        at: "message m4k9xz".into(),
-                    }),
-                }),
-                ..update_args(&address_of(&hedged))
-            }))
+            .call("update_fact", with_args(update_args(&address_of(&hedged)), json!({"standing": "settled","receipt": {"confirmed": {"on": "2026-03-14","at": "message m4k9xz"}}})))
             .await
             .expect("a settling with its receipt is allowed"),
     );
@@ -1848,22 +1758,26 @@ async fn a_malformed_address_errors_and_a_missed_one_is_blocked() {
     capture_ok(&jojobot, capture_args("alpha", "the only fact here")).await;
 
     let err = jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            provenance: Some("inference".to_string()),
-            content: Some("nope".into()),
-            ..update_args("not-an-address")
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args("not-an-address"),
+                json!({"provenance": "inference","content": "nope"}),
+            ),
+        )
         .await
         .expect_err("a string that is no address is a malformed call");
     assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
 
     let missed = blocked(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("nope".into()),
-                ..update_args("person:alpha#f99")
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args("person:alpha#f99"),
+                    json!({"provenance": "inference","content": "nope"}),
+                ),
+            )
             .await
             .expect("an address that names nothing is an answer, not a protocol failure"),
     );
@@ -1887,10 +1801,13 @@ async fn an_unknown_status_is_a_client_error() {
     let jojobot = handler();
     let captured = capture_ok(&jojobot, capture_args("alpha", "a claim")).await;
     let err = jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            status: Some("retired".into()),
-            ..update_args(&address_of(&captured))
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args(&address_of(&captured)),
+                json!({"status": "retired"}),
+            ),
+        )
         .await
         .expect_err("must reject an unknown status");
     assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
@@ -1953,10 +1870,13 @@ async fn a_mark_set_through_update_fact_reads_back_and_an_ordinary_field_is_not_
 
     let written = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                stands_for: Some(vec![first_address.clone(), second_address.clone()]),
-                ..update_args(&synthesis_address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&synthesis_address),
+                    json!({"stands_for": [first_address.clone(), second_address.clone()]}),
+                ),
+            )
             .await
             .expect("update ok"),
     );
@@ -1984,10 +1904,13 @@ async fn a_mark_set_through_update_fact_reads_back_and_an_ordinary_field_is_not_
     let plain_address = address_of(&plain);
     let with_field = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: pairs(&[("stands_for", "not a mark")]),
-                ..update_args(&plain_address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&plain_address),
+                    json!({"sets": pairs(&[("stands_for", "not a mark")])}),
+                ),
+            )
             .await
             .expect("update ok"),
     );
@@ -2066,10 +1989,10 @@ async fn a_record_can_be_marked_and_the_mark_can_be_changed() {
     // `recall` — the same door a later reader uses.
     let marked = capture_ok(
         &jojobot,
-        CaptureArgs {
-            fields: pairs(&[("starred", "true")]),
-            ..capture_args("person:alpha", "carries the mark from the start")
-        },
+        with_args(
+            capture_args("person:alpha", "carries the mark from the start"),
+            json!({"fields": pairs(&[("starred", "true")])}),
+        ),
     )
     .await;
     let address = address_of(&marked);
@@ -2113,10 +2036,10 @@ async fn a_record_can_be_marked_and_the_mark_can_be_changed() {
     // The verb that corrects one changes it, like any other field.
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            fields: pairs(&[("starred", "false")]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"fields": pairs(&[("starred", "false")])}),
+        ),
     )
     .await;
     let recalled_again = recall_of(&jojobot, "person:alpha").await;
@@ -2143,7 +2066,7 @@ async fn a_patch_naming_nothing_is_refused_and_names_keep() {
 
     let refused = blocked(
         &jojobot
-            .update_fact(Parameters(update_args(&address)))
+            .call("update_fact", update_args(&address))
             .await
             .expect("update_fact answers rather than failing the protocol"),
     )
@@ -2166,10 +2089,7 @@ async fn keep_bumps_the_moment_and_changes_nothing() {
 
     let kept = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            keep: Some(true),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"keep": true})),
     )
     .await;
     assert!(
@@ -2182,10 +2102,13 @@ async fn keep_bumps_the_moment_and_changes_nothing() {
 
     let history = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                history_record: Some(address.clone()),
-                ..recall_args("person:alpha")
-            }))
+            .call(
+                "recall",
+                with_args(
+                    recall_args("person:alpha"),
+                    json!({"history_record": address.clone()}),
+                ),
+            )
             .await
             .expect("recall ok"),
     );
@@ -2213,12 +2136,13 @@ async fn keep_combined_with_a_change_is_refused() {
 
     let refused = blocked(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                keep: Some(true),
-                content: Some("the kiln is out".into()),
-                provenance: Some("inference".into()),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address),
+                    json!({"keep": true,"content": "the kiln is out","provenance": "inference"}),
+                ),
+            )
             .await
             .expect("update_fact answers rather than failing the protocol"),
     )
@@ -2241,10 +2165,13 @@ async fn a_patch_uses_the_callers_identity_for_ceiling_settings() {
         let captured = capture_ok(&jojobot, capture_args(subject, "a claim about capacity")).await;
         let answer = json_of(
             &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    sets: Some([("thought_capacity".to_string(), "5".to_string())].into()),
-                    ..update_args(&address_of(&captured))
-                }))
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&address_of(&captured)),
+                        json!({"sets": {"thought_capacity": "5"}}),
+                    ),
+                )
                 .await
                 .expect("update_fact answers"),
         );
@@ -2277,24 +2204,10 @@ async fn update_fact_refuses_to_set_clear_or_archive_a_roles_own_fields() {
     make_bot(&jojobot, "gamma").await;
     let booted = json_of(
         &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: Some("dev-dispatch".into()),
-                timezone: None,
-                bot: Some("gamma".into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: None,
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: None,
-                code: None,
-                offer_code: None,
-            }))
+            .call(
+                "start_here",
+                json!({"claim": "dev-dispatch","bot": "gamma"}),
+            )
             .await
             .expect("start_here ok"),
     );
@@ -2313,10 +2226,13 @@ async fn update_fact_refuses_to_set_clear_or_archive_a_roles_own_fields() {
 
     let set = blocked(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: pairs(&[("holder", "epsilon")]),
-                ..update_args(&claim_address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&claim_address),
+                    json!({"sets": pairs(&[("holder", "epsilon")])}),
+                ),
+            )
             .await
             .expect("a refusal is an answer, not a protocol failure"),
     );
@@ -2324,10 +2240,13 @@ async fn update_fact_refuses_to_set_clear_or_archive_a_roles_own_fields() {
 
     let cleared = blocked(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                clear_fields: Some(vec!["claimed_at".into()]),
-                ..update_args(&claim_address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&claim_address),
+                    json!({"clear_fields": ["claimed_at"]}),
+                ),
+            )
             .await
             .expect("a refusal is an answer, not a protocol failure"),
     );
@@ -2335,10 +2254,10 @@ async fn update_fact_refuses_to_set_clear_or_archive_a_roles_own_fields() {
 
     let archived = blocked(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                status: Some("archived".into()),
-                ..update_args(&claim_address)
-            }))
+            .call(
+                "update_fact",
+                with_args(update_args(&claim_address), json!({"status": "archived"})),
+            )
             .await
             .expect("a refusal is an answer, not a protocol failure"),
     );
@@ -2395,10 +2314,10 @@ async fn an_edit_starring_a_rule_into_full_seats_is_refused_naming_the_seated() 
     for n in 0..jojobot_domain::text::CARRIED_RULES {
         let receipt = capture_ok(
             &jojobot,
-            CaptureArgs {
-                fields: pairs(&[("starred", "true")]),
-                ..capture_args(bot, &format!("starred rule {n}"))
-            },
+            with_args(
+                capture_args(bot, &format!("starred rule {n}")),
+                json!({"fields": pairs(&[("starred", "true")])}),
+            ),
         )
         .await;
         if n == 0 {
@@ -2414,10 +2333,13 @@ async fn an_edit_starring_a_rule_into_full_seats_is_refused_naming_the_seated() 
 
     let starred_later = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                fields: pairs(&[("starred", "true")]),
-                ..update_args(&sixth_address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&sixth_address),
+                    json!({"fields": pairs(&[("starred", "true")])}),
+                ),
+            )
             .await
             .expect("update_fact answers"),
     );
@@ -2448,10 +2370,10 @@ async fn a_field_that_shadows_update_facts_own_argument_is_taught_once() {
 
     let shadowing = updated_and_delivered(
         &jojobot,
-        UpdateFactArgs {
-            sets: pairs(&[("status", "retired")]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"sets": pairs(&[("status", "retired")])}),
+        ),
     )
     .await;
     assert!(
@@ -2467,13 +2389,7 @@ async fn a_field_that_shadows_update_facts_own_argument_is_taught_once() {
 
     let second = updated_and_delivered(
         &jojobot,
-        UpdateFactArgs {
-            sets: pairs(&[("status", "retired")]),
-            keep: None,
-            content: Some("the club meets Wednesdays".into()),
-            provenance: Some("inference".to_string()),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"sets": pairs(&[("status", "retired")]),"keep": null,"content": "the club meets Wednesdays","provenance": "inference"})),
     )
     .await;
     assert!(
@@ -2500,10 +2416,13 @@ async fn an_edit_writing_a_declared_key_is_not_taught_it_shadows_an_argument() {
 
     let column = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: pairs(&[("status", "now")]),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address),
+                    json!({"sets": pairs(&[("status", "now")])}),
+                ),
+            )
             .await
             .expect("update ok"),
     );
@@ -2519,10 +2438,13 @@ async fn an_edit_writing_a_declared_key_is_not_taught_it_shadows_an_argument() {
 
     let shadow = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: pairs(&[("provenance", "testimony")]),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address),
+                    json!({"sets": pairs(&[("provenance", "testimony")])}),
+                ),
+            )
             .await
             .expect("update ok"),
     );
@@ -2565,17 +2487,10 @@ async fn an_edited_field_equal_to_todays_default_is_named_in_the_receipt() {
 
     let echoing = updated_and_delivered(
         &jojobot,
-        UpdateFactArgs {
-            sets: Some(
-                [(
-                    "one_liner".to_string(),
-                    "The disposable implementer.".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"sets": {"one_liner": "The disposable implementer."}}),
+        ),
     )
     .await;
     let notes = echoing["echoes_defaults"]
@@ -2592,10 +2507,10 @@ async fn an_edited_field_equal_to_todays_default_is_named_in_the_receipt() {
 
     let ordinary = updated_and_delivered(
         &jojobot,
-        UpdateFactArgs {
-            sets: pairs(&[("greeting", "Hey, it's Milhouse.")]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"sets": pairs(&[("greeting", "Hey, it's Milhouse.")])}),
+        ),
     )
     .await;
     assert!(
@@ -2613,37 +2528,25 @@ async fn a_full_room_and_a_claim_that_would_join_it(jojobot: &Jojobot, bot: &str
     ensure(jojobot, "thing:the-air-filter").await;
     capture_ok(
         jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                    "1".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(bot, "capacity is one")
-        },
+        with_args(
+            capture_args(bot, "capacity is one"),
+            json!({"sets": {(jojobot_domain::memory::THOUGHT_CAPACITY.to_string()): "1"}}),
+        ),
     )
     .await;
     capture_ok(
         jojobot,
-        CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(jojobot, bot)),
-            shape: Some("connection".into()),
-            object: Some("thing:the-couch".into()),
-            ..capture_args(bot, "the couch needs a leg fixed")
-        },
+        with_args(capture_args(bot, "the couch needs a leg fixed"), json!({"sid": crate::harness::writing_as_bot(jojobot, bot),"shape": "connection","object": "thing:the-couch"})),
     )
     .await;
     // **Written by the bot itself**: the claim another bot wrote on it would not become
     // a thought of its own by gaining an edge.
     let plain = capture_ok(
         jojobot,
-        CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(jojobot, bot)),
-            ..capture_args(bot, "the filter is in the hall")
-        },
+        with_args(
+            capture_args(bot, "the filter is in the hall"),
+            json!({"sid": crate::harness::writing_as_bot(jojobot, bot)}),
+        ),
     )
     .await;
     address_of(&plain)
@@ -2665,11 +2568,13 @@ async fn a_full_room_refusal_names_only_moves_the_refusing_verb_has() {
 
     let refused = blocked(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                shape: Some("connection".into()),
-                object: Some("thing:the-air-filter".into()),
-                ..update_args(&plain)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&plain),
+                    json!({"shape": "connection","object": "thing:the-air-filter"}),
+                ),
+            )
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -2683,8 +2588,7 @@ async fn a_full_room_refusal_names_only_moves_the_refusing_verb_has() {
             "update_fact has no `{argument}` argument, so the refusal must not name it: {how}"
         );
     }
-    let update_fact_args =
-        serde_json::to_value(schemars::schema_for!(UpdateFactArgs)).expect("the schema serialises");
+    let update_fact_args = crate::harness::published_schema("update_fact");
     assert!(
         update_fact_args["properties"].get("status").is_some(),
         "the way forward below names `status`, so update_fact must have it"
@@ -2701,12 +2605,7 @@ async fn a_full_room_refusal_names_only_moves_the_refusing_verb_has() {
 
     let capture_refused = blocked(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-                shape: Some("connection".into()),
-                object: Some("thing:the-air-filter".into()),
-                ..capture_args(bot, "the air filter is due")
-            }))
+            .call("capture", with_args(capture_args(bot, "the air filter is due"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:the-air-filter"})))
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -2729,16 +2628,17 @@ async fn an_over_capacity_refusal_says_how_many_to_archive_and_that_many_is_enou
     let bot = "bot:mcp-seats-update";
     let plain = a_full_room_and_a_claim_that_would_join_it(&jojobot, bot).await;
     ensure(&jojobot, "thing:the-gutter").await;
-    let edit = || UpdateFactArgs {
-        shape: Some("connection".into()),
-        object: Some("thing:the-gutter".into()),
-        ..update_args(&plain)
+    let edit = || {
+        with_args(
+            update_args(&plain),
+            json!({"shape": "connection","object": "thing:the-gutter"}),
+        )
     };
 
     // At capacity one with one thought live: one archive is the count.
     let at_capacity = blocked(
         &jojobot
-            .update_fact(Parameters(edit()))
+            .call("update_fact", edit())
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -2747,18 +2647,12 @@ async fn an_over_capacity_refusal_says_how_many_to_archive_and_that_many_is_enou
     // One borrow later the room holds two against a capacity of one.
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sid: Some(crate::harness::writing_as_bot(&jojobot, bot)),
-            shape: Some("connection".into()),
-            object: Some("thing:the-air-filter".into()),
-            borrow: Some(true),
-            ..capture_args(bot, "the filter needs changing")
-        },
+        with_args(capture_args(bot, "the filter needs changing"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:the-air-filter","borrow": true})),
     )
     .await;
     let refused = blocked(
         &jojobot
-            .update_fact(Parameters(edit()))
+            .call("update_fact", edit())
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -2801,21 +2695,22 @@ async fn an_over_capacity_refusal_says_how_many_to_archive_and_that_many_is_enou
     assert_eq!(room.len(), 2, "{refused}");
 
     // One archive is not enough: the room still holds as many as its capacity.
-    let archive = |address: &str| UpdateFactArgs {
-        status: Some("archived".into()),
-        details: Some("no longer earns its slot".into()),
-        ..update_args(address)
+    let archive = |address: &str| {
+        with_args(
+            update_args(address),
+            json!({"status": "archived","details": "no longer earns its slot"}),
+        )
     };
     let one = json_of(
         &jojobot
-            .update_fact(Parameters(archive(&room[0])))
+            .call("update_fact", archive(&room[0]))
             .await
             .expect("archive ok"),
     );
     assert_ne!(one["status"], "blocked", "{one}");
     let still = blocked(
         &jojobot
-            .update_fact(Parameters(edit()))
+            .call("update_fact", edit())
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -2825,14 +2720,14 @@ async fn an_over_capacity_refusal_says_how_many_to_archive_and_that_many_is_enou
     // The rest of what the refusal said, followed exactly, lets it land.
     let two = json_of(
         &jojobot
-            .update_fact(Parameters(archive(&room[1])))
+            .call("update_fact", archive(&room[1]))
             .await
             .expect("archive ok"),
     );
     assert_ne!(two["status"], "blocked", "{two}");
     let landed = json_of(
         &jojobot
-            .update_fact(Parameters(edit()))
+            .call("update_fact", edit())
             .await
             .expect("update_fact ok"),
     );
@@ -2854,15 +2749,16 @@ async fn an_edit_into_a_room_counts_a_thought_that_aged_out_the_way_capture_does
     let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory();
     let bot = "bot:mcp-thought-aging";
     let plain = a_full_room_and_a_claim_that_would_join_it(&jojobot, bot).await;
-    let join = || UpdateFactArgs {
-        shape: Some("connection".into()),
-        object: Some("thing:the-air-filter".into()),
-        ..update_args(&plain)
+    let join = || {
+        with_args(
+            update_args(&plain),
+            json!({"shape": "connection","object": "thing:the-air-filter"}),
+        )
     };
 
     let refused = blocked(
         &jojobot
-            .update_fact(Parameters(join()))
+            .call("update_fact", join())
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -2902,10 +2798,10 @@ async fn an_edit_ages_a_thought_on_the_bots_own_ageing_setting() {
     let unset_plain = a_full_room_and_a_claim_that_would_join_it(&jojobot, unset).await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: pairs(&[("thought_ages_after_runs", "2")]),
-            ..capture_args(set, "ageing is two runs")
-        },
+        with_args(
+            capture_args(set, "ageing is two runs"),
+            json!({"sets": pairs(&[("thought_ages_after_runs", "2")])}),
+        ),
     )
     .await;
     for (bot, tag) in [(set, "ar"), (unset, "rr")] {
@@ -2920,15 +2816,16 @@ async fn an_edit_ages_a_thought_on_the_bots_own_ageing_setting() {
             .await;
         }
     }
-    let join = |address: &str| UpdateFactArgs {
-        shape: Some("connection".into()),
-        object: Some("thing:the-air-filter".into()),
-        ..update_args(address)
+    let join = |address: &str| {
+        with_args(
+            update_args(address),
+            json!({"shape": "connection","object": "thing:the-air-filter"}),
+        )
     };
 
     let refused = blocked(
         &jojobot
-            .update_fact(Parameters(join(&unset_plain)))
+            .call("update_fact", join(&unset_plain))
             .await
             .expect("a refusal is an answer, not a failure"),
     );
@@ -2952,10 +2849,10 @@ async fn an_ordinary_claim_can_be_archived() {
         address_of(&capture_ok(&healthy, capture_args("person:alpha", "ordinary")).await);
     let landed = json_of(
         &healthy
-            .update_fact(Parameters(UpdateFactArgs {
-                status: Some("archived".into()),
-                ..update_args(&ordinary)
-            }))
+            .call(
+                "update_fact",
+                with_args(update_args(&ordinary), json!({"status": "archived"})),
+            )
             .await
             .expect("update_fact ok"),
     );
@@ -2968,10 +2865,13 @@ async fn update_fact_archiving_an_unknown_home_gets_the_unknown_entity_answer() 
     let jojobot = handler();
     let refused = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                status: Some("archived".into()),
-                ..update_args("person:contract-ghost#f1")
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args("person:contract-ghost#f1"),
+                    json!({"status": "archived"}),
+                ),
+            )
             .await
             .expect("a refusal is an answer, not a protocol failure"),
     );
@@ -2994,28 +2894,26 @@ async fn finishing_work_through_a_second_claim_takes_the_stored_due_moment_off()
     // names has to exist.
     ensure(&jojobot, "person:gamma").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("project:atlas".into()),
-            ..add_args("work", "phi", "phi")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("work", "phi", "phi"),
+                json!({"parent": "project:atlas"}),
+            ),
+        )
         .await
         .expect("add ok");
     let first = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: pairs(&[("decide_by", "2026-01-01"), ("status", "now")]),
-            ..capture_args("work:phi", "wire the shed")
-        },
+        with_args(capture_args("work:phi", "wire the shed"), json!({"provenance": "testimony","sets": pairs(&[("decide_by", "2026-01-01"), ("status", "now")])})),
     )
     .await;
     let second = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: pairs(&[("owner", "person:gamma")]),
-            ..capture_args("work:phi", "gamma has the ladder")
-        },
+        with_args(
+            capture_args("work:phi", "gamma has the ladder"),
+            json!({"provenance": "testimony","sets": pairs(&[("owner", "person:gamma")])}),
+        ),
     )
     .await;
     assert_ne!(
@@ -3031,10 +2929,10 @@ async fn finishing_work_through_a_second_claim_takes_the_stored_due_moment_off()
 
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            sets: pairs(&[("status", "done")]),
-            ..update_args(&address_of(&second))
-        },
+        with_args(
+            update_args(&address_of(&second)),
+            json!({"sets": pairs(&[("status", "done")])}),
+        ),
     )
     .await;
     let finished = fields_of(&jojobot, "work:phi").await;
@@ -3069,10 +2967,13 @@ async fn a_due_moment_no_carrier_derives_can_be_cleared_and_a_derived_one_cannot
 
     let refused_write = blocked(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: pairs(&[("due_on", "2026-07-01")]),
-                ..update_args(&stale)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&stale),
+                    json!({"sets": pairs(&[("due_on", "2026-07-01")])}),
+                ),
+            )
             .await
             .expect("answers"),
     );
@@ -3083,10 +2984,7 @@ async fn a_due_moment_no_carrier_derives_can_be_cleared_and_a_derived_one_cannot
 
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            clear_fields: Some(vec!["due_on".into()]),
-            ..update_args(&stale)
-        },
+        with_args(update_args(&stale), json!({"clear_fields": ["due_on"]})),
     )
     .await;
     assert!(
@@ -3099,19 +2997,21 @@ async fn a_due_moment_no_carrier_derives_can_be_cleared_and_a_derived_one_cannot
 
     ensure(&jojobot, "thing:kettle").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", "descale", "descale")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", "descale", "descale"),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("add ok");
     let captured = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: weekly_schedule(),
-            ..capture_args("rhythm:descale", "descale it weekly")
-        },
+        with_args(
+            capture_args("rhythm:descale", "descale it weekly"),
+            json!({"provenance": "testimony","sets": weekly_schedule()}),
+        ),
     )
     .await;
     let rhythm = address_of(&captured);
@@ -3122,10 +3022,10 @@ async fn a_due_moment_no_carrier_derives_can_be_cleared_and_a_derived_one_cannot
     );
     let refused_clear = blocked(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                clear_fields: Some(vec!["due_on".into()]),
-                ..update_args(&rhythm)
-            }))
+            .call(
+                "update_fact",
+                with_args(update_args(&rhythm), json!({"clear_fields": ["due_on"]})),
+            )
             .await
             .expect("answers"),
     );
@@ -3156,10 +3056,13 @@ async fn a_padded_key_is_judged_as_the_key_the_store_keeps_for_the_due_moment() 
     let stale = "thing:the-couch#f1".to_string();
     let refused_write = blocked(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: pairs(&[(" due_on", "2026-07-01")]),
-                ..update_args(&stale)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&stale),
+                    json!({"sets": pairs(&[(" due_on", "2026-07-01")])}),
+                ),
+            )
             .await
             .expect("answers"),
     );
@@ -3175,28 +3078,30 @@ async fn a_padded_key_is_judged_as_the_key_the_store_keeps_for_the_due_moment() 
 
     ensure(&jojobot, "thing:kettle").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("thing:kettle".into()),
-            ..add_args("rhythm", "descale", "descale")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", "descale", "descale"),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
         .await
         .expect("add ok");
     let captured = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: weekly_schedule(),
-            ..capture_args("rhythm:descale", "descale it weekly")
-        },
+        with_args(
+            capture_args("rhythm:descale", "descale it weekly"),
+            json!({"provenance": "testimony","sets": weekly_schedule()}),
+        ),
     )
     .await;
     let rhythm = address_of(&captured);
     let refused_clear = blocked(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                clear_fields: Some(vec![" due_on".into()]),
-                ..update_args(&rhythm)
-            }))
+            .call(
+                "update_fact",
+                with_args(update_args(&rhythm), json!({"clear_fields": [" due_on"]})),
+            )
             .await
             .expect("answers"),
     );
@@ -3207,11 +3112,10 @@ async fn a_padded_key_is_judged_as_the_key_the_store_keeps_for_the_due_moment() 
 
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: pairs(&[(" cadence_days", "14")]),
-            ..capture_args("rhythm:descale", "let's do it every two weeks instead")
-        },
+        with_args(
+            capture_args("rhythm:descale", "let's do it every two weeks instead"),
+            json!({"provenance": "testimony","sets": pairs(&[(" cadence_days", "14")])}),
+        ),
     )
     .await;
     assert_eq!(
@@ -3231,19 +3135,18 @@ async fn a_finished_work_item_is_not_owed_and_comes_back_when_it_is_reopened() {
     let jojobot = handler_indexed();
     ensure(&jojobot, "project:atlas").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("project:atlas".into()),
-            ..add_args("work", "phi", "phi")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("work", "phi", "phi"),
+                json!({"parent": "project:atlas"}),
+            ),
+        )
         .await
         .expect("add ok");
     let captured = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: pairs(&[("decide_by", "2026-01-01"), ("status", "now")]),
-            ..capture_args("work:phi", "wire the shed")
-        },
+        with_args(capture_args("work:phi", "wire the shed"), json!({"provenance": "testimony","sets": pairs(&[("decide_by", "2026-01-01"), ("status", "now")])})),
     )
     .await;
     let address = address_of(&captured);
@@ -3253,20 +3156,7 @@ async fn a_finished_work_item_is_not_owed_and_comes_back_when_it_is_reopened() {
         async move {
             let read = json_of(
                 &jojobot
-                    .recall(Parameters(RecallArgs {
-                        subject: None,
-                        facts: None,
-                        fields: Some(vec![super::recall::KeyFilterArgs {
-                            key: Some("due_on".into()),
-                            value: None,
-                            compare: None,
-                            scope: None,
-                        }]),
-                        overdue: Some(super::recall::OverdueArgs {
-                            as_of: Some("2026-06-01".into()),
-                        }),
-                        ..recall_args("work:phi")
-                    }))
+                    .call("recall", with_args(recall_args("work:phi"), json!({"subject": null,"facts": null,"fields": [{"key": "due_on"}],"overdue": {"as_of": "2026-06-01"}})))
                     .await
                     .expect("recall ok"),
             );
@@ -3286,10 +3176,10 @@ async fn a_finished_work_item_is_not_owed_and_comes_back_when_it_is_reopened() {
 
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            sets: pairs(&[("status", "done")]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"sets": pairs(&[("status", "done")])}),
+        ),
     )
     .await;
     let finished = fields_of(&jojobot, "work:phi").await;
@@ -3302,10 +3192,10 @@ async fn a_finished_work_item_is_not_owed_and_comes_back_when_it_is_reopened() {
 
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            sets: pairs(&[("status", "now")]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"sets": pairs(&[("status", "now")])}),
+        ),
     )
     .await;
     assert_eq!(
@@ -3322,10 +3212,10 @@ async fn a_finished_work_item_is_not_owed_and_comes_back_when_it_is_reopened() {
     // watch, which a write naming a status does not reach.
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            sets: pairs(&[("status", "done")]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"sets": pairs(&[("status", "done")])}),
+        ),
     )
     .await;
     assert!(
@@ -3337,10 +3227,7 @@ async fn a_finished_work_item_is_not_owed_and_comes_back_when_it_is_reopened() {
     );
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            clear_fields: Some(vec!["status".into()]),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"clear_fields": ["status"]})),
     )
     .await;
     assert_eq!(
@@ -3358,10 +3245,13 @@ async fn a_finished_item_that_moved_its_due_day_loses_the_stored_moment() {
     let jojobot = handler_indexed();
     ensure(&jojobot, "project:atlas").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("project:atlas".into()),
-            ..add_args("work", "phi", "phi")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("work", "phi", "phi"),
+                json!({"parent": "project:atlas"}),
+            ),
+        )
         .await
         .expect("add ok");
     let mut first = None;
@@ -3371,18 +3261,7 @@ async fn a_finished_item_that_moved_its_due_day_loses_the_stored_moment() {
     ] {
         let captured = capture_ok(
             &jojobot,
-            CaptureArgs {
-                provenance: Some("testimony".into()),
-                sets: Some(
-                    [
-                        ("decide_by".to_string(), day.to_string()),
-                        ("status".to_string(), "now".to_string()),
-                    ]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..capture_args("work:phi", content)
-            },
+            with_args(capture_args("work:phi", content), json!({"provenance": "testimony","sets": {"decide_by": day.to_string(), "status": "now"}})),
         )
         .await;
         first.get_or_insert_with(|| address_of(&captured));
@@ -3394,10 +3273,10 @@ async fn a_finished_item_that_moved_its_due_day_loses_the_stored_moment() {
     );
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            sets: pairs(&[("status", "done")]),
-            ..update_args(&first.expect("a first capture"))
-        },
+        with_args(
+            update_args(&first.expect("a first capture")),
+            json!({"sets": pairs(&[("status", "done")])}),
+        ),
     )
     .await;
     let finished = fields_of(&jojobot, "work:phi").await;
@@ -3415,10 +3294,13 @@ async fn the_owed_read_leaves_out_a_finished_item_that_still_holds_a_stored_mome
     for handle in ["phi", "first-mix"] {
         let added = json_of(
             &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    parent: Some("project:atlas".into()),
-                    ..add_args("work", handle, handle)
-                }))
+                .call(
+                    "add_entity",
+                    with_args(
+                        add_args("work", handle, handle),
+                        json!({"parent": "project:atlas"}),
+                    ),
+                )
                 .await
                 .expect("add ok"),
         );
@@ -3436,19 +3318,7 @@ async fn the_owed_read_leaves_out_a_finished_item_that_still_holds_a_stored_mome
     }
     let read = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                subject: None,
-                fields: Some(vec![super::recall::KeyFilterArgs {
-                    key: Some("due_on".into()),
-                    value: None,
-                    compare: None,
-                    scope: None,
-                }]),
-                overdue: Some(super::recall::OverdueArgs {
-                    as_of: Some("2026-06-01".into()),
-                }),
-                ..recall_args("work:phi")
-            }))
+            .call("recall", with_args(recall_args("work:phi"), json!({"subject": null,"fields": [{"key": "due_on"}],"overdue": {"as_of": "2026-06-01"}})))
             .await
             .expect("recall ok"),
     );
@@ -3470,19 +3340,21 @@ async fn ending_a_promise_takes_the_stored_due_moment_off_and_reopening_puts_it_
     let jojobot = handler();
     ensure(&jojobot, "person:ned-flanders").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("person:ned-flanders".into()),
-            ..add_args("promise", "return-the-wrench", "return-the-wrench")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("promise", "return-the-wrench", "return-the-wrench"),
+                json!({"parent": "person:ned-flanders"}),
+            ),
+        )
         .await
         .expect("add ok");
     let captured = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: pairs(&[("promised_by", "2026-07-01")]),
-            ..capture_args("promise:return-the-wrench", "back by the first")
-        },
+        with_args(
+            capture_args("promise:return-the-wrench", "back by the first"),
+            json!({"provenance": "testimony","sets": pairs(&[("promised_by", "2026-07-01")])}),
+        ),
     )
     .await;
     let address = address_of(&captured);
@@ -3494,10 +3366,10 @@ async fn ending_a_promise_takes_the_stored_due_moment_off_and_reopening_puts_it_
 
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            sets: pairs(&[("ended", "delivered")]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"sets": pairs(&[("ended", "delivered")])}),
+        ),
     )
     .await;
     let ended = fields_of(&jojobot, "promise:return-the-wrench").await;
@@ -3506,10 +3378,7 @@ async fn ending_a_promise_takes_the_stored_due_moment_off_and_reopening_puts_it_
 
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            clear_fields: Some(vec!["ended".into()]),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"clear_fields": ["ended"]})),
     )
     .await;
     assert_eq!(
@@ -3530,40 +3399,34 @@ async fn an_edit_that_writes_or_clears_the_due_moment_is_refused() {
     let jojobot = handler();
     ensure(&jojobot, "person:ned-flanders").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("person:ned-flanders".into()),
-            ..add_args("promise", "return-the-wrench", "return-the-wrench")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("promise", "return-the-wrench", "return-the-wrench"),
+                json!({"parent": "person:ned-flanders"}),
+            ),
+        )
         .await
         .expect("add ok");
     let captured = capture_ok(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: pairs(&[("promised_by", "2026-07-01")]),
-            ..capture_args("promise:return-the-wrench", "back by the first")
-        },
+        with_args(
+            capture_args("promise:return-the-wrench", "back by the first"),
+            json!({"provenance": "testimony","sets": pairs(&[("promised_by", "2026-07-01")])}),
+        ),
     )
     .await;
     assert_eq!(captured["provenance"], "testimony", "{captured}");
     let address = address_of(&captured);
 
     for edit in [
-        UpdateFactArgs {
-            sets: pairs(&[("due_on", "2026-01-16")]),
-            ..update_args(&address)
-        },
-        UpdateFactArgs {
-            clear_fields: Some(vec!["due_on".into()]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"sets": pairs(&[("due_on", "2026-01-16")])}),
+        ),
+        with_args(update_args(&address), json!({"clear_fields": ["due_on"]})),
     ] {
-        let refused = blocked(
-            &jojobot
-                .update_fact(Parameters(edit))
-                .await
-                .expect("answers"),
-        );
+        let refused = blocked(&jojobot.call("update_fact", edit).await.expect("answers"));
         let said = refused.to_string();
         for carrier_key in ["runs_out", "decide_by", "promised_by", "cadence_days"] {
             assert!(
@@ -3588,10 +3451,10 @@ async fn an_edit_that_writes_or_clears_the_due_moment_is_refused() {
 
     let moved = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            sets: pairs(&[("promised_by", "2026-07-09")]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"sets": pairs(&[("promised_by", "2026-07-09")])}),
+        ),
     )
     .await;
     assert_eq!(
@@ -3640,27 +3503,30 @@ async fn clear_fields_on_the_carrying_record_takes_a_key_off_the_thing() {
     ensure(&jojobot, "project:atlas").await;
     ensure(&jojobot, "bot:gamma").await;
     jojobot
-        .add_entity(Parameters(AddEntityArgs {
-            parent: Some("project:atlas".into()),
-            ..add_args("work", "phi", "phi")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("work", "phi", "phi"),
+                json!({"parent": "project:atlas"}),
+            ),
+        )
         .await
         .expect("add ok");
     let carrier = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: pairs(&[("waiting_on", "bot:gamma")]),
-            ..capture_args("work:phi", "blocked on gamma")
-        },
+        with_args(
+            capture_args("work:phi", "blocked on gamma"),
+            json!({"sets": pairs(&[("waiting_on", "bot:gamma")])}),
+        ),
     )
     .await;
     let address = address_of(&carrier);
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: pairs(&[("status", "waiting")]),
-            ..capture_args("work:phi", "parked")
-        },
+        with_args(
+            capture_args("work:phi", "parked"),
+            json!({"sets": pairs(&[("status", "waiting")])}),
+        ),
     )
     .await;
     let held = fields_of(&jojobot, "work:phi").await;
@@ -3669,10 +3535,10 @@ async fn clear_fields_on_the_carrying_record_takes_a_key_off_the_thing() {
 
     update_ok(
         &jojobot,
-        UpdateFactArgs {
-            clear_fields: Some(vec!["waiting_on".into()]),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"clear_fields": ["waiting_on"]}),
+        ),
     )
     .await;
 
@@ -3684,10 +3550,10 @@ async fn clear_fields_on_the_carrying_record_takes_a_key_off_the_thing() {
     assert_eq!(after["status"], "waiting", "the other key stays: {after}");
     let history = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                history: Some("waiting_on".into()),
-                ..recall_args("work:phi")
-            }))
+            .call(
+                "recall",
+                with_args(recall_args("work:phi"), json!({"history": "waiting_on"})),
+            )
             .await
             .expect("recall ok"),
     );
@@ -3716,10 +3582,10 @@ async fn an_edit_names_the_words_by_size_and_a_keep_changes_nothing() {
 
     let edited = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            content: Some("skates to school".into()),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"content": "skates to school"}),
+        ),
     )
     .await;
     let changed = edited["changed"]
@@ -3741,10 +3607,7 @@ async fn an_edit_names_the_words_by_size_and_a_keep_changes_nothing() {
 
     let kept = update_ok(
         &jojobot,
-        UpdateFactArgs {
-            keep: Some(true),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"keep": true})),
     )
     .await;
     assert_eq!(kept["changed"], "nothing", "{kept}");
@@ -3759,18 +3622,18 @@ async fn a_clear_says_whether_it_took_the_key_off_the_thing_or_off_one_claim() {
     let jojobot = handler();
     let older = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("mood".into(), "content".into())].into()),
-            ..capture_args("thing:kettle", "felt content")
-        },
+        with_args(
+            capture_args("thing:kettle", "felt content"),
+            json!({"sets": {"mood": "content"}}),
+        ),
     )
     .await;
     let newer = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("mood".into(), "queasy".into())].into()),
-            ..capture_args("thing:kettle", "felt queasy")
-        },
+        with_args(
+            capture_args("thing:kettle", "felt queasy"),
+            json!({"sets": {"mood": "queasy"}}),
+        ),
     )
     .await;
     let holder = address_of(&newer);
@@ -3778,10 +3641,10 @@ async fn a_clear_says_whether_it_took_the_key_off_the_thing_or_off_one_claim() {
     let from_older = postcondition_line(
         &update_ok(
             &jojobot,
-            UpdateFactArgs {
-                clear_fields: Some(vec!["mood".into()]),
-                ..update_args(&address_of(&older))
-            },
+            with_args(
+                update_args(&address_of(&older)),
+                json!({"clear_fields": ["mood"]}),
+            ),
         )
         .await,
     );
@@ -3795,27 +3658,27 @@ async fn a_clear_says_whether_it_took_the_key_off_the_thing_or_off_one_claim() {
     // key**, so a receipt that fell back to the older claim would name it.
     let first = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("mood".into(), "content".into())].into()),
-            ..capture_args("thing:beta", "felt content")
-        },
+        with_args(
+            capture_args("thing:beta", "felt content"),
+            json!({"sets": {"mood": "content"}}),
+        ),
     )
     .await;
     let second = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("mood".into(), "queasy".into())].into()),
-            ..capture_args("thing:beta", "felt queasy")
-        },
+        with_args(
+            capture_args("thing:beta", "felt queasy"),
+            json!({"sets": {"mood": "queasy"}}),
+        ),
     )
     .await;
     let from_holder = postcondition_line(
         &update_ok(
             &jojobot,
-            UpdateFactArgs {
-                clear_fields: Some(vec!["mood".into()]),
-                ..update_args(&address_of(&second))
-            },
+            with_args(
+                update_args(&address_of(&second)),
+                json!({"clear_fields": ["mood"]}),
+            ),
         )
         .await,
     );
@@ -3837,10 +3700,10 @@ async fn a_clear_says_whether_it_took_the_key_off_the_thing_or_off_one_claim() {
     let again = postcondition_line(
         &update_ok(
             &jojobot,
-            UpdateFactArgs {
-                clear_fields: Some(vec!["mood".into()]),
-                ..update_args(&address_of(&first))
-            },
+            with_args(
+                update_args(&address_of(&first)),
+                json!({"clear_fields": ["mood"]}),
+            ),
         )
         .await,
     );
@@ -3876,17 +3739,20 @@ async fn a_failed_read_of_the_keys_kept_off_the_thing_is_said_on_the_receipt() {
         ensure(&healthy, "person:alpha").await;
         capture_ok(
             &healthy,
-            CaptureArgs {
-                fields: pairs(&[("mood", "delighted")]),
-                ..capture_args("person:alpha", "the kiln was lit")
-            },
+            with_args(
+                capture_args("person:alpha", "the kiln was lit"),
+                json!({"fields": pairs(&[("mood", "delighted")])}),
+            ),
         )
         .await;
         let Ok(answered) = blind
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: pairs(&[("mood", "delighted")]),
-                ..update_args("person:alpha#f1")
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args("person:alpha#f1"),
+                    json!({"sets": pairs(&[("mood", "delighted")])}),
+                ),
+            )
             .await
         else {
             continue;
@@ -3919,11 +3785,10 @@ async fn a_failed_read_of_whether_a_rule_was_starred_is_said_on_the_receipt() {
         let sid = writing_as_bot(&healthy, "bot:gamma");
         let rule = capture_ok(
             &healthy,
-            CaptureArgs {
-                fields: pairs(&[("starred", "true")]),
-                sid: Some(sid.clone()),
-                ..capture_args("bot:gamma", "a starred rule")
-            },
+            with_args(
+                capture_args("bot:gamma", "a starred rule"),
+                json!({"fields": pairs(&[("starred", "true")]),"sid": sid.clone()}),
+            ),
         )
         .await;
         let address = rule["address"].as_str().expect("an address").to_string();
@@ -3935,11 +3800,13 @@ async fn a_failed_read_of_whether_a_rule_was_starred_is_said_on_the_receipt() {
             .as_str()
             .to_string();
         let Ok(answered) = blind
-            .update_fact(Parameters(UpdateFactArgs {
-                clear_fields: Some(vec!["starred".to_string()]),
-                sid: Some(sid.clone()),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address),
+                    json!({"clear_fields": ["starred"],"sid": sid.clone()}),
+                ),
+            )
             .await
         else {
             continue;
@@ -3967,10 +3834,10 @@ async fn an_edit_star_reads_seats_changed_ahead_in_the_queue() {
     ensure(&jojobot, bot).await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            fields: Some([("starred".into(), "true".into())].into()),
-            ..capture_args(bot, "first rule")
-        },
+        with_args(
+            capture_args(bot, "first rule"),
+            json!({"fields": {"starred": "true"}}),
+        ),
     )
     .await;
     let plain = capture_ok(&jojobot, capture_args(bot, "second rule")).await;
@@ -3979,10 +3846,13 @@ async fn an_edit_star_reads_seats_changed_ahead_in_the_queue() {
     let raced = handler_on(&racing);
     let answer = json_of(
         &raced
-            .update_fact(Parameters(UpdateFactArgs {
-                fields: Some([("starred".into(), "true".into())].into()),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address),
+                    json!({"fields": {"starred": "true"}}),
+                ),
+            )
             .await
             .expect("the edit answers"),
     );
@@ -4011,20 +3881,16 @@ async fn update_fact_forwards_clear_derived_from() {
     let address = address_of(&derived);
     let linked = updated_and_delivered(
         &jojobot,
-        UpdateFactArgs {
-            derived_from: Some(address_of(&source)),
-            ..update_args(&address)
-        },
+        with_args(
+            update_args(&address),
+            json!({"derived_from": address_of(&source)}),
+        ),
     )
     .await;
     assert_ne!(linked["status"], "blocked", "{linked}");
-    let ask = || RecallArgs {
-        built_on: Some(address_of(&source)),
-        facts: Some(true),
-        ..Default::default()
-    };
+    let ask = || json!({"built_on": address_of(&source),"facts": true});
     // The control: before the clear, the source lists the claim.
-    let before = json_of(&jojobot.recall(Parameters(ask())).await.unwrap());
+    let before = json_of(&jojobot.call("recall", ask()).await.unwrap());
     assert!(
         before["built_on"]["claims"]
             .as_array()
@@ -4035,14 +3901,11 @@ async fn update_fact_forwards_clear_derived_from() {
     );
     let edited = updated_and_delivered(
         &jojobot,
-        UpdateFactArgs {
-            clear_derived_from: Some(true),
-            ..update_args(&address)
-        },
+        with_args(update_args(&address), json!({"clear_derived_from": true})),
     )
     .await;
     assert_ne!(edited["status"], "blocked", "{edited}");
-    let after = json_of(&jojobot.recall(Parameters(ask())).await.unwrap());
+    let after = json_of(&jojobot.call("recall", ask()).await.unwrap());
     assert_eq!(
         after["built_on"]["claims"],
         serde_json::json!([]),

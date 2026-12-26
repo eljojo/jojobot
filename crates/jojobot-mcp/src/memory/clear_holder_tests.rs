@@ -6,8 +6,9 @@
 
 use super::testing::{capture_args, capture_ok, ensure, update_args};
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 use std::sync::Arc;
 
 const REQUEST: &str = "bot-request:theta";
@@ -16,10 +17,10 @@ const REQUEST: &str = "bot-request:theta";
 async fn two_expiries(jojobot: &Jojobot, thing: &str) -> String {
     ensure(jojobot, thing).await;
     let mut older = capture_args(thing, "Return window runs out 8 Mar 2026.");
-    older.sets = setting("runs_out", "2026-03-08");
+    older["sets"] = serde_json::json!(setting("runs_out", "2026-03-08"));
     let older = claim_address(jojobot, older).await;
     let mut newer = capture_args(thing, "Return window now runs out 8 Apr 2026.");
-    newer.sets = setting("runs_out", "2026-04-08");
+    newer["sets"] = serde_json::json!(setting("runs_out", "2026-04-08"));
     claim_address(jojobot, newer).await;
     older
 }
@@ -62,7 +63,7 @@ async fn an_expiry_clear_over_an_unreadable_backing_is_refused_and_a_readable_on
             Ok(())
         }));
     let refused = unreadable
-        .update_fact(Parameters(cleared(&blind_older, "runs_out")))
+        .call("update_fact", cleared(&blind_older, "runs_out"))
         .await;
     assert!(refused.is_err(), "a holder nobody can read is refused");
     assert!(
@@ -80,7 +81,7 @@ async fn an_expiry_clear_over_an_unreadable_backing_is_refused_and_a_readable_on
 
     let landed = json_of(
         &healthy
-            .update_fact(Parameters(cleared(&sighted_older, "runs_out")))
+            .call("update_fact", cleared(&sighted_older, "runs_out"))
             .await
             .expect("the call answers"),
     );
@@ -96,7 +97,7 @@ async fn an_expiry_clear_over_an_unreadable_backing_is_refused_and_a_readable_on
     );
 }
 
-async fn claim_address(jojobot: &Jojobot, args: CaptureArgs) -> String {
+async fn claim_address(jojobot: &Jojobot, args: serde_json::Value) -> String {
     capture_ok(jojobot, args).await["address"]
         .as_str()
         .expect("an address")
@@ -107,11 +108,11 @@ fn setting(key: &str, value: &str) -> Option<std::collections::BTreeMap<String, 
     Some([(key.to_string(), value.to_string())].into_iter().collect())
 }
 
-fn cleared(address: &str, key: &str) -> crate::memory::UpdateFactArgs {
-    crate::memory::UpdateFactArgs {
-        clear_fields: Some(vec![key.to_string()]),
-        ..update_args(address)
-    }
+fn cleared(address: &str, key: &str) -> serde_json::Value {
+    with_args(
+        update_args(address),
+        json!({"clear_fields": [key.to_string()]}),
+    )
 }
 
 /// Whether the claim at `address` on `thing` still carries `key`.
@@ -151,17 +152,11 @@ async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_l
         .await
         .expect("the chart is placed");
     let mut first = capture_args(REQUEST, "the first spec");
-    first.sets = Some(
-        [
-            ("target_bot".to_string(), "bot:lisa".to_string()),
-            ("desired".to_string(), "running".to_string()),
-        ]
-        .into_iter()
-        .collect(),
-    );
+    first["sets"] =
+        serde_json::json!({"target_bot": "bot:lisa".to_string(), "desired": "running".to_string()});
     let older = claim_address(&healthy, first).await;
     let mut second = capture_args(REQUEST, "the second spec");
-    second.sets = setting("desired", "stopped");
+    second["sets"] = serde_json::json!(setting("desired", "stopped"));
     claim_address(&healthy, second).await;
     let fields = |memory: &Served| {
         let memory = memory.clone();
@@ -187,7 +182,7 @@ async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_l
             Ok(())
         }));
     let refused = unreadable
-        .update_fact(Parameters(cleared(&older, "desired")))
+        .call("update_fact", cleared(&older, "desired"))
         .await
         .expect_err("the backing outage must refuse the write");
     assert_eq!(
@@ -211,7 +206,7 @@ async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_l
 
     let landed = json_of(
         &healthy
-            .update_fact(Parameters(cleared(&older, "desired")))
+            .call("update_fact", cleared(&older, "desired"))
             .await
             .expect("the call answers"),
     );

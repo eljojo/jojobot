@@ -2,10 +2,12 @@
 //! one section edited, a document too long for one answer.
 
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
 use jojobot_domain::memory::search::Hit;
 use jojobot_domain::text::ANSWER_CEILING;
+use serde_json::json;
 use std::sync::Arc;
 
 mod blank;
@@ -13,25 +15,13 @@ mod legacy;
 
 const NOTES: &str = "---\nname: alpha\n---\n\n# Alpha notes\n\nA first paragraph.\n\n## Beta part\n\nText with a fence:\n\n```\n# not a heading\n@person:ralph\n```\n\n## Gamma part\n\nThe end, with no final newline.";
 
-async fn put_args(document: &str, markdown: &str) -> PutDocumentArgs {
-    PutDocumentArgs {
-        request_id: None,
-        document: document.into(),
-        markdown: Some(markdown.into()),
-        restore_to: None,
-        confirmed_by_user: None,
-        after: None,
-        provenance: None,
-        source: None,
-        source_ref: None,
-        recorded_at: None,
-        sid: Some(TEST_SID.into()),
-    }
+async fn put_args(document: &str, markdown: &str) -> serde_json::Value {
+    json!({"document": document,"markdown": markdown,"sid": TEST_SID})
 }
 
-async fn put(jojobot: &Jojobot, args: PutDocumentArgs) -> Answer {
+async fn put(jojobot: &Jojobot, args: serde_json::Value) -> Answer {
     jojobot
-        .put_document(Parameters(args))
+        .call("put_document", args)
         .await
         .expect("put_document answers")
 }
@@ -50,12 +40,10 @@ async fn put_ok(jojobot: &Jojobot, document: &str, markdown: &str) -> serde_json
 async fn read_part(jojobot: &Jojobot, document: &str, offset: Option<usize>) -> serde_json::Value {
     json_of(
         &jojobot
-            .read_document(Parameters(ReadDocumentArgs {
-                document: document.into(),
-                offset,
-                as_of: None,
-                sid: Some(TEST_SID.into()),
-            }))
+            .call(
+                "read_document",
+                json!({"document": document,"offset": offset,"sid": TEST_SID}),
+            )
             .await
             .expect("read_document answers"),
     )
@@ -83,10 +71,10 @@ async fn records(jojobot: &Jojobot, document: &str) -> Vec<serde_json::Value> {
     loop {
         let body = json_of(
             &jojobot
-                .recall(Parameters(RecallArgs {
-                    offset: Some(offset),
-                    ..recall_args(document)
-                }))
+                .call(
+                    "recall",
+                    with_args(recall_args(document), json!({"offset": offset})),
+                )
                 .await
                 .expect("recall answers"),
         );
@@ -184,12 +172,7 @@ async fn editing_one_section_leaves_every_other_sections_bytes() {
         .expect("an address")
         .to_string();
     let edited = jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            find: Some("Text with a fence:".into()),
-            replace: Some("Text with a code block:".into()),
-            field: Some("details".into()),
-            ..update_args(&beta)
-        }))
+        .call("update_fact", with_args(update_args(&beta), json!({"find": "Text with a fence:","replace": "Text with a code block:","field": "details"})))
         .await
         .expect("update_fact answers");
     assert_ne!(json_of(&edited)["status"], "blocked", "{edited:?}");
@@ -244,10 +227,10 @@ async fn after_places_the_new_sections_behind_the_one_it_names() {
     let answered = json_of(
         &put(
             &jojobot,
-            PutDocumentArgs {
-                after: Some(one),
-                ..put_args("document:alpha", "# Two\n\ntwo\n\n").await
-            },
+            with_args(
+                put_args("document:alpha", "# Two\n\ntwo\n\n").await,
+                json!({"after": one}),
+            ),
         )
         .await,
     );
@@ -272,10 +255,10 @@ async fn after_naming_something_that_is_not_a_section_here_is_refused() {
     for after in [other.as_str(), "document:alpha#f999"] {
         let refused = put(
             &jojobot,
-            PutDocumentArgs {
-                after: Some(after.into()),
-                ..put_args("document:alpha", "# Two\n").await
-            },
+            with_args(
+                put_args("document:alpha", "# Two\n").await,
+                json!({"after": after}),
+            ),
         )
         .await;
         blocked(&refused);
@@ -297,13 +280,7 @@ async fn a_put_creates_nothing_and_writes_only_onto_a_document() {
     let wrong = put(&jojobot, put_args("place:springfield", "# One\n").await).await;
     blocked(&wrong);
     let listed = jojobot
-        .list_entities(Parameters(ListEntitiesArgs {
-            kind: Some("document".into()),
-            parent: None,
-            offset: None,
-            sid: Some(TEST_SID.into()),
-            reship: None,
-        }))
+        .call("list_entities", json!({"kind": "document","sid": TEST_SID}))
         .await
         .expect("list answers");
     assert_eq!(json_of(&listed)["count"], 0, "{listed:?}");
@@ -318,10 +295,10 @@ async fn an_observation_without_a_source_is_refused_and_one_with_it_is_stored() 
     ensure(&jojobot, "document:alpha").await;
     let refused = put(
         &jojobot,
-        PutDocumentArgs {
-            provenance: Some("observation".into()),
-            ..put_args("document:alpha", "# One\n\n# Two\n").await
-        },
+        with_args(
+            put_args("document:alpha", "# One\n\n# Two\n").await,
+            json!({"provenance": "observation"}),
+        ),
     )
     .await;
     blocked(&refused);
@@ -329,11 +306,10 @@ async fn an_observation_without_a_source_is_refused_and_one_with_it_is_stored() 
     let answered = json_of(
         &put(
             &jojobot,
-            PutDocumentArgs {
-                provenance: Some("observation".into()),
-                source: Some("the wiki".into()),
-                ..put_args("document:alpha", "# One\n\n# Two\n").await
-            },
+            with_args(
+                put_args("document:alpha", "# One\n\n# Two\n").await,
+                json!({"provenance": "observation","source": "the wiki"}),
+            ),
         )
         .await,
     );
@@ -364,17 +340,17 @@ async fn sealed_batch_a_late_section_refusal_keeps_the_document_unchanged() {
     ensure(&jojobot, "document:alpha").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("record_capacity".to_string(), "3".to_string())].into()),
-            ..capture_args("document:alpha", "the document holds three records")
-        },
+        with_args(
+            capture_args("document:alpha", "the document holds three records"),
+            json!({"sets": {"record_capacity": "3"}}),
+        ),
     )
     .await;
     let before = records(&jojobot, "document:alpha").await;
     assert_eq!(before.len(), 1);
     let text = "# Alpha\n\nfirst\n\n# Beta\n\nsecond\n\n# Gamma\n\nthird\n";
     let answered = jojobot
-        .put_document(Parameters(put_args("document:alpha", text).await))
+        .call("put_document", put_args("document:alpha", text).await)
         .await;
     let refused = answered.expect("a capacity refusal answers the call");
     assert_eq!(json_of(&refused)["status"], "blocked");
@@ -403,10 +379,10 @@ async fn after_a_cut_section_lands_behind_its_last_chunk() {
     let placed = json_of(
         &put(
             &jojobot,
-            PutDocumentArgs {
-                after: Some(head),
-                ..put_args("document:homer", "# Inserted\n\nnew\n\n").await
-            },
+            with_args(
+                put_args("document:homer", "# Inserted\n\nnew\n\n").await,
+                json!({"after": head}),
+            ),
         )
         .await,
     );
@@ -430,12 +406,13 @@ async fn an_anchor_matching_zero_or_two_places_or_a_stale_revision_is_refused() 
         .to_string();
     for (find, found) in [("absent", "0 times"), ("same", "2 times")] {
         let refused = jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                find: Some(find.into()),
-                replace: Some("x".into()),
-                field: Some("details".into()),
-                ..update_args(&address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address),
+                    json!({"find": find,"replace": "x","field": "details"}),
+                ),
+            )
             .await
             .expect("update_fact answers");
         // Refused for the count, not for a store that cannot apply the edit.
@@ -443,11 +420,13 @@ async fn an_anchor_matching_zero_or_two_places_or_a_stale_revision_is_refused() 
         assert!(said.contains(found), "{said}");
     }
     let stale = jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            details: Some("changed".into()),
-            expected_revision: Some(7),
-            ..update_args(&address)
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args(&address),
+                json!({"details": "changed","expected_revision": 7}),
+            ),
+        )
         .await
         .expect("update_fact answers");
     blocked(&stale);
@@ -548,11 +527,13 @@ async fn an_archived_section_is_left_out_of_the_page_and_counted() {
         .expect("address")
         .to_string();
     let archived = jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            status: Some("archived".into()),
-            details: Some("dropped from the file".into()),
-            ..update_args(&two)
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args(&two),
+                json!({"status": "archived","details": "dropped from the file"}),
+            ),
+        )
         .await
         .expect("update_fact answers");
     assert_ne!(json_of(&archived)["status"], "blocked", "{archived:?}");
@@ -564,11 +545,13 @@ async fn an_archived_section_is_left_out_of_the_page_and_counted() {
     .await;
     let remark = remark["address"].as_str().expect("address").to_string();
     let archived_remark = jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            status: Some("archived".into()),
-            details: Some("no longer so".into()),
-            ..update_args(&remark)
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args(&remark),
+                json!({"status": "archived","details": "no longer so"}),
+            ),
+        )
         .await
         .expect("update_fact answers");
     assert_ne!(
@@ -590,10 +573,10 @@ async fn a_put_from_nobody_is_refused() {
     ensure(&jojobot, "document:alpha").await;
     let refused = put(
         &jojobot,
-        PutDocumentArgs {
-            sid: None,
-            ..put_args("document:alpha", "# One\n").await
-        },
+        with_args(
+            put_args("document:alpha", "# One\n").await,
+            json!({"sid": null}),
+        ),
     )
     .await;
     assert!(
@@ -617,11 +600,10 @@ async fn a_restore_without_a_moment_or_to_a_day_before_the_document_is_refused()
         (Some("# One\n\nbody\n"), Some("2026-09-15")),
         (None, Some("2026-07-01")),
     ] {
-        let args = PutDocumentArgs {
-            markdown: markdown.map(Into::into),
-            restore_to: restore_to.map(Into::into),
-            ..put_args("document:alpha", "").await
-        };
+        let args = with_args(
+            put_args("document:alpha", "").await,
+            json!({"markdown": markdown,"restore_to": restore_to}),
+        );
         let refused = blocked(&put(&jojobot, args).await);
         assert!(refused.to_string().contains("restore_to"), "{refused}");
     }
@@ -650,19 +632,7 @@ async fn the_documents_own_fields_ride_beside_the_text() {
     put_ok(&jojobot, "document:homer", "# One\n\nbody\n").await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("one_liner".to_string(), "Notes for the shop".to_string()),
-                    (
-                        "resource".to_string(),
-                        "https://example.test/notes".to_string(),
-                    ),
-                ]
-                .into(),
-            ),
-            ..capture_args("document:homer", "set the document's own fields")
-        },
+        with_args(capture_args("document:homer", "set the document's own fields"), json!({"sets": {"one_liner": "Notes for the shop", "resource": "https://example.test/notes"}})),
     )
     .await;
     let part = read_part(&jojobot, "document:homer", None).await;
@@ -678,12 +648,10 @@ async fn a_thing_that_is_not_a_document_is_refused_and_an_offset_past_the_end_is
     let jojobot = handler();
     ensure(&jojobot, "place:springfield").await;
     let refused = jojobot
-        .read_document(Parameters(ReadDocumentArgs {
-            document: "place:springfield".into(),
-            offset: None,
-            as_of: None,
-            sid: Some(TEST_SID.into()),
-        }))
+        .call(
+            "read_document",
+            json!({"document": "place:springfield","sid": TEST_SID}),
+        )
         .await
         .expect("read_document answers");
     blocked(&refused);
@@ -769,10 +737,10 @@ async fn address_of(jojobot: &Jojobot, document: &str, first_line: &str) -> Stri
 
 async fn move_section(jojobot: &Jojobot, address: &str, after: &str) -> Answer {
     jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            after: Some(after.into()),
-            ..update_args(address)
-        }))
+        .call(
+            "update_fact",
+            with_args(update_args(address), json!({"after": after})),
+        )
         .await
         .expect("update_fact answers")
 }
@@ -826,16 +794,10 @@ async fn a_section_addressed_by_a_former_handle_moves_behind_the_right_section()
     let one = address_of(&jojobot, "document:alpha", "# One").await;
     let three = address_of(&jojobot, "document:alpha", "# Three").await;
     jojobot
-        .rename_entity(Parameters(crate::memory::RenameEntityArgs {
-            request_id: None,
-            handle: "document:alpha".into(),
-            to: "document:beta".into(),
-            parent: None,
-            recorded_at: None,
-            override_token: None,
-            override_reason: None,
-            sid: Some(sid),
-        }))
+        .call(
+            "rename_entity",
+            json!({"handle": "document:alpha","to": "document:beta","sid": sid}),
+        )
         .await
         .expect("rename_entity answers");
 
@@ -863,13 +825,13 @@ async fn a_section_can_be_moved_and_edited_in_one_call() {
     let one = address_of(&jojobot, "document:alpha", "# One").await;
     let two = address_of(&jojobot, "document:alpha", "# Two").await;
     let answered = jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            after: Some(two),
-            find: Some("first".into()),
-            replace: Some("changed".into()),
-            field: Some("details".into()),
-            ..update_args(&one)
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args(&one),
+                json!({"after": two,"find": "first","replace": "changed","field": "details"}),
+            ),
+        )
         .await
         .expect("update_fact answers");
     assert_ne!(json_of(&answered)["status"], "blocked", "{answered:?}");
@@ -1024,10 +986,10 @@ async fn a_move_the_store_refuses_writes_none_of_it_and_sending_it_again_finishe
 
     store.refuse_after("document:alpha", 0);
     healthy
-        .update_fact(Parameters(UpdateFactArgs {
-            after: Some(last.clone()),
-            ..update_args(&big_head)
-        }))
+        .call(
+            "update_fact",
+            with_args(update_args(&big_head), json!({"after": last.clone()})),
+        )
         .await
         .expect_err("a store that refused is an error");
     store.lift();
@@ -1055,11 +1017,13 @@ async fn archiving_a_cut_sections_heading_takes_its_chunks_with_it() {
     let all = records(&jojobot, "document:alpha").await.len();
     let head = address_of(&jojobot, "document:alpha", "# Big").await;
     let archived = jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            status: Some("archived".into()),
-            details: Some("dropped".into()),
-            ..update_args(&head)
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args(&head),
+                json!({"status": "archived","details": "dropped"}),
+            ),
+        )
         .await
         .expect("update_fact answers");
     assert_ne!(json_of(&archived)["status"], "blocked", "{archived:?}");
@@ -1117,10 +1081,10 @@ async fn another_session_may_move_a_testimony_section_but_not_rewrite_it() {
     let wrote = json_of(
         &put(
             &jojobot,
-            PutDocumentArgs {
-                provenance: Some("testimony".into()),
-                ..put_args("document:alpha", "# One\n\nfirst\n\n# Two\n\nsecond\n").await
-            },
+            with_args(
+                put_args("document:alpha", "# One\n\nfirst\n\n# Two\n\nsecond\n").await,
+                json!({"provenance": "testimony"}),
+            ),
         )
         .await,
     );
@@ -1131,11 +1095,13 @@ async fn another_session_may_move_a_testimony_section_but_not_rewrite_it() {
 
     let moved = json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                after: Some(two.clone()),
-                sid: Some(other.clone()),
-                ..update_args(&one)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&one),
+                    json!({"after": two.clone(),"sid": other.clone()}),
+                ),
+            )
             .await
             .expect("update_fact answers"),
     );
@@ -1146,54 +1112,34 @@ async fn another_session_may_move_a_testimony_section_but_not_rewrite_it() {
     );
 
     let edited = jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            content: Some("# One, said otherwise".into()),
-            provenance: Some("inference".into()),
-            sid: Some(other.clone()),
-            ..update_args(&one)
-        }))
+        .call("update_fact", with_args(update_args(&one), json!({"content": "# One, said otherwise","provenance": "inference","sid": other.clone()})))
         .await
         .expect("update_fact answers");
     assert_eq!(blocked(&edited)["fix_by"], "change");
     let moved_and_edited = jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            after: Some(one.clone()),
-            content: Some("# Two, said otherwise".into()),
-            provenance: Some("inference".into()),
-            sid: Some(other.clone()),
-            ..update_args(&two)
-        }))
+        .call("update_fact", with_args(update_args(&two), json!({"after": one.clone(),"content": "# Two, said otherwise","provenance": "inference","sid": other.clone()})))
         .await
         .expect("update_fact answers");
     blocked(&moved_and_edited);
     for (what, args) in [
         (
             "fields",
-            UpdateFactArgs {
-                fields: Some([("order".to_string(), "a".to_string())].into()),
-                ..update_args(&one)
-            },
+            with_args(update_args(&one), json!({"fields": {"order": "a"}})),
         ),
         (
             "sets",
-            UpdateFactArgs {
-                sets: Some([("order".to_string(), "a".to_string())].into()),
-                ..update_args(&one)
-            },
+            with_args(update_args(&one), json!({"sets": {"order": "a"}})),
         ),
         (
             "clear_fields",
-            UpdateFactArgs {
-                clear_fields: Some(vec!["order".to_string()]),
-                ..update_args(&one)
-            },
+            with_args(update_args(&one), json!({"clear_fields": ["order"]})),
         ),
     ] {
         let refused = jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sid: Some(other.clone()),
-                ..args
-            }))
+            .call(
+                "update_fact",
+                with_args(args, json!({"sid": other.clone()})),
+            )
             .await
             .expect("update_fact answers");
         assert!(
@@ -1233,12 +1179,8 @@ async fn hit_on(jojobot: &Jojobot, thing: &str, first_line: &str) -> Hit {
         superseded_by: None,
     }
 }
-fn search_for_documents() -> SearchArgs {
-    SearchArgs {
-        query: Some("shop".into()),
-        sid: Some(TEST_SID.into()),
-        ..search_args()
-    }
+fn search_for_documents() -> serde_json::Value {
+    with_args(search_args(), json!({"query": "shop","sid": TEST_SID}))
 }
 /// **Hits on sections of one document are grouped under the best of them**, and
 /// each section hit says which document it is part of. An ordinary claim and the
@@ -1262,10 +1204,10 @@ async fn hits_on_sections_of_one_document_are_grouped_and_say_which_document() {
     capture_ok(&jojobot, capture_args("person:homer", "runs the shop")).await;
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some([("one_liner".to_string(), "Notes for the shop".to_string())].into()),
-            ..capture_args("document:alpha", "set the one liner")
-        },
+        with_args(
+            capture_args("document:alpha", "set the one liner"),
+            json!({"sets": {"one_liner": "Notes for the shop"}}),
+        ),
     )
     .await;
     spy.answer_with(vec![
@@ -1278,11 +1220,10 @@ async fn hits_on_sections_of_one_document_are_grouped_and_say_which_document() {
     ]);
     let body = json_of(
         &jojobot
-            .search(Parameters(SearchArgs {
-                limit: Some(6),
-                details: Some(true),
-                ..search_for_documents()
-            }))
+            .call(
+                "search",
+                with_args(search_for_documents(), json!({"limit": 6,"details": true})),
+            )
             .await
             .expect("search answers"),
     );
@@ -1339,7 +1280,7 @@ async fn a_section_hit_names_the_call_that_reads_the_whole_document() {
     ]);
     let body = json_of(
         &jojobot
-            .search(Parameters(search_for_documents()))
+            .call("search", search_for_documents())
             .await
             .expect("search answers"),
     );
@@ -1369,7 +1310,7 @@ async fn a_section_hit_names_the_call_that_reads_the_whole_document() {
     ]);
     let plain = json_of(
         &jojobot
-            .search(Parameters(search_for_documents()))
+            .call("search", search_for_documents())
             .await
             .expect("search answers"),
     );
@@ -1421,14 +1362,15 @@ async fn a_walk_by_the_returned_offsets_yields_each_hit_once_across_a_cut_throug
     loop {
         let body = json_of(
             &jojobot
-                .search(Parameters(SearchArgs {
-                    limit: Some(4),
-                    offset: Some(offset),
-                    // A section's body is its details, and the case needs them
-                    // long enough to push the ceiling.
-                    details: Some(true),
-                    ..search_for_documents()
-                }))
+                .call(
+                    "search",
+                    with_args(
+                        search_for_documents(),
+                        json!({"limit": 4,"offset": offset,// A section's body is its details, and the case needs them
+// long enough to push the ceiling.
+"details": true}),
+                    ),
+                )
                 .await
                 .expect("search answers"),
         );
@@ -1471,10 +1413,10 @@ async fn an_order_field_on_a_claim_that_is_no_document_makes_no_section() {
     let jojobot = handler_with(spy.clone());
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            fields: Some([("order".to_string(), "1".to_string())].into()),
-            ..capture_args("person:homer", "keeps an order of donuts")
-        },
+        with_args(
+            capture_args("person:homer", "keeps an order of donuts"),
+            json!({"fields": {"order": "1"}}),
+        ),
     )
     .await;
     spy.answer_with(vec![
@@ -1482,7 +1424,7 @@ async fn an_order_field_on_a_claim_that_is_no_document_makes_no_section() {
     ]);
     let body = json_of(
         &jojobot
-            .search(Parameters(search_for_documents()))
+            .call("search", search_for_documents())
             .await
             .expect("search answers"),
     );
@@ -1535,12 +1477,7 @@ async fn two_puts_after_the_same_section_mint_different_keys() {
 
     let after_anchor = |markdown: &'static str| {
         let anchor = anchor.clone();
-        async move {
-            PutDocumentArgs {
-                after: Some(anchor),
-                ..put_args(document, markdown).await
-            }
-        }
+        async move { with_args(put_args(document, markdown).await, json!({"after": anchor})) }
     };
     let left_args = after_anchor("# Left\n\nleft\n").await;
     let right_args = after_anchor("# Right\n\nright\n").await;
@@ -1626,16 +1563,10 @@ async fn placing_waits_per_document_and_never_across_documents() {
 /// Rename a document through the verb a caller uses.
 async fn rename_document(jojobot: &Jojobot, from: &str, to: &str) {
     jojobot
-        .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
-            request_id: None,
-            handle: from.into(),
-            to: to.into(),
-            parent: None,
-            recorded_at: None,
-            override_token: None,
-            override_reason: None,
-            sid: Some(TEST_SID.into()),
-        }))
+        .call(
+            "rename_entity",
+            json!({"handle": from,"to": to,"sid": TEST_SID}),
+        )
         .await
         .expect("rename_entity answers");
 }
@@ -1695,10 +1626,10 @@ async fn a_put_under_the_current_name_waits_for_the_lock_held_under_a_former_one
         .await
         .expect("the lock is taken");
 
-    let args = PutDocumentArgs {
-        after: Some(one),
-        ..put_args(current, "# Late\n\nl\n").await
-    };
+    let args = with_args(
+        put_args(current, "# Late\n\nl\n").await,
+        json!({"after": one}),
+    );
     let mut putting = std::pin::pin!(put(&b, args));
     let early = tokio::time::timeout(std::time::Duration::from_millis(200), &mut putting).await;
     assert!(early.is_err(), "a put went in while the document was held");
@@ -1719,28 +1650,17 @@ async fn two_puts_under_two_names_of_one_document_mint_different_keys() {
     let (a, b, memory) = two_connections();
     let (former, current) = ("document:homer", "document:krusty");
     put_ok(&a, former, "# Anchor\n\nanchor\n").await;
-    a.rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
-        request_id: None,
-        handle: former.into(),
-        to: current.into(),
-        parent: None,
-        recorded_at: None,
-        override_token: None,
-        override_reason: None,
-        sid: Some(TEST_SID.into()),
-    }))
+    a.call(
+        "rename_entity",
+        json!({"handle": former,"to": current,"sid": TEST_SID}),
+    )
     .await
     .expect("rename_entity answers");
     let anchor = address_of(&a, current, "# Anchor").await;
 
     let after_anchor = |document: &'static str, markdown: &'static str| {
         let anchor = anchor.clone();
-        async move {
-            PutDocumentArgs {
-                after: Some(anchor),
-                ..put_args(document, markdown).await
-            }
-        }
+        async move { with_args(put_args(document, markdown).await, json!({"after": anchor})) }
     };
     let left_args = after_anchor(current, "# Left\n\nleft\n").await;
     let right_args = after_anchor(former, "# Right\n\nright\n").await;
@@ -1856,10 +1776,10 @@ async fn a_put_lists_one_created_entry_per_section_it_wrote() {
     let more = json_of(
         &put(
             &jojobot,
-            PutDocumentArgs {
-                after: first["last"].as_str().map(str::to_string),
-                ..put_args("document:krusty", "# Three\n\nThe third part.\n").await
-            },
+            with_args(
+                put_args("document:krusty", "# Three\n\nThe third part.\n").await,
+                json!({"after": first["last"].as_str().map(str::to_string)}),
+            ),
         )
         .await,
     );
@@ -2026,12 +1946,10 @@ async fn a_section_resting_on_an_unstamped_write_is_named_as_one_the_read_could_
     let as_of = |jojobot: Jojobot| async move {
         json_of(
             &jojobot
-                .read_document(Parameters(ReadDocumentArgs {
-                    document: "document:homer".into(),
-                    offset: None,
-                    as_of: Some("2999-12-31".into()),
-                    sid: Some(TEST_SID.into()),
-                }))
+                .call(
+                    "read_document",
+                    json!({"document": "document:homer","as_of": "2999-12-31","sid": TEST_SID}),
+                )
                 .await
                 .expect("read_document answers"),
         )
@@ -2102,12 +2020,7 @@ async fn a_read_with_no_system_names_the_argument_of_the_verb_called() {
         if let Some(source) = source {
             args["source"] = source.into();
         }
-        let answer = json_of(
-            &jojobot
-                .put_document(Parameters(serde_json::from_value(args).unwrap()))
-                .await
-                .unwrap(),
-        );
+        let answer = json_of(&jojobot.call("put_document", args).await.unwrap());
         assert_eq!(answer["status"] == "blocked", source.is_none(), "{answer}");
         if source.is_none() {
             let text = answer.to_string();
@@ -2119,10 +2032,13 @@ async fn a_read_with_no_system_names_the_argument_of_the_verb_called() {
     }
     let answer = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                provenance: Some("observation".into()),
-                ..capture_args("alpha", "rigging")
-            }))
+            .call(
+                "capture",
+                with_args(
+                    capture_args("alpha", "rigging"),
+                    json!({"provenance": "observation"}),
+                ),
+            )
             .await
             .unwrap(),
     );

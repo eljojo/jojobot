@@ -5,8 +5,10 @@
 //! is one past the number the queued write took.
 
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::{capture_args, capture_ok, ensure};
+use serde_json::json;
 use std::time::Duration;
 
 const REQUEST: &str = "bot-request:theta";
@@ -32,17 +34,10 @@ async fn a_request_otto_manages(jojobot: &Jojobot) {
         .expect("the chart is placed");
     capture_ok(
         jojobot,
-        CaptureArgs {
-            sets: Some(
-                [
-                    ("target_bot".to_string(), "bot:lisa".to_string()),
-                    ("desired".to_string(), "running".to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(REQUEST, "the first spec")
-        },
+        with_args(
+            capture_args(REQUEST, "the first spec"),
+            json!({"sets": {"target_bot": "bot:lisa", "desired": "running"}}),
+        ),
     )
     .await;
 }
@@ -105,14 +100,13 @@ async fn a_capture_of_a_spec_is_numbered_after_a_write_queued_ahead() {
     lands_while_the_lock_is_held(
         &jojobot,
         REQUEST,
-        jojobot.capture(Parameters(CaptureArgs {
-            sets: Some(
-                [("desired".to_string(), "stopped".to_string())]
-                    .into_iter()
-                    .collect(),
+        jojobot.call(
+            "capture",
+            with_args(
+                capture_args(REQUEST, "stop it"),
+                json!({"sets": {"desired": "stopped"}}),
             ),
-            ..capture_args(REQUEST, "stop it")
-        })),
+        ),
     )
     .await;
     assert_eq!(history_of(&jojobot, REQUEST).await, ["1", "2", "3"]);
@@ -147,14 +141,10 @@ async fn a_served_capture_of_a_requests_spec_is_numbered_once_by_the_seam() {
 
     capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("desired".to_string(), "stopped".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args(REQUEST, "stop it")
-        },
+        with_args(
+            capture_args(REQUEST, "stop it"),
+            json!({"sets": {"desired": "stopped"}}),
+        ),
     )
     .await;
     assert_eq!(
@@ -172,11 +162,14 @@ async fn the_creation_of_a_request_is_numbered_by_the_writer() {
     lands_while_the_lock_is_held(
         &jojobot,
         "bot-request:alpha",
-        jojobot.add_entity(Parameters(args(serde_json::json!({
-            "kind": "bot-request", "handle": "alpha", "name": "Alpha asks",
-            "source": "user-named", "sid": TEST_SID,
-            "sets": {"target_bot": "bot:lisa", "desired": "running"},
-        })))),
+        jojobot.call(
+            "add_entity",
+            args(serde_json::json!({
+                "kind": "bot-request", "handle": "alpha", "name": "Alpha asks",
+                "source": "user-named", "sid": TEST_SID,
+                "sets": {"target_bot": "bot:lisa", "desired": "running"},
+            })),
+        ),
     )
     .await;
     assert_eq!(history_of(&jojobot, "bot-request:alpha").await, ["1"]);
@@ -188,10 +181,13 @@ async fn an_update_of_a_requests_spec_is_numbered_after_a_write_queued_ahead() {
     lands_while_the_lock_is_held(
         &jojobot,
         REQUEST,
-        jojobot.update_entity(Parameters(args(serde_json::json!({
-            "handle": REQUEST, "sid": TEST_SID,
-            "sets": {"desired": "stopped"},
-        })))),
+        jojobot.call(
+            "update_entity",
+            args(serde_json::json!({
+                "handle": REQUEST, "sid": TEST_SID,
+                "sets": {"desired": "stopped"},
+            })),
+        ),
     )
     .await;
     assert_eq!(history_of(&jojobot, REQUEST).await, ["1", "2", "3"]);
@@ -206,26 +202,18 @@ async fn a_request_with_a_merged_note(jojobot: &Jojobot, sid: &str) -> String {
     ensure(jojobot, "topic:tarps").await;
     let claim = capture_ok(
         jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("model".to_string(), "model-b".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("topic:tarps", "a model")
-        },
+        with_args(
+            capture_args("topic:tarps", "a model"),
+            json!({"sets": {"model": "model-b"}}),
+        ),
     )
     .await;
     let address = claim["address"].as_str().expect("an address").to_string();
     jojobot
-        .merge_entities(Parameters(crate::memory::merge_entities::MergeArgs {
-            request_id: None,
-            duplicate: "topic:tarps".into(),
-            survivor: REQUEST.into(),
-            reason: None,
-            recorded_at: None,
-            sid: Some(sid.to_string()),
-        }))
+        .call(
+            "merge_entities",
+            json!({"duplicate": "topic:tarps","survivor": REQUEST,"sid": sid.to_string()}),
+        )
         .await
         .expect("the merge answers");
     assert_eq!(
@@ -242,9 +230,12 @@ async fn taking_back_a_claim_through_its_merged_away_address_carries_the_next_ge
     let sid = writing_as(&jojobot);
     let address = a_request_with_a_merged_note(&jojobot, &sid).await;
     jojobot
-        .retract(Parameters(args(serde_json::json!({
-            "address": address, "reason": "written in error", "sid": TEST_SID,
-        }))))
+        .call(
+            "retract",
+            args(serde_json::json!({
+                "address": address, "reason": "written in error", "sid": TEST_SID,
+            })),
+        )
         .await
         .expect("the retraction answers");
     let fields = jojobot
@@ -274,27 +265,22 @@ async fn a_served_edit_of_a_requests_spec_is_numbered_once() {
     a_request_otto_manages(&jojobot).await;
     let claim = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("desired".to_string(), "stopped".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args(REQUEST, "stop it")
-        },
+        with_args(
+            capture_args(REQUEST, "stop it"),
+            json!({"sets": {"desired": "stopped"}}),
+        ),
     )
     .await;
     let address = claim["address"].as_str().expect("an address").to_string();
 
     jojobot
-        .update_fact(Parameters(crate::memory::UpdateFactArgs {
-            sets: Some(
-                [("desired".to_string(), "running".to_string())]
-                    .into_iter()
-                    .collect(),
+        .call(
+            "update_fact",
+            with_args(
+                crate::memory::testing::update_args(&address),
+                json!({"sets": {"desired": "running"}}),
             ),
-            ..crate::memory::testing::update_args(&address)
-        }))
+        )
         .await
         .expect("the edit answers");
 
@@ -318,14 +304,13 @@ async fn editing_a_claim_through_its_merged_away_address_carries_the_next_genera
     let sid = writing_as(&jojobot);
     let address = a_request_with_a_merged_note(&jojobot, &sid).await;
     jojobot
-        .update_fact(Parameters(crate::memory::UpdateFactArgs {
-            sets: Some(
-                [("model".to_string(), "model-c".to_string())]
-                    .into_iter()
-                    .collect(),
+        .call(
+            "update_fact",
+            with_args(
+                crate::memory::testing::update_args(&address),
+                json!({"sets": {"model": "model-c"}}),
             ),
-            ..crate::memory::testing::update_args(&address)
-        }))
+        )
         .await
         .expect("the edit answers");
     let fields = jojobot
@@ -350,14 +335,10 @@ async fn taking_back_a_spec_claim_writes_one_generation_claim() {
     a_request_otto_manages(&jojobot).await;
     let claim = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("desired".to_string(), "stopped".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args(REQUEST, "stop it")
-        },
+        with_args(
+            capture_args(REQUEST, "stop it"),
+            json!({"sets": {"desired": "stopped"}}),
+        ),
     )
     .await;
     let address = claim["address"].as_str().expect("an address").to_string();
@@ -370,9 +351,12 @@ async fn taking_back_a_spec_claim_writes_one_generation_claim() {
     };
     let before = writes().await;
     jojobot
-        .retract(Parameters(args(serde_json::json!({
-            "address": address, "reason": "written in error", "sid": TEST_SID,
-        }))))
+        .call(
+            "retract",
+            args(serde_json::json!({
+                "address": address, "reason": "written in error", "sid": TEST_SID,
+            })),
+        )
         .await
         .expect("the retraction answers");
     assert_eq!(writes().await, before + 1, "one claim carries the number");

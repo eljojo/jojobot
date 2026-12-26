@@ -953,91 +953,89 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
     use crate::session::testing::resumed;
+    use serde_json::json;
 
     use jojobot_domain::teaching::testing::InMemoryTeachings;
-    use rmcp::handler::server::wrapper::Parameters;
 
-    async fn capture_ok(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
-        ensure(jojobot, &args.subject).await;
-        if let Some(object) = args.object.as_deref() {
+    async fn capture_ok(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+        ensure(jojobot, args["subject"].as_str().expect("a subject")).await;
+        if let Some(object) = args["object"].as_str() {
             ensure(jojobot, object).await;
         }
-        let sid = args.sid.clone();
-        let answer = jojobot.capture(Parameters(args)).await.expect("capture ok");
+        let sid = args["sid"].as_str().map(str::to_string);
+        let answer = jojobot.call("capture", args).await.expect("capture ok");
         let body = delivered(jojobot, answer, sid.as_deref(), "capture").await;
         assert_ne!(body["status"], "blocked", "the guard blocked: {body}");
         body
     }
 
-    async fn capture_as(jojobot: &Jojobot, sid: &str, mut args: CaptureArgs) -> serde_json::Value {
-        args.sid = Some(sid.to_string());
+    async fn capture_as(
+        jojobot: &Jojobot,
+        sid: &str,
+        mut args: serde_json::Value,
+    ) -> serde_json::Value {
+        args["sid"] = serde_json::json!(sid.to_string());
         capture_ok(jojobot, args).await
     }
 
-    async fn updated(jojobot: &Jojobot, args: UpdateFactArgs) -> serde_json::Value {
-        let sid = args.sid.clone();
-        let answer = jojobot
-            .update_fact(Parameters(args))
-            .await
-            .expect("update ok");
+    async fn updated(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+        let sid = args["sid"].as_str().map(str::to_string);
+        let answer = jojobot.call("update_fact", args).await.expect("update ok");
         delivered(jojobot, answer, sid.as_deref(), "update_fact").await
     }
 
-    async fn added(jojobot: &Jojobot, mut args: AddEntityArgs) -> serde_json::Value {
-        let sid = args.sid.clone();
+    async fn added(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+        let sid = args["sid"].as_str().map(str::to_string);
         let mut input = serde_json::json!({
-            "kind": args.kind,
-            "handle": args.handle,
-            "name": args.name,
-            "source": args.source,
-            "aliases": args.aliases,
-            "crm": args.crm,
-            "boot": args.boot,
-            "parent": args.parent,
-            "root": args.root,
-            "sets": args.sets,
-            "override_token": args.override_token,
-            "override_reason": args.override_reason,
-            "request_id": args.request_id,
-            "sid": args.sid,
+            "kind": args["kind"],
+            "handle": args["handle"],
+            "name": args["name"],
+            "source": args["source"],
+            "aliases": args["aliases"],
+            "crm": args["crm"],
+            "boot": args["boot"],
+            "parent": args["parent"],
+            "root": args["root"],
+            "sets": args["sets"],
+            "override_token": args["override_token"],
+            "override_reason": args["override_reason"],
+            "request_id": args["request_id"],
+            "sid": args["sid"],
         });
         let input = input.as_object_mut().expect("creation arguments");
         input.retain(|_, value| !value.is_null());
-        args.receipt_input = Some(input.clone());
-        let answer = jojobot.add_entity(Parameters(args)).await.expect("add ok");
+        let answer = jojobot
+            .call_with_input("add_entity", args, input.clone())
+            .await
+            .expect("add ok");
         delivered(jojobot, answer, sid.as_deref(), "add_entity").await
     }
 
-    async fn recalled(jojobot: &Jojobot, args: RecallArgs) -> serde_json::Value {
-        let sid = args.sid.clone();
-        let answer = jojobot.recall(Parameters(args)).await.expect("recall ok");
+    async fn recalled(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+        let sid = args["sid"].as_str().map(str::to_string);
+        let answer = jojobot.call("recall", args).await.expect("recall ok");
         delivered(jojobot, answer, sid.as_deref(), "recall").await
     }
 
-    async fn searched(jojobot: &Jojobot, args: SearchArgs) -> serde_json::Value {
-        let sid = args.sid.clone();
-        let answer = jojobot.search(Parameters(args)).await.expect("search ok");
+    async fn searched(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+        let sid = args["sid"].as_str().map(str::to_string);
+        let answer = jojobot.call("search", args).await.expect("search ok");
         delivered(jojobot, answer, sid.as_deref(), "search").await
     }
 
-    async fn retracted(jojobot: &Jojobot, args: RetractArgs) -> serde_json::Value {
-        let sid = args.sid.clone();
-        let answer = jojobot.retract(Parameters(args)).await.expect("retract ok");
+    async fn retracted(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+        let sid = args["sid"].as_str().map(str::to_string);
+        let answer = jojobot.call("retract", args).await.expect("retract ok");
         delivered(jojobot, answer, sid.as_deref(), "retract").await
     }
 
     async fn journaled(jojobot: &Jojobot, sid: &str, entry: &str) -> serde_json::Value {
         let answer = jojobot
-            .journal(Parameters(crate::session::JournalArgs {
-                request_id: None,
-                working_on: None,
-                entry: entry.into(),
-                focus: None,
-                sid: sid.into(),
-            }))
+            .call("journal", json!({"entry": entry,"sid": sid}))
             .await
             .expect("journal ok");
         delivered(jojobot, answer, Some(sid), "journal").await
@@ -1057,7 +1055,7 @@ mod tests {
         use std::collections::BTreeSet;
         let jojobot = handler();
         jojobot
-            .add_entity(Parameters(add_args("work", "sigma", "Sigma")))
+            .call("add_entity", add_args("work", "sigma", "Sigma"))
             .await
             .expect("work");
         make_bot(&jojobot, "gamma").await;
@@ -1320,11 +1318,10 @@ mod tests {
             async move {
                 added(
                     &jojobot,
-                    AddEntityArgs {
-                        sid: Some(sid),
-                        sets: (!sets.is_empty()).then_some(sets),
-                        ..add_args(kind, slug, slug)
-                    },
+                    with_args(
+                        add_args(kind, slug, slug),
+                        json!({"sid": sid,"sets": (!sets.is_empty()).then_some(sets)}),
+                    ),
                 )
                 .await
             }
@@ -1370,11 +1367,10 @@ mod tests {
         let with_edge = capture_as(
             &jojobot,
             &sid,
-            CaptureArgs {
-                shape: Some("membership".into()),
-                object: Some("org:globex".into()),
-                ..capture_args("alpha", "rides with the club")
-            },
+            with_args(
+                capture_args("alpha", "rides with the club"),
+                json!({"shape": "membership","object": "org:globex"}),
+            ),
         )
         .await;
         assert!(
@@ -1388,11 +1384,10 @@ mod tests {
         let second_edge = capture_as(
             &jojobot,
             &sid,
-            CaptureArgs {
-                shape: Some("membership".into()),
-                object: Some("org:mr-plow".into()),
-                ..capture_args("alpha", "also sponsors mr plow")
-            },
+            with_args(
+                capture_args("alpha", "also sponsors mr plow"),
+                json!({"shape": "membership","object": "org:mr-plow"}),
+            ),
         )
         .await;
         assert!(
@@ -1422,12 +1417,10 @@ mod tests {
 
         let drawn = updated(
             &jojobot,
-            UpdateFactArgs {
-                sid: Some(sid.clone()),
-                shape: Some("membership".into()),
-                object: Some("org:globex".into()),
-                ..update_args(&address)
-            },
+            with_args(
+                update_args(&address),
+                json!({"sid": sid.clone(),"shape": "membership","object": "org:globex"}),
+            ),
         )
         .await;
         assert!(
@@ -1441,12 +1434,10 @@ mod tests {
 
         let redrawn = updated(
             &jojobot,
-            UpdateFactArgs {
-                sid: Some(sid.clone()),
-                shape: Some("membership".into()),
-                object: Some("org:mr-plow".into()),
-                ..update_args(&address)
-            },
+            with_args(
+                update_args(&address),
+                json!({"sid": sid.clone(),"shape": "membership","object": "org:mr-plow"}),
+            ),
         )
         .await;
         assert!(
@@ -1476,23 +1467,17 @@ mod tests {
         // with the domain has not happened yet.
         let edged = capture_ok(
             &jojobot,
-            CaptureArgs {
-                shape: Some("membership".into()),
-                object: Some("org:globex".into()),
-                ..capture_args("beta", "rides with the club")
-            },
+            with_args(
+                capture_args("beta", "rides with the club"),
+                json!({"shape": "membership","object": "org:globex"}),
+            ),
         )
         .await;
         let address = address_of(&edged);
 
         let content_only = updated(
             &jojobot,
-            UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                sid: Some(sid.clone()),
-                content: Some("rides with the club every week".into()),
-                ..update_args(&address)
-            },
+            with_args(update_args(&address), json!({"provenance": "inference","sid": sid.clone(),"content": "rides with the club every week"})),
         )
         .await;
         assert!(
@@ -1508,12 +1493,10 @@ mod tests {
         // edge-drawing write still teaches.
         let drawn = updated(
             &jojobot,
-            UpdateFactArgs {
-                sid: Some(sid.clone()),
-                shape: Some("membership".into()),
-                object: Some("org:mr-plow".into()),
-                ..update_args(&address)
-            },
+            with_args(
+                update_args(&address),
+                json!({"sid": sid.clone(),"shape": "membership","object": "org:mr-plow"}),
+            ),
         )
         .await;
         assert!(
@@ -1541,12 +1524,10 @@ mod tests {
 
         let drawn_by_update = updated(
             &jojobot,
-            UpdateFactArgs {
-                sid: Some(sid.clone()),
-                shape: Some("membership".into()),
-                object: Some("org:globex".into()),
-                ..update_args(&address)
-            },
+            with_args(
+                update_args(&address),
+                json!({"sid": sid.clone(),"shape": "membership","object": "org:globex"}),
+            ),
         )
         .await;
         assert!(
@@ -1561,11 +1542,10 @@ mod tests {
         let drawn_by_capture = capture_as(
             &jojobot,
             &sid,
-            CaptureArgs {
-                shape: Some("membership".into()),
-                object: Some("org:mr-plow".into()),
-                ..capture_args("alpha", "also sponsors mr plow")
-            },
+            with_args(
+                capture_args("alpha", "also sponsors mr plow"),
+                json!({"shape": "membership","object": "org:mr-plow"}),
+            ),
         )
         .await;
         assert!(
@@ -1591,10 +1571,13 @@ mod tests {
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "thing:kettle").await;
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                parent: Some("thing:kettle".into()),
-                ..add_args("rhythm", "descale", "descale")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("rhythm", "descale", "descale"),
+                    json!({"parent": "thing:kettle"}),
+                ),
+            )
             .await
             .expect("add ok");
 
@@ -1602,18 +1585,7 @@ mod tests {
         capture_as(
             &jojobot,
             &sid,
-            CaptureArgs {
-                sets: Some(
-                    [
-                        ("cadence_days".to_string(), "7".to_string()),
-                        ("advances_from".to_string(), "check_in_date".to_string()),
-                        ("counts_from".to_string(), "2026-08-01".to_string()),
-                    ]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..capture_args("rhythm:descale", "we should descale this regularly")
-            },
+            with_args(capture_args("rhythm:descale", "we should descale this regularly"), json!({"sets": {"cadence_days": "7", "advances_from": "check_in_date", "counts_from": "2026-08-01"}})),
         )
         .await;
 
@@ -1628,12 +1600,10 @@ mod tests {
 
         let archived = updated(
             &jojobot,
-            UpdateFactArgs {
-                sid: Some(sid.clone()),
-                status: Some("archived".into()),
-                details: Some("no longer relevant".into()),
-                ..update_args(&address)
-            },
+            with_args(
+                update_args(&address),
+                json!({"sid": sid.clone(),"status": "archived","details": "no longer relevant"}),
+            ),
         )
         .await;
         assert!(
@@ -1654,11 +1624,10 @@ mod tests {
         let address_two = address_of(&aside_two);
         let archived_again = updated(
             &jojobot,
-            UpdateFactArgs {
-                sid: Some(sid.clone()),
-                status: Some("archived".into()),
-                ..update_args(&address_two)
-            },
+            with_args(
+                update_args(&address_two),
+                json!({"sid": sid.clone(),"status": "archived"}),
+            ),
         )
         .await;
         assert!(
@@ -1680,10 +1649,13 @@ mod tests {
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "thing:kettle").await;
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                parent: Some("thing:kettle".into()),
-                ..add_args("rhythm", "water-the-fern", "water the fern")
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("rhythm", "water-the-fern", "water the fern"),
+                    json!({"parent": "thing:kettle"}),
+                ),
+            )
             .await
             .expect("add ok");
 
@@ -1697,11 +1669,10 @@ mod tests {
 
         let archived = updated(
             &jojobot,
-            UpdateFactArgs {
-                sid: Some(sid.clone()),
-                status: Some("archived".into()),
-                ..update_args(&address)
-            },
+            with_args(
+                update_args(&address),
+                json!({"sid": sid.clone(),"status": "archived"}),
+            ),
         )
         .await;
         assert!(
@@ -1727,11 +1698,10 @@ mod tests {
 
         let archived = updated(
             &jojobot,
-            UpdateFactArgs {
-                sid: Some(sid.clone()),
-                status: Some("archived".into()),
-                ..update_args(&address)
-            },
+            with_args(
+                update_args(&address),
+                json!({"sid": sid.clone(),"status": "archived"}),
+            ),
         )
         .await;
         assert!(
@@ -1761,18 +1731,7 @@ mod tests {
         capture_as(
             &jojobot,
             &sid,
-            CaptureArgs {
-                sets: Some(
-                    [
-                        ("cadence_days".to_string(), "7".to_string()),
-                        ("advances_from".to_string(), "check_in_date".to_string()),
-                        ("counts_from".to_string(), "2026-08-01".to_string()),
-                    ]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..capture_args("thing:kettle", "descale it regularly")
-            },
+            with_args(capture_args("thing:kettle", "descale it regularly"), json!({"sets": {"cadence_days": "7", "advances_from": "check_in_date", "counts_from": "2026-08-01"}})),
         )
         .await;
 
@@ -1795,11 +1754,10 @@ mod tests {
 
         let archived = updated(
             &jojobot,
-            UpdateFactArgs {
-                sid: Some(sid.clone()),
-                status: Some("archived".into()),
-                ..update_args(&address)
-            },
+            with_args(
+                update_args(&address),
+                json!({"sid": sid.clone(),"status": "archived"}),
+            ),
         )
         .await;
         assert!(
@@ -1818,25 +1776,21 @@ mod tests {
     async fn a_cadenced_rhythm_ready_for_a_check_in(jojobot: &Jojobot, handle: &str) {
         ensure(jojobot, "thing:kettle").await;
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                parent: Some("thing:kettle".into()),
-                ..add_args("rhythm", handle, handle)
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("rhythm", handle, handle),
+                    json!({"parent": "thing:kettle"}),
+                ),
+            )
             .await
             .expect("add ok");
         capture_ok(
             jojobot,
-            CaptureArgs {
-                sets: Some(
-                    [
-                        ("cadence_days".to_string(), "7".to_string()),
-                        ("advances_from".to_string(), "check_in_date".to_string()),
-                    ]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..capture_args(&format!("rhythm:{handle}"), "every week")
-            },
+            with_args(
+                capture_args(&format!("rhythm:{handle}"), "every week"),
+                json!({"sets": {"cadence_days": "7", "advances_from": "check_in_date"}}),
+            ),
         )
         .await;
     }
@@ -1857,12 +1811,10 @@ mod tests {
         let mistaken = capture_as(
             &jojobot,
             &sid,
-            CaptureArgs {
-                check_in: Some("ran".into()),
-                recorded_at: Some("2026-06-14".into()),
-                happened_at: Some("2026-06-10".into()),
-                ..capture_args("rhythm:descale", "did it a few days before logging it")
-            },
+            with_args(
+                capture_args("rhythm:descale", "did it a few days before logging it"),
+                json!({"check_in": "ran","recorded_at": "2026-06-14","happened_at": "2026-06-10"}),
+            ),
         )
         .await;
         assert!(
@@ -1877,12 +1829,10 @@ mod tests {
         let mistaken_again = capture_as(
             &jojobot,
             &sid,
-            CaptureArgs {
-                check_in: Some("ran".into()),
-                recorded_at: Some("2026-06-20".into()),
-                happened_at: Some("2026-06-18".into()),
-                ..capture_args("rhythm:water-the-fern", "same mix-up, a different loop")
-            },
+            with_args(
+                capture_args("rhythm:water-the-fern", "same mix-up, a different loop"),
+                json!({"check_in": "ran","recorded_at": "2026-06-20","happened_at": "2026-06-18"}),
+            ),
         )
         .await;
         assert!(
@@ -1908,11 +1858,10 @@ mod tests {
         let ordinary = capture_as(
             &jojobot,
             &sid,
-            CaptureArgs {
-                check_in: Some("ran".into()),
-                recorded_at: Some("2026-06-14".into()),
-                ..capture_args("rhythm:descale", "logged it the same day")
-            },
+            with_args(
+                capture_args("rhythm:descale", "logged it the same day"),
+                json!({"check_in": "ran","recorded_at": "2026-06-14"}),
+            ),
         )
         .await;
         assert!(
@@ -1939,15 +1888,13 @@ mod tests {
         let agreeing = capture_as(
             &jojobot,
             &sid,
-            CaptureArgs {
-                check_in: Some("ran".into()),
-                recorded_at: Some("2026-06-14".into()),
-                happened_at: Some("2026-06-14".into()),
-                ..capture_args(
+            with_args(
+                capture_args(
                     "rhythm:descale",
                     "logged it the same day, and said so twice",
-                )
-            },
+                ),
+                json!({"check_in": "ran","recorded_at": "2026-06-14","happened_at": "2026-06-14"}),
+            ),
         )
         .await;
         assert!(
@@ -1979,11 +1926,10 @@ mod tests {
 
         let created = added(
             &jojobot,
-            AddEntityArgs {
-                sid: Some(sid.clone()),
-                parent: Some("thing:kettle".into()),
-                ..add_args("rhythm", "descale", "descale")
-            },
+            with_args(
+                add_args("rhythm", "descale", "descale"),
+                json!({"sid": sid.clone(),"parent": "thing:kettle"}),
+            ),
         )
         .await;
         assert!(
@@ -1997,28 +1943,19 @@ mod tests {
         capture_as(
             &jojobot,
             &sid,
-            CaptureArgs {
-                sets: Some(
-                    [
-                        ("cadence_days".to_string(), "7".to_string()),
-                        ("advances_from".to_string(), "check_in_date".to_string()),
-                    ]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..capture_args("rhythm:descale", "every week")
-            },
+            with_args(
+                capture_args("rhythm:descale", "every week"),
+                json!({"sets": {"cadence_days": "7", "advances_from": "check_in_date"}}),
+            ),
         )
         .await;
         let checked_in = capture_as(
             &jojobot,
             &sid,
-            CaptureArgs {
-                check_in: Some("ran".into()),
-                recorded_at: Some("2026-06-14".into()),
-                happened_at: Some("2026-06-10".into()),
-                ..capture_args("rhythm:descale", "did it a few days before logging it")
-            },
+            with_args(
+                capture_args("rhythm:descale", "did it a few days before logging it"),
+                json!({"check_in": "ran","recorded_at": "2026-06-14","happened_at": "2026-06-10"}),
+            ),
         )
         .await;
         assert!(
@@ -2041,11 +1978,13 @@ mod tests {
         let sid = booted(&jojobot, "gamma").await;
 
         let empty = jojobot
-            .search(rmcp::handler::server::wrapper::Parameters(SearchArgs {
-                query: Some("nothing here matches anything".into()),
-                sid: Some(sid.clone()),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(
+                    search_args(),
+                    json!({"query": "nothing here matches anything","sid": sid.clone()}),
+                ),
+            )
             .await
             .expect("search ok");
         let empty = delivered(&jojobot, empty, Some(&sid), "search").await;
@@ -2094,11 +2033,10 @@ mod tests {
 
         let first = searched(
             &jojobot,
-            SearchArgs {
-                query: Some("plays go".into()),
-                sid: Some(sid.clone()),
-                ..search_args()
-            },
+            with_args(
+                search_args(),
+                json!({"query": "plays go","sid": sid.clone()}),
+            ),
         )
         .await;
         let taught_first = first["teaching"]
@@ -2125,11 +2063,10 @@ mod tests {
 
         let second = searched(
             &jojobot,
-            SearchArgs {
-                query: Some("plays go".into()),
-                sid: Some(sid.clone()),
-                ..search_args()
-            },
+            with_args(
+                search_args(),
+                json!({"query": "plays go","sid": sid.clone()}),
+            ),
         )
         .await;
         if taught_first {
@@ -2188,11 +2125,13 @@ mod tests {
             .expect("not blocked");
 
         let without_facts = jojobot
-            .recall(rmcp::handler::server::wrapper::Parameters(RecallArgs {
-                facts: None,
-                sid: Some(sid.clone()),
-                ..recall_args("person:alpha")
-            }))
+            .call(
+                "recall",
+                with_args(
+                    recall_args("person:alpha"),
+                    json!({"facts": null,"sid": sid.clone()}),
+                ),
+            )
             .await
             .expect("recall ok");
         let without_facts = delivered(&jojobot, without_facts, Some(&sid), "recall").await;
@@ -2202,10 +2141,10 @@ mod tests {
         );
 
         let with_facts = jojobot
-            .recall(rmcp::handler::server::wrapper::Parameters(RecallArgs {
-                sid: Some(sid.clone()),
-                ..recall_args("person:alpha")
-            }))
+            .call(
+                "recall",
+                with_args(recall_args("person:alpha"), json!({"sid": sid.clone()})),
+            )
             .await
             .expect("recall ok");
         let with_facts = delivered(&jojobot, with_facts, Some(&sid), "recall").await;
@@ -2217,10 +2156,10 @@ mod tests {
         );
 
         let again = jojobot
-            .recall(rmcp::handler::server::wrapper::Parameters(RecallArgs {
-                sid: Some(sid.clone()),
-                ..recall_args("person:alpha")
-            }))
+            .call(
+                "recall",
+                with_args(recall_args("person:alpha"), json!({"sid": sid.clone()})),
+            )
             .await
             .expect("recall ok");
         let again = delivered(&jojobot, again, Some(&sid), "recall").await;
@@ -2284,16 +2223,7 @@ mod tests {
         let read = |handle: &'static str| {
             let jojobot = &jojobot;
             let sid = sid.clone();
-            async move {
-                recalled(
-                    jojobot,
-                    RecallArgs {
-                        sid: Some(sid),
-                        ..recall_args(handle)
-                    },
-                )
-                .await
-            }
+            async move { recalled(jojobot, with_args(recall_args(handle), json!({"sid": sid}))).await }
         };
         let today_only = read("person:beta").await;
         assert!(
@@ -2318,10 +2248,7 @@ mod tests {
             .to_string();
         let first_of_earlier = recalled(
             &jojobot,
-            RecallArgs {
-                sid: Some(other),
-                ..recall_args("person:alpha")
-            },
+            with_args(recall_args("person:alpha"), json!({"sid": other})),
         )
         .await;
         let count = |answer: &serde_json::Value| answer["teaching"].as_array().map_or(0, Vec::len);
@@ -2400,12 +2327,10 @@ mod tests {
             async move {
                 recalled(
                     jojobot,
-                    RecallArgs {
-                        sid: Some(sid),
-                        limit: Some(1),
-                        offset: Some(offset),
-                        ..recall_args("person:alpha")
-                    },
+                    with_args(
+                        recall_args("person:alpha"),
+                        json!({"sid": sid,"limit": 1,"offset": offset}),
+                    ),
                 )
                 .await
             }
@@ -2481,17 +2406,7 @@ mod tests {
         let read = |sid: &str| {
             let jojobot = &jojobot;
             let sid = sid.to_string();
-            async move {
-                recalled(
-                    jojobot,
-                    RecallArgs {
-                        sid: Some(sid),
-                        subject: Some("person:alpha".into()),
-                        ..Default::default()
-                    },
-                )
-                .await
-            }
+            async move { recalled(jojobot, json!({"sid": sid,"subject": "person:alpha"})).await }
         };
         let taught = |answer: &serde_json::Value| {
             answer["teaching"]
@@ -2728,13 +2643,7 @@ mod tests {
         // else.
         let retracted = retracted(
             &jojobot,
-            crate::memory::RetractArgs {
-                request_id: None,
-                address: "person:alpha#f1".into(),
-                reason: Some("never happened".into()),
-                recorded_at: None,
-                sid: Some(sid.clone()),
-            },
+            json!({"address": "person:alpha#f1","reason": "never happened","sid": sid.clone()}),
         )
         .await;
         assert_eq!(
@@ -2818,14 +2727,7 @@ mod tests {
         let (jojobot, sid) = a_seeded_fact_handler().await;
 
         let edited = jojobot
-            .update_fact(rmcp::handler::server::wrapper::Parameters(
-                crate::memory::UpdateFactArgs {
-                    provenance: Some("inference".to_string()),
-                    content: Some("plays go on weekends".into()),
-                    sid: Some(sid.clone()),
-                    ..update_args("person:alpha#f1")
-                },
-            ))
+            .call("update_fact", with_args(update_args("person:alpha#f1"), json!({"provenance": "inference","content": "plays go on weekends","sid": sid.clone()})))
             .await
             .expect("update ok");
         let edited = delivered(&jojobot, edited, Some(&sid), "update_fact").await;
@@ -2843,15 +2745,10 @@ mod tests {
         let (jojobot, sid) = a_seeded_fact_handler().await;
 
         let retracted = jojobot
-            .retract(rmcp::handler::server::wrapper::Parameters(
-                crate::memory::RetractArgs {
-                    request_id: None,
-                    address: "person:alpha#f1".into(),
-                    reason: Some("never happened".into()),
-                    recorded_at: None,
-                    sid: Some(sid.clone()),
-                },
-            ))
+            .call(
+                "retract",
+                json!({"address": "person:alpha#f1","reason": "never happened","sid": sid.clone()}),
+            )
             .await
             .expect("retract ok");
         let retracted = delivered(&jojobot, retracted, Some(&sid), "retract").await;
@@ -2872,16 +2769,7 @@ mod tests {
         ensure(&jojobot, "person:milhouse").await;
 
         let merged = jojobot
-            .merge_entities(rmcp::handler::server::wrapper::Parameters(
-                crate::memory::merge_entities::MergeArgs {
-                    request_id: None,
-                    duplicate: "person:milhouse".into(),
-                    survivor: "person:alpha".into(),
-                    reason: Some("same person".into()),
-                    recorded_at: None,
-                    sid: Some(sid.clone()),
-                },
-            ))
+            .call("merge_entities", json!({"duplicate": "person:milhouse","survivor": "person:alpha","reason": "same person","sid": sid.clone()}))
             .await
             .expect("merge ok");
         let merged = delivered(&jojobot, merged, Some(&sid), "merge_entities").await;
@@ -2906,10 +2794,10 @@ mod tests {
 
         let person = added(
             &jojobot,
-            AddEntityArgs {
-                sid: Some(sid.clone()),
-                ..add_args("person", "alpha", "Alpha")
-            },
+            with_args(
+                add_args("person", "alpha", "Alpha"),
+                json!({"sid": sid.clone()}),
+            ),
         )
         .await;
         assert!(
@@ -2919,21 +2807,20 @@ mod tests {
 
         let parent = added(
             &jojobot,
-            AddEntityArgs {
-                sid: Some(sid.clone()),
-                ..add_args("thing", "kettle", "Kettle")
-            },
+            with_args(
+                add_args("thing", "kettle", "Kettle"),
+                json!({"sid": sid.clone()}),
+            ),
         )
         .await;
         assert_ne!(parent["status"], "blocked", "{parent}");
 
         let first = added(
             &jojobot,
-            AddEntityArgs {
-                parent: Some("thing:kettle".into()),
-                sid: Some(sid.clone()),
-                ..add_args("rhythm", "descale", "Descale")
-            },
+            with_args(
+                add_args("rhythm", "descale", "Descale"),
+                json!({"parent": "thing:kettle","sid": sid.clone()}),
+            ),
         )
         .await;
         assert!(
@@ -2946,11 +2833,10 @@ mod tests {
 
         let second = added(
             &jojobot,
-            AddEntityArgs {
-                parent: Some("thing:kettle".into()),
-                sid: Some(sid),
-                ..add_args("rhythm", "water-the-fern", "Water The Fern")
-            },
+            with_args(
+                add_args("rhythm", "water-the-fern", "Water The Fern"),
+                json!({"parent": "thing:kettle","sid": sid}),
+            ),
         )
         .await;
         assert!(
@@ -3018,11 +2904,7 @@ mod tests {
         let sid = booted(&jojobot, "gamma").await;
 
         let mut args = capture_args("alpha", "plays go");
-        args.fields = Some(
-            [("status".to_string(), "retired".to_string())]
-                .into_iter()
-                .collect(),
-        );
+        args["fields"] = serde_json::json!({"status": "retired".to_string()});
         let shadowing = capture_as(&jojobot, &sid, args).await;
         let teaching = shadowing["teaching"]
             .as_array()
@@ -3040,11 +2922,7 @@ mod tests {
         );
 
         let mut second_args = capture_args("alpha", "also plays chess");
-        second_args.fields = Some(
-            [("status".to_string(), "retired".to_string())]
-                .into_iter()
-                .collect(),
-        );
+        second_args["fields"] = serde_json::json!({"status": "retired".to_string()});
         let second = capture_as(&jojobot, &sid, second_args).await;
         assert!(
             !second["teaching"]
@@ -3057,11 +2935,7 @@ mod tests {
         );
 
         let mut plain_args = capture_args("alpha", "and also poker");
-        plain_args.fields = Some(
-            [("favourite_suit".to_string(), "spades".to_string())]
-                .into_iter()
-                .collect(),
-        );
+        plain_args["fields"] = serde_json::json!({"favourite_suit": "spades".to_string()});
         let plain = capture_as(&jojobot, &sid, plain_args).await;
         assert!(
             !plain["teaching"]
@@ -3133,10 +3007,10 @@ mod tests {
         );
 
         let amended = jojobot
-            .amend_journal(Parameters(crate::session::AmendJournalArgs {
-                entry: "found two things".into(),
-                sid: sid.clone(),
-            }))
+            .call(
+                "amend_journal",
+                json!({"entry": "found two things","sid": sid.clone()}),
+            )
             .await
             .expect("amend ok");
         let amended = delivered(&jojobot, amended, Some(&sid), "amend_journal").await;
@@ -3171,11 +3045,7 @@ mod tests {
         let sid = booted(&jojobot, "gamma").await;
 
         let mut args = capture_args("alpha", "plays go");
-        args.fields = Some(
-            [("provenance".to_string(), "testimony".to_string())]
-                .into_iter()
-                .collect(),
-        );
+        args["fields"] = serde_json::json!({"provenance": "testimony".to_string()});
         let shadowing = capture_as(&jojobot, &sid, args).await;
         let teaching = shadowing["teaching"]
             .as_array()
@@ -3214,11 +3084,7 @@ mod tests {
         );
 
         let mut column = capture_args("work:sigma", "the piece is under way");
-        column.fields = Some(
-            [("status".to_string(), "now".to_string())]
-                .into_iter()
-                .collect(),
-        );
+        column["fields"] = serde_json::json!({"status": "now".to_string()});
         let column = capture_as(&jojobot, &sid, column).await;
         assert!(
             !column["teaching"]
@@ -3231,11 +3097,7 @@ mod tests {
         );
 
         let mut shadow = capture_args("work:sigma", "the piece has a note");
-        shadow.fields = Some(
-            [("provenance".to_string(), "testimony".to_string())]
-                .into_iter()
-                .collect(),
-        );
+        shadow["fields"] = serde_json::json!({"provenance": "testimony".to_string()});
         let shadow = capture_as(&jojobot, &sid, shadow).await;
         assert!(
             shadow["teaching"]

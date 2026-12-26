@@ -1,8 +1,9 @@
 //! **A batch is judged against the list's record ceiling as a whole** (rule 498).
 
-use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
+use serde_json::json;
 
 /// **Five entries on a list that holds three are refused together and none lands.**
 /// The check pass of a batch must see the ceiling the write path enforces, or the
@@ -13,30 +14,20 @@ async fn a_batch_past_the_lists_record_ceiling_lands_nothing() {
     ensure(&jojobot, "list:homer-chores").await;
     let ceiling = capture_ok(
         &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [("record_capacity".to_string(), "3".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..capture_args("list:homer-chores", "the list holds three")
-        },
+        with_args(
+            capture_args("list:homer-chores", "the list holds three"),
+            json!({"sets": {"record_capacity": "3"}}),
+        ),
     )
     .await;
     assert_ne!(ceiling["status"], "blocked", "{ceiling}");
 
     let answer = json_of(
         &jojobot
-            .capture(Parameters(CaptureArgs {
-                content: String::new(),
-                entries: Some(
-                    ["mow", "rake", "weed", "prune", "water"]
+            .call("capture", with_args(capture_args("list:homer-chores", ""), json!({"content": String::new(),"entries": (["mow", "rake", "weed", "prune", "water"]
                         .iter()
-                        .map(|text| crate::memory::capture::EntryItem::Text(text.to_string()))
-                        .collect(),
-                ),
-                ..capture_args("list:homer-chores", "")
-            }))
+                        .map(|text| text.to_string())
+                        .collect::<Vec<_>>())})))
             .await
             .expect("capture answers"),
     );
@@ -45,10 +36,10 @@ async fn a_batch_past_the_lists_record_ceiling_lands_nothing() {
 
     let read = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                facts: Some(true),
-                ..recall_args("list:homer-chores")
-            }))
+            .call(
+                "recall",
+                with_args(recall_args("list:homer-chores"), json!({"facts": true})),
+            )
             .await
             .expect("recall ok"),
     );

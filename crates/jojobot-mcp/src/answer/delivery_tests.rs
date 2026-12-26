@@ -1,6 +1,7 @@
 //! Native candidates, call-end selection and served delivery contracts.
 
 use crate::harness::TEST_SID;
+use crate::harness::with_args;
 use crate::memory::testing::{capture_args, capture_ok, ensure};
 use rmcp::model::CallToolRequestParams;
 use rmcp::model::{ClientCapabilities, ClientInfo, Implementation, ProtocolVersion};
@@ -231,7 +232,6 @@ async fn alias_write_native(count: usize, folded: bool) {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning};
     use jojobot_domain::memory::{EntityId, NewEntity};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (handler, _) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -298,10 +298,7 @@ async fn alias_write_native(count: usize, folded: bool) {
     }))
     .unwrap();
     let body = async {
-        let result = handler
-            .archive_entity(Parameters(serde_json::from_value(args).unwrap()))
-            .await
-            .unwrap();
+        let result = handler.call("archive_entity", args).await.unwrap();
         let candidates = result.candidates();
         assert_ne!(candidates["status"], "blocked", "{candidates}");
         assert_eq!(candidates["id"], stored.id.as_str(), "{candidates}");
@@ -564,16 +561,12 @@ async fn s5_recall_with_budget(
 ) -> Value {
     use crate::harness::json_of;
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
     let request: CallToolRequestParams =
         serde_json::from_value(json!({"name": "recall", "arguments": args})).unwrap();
     async {
         CALL_BUDGET
             .scope(TokenSaving::with_budget(budget), async {
-                let answered = handler
-                    .recall(Parameters(serde_json::from_value(args.clone()).unwrap()))
-                    .await
-                    .unwrap();
+                let answered = handler.call("recall", args.clone()).await.unwrap();
                 let answered = finished(handler, answered, &request, args["sid"].as_str()).await;
                 let crate::CallToolResponse::Complete(result) = answered else {
                     panic!("recall completes");
@@ -657,7 +650,6 @@ async fn s6_document_keeps_native_sections_until_final_selection() {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (handler, _) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -693,10 +685,7 @@ async fn s6_document_keeps_native_sections_until_final_selection() {
                         ceiling: 1,
                     }),
                     async {
-                        let result = handler
-                            .read_document(Parameters(serde_json::from_value(args).unwrap()))
-                            .await
-                            .unwrap();
+                        let result = handler.call("read_document", args).await.unwrap();
                         let candidates = result.candidates();
                         assert_eq!(
                             candidates["addresses"],
@@ -742,7 +731,6 @@ async fn retirement_native_core(batch: bool) {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning, send};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (handler, _) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -772,10 +760,7 @@ async fn retirement_native_core(batch: bool) {
                     ceiling: 1,
                 }),
                 async {
-                    let result = handler
-                        .mark_processed(Parameters(serde_json::from_value(args).unwrap()))
-                        .await
-                        .unwrap();
+                    let result = handler.call("mark_processed", args).await.unwrap();
                     let candidates = result.candidates();
                     if batch {
                         assert_eq!(candidates["processed"], 2, "{candidates}");
@@ -836,7 +821,6 @@ async fn s6_mail_poll_keeps_native_core_until_final_selection() {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (handler, _) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -853,10 +837,7 @@ async fn s6_mail_poll_keeps_native_core_until_final_selection() {
                     ceiling: 1,
                 }),
                 async {
-                    let result = handler
-                        .read_mailbox(Parameters(serde_json::from_value(args).unwrap()))
-                        .await
-                        .unwrap();
+                    let result = handler.call("read_mailbox", args).await.unwrap();
                     let candidates = result.candidates();
                     assert_eq!(candidates["counts"]["new"], 0, "{candidates}");
                     assert!(
@@ -890,7 +871,6 @@ async fn s6_recall_held_finish_spends_the_declared_ceiling() {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     async fn recall(handler: &crate::Jojobot, reader: &str, budget: Budget, reship: bool) -> Value {
         let args = json!({"sid": reader, "kind": "thing", "reship": reship});
@@ -901,10 +881,7 @@ async fn s6_recall_held_finish_spends_the_declared_ceiling() {
         async {
             CALL_BUDGET
                 .scope(TokenSaving::with_budget(budget), async {
-                    let answered = handler
-                        .recall(Parameters(serde_json::from_value(args).unwrap()))
-                        .await
-                        .unwrap();
+                    let answered = handler.call("recall", args).await.unwrap();
 
                     let answered = finished(handler, answered, &request, Some(reader)).await;
                     let crate::CallToolResponse::Complete(result) = answered else {
@@ -972,7 +949,6 @@ async fn s6_recall_held_finish_spends_the_declared_ceiling() {
 
 async fn s6_slug_minting_boundary(rename: bool) {
     use crate::harness::{json_of, writing_as};
-    use rmcp::handler::server::wrapper::Parameters;
 
     for width in [64, 65] {
         let handler = crate::harness::handler();
@@ -983,23 +959,23 @@ async fn s6_slug_minting_boundary(rename: bool) {
         let result = if rename {
             ensure(&handler, "thing:alpha").await;
             handler
-                .rename_entity(Parameters(
-                    serde_json::from_value(json!({
+                .call(
+                    "rename_entity",
+                    json!({
                         "sid": sid, "handle": "thing:alpha", "to": target,
-                    }))
-                    .unwrap(),
-                ))
+                    }),
+                )
                 .await
                 .unwrap()
         } else {
             handler
-                .add_entity(Parameters(
-                    serde_json::from_value(json!({
+                .call(
+                    "add_entity",
+                    json!({
                         "sid": sid, "kind": "thing", "handle": slug,
                         "name": "Alpha", "source": "fixture",
-                    }))
-                    .unwrap(),
-                ))
+                    }),
+                )
                 .await
                 .unwrap()
         };
@@ -1030,7 +1006,6 @@ async fn s6_slug_rename_entity_accepts_64_and_refuses_65() {
 async fn s6_status_widest_covers_all_entrants_at_the_slug_limit() {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning, send};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (handler, _) = mailbox_world();
     let prefix = "contract-";
@@ -1070,12 +1045,12 @@ async fn s6_status_widest_covers_all_entrants_at_the_slug_limit() {
         send(&handler, &caller, &author, "alpha").await;
     }
     let delivered = handler
-        .read_mailbox(Parameters(
-            serde_json::from_value(json!({
+        .call(
+            "read_mailbox",
+            json!({
                 "sid": reader,
-            }))
-            .unwrap(),
-        ))
+            }),
+        )
         .await
         .unwrap();
     assert_eq!(json_of(&delivered)["count"], 20);
@@ -1108,7 +1083,6 @@ async fn s6_records_keep_native_candidates_until_final_selection() {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (handler, _) = mailbox_world();
     let writer = owning(&handler, "gamma").await;
@@ -1144,10 +1118,7 @@ async fn s6_records_keep_native_candidates_until_final_selection() {
                     ceiling: 1,
                 }),
                 async {
-                    let result = handler
-                        .recall(Parameters(serde_json::from_value(args).unwrap()))
-                        .await
-                        .unwrap();
+                    let result = handler.call("recall", args).await.unwrap();
                     let candidates = result.candidates();
                     assert_eq!(
                         candidates["records"].as_array().map(Vec::len),
@@ -1185,7 +1156,6 @@ async fn s6_search_keeps_native_candidates_until_final_selection() {
     use crate::mailboxes::testing::{mailbox_world, owning};
     use crate::settings::{CALL_BUDGET, TokenSaving};
     use jojobot_adapters::search::Retrieval;
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (mut handler, world) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -1194,10 +1164,10 @@ async fn s6_search_keeps_native_candidates_until_final_selection() {
         ensure(&handler, subject).await;
         let claim = capture_ok(
             &handler,
-            crate::CaptureArgs {
-                sid: Some(reader.clone()),
-                ..capture_args(subject, &format!("kiln {}", "x".repeat(400)))
-            },
+            with_args(
+                capture_args(subject, &format!("kiln {}", "x".repeat(400))),
+                json!({"sid": reader.clone()}),
+            ),
         )
         .await;
         addresses.insert(claim["address"].as_str().unwrap().to_string());
@@ -1233,10 +1203,7 @@ async fn s6_search_keeps_native_candidates_until_final_selection() {
                     ceiling: 1,
                 }),
                 async {
-                    let result = handler
-                        .search(Parameters(serde_json::from_value(args).unwrap()))
-                        .await
-                        .unwrap();
+                    let result = handler.call("search", args).await.unwrap();
                     let candidates = result.candidates();
                     assert_eq!(
                         candidates["results"].as_array().map(Vec::len),
@@ -1274,7 +1241,6 @@ async fn s6_inventory_fits_native_candidates_after_collapse() {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     async fn inventory(
         handler: &crate::Jojobot,
@@ -1290,10 +1256,7 @@ async fn s6_inventory_fits_native_candidates_after_collapse() {
         async {
             CALL_BUDGET
                 .scope(TokenSaving::with_budget(budget), async {
-                    let answered = handler
-                        .list_entities(Parameters(serde_json::from_value(args).unwrap()))
-                        .await
-                        .unwrap();
+                    let answered = handler.call("list_entities", args).await.unwrap();
 
                     let answered = finished(handler, answered, &request, Some(reader)).await;
                     let crate::CallToolResponse::Complete(result) = answered else {
@@ -1414,7 +1377,6 @@ async fn s6_mail_notice_is_measured_and_acknowledged_with_the_final_answer() {
     use crate::mailboxes::testing::{mailbox_world, owning, send};
     use crate::seen::{Held, Version};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (mut handler, world) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -1423,9 +1385,10 @@ async fn s6_mail_notice_is_measured_and_acknowledged_with_the_final_answer() {
     let id = sent["id"].as_str().unwrap();
     served(&handler, "list_sent", json!({"sid": reader})).await;
     let processed = handler
-        .mark_processed(Parameters(
-            serde_json::from_value(json!({"sid": recipient, "message_id": id})).unwrap(),
-        ))
+        .call(
+            "mark_processed",
+            json!({"sid": recipient, "message_id": id}),
+        )
         .await
         .unwrap();
     assert_eq!(json_of(&processed)["state"], "processed");
@@ -1458,10 +1421,7 @@ async fn s6_mail_notice_is_measured_and_acknowledged_with_the_final_answer() {
     }))
     .unwrap();
     let body = async {
-        let answered = handler
-            .read_mailbox(Parameters(serde_json::from_value(args).unwrap()))
-            .await
-            .unwrap();
+        let answered = handler.call("read_mailbox", args).await.unwrap();
         let before = mail_reads.reads();
         let answered = CALL_BUDGET
             .scope(
@@ -1523,7 +1483,6 @@ async fn s6_mail_notice_holds_only_the_selected_delivery_candidates() {
     use crate::mailboxes::testing::{mailbox_world, owning, send};
     use crate::seen::{Held, Version};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (mut handler, world) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -1558,10 +1517,7 @@ async fn s6_mail_notice_holds_only_the_selected_delivery_candidates() {
     }))
     .unwrap();
     let body = async {
-        let result = handler
-            .read_mailbox(Parameters(serde_json::from_value(args).unwrap()))
-            .await
-            .unwrap();
+        let result = handler.call("read_mailbox", args).await.unwrap();
         let candidates = result.candidates();
         assert_eq!(candidates["messages"].as_array().map(Vec::len), Some(2));
         let answered = result;
@@ -1650,7 +1606,6 @@ async fn s6_read_message_native(history: bool, peek: bool) {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning, send};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (mut handler, world) = mailbox_world();
     let author = owning(&handler, "otto").await;
@@ -1681,10 +1636,7 @@ async fn s6_read_message_native(history: bool, peek: bool) {
                     ceiling: 1,
                 }),
                 async {
-                    let result = handler
-                        .read_message(Parameters(serde_json::from_value(args).unwrap()))
-                        .await
-                        .unwrap();
+                    let result = handler.call("read_message", args).await.unwrap();
                     let preview = result.candidates();
                     assert_ne!(preview["status"], "blocked", "{preview}");
                     assert_eq!(preview["id"], sent["id"], "{preview}");
@@ -1772,7 +1724,6 @@ async fn charter_selection(keep: bool) {
     use crate::answer::compose::Budget;
     use crate::mailboxes::testing::{mailbox_world, owning};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use rmcp::handler::server::wrapper::Parameters;
 
     let (handler, _) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -1809,7 +1760,7 @@ async fn charter_selection(keep: bool) {
     }))
     .expect("recall arguments");
     let native = CALL_BUDGET
-        .scope(setting, handler.recall(Parameters(args)))
+        .scope(setting, handler.call("recall", args))
         .await
         .expect("recall answers");
     let candidates = native.candidates();

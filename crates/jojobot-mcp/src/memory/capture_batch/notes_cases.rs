@@ -13,13 +13,15 @@
 //! fold.
 
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
+use serde_json::json;
 
-async fn capture_delivered(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
-    let sid = args.sid.clone();
+async fn capture_delivered(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+    let sid = args["sid"].as_str().map(str::to_string);
     let answer = jojobot
-        .capture(Parameters(args))
+        .call("capture", args)
         .await
         .expect("capture answers");
     let crate::CallToolResponse::Complete(answer) = jojobot
@@ -46,10 +48,10 @@ async fn a_plain_entrys_receipt_holds_only_the_keys_a_batch_leaves_to_the_item()
     for _ in 0..2 {
         let receipt = capture_delivered(
             &jojobot,
-            CaptureArgs {
-                provenance: Some("testimony".into()),
-                ..capture_args("list:homer-chores", "mow the lawn")
-            },
+            with_args(
+                capture_args("list:homer-chores", "mow the lawn"),
+                json!({"provenance": "testimony"}),
+            ),
         )
         .await;
         if receipt["teaching"].is_null() {
@@ -73,24 +75,16 @@ async fn a_plain_entrys_receipt_holds_only_the_keys_a_batch_leaves_to_the_item()
 async fn batch_naming_two_things(jojobot: &Jojobot) -> serde_json::Value {
     capture_delivered(
         jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: Some(
-                [("runs_out".to_string(), "2027-03-01".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            entries: Some(
-                [
+        with_args(
+            capture_args("list:homer-chores", ""),
+            json!({"provenance": "testimony","sets": {"runs_out": "2027-03-01"},"entries": ([
                     "The furnace's service is due in March",
                     "The kettle is descaled in March",
                 ]
                 .into_iter()
-                .map(|text| crate::memory::capture::EntryItem::Text(text.to_string()))
-                .collect(),
-            ),
-            ..capture_args("list:homer-chores", "")
-        },
+                .map(|text| text.to_string())
+                .collect::<Vec<_>>())}),
+        ),
     )
     .await
 }
@@ -234,16 +228,13 @@ async fn a_batch_that_loses_one_note_row_ships_the_other_note() {
     capture_delivered(&jojobot, capture_args("person:marge", "plays go")).await;
     let batch = capture_delivered(
         &jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            entries: Some(
-                ["call marge", "email lisa"]
+        with_args(
+            capture_args("list:homer-chores", ""),
+            json!({"provenance": "testimony","entries": (["call marge", "email lisa"]
                     .iter()
-                    .map(|text| crate::memory::capture::EntryItem::Text(text.to_string()))
-                    .collect(),
-            ),
-            ..capture_args("list:homer-chores", "")
-        },
+                    .map(|text| text.to_string())
+                    .collect::<Vec<_>>())}),
+        ),
     )
     .await;
     let note = batch["possible_subject_note"]

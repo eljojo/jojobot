@@ -4,10 +4,10 @@
 //! points the bot at its work, as a clean call does.
 
 use super::testing::*;
-use super::update_fact::UpdateFactArgs;
 use super::*;
+use crate::harness::with_args;
 use crate::harness::*;
-use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 /// A handler whose store takes the commits before the `commits_fail_from`th and
 /// refuses every one from it on. A write that ends what was owed is one commit with its
@@ -77,19 +77,7 @@ async fn owned_work_with_a_due_moment(jojobot: &Jojobot) -> String {
     ensure(jojobot, "work:phi").await;
     let made = capture_ok(
         jojobot,
-        CaptureArgs {
-            provenance: Some("testimony".into()),
-            sets: Some(
-                [
-                    ("owner".to_string(), "bot:otto".to_string()),
-                    ("status".to_string(), "next".to_string()),
-                    ("decide_by".to_string(), "2026-12-01".to_string()),
-                ]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args("work:phi", "wire the shed")
-        },
+        with_args(capture_args("work:phi", "wire the shed"), json!({"provenance": "testimony","sets": {"owner": "bot:otto", "status": "next", "decide_by": "2026-12-01"}})),
     )
     .await;
     assert_eq!(
@@ -109,23 +97,16 @@ async fn an_edit_that_ended_what_was_owed_fills_working_on_when_the_resend_finis
     let healthy = healthy.with_requests(world.requests());
     let address = owned_work_with_a_due_moment(&healthy).await;
 
-    let edit = || UpdateFactArgs {
-        request_id: Some("start-and-end".into()),
-        sid: Some(TEST_SID.into()),
-        sets: Some(
-            [
-                ("status".to_string(), "now".to_string()),
-                ("ended".to_string(), "2026-10-01".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-        ),
-        ..update_args(&address)
+    let edit = || {
+        with_args(
+            update_args(&address),
+            json!({"request_id": "start-and-end","sid": TEST_SID,"sets": {"status": "now", "ended": "2026-10-01"}}),
+        )
     };
     let refusing = clear_refusing(&world, 1);
     let cut = told(
         sent_under_an_id(&refusing, "update_fact", "start-and-end", || {
-            refusing.update_fact(Parameters(edit()))
+            refusing.call("update_fact", edit())
         })
         .await,
     );
@@ -140,7 +121,7 @@ async fn an_edit_that_ended_what_was_owed_fills_working_on_when_the_resend_finis
 
     let resent = json_of(
         &sent_under_an_id(&healthy, "update_fact", "start-and-end", || {
-            healthy.update_fact(Parameters(edit()))
+            healthy.call("update_fact", edit())
         })
         .await
         .expect("the resend answers"),
@@ -165,24 +146,16 @@ async fn a_capture_that_ended_what_was_owed_fills_working_on_when_the_resend_fin
     let healthy = healthy.with_requests(world.requests());
     owned_work_with_a_due_moment(&healthy).await;
 
-    let capture = || CaptureArgs {
-        request_id: Some("start-and-end".into()),
-        sid: Some(TEST_SID.into()),
-        provenance: Some("testimony".into()),
-        sets: Some(
-            [
-                ("status".to_string(), "now".to_string()),
-                ("ended".to_string(), "2026-10-01".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-        ),
-        ..capture_args("work:phi", "started, and nothing is owed")
+    let capture = || {
+        with_args(
+            capture_args("work:phi", "started, and nothing is owed"),
+            json!({"request_id": "start-and-end","sid": TEST_SID,"provenance": "testimony","sets": {"status": "now", "ended": "2026-10-01"}}),
+        )
     };
     let refusing = clear_refusing(&world, 1);
     let cut = told(
         sent_under_an_id(&refusing, "capture", "start-and-end", || {
-            refusing.capture(Parameters(capture()))
+            refusing.call("capture", capture())
         })
         .await,
     );
@@ -197,7 +170,7 @@ async fn a_capture_that_ended_what_was_owed_fills_working_on_when_the_resend_fin
 
     let resent = json_of(
         &sent_under_an_id(&healthy, "capture", "start-and-end", || {
-            healthy.capture(Parameters(capture()))
+            healthy.call("capture", capture())
         })
         .await
         .expect("the resend answers"),

@@ -3,6 +3,8 @@
 //! blocks.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// A slug of ten letters that depends on nothing but the index, spread far
 /// enough apart that no two screen as near-misses of each other.
@@ -99,14 +101,7 @@ async fn a_kind_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of_ob
                 "a note lands: {noted:?}"
             );
         }
-        let body = recall_json(
-            &jojobot,
-            RecallArgs {
-                kind: Some("thing".into()),
-                ..of_nothing()
-            },
-        )
-        .await;
+        let body = recall_json(&jojobot, with_args(of_nothing(), json!({"kind": "thing"}))).await;
         let size = crate::answer::served_len(&body);
         assert!(
             size <= jojobot_domain::text::ANSWER_CEILING,
@@ -164,10 +159,10 @@ async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
         let shown = page["objects"][0]["facts"].as_array().expect("facts").len();
         let mut after = recall_json(
             &jojobot,
-            RecallArgs {
-                offset: Some(shown as u32),
-                ..recall_args(subject.as_str())
-            },
+            with_args(
+                recall_args(subject.as_str()),
+                json!({"offset": shown as u32}),
+            ),
         )
         .await;
         let reserved = reserved_beyond(&page);
@@ -221,10 +216,7 @@ async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
         let ask = || async {
             recall_json(
                 &jojobot,
-                RecallArgs {
-                    sid: Some(sid.clone()),
-                    ..recall_args(subject.as_str())
-                },
+                with_args(recall_args(subject.as_str()), json!({"sid": sid.clone()})),
             )
             .await
         };
@@ -243,10 +235,7 @@ async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
         memory.writes.capture(fact).await.expect("a fact lands");
         let roomy = recall_json(
             &jojobot,
-            RecallArgs {
-                sid: Some(sid.clone()),
-                ..recall_args(small.as_str())
-            },
+            with_args(recall_args(small.as_str()), json!({"sid": sid.clone()})),
         )
         .await;
         (first, later, roomy)
@@ -301,10 +290,8 @@ async fn a_kind_recall_is_full_to_within_one_object_as_the_answer_is_served() {
             fact.sets = ["note".to_string()].into_iter().collect();
             memory.writes.capture(fact).await.expect("a note lands");
         }
-        let recalled = |offset: Option<u32>| RecallArgs {
-            kind: Some("thing".into()),
-            offset,
-            ..of_nothing()
+        let recalled = |offset: Option<u32>| {
+            with_args(of_nothing(), json!({"kind": "thing","offset": offset}))
         };
         let mut page = recall_json(&jojobot, recalled(None)).await;
         let shown = page["objects"].as_array().expect("objects").len();
@@ -353,11 +340,13 @@ async fn a_kitchen_answer(
             .collect();
         let name = name.as_str();
         jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                parent: Some("thread:simpson-kitchen".into()),
-                sid: Some(sid.clone()),
-                ..add_args("decision", name, name)
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("decision", name, name),
+                    json!({"parent": "thread:simpson-kitchen","sid": sid.clone()}),
+                ),
+            )
             .await
             .expect("add ok");
         let reasons: String = (0..decision_words)
@@ -365,10 +354,10 @@ async fn a_kitchen_answer(
             .collect();
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid.clone()),
-                ..capture_args(&format!("decision:{name}"), &format!("decided: {reasons}"))
-            },
+            with_args(
+                capture_args(&format!("decision:{name}"), &format!("decided: {reasons}")),
+                json!({"sid": sid.clone()}),
+            ),
         )
         .await;
     }
@@ -381,27 +370,26 @@ async fn a_kitchen_answer(
         let room = (finding == 0).then(|| {
             [("record_capacity".to_string(), findings.to_string())]
                 .into_iter()
-                .collect()
+                .collect::<std::collections::BTreeMap<String, String>>()
         });
         capture_ok(
             &jojobot,
-            CaptureArgs {
-                sid: Some(sid.clone()),
-                sets: room,
-                ..capture_args(
+            with_args(
+                capture_args(
                     "thread:simpson-kitchen",
                     &format!("finding {finding}: {words}"),
-                )
-            },
+                ),
+                json!({"sid": sid.clone(),"sets": room}),
+            ),
         )
         .await;
     }
     recall_json(
         &jojobot,
-        RecallArgs {
-            sid: Some(sid.clone()),
-            ..recall_args("thread:simpson-kitchen")
-        },
+        with_args(
+            recall_args("thread:simpson-kitchen"),
+            json!({"sid": sid.clone()}),
+        ),
     )
     .await
 }

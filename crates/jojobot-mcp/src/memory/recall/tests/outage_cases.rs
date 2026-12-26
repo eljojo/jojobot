@@ -2,6 +2,8 @@
 //! Unreadable data stays distinct from omitted blocks, missing records and finished work.
 
 use super::*;
+use crate::harness::with_args;
+use serde_json::json;
 
 /// **A recall that filters on a key answers the things that carry it.**
 ///
@@ -70,7 +72,7 @@ async fn a_view_binds_a_named_project_handle() {
     )
     .await;
     healthy
-        .add_entity(Parameters(add_args("project", "atlas", "Atlas")))
+        .call("add_entity", add_args("project", "atlas", "Atlas"))
         .await
         .expect("add ok");
     let acting = run_on(&healthy, "2026-03-15").await;
@@ -80,14 +82,7 @@ async fn a_view_binds_a_named_project_handle() {
         acting: &str,
     ) -> Result<crate::answer::compose::Answer, rmcp::ErrorData> {
         jojobot
-            .recall(Parameters(RecallArgs {
-                view: Some("my-board".into()),
-                subject: None,
-                facts: None,
-                inputs: Some([("project".to_string(), serde_json::json!("project:atlas"))].into()),
-                sid: Some(acting.to_string()),
-                ..recall_args("work:phi")
-            }))
+            .call("recall", with_args(recall_args("work:phi"), json!({"view": "my-board","subject": null,"facts": null,"inputs": {"project": serde_json::json!("project:atlas")},"sid": acting.to_string()})))
             .await
     }
     let answered = json_of(
@@ -112,11 +107,7 @@ async fn a_list_read_that_leaves_linked_blocks_out_keeps_both_lists() {
 
     let named = recall_json(
         &healthy,
-        RecallArgs {
-            kind: Some("list".into()),
-            keys: Some(vec!["name".into()]),
-            ..of_nothing()
-        },
+        with_args(of_nothing(), json!({"kind": "list","keys": ["name"]})),
     )
     .await;
     let names: Vec<&str> = named["objects"]
@@ -141,14 +132,7 @@ async fn a_list_read_that_leaves_linked_blocks_out_keeps_both_lists() {
         assert!(left_out.contains(&block), "{block} is left out: {named}");
     }
 
-    let viewed = recall_json(
-        &healthy,
-        RecallArgs {
-            view: Some("lists".into()),
-            ..of_nothing()
-        },
-    )
-    .await;
+    let viewed = recall_json(&healthy, with_args(of_nothing(), json!({"view": "lists"}))).await;
     assert_eq!(
         viewed["objects"].as_array().map(Vec::len),
         Some(2),
@@ -157,10 +141,7 @@ async fn a_list_read_that_leaves_linked_blocks_out_keeps_both_lists() {
 
     let whole = recall_json(
         &healthy,
-        RecallArgs {
-            facts: Some(false),
-            ..recall_args("list:errands")
-        },
+        with_args(recall_args("list:errands"), json!({"facts": false})),
     )
     .await;
     let object = listed_object(&whole, "list:errands");
@@ -212,13 +193,11 @@ async fn a_tick_that_landed_is_answered_when_the_linked_work_cannot_be_read() {
         .and_then(|entry| entry["address"].as_str())
         .expect("the entry linking work:delta")
         .to_string();
-    let tick = |address: &str, act: &str| CaptureArgs {
-        provenance: Some("testimony".into()),
-        tick: Some(crate::memory::capture::TickArg {
-            entry: address.into(),
-            act: act.into(),
-        }),
-        ..capture_args("list:errands", "done it")
+    let tick = |address: &str, act: &str| {
+        with_args(
+            capture_args("list:errands", "done it"),
+            json!({"provenance": "testimony","tick": {"entry": address,"act": act}}),
+        )
     };
 
     // A tick that changes nothing is refused, so the healthy handler opens the
@@ -227,7 +206,7 @@ async fn a_tick_that_landed_is_answered_when_the_linked_work_cannot_be_read() {
     capture_ok(&healthy, tick(&delta, "undone")).await;
     let other = json_of(
         &healthy
-            .capture(Parameters(tick(&delta, "done")))
+            .call("capture", tick(&delta, "done"))
             .await
             .expect("capture ok"),
     );
@@ -241,7 +220,7 @@ async fn a_tick_that_landed_is_answered_when_the_linked_work_cannot_be_read() {
     world.damage_the_merge_chain_of("work:sigma");
     let landed = json_of(
         &healthy
-            .capture(Parameters(tick(&delta, "done")))
+            .call("capture", tick(&delta, "done"))
             .await
             .expect("capture ok"),
     );
@@ -263,48 +242,48 @@ async fn ready_and_plan_views_accept_absent_and_mapped_instance_words() {
     let healthy = crate::harness::handler_shipped();
     let _ = writing_as(&healthy);
     healthy
-        .add_entity(Parameters(add_args("project", "project:atlas", "Atlas")))
+        .call("add_entity", add_args("project", "project:atlas", "Atlas"))
         .await
         .expect("add ok");
     healthy
-        .add_entity(Parameters(AddEntityArgs {
-            sets: Some(std::collections::BTreeMap::from([(
-                "status".to_string(),
-                "next".to_string(),
-            )])),
-            parent: Some("project:atlas".into()),
-            ..add_args("work", "gamma", "gamma")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("work", "gamma", "gamma"),
+                json!({"sets": {"status": "next"},"parent": "project:atlas"}),
+            ),
+        )
         .await
         .expect("add ok");
     healthy
-        .add_entity(Parameters(AddEntityArgs {
-            sets: Some(std::collections::BTreeMap::from([(
-                "covers".to_string(),
-                "2026-10-20".to_string(),
-            )])),
-            ..add_args("list", "errands", "errands")
-        }))
+        .call(
+            "add_entity",
+            with_args(
+                add_args("list", "errands", "errands"),
+                json!({"sets": {"covers": "2026-10-20"}}),
+            ),
+        )
         .await
         .expect("add ok");
 
     let ready = |jojobot: Jojobot| async move {
         jojobot
-            .recall(Parameters(RecallArgs {
-                view: Some("ready".into()),
-                subject: None,
-                facts: None,
-                ..recall_args("work:phi")
-            }))
+            .call(
+                "recall",
+                with_args(
+                    recall_args("work:phi"),
+                    json!({"view": "ready","subject": null,"facts": null}),
+                ),
+            )
             .await
             .map(|answered| json_of(&answered))
     };
     let plan = |jojobot: Jojobot| async move {
         jojobot
-            .recall(Parameters(RecallArgs {
-                facts: Some(false),
-                ..recall_args("list:errands")
-            }))
+            .call(
+                "recall",
+                with_args(recall_args("list:errands"), json!({"facts": false})),
+            )
             .await
             .map(|answered| json_of(&answered))
     };
@@ -321,19 +300,12 @@ async fn ready_and_plan_views_accept_absent_and_mapped_instance_words() {
 
     // An instance that maps a word answers the same, from the same record.
     healthy
-        .add_entity(Parameters(add_args("topic", "instance", "Instance")))
+        .call("add_entity", add_args("topic", "instance", "Instance"))
         .await
         .expect("add ok");
     capture_ok(
         &healthy,
-        CaptureArgs {
-            sets: Some(std::collections::BTreeMap::from([(
-                format!("{}queued", jojobot_domain::memory::kinds::STATUS_WORD),
-                "next".to_string(),
-            )])),
-            provenance: Some("testimony".into()),
-            ..capture_args("topic:instance", "maps queued to next")
-        },
+        with_args(capture_args("topic:instance", "maps queued to next"), json!({"sets": {(format!("{}queued", jojobot_domain::memory::kinds::STATUS_WORD)): "next"},"provenance": "testimony"})),
     )
     .await;
     let mapped = ready(healthy.clone())
@@ -362,19 +334,12 @@ async fn a_plan_section_over_its_room_counts_what_it_left_out() {
     let healthy = crate::harness::handler_shipped();
     let _ = writing_as(&healthy);
     healthy
-        .add_entity(Parameters(add_args("project", "project:atlas", "Atlas")))
+        .call("add_entity", add_args("project", "project:atlas", "Atlas"))
         .await
         .expect("add ok");
     for at in 0..27 {
         healthy
-            .add_entity(Parameters(AddEntityArgs {
-                sets: Some(std::collections::BTreeMap::from([
-                    ("status".to_string(), "next".to_string()),
-                    ("runs_out".to_string(), "2026-10-20".to_string()),
-                ])),
-                parent: Some("project:atlas".into()),
-                ..add_args("work", &format!("chore-{at:02}"), &format!("chore {at}"))
-            }))
+            .call("add_entity", with_args(add_args("work", &format!("chore-{at:02}"), &format!("chore {at}")), json!({"sets": {"status": "next", "runs_out": "2026-10-20"},"parent": "project:atlas"})))
             .await
             .expect("add ok");
     }
@@ -404,19 +369,12 @@ async fn a_plan_whose_owed_work_cannot_be_scanned_names_it_and_plans_the_rest() 
     let healthy = crate::harness::handler_on(&world);
     let _ = writing_as(&healthy);
     healthy
-        .add_entity(Parameters(add_args("project", "project:atlas", "Atlas")))
+        .call("add_entity", add_args("project", "project:atlas", "Atlas"))
         .await
         .expect("add ok");
     for slug in ["alpha", "gamma"] {
         healthy
-            .add_entity(Parameters(AddEntityArgs {
-                sets: Some(std::collections::BTreeMap::from([
-                    ("status".to_string(), "next".to_string()),
-                    ("runs_out".to_string(), "2026-10-20".to_string()),
-                ])),
-                parent: Some("project:atlas".into()),
-                ..add_args("work", slug, slug)
-            }))
+            .call("add_entity", with_args(add_args("work", slug, slug), json!({"sets": {"status": "next", "runs_out": "2026-10-20"},"parent": "project:atlas"})))
             .await
             .expect("add ok");
     }
@@ -447,21 +405,20 @@ async fn field_backing_serves_the_instant_of_its_setting() {
     let sid = writing_as(&healthy);
     capture_ok(
         &healthy,
-        CaptureArgs {
-            sid: Some(sid.clone()),
-            sets: Some([("rent".to_string(), "900".to_string())].into()),
-            ..capture_args("person:alpha", "the rent")
-        },
+        with_args(
+            capture_args("person:alpha", "the rent"),
+            json!({"sid": sid.clone(),"sets": {"rent": "900"}}),
+        ),
     )
     .await;
-    let ask = || RecallArgs {
-        sid: Some(sid.clone()),
-        backing: Some(true),
-        facts: None,
-        ..recall_args("person:alpha")
+    let ask = || {
+        with_args(
+            recall_args("person:alpha"),
+            json!({"sid": sid.clone(),"backing": true,"facts": null}),
+        )
     };
 
-    let read = healthy.recall(Parameters(ask())).await.expect("it answers");
+    let read = healthy.call("recall", ask()).await.expect("it answers");
     assert!(
         json_of(&read)["objects"][0]["fields_backing"]["rent"]["written_at"].is_string(),
         "the instant is served while ages are readable: {read:?}"
@@ -477,20 +434,17 @@ async fn the_ready_and_plan_views_serve_the_readable_work_and_name_the_unreadabl
     let _ = writing_as(&healthy);
     for slug in ["alpha", "gamma", "delta"] {
         healthy
-            .add_entity(Parameters(AddEntityArgs {
-                sets: Some(std::collections::BTreeMap::from([(
-                    "status".to_string(),
-                    "next".to_string(),
-                )])),
-                ..add_args("work", slug, slug)
-            }))
+            .call(
+                "add_entity",
+                with_args(
+                    add_args("work", slug, slug),
+                    json!({"sets": {"status": "next"}}),
+                ),
+            )
             .await
             .expect("add ok");
     }
-    let args = |view: &str| RecallArgs {
-        view: Some(view.into()),
-        ..of_nothing()
-    };
+    let args = |view: &str| with_args(of_nothing(), json!({"view": view}));
     for view in ["ready", "plan"] {
         let whole = recall_json(&healthy, args(view)).await;
         assert_eq!(whole["count"], 3, "{view}: {whole}");
@@ -522,25 +476,12 @@ async fn the_ready_and_plan_views_serve_the_readable_work_and_name_the_unreadabl
 async fn an_instance_mapping_shipped_and_doing(healthy: &Jojobot) {
     let _ = writing_as(healthy);
     healthy
-        .add_entity(Parameters(add_args("topic", "instance", "Instance")))
+        .call("add_entity", add_args("topic", "instance", "Instance"))
         .await
         .expect("add ok");
     capture_ok(
         healthy,
-        CaptureArgs {
-            sets: Some(std::collections::BTreeMap::from([
-                (
-                    format!("{}shipped", jojobot_domain::memory::kinds::STATUS_WORD),
-                    "done".to_string(),
-                ),
-                (
-                    format!("{}doing", jojobot_domain::memory::kinds::STATUS_WORD),
-                    "now".to_string(),
-                ),
-            ])),
-            provenance: Some("testimony".into()),
-            ..capture_args("topic:instance", "maps shipped to done and doing to now")
-        },
+        with_args(capture_args("topic:instance", "maps shipped to done and doing to now"), json!({"sets": {(format!("{}shipped", jojobot_domain::memory::kinds::STATUS_WORD)): "done", (format!("{}doing", jojobot_domain::memory::kinds::STATUS_WORD)): "now"},"provenance": "testimony"})),
     )
     .await;
 }
@@ -549,13 +490,10 @@ async fn an_instance_mapping_shipped_and_doing(healthy: &Jojobot) {
 async fn set_status(jojobot: &Jojobot, work: &str, word: &str) -> serde_json::Value {
     capture_ok(
         jojobot,
-        CaptureArgs {
-            sets: Some(std::collections::BTreeMap::from([(
-                "status".to_string(),
-                word.to_string(),
-            )])),
-            ..capture_args(work, "moves the status")
-        },
+        with_args(
+            capture_args(work, "moves the status"),
+            json!({"sets": {"status": word.to_string()}}),
+        ),
     )
     .await
 }
@@ -681,13 +619,13 @@ async fn owned_work_moved_to_now_over_an_unreadable_instance_record_does_not_fil
 async fn edited_status(jojobot: &Jojobot, address: &str, word: &str) -> serde_json::Value {
     json_of(
         &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: Some(std::collections::BTreeMap::from([(
-                    "status".to_string(),
-                    word.to_string(),
-                )])),
-                ..update_args(address)
-            }))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(address),
+                    json!({"sets": {"status": word.to_string()}}),
+                ),
+            )
             .await
             .expect("update_fact call ok"),
     )
@@ -695,7 +633,7 @@ async fn edited_status(jojobot: &Jojobot, address: &str, word: &str) -> serde_js
 
 /// An edit of the thing `work` that sets the status to `word`, through `jojobot`.
 async fn relabelled_status(jojobot: &Jojobot, work: &str, word: &str) -> serde_json::Value {
-    let args: UpdateEntityArgs = serde_json::from_value(serde_json::json!({
+    let args: serde_json::Value = serde_json::from_value(serde_json::json!({
         "handle": work,
         "sets": {"status": word},
         "sid": crate::harness::TEST_SID,
@@ -703,7 +641,7 @@ async fn relabelled_status(jojobot: &Jojobot, work: &str, word: &str) -> serde_j
     .expect("the arguments of update_entity");
     json_of(
         &jojobot
-            .update_entity(Parameters(args))
+            .call("update_entity", args)
             .await
             .expect("update_entity call ok"),
     )

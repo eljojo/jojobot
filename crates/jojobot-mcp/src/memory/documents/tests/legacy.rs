@@ -1,7 +1,9 @@
 //! Literal records from before a reader/writer spelling change must still read.
 
 use super::*;
+use crate::harness::with_args;
 use jojobot_domain::memory::NewFact;
+use serde_json::json;
 
 /// **Old section keys read in order, with their whitespace and continuation.**
 /// The fixture names stored keys literally and never calls the document writer.
@@ -79,11 +81,13 @@ async fn literal_legacy_section_records_keep_their_order_edges_and_continuation(
         "the literal heading depth is read by the section decoder",
     );
     let archived = jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            status: Some("archived".into()),
-            details: Some("retired section".into()),
-            ..update_args(&head.address().to_string())
-        }))
+        .call(
+            "update_fact",
+            with_args(
+                update_args(&head.address().to_string()),
+                json!({"status": "archived","details": "retired section"}),
+            ),
+        )
         .await
         .unwrap();
     assert_ne!(json_of(&archived)["status"], "blocked", "{archived:?}");

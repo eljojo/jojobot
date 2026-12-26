@@ -40,12 +40,12 @@ mod tests {
             crate::mailboxes::testing::ensure_bot(&jojobot, "otto").await;
             let sid = writing_as(&jojobot);
             let mut collection = add_args("topic", "alpha", "Alpha");
-            collection.sets = Some([("numbers_by".into(), "number".into())].into());
-            jojobot.add_entity(Parameters(collection)).await.unwrap();
+            collection["sets"] = serde_json::json!({"numbers_by": "number"});
+            jojobot.call("add_entity", collection).await.unwrap();
             let mut member = add_args("bot", "delta", "Delta");
-            member.parent = Some("topic:alpha".into());
-            member.sets = Some([("number".into(), "2".into())].into());
-            jojobot.add_entity(Parameters(member)).await.unwrap();
+            member["parent"] = serde_json::json!("topic:alpha");
+            member["sets"] = serde_json::json!({"number": "2"});
+            jojobot.call("add_entity", member).await.unwrap();
             // Stage the committed rename without its mailbox follow-up.
             jojobot
                 .writes
@@ -82,7 +82,7 @@ mod tests {
             }))
             .unwrap();
             let body = json_of(
-                &request::within(scope.clone(), jojobot.rename_entity(Parameters(args)))
+                &request::within(scope.clone(), jojobot.call("rename_entity", args))
                     .await
                     .unwrap(),
             );
@@ -129,7 +129,7 @@ mod tests {
             .unwrap()
         };
         let first = json_of(
-            &request::within(scope.clone(), jojobot.rename_entity(Parameters(args())))
+            &request::within(scope.clone(), jojobot.call("rename_entity", args()))
                 .await
                 .expect("the first rename answers"),
         );
@@ -153,7 +153,7 @@ mod tests {
         let replay = Scope::resuming(request, scope.receipt().key, recorded);
         let before = jojobot.mailboxes.list_mailboxes().await.unwrap();
         let repeated = json_of(
-            &request::within(replay.clone(), jojobot.rename_entity(Parameters(args())))
+            &request::within(replay.clone(), jojobot.call("rename_entity", args()))
                 .await
                 .expect("the replay answers"),
         );
