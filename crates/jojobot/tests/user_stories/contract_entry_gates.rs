@@ -70,7 +70,7 @@ async fn a_shared_argument_of_the_wrong_type_is_refused_by_the_parser() {
 #[tokio::test]
 async fn a_dead_key_beside_another_fault_is_answered_for_the_other_fault() {
     let (story, s) = two_topics().await;
-    let other = story.session().await;
+    let other = story.as_bot("bot:otto").await;
     s.call("wrap_session", json!({"story": "done"})).await;
 
     let dead = s.attempt("capture", capture("one")).await;
