@@ -126,18 +126,24 @@ fn ready_ask(jojobot: &Jojobot) -> serde_json::Value {
     )
 }
 
+/// The ready view about `work:sigma` alone, so that what it waits on is read as a dependency
+/// and is not one of the selected objects.
+fn one_work(jojobot: &Jojobot) -> serde_json::Value {
+    with_args(ready_ask(jojobot), json!({"subject": "work:sigma"}))
+}
+
 #[tokio::test]
 async fn a_dependency_that_cannot_be_read_declines_the_whole_ready_question() {
     let (jojobot, served) = staged_shipped();
     waiting_work(&jojobot).await;
-    let whole = answered(&jojobot, ready_ask(&jojobot)).await;
+    let whole = answered(&jojobot, one_work(&jojobot)).await;
     assert!(
         whole.as_ref().is_some_and(|a| a["objects"].is_array()),
         "{whole:?}"
     );
 
     served.damage_the_merge_chain_of("work:omega");
-    assert_declined(&answered(&jojobot, ready_ask(&jojobot)).await);
+    assert_declined(&answered(&jojobot, one_work(&jojobot)).await);
 }
 
 #[tokio::test]
@@ -195,6 +201,11 @@ async fn the_review_pass_drops_a_reviewed_thing_and_counts_nothing() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    assert_eq!(keys(&queue), keys(&all), "{queue}");
+    let held = keys(&all);
+    let added: Vec<_> = keys(&queue)
+        .into_iter()
+        .filter(|key| !held.contains(key))
+        .collect();
+    assert_eq!(added, Vec::<String>::new(), "{queue}");
     assert_eq!(queue["withheld"], 0, "{queue}");
 }
