@@ -57,20 +57,20 @@ impl Named for State {
 
 impl State {
     /// The row that wears `handle` as its own, and whether it is the record the
-    /// build supplies, which takes a handle back once a stored row gives it up.
+    /// build supplies, which takes a handle back once a stored row gives it up,
+    /// whatever handle its own row has by then.
     fn row_named(&self, handle: &EntityId) -> Option<(ObjectId, bool)> {
-        let wears = |object: &ObjectId| {
-            self.objects.contains_key(object)
-                && self.own_handle_str(object) == Some(handle.as_str())
-        };
         if let Some(object) = self.wearer_of(&handle.0)
-            && wears(object)
+            && self.objects.contains_key(object)
+            && self.own_handle_str(object) == Some(handle.as_str())
         {
             return Some((object.clone(), false));
         }
         let supplied = super::super::import::supply_identity(&handle.0);
-        (!self.addresses.contains_key(&handle.0) && self.is_supplied(&supplied) && wears(&supplied))
-            .then_some((supplied, true))
+        (!self.addresses.contains_key(&handle.0)
+            && self.is_supplied(&supplied)
+            && self.objects.contains_key(&supplied))
+        .then_some((supplied, true))
     }
 
     /// Whether `spelling`, typed before `/N`, leads to a collection that numbers: by
