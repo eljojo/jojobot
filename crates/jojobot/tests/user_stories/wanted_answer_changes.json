@@ -369,5 +369,105 @@
     "key": "refused",
     "allow": "ignored",
     "reason": "A read shows the call counts the counting lane last flushed, so two runs of one build differ."
+  },
+  {
+    "story": "bulk_capture_notes::a_batch_names_the_placement_keys_it_dropped",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "contract_boot_budget::a_creation_whose_stored_boot_is_too_large_is_refused_with_or_without_settings",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "contract_boot_budget::a_creation_with_an_invalid_alias_is_refused_before_its_boot_is_measured",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "contract_boot_budget::a_creation_with_settings_counts_the_box_its_first_boot_will_read",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "contract_boot_budget::a_creation_without_settings_counts_only_the_records_it_stores",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "contract_boot_budget::a_star_counts_the_normalized_text_the_store_keeps",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "contract_boot_budget::a_star_under_a_former_handle_is_measured_like_the_current_handle",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "contract_lean_receipts::an_order_key_on_an_ordinary_thing_is_reported_as_reached",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "documents_seams::a_put_between_two_sections_keeps_the_next_heading_apart",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "folded_bot_box::a_folded_bot_keeps_the_mail_it_sent_apart_from_the_survivors",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "numbered_collections::a_full_room_can_drop_a_thought_carrying_its_homes_number_without_reusing_it",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "numbered_collections::a_full_room_replacement_can_keep_the_number_of_its_dropped_thought",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "numbered_collections::a_full_room_replacement_cannot_change_the_number_of_its_dropped_thought",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "numbered_collections::a_number_held_at_founding_stays_reserved_after_retraction",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "numbered_collections::an_empty_collection_merge_accepts_existing_members_without_numbers",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "numbered_collections::an_empty_collection_merge_accepts_existing_valid_numbers",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "numbered_collections::an_empty_collection_merge_refuses_an_existing_link_under_its_numbering_key",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "numbered_collections::withdrawn_members_can_leave_by_move_and_merge_without_releasing_the_numbers",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "rule_seats::a_charter_keeps_trimmed_mentions_and_checks_both_sides_of_its_boot_limit",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "vocabulary::a_recall_that_found_a_trip_or_asked_a_declared_type_does_not_teach_an_empty_shipped_type",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6 has no such story."
   }
 ]

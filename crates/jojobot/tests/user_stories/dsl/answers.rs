@@ -30,31 +30,26 @@ const MINUTE_SLACK: i64 = 1;
 const DRAWN: &str = "0123456789abcdefghjkmnpqrstvwxyz";
 
 /// The keys that serve a story's own words as often as a drawn id. A word
-/// under one is an id only when it holds a digit.
-const MIXED_KEYS: &[&str] = &[
-    "answered",
-    "attempted",
-    "code",
-    "entry",
-    "holder",
-    "key",
-    "message",
-    "on",
-    "query",
-    "to",
-    "value",
-];
+/// under one is an id only with its kind's prefix or a digit; an id of letters
+/// alone is known when an id key has served it.
+const MIXED_KEYS: &[&str] = &["attempted", "key", "query", "to", "value"];
 
 /// The keys a server-drawn id is served under.
 const ID_KEYS: &[&str] = &[
+    "answered",
     "challenge",
+    "code",
     "code_hash",
+    "entry",
     "handle",
+    "holder",
     "id",
     "ids",
     "in_reply_to",
+    "message",
     "message_id",
     "offer_code",
+    "on",
     "override_token",
     "resume",
     "run",
@@ -101,8 +96,9 @@ impl Equalizer {
                     .fold(text.as_str(), |rest, prefix| {
                         rest.strip_prefix(prefix).unwrap_or(rest)
                     });
-                let own_word =
-                    MIXED_KEYS.contains(&key) && !bare.chars().any(|c| c.is_ascii_digit());
+                let own_word = MIXED_KEYS.contains(&key)
+                    && bare == text
+                    && !bare.chars().any(|c| c.is_ascii_digit());
                 if !own_word && [6, 8, 12, 16, 26].iter().any(|len| drawn(bare, *len)) {
                     self.drawn.insert(bare.to_string());
                 }
@@ -800,6 +796,17 @@ mod tests {
                 "{key}"
             );
         }
+    }
+
+    /// A drawn id can be letters alone, and the two sides must number it alike.
+    #[test]
+    fn an_id_of_letters_alone_is_equal() {
+        let was = json!({"code": "rynsmbcy", "attempted": "challenge:rynsmbcy", "id": "aaaa11"});
+        let now = json!({"code": "q41hmc1j", "attempted": "challenge:q41hmc1j", "id": "bbbb22"});
+        assert!(!differs(was, now));
+        let was = json!({"attempted": "challenge:rynsmbcy"});
+        let now = json!({"attempted": "challenge:q41hmc1j"});
+        assert!(!differs(was, now));
     }
 
     #[test]
