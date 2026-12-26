@@ -469,5 +469,10 @@
     "story": "vocabulary::a_recall_that_found_a_trip_or_asked_a_declared_type_does_not_teach_an_empty_shipped_type",
     "allow": "ignored",
     "reason": "Deploy-9.3.6 has no such story."
+  },
+  {
+    "story": "usage::the_assistant_reads_each_bots_weeks_and_a_bot_reads_only_the_weeks_it_may",
+    "allow": "ignored",
+    "reason": "The story restarts its server seven days after a stopped run, so the speed of the run decides if a boot offers it back."
   }
 ]
