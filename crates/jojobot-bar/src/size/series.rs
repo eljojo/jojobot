@@ -12,6 +12,7 @@
 use super::{Kind, Measured, area_of, kind_of, markers};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::ops::RangeInclusive;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -193,20 +194,30 @@ pub fn production_lines(path: &str, text: &str) -> usize {
     if !candidate(path) {
         return 0;
     }
+    let tests: usize = test_module_lines(text)
+        .iter()
+        .map(|range| range.end() - range.start() + 1)
+        .sum();
+    text.lines().count() - tests
+}
+
+/// **The lines of each inline test module of a Rust file**, numbered from 1,
+/// from its gate to its closing brace.
+pub fn test_module_lines(text: &str) -> Vec<RangeInclusive<usize>> {
     let lines: Vec<&str> = text.lines().collect();
-    let mut kept = 0;
+    let mut found = Vec::new();
     let mut at = 0;
     while at < lines.len() {
         if is_test_gate(lines[at])
             && let Some(end) = test_module_end(&lines, at)
         {
+            found.push(at + 1..=end + 1);
             at = end + 1;
             continue;
         }
-        kept += 1;
         at += 1;
     }
-    kept
+    found
 }
 
 /// The last line of the test module whose `#[cfg(test)]` is at `from`, or none

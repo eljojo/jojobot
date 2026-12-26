@@ -111,6 +111,7 @@ test-graceful_shutdown
 test-grader_refusal_run
 test-handover_room
 test-history_written
+test-inner_builders
 test-isolate
 test-kept_calls
 test-killed_run
