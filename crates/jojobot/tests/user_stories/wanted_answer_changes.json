@@ -474,5 +474,190 @@
     "story": "usage::the_assistant_reads_each_bots_weeks_and_a_bot_reads_only_the_weeks_it_may",
     "allow": "ignored",
     "reason": "The story restarts its server seven days after a stopped run, so the speed of the run decides if a boot offers it back."
+  },
+  {
+    "story": "container_decisions::a_topic_names_a_replacement_filed_under_another_topic",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_calls::a_hand_written_review_stamp_is_dropped_without_a_word",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_calls::every_refusal_about_a_call_answers_from_outside",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_context::every_refusal_about_the_serving_layer_answers_from_outside",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_faults::a_charter_that_repeats_the_shipped_one_is_refused",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_faults::a_commit_that_fails_is_refused_by_how_it_failed",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_faults::a_message_that_was_replaced_is_not_quarantined",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_faults::a_message_the_store_cannot_read_is_quarantined",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_faults::a_run_whose_counts_do_not_add_up_is_unreadable_and_so_is_the_list_of_runs",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_faults::a_wrap_that_cannot_void_its_vouchers_is_refused",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_faults::a_write_that_cannot_end_a_run_out_window_is_unjudged",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_faults::a_write_to_a_thing_in_a_merge_loop_is_stored_damage",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_faults::an_app_claim_is_not_rewritten",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_faults::an_edit_of_a_text_that_changed_under_it_is_refused",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_mail::a_boot_that_cannot_finish_a_box_rename_says_the_name_is_taken",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_mail::a_post_that_would_open_a_taken_box_name_is_blocked",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_mail::every_refusal_about_a_message_answers_from_outside",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_mail::every_refusal_about_a_post_answers_from_outside",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_mail::every_refusal_about_the_operators_mail_answers_from_outside",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_memory::every_refusal_about_a_claim_answers_from_outside",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_memory::every_refusal_about_a_limit_answers_from_outside",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_memory::every_refusal_about_a_shape_answers_from_outside",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_memory::every_refusal_about_a_thing_answers_from_outside",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_sessions::a_key_of_a_run_that_went_quiet_is_closed",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_sessions::a_refused_blank_entry_still_starts_the_record",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_sessions::a_wrong_code_is_counted_and_refused",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_sessions::every_refusal_about_a_session_answers_from_outside",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_writes::a_loop_in_the_chart_is_refused",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_refusals_writes::every_refusal_about_a_write_answers_from_outside",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "link_texts::a_fence_from_a_claims_line_into_its_details_comes_back_the_same",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "link_texts::a_handle_between_backticks_comes_back_the_same",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "link_texts::a_handle_in_and_around_a_fence_comes_back_the_same",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "link_texts::a_link_beside_a_letter_of_several_bytes_comes_back_the_same",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "link_texts::a_number_nobody_holds_is_kept_in_code_and_never_linked_outside_it",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "link_texts::a_stored_mark_typed_by_hand_is_refused_by_every_way_in",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "link_texts::an_at_and_a_hash_that_make_no_stored_mark_come_back_the_same",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "request_ids::a_message_posted_and_retired_twice_under_one_id_is_posted_and_retired_once",
+    "allow": "ignored",
+    "reason": "The mail it reads holds the release notes, which differ: the release note of deploy-9.3.6.1 is too long for one answer and this build's is not."
   }
 ]
