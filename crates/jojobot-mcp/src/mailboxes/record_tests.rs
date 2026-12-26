@@ -339,6 +339,21 @@ async fn ordinals(jojobot: &Jojobot, id: &str) -> Vec<usize> {
         .collect()
 }
 
+/// The changes of state the log holds for `id`, in order, with the words each
+/// one carries.
+async fn transitions(served: &Served, id: &str) -> Vec<(To, Option<String>, Option<String>)> {
+    mail_log(served)
+        .await
+        .into_iter()
+        .filter_map(|event| match event {
+            MailEvent::MessageTransitioned(t) if t.message.as_str() == id => {
+                Some((t.to, t.notes, t.reason))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// **What each audience reads**, asserted on its own, on whichever server holds
 /// the log.
 async fn audiences(jojobot: &Jojobot, served: &Served, sids: &Sids, correction: &str) {
@@ -353,6 +368,29 @@ async fn audiences(jojobot: &Jojobot, served: &Served, sids: &Sids, correction: 
     let own = listed(jojobot, &sids.homer, "bot:lisa").await;
     assert_eq!(own["sent_total"], 4, "owner: {own}");
     assert!(own.to_string().contains(NOTE), "owner: {own}");
+    // It reads why the correction was set aside, and by which box.
+    let aside = open(jojobot, &sids.homer, correction, false).await;
+    assert_eq!(aside["quarantine_reason"], REASON, "owner: {aside}");
+    assert_eq!(aside["quarantined_by"], "homer", "owner: {aside}");
+
+    // A replacement that stands is linked from both ends. One that was set aside
+    // no longer marks the message it replaced.
+    let replaced = open(jojobot, &sids.homer, "m-read", false).await;
+    let fixed = replaced["superseded_by"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a replaced message: {replaced}"))
+        .to_string();
+    let replacement = open(jojobot, &sids.homer, &fixed, false).await;
+    assert_eq!(replacement["supersedes"], "m-read", "{replacement}");
+    let restored = open(jojobot, &sids.homer, "m-original", false).await;
+    assert_eq!(restored["body"], "needleoriginal", "{restored}");
+    assert!(restored["superseded_by"].is_null(), "{restored}");
+
+    // A set-aside message is on no search, for its owner or for its author.
+    for (who, sid) in [("owner", &sids.homer), ("author", &sids.author)] {
+        let hit = found(jojobot, sid, "needlecorrection", 0).await;
+        assert_eq!(hit["total"], 0, "{who}: {hit}");
+    }
 
     // The author keeps what it sent after its own fold, in a box above it, and
     // reads none of what the recipient wrote there.
@@ -404,6 +442,23 @@ async fn audiences(jojobot: &Jojobot, served: &Served, sids: &Sids, correction: 
         }
     }
 
+    // The survivor's own list holds nothing the folded bot sent.
+    let inherited = json_of(
+        &jojobot
+            .list_sent(Parameters(ListSentArgs {
+                sender: None,
+                to: None,
+                limit: None,
+                offset: None,
+                include_bodies: Some(true),
+                sid: Some(sids.bart.clone()),
+            }))
+            .await
+            .expect("listing answers"),
+    );
+    assert_eq!(inherited["messages"], serde_json::json!([]), "{inherited}");
+    assert_eq!(inherited["sent_total"], 0, "{inherited}");
+
     // **The author above keeps the run and the box of each change**, and reads
     // neither its note nor its reason.
     let owned = open(jojobot, &sids.homer, "m-seven", true).await;
@@ -439,6 +494,14 @@ async fn audiences(jojobot: &Jojobot, served: &Served, sids: &Sids, correction: 
         .expect("the page holds the processed message");
     assert_eq!(seven.notes.as_deref(), Some(NOTE));
     assert!(page.notes_withheld.is_empty(), "{:?}", page.notes_withheld);
+    // The page holds no message that was set aside.
+    assert!(
+        page.messages
+            .iter()
+            .all(|message| message.id.as_str() != correction),
+        "{:?}",
+        page.messages
+    );
     let beside = rail
         .messages(&Actor::Bot(EntityId("bot:bart".into())), Some(&homer))
         .await
@@ -467,7 +530,24 @@ async fn audiences(jojobot: &Jojobot, served: &Served, sids: &Sids, correction: 
     let crate::app_ops::Answer::Done(counted) = answer else {
         panic!("counts were not served: {answer:?}");
     };
+    // It counts the set-aside message and gives no private box.
+    let row = counted["boxes"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["bot"] == "bot:homer")
+        .unwrap_or_else(|| panic!("the box is counted: {counted}"));
+    assert_eq!(
+        row,
+        &serde_json::json!({
+            "bot": "bot:homer",
+            "new": 0,
+            "quarantined": 1,
+            "oldest_new_sent_at": null
+        }),
+    );
     let text = counted.to_string();
+    assert!(!text.contains("milhouse"), "{counted}");
     for secret in [
         "needle",
         NOTE,
@@ -675,11 +755,28 @@ async fn one_record_holds_through_import_fold_set_aside_and_replay() {
         let homer = as_bot(jojobot, "homer");
         let counted = counts(jojobot, "homer").await;
         assert_eq!(counted["counts"]["new"], 0, "{counted}");
+        assert_eq!(counted["counts"]["read"], 9, "{counted}");
         assert_eq!(counted["counts"]["processed"], 1, "{counted}");
         assert!(counted["counts"]["superseded"].is_null(), "{counted}");
         assert_eq!(counted["quarantined"]["count"], 1, "{counted}");
         let held = take(jojobot, &homer, Some(false)).await;
         assert_eq!(ids(&held), held_in_order, "{held}");
+        assert_eq!(
+            transitions(served, &correction).await,
+            [
+                (To::Read, None, None),
+                (To::Quarantined, None, Some(REASON.to_string()))
+            ]
+        );
+        assert_eq!(
+            transitions(served, "m-seven").await,
+            [(To::Processed, Some(NOTE.to_string()), None)]
+        );
+        assert_eq!(
+            transitions(served, "m-original").await,
+            [(To::Read, None, None)]
+        );
+        assert_eq!(transitions(served, "m-read").await, []);
         let sids = Sids {
             homer,
             author,
