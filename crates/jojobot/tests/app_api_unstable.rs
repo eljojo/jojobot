@@ -1822,14 +1822,18 @@ async fn unstable_a_recall_of_an_unknown_handle_names_no_near_handle() {
 async fn unstable_a_recall_serves_at_most_two_hundred_objects_counts_the_rest_and_refuses_zero() {
     let (app, token) = reader();
     let served = serve(vec![app], Registry::shipped()).await;
-    for n in 0..201 {
-        work_with_status(
-            &served,
-            &format!("work:q-{n}"),
-            &format!("Chore {n}"),
-            "next",
-        )
-        .await;
+    // Names unlike each other, so the near-name screen lets each through.
+    for n in 0..201_u64 {
+        let mut state = 0x9e37_79b9_u64.wrapping_mul(n + 1);
+        let name: String = (0..16)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                char::from(b'a' + ((state >> 33) % 26) as u8)
+            })
+            .collect();
+        work_with_status(&served, &format!("work:{name}"), &name, "next").await;
     }
 
     for (limit, shown) in [(None, 50), (Some(7), 7), (Some(200), 200), (Some(500), 200)] {
