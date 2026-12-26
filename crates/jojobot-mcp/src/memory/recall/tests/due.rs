@@ -331,3 +331,25 @@ async fn a_read_emptied_by_the_ready_view_says_what_it_searched() {
     assert!(listed(&ready).is_empty(), "{ready}");
     assert!(ready["searched"].is_string(), "{ready}");
 }
+
+/// **A page past the end of a ready view is not an empty selection**: work was
+/// selected and the window left it out, so the answer names no search and gives no
+/// advice about the filter.
+#[tokio::test]
+async fn a_page_past_the_end_of_the_ready_view_is_not_an_empty_selection() {
+    let jojobot = crate::harness::handler_shipped();
+    work_with(&jojobot, "work:chi", &[("status", "next")]).await;
+    let past = recall_json(
+        &jojobot,
+        json!({
+            "sid": writing_as(&jojobot),
+            "view": "ready",
+            "fields": [{"key": "status"}],
+            "offset": 5,
+        }),
+    )
+    .await;
+    assert!(listed(&past).is_empty(), "{past}");
+    assert!(past.get("searched").is_none(), "{past}");
+    assert!(past.get("scope_note").is_none(), "{past}");
+}
