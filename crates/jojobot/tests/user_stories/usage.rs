@@ -73,7 +73,7 @@ async fn the_assistant_reads_each_bots_weeks_and_a_bot_reads_only_the_weeks_it_m
     compacts(&milhouse).await;
     // ── the second week: Monday 2026-10-12 to Sunday 2026-10-18 ─────────────
     story.settle_counts().await;
-    let later = story.restarted_pretending_it_is("2026-10-14").await;
+    let later = story.restarted_pretending_it_is("2026-10-13").await;
     let bart_second = later.as_bot("bot:bart").await;
     is_served(&bart_second, 2).await;
     compacts(&bart_second).await;

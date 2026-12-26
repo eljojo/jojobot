@@ -30,6 +30,7 @@ fn repository(name: &str) -> PathBuf {
         ),
         ("dsl/serving_apps.rs", "recorder::posted"),
         ("dsl/recorder.rs", "the recorder"),
+        ("usage.rs", r#"restarted_pretending_it_is("2026-10-14")"#),
     ] {
         fs::write(dir.join(STORIES).join(file), holds).unwrap();
     }
@@ -214,5 +215,19 @@ fn the_release_writes_its_counts_before_a_restart_as_this_build_does() {
     assert!(out.status.success(), "{out:?}");
     let wired = fs::read_to_string(dir.join("wired")).unwrap();
     assert!(wired.contains("settle_counts"), "{wired}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_release_restarts_the_usage_story_on_the_day_this_build_does() {
+    let dir = repository("jojobot-answers-usage");
+    let kept = format!(
+        r#"case "$into" in */release) cp {STORIES}/usage.rs "{}" ;; esac"#,
+        dir.join("wired").display()
+    );
+    let out = compare_with(&dir, &[], "ok. 1 passed", 0, &kept);
+    assert!(out.status.success(), "{out:?}");
+    let wired = fs::read_to_string(dir.join("wired")).unwrap();
+    assert!(wired.contains("2026-10-13"), "{wired}");
     fs::remove_dir_all(dir).unwrap();
 }

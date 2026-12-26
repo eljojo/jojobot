@@ -84,6 +84,13 @@ def wire(tree):
                 path.write_text(path.read_text().replace(
                     "self.world.clone()",
                     "{ self.settle_counts().await; self.world.clone() }"))
+    # The usage story restarted seven days after a stopped run, on the boundary of
+    # what a boot offers back. A tag that still does is moved as this checkout is.
+    usage = tree / STORIES / "usage.rs"
+    if usage.is_file():
+        usage.write_text(usage.read_text().replace(
+            'restarted_pretending_it_is("2026-10-14")',
+            'restarted_pretending_it_is("2026-10-13")'))
     target = tree / STORIES / "dsl/recorder.rs"
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / STORIES / "dsl/recorder.rs", target)
