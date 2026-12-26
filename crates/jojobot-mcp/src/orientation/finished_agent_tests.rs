@@ -630,6 +630,107 @@ async fn p1_wrapped_sid_cannot_boot_a_new_run() {
     );
 }
 
+/// **The finished refusal comes before every other answer of the door**: each
+/// call below would be answered or refused another way, and gets the same
+/// words as the plain boot.
+#[tokio::test]
+async fn p1_finished_agent_is_told_so_before_any_other_refusal() {
+    let jojobot = handler();
+    make_bot(&jojobot, "gamma").await;
+    let booted = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "resume":"new", "agent":"gamma-agent"}),
+    )
+    .await;
+    let wrapped = wrap(&jojobot, sid_of(&booted).expect("key")).await;
+    let plain = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "agent":"gamma-agent"}),
+    )
+    .await;
+    assert_eq!(plain["status"], "blocked", "{plain}");
+    assert!(
+        plain
+            .to_string()
+            .contains(wrapped["session"]["id"].as_str().expect("run")),
+        "{plain}"
+    );
+    for args in [
+        serde_json::json!({"bot":"epsilon", "agent":"gamma-agent"}),
+        serde_json::json!({"bot":"epsilon", "compacted":true, "agent":"gamma-agent"}),
+        serde_json::json!({"bot":"gamma", "ask_for_code":true, "agent":"gamma-agent"}),
+        serde_json::json!({
+            "bot":"gamma", "challenge":"challenge:alpha", "code":"00000000",
+            "agent":"gamma-agent"
+        }),
+        serde_json::json!({"skill":"evidence", "brief":true, "agent":"gamma-agent"}),
+        serde_json::json!({"section":"opening", "brief":true, "agent":"gamma-agent"}),
+        serde_json::json!({"bot":"gamma", "timezone":"Mars/Base", "agent":"gamma-agent"}),
+    ] {
+        let refused = boot_args(&jojobot, args.clone()).await;
+        assert_eq!(refused["status"], "blocked", "{args}: {refused}");
+        assert_eq!(
+            refused["how_to_proceed"], plain["how_to_proceed"],
+            "{args}: {refused}"
+        );
+    }
+}
+
+/// **The agent gate accepts the agent of the arriving key's run when that run is not
+/// live, and the run it starts records only the agent the call sends.**
+#[tokio::test]
+async fn p1_a_reopened_runs_key_passes_the_agent_gate_and_the_new_run_records_no_agent() {
+    let jojobot = handler();
+    make_bot(&jojobot, "gamma").await;
+    jojobot
+        .writes
+        .capture(
+            build_new_fact(
+                EntityId("bot:gamma".into()),
+                "Boot with an agent",
+                jiff::civil::date(2026, 8, 1),
+            )
+            .with_fields([("requires_agent".into(), "true".into())].into())
+            .with_sets(["requires_agent".into()].into()),
+        )
+        .await
+        .expect("the manager marks the bot");
+    let booted = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "resume":"new", "agent":"gamma-agent"}),
+    )
+    .await;
+    let wrapped = wrap(&jojobot, sid_of(&booted).expect("key")).await;
+    let reopened = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "resume":wrapped["wrap_code"]}),
+    )
+    .await;
+    let key = sid_of(&reopened).expect("the reopened key");
+
+    let claimed = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "sid":key, "claim":"dev-dispatch"}),
+    )
+    .await;
+    assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
+    let run = claimed["session"]["run"].as_str().expect("a new run");
+    assert_ne!(claimed["session"]["run"], booted["session"]["run"]);
+    assert!(
+        crate::session::testing::run_named(&jojobot, run)
+            .agent
+            .is_none(),
+        "{claimed}"
+    );
+
+    let bare = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "resume":"new", "claim":"dev-dispatch"}),
+    )
+    .await;
+    assert_eq!(bare["session"]["claim"]["status"], "refused", "{bare}");
+}
+
 async fn wrapped_after_pickup() -> (Jojobot, String, String) {
     let jojobot = handler().quiet_after(jiff::SignedDuration::ZERO);
     make_bot(&jojobot, "gamma").await;

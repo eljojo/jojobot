@@ -1421,6 +1421,29 @@ mod tests {
         );
     }
 
+    /// **A refused `resume` leaves the box it opened**, and the next start
+    /// reports no repair.
+    #[tokio::test]
+    async fn a_refused_resume_leaves_the_box_opened_and_the_next_boot_is_quiet() {
+        let jojobot = handler();
+        broken_bot(&jojobot, "gamma").await;
+
+        let refused = json_of(
+            &jojobot
+                .call("start_here", json!({"bot": "gamma","resume": "t999"}))
+                .await
+                .expect("start_here answers"),
+        );
+        assert_eq!(refused["status"], "blocked", "{refused}");
+        let boxes = jojobot.mailboxes.list_mailboxes().await.expect("list ok");
+        assert_eq!(boxes.len(), 1, "{boxes:?}");
+        assert_eq!(boxes[0].owner, EntityId("bot:gamma".into()));
+
+        let owned = boot(&jojobot, "gamma").await["identity"]["owned_mailbox"].clone();
+        assert_eq!(owned["name"], "gamma", "{owned}");
+        assert!(owned["healed"].is_null(), "{owned}");
+    }
+
     /// **A bot folded into another is healed no box at boot**, and a bot that
     /// was never folded and lacks its box still is — the pair, so a boot that
     /// heals nothing cannot pass.
@@ -1772,6 +1795,10 @@ mod tests {
         assert_eq!(
             owned["name"], "sigma",
             "the box was found under the old handle and repointed, not left there: {owned}"
+        );
+        assert_eq!(
+            owned["healed"], true,
+            "the finished rename is said: {owned}"
         );
 
         let boxes = jojobot.mailboxes.list_mailboxes().await.expect("list ok");
@@ -2151,5 +2178,31 @@ mod tests {
         let (listed, left_out) = roster_of_one(handles.clone(), "bot:gamma");
         assert_eq!(listed, ["bot:gamma"]);
         assert_eq!(left_out, handles.len() - 1);
+
+        // The cap itself: twenty are listed whole and the twenty-first is counted.
+        let many: Vec<&str> = "alpha beta gamma delta epsilon zeta eta theta iota kappa \
+                               lambda mu nu xi omicron pi rho sigma tau upsilon phi"
+            .split_whitespace()
+            .collect();
+        assert_eq!(many.len(), 21);
+        let (listed, left_out) = capped_roster(many[..20].to_vec(), None);
+        assert_eq!((listed.len(), left_out), (20, 0));
+        let (listed, left_out) = capped_roster(many, None);
+        assert_eq!((listed.len(), left_out), (20, 1));
+    }
+
+    /// **Two starts of one bot with no box leave it one box.** The pair is not
+    /// forced into the race; the lost race itself has its own case.
+    #[tokio::test]
+    async fn two_starts_for_one_missing_box_open_one() {
+        let (jojobot, served) = handler_staged();
+        seed_bot_in(&served, "sigma").await;
+
+        let (first, second) = tokio::join!(boot(&jojobot, "sigma"), boot(&jojobot, "sigma"));
+
+        assert_eq!(boxes_owned_by(&jojobot, "bot:sigma").await.len(), 1);
+        for told in [first, second] {
+            assert_eq!(told["identity"]["owned_mailbox"]["name"], "sigma", "{told}");
+        }
     }
 }

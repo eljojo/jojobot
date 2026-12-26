@@ -991,6 +991,17 @@ mod tests {
             );
         }
 
+        // **The name is judged late**: a bad zone or day answers first.
+        for args in [
+            json!({"bot": "nobody","timezone": "Mars/Base"}),
+            json!({"bot": "nobody","today": "not-a-day"}),
+        ] {
+            assert!(
+                jojobot.call("start_here", args.clone()).await.is_err(),
+                "{args}"
+            );
+        }
+
         // **Nothing was written.** Not the identity, not a session, not a box.
         let listed = json_of(
             &jojobot
@@ -1023,6 +1034,47 @@ mod tests {
         assert!(
             how.contains("no bots on this server") && how.contains("add_entity"),
             "with nobody to boot as, the way out is the verb that creates one: {how}"
+        );
+    }
+
+    /// **The roster an unknown name gets lists every bot**, an archived one and a
+    /// folded one included.
+    #[tokio::test]
+    async fn the_roster_for_an_unknown_name_keeps_archived_and_folded_bots() {
+        let jojobot = handler();
+        for slug in ["gamma", "delta", "sigma"] {
+            make_bot(&jojobot, slug).await;
+        }
+        jojobot
+            .writes
+            .archive_entity(
+                &jojobot_domain::memory::EntityId("bot:delta".into()),
+                "retired",
+                None,
+            )
+            .await
+            .expect("delta is archived");
+        let folded = json_of(
+            &jojobot
+                .call(
+                    "merge_entities",
+                    json!({"duplicate": "bot:sigma","survivor": "bot:gamma","sid": writing_as(&jojobot)}),
+                )
+                .await
+                .expect("merge answers"),
+        );
+        assert_ne!(folded["status"], "blocked", "{folded}");
+
+        let told = blocked(
+            &jojobot
+                .call("start_here", json!({"bot": "nobody"}))
+                .await
+                .expect("an unknown bot is an answer"),
+        );
+        assert_eq!(
+            told["bots"],
+            json!(["bot:delta", "bot:gamma", "bot:sigma"]),
+            "{told}"
         );
     }
 
@@ -1148,6 +1200,12 @@ mod tests {
             "a distinct session of the same bot: {second}"
         );
         assert_lease_was_held(&second, &run_name(&jojobot, &holder_sid));
+        assert!(
+            second["session"]["claim"]["until"]
+                .as_str()
+                .is_some_and(|until| until.parse::<jiff::Timestamp>().is_ok()),
+            "{second}"
+        );
         assert_eq!(second["session"]["claim"]["wrote"], false, "{second}");
         assert_eq!(
             second["session"]["claim"]["refusal_code"], "HandleDeclined",

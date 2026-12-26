@@ -275,6 +275,46 @@ mod tests {
         }
     }
 
+    /// **A blank or false argument counts as sent**, and a zone is named
+    /// before it is read. A blank `section` and `compacted: false` do not
+    /// count.
+    #[tokio::test]
+    async fn a_blank_false_or_malformed_argument_beside_a_skill_is_refused_by_name() {
+        let (jojobot, gamma, _) = two_bots().await;
+        for (name, value) in [
+            ("claim", json!("")),
+            ("resume", json!("")),
+            ("agent", json!("")),
+            ("ask_for_code", json!(false)),
+            ("challenge", json!("")),
+            ("code", json!("")),
+            ("offer_code", json!("")),
+            ("timezone", json!("")),
+            ("timezone", json!("Mars/Base")),
+            ("today", json!("")),
+            ("brief", json!(false)),
+        ] {
+            let refused = fetch_with(&jojobot, Some("gamma"), Some(gamma.clone()), |a| {
+                a[name] = value.clone()
+            })
+            .await;
+            assert_refused(&refused);
+            assert!(
+                refused["how_to_proceed"]
+                    .as_str()
+                    .is_some_and(|how| how.contains(&format!("`{name}`"))),
+                "{name} is named: {refused}"
+            );
+        }
+        for (name, value) in [("section", json!("")), ("compacted", json!(false))] {
+            let fetched = fetch_with(&jojobot, Some("gamma"), Some(gamma.clone()), |a| {
+                a[name] = value.clone()
+            })
+            .await;
+            assert!(fetched["skill"]["body"].is_string(), "{name}: {fetched}");
+        }
+    }
+
     /// The same rule with no bot: the argument is dropped just the same.
     #[tokio::test]
     async fn a_boot_argument_beside_a_skill_with_no_bot_is_refused_by_name() {

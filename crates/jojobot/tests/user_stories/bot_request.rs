@@ -5,6 +5,9 @@
 //! requests bound to it, writes what it observed, and no bot writes that.
 
 use jojobot_domain::app::operations::OperationSpec;
+use jojobot_domain::memory::testing::contract;
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 use super::dsl::{Session, Story};
@@ -49,6 +52,88 @@ async fn a_bot_and_a_machine(marge: &Session) {
         )
         .await;
     marge.add("machine:theta", "Theta").await;
+}
+
+/// **A boot refused for its runtime opens no box.** Homer is written with no
+/// box. The accepted boot that follows says it opened one, so the refused boot
+/// before it opened none.
+#[tokio::test]
+async fn a_boot_refused_for_its_runtime_opens_no_box() {
+    let post = serde_json::from_value(json!({
+        "operation": "capture", "kinds": ["bot-request"], "keys": ["runtime_ref"]
+    }))
+    .expect("the bound app's grant");
+    let (story, token) = Story::begin_serving_an_app("bot:marge", APP, vec![post]).await;
+    let marge = story.session().await;
+    story
+        .writes()
+        .add_entity(NewEntity::new(
+            EntityId("bot:homer".into()),
+            "Homer",
+            "user-named",
+        ))
+        .await
+        .expect("the store takes the bot")
+        .written()
+        .expect("an empty roster blocks nothing");
+    // Only the assistant may place a bot that no write placed yet, so the
+    // line goes through the store as the bot did.
+    let placed = contract::state(
+        build_new_fact(
+            EntityId("bot:homer".into()),
+            "Homer reports to Marge",
+            "2026-10-09".parse().expect("a day"),
+        )
+        .with_fields([("reports_to".to_string(), "bot:marge".to_string())].into()),
+    );
+    story
+        .writes()
+        .capture(placed)
+        .await
+        .expect("the store takes the line")
+        .written()
+        .expect("the manager exists");
+    marge.add("machine:theta", "Theta").await;
+    marge
+        .call("add_entity", creating(spec("bot:homer", "machine:theta")))
+        .await;
+    let (status, observed) = story
+        .app_calls(
+            &token,
+            "capture",
+            json!({
+                "subject": "bot-request:alpha", "content": "The runtime started.",
+                "sets": {"runtime_ref": "rt-1"}
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{observed}");
+
+    let (refused, run) = story
+        .call_either(
+            "start_here",
+            json!({"bot": "homer", "resume": "new", "agent": "rt-2", "brief": true}),
+        )
+        .await;
+    assert!(run.is_none(), "{}", refused.json());
+    assert_eq!(
+        refused.json()["session"]["request"],
+        "bot-request:alpha",
+        "{}",
+        refused.json()
+    );
+
+    let (booted, _) = story
+        .call(
+            "start_here",
+            json!({"bot": "homer", "resume": "new", "agent": "rt-1", "brief": true}),
+        )
+        .await;
+    let booted = booted.json();
+    assert_eq!(
+        booted["identity"]["owned_mailbox"]["healed"], true,
+        "{booted}"
+    );
 }
 
 #[tokio::test]

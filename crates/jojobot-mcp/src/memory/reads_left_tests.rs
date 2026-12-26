@@ -151,6 +151,53 @@ async fn a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role() {
     assert!(!note.contains("  ") && !note.contains('\n'), "{note:?}");
 }
 
+/// **One damaged request stops every named start**, a bot it does not target
+/// included, and no run begins. A start that names no bot reads no request.
+#[tokio::test]
+async fn one_damaged_request_stops_every_named_start() {
+    let (healthy, world) = handler_staged();
+    make_bot(&healthy, "gamma").await;
+    ensure(&healthy, "bot-request:theta").await;
+    let boot = || json!({"bot": "gamma","brief": true});
+    assert!(healthy.call("start_here", boot()).await.is_ok());
+    let gamma = EntityId("bot:gamma".into());
+    let runs_before = healthy.registry.held_runs_of(&gamma).len();
+
+    world.damage_the_merge_chain_of("bot-request:theta");
+
+    assert!(healthy.call("start_here", boot()).await.is_err());
+    assert_eq!(healthy.registry.held_runs_of(&gamma).len(), runs_before);
+    assert!(healthy.call("start_here", json!({})).await.is_ok());
+}
+
+/// **One unrelated bot that cannot be read makes every claim unavailable**,
+/// because the owner of a role is looked for among all bots.
+#[tokio::test]
+async fn one_damaged_bot_makes_the_claim_of_another_unavailable() {
+    let (healthy, world) = handler_staged();
+    for slug in ["gamma", "delta", "sigma"] {
+        make_bot(&healthy, slug).await;
+    }
+    let claim = |bot: &str, role: &str| json!({"bot": bot,"claim": role,"brief": true});
+    let well = json_of(
+        &healthy
+            .call("start_here", claim("gamma", "dev-dispatch"))
+            .await
+            .expect("the boot answers"),
+    );
+    assert_eq!(well["session"]["claim"]["status"], "taken", "{well}");
+
+    world.damage_the_merge_chain_of("bot:delta");
+
+    let told = json_of(
+        &healthy
+            .call("start_here", claim("sigma", "reviewer-dispatch"))
+            .await
+            .expect("the boot answers"),
+    );
+    assert_eq!(told["session"]["claim"]["status"], "unavailable", "{told}");
+}
+
 /// Judge PORT: a_boot_naming_a_bot_nobody_created_logs_no_failed_read.
 /// Sabotage: log an unknown bot as a failed read.
 #[tokio::test]

@@ -127,6 +127,29 @@ async fn an_edit_with_a_bad_seat_count_aimed_at_no_claim_is_refused_for_the_coun
     }
 }
 
+/// **The served edit judges the count before it looks for the claim too.** The case
+/// above asks the check helper; this one travels `update_fact` itself.
+#[tokio::test]
+async fn a_served_edit_with_a_bad_seat_count_is_refused_for_the_count() {
+    let (healthy, _) = healthy_and_down(Down::Nothing);
+    make_bot(&healthy, "gamma").await;
+
+    let refused = json_of(
+        &healthy
+            .call(
+                "update_fact",
+                json!({
+                    "address": "bot:gamma#f999",
+                    "fields": {"rule_seats": "abc"},
+                    "sid": writing_as(&healthy),
+                }),
+            )
+            .await
+            .expect("update_fact answers"),
+    );
+    assert_eq!(refused["refusal_code"], "InvalidFact", "{refused}");
+}
+
 /// **A write that does not plan is not a boot check that passed.** The claim the edit names
 /// does not exist.
 /// Sabotage: answer a planning error with no refusal.

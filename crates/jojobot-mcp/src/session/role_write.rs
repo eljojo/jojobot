@@ -698,6 +698,50 @@ mod tests {
             .expect("nothing blocks it");
     }
 
+    /// **The owner is judged before the archived object and before the
+    /// spelling**, and a name in `claims_role` is claimed as it is written.
+    #[tokio::test]
+    async fn the_owner_is_judged_first_and_a_carried_role_keeps_its_prefix() {
+        let jojobot = handler();
+        for bot in ["gamma", "epsilon", "delta", "omega", "sigma", "alpha"] {
+            make_bot(&jojobot, bot).await;
+        }
+        // One bot each: a second boot of a bot with a run is offered a choice.
+        for (bot, role) in [("gamma", "dev-dispatch"), ("epsilon", "dev-review")] {
+            let claimed = booted(&jojobot, bot, Some(role)).await;
+            assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
+        }
+
+        jojobot
+            .writes
+            .archive_entity(
+                &EntityId("role:dev-dispatch".into()),
+                "the role is retired",
+                None,
+            )
+            .await
+            .expect("archived");
+        carries(&jojobot, "bot:delta", "dev-dispatch").await;
+        let archived = booted(&jojobot, "alpha", Some("dev-dispatch")).await;
+        assert_eq!(
+            archived["session"]["claim"]["owner"], "bot:delta",
+            "{archived}"
+        );
+
+        carries(&jojobot, "bot:omega", "Bad Role").await;
+        let misspelt = booted(&jojobot, "alpha", Some("Bad Role")).await;
+        assert_eq!(
+            misspelt["session"]["claim"]["owner"], "bot:omega",
+            "{misspelt}"
+        );
+
+        carries(&jojobot, "bot:sigma", "role:dev-review").await;
+        let carried = booted(&jojobot, "sigma", None).await;
+        let claim = &carried["session"]["claim"];
+        assert_eq!(claim["role"], "role:dev-review", "{carried}");
+        assert_eq!(claim["status"], "refused", "{carried}");
+    }
+
     /// **Who a role belongs to, case by case.** The carrier of the name owns
     /// it and outranks the parent of an object; with no carrier the parent
     /// owns it; the claimant that owns it, either way, is let through; and a

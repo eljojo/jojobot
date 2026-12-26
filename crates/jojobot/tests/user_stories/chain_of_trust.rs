@@ -608,6 +608,21 @@ async fn a_pending_code_is_not_replaced_and_three_wrong_codes_void_a_challenge()
         .await
         .says("\"wrote\":false");
 
+    // ── the code is judged before the name is looked up ─────────────────────
+    // A name that is no bot gets the challenge's refusal, not the roster, and
+    // the wrong code is not counted against the other bot's challenge.
+    let nobody = story
+        .refused_at_the_door(
+            "start_here",
+            json!({"bot": "krusty", "challenge": second, "code": "00000000"}),
+        )
+        .await;
+    nobody.says(&second);
+    assert!(nobody.json().get("bots").is_none(), "{}", nobody.raw());
+    s.call("recall", json!({"subject": second}))
+        .await
+        .says("\"wrong_tries\":\"0\"");
+
     // ── two wrong codes are counted; the third one voids the challenge ──────
     for _ in 0..2 {
         story
@@ -727,6 +742,11 @@ async fn no_code_is_made_without_an_operator_or_a_bot_and_no_bot_writes_a_challe
     // ── nobody is the operator yet: nothing is made ─────────────────────────
     story
         .refused_at_the_door("start_here", json!({"bot": "marge", "ask_for_code": true}))
+        .await
+        .says("topic:instance");
+    // The missing operator is named before the bot is looked up.
+    story
+        .refused_at_the_door("start_here", json!({"bot": "krusty", "ask_for_code": true}))
         .await
         .says("topic:instance");
     s.list("challenge").await.number("/count", 0);

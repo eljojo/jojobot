@@ -200,6 +200,18 @@ async fn a_compaction_report_that_opens_no_run_is_refused() {
         .refused_at_the_door("start_here", json!({"compacted": true, "bot": "delta"}))
         .await
         .says("sid");
+    // **A name that is no bot is not looked up first**: the report answers, and
+    // no roster of bots comes with it. With another bot's handle the answer
+    // names that bot.
+    let nobody = story
+        .refused_at_the_door("start_here", json!({"compacted": true, "bot": "epsilon"}))
+        .await;
+    assert!(nobody.json().get("bots").is_none(), "{}", nobody.raw());
+    let others = gamma
+        .refused("start_here", json!({"compacted": true, "bot": "epsilon"}))
+        .await;
+    others.says("bot:gamma");
+    assert!(others.json().get("bots").is_none(), "{}", others.raw());
     // A handle that addresses nothing.
     gamma
         .refused(

@@ -887,6 +887,88 @@ pub(super) mod tests {
         );
     }
 
+    /// **A key that holds nothing is still counted.** The expected text is
+    /// written out, so a key that leaves the sum changes the number.
+    #[test]
+    fn a_floor_counts_the_keys_that_hold_nothing() {
+        let null = serde_json::Value::Null;
+        let total = floor_len(
+            true,
+            &null,
+            &null,
+            &null,
+            &null,
+            None,
+            InstanceLines {
+                timezone: &null,
+                operator: &null,
+                skills: &null,
+            },
+        );
+        let expected = r#"{"carried_session":null,"clock":null,"identity":null,"operator":null,"orientation":null,"orientation_elided":true,"session":null,"skills":null,"snapshot":null,"timezone":null}"#;
+        assert_eq!(total, expected.chars().count());
+    }
+
+    /// **The floor a boot states is the sum of the blocks it serves**, without
+    /// its note and its notice, and the parts a write measures are the parts
+    /// the boot serves.
+    #[tokio::test]
+    async fn a_boot_over_the_ceiling_states_the_sum_of_its_served_blocks() {
+        let jojobot = mailbox_handler();
+        make_bot(&jojobot, "gamma").await;
+        capture_ok(
+            &jojobot,
+            with_args(
+                capture_args("bot:gamma", "Keep the rack in order."),
+                json!({"fields": {"starred": "true"}}),
+            ),
+        )
+        .await;
+        let bot = EntityId("bot:gamma".into());
+        jojobot
+            .writes
+            .set_prose(&bot, &"x".repeat(30_000), None)
+            .await
+            .expect("the charter is stored");
+        let booted = boot(&jojobot, "gamma").await;
+        let said = &booted["over_the_ceiling"];
+        assert!(booted["orientation_note"].is_string(), "{booted}");
+        let summed = floor_len(
+            false,
+            &booted["snapshot"],
+            &elided_rules(booted["identity"].clone()),
+            &booted["session"],
+            &booted["carried_session"],
+            jojobot.stated_clock().map(|layer| layer.body),
+            InstanceLines {
+                timezone: &booted["timezone"],
+                operator: &booted["operator"],
+                skills: &booted["skills"],
+            },
+        );
+        assert_eq!(said["floor"], summed, "{said}");
+        let budget = jojobot_domain::text::BOOT_ANSWER.budget;
+        assert_eq!(said["over"], summed - budget, "{said}");
+        let measured = jojobot
+            .expected_boot(&bot, &[], None)
+            .expect("the floor a write measures");
+        let served = said["floor_parts"].as_array().expect("the parts");
+        for name in ["charter", "snapshot", "carried rules"] {
+            let written = measured
+                .parts
+                .iter()
+                .find(|(part, _)| part == name)
+                .map(|(_, characters)| *characters);
+            let shown = served
+                .iter()
+                .find(|part| part["part"] == name)
+                .and_then(|part| part["characters"].as_u64())
+                .and_then(|characters| usize::try_from(characters).ok());
+            assert!(written.is_some(), "{name}: {:?}", measured.parts);
+            assert_eq!(written, shown, "{name}: {said}");
+        }
+    }
+
     /// **The floor reads a rule's staleness on the day the boot serves.** The
     /// boot reads it in the run's zone, else the instance's, so a floor read in
     /// UTC disagrees with the boot for the hours the two zones are on different

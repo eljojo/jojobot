@@ -1767,6 +1767,33 @@ mod tests {
     use crate::memory::testing::*;
     use serde_json::json;
 
+    /// **Only a named boot is told it is over the ceiling.** One unscoped skill
+    /// heavier than the ceiling lifts both floors past it.
+    #[tokio::test]
+    async fn an_anonymous_boot_over_the_ceiling_carries_no_notice() {
+        let heavy = vec![crate::orientation::skills::Skill {
+            name: "probe-heavy",
+            when_to_use: Box::leak("x".repeat(30_000).into_boxed_str()),
+            body: "body",
+            covers: &[],
+            for_bots: &[],
+        }];
+        // The bot is made before the skill is listed: its creation is weighed too.
+        let (jojobot, served) = handler_staged();
+        make_bot(&jojobot, "gamma").await;
+        let jojobot = handler_on(&served).with_skills(Box::leak(heavy.into_boxed_slice()));
+
+        let anonymous = json_of(
+            &jojobot
+                .call("start_here", json!({}))
+                .await
+                .expect("start_here ok"),
+        );
+        assert!(anonymous.get("over_the_ceiling").is_none(), "{anonymous}");
+        let named = boot(&jojobot, "gamma").await;
+        assert!(named.get("over_the_ceiling").is_some(), "{named}");
+    }
+
     /// **A claim that collides with a real store's own optimistic
     /// concurrency tells the caller to retry, not that the role is
     /// `unavailable`.** `MemoryError::Conflict` is a documented, correct
@@ -3153,6 +3180,15 @@ mod tests {
             anonymous["snapshot"]["entities"]["by_kind"]["bot"], 1,
             "the count excludes the archived one too: {anonymous}"
         );
+        // `count` is every row, so it holds the archived one that `by_kind` leaves out.
+        let entities = &anonymous["snapshot"]["entities"];
+        let browsed: u64 = entities["by_kind"]
+            .as_object()
+            .expect("counts by kind")
+            .values()
+            .filter_map(serde_json::Value::as_u64)
+            .sum();
+        assert_eq!(entities["count"], browsed + 1, "{anonymous}");
 
         // The direct door: booting AS the archived bot still works, and says
         // why and when.
@@ -3526,7 +3562,8 @@ mod tests {
     /// not.
     #[tokio::test]
     async fn the_two_doors_differ_only_in_whose_queue_is_theirs_to_read() {
-        let jojobot = handler();
+        let (jojobot, served) = handler_staged();
+        seed_bot_in(&served, "sigma").await;
         make_box(&jojobot, "gamma").await;
         send(&jojobot, "gamma", "delta", "your hand-off").await;
 
@@ -3543,6 +3580,12 @@ mod tests {
             "{anonymous}"
         );
         assert_eq!(counts_for(&anonymous)["yours"], false);
+        // The anonymous mark tells a bot with a box from a bot with none.
+        assert_eq!(counts_for(&anonymous)["mail"], json!({}), "{anonymous}");
+        assert!(
+            bot_entry(&anonymous, "sigma")["mail"].is_null(),
+            "{anonymous}"
+        );
         // **The snapshot says once, not per bot.** The same rule the whole
         // surface keeps — a reader must not have to infer withheld from
         // empty — kept here at the one place it is true instead of on

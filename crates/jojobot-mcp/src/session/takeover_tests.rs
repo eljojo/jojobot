@@ -281,6 +281,12 @@ async fn a_holder_whose_close_cannot_be_kept_is_named_to_the_claimant() {
         "the answer names the holder that could not be closed: {second}"
     );
     assert!(
+        second["session"]["claim"]["note"]
+            .as_str()
+            .is_some_and(|note| note.contains(&first_run)),
+        "a taken role carries a note that names the holder: {second}"
+    );
+    assert!(
         !second["session"]["claim"]["note"]
             .as_str()
             .is_some_and(|note| note.contains("is now abandoned")),
@@ -644,4 +650,140 @@ async fn a_claim_that_states_no_day_does_not_take_a_role_from_a_live_holder_that
 
     let second = claiming(&jojobot, "gamma", "dev-dispatch").await;
     assert_eq!(second["session"]["claim"]["status"], "refused", "{second}");
+}
+
+/// **A claim that states a day judges the holder in that day.** A holder that
+/// stated a day a month earlier reads as quiet there, and the role is taken.
+#[tokio::test]
+async fn a_claim_that_states_a_later_day_takes_a_role_from_a_holder_quiet_by_that_day() {
+    let jojobot = with_sessions();
+    make_bot(&jojobot, "gamma").await;
+    let mine = booted(&jojobot, "gamma").await;
+    let held = json_of(
+        &jojobot
+            .call(
+                "start_here",
+                claim_args("gamma", "dev-dispatch", None, Some("2026-03-01")),
+            )
+            .await
+            .expect("start_here ok"),
+    );
+    assert_eq!(held["session"]["claim"]["status"], "taken", "{held}");
+    let holder = run_of(&held).expect("a run");
+
+    let answer = json_of(
+        &jojobot
+            .call(
+                "start_here",
+                claim_args("gamma", "dev-dispatch", Some(mine), Some("2026-04-01")),
+            )
+            .await
+            .expect("start_here ok"),
+    );
+    let claim = &answer["session"]["claim"];
+    assert_eq!(claim["status"], "taken", "{answer}");
+    assert_eq!(claim["took_over_from"], holder, "{answer}");
+}
+
+/// **A holder that is not a run of the claiming bot keeps the role**, against
+/// the operator's code too, and the code is spent.
+#[tokio::test]
+async fn a_holder_that_is_not_a_run_of_the_bot_keeps_the_role_and_the_code_is_spent() {
+    let jojobot = with_sessions();
+    make_bot(&jojobot, "gamma").await;
+    jojobot
+        .write_role_keys(
+            &EntityId("bot:gamma".into()),
+            "dev-dispatch",
+            crate::session::role_write::RoleWrite::Claim {
+                claimant: "t999",
+                now: jojobot.clock().now(),
+                agent: None,
+                runs_agent: None,
+            },
+            jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
+        )
+        .await
+        .expect("the holder is written");
+
+    let args = claim_args_at_the_operators_word(&jojobot, "gamma", "dev-dispatch").await;
+    let challenge = EntityId(args["challenge"].as_str().expect("a challenge").to_string());
+    let answer = json_of(
+        &jojobot
+            .call("start_here", args)
+            .await
+            .expect("start_here ok"),
+    );
+    assert_lease_was_held(&answer, "t999");
+    let role = jojobot
+        .reads
+        .fields(&EntityId("role:dev-dispatch".into()))
+        .expect("the role reads");
+    assert_eq!(role.get("holder").map(String::as_str), Some("t999"));
+    let spent = jojobot
+        .reads
+        .fields(&challenge)
+        .expect("the challenge reads");
+    assert_ne!(
+        spent.get("state").map(String::as_str),
+        Some("issued"),
+        "{spent:?}"
+    );
+}
+
+/// **A holder whose runs cannot be read counts as active.** The holder is quiet,
+/// so the claim takes the role when the read answers, and is refused when the
+/// one read that judges the holder fails.
+#[tokio::test]
+async fn a_holder_that_cannot_be_read_keeps_the_role() {
+    let (jojobot, world) = crate::session::testing::with_sessions_port_and_memory();
+    let (jojobot, faults) = crate::session::faults::SessionFaults::over(&world, jojobot);
+    make_bot(&jojobot, "gamma").await;
+    let mine = booted(&jojobot, "gamma").await;
+    let quiet = crate::session::testing::seed_run(
+        &jojobot,
+        "gamma",
+        "t001",
+        "long over",
+        jiff::Timestamp::now() - jiff::SignedDuration::from_hours(30),
+    )
+    .await;
+    jojobot
+        .write_role_keys(
+            &EntityId("bot:gamma".into()),
+            "dev-dispatch",
+            crate::session::role_write::RoleWrite::Claim {
+                claimant: &quiet.0,
+                now: jojobot.clock().now(),
+                agent: None,
+                runs_agent: None,
+            },
+            jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
+        )
+        .await
+        .expect("the quiet run holds the role");
+
+    // The first read of the sessions State on this path is the holder's.
+    faults.fail_after_reads(1);
+    let blind = json_of(
+        &jojobot
+            .call(
+                "start_here",
+                claim_args("gamma", "dev-dispatch", Some(mine.clone()), None),
+            )
+            .await
+            .expect("start_here ok"),
+    );
+    assert_lease_was_held(&blind, &quiet.0);
+
+    let sighted = json_of(
+        &jojobot
+            .call(
+                "start_here",
+                claim_args("gamma", "dev-dispatch", Some(mine), None),
+            )
+            .await
+            .expect("start_here ok"),
+    );
+    assert_eq!(sighted["session"]["claim"]["status"], "taken", "{sighted}");
 }

@@ -1048,6 +1048,68 @@ mod tests {
         EntityId("bot:gamma".into())
     }
 
+    /// **A report by name has the run and no key**: it reaches a run that has written
+    /// nothing, claims no role, records no agent and spends no code, so the same code still
+    /// boots afterwards.
+    #[tokio::test]
+    async fn a_report_by_name_takes_no_role_records_no_agent_and_spends_no_code() {
+        let jojobot = instance().await;
+        let minted = json_of(
+            &jojobot
+                .call("start_here", json!({"bot": "gamma","resume": "new"}))
+                .await
+                .expect("boot answered"),
+        );
+        let name = run_of(&minted).expect("a run");
+        let (challenge, code) = asked(&jojobot).await;
+        let mut args = boot_with_code("gamma", challenge.as_str(), &code);
+        args["compacted"] = json!(true);
+        args["claim"] = json!("dev-dispatch");
+        args["agent"] = json!("gamma-agent");
+
+        let reported = json_of(
+            &jojobot
+                .call("start_here", args)
+                .await
+                .expect("the report answers"),
+        );
+        assert_eq!(reported["session"]["run"], name.as_str(), "{reported}");
+        assert!(reported["session"]["sid"].is_null(), "{reported}");
+        assert!(reported["session"]["claim"].is_null(), "{reported}");
+        assert_eq!(
+            reported["session"]["trust"]["code"]["spent"], false,
+            "{reported}"
+        );
+        assert!(
+            crate::session::testing::run_named(&jojobot, &name)
+                .agent
+                .is_none()
+        );
+        let fields = jojobot.reads.fields(&challenge).expect("fields ok");
+        assert_eq!(fields["state"], "issued", "{fields:?}");
+    }
+
+    /// **A damaged bot request stops a coded start after the code is checked and before it
+    /// is spent.**
+    #[tokio::test]
+    async fn a_damaged_request_leaves_a_presented_code_unspent() {
+        let served = crate::harness::Served::bare();
+        let jojobot = instance_over(served.clone()).await;
+        let (challenge, code) = asked(&jojobot).await;
+        crate::memory::testing::ensure(&jojobot, "bot-request:theta").await;
+        served.damage_the_merge_chain_of("bot-request:theta");
+
+        let mut args = boot_with_code("gamma", challenge.as_str(), &code);
+        args["resume"] = json!("new");
+        let error = jojobot
+            .call("start_here", args)
+            .await
+            .expect_err("a named start stops");
+        assert!(error.message.contains("bot-request:theta"), "{error:?}");
+        let fields = jojobot.reads.fields(&challenge).expect("fields ok");
+        assert_eq!(fields["state"], "issued", "{fields:?}");
+    }
+
     /// **P1: asking for a code holds the redeem lock.** Two asks for one bot
     /// that ran side by side would each scan, each create, and leave two codes
     /// redeemable. The case holds the lock itself: the ask does not finish while

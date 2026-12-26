@@ -10,6 +10,7 @@ use crate::harness::with_args;
     use crate::session::testing::*;
     use jojobot_domain::session::Sid;
     use jojobot_domain::teaching::{TeachingError, Teachings};
+    use jojobot_domain::testing::NewFactSetters;
 
     /// **A resume that names a zone moves the run into it; one that names none
     /// leaves it where it was.**
@@ -188,6 +189,25 @@ use crate::harness::with_args;
             !body.to_string().contains("\"sid\""),
             "an anonymous boot carries no handle anywhere: {body}"
         );
+
+        // The arguments that act for a bot change nothing when none is named.
+        let with_more = json_of(
+            &jojobot
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","agent": "gamma-agent","offer_code": "abc"}),
+                )
+                .await
+                .expect("start_here ok"),
+        );
+        let without_clock = |of: &serde_json::Value| {
+            let mut of = of.clone();
+            of.as_object_mut().expect("an object").remove("clock");
+            of
+        };
+        assert_eq!(without_clock(&with_more), without_clock(&body));
+        let gamma = jojobot_domain::memory::EntityId("bot:gamma".into());
+        assert!(jojobot.registry.held_runs_of(&gamma).is_empty());
     }
 
     /// **A wrapped run's story is what the door hands the next sitting — and
@@ -1387,6 +1407,10 @@ use crate::harness::with_args;
         let choice = &offered["session"]["choices"][0];
         assert_eq!(choice["run"], holder_run, "{offered}");
         assert_eq!(choice["working_on"], "claimed the dev-dispatch role");
+        // The record the claim made holds the focus and no journal entry.
+        let runs = crate::session::probes::runs_of(&second, "bot:gamma");
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert!(runs[0].entries.is_empty(), "{runs:?}");
     }
 
     /// **A REFUSED claim writes nothing new — the caller that lost the race
@@ -3234,6 +3258,27 @@ use crate::harness::with_args;
             "the answer ({answered}) is not smaller than the offer ({offered}) by the essay"
         );
 
+        // Exactly these keys leave the identity, one is added, and the box stays.
+        let keys = |of: &serde_json::Value| -> std::collections::BTreeSet<String> {
+            let identity = of["identity"].as_object().expect("an identity");
+            identity.keys().cloned().collect()
+        };
+        let gone: Vec<String> = keys(&offering)
+            .difference(&keys(&answer))
+            .cloned()
+            .collect();
+        assert_eq!(gone, ["rules", "rules_note", "unseated_rules"], "{answer}");
+        let added: Vec<String> = keys(&answer)
+            .difference(&keys(&offering))
+            .cloned()
+            .collect();
+        assert_eq!(added, ["note"], "{answer}");
+        assert_eq!(answer["identity"]["owned_mailbox"]["name"], "gamma");
+        assert_eq!(
+            answer["identity"]["owned_mailbox"],
+            offering["identity"]["owned_mailbox"]
+        );
+
         // The served offer entry also survives a later layer omission in the same account.
         use crate::answer::compose::{self, Answer, Budget, Tier};
         let boot_entry = answer["left_out"][0].clone();
@@ -3356,6 +3401,118 @@ use crate::harness::with_args;
         let short = answer_the_offer(&jojobot, "new", None, Some(&code)).await;
         assert!(short["snapshot"].is_null(), "{short}");
         assert!(short.get("left_out").is_some(), "{short}");
+    }
+
+    /// **A call that is refused after the code is taken spends it.** The run
+    /// name opens nothing, so the call is blocked, and the same code then
+    /// gives the full boot.
+    #[tokio::test]
+    async fn a_refused_answer_spends_the_offer_code() {
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
+        let code = the_offer_code(&boot(&jojobot, "gamma").await);
+
+        let refused = answer_the_offer(&jojobot, "t999", None, Some(&code)).await;
+        assert_eq!(refused["status"], "blocked", "{refused}");
+
+        let after = answer_the_offer(&jojobot, "new", None, Some(&code)).await;
+        assert!(after["orientation"].is_string(), "{after}");
+        assert!(after.get("left_out").is_none(), "{after}");
+    }
+
+    /// **The answer to the offer keeps defrag's queue and the count to unstar.**
+    #[tokio::test]
+    async fn the_answer_to_the_offer_keeps_the_review_queue_and_unstar_to_fit() {
+        let jojobot = with_sessions();
+        make_bot(&jojobot, "defrag").await;
+        ensure(&jojobot, "thread:alpha").await;
+        for content in ["checks the board first", "reports at the end"] {
+            capture_ok(
+                &jojobot,
+                with_args(
+                    capture_args("bot:defrag", content),
+                    json!({"fields": {"starred": "true"}}),
+                ),
+            )
+            .await;
+        }
+        // A seat count under what is starred, written past the guard.
+        jojobot
+            .writes
+            .capture(
+                jojobot_domain::testing::build_new_fact(
+                    EntityId("bot:defrag".into()),
+                    "defrag has one seat",
+                    jiff::civil::date(2026, 10, 7),
+                )
+                .with_sets(["rule_seats".to_string()].into_iter().collect())
+                .with_fields(
+                    [("rule_seats".to_string(), "1".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            )
+            .await
+            .expect("the seat count is written")
+            .written()
+            .expect("nothing blocks it");
+        seed_run(
+            &jojobot,
+            "defrag",
+            fixture_sid(line!()).as_str(),
+            "reading the hand-off",
+            jiff::Timestamp::now(),
+        )
+        .await;
+
+        let offering = boot(&jojobot, "defrag").await;
+        let code = the_offer_code(&offering);
+        let answer = json_of(
+            &jojobot
+                .call(
+                    "start_here",
+                    json!({"bot": "defrag","resume": "new","offer_code": code}),
+                )
+                .await
+                .expect("start_here ok"),
+        );
+        assert!(answer.get("left_out").is_some(), "{answer}");
+        assert_eq!(answer["identity"]["unstar_to_fit"], 1, "{answer}");
+        assert!(
+            answer["identity"]["review_queue"]["count"]
+                .as_u64()
+                .is_some_and(|count| count > 0),
+            "{answer}"
+        );
+    }
+
+    /// **The rules the answer to the offer carries are fitted newest first**:
+    /// past the ceiling the oldest loses its details and the newest keeps them.
+    #[tokio::test]
+    async fn the_rules_since_the_offer_are_fitted_newest_first() {
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
+        let code = the_offer_code(&boot(&jojobot, "gamma").await);
+        for n in 0..12 {
+            capture_ok(
+                &jojobot,
+                with_args(
+                    capture_args("bot:gamma", &format!("rule {n}")),
+                    json!({"details": "x".repeat(3_000)}),
+                ),
+            )
+            .await;
+        }
+
+        let answer = answer_the_offer(&jojobot, "new", None, Some(&code)).await;
+        let rules = answer["identity"]["rules"]
+            .as_array()
+            .unwrap_or_else(|| panic!("the newer rules ride: {answer}"));
+        assert_eq!(rules.len(), 12, "{answer}");
+        assert_eq!(rules[0]["content"], "rule 0", "{answer}");
+        assert_eq!(rules[0]["details_elided"], true, "{answer}");
+        assert_eq!(rules[11]["content"], "rule 11", "{answer}");
+        assert!(rules[11]["details"].is_string(), "{answer}");
     }
 
     /// **A code binds one bot and one answer.** A code another bot's offer gave
@@ -3770,5 +3927,339 @@ use crate::harness::with_args;
         let note = layers[0].body["note"].as_str().unwrap_or_default();
         assert!(!note.is_empty(), "{:?}", layers[0].body);
         assert_ne!(note, boot_block::WRAP_BOARD_UNREACHABLE, "{:?}", layers[0].body);
+    }
+
+    /// The server as a restart leaves it: the same world, a registry rebuilt from the log.
+    fn restarted_over(jojobot: &Jojobot, served: &crate::harness::Served) -> Jojobot {
+        let registry = Arc::new(sid::SessionRegistry::new());
+        rebuild_into(jojobot, &registry);
+        connection_sharing(served.clone(), registry)
+    }
+
+    /// Wrap the run `key` holds and hand back its wrap code.
+    async fn wrapped_for_its_code(jojobot: &Jojobot, key: &str) -> String {
+        let wrapped = json_of(
+            &jojobot
+                .call("wrap_session", json!({"story": "done with the dispatch","sid": key}))
+                .await
+                .expect("wrap answers"),
+        );
+        wrapped["wrap_code"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a wrap hands back a code: {wrapped}"))
+            .to_string()
+    }
+
+    /// Wrap the run of `gamma` that `key` holds and reopen it: its name and its new key.
+    async fn wrapped_and_reopened(jojobot: &Jojobot, key: &str) -> (String, String) {
+        let name = run_name(jojobot, key);
+        let code = wrapped_for_its_code(jojobot, key).await;
+        let reopened = boot_answering(jojobot, "gamma", &code).await;
+        let key = sid_of(&reopened).unwrap_or_else(|| panic!("the code hands back a key: {reopened}"));
+        (name, key)
+    }
+
+    async fn report_from(jojobot: &Jojobot, key: &str) -> serde_json::Value {
+        json_of(
+            &jojobot
+                .call("start_here", json!({"compacted": true,"bot": "gamma","claim": "dev-dispatch","sid": key}))
+                .await
+                .expect("the report answers"),
+        )
+    }
+
+    fn compaction_marks(jojobot: &Jojobot, name: &str) -> usize {
+        run_named(jojobot, name)
+            .entries
+            .iter()
+            .filter(|entry| entry.beat.as_deref() == Some("compaction"))
+            .count()
+    }
+
+    /// **A report from a reopened run marks that run and then starts another**: the reopened
+    /// run reads `wrapped`, so it is not answered as itself, its claim goes to the new run and
+    /// the new run ends the window. The same after a restart.
+    #[tokio::test]
+    async fn a_report_from_a_reopened_run_marks_it_and_starts_another() {
+        for restart in [false, true] {
+            let (jojobot, served) = with_sessions_port_and_memory();
+            make_bot(&jojobot, "gamma").await;
+            let first = booted(&jojobot, "gamma").await;
+            journal_entry(&jojobot, &first, "started").await;
+            let (name, key) = wrapped_and_reopened(&jojobot, &first).await;
+            let jojobot = if restart {
+                restarted_over(&jojobot, &served)
+            } else {
+                jojobot
+            };
+
+            let answer = report_from(&jojobot, &key).await;
+            assert_eq!(answer["carried_session"], "wrapped", "{answer}");
+            let new_key = sid_of(&answer).unwrap_or_else(|| panic!("a new key: {answer}"));
+            assert_ne!(new_key, key, "{answer}");
+            assert_ne!(answer["session"]["run"], name.as_str(), "{answer}");
+            assert_ne!(answer["session"]["resumed"], true, "{answer}");
+            assert_eq!(answer["session"]["claim"]["status"], "taken", "{answer}");
+            assert_eq!(compaction_marks(&jojobot, &name), 1);
+            assert_eq!(run_named(&jojobot, &name).state, SessionState::Wrapped);
+
+            let again = restarted_over(&jojobot, &served);
+            for server in [&jojobot, &again] {
+                let refused = json_of(
+                    &server
+                        .call("journal", json!({"entry": "one more","sid": key.clone()}))
+                        .await
+                        .expect("journal answers"),
+                );
+                assert_eq!(refused["status"], "blocked", "restart {restart}: {refused}");
+            }
+            journal_entry(&again, &new_key, "the new run writes").await;
+        }
+    }
+
+    /// **With an older run still live the same report is offered it**: the reopened run is
+    /// marked, no key and no claim are handed out, and its window stays open. The same after a
+    /// restart.
+    #[tokio::test]
+    async fn a_report_from_a_reopened_run_is_offered_an_older_live_run() {
+        for restart in [false, true] {
+            let (jojobot, served) = with_sessions_port_and_memory();
+            make_bot(&jojobot, "gamma").await;
+            let older = booted(&jojobot, "gamma").await;
+            journal_entry(&jojobot, &older, "left open").await;
+            let older_name = run_name(&jojobot, &older);
+            let newer = sid_of(&boot_answering(&jojobot, "gamma", "new").await).expect("a key");
+            journal_entry(&jojobot, &newer, "the run that wraps").await;
+            let (name, key) = wrapped_and_reopened(&jojobot, &newer).await;
+            let jojobot = if restart {
+                restarted_over(&jojobot, &served)
+            } else {
+                jojobot
+            };
+
+            let answer = report_from(&jojobot, &key).await;
+            assert_eq!(answer["carried_session"], "wrapped", "{answer}");
+            assert!(sid_of(&answer).is_none(), "{answer}");
+            assert!(answer["session"]["claim"].is_null(), "{answer}");
+            assert!(
+                answer["session"]["choices"]
+                    .as_array()
+                    .is_some_and(|choices| choices.iter().any(|c| c["run"] == older_name.as_str())),
+                "{answer}"
+            );
+            assert_eq!(compaction_marks(&jojobot, &name), 1);
+            assert_eq!(compaction_marks(&jojobot, &older_name), 0);
+            journal_entry(&jojobot, &key, "the window is still open").await;
+            journal_entry(&restarted_over(&jojobot, &served), &key, "and after a restart").await;
+        }
+    }
+
+    /// **A boot answering `new` ends the window at once**, before that run writes anything.
+    #[tokio::test]
+    async fn a_run_started_with_new_ends_an_offered_window_before_it_writes() {
+        let jojobot = with_sessions();
+        make_bot(&jojobot, "gamma").await;
+        let older = booted(&jojobot, "gamma").await;
+        journal_entry(&jojobot, &older, "left open").await;
+        let newer = sid_of(&boot_answering(&jojobot, "gamma", "new").await).expect("a key");
+        journal_entry(&jojobot, &newer, "the run that wraps").await;
+        let code = wrapped_for_its_code(&jojobot, &newer).await;
+
+        boot_answering(&jojobot, "gamma", "new").await;
+
+        let refused = boot_answering(&jojobot, "gamma", &code).await;
+        assert_eq!(refused["status"], "blocked", "{refused}");
+    }
+
+    /// **Only the refusal of a retired key lists what is in flight**: a finished agent and a
+    /// live key of a wrapped run whose window ended carry no mark for the list.
+    #[tokio::test]
+    async fn a_finished_agent_and_a_live_key_of_a_wrapped_run_list_nothing() {
+        let jojobot = with_sessions();
+        make_bot(&jojobot, "gamma").await;
+        let hosted = json_of(
+            &jojobot
+                .call("start_here", json!({"bot": "gamma","resume": "new","agent": "gamma-agent"}))
+                .await
+                .expect("start_here ok"),
+        );
+        let first = sid_of(&hosted).expect("a key");
+        journal_entry(&jojobot, &first, "started").await;
+        let (name, reopened) = wrapped_and_reopened(&jojobot, &first).await;
+        let run = run_named(&jojobot, &name).run;
+        jojobot.end_windows(&[run]).await;
+
+        for (args, key, listed) in [
+            (json!({"bot": "gamma","sid": reopened.clone()}), &reopened, false),
+            (json!({"bot": "gamma","resume": "new","agent": "gamma-agent"}), &first, false),
+            (json!({"bot": "gamma","sid": first.clone()}), &first, true),
+        ] {
+            let mut answer = jojobot
+                .call("start_here", args)
+                .await
+                .expect("start_here ok");
+            assert_eq!(json_of(&answer)["status"], "blocked", "{}", json_of(&answer));
+            assert_eq!(
+                jojobot
+                    .in_flight_candidate(&mut answer, Some(key))
+                    .await
+                    .is_some(),
+                listed,
+                "{}",
+                json_of(&answer)
+            );
+        }
+    }
+
+    /// **A `resume` beside a report changes no run, by name or by key**, and a wrap code there
+    /// still blocks the role.
+    #[tokio::test]
+    async fn a_resume_beside_a_report_changes_no_run_and_a_wrap_code_blocks_the_role() {
+        let jojobot = with_sessions();
+        make_bot(&jojobot, "gamma").await;
+        let sid = booted(&jojobot, "gamma").await;
+        journal_entry(&jojobot, &sid, "working").await;
+        let name = run_name(&jojobot, &sid);
+
+        let by_name = json_of(
+            &jojobot
+                .call("start_here", json!({"compacted": true,"bot": "gamma","resume": "new"}))
+                .await
+                .expect("start_here ok"),
+        );
+        assert_eq!(by_name["session"]["run"], name.as_str(), "{by_name}");
+        assert!(sid_of(&by_name).is_none(), "{by_name}");
+
+        let code = jojobot_domain::session::mint_wrap_code();
+        let coded = json_of(
+            &jojobot
+                .call("start_here", json!({"compacted": true,"bot": "gamma","claim": "dev-dispatch","sid": sid.clone(),"resume": code}))
+                .await
+                .expect("start_here ok"),
+        );
+        assert_eq!(coded["session"]["sid"], sid.as_str(), "{coded}");
+        assert!(coded["session"]["claim"].is_null(), "{coded}");
+
+        let plain = report_from(&jojobot, &sid).await;
+        assert_eq!(plain["session"]["claim"]["status"], "taken", "{plain}");
+    }
+
+    /// **A run whose record cannot be read counts as live for a report by name**: the stopped
+    /// run is left out while its record reads, and makes two when it does not.
+    #[tokio::test]
+    async fn a_run_that_cannot_be_read_counts_as_live_for_a_report_by_name() {
+        let (jojobot, served) = with_sessions_port_and_memory();
+        let (jojobot, faults) = SessionFaults::over(&served, jojobot);
+        make_bot(&jojobot, "gamma").await;
+        let stopped = booted(&jojobot, "gamma").await;
+        journal_entry(&jojobot, &stopped, "stops here").await;
+        let stopped_name = run_name(&jojobot, &stopped);
+        let live = sid_of(&boot_answering(&jojobot, "gamma", "new").await).expect("a key");
+        journal_entry(&jojobot, &live, "working").await;
+        let live_name = run_name(&jojobot, &live);
+        let run = run_named(&jojobot, &stopped_name).run;
+        close_seeded(&jojobot, &run, SessionState::Abandoned, jiff::Timestamp::now()).await;
+        let report = json!({"compacted": true,"bot": "gamma"});
+
+        let answered = json_of(
+            &jojobot
+                .call("start_here", report.clone())
+                .await
+                .expect("start_here ok"),
+        );
+        assert_eq!(answered["session"]["run"], live_name.as_str(), "{answered}");
+
+        faults.read_down(true);
+        let refused = json_of(
+            &jojobot
+                .call("start_here", report)
+                .await
+                .expect("start_here ok"),
+        );
+        assert_eq!(refused["status"], "blocked", "{refused}");
+        let said = refused["how_to_proceed"].as_str().unwrap_or_default();
+        assert!(
+            said.contains(&stopped_name) && said.contains(&live_name),
+            "{refused}"
+        );
+    }
+
+    /// **One damaged bot request stops every named start**, after what comes before the request
+    /// read has taken effect: the offer code is spent and a compaction report has marked its
+    /// run. No run starts and no box is repaired. An anonymous start and a wrap code still
+    /// answer. The same after a restart.
+    #[tokio::test]
+    async fn one_damaged_request_stops_every_named_start() {
+        use jojobot_domain::usage::Counter as _;
+
+        let (mut jojobot, served) = handler_staged();
+        writing_as(&jojobot);
+        make_bot(&jojobot, "gamma").await;
+        make_bot(&jojobot, "delta").await;
+        seed_bot_in(&served, "epsilon").await;
+        let live = booted(&jojobot, "gamma").await;
+        journal_entry(&jojobot, &live, "working").await;
+        let name = run_name(&jojobot, &live);
+        let wrapping = booted(&jojobot, "delta").await;
+        journal_entry(&jojobot, &wrapping, "working").await;
+        let code = wrapped_for_its_code(&jojobot, &wrapping).await;
+        let sent = the_offer_code(&boot(&jojobot, "gamma").await);
+        let unsent = the_offer_code(&boot(&jojobot, "gamma").await);
+        ensure(&jojobot, "bot-request:theta").await;
+        let held = HeldUntilSettled::over(&mut jojobot);
+        served.damage_the_merge_chain_of("bot-request:theta");
+
+        let gamma = EntityId("bot:gamma".into());
+        let epsilon = EntityId("bot:epsilon".into());
+        let runs = runs_of(&jojobot, "gamma").len();
+        let minted = jojobot.registry.held_runs_of(&gamma).len();
+        for args in [
+            json!({"bot": "gamma","resume": "new","offer_code": sent.clone()}),
+            json!({"bot": "epsilon"}),
+        ] {
+            let error = jojobot
+                .call("start_here", args)
+                .await
+                .expect_err("a named start stops");
+            assert!(error.message.contains("bot-request:theta"), "{error:?}");
+        }
+        assert_eq!(runs_of(&jojobot, "gamma").len(), runs);
+        assert_eq!(jojobot.registry.held_runs_of(&gamma).len(), minted);
+        assert!(runs_of(&jojobot, "epsilon").is_empty());
+        assert!(
+            jojobot
+                .mailboxes
+                .list_mailboxes()
+                .await
+                .expect("the boxes list")
+                .iter()
+                .all(|mailbox| mailbox.owner != epsilon)
+        );
+        assert!(jojobot.registry.take_offer(&sent, &gamma).is_none());
+        assert!(jojobot.registry.take_offer(&unsent, &gamma).is_some());
+
+        let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
+        held.add_served(&name, 100_000, jojobot_domain::usage::CountDay::Known(today));
+        let error = jojobot
+            .call("start_here", json!({"compacted": true,"sid": live.clone()}))
+            .await
+            .expect_err("a report stops too");
+        assert!(error.message.contains("bot-request:theta"), "{error:?}");
+        assert_eq!(compaction_marks(&jojobot, &name), 1);
+        held.settle().await;
+        assert!(run_named(&jojobot, &name).served_chars < 100_000);
+
+        jojobot
+            .call("start_here", json!({}))
+            .await
+            .expect("an anonymous start answers");
+        let reopened = boot_answering(&jojobot, "delta", &code).await;
+        assert_eq!(reopened["session"]["resumed"], true, "{reopened}");
+
+        let error = restarted_over(&jojobot, &served)
+            .call("start_here", json!({"bot": "gamma"}))
+            .await
+            .expect_err("the damage outlives a restart");
+        assert!(error.message.contains("bot-request:theta"), "{error:?}");
     }
 }

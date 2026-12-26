@@ -517,12 +517,46 @@ mod tests {
                 .get("stale")
                 .is_some()
         };
+        // A running claim and a report name no run to resume, so they read the
+        // day in the instance's zone.
+        for args in [
+            json!({"bot": "otto","claim": "dev-dispatch","sid": sid.clone()}),
+            json!({"bot": "otto","compacted": true,"sid": sid.clone()}),
+        ] {
+            let answer = json_of(
+                &jojobot
+                    .call("start_here", args)
+                    .await
+                    .expect("start_here ok"),
+            );
+            assert_eq!(answer["session"]["sid"], sid.as_str(), "{answer}");
+            assert_eq!(answer["timezone"]["from"], "instance", "{answer}");
+            assert!(!stale(&answer), "{answer}");
+        }
         let resumed = boot_answering_dated(&jojobot, "otto", &sid, None, None).await;
         assert_eq!(resumed["timezone"]["from"], "run", "{resumed}");
         assert!(
             stale(&resumed),
             "the boot read the rule in the instance's day, not the run's: {resumed}"
         );
+
+        // A wrap code names no run either: the block says the run's zone and the
+        // day is the instance's.
+        let resumed_key = sid_of(&resumed).expect("a resume hands back a key");
+        let wrapped = json_of(
+            &jojobot
+                .call("wrap_session", json!({"story": "done","sid": resumed_key}))
+                .await
+                .expect("wrap answers"),
+        );
+        let reopened = boot_answering(
+            &jojobot,
+            "otto",
+            wrapped["wrap_code"].as_str().expect("a code"),
+        )
+        .await;
+        assert_eq!(reopened["timezone"]["from"], "run", "{reopened}");
+        assert!(!stale(&reopened), "{reopened}");
 
         let fresh = boot_answering_dated(&jojobot, "otto", "new", None, None).await;
         assert_eq!(fresh["timezone"]["from"], "instance", "{fresh}");

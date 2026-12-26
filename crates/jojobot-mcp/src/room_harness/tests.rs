@@ -75,6 +75,46 @@ async fn room_harness_reads_mail_without_an_account_or_a_state_change() {
     assert!(crate::session::probes::all_runs(&handler).is_empty());
 }
 
+/// **The observer opens no box** for a bot that has none, and the bot's own boot
+/// then does.
+#[tokio::test]
+async fn room_harness_reads_open_no_box_for_a_bot_with_none() {
+    let handler = room().await;
+    handler
+        .writes
+        .add_entity(jojobot_domain::memory::NewEntity::new(
+            EntityId("bot:gamma".into()),
+            "gamma",
+            "the fixture roster",
+        ))
+        .await
+        .expect("add")
+        .written()
+        .expect("not blocked");
+    let owned = async || {
+        handler
+            .mailboxes
+            .list_mailboxes()
+            .await
+            .expect("boxes")
+            .iter()
+            .filter(|held| held.owner.as_str() == "bot:gamma")
+            .count()
+    };
+
+    Harness::new(handler.clone())
+        .read("start_here", json!({"bot":"gamma"}))
+        .await
+        .expect("snapshot");
+    assert_eq!(owned().await, 0);
+
+    handler
+        .call("start_here", json!({"bot":"gamma"}))
+        .await
+        .expect("boot");
+    assert_eq!(owned().await, 1);
+}
+
 #[tokio::test]
 async fn room_harness_reads_preserve_the_occupants_boot_both_ways() {
     let handler = room().await;

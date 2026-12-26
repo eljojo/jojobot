@@ -228,6 +228,25 @@ async fn the_answer_to_the_offer_carries_only_what_is_new_and_names_the_call_for
     assert!(again["orientation"].is_string(), "{again}");
     assert!(again["snapshot"]["entities"].is_object(), "{again}");
     assert!(again["session"]["handover"].is_object(), "{again}");
+
+    // A code does not outlive the server: after a restart it answers with the
+    // whole boot, less the charter.
+    let unspent = again["session"]["offer_code"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the second offer carries a code: {again}"))
+        .to_string();
+    let restarted = story.restarted().await;
+    let (late, _) = restarted
+        .call(
+            "start_here",
+            json!({"bot": "otto", "resume": "new", "offer_code": unspent}),
+        )
+        .await;
+    let late = late.json();
+    assert!(late["orientation"].is_string(), "{late}");
+    assert!(late["snapshot"]["entities"].is_object(), "{late}");
+    assert!(late.get("left_out").is_none(), "{late}");
+    assert_eq!(late["identity"]["charter_elided"], true, "{late}");
 }
 
 /// "I wrote 'shift done' in my journal, and then wrapped with the same words."

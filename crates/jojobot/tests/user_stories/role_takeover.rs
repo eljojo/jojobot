@@ -135,6 +135,9 @@ async fn the_operators_code_takes_a_live_role_and_the_old_run_reads_abandoned_by
     assert_eq!(claim["took_over_from"], first_run.run(), "{claim}");
     assert_eq!(claim["abandoned_by"], "the operator's word", "{claim}");
     assert_eq!(claim["challenge"], challenge, "{claim}");
+    // A takeover that lands reports neither field of a failed one.
+    assert!(claim.get("released_roles").is_none(), "{claim}");
+    assert!(claim.get("abandoned_run").is_none(), "{claim}");
     let taker = taker.expect("the coded boot hands back a run");
     assert_eq!(holder_of(&s).await.as_deref(), Some(taker.run()));
     // The displaced run is refused naming the run that took its role.

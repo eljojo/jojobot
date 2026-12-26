@@ -74,6 +74,66 @@ async fn a_boot_opens_no_box_for_a_folded_bot_and_one_for_an_unfolded_bot() {
     );
 }
 
+/// **A folded bot starts with its own charter and its survivor's rules, seats
+/// and runs.** The survivor's eight seats carry six rules; the default is five.
+#[tokio::test]
+async fn a_folded_bot_boots_with_its_own_charter_and_the_survivors_rules_seats_and_runs() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    s.add("bot:lisa", "Lisa").await;
+    for (bot, prose) in [
+        ("bot:marge", "Tends the flue."),
+        ("bot:lisa", "Tends the kiln."),
+    ] {
+        s.call("set_charter", json!({"bot": bot, "prose": prose}))
+            .await;
+    }
+    s.event_with(
+        "bot:marge",
+        "marge has eight seats",
+        json!({"rule_seats": "8"}),
+        &[],
+    )
+    .await;
+    for n in 0..6 {
+        s.call(
+            "capture",
+            json!({
+                "subject": "bot:marge", "content": format!("rule number {n}"),
+                "provenance": "testimony", "fields": {"starred": "true"},
+            }),
+        )
+        .await;
+    }
+    let marge = story.as_bot("bot:marge").await;
+    marge
+        .call(
+            "journal",
+            json!({"entry": "the work", "focus": "the damper"}),
+        )
+        .await;
+    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+        .await;
+
+    let (folded, _) = story
+        .call("start_here", json!({"bot": "lisa", "brief": true}))
+        .await;
+    let folded = folded.json();
+    assert_eq!(folded["identity"]["bot"]["id"], "bot:lisa", "{folded}");
+    assert_eq!(folded["identity"]["charter"], "Tends the kiln.", "{folded}");
+    assert_eq!(
+        folded["identity"]["rules"].as_array().map(Vec::len),
+        Some(6),
+        "{folded}"
+    );
+    assert!(
+        folded["session"]["choices"]
+            .as_array()
+            .is_some_and(|runs| runs.iter().any(|run| run["run"] == marge.run())),
+        "the survivor's run is offered: {folded}"
+    );
+}
+
 /// **Mail to the folded bot's handle reaches the survivor**, and the receipt
 /// says the fold. The folded bot has no box, so a post that did not follow the
 /// fold would be refused for a missing box.

@@ -313,21 +313,145 @@ async fn an_alias_edit_of_a_full_bot_is_refused() {
     let (jojobot, _, _) = a_full_bot_with_a_long_rule_waiting().await;
     let bot = jojobot_domain::memory::EntityId("bot:gamma".into());
     let before = jojobot.reads.scan_entity(&bot).unwrap();
-    let refused = json_of(
-        &jojobot
+    for edit in [
+        json!({"aliases": ["x".repeat(180)]}),
+        json!({"name": "x".repeat(180)}),
+    ] {
+        let named = json!({"handle": bot.as_str(), "sid": writing_as(&jojobot)});
+        let refused = json_of(
+            &jojobot
+                .call("update_entity", with_args(named, edit))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(refused["refusal_code"], "BootTooHeavy", "{refused}");
+        assert_eq!(jojobot.reads.scan_entity(&bot).unwrap(), before);
+    }
+}
+
+/// **A bot's own seat count is answered by its licence, not by the floor.** The
+/// same edit from another identity is the floor's refusal.
+#[tokio::test]
+async fn a_full_bots_own_seat_count_is_refused_by_licence_before_the_floor() {
+    let (jojobot, seats, _) = a_full_bot_with_a_long_rule_waiting().await;
+    let bot = EntityId("bot:gamma".into());
+    let before = jojobot.reads.recall(&bot).unwrap();
+    let raised = with_args(update_args(&seats), json!({"sets": {"rule_seats": "2"}}));
+    let own = with_args(raised.clone(), json!({"sid": as_bot(&jojobot, "gamma")}));
+    let own = update(&jojobot, own).await;
+    assert_eq!(own["status"], "blocked", "{own}");
+    assert_ne!(own["refusal_code"], "BootTooHeavy", "{own}");
+    let other = update(&jojobot, raised).await;
+    assert_eq!(other["refusal_code"], "BootTooHeavy", "{other}");
+    assert_eq!(jojobot.reads.recall(&bot).unwrap(), before);
+}
+
+/// A purpose of the filing cap and one past it both land on a bot with room.
+#[tokio::test]
+async fn a_purpose_of_any_length_lands_under_the_ceiling() {
+    let jojobot = crate::mailboxes::testing::mailbox_handler();
+    make_bot(&jojobot, "gamma").await;
+    let rule = star(&jojobot, "bot:gamma", "Keep the rack tidy.")
+        .await
+        .to_string();
+    let cap = super::floor::PURPOSE_FILING_MAX;
+    for length in [cap, cap + 1] {
+        let filed = with_args(
+            update_args(&rule),
+            json!({"fields": {"purpose": "x".repeat(length)}}),
+        );
+        let filed = update(&jojobot, filed).await;
+        assert_ne!(filed["status"], "blocked", "{length}: {filed}");
+    }
+}
+
+/// **A rename is measured with the skills of the new handle.** The skill scoped
+/// to the old handle leaves the list, so a longer handle fits a full boot.
+#[tokio::test]
+async fn a_rename_is_measured_with_the_skills_listed_for_the_new_handle() {
+    let jojobot = crate::mailboxes::testing::mailbox_handler()
+        .with_skills(crate::orientation::skills::testing::PROBES);
+    a_bot_at_the_brink(&jojobot, "gamma").await;
+    let landed = renamed(&jojobot, "bot:gamma", "bot:epsilon").await;
+    assert_ne!(landed["status"], "blocked", "{landed}");
+    let to = EntityId("bot:epsilon".into());
+    assert!(floor_of(&jojobot, &to).await <= jojobot_domain::text::BOOT_ANSWER.budget);
+    let skills = boot(&jojobot, "epsilon").await["skills"].to_string();
+    assert!(!skills.contains("probe-for-gamma"), "{skills}");
+}
+
+/// **The old handle's skills count for the size before the rename.** The snapshot
+/// takes the bot well over the ceiling, so the renamed boot is over it too. It
+/// is lighter than the boot before only while that one lists the scoped skill.
+#[tokio::test]
+async fn a_rename_over_the_ceiling_is_compared_with_the_old_handles_skills() {
+    let jojobot = crate::mailboxes::testing::mailbox_handler()
+        .with_skills(crate::orientation::skills::testing::PROBES);
+    a_bot_at_the_brink(&jojobot, "gamma").await;
+    // Each kind that appears adds one count to the snapshot every boot carries.
+    for kind in [
+        "person", "place", "org", "event", "project", "topic", "thing", "machine", "thread", "list",
+    ] {
+        jojobot
             .call(
-                "update_entity",
-                json!({
-                    "handle": bot.as_str(),
-                    "aliases": ["x".repeat(180)],
-                    "sid": writing_as(&jojobot),
-                }),
+                "add_entity",
+                add_args(kind, &format!("{kind}:sigma"), &format!("Sigma {kind}")),
             )
             .await
-            .unwrap(),
+            .expect("adds");
+    }
+
+    let landed = renamed(&jojobot, "bot:gamma", "bot:epsilon").await;
+    assert_ne!(landed["status"], "blocked", "{landed}");
+    let to = EntityId("bot:epsilon".into());
+    assert!(
+        floor_of(&jojobot, &to).await > jojobot_domain::text::BOOT_ANSWER.budget,
+        "the renamed boot is not over the ceiling, so the case proves nothing"
     );
-    assert_eq!(refused["refusal_code"], "BootTooHeavy", "{refused}");
-    assert_eq!(jojobot.reads.scan_entity(&bot).unwrap(), before);
+}
+
+/// **The measure counts a box for a bot that holds none yet**, and the served
+/// identity counts none. With mail down both say the box is unavailable.
+#[tokio::test]
+async fn the_measure_of_a_bot_with_no_box_counts_the_box_it_will_get() {
+    let (jojobot, served) = crate::mailboxes::testing::mailbox_world();
+    seed_bot_in(&served, "sigma").await;
+    let bot = EntityId("bot:sigma".into());
+    let day = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
+    let entity = jojobot
+        .reads
+        .scan_entity(&bot)
+        .unwrap()
+        .unwrap()
+        .entity
+        .unwrap();
+    let rendered = jojobot
+        .reads
+        .over(|view| {
+            [(Some(&jojobot.reads), true), (None, true), (None, false)].map(
+                |(reads, mail_available)| {
+                    let boot = super::orient::BootView {
+                        view,
+                        reads,
+                        mail_available,
+                        clock: *jojobot.clock(),
+                    };
+                    boot.identity(&entity, false, day)
+                        .expect("the identity")
+                        .into_iter()
+                        .find(|layer| layer.name == "owned_mailbox")
+                        .expect("the box block")
+                        .body
+                },
+            )
+        })
+        .expect("the held view");
+    assert!(rendered[0]["name"].is_null(), "{rendered:?}");
+    assert_eq!(rendered[1]["name"], "sigma", "{rendered:?}");
+    assert_eq!(rendered[1]["counts"]["new"], 0, "{rendered:?}");
+    assert!(rendered[1]["quarantined"].is_object(), "{rendered:?}");
+    assert_eq!(rendered[1]["quarantined"]["count"], 0, "{rendered:?}");
+    assert_eq!(rendered[2]["available"], false, "{rendered:?}");
 }
 
 #[tokio::test]

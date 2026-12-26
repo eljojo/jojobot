@@ -175,6 +175,22 @@ async fn a_star_under_a_former_handle_is_measured_like_the_current_handle() {
     assert_eq!(answer["wrote"], false, "{answer}");
     let after = facts_of(&s, "bot:delta").await;
     assert_eq!(before, after);
+
+    let restarted = story.restarted().await;
+    let later = restarted.as_bot("bot:otto").await;
+    let (answer, _) = restarted
+        .call_either(
+            "capture",
+            json!({
+                "subject":"bot:gamma", "content":"Rule.", "provenance":"testimony",
+                "fields":{"starred":"true"}, "sid":later.sid()
+            }),
+        )
+        .await;
+    let answer = answer.json();
+    assert_eq!(answer["refusal_code"], "BootTooHeavy", "{answer}");
+    assert_eq!(answer["wrote"], false, "{answer}");
+    assert_eq!(before, facts_of(&later, "bot:delta").await);
 }
 
 /// **An instance as heavy as a real one gets**: many bots, and one thing of each

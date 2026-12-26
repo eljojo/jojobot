@@ -661,5 +661,50 @@
     "story": "link_texts::an_at_and_a_hash_that_make_no_stored_mark_come_back_the_same",
     "allow": "ignored",
     "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "bot_request::a_boot_refused_for_its_runtime_opens_no_box",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "folded_bot_box::a_folded_bot_boots_with_its_own_charter_and_the_survivors_rules_seats_and_runs",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "role_requires_agent::a_former_handle_is_unknown_at_the_start_after_the_agent_gate_read_the_renamed_bot",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "chain_of_trust::a_pending_code_is_not_replaced_and_three_wrong_codes_void_a_challenge",
+    "allow": "ignored",
+    "reason": "The story was edited after deploy-9.3.6.1, so the run of the release made other calls."
+  },
+  {
+    "story": "chain_of_trust::no_code_is_made_without_an_operator_or_a_bot_and_no_bot_writes_a_challenge",
+    "allow": "ignored",
+    "reason": "The story was edited after deploy-9.3.6.1, so the run of the release made other calls."
+  },
+  {
+    "story": "compaction::a_compaction_report_that_opens_no_run_is_refused",
+    "allow": "ignored",
+    "reason": "The story was edited after deploy-9.3.6.1, so the run of the release made other calls."
+  },
+  {
+    "story": "handover::the_answer_to_the_offer_carries_only_what_is_new_and_names_the_call_for_the_rest",
+    "allow": "ignored",
+    "reason": "The story was edited after deploy-9.3.6.1, so the run of the release made other calls."
+  },
+  {
+    "story": "rule_seats::creating_a_bot_says_which_bots_it_pushes_over_the_ceiling",
+    "allow": "ignored",
+    "reason": "The story was edited after deploy-9.3.6.1, so the run of the release made other calls."
+  },
+  {
+    "story": "rule_seats::a_boot_the_world_grew_past_the_ceiling_says_so_and_names_what_to_drop",
+    "allow": "ignored",
+    "reason": "The story was edited after deploy-9.3.6.1, so the run of the release made other calls."
   }
 ]
