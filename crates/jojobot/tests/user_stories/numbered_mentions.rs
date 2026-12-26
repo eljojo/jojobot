@@ -11,6 +11,7 @@ use super::dsl::{Session, Story};
 
 const COLLECTION: &str = "topic:contract-ordinances-story";
 const PARKING: &str = "decision:contract-ordinance-story-parking";
+const SIGNS: &str = "decision:contract-ordinance-story-signs";
 const AUGUST: &str = "2026-08-03";
 const SEPTEMBER: &str = "2026-09-15";
 const OCTOBER: &str = "2026-10-08";
@@ -108,6 +109,43 @@ async fn a_journal_beat_naming_a_members_number_links_the_member() {
         .says(PARKING)
         .never_says(&format!("{COLLECTION}/2"))
         .never_says(&format!("{PARKING} (no such handle)"));
+}
+
+/// **A journal's number that nobody held is not warned about once a member takes it.**
+/// The beat stays as typed, and the read judges it by what holds the number then.
+#[tokio::test]
+async fn a_journal_number_a_member_takes_later_reads_without_a_warning() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    ordinances(&s).await;
+    let address = format!("{COLLECTION}/999");
+    let warned = format!("{address} (no such handle)");
+
+    s.journal(&format!("looked for @{address} and found nothing"))
+        .await;
+    s.call("recall", json!({"kind": "session", "prose": true}))
+        .await
+        .says(&warned);
+
+    let (kind, slug) = SIGNS.split_once(':').expect("a handle");
+    s.call(
+        "add_entity",
+        json!({"kind": kind, "handle": slug, "name": "Signs", "source": "user-named",
+               "parent": COLLECTION, "sets": {"number": "999"}}),
+    )
+    .await;
+    s.call("recall", json!({"kind": "session", "prose": true}))
+        .await
+        .says(&address)
+        .never_says(&warned);
+
+    let again = story.restarted().await;
+    again
+        .session()
+        .await
+        .call("recall", json!({"kind": "session", "prose": true}))
+        .await
+        .says(&address)
+        .never_says(&warned);
 }
 
 #[tokio::test]
