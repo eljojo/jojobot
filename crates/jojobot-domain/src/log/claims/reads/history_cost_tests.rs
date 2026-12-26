@@ -477,3 +477,34 @@ async fn a_graph_read_of_claims_builds_no_claim_chain() {
     assert!(revisions.values().all(|written| *written == 1));
     assert_eq!(State::chains_counted(), 0);
 }
+
+/// **A walk into a thing renders only the words that can name something**: a
+/// name starts with an at sign, so words without one are never rendered.
+#[test]
+fn a_link_lookup_renders_only_words_that_can_name_a_thing() {
+    let mut state = a_thing_of_two_thousand_claims();
+    for event in
+        crate::log::claims::import::reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[])
+    {
+        state.apply(&event);
+    }
+    for event in [
+        ClaimEvent::ObjectCreated {
+            object: object("work:beta"),
+            body: body("work", "Beta"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("work:beta"),
+            address: "work:beta".to_string(),
+        },
+        created("rb", claim("fb", "work:beta", "see @work:alpha", 3)),
+    ] {
+        state.apply(&stamped(None, None, event));
+    }
+    State::reset_folds_counted();
+
+    let found = state.linking_into(&object("work:alpha"), 1);
+
+    assert!(found.contains(&object("work:beta")), "the mention links");
+    assert_eq!(State::words_counted(), 1);
+}

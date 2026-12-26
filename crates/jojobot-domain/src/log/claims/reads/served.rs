@@ -156,17 +156,28 @@ impl State {
         depth: usize,
     ) -> HashSet<ObjectId> {
         let claims: Vec<&ClaimBody> = self.all_records().map(|(_, held)| &held.claim).collect();
+        // A name starts with `@`, so words without one name nothing.
+        let naming = |c: &ClaimBody| {
+            c.content.contains('@') || c.details.as_deref().is_some_and(|d| d.contains('@'))
+        };
         let texts: Vec<&str> = claims
             .iter()
+            .filter(|c| naming(c))
             .flat_map(|c| std::iter::once(c.content.as_str()).chain(c.details.as_deref()))
             .collect();
         let known = self.roster_for(&texts);
         let mut into: HashMap<&ObjectId, Vec<&ObjectId>> = HashMap::new();
         for claim in claims {
             let details = claim.details.as_deref();
-            let (content, details) =
-                mention::rendered_words(&known.kinds, &claim.content, details, &known.known);
-            let named = mention::served_names(&known.kinds, &content, details.as_deref());
+            let named = if naming(claim) {
+                #[cfg(test)]
+                Self::note_words();
+                let (content, details) =
+                    mention::rendered_words(&known.kinds, &claim.content, details, &known.known);
+                mention::served_names(&known.kinds, &content, details.as_deref())
+            } else {
+                Vec::new()
+            };
             let targets = named
                 .iter()
                 .filter_map(|name| self.resolve(&name.0))

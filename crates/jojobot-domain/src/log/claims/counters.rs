@@ -24,6 +24,7 @@ thread_local! {
     static BUILDS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CHAINS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static TRAIL_WRITES_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static WORDS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl State {
@@ -146,6 +147,17 @@ impl State {
         BUILDS_COUNTED.with(|n| n.set(0));
         CHAINS_COUNTED.with(|n| n.set(0));
         TRAIL_WRITES_COUNTED.with(|n| n.set(0));
+        WORDS_COUNTED.with(|n| n.set(0));
+    }
+
+    /// The count of claims whose words a link lookup rendered, for a case.
+    pub(crate) fn words_counted() -> usize {
+        WORDS_COUNTED.with(std::cell::Cell::get)
+    }
+
+    /// Note one claim's words rendered.
+    pub(super) fn note_words() {
+        WORDS_COUNTED.with(|n| n.set(n.get() + 1));
     }
 
     /// The count of entities, field maps and scans a read built on this thread,
