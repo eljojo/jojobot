@@ -11,7 +11,8 @@ use jojobot_domain::log::{LogStore, Position};
 use jojobot_domain::memory::mention::{MARK, followable_words, rendered_facts_in};
 use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
 use jojobot_domain::memory::text_edit::{TextEdit, TextField};
-use jojobot_domain::memory::{EntityId, FactAddress, FactPatch, Guarded, MemoryError, Override};
+use jojobot_domain::memory::{EntityId, FactAddress, Guarded, MemoryError, Override};
+use jojobot_domain::testing::*;
 
 use super::{ensure, other_caller, plant, raw, served, world};
 use crate::claims_log::codec::decode_own;
@@ -124,14 +125,11 @@ async fn replace(
         .writes
         .update_fact(
             address,
-            FactPatch {
-                text_edit: Some(TextEdit {
-                    field: TextField::Details,
-                    find: find.into(),
-                    replace: with.into(),
-                }),
-                ..Default::default()
-            },
+            build_fact_patch().with_text_edit(Some(TextEdit {
+                field: TextField::Details,
+                find: find.into(),
+                replace: with.into(),
+            })),
             &other_caller(),
         )
         .await

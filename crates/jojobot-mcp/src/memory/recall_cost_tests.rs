@@ -700,7 +700,7 @@ async fn a_record_filter_on_a_named_thing_reads_no_other_document() {
     let sid = writing_as(&jojobot);
     let world = seed(&memory, 128).await;
     let day = "2026-11-02".parse().expect("a day");
-    let mut fact = NewFact::about(EntityId(world.subject.clone()), "Gizmo hand-off note", day);
+    let mut fact = build_new_fact(EntityId(world.subject.clone()), "Gizmo hand-off note", day);
     fact.fields.insert("purpose".into(), "hand-off".into());
     let wrote = memory.writes.capture(fact).await;
     assert!(matches!(wrote, Ok(Guarded::Written(_))), "{wrote:?}");
