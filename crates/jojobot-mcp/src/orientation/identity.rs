@@ -892,7 +892,13 @@ impl Jojobot {
             // told a session it had no way to receive mail about a box that was
             // working, and sent it to a person over nothing. The box is right
             // there — report it, with its counts, and say who opened it.
-            Ok(mailbox::Guarded::Blocked { .. }) => match self.mailbox_named(&name).await {
+            // **Only the bot's own box answers this.** Another owner may hold the
+            // name, and that box is not this bot's to be told of.
+            Ok(mailbox::Guarded::Blocked { .. }) => match self
+                .mailbox_named(&name)
+                .await
+                .filter(|mailbox| &mailbox.owner == bot)
+            {
                 Some(mailbox) => {
                     let mut body = mailbox_json(&mailbox);
                     if let Some(obj) = body.as_object_mut() {
@@ -916,8 +922,8 @@ impl Jojobot {
                     }
                     box_layer(body)
                 }
-                // Blocked, and still not there: a near miss on the name rather
-                // than the box itself, which is a real failure and gets the
+                // Blocked, and the bot still has no box: a near miss on the name
+                // or another owner's box, which is a real failure and gets the
                 // same answer every other one gets.
                 None => still_missing(&name, None),
             },
@@ -951,6 +957,36 @@ mod tests {
     use crate::memory::testing::*;
     use crate::session::testing::*;
     use serde_json::json;
+
+    /// **A box another owner holds under the bot's name is not the bot's box.** The
+    /// repair cannot open one over it, so the boot says the box is missing and serves
+    /// neither the name nor the counts of the other one.
+    #[tokio::test]
+    async fn a_bot_is_never_told_that_another_owners_box_is_its_own() {
+        let jojobot = mailbox_handler();
+        // A person's box is named `person-<slug>`, which a bot's slug can spell.
+        a_persons_box(&jojobot, "milhouse").await;
+        broken_bot(&jojobot, "person-milhouse").await;
+
+        let boot = json_of(
+            &jojobot
+                .call("start_here", json!({"bot": "person-milhouse"}))
+                .await
+                .expect("start_here ok"),
+        );
+        let owned = &boot["identity"]["owned_mailbox"];
+        assert!(owned["name"].is_null(), "{owned}");
+        assert!(owned["counts"].is_null(), "{owned}");
+        assert_eq!(owned["healed"], false, "{owned}");
+        // Only the answer for a box that is still missing names the verb that
+        // needs no box.
+        assert!(
+            owned["note"]
+                .as_str()
+                .is_some_and(|note| note.contains("post_message")),
+            "{owned}"
+        );
+    }
 
     /// **A role claim is never a rule, whatever it carries — the same
     /// exclusion the thought room already gets, on a different shape.** A
