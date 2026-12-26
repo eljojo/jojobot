@@ -76,7 +76,7 @@ async fn a_ticks_offset_past_the_last_tick_serves_an_empty_page_and_the_total() 
         capture_ok(
             &jojobot,
             with_args(
-                capture_args("list:homer-chores", ""),
+                capture_args("list:homer-chores", "ticked"),
                 json!({"tick": {"entry": "list:homer-chores#f1","act": act}}),
             ),
         )
@@ -118,15 +118,16 @@ async fn an_offset_past_a_selection_of_several_things_says_how_many_it_selected(
 async fn an_offset_past_a_threads_claims_answers_about_the_thread_alone() {
     let jojobot = handler();
     ensure(&jojobot, "thread:simpson-kitchen").await;
-    ensure(&jojobot, "decision:alpha").await;
     let filed = jojobot
         .call(
-            "update_entity",
-            json!({"handle": "decision:alpha","parent": "thread:simpson-kitchen",
-                   "sid": writing_as(&jojobot)}),
+            "add_entity",
+            with_args(
+                add_args("decision", "alpha", "alpha"),
+                json!({"parent": "thread:simpson-kitchen","sid": writing_as(&jojobot)}),
+            ),
         )
         .await
-        .expect("the update answers");
+        .expect("the add answers");
     assert_ne!(json_of(&filed)["status"], "blocked", "{}", json_of(&filed));
     capture_ok(
         &jojobot,
@@ -182,7 +183,7 @@ async fn a_cut_dependency_picture_serves_the_work_it_did_not_enter() {
         json!({"view": "ready","facts": null,"keys": ["status"],"sid": writing_as(&jojobot)}),
     )
     .await;
-    let picture = &answer["objects"][0]["dependencies"];
+    let picture = &answer["dependencies"];
     let entered = picture["nodes"].as_array().map_or(0, Vec::len);
     let unread = picture["unread"]["handles"]
         .as_array()

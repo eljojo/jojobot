@@ -34,16 +34,15 @@ async fn blocked_work(jojobot: &Jojobot) {
     )
     .await;
     work_with(jojobot, "work:omega", &[("status", "next")]).await;
-    work_with(
-        jojobot,
-        "work:sigma",
-        &[("status", "next"), ("depends_on", "work:omega")],
-    )
-    .await;
     wrote(
         jojobot,
-        "update_entity",
-        json!({"handle": "work:sigma","parent": "topic:lambda","sid": writing_as(jojobot)}),
+        "add_entity",
+        with_args(
+            add_args("work", "sigma", "sigma"),
+            json!({"parent": "topic:lambda",
+                   "sets": {"status": "next","depends_on": "work:omega"},
+                   "sid": writing_as(jojobot)}),
+        ),
     )
     .await;
     wrote(
@@ -63,7 +62,7 @@ fn assert_shown(answer: &serde_json::Value, handle: &str) {
     let work = &answer["objects"][0];
     assert_eq!(work["id"], handle, "{answer}");
     assert_eq!(work["ready"], false, "{answer}");
-    assert!(work["dependencies"].is_object(), "{answer}");
+    assert!(answer["dependencies"].is_object(), "{answer}");
 }
 
 /// The answer today for a handle that is not the present one: the blocked work is counted
