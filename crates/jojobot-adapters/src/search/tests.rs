@@ -1278,6 +1278,7 @@ fn finds(index: &FullTextIndex, bot: &str, needle: &str) -> bool {
 mod current_words;
 mod derivation_after_rename;
 mod edge_target;
+mod journal_rarity;
 mod ranked_cut;
 mod related_bounds;
 

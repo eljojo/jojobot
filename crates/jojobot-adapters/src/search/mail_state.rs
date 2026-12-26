@@ -489,6 +489,70 @@ async fn a_rename_of_a_collection_rereads_mail_naming_a_number_it_lacks() {
     }
 }
 
+/// **A message that named a missing thing keeps the words that called it unknown in the index
+/// after the thing is made**, until a handle moves or the index is filled again. What it
+/// serves no longer says them.
+#[tokio::test]
+async fn a_message_that_named_a_missing_thing_keeps_its_unknown_words_in_the_index() {
+    let board = Board::new().await;
+    board.post("the kiln is for @thing:teapot").await;
+    // The search makes the index read the message while the thing is missing.
+    assert_eq!(board.hits("handle").await.len(), 1);
+    added(&board.world, "thing:teapot", "Teapot").await;
+    // A message posted after the thing is there never held those words.
+    board.post("the glaze is for @thing:teapot").await;
+
+    let found = board.hits("handle").await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].body, "the kiln is for @thing:teapot");
+    assert_eq!(board.hits("teapot").await.len(), 2);
+    let unreadable = SearchQuery {
+        mail_visibility: Default::default(),
+        ..mail_fixtures::asking_everywhere("handle")
+    };
+    let hidden = board.search.search(&unreadable).await.unwrap();
+    assert!(
+        !hidden.iter().any(|hit| matches!(hit, Hit::Message { .. })),
+        "{hidden:?}"
+    );
+
+    added(&board.world, "person:wiggum", "Wiggum").await;
+    renamed(&board, "person:wiggum", "person:edna-krabappel").await;
+    assert!(board.hits("handle").await.is_empty());
+    assert_eq!(board.hits("teapot").await.len(), 2);
+}
+
+/// An index filled from the State after the thing is made holds no unknown words.
+#[tokio::test]
+async fn an_index_filled_after_the_thing_is_made_holds_no_unknown_words() {
+    let board = Board::new().await;
+    board.post("the kiln is for @thing:teapot").await;
+    assert_eq!(board.hits("handle").await.len(), 1);
+    added(&board.world, "thing:teapot", "Teapot").await;
+    assert_eq!(board.hits("handle").await.len(), 1);
+
+    let cold = Arc::new(
+        IndexedMemory::over_reads_that_can_go_blind(
+            board.world.reads.clone(),
+            board.world.writer(),
+        )
+        .expect("the index opens"),
+    );
+    cold.rebuild().await.expect("the index fills");
+    let search = Retrieval::new(cold.index(), vec![cold.clone()]);
+    let asked = async |word: &str| {
+        search
+            .search(&mail_fixtures::asking_everywhere(word))
+            .await
+            .expect("the search answers")
+            .into_iter()
+            .filter(|hit| matches!(hit, Hit::Message { .. }))
+            .count()
+    };
+    assert_eq!(asked("handle").await, 0);
+    assert_eq!(asked("teapot").await, 1);
+}
+
 async fn numbered_mail_board() -> Board {
     let board = Board::new().await;
     let collection = EntityId("topic:widgets".into());
