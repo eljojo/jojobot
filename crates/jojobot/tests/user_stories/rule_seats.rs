@@ -393,7 +393,6 @@ async fn creating_a_bot_says_which_bots_it_pushes_over_the_ceiling() {
         filler += 1;
     }
     fill_the_ceiling_with_a_charter(&s, "bot:omega").await;
-    fill_the_ceiling_with_a_charter(&s, "bot:upsilon").await;
     let crowded = s
         .call(
             "add_entity",
@@ -405,12 +404,8 @@ async fn creating_a_bot_says_which_bots_it_pushes_over_the_ceiling() {
     let pushed = body["pushes_over"]
         .as_array()
         .expect("the bots it pushed over are named");
-    let mut named: Vec<&str> = pushed
-        .iter()
-        .filter_map(|one| one["bot"].as_str())
-        .collect();
-    named.sort_unstable();
-    assert_eq!(named, ["bot:omega", "bot:upsilon"], "{body}");
+    assert_eq!(pushed.len(), 1, "{body}");
+    assert_eq!(pushed[0]["bot"], "bot:omega", "{body}");
     let note = body["pushes_over_note"]
         .as_str()
         .expect("the creation explains the new floor");
@@ -472,22 +467,6 @@ async fn a_boot_the_world_grew_past_the_ceiling_says_so_and_names_what_to_drop()
     .await;
     let (at, _) = story.call("start_here", json!({"bot": "omega"})).await;
     at.never_says("over_the_ceiling");
-
-    // ── one character more, and the boot says it is over by one ─────────────
-    s.call(
-        "set_charter",
-        json!({"bot": "omega", "prose": charter_of(filled - session_block + 1)}),
-    )
-    .await;
-    let (one, _) = story.call("start_here", json!({"bot": "omega"})).await;
-    let one = one.json();
-    assert_eq!(one["over_the_ceiling"]["over"], 1, "{one}");
-    assert_eq!(one["over_the_ceiling"]["floor"], BOOT_CEILING + 1, "{one}");
-    s.call(
-        "set_charter",
-        json!({"bot": "omega", "prose": charter_of(filled - session_block)}),
-    )
-    .await;
 
     // ── a person arrives, which no rule refuses ─────────────────────────────
     s.add("person:milhouse", "Milhouse").await;
@@ -1164,4 +1143,62 @@ async fn an_edit_beside_three_unstars_is_taught_unless_it_stands_for_them() {
             }
         }
     }
+}
+
+/// **A creation names every bot it pushes over the ceiling**, not only one.
+#[tokio::test]
+async fn creating_a_bot_names_every_bot_it_pushes_over_the_ceiling() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:omega", "Omega").await;
+    s.add("bot:upsilon", "Upsilon").await;
+    // The tenth bot makes `by_kind.bot` one character longer in every boot.
+    let mut filler = 0;
+    while bots_on_the_instance(&story).await < 9 {
+        s.add(
+            &format!("bot:{}", super::boot::slug(filler)),
+            &super::boot::slug(filler + 500),
+        )
+        .await;
+        filler += 1;
+    }
+    fill_the_ceiling_with_a_charter(&s, "bot:omega").await;
+    fill_the_ceiling_with_a_charter(&s, "bot:upsilon").await;
+
+    let crowded = s
+        .call(
+            "add_entity",
+            json!({"kind": "bot", "handle": "psi", "name": "Psi", "source": "user-named"}),
+        )
+        .await;
+    let body = crowded.json();
+    let mut named: Vec<&str> = body["pushes_over"]
+        .as_array()
+        .expect("the bots it pushed over are named")
+        .iter()
+        .filter_map(|one| one["bot"].as_str())
+        .collect();
+    named.sort_unstable();
+    assert_eq!(named, ["bot:omega", "bot:upsilon"], "{body}");
+}
+
+/// **One character over the ceiling is said as over by one.**
+#[tokio::test]
+async fn a_boot_one_character_over_the_ceiling_says_it_is_over_by_one() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:omega", "Omega").await;
+    let filled = fill_the_ceiling_with_a_charter(&s, "bot:omega").await;
+    let (probe, _) = story.call("start_here", json!({"bot": "omega"})).await;
+    let session_block = probe.json()["over_the_ceiling"]["over"]
+        .as_u64()
+        .expect("a boot over its ceiling says by how much");
+
+    s.call(
+        "set_charter",
+        json!({"bot": "omega", "prose": charter_of(filled - session_block + 1)}),
+    )
+    .await;
+    let (one, _) = story.call("start_here", json!({"bot": "omega"})).await;
+    let one = one.json();
+    assert_eq!(one["over_the_ceiling"]["over"], 1, "{one}");
+    assert_eq!(one["over_the_ceiling"]["floor"], BOOT_CEILING + 1, "{one}");
 }

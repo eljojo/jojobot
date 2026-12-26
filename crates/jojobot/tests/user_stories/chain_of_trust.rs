@@ -608,21 +608,6 @@ async fn a_pending_code_is_not_replaced_and_three_wrong_codes_void_a_challenge()
         .await
         .says("\"wrote\":false");
 
-    // ── the code is judged before the name is looked up ─────────────────────
-    // A name that is no bot gets the challenge's refusal, not the roster, and
-    // the wrong code is not counted against the other bot's challenge.
-    let nobody = story
-        .refused_at_the_door(
-            "start_here",
-            json!({"bot": "krusty", "challenge": second, "code": "00000000"}),
-        )
-        .await;
-    nobody.says(&second);
-    assert!(nobody.json().get("bots").is_none(), "{}", nobody.raw());
-    s.call("recall", json!({"subject": second}))
-        .await
-        .says("\"wrong_tries\":\"0\"");
-
     // ── two wrong codes are counted; the third one voids the challenge ──────
     for _ in 0..2 {
         story
@@ -744,11 +729,6 @@ async fn no_code_is_made_without_an_operator_or_a_bot_and_no_bot_writes_a_challe
         .refused_at_the_door("start_here", json!({"bot": "marge", "ask_for_code": true}))
         .await
         .says("topic:instance");
-    // The missing operator is named before the bot is looked up.
-    story
-        .refused_at_the_door("start_here", json!({"bot": "krusty", "ask_for_code": true}))
-        .await
-        .says("topic:instance");
     s.list("challenge").await.number("/count", 0);
 
     // ── the operator is named; a bot that is nobody still gets no code ──────
@@ -841,4 +821,48 @@ async fn a_wrap_code_reopening_takes_no_code_and_spends_none() {
         .await;
     assert!(booted.is_some(), "the unspent code boots a new run");
     s.list("voucher").await.number("/count", 1);
+}
+
+/// **The code is judged before the name is looked up.** A name that is no bot
+/// gets the challenge's refusal, not the roster, and the wrong code is not
+/// counted. Under the owner of the challenge it is counted once.
+#[tokio::test]
+async fn a_wrong_code_under_a_name_that_is_no_bot_is_refused_and_not_counted() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session().await.asking_whole();
+    an_instance_with_an_operator(&s).await;
+    let (challenge, _) = ask_and_read(&story, "marge").await;
+
+    let nobody = story
+        .refused_at_the_door(
+            "start_here",
+            json!({"bot": "krusty", "challenge": challenge, "code": "00000000"}),
+        )
+        .await;
+    nobody.says(&challenge);
+    assert!(nobody.json().get("bots").is_none(), "{}", nobody.raw());
+    s.call("recall", json!({"subject": challenge}))
+        .await
+        .says("\"wrong_tries\":\"0\"");
+
+    story
+        .refused_at_the_door(
+            "start_here",
+            json!({"bot": "marge", "challenge": challenge, "code": "00000000"}),
+        )
+        .await;
+    s.call("recall", json!({"subject": challenge}))
+        .await
+        .says("\"wrong_tries\":\"1\"");
+}
+
+/// **A missing operator is named before the bot is looked up.**
+#[tokio::test]
+async fn a_code_asked_for_nobody_with_no_operator_names_the_missing_operator() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    story
+        .refused_at_the_door("start_here", json!({"bot": "krusty", "ask_for_code": true}))
+        .await
+        .says("topic:instance");
+    s.list("challenge").await.number("/count", 0);
 }

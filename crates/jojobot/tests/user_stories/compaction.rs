@@ -200,18 +200,6 @@ async fn a_compaction_report_that_opens_no_run_is_refused() {
         .refused_at_the_door("start_here", json!({"compacted": true, "bot": "delta"}))
         .await
         .says("sid");
-    // **A name that is no bot is not looked up first**: the report answers, and
-    // no roster of bots comes with it. With another bot's handle the answer
-    // names that bot.
-    let nobody = story
-        .refused_at_the_door("start_here", json!({"compacted": true, "bot": "epsilon"}))
-        .await;
-    assert!(nobody.json().get("bots").is_none(), "{}", nobody.raw());
-    let others = gamma
-        .refused("start_here", json!({"compacted": true, "bot": "epsilon"}))
-        .await;
-    others.says("bot:gamma");
-    assert!(others.json().get("bots").is_none(), "{}", others.raw());
     // A handle that addresses nothing.
     gamma
         .refused(
@@ -263,4 +251,23 @@ async fn a_compaction_report_forgets_what_the_run_was_shown() {
     create(&other, "wharf-lane", "Wonder Lane")
         .await
         .says(ASKED);
+}
+
+/// **A compaction report does not look its name up.** A name that is no bot
+/// gets no roster of bots. With another bot's handle the answer names that bot.
+#[tokio::test]
+async fn a_compaction_report_under_a_name_that_is_no_bot_gets_no_roster() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let gamma = story.as_bot("bot:gamma").await;
+
+    let nobody = story
+        .refused_at_the_door("start_here", json!({"compacted": true, "bot": "epsilon"}))
+        .await;
+    assert!(nobody.json().get("bots").is_none(), "{}", nobody.raw());
+    let others = gamma
+        .refused("start_here", json!({"compacted": true, "bot": "epsilon"}))
+        .await;
+    others.says("bot:gamma");
+    assert!(others.json().get("bots").is_none(), "{}", others.raw());
 }
