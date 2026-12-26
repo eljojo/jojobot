@@ -58,6 +58,7 @@ const ID_KEYS: &[&str] = &[
     "run",
     "session",
     "sid",
+    "story_entry",
     "superseded_by",
     "supersedes",
     "tick_session",
@@ -908,6 +909,14 @@ mod tests {
         let was = json!({"attempted": "wc-rynsmbcy"});
         let now = json!({"attempted": "wc-q41hmc1j"});
         assert!(!differs(was, now));
+    }
+
+    #[test]
+    fn a_wrap_entry_id_is_equal() {
+        assert!(!differs(
+            json!({"story_entry": "erzmyr3ptvwt"}),
+            json!({"story_entry": "351zg53rvzqh"})
+        ));
     }
 
     #[test]
