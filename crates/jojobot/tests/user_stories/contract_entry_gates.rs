@@ -251,3 +251,30 @@ async fn a_repeat_with_another_list_order_or_an_added_null_says_the_arguments_di
     assert_eq!(nulled["arguments_differed"], true, "{nulled}");
     assert_eq!(claim_count(&s).await, 2);
 }
+
+/// **An alias and its canonical name are one call under a request id.** The
+/// second send replays, and is not told its arguments differed.
+#[tokio::test]
+async fn an_alias_and_its_canonical_name_are_one_call_under_a_request_id() {
+    let (_story, s) = two_topics().await;
+    let add = |name_of_handle: &str| {
+        let mut args = json!({"kind": "thing", "name": "Gamma", "source": "user-named",
+                              "request_id": "alias"});
+        args[name_of_handle] = json!("gamma");
+        args
+    };
+    s.call("add_entity", add("slug")).await;
+    let again = s.attempt("add_entity", add("handle")).await;
+    assert_eq!(again["repeat"], true, "{again}");
+    assert!(again.get("arguments_differed").is_none(), "{again}");
+}
+
+/// **A blank `sid` on a read is judged as a key that addresses nothing.**
+#[tokio::test]
+async fn a_blank_sid_on_a_read_is_refused() {
+    let (_story, s) = two_topics().await;
+    let answer = s
+        .attempt("recall", json!({"subject": TOPIC, "sid": ""}))
+        .await;
+    assert_eq!(answer["status"], "blocked", "{answer}");
+}
