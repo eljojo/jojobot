@@ -124,7 +124,13 @@ impl Equalizer {
         match value {
             Value::Object(map) => Value::Object(
                 map.iter()
-                    .map(|(k, v)| (self.text(k), self.value(v)))
+                    .map(|(k, v)| {
+                        let (name, mut value) = (self.text(k), self.value(v));
+                        if k == "quarantined" {
+                            sorted_quarantined(&mut value);
+                        }
+                        (name, value)
+                    })
                     .collect(),
             ),
             Value::Array(items) => Value::Array(items.iter().map(|v| self.value(v)).collect()),
@@ -274,6 +280,14 @@ fn digest(word: &str) -> bool {
         && word.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
         && word.chars().any(|c| c.is_ascii_digit())
         && word.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+/// A box serves its quarantined ids in the order of the ids, which are drawn, so the
+/// order says nothing. They are put in the order of their numbers.
+fn sorted_quarantined(quarantined: &mut Value) {
+    if let Some(Value::Array(ids)) = quarantined.get_mut("ids") {
+        ids.sort_by_key(Value::to_string);
+    }
 }
 
 /// A bracketed list of drawn names is ordered by the names themselves, so it is
@@ -793,6 +807,30 @@ mod tests {
         let mut other = now;
         other["note"] = json!("Your run is dddd22.");
         assert!(differs(was, other), "the id of another run");
+    }
+
+    /// **A box serves its quarantined ids in the order of the ids**, which are drawn,
+    /// so their places differ in every run.
+    #[test]
+    fn the_order_of_quarantined_ids_is_equal_and_another_id_is_seen() {
+        let answer = |sent: [&str; 3], quarantined: [&str; 2]| {
+            json!({
+                "messages": sent.map(|id| json!({"id": id})),
+                "quarantined": {"count": 2, "ids": quarantined},
+            })
+        };
+        let [a, b, c] = ["aaaa1111aaaa1111", "bbbb2222bbbb2222", "cccc3333cccc3333"];
+        let [d, e, f] = ["dddd4444dddd4444", "eeee5555eeee5555", "ffff6666ffff6666"];
+        let was = answer([a, b, c], [a, b]);
+        assert!(!differs(was.clone(), answer([d, e, f], [e, d])));
+        assert!(differs(was, answer([d, e, f], [f, d])), "another message");
+        assert!(
+            differs(
+                json!({"ids": [a, b], "id": a}),
+                json!({"ids": [e, d], "id": d})
+            ),
+            "the order of any other list of ids"
+        );
     }
 
     #[test]
