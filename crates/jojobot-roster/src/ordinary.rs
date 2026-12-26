@@ -14,6 +14,30 @@
 /// convenient.** A handle of that kind that names somebody belongs on
 /// [`crate::ROSTER`], where the bar shows it, or nowhere.
 pub const ORDINARY: &[&str] = &[
+    // The things, collections and members of the cases of what a thing still answers
+    // to after a merge or a rename. Labels for a test; they name nobody.
+    "decision:contract-issued-delta",
+    "decision:contract-issued-epsilon",
+    "decision:contract-issued-kappa",
+    "decision:contract-issued-omega",
+    "person:contract-carl",
+    "person:contract-freed-barney",
+    "person:contract-freed-lenny",
+    "person:contract-nest-abe",
+    "person:contract-twofold-moe",
+    "person:contract-twofold-otto",
+    "person:contract-twofold-ralph",
+    "place:contract-nest-homer",
+    "place:contract-nest-lisa",
+    "place:contract-nest-marge",
+    "thing:contract-nest-bart",
+    "thing:contract-nest-maggie",
+    "thing:contract-patty",
+    "thing:contract-selma",
+    "topic:contract-issued-alpha",
+    "topic:contract-issued-beta",
+    "topic:contract-issued-gamma",
+    "topic:contract-theta",
     "work:alpa", // deliberate misspelling of the Greek fixture alpha
     // The things the upgrade gate's old-shape cases make and plant (the fixture
     // names a store the deployed build filled); they name nobody.

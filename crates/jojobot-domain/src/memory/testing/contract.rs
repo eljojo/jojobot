@@ -51,6 +51,7 @@ pub mod sibling_names;
 pub mod stands_for;
 pub mod story_only_branches;
 pub mod structured_edges;
+pub mod things_after_merge;
 pub mod thread_ceiling;
 pub mod thread_writers_folded;
 pub mod thread_writers_request_keys;

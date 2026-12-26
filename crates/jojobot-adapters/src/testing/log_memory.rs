@@ -371,6 +371,14 @@ mod tests {
             jojobot_domain::memory::testing::contract::holders::a_chain_of_replacements_is_followed_to_its_bound_and_no_further,
         keys_holding_answers_each_leaf_as_a_filter_reads_it_over_the_log =
             jojobot_domain::memory::testing::contract::holders::keys_holding_answers_each_leaf_as_a_filter_reads_it,
+        an_old_address_reads_and_edits_its_own_claim_through_two_merges_over_the_log =
+            jojobot_domain::memory::testing::contract::things_after_merge::an_old_address_reads_and_edits_its_own_claim_through_two_merges,
+        a_freed_handle_taken_again_names_the_new_thing_over_the_log =
+            jojobot_domain::memory::testing::contract::things_after_merge::a_freed_handle_taken_again_names_the_new_thing,
+        an_issued_number_stays_issued_through_merges_and_a_rename_over_the_log =
+            jojobot_domain::memory::testing::contract::things_after_merge::an_issued_number_stays_issued_through_merges_and_a_rename,
+        descendants_and_links_follow_two_merges_and_a_rename_over_the_log =
+            jojobot_domain::memory::testing::contract::things_after_merge::descendants_and_links_follow_two_merges_and_a_rename,
     );
 
     /// Every memory contract case holds alone; any panic is a failure.
