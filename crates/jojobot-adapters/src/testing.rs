@@ -1032,6 +1032,60 @@ pub async fn plant_claim_event(
     plant_member(pool, name, crate::codec::encode_own(event)).await
 }
 
+/// **Append what a log from before this build holds for a message nobody can
+/// read**: a box of `owner`, a handle, and in it a row that names a state this
+/// build does not know. No live write makes either. Each call opens a box of its
+/// own.
+pub async fn plant_an_unreadable_message(pool: &sqlx::MySqlPool, owner: &str, id: &str) {
+    use jojobot_domain::log::Event;
+    use jojobot_domain::log::mail::{MailEvent, RawCell, Unreadable};
+    let store = TestStore::over_begun_log(pool).await;
+    let owner = jojobot_domain::memory::EntityId(owner.into());
+    let (held, _) = store.reads.resolve(&owner).expect("its owner is held");
+    drop(store);
+    let box_id = format!("the box of message {id}");
+    let raw = [
+        ("id", id),
+        ("mailbox", &box_id),
+        ("body", "damaged row"),
+        ("sender", "jojobot"),
+        ("sent_at", "2026-01-01T00:00:00Z"),
+        ("state", "invalid"),
+    ]
+    .into_iter()
+    .map(|(column, value)| RawCell {
+        column: column.into(),
+        value: Some(value.into()),
+    })
+    .collect();
+    let opened = MailEvent::MailboxCreated {
+        box_id: box_id.clone(),
+        owner: held,
+    };
+    let row = MailEvent::UnreadableImported(Box::new(Unreadable {
+        card: jojobot_domain::mailbox::MessageId(id.into()),
+        box_id: Some(box_id),
+        raw,
+        why: "the row names a state this build does not know".into(),
+    }));
+    for (name, payload) in [("old-box", opened), ("unreadable-message", row)] {
+        let event = Event {
+            event_kind: String::new(),
+            meaning_version: 0,
+            actor: Some(jojobot_domain::actor::Actor::System("jojobot".into())),
+            run: None,
+            session_card: None,
+            request: None,
+            occurred_at: None,
+            written_at: Some(jiff::Timestamp::now()),
+            imported_source_time: None,
+            payload,
+        };
+        let member = crate::codec::encode_own(&event);
+        plant_member(pool, &format!("{name}-{id}"), member).await;
+    }
+}
+
 /// **Take the receipt fills out of the log, as a stop between a write's commit
 /// and the store of its receipt leaves it.** Returns how many batches went. Only
 /// a batch that holds nothing but receipt fills is removed.
