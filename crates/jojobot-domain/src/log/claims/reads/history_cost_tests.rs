@@ -450,3 +450,30 @@ async fn a_graph_read_builds_one_document_and_keeps_its_answer() {
         );
     }
 }
+
+/// **A read of a thing's claims counts their writes and renders none**: the
+/// revision count beside each claim is a length, and no wording is built for it.
+#[tokio::test]
+async fn a_graph_read_of_claims_builds_no_claim_chain() {
+    use crate::memory::{EntityId, graph};
+    use std::sync::{Arc, Mutex};
+    let mut state = a_thing_of_two_thousand_claims();
+    for event in
+        crate::log::claims::import::reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[])
+    {
+        state.apply(&event);
+    }
+    let reads = crate::log::claims::Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())));
+    State::reset_folds_counted();
+    let answer = graph::walk(
+        &reads,
+        &[],
+        &graph::GraphQuery::subject(EntityId("work:alpha".into())),
+    )
+    .await
+    .expect("the graph reads");
+    let revisions = &answer.objects[0].fact_revisions;
+    assert_eq!(revisions.len(), CLAIMS + 1);
+    assert!(revisions.values().all(|written| *written == 1));
+    assert_eq!(State::chains_counted(), 0);
+}

@@ -4109,9 +4109,9 @@ fn fill_revision_counts<'a>(
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
     Box::pin(async move {
         for fact in &object.facts {
-            match store.claim_history(&fact.address()) {
-                Ok(history) => {
-                    object.fact_revisions.insert(fact.id.clone(), history.len());
+            match store.claim_revisions(&fact.address()) {
+                Ok(written) => {
+                    object.fact_revisions.insert(fact.id.clone(), written);
                 }
                 Err(error) => {
                     object.revisions_unreadable.get_or_insert(error);

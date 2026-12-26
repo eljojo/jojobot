@@ -912,6 +912,13 @@ impl Reads {
         self.at(|state| Self::claim_history_from(state, address))?
     }
 
+    /// **How many times one claim was written**: the length of the chain
+    /// [`Reads::claim_history`] renders, with the same refusals and no wording built.
+    pub(crate) fn claim_revisions(&self, address: &FactAddress) -> Result<usize, MemoryError> {
+        self.named("claim_history")?;
+        self.at(|state| record_in(state, address).map(|record| state.claim_history(&record).len()))?
+    }
+
     fn claim_history_from(
         state: &State,
         address: &FactAddress,
