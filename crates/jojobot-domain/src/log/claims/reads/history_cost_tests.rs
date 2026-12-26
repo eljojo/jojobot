@@ -503,7 +503,11 @@ fn a_link_lookup_renders_only_words_that_can_name_a_thing() {
     }
     State::reset_folds_counted();
 
-    let found = state.linking_into(&object("work:alpha"), 1);
+    let found = state.linked(
+        &object("work:alpha"),
+        1,
+        crate::memory::graph::Direction::In,
+    );
 
     assert!(found.contains(&object("work:beta")), "the mention links");
     assert_eq!(State::words_counted(), 1);

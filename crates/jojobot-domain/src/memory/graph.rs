@@ -3708,26 +3708,25 @@ async fn walk_past(
             })
             .unwrap_or_default();
         let replacers = replacement_chain(store, &entities, &replaced).await?;
-        // **A walk into one thing reads what can link to it and nothing else.** Every
-        // other thing stands as its shell.
-        let into = match (&resolved_subject, &query.follow) {
+        // **A walk from one thing reads what a link can join to it and nothing
+        // else.** Every other thing stands as its shell.
+        let near = match (&resolved_subject, &query.follow) {
             (Some(root), Some(follow))
-                if follow.direction() == Direction::In
-                    && follow.keeping.iter().all(|f| f.tree.is_none())
+                if follow.keeping.iter().all(|f| f.tree.is_none())
                     && select.candidates.is_none()
                     && select.near.is_none()
                     && sessions.is_empty()
                     && drops.is_none() =>
             {
-                store.linking_into(root, follow.depth)
+                store.linked(root, follow.depth, follow.direction())
             }
             _ => None,
         };
         let wanted: HashSet<&EntityId> = entities
             .iter()
             .filter(|e| {
-                into.as_ref().is_none_or(|(_, into)| {
-                    into.contains(&e.id) || !e.browsable() || e.kind == super::EntityKind::DECISION
+                near.as_ref().is_none_or(|(_, near)| {
+                    near.contains(&e.id) || !e.browsable() || e.kind == super::EntityKind::DECISION
                 })
             })
             .filter(|e| match &select.candidates {
@@ -3788,7 +3787,7 @@ async fn walk_past(
         }
         // A write since the sample may link from a thing left out, so a read at
         // another revision is followed by the reads of all the others.
-        if into.is_some_and(|(at, _)| reading.revisions.values().any(|read| *read != at)) {
+        if near.is_some_and(|(at, _)| reading.revisions.values().any(|read| *read != at)) {
             for doc in &mut scanned {
                 let left = doc.entity.as_ref().filter(|e| !wanted.contains(&e.id));
                 if let Some(entity) = left.cloned() {

@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::super::{ClaimBody, State};
 use crate::log::ObjectId;
+use crate::memory::graph::Direction;
 use crate::memory::mention;
 use crate::memory::search::DocScan;
 use crate::memory::unmapped::UnmappedClaim;
@@ -146,14 +147,15 @@ impl State {
         }
     }
 
-    /// **The things that can link into `root`** within `depth` links and the one past
-    /// them, by every claim and every write that names a thing. An older write or a
-    /// retracted claim may admit a thing that links no longer: the walk decides the
-    /// links from the documents.
-    pub(in crate::log::claims) fn linking_into(
+    /// **The things that can link to or from `root`** within `depth` links and the
+    /// one past them, by every claim and every write that names a thing. An older
+    /// write or a retracted claim may admit a thing that links no longer: the walk
+    /// decides the links from the documents.
+    pub(in crate::log::claims) fn linked(
         &self,
         root: &ObjectId,
         depth: usize,
+        direction: Direction,
     ) -> HashSet<ObjectId> {
         let claims: Vec<&ClaimBody> = self.all_records().map(|(_, held)| &held.claim).collect();
         // A name starts with `@`, so words without one name nothing.
@@ -166,7 +168,15 @@ impl State {
             .flat_map(|c| std::iter::once(c.content.as_str()).chain(c.details.as_deref()))
             .collect();
         let known = self.roster_for(&texts);
-        let mut into: HashMap<&ObjectId, Vec<&ObjectId>> = HashMap::new();
+        // Each thing to what lies one link from it, going `direction`.
+        let mut next: HashMap<&ObjectId, Vec<&ObjectId>> = HashMap::new();
+        let mut link = |from, to| {
+            let (at, other) = match direction {
+                Direction::In => (to, from),
+                Direction::Out => (from, to),
+            };
+            next.entry(at).or_default().push(other);
+        };
         for claim in claims {
             let details = claim.details.as_deref();
             let named = if naming(claim) {
@@ -185,7 +195,7 @@ impl State {
                 .chain(&claim.refs);
             for target in targets {
                 let from = self.survivor(&claim.home);
-                into.entry(self.survivor(target)).or_default().push(from);
+                link(from, self.survivor(target));
             }
         }
         for ((subject, _), writes) in &self.streams {
@@ -193,9 +203,9 @@ impl State {
                 let home = self.records.get(&write.record).map(|held| &held.claim.home);
                 for target in &write.targets {
                     let from = std::iter::once(subject).chain(home);
-                    into.entry(self.survivor(target))
-                        .or_default()
-                        .extend(from.map(|from| self.survivor(from)));
+                    for from in from {
+                        link(self.survivor(from), self.survivor(target));
+                    }
                 }
             }
         }
@@ -204,9 +214,9 @@ impl State {
         for _ in 0..=depth {
             ring = ring
                 .iter()
-                .flat_map(|at| into.get(at).into_iter().flatten())
-                .filter(|from| found.insert((**from).clone()))
-                .map(|from| (*from).clone())
+                .flat_map(|at| next.get(at).into_iter().flatten())
+                .filter(|to| found.insert((**to).clone()))
+                .map(|to| (*to).clone())
                 .collect();
         }
         found

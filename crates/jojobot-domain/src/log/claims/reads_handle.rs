@@ -552,16 +552,17 @@ impl Reads {
         })
     }
 
-    /// The handles `State::linking_into` names for `root`, with the revision they were
+    /// The handles `State::linked` names for `root`, with the revision they were
     /// read at. `None` while merge damage stands, which keeps the whole read.
-    pub(crate) fn linking_into(
+    pub(crate) fn linked(
         &self,
         root: &EntityId,
         depth: usize,
+        direction: crate::memory::graph::Direction,
     ) -> Option<(u64, HashSet<EntityId>)> {
         self.lent(|state| {
             let root = state.resolve(&root.0)?;
-            let found = state.linking_into(root, depth);
+            let found = state.linked(root, depth, direction);
             let handles = found.iter().filter_map(|object| state.handle_of(object));
             state
                 .merge_damage

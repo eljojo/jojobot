@@ -23,7 +23,7 @@ use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_eve
 use jojobot_domain::log::claims::{ClaimEvent, emit, import};
 use jojobot_domain::log::{Event, ObjectId, RecordId};
 use jojobot_domain::memory::WriteClass;
-use jojobot_domain::memory::{EntityId, Fact, Guarded, NewEntity};
+use jojobot_domain::memory::{Edge, EdgeShape, EntityId, Fact, Guarded, NewEntity};
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
@@ -793,4 +793,53 @@ async fn a_walk_read_again_serves_more_things_to_a_page() {
     // By a quarter: a window read for whole things holds only the one or two
     // past its page.
     assert!(again > first + first / 4, "{first} then {again}");
+}
+
+/// **A walk out of one thing reads what that thing links to and nothing else**:
+/// its own claims name every thing it can reach in one hop.
+#[tokio::test]
+async fn a_walk_out_of_a_named_thing_reads_no_document_it_cannot_reach() {
+    let memory = Served::plain();
+    let mut jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let sid = writing_as(&jojobot);
+    let world = seed(&memory, 128).await;
+    let target = numbered("work", "gamma", 40);
+    let day = "2026-11-02".parse().expect("a day");
+    let fact = build_new_fact(EntityId(world.subject.clone()), "Gizmo hand-off note", day)
+        .with_edge(Some(Edge {
+            shape: EdgeShape::Connection,
+            object: EntityId(target.clone()),
+        }));
+    let wrote = memory.writes.capture(fact).await;
+    assert!(matches!(wrote, Ok(Guarded::Written(_))), "{wrote:?}");
+    let other = numbered("work", "gamma", 50);
+    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (counted, asked) = (read.clone(), other.clone());
+    jojobot.reads = jojobot
+        .reads
+        .clone()
+        .with_subject_fault(move |name, subject| {
+            if matches!(name, "recall" | "scan_entity") && subject == asked {
+                counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Ok(())
+        });
+
+    let asked = json!({
+        "subject": world.subject,
+        "follow": {"direction": "out"},
+        "sid": sid,
+        "reship": true,
+    });
+    let body = json_of(
+        &jojobot
+            .call("recall", asked)
+            .await
+            .expect("the walk answers"),
+    );
+
+    let connected = body["objects"][0]["connected"].to_string();
+    assert!(connected.contains(&target), "{body}");
+    assert!(!connected.contains(&other), "{body}");
+    assert_eq!(read.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
