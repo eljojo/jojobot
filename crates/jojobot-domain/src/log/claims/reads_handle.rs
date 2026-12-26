@@ -411,7 +411,7 @@ impl Reads {
                     mention::render_scan_for_reader(&state.kind_set(), doc, state, declared);
                 }
                 if let Some(entity) = scan.as_mut().and_then(|doc| doc.entity.as_mut())
-                    && let Some(archived) = &entity.archived
+                    && entity.archived.is_some()
                 {
                     mention::render_archive_reason(&state.kind_set(), entity, state);
                 }

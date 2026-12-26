@@ -886,19 +886,6 @@ pub(crate) fn field_texts<'a>(
         .collect()
 }
 
-/// The strings of a scanned document a reader is served rendered.
-pub(crate) fn doc_texts<'a>(
-    doc: &'a super::search::DocScan,
-    declared: &[super::types::DeclaredType],
-) -> Vec<&'a str> {
-    let mut texts = vec![doc.prose.as_str()];
-    texts.extend(field_texts(&doc.fields, declared));
-    for fact in &doc.facts {
-        texts.extend(fact_texts(fact, declared));
-    }
-    texts
-}
-
 /// **A claim's text as a reader is served it**: its words rendered, and its fields.
 /// The one rendering, shared by the layer over a store and by the claims State's
 /// reads, so the two cannot serve a claim differently.
