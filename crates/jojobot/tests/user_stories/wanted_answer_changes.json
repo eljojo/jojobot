@@ -300,27 +300,15 @@
   },
   {
     "story": "request_ids::a_message_posted_and_retired_twice_under_one_id_is_posted_and_retired_once",
-    "key": "body",
+    "call": "6",
     "allow": "ignored",
-    "reason": "The trunk ships more release notes than 9.3.6, so the mail and the list of told notes differ."
+    "reason": "This post_message answer carries the release notes, and the two builds ship different notes."
   },
   {
     "story": "request_ids::a_message_posted_and_retired_twice_under_one_id_is_posted_and_retired_once",
-    "key": "body_elided",
+    "call": "7",
     "allow": "ignored",
-    "reason": "The trunk ships more release notes than 9.3.6, so the mail and the list of told notes differ."
-  },
-  {
-    "story": "request_ids::a_message_posted_and_retired_twice_under_one_id_is_posted_and_retired_once",
-    "key": "body_bytes",
-    "allow": "ignored",
-    "reason": "The trunk ships more release notes than 9.3.6, so the mail and the list of told notes differ."
-  },
-  {
-    "story": "request_ids::a_message_posted_and_retired_twice_under_one_id_is_posted_and_retired_once",
-    "key": "body_head",
-    "allow": "ignored",
-    "reason": "The trunk ships more release notes than 9.3.6, so the mail and the list of told notes differ."
+    "reason": "This post_message answer carries the release notes, and the two builds ship different notes."
   },
   {
     "story": "numbered_collections::a_merge_refused_for_a_number_is_told_the_two_ways_that_work_and_each_works",

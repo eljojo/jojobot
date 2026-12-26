@@ -320,6 +320,8 @@ struct Allowed {
     ignored: Vec<String>,
     /// The whole story is not compared.
     skipped: bool,
+    /// Calls of the story whose answer is not compared.
+    unanswered: Vec<usize>,
 }
 
 impl Allowed {
@@ -330,6 +332,7 @@ impl Allowed {
             reworded: Vec::new(),
             ignored: Vec::new(),
             skipped: false,
+            unanswered: Vec::new(),
         };
         for entry in entries {
             let has = |key: &str| entry.get(key).map(String::as_str);
@@ -346,7 +349,12 @@ impl Allowed {
                 }
                 (None, None, Some("ignored"), Some(key)) => allowed.ignored.push(key.into()),
                 (None, None, Some("ignored"), None) if has("story").is_some() => {
-                    allowed.skipped = true;
+                    match has("call") {
+                        Some(call) => allowed
+                            .unanswered
+                            .push(call.parse().expect("a call's number")),
+                        None => allowed.skipped = true,
+                    }
                 }
                 _ => panic!("a wanted change that says nothing this comparison reads: {entry:?}"),
             }
@@ -564,6 +572,19 @@ fn compare_story(allowed: &Allowed, release: &Calls, again: &[&Calls], build: &C
             })
             .collect();
         let built = build.get(number).map(|call| now.exchange(call));
+        // Each side is made equal whole first, so the ids after it number alike.
+        let unanswered = |mut call: Value| {
+            if allowed.unanswered.contains(number)
+                && let Some(call) = call.as_object_mut()
+            {
+                call.remove("answer");
+            }
+            call
+        };
+        let was = was.map(|(recorded, was)| (recorded, unanswered(was)));
+        let twins: Vec<Option<Value>> =
+            twins.into_iter().map(|twin| twin.map(unanswered)).collect();
+        let built = built.map(unanswered);
         let call = |recorded: &Value| {
             format!(
                 "call {number} ({})",
@@ -915,6 +936,21 @@ mod tests {
         let there = r#"[{"reason": "r", "story": "gamma::beta", "allow": "ignored"}]"#;
         assert!(compared(here, was.clone(), now.clone()).is_none());
         assert!(compared(there, was, now).is_some());
+    }
+
+    #[test]
+    fn a_left_out_answer_hides_that_answer_only() {
+        let run = |one: &str, two: &str, asked: &str| {
+            let call = |answer: &str| json!({"args": asked, "answer": answer});
+            Calls::from([(1, call(one)), (2, call(two))])
+        };
+        let list = r#"[{"reason": "r", "story": "alpha::beta", "call": "1", "allow": "ignored"}]"#;
+        let allowed = Allowed::read(list, "alpha::beta");
+        let was = run("box", "read", "open");
+        let differs = |build: &Calls| compare_story(&allowed, &was, &[&was], build).differs.len();
+        assert_eq!(differs(&run("mail", "read", "open")), 0);
+        assert_eq!(differs(&run("mail", "skip", "open")), 1);
+        assert_eq!(differs(&run("box", "read", "shut")), 2);
     }
 
     #[test]
