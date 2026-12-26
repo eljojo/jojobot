@@ -1022,13 +1022,8 @@ async fn calibrate_the_store(state: &Scratch) {
     )
     .await;
     let deepened = super::grow_log_claims(store.pool()).await;
-    sqlx::query("UPDATE message SET body = CONCAT(body, SUBSTRING(?, 1, GREATEST(0, CAST(? - LENGTH(body) AS SIGNED))))")
-        .bind(super::filler(super::PRODUCTION_MAIL_BYTES))
-        .bind(super::PRODUCTION_MAIL_BYTES)
-        .execute(store.pool()).await.expect("mail padding lands");
-    let padded = format!("mail_bytes={}", super::PRODUCTION_MAIL_BYTES);
     store.stop().await;
-    record(&calibration_line(&format!("{earlier} {deepened} {padded}")));
+    record(&calibration_line(&format!("{earlier} {deepened}")));
 }
 
 /// **A first boot, as production's is on a new build**: the dump the last deployed
