@@ -1,0 +1,291 @@
+//! "What does jojobot say about a run, and does a restart change it?"
+//!
+//! **A restarted server has only the sessions State, and nothing an earlier
+//! process remembered.** Each case below asks its questions of the running server
+//! and of a restarted one, so the two answers are compared by what a caller reads.
+//! A story's restart serves the same State again: it does not replay a log.
+
+use serde_json::{Value, json};
+
+use super::chart::reporting_to;
+use super::dsl::{Session, Story};
+
+/// The one run record a read of `run` answers with.
+async fn run_record(reader: &Session, run: &str, history: Option<&str>) -> Value {
+    let mut args = json!({"subject": format!("session:{run}"), "prose": true});
+    if let Some(key) = history {
+        args["history"] = key.into();
+    }
+    let read = reader.call("recall", args).await.json();
+    read["objects"][0].clone()
+}
+
+/// What a ping says of a key.
+async fn standing(probe: &Session, key: &str) -> Value {
+    probe.call("ping", json!({"sid": key})).await.json()["carried_session"].clone()
+}
+
+/// **A run that booted and never wrote is a run for a compaction report and not
+/// for a resume or a listing.** `lone` has one such run, and `pair` has it beside
+/// a run that wrote.
+async fn asks_about_unwritten_runs(
+    story: &Story,
+    lone: (&str, &Session),
+    pair: (&str, &Session, &Session),
+) {
+    let (lone_bot, only) = lone;
+    let (pair_bot, written, unwritten) = pair;
+
+    let listed = written
+        .call("recall", json!({"kind": "session"}))
+        .await
+        .json();
+    let ids: Vec<&str> = listed["objects"]
+        .as_array()
+        .expect("the runs come back as a list")
+        .iter()
+        .filter_map(|run| run["id"].as_str())
+        .collect();
+    assert_eq!(ids, [format!("session:{}", written.run())], "{listed}");
+
+    let by_name = story
+        .refused_at_the_door(
+            "start_here",
+            json!({"bot": pair_bot, "brief": true, "resume": unwritten.run()}),
+        )
+        .await;
+    by_name.says(unwritten.run());
+    assert_eq!(by_name.json()["wrote"], false, "{}", by_name.raw());
+
+    story
+        .refused_at_the_door("start_here", json!({"compacted": true, "bot": pair_bot}))
+        .await
+        .says(written.run())
+        .says(unwritten.run());
+
+    let (reported, handed) = story
+        .call("start_here", json!({"compacted": true, "bot": lone_bot}))
+        .await;
+    assert!(handed.is_none(), "{}", reported.raw());
+    assert_eq!(
+        reported.json()["session"]["run"],
+        only.run(),
+        "{}",
+        reported.raw()
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_never_wrote_answers_the_same_after_a_restart() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    for (bot, name) in [
+        ("bot:gamma", "Gamma"),
+        ("bot:delta", "Delta"),
+        ("bot:bart", "Bart"),
+        ("bot:marge", "Marge"),
+    ] {
+        s.add(bot, name).await;
+    }
+    let gamma_alone = story.as_bot("bot:gamma").await;
+    let delta_written = story.as_bot("bot:delta").await;
+    delta_written.journal("working").await;
+    let delta_unwritten = story.as_bot("bot:delta").await;
+    let bart_alone = story.as_bot("bot:bart").await;
+    let marge_written = story.as_bot("bot:marge").await;
+    marge_written.journal("working").await;
+    let marge_unwritten = story.as_bot("bot:marge").await;
+
+    asks_about_unwritten_runs(
+        &story,
+        ("gamma", &gamma_alone),
+        ("delta", &delta_written, &delta_unwritten),
+    )
+    .await;
+
+    // The second pair of bots is asked only after the restart, because a
+    // compaction report writes the run's first record.
+    let again = story.restarted().await;
+    let marge_written = again.session_carried_from(&marge_written).await;
+    asks_about_unwritten_runs(
+        &again,
+        ("bart", &bart_alone),
+        ("marge", &marge_written, &marge_unwritten),
+    )
+    .await;
+}
+
+/// **Every key a run was moved off is told why while the server runs**, and a
+/// wrap ends every one of them as wrapped. A restart keeps the newest of them.
+#[tokio::test]
+async fn a_run_taken_over_twice_tells_both_earlier_keys_why() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let first = story.as_bot("bot:gamma").await;
+    first.journal("working").await;
+    let second = story.session_resuming("bot:gamma", &first).await;
+    let third = story.session_resuming("bot:gamma", &second).await;
+    let probe = story.as_bot("bot:otto").await;
+
+    for old in [&first, &second] {
+        let refused = probe
+            .refused("recall", json!({"subject": "bot:gamma", "sid": old.sid()}))
+            .await;
+        refused.says(first.run()).never_says(old.sid());
+        assert!(refused.json()["in_flight"].is_object(), "{}", refused.raw());
+        assert_eq!(standing(&probe, old.sid()).await, "gone");
+    }
+    assert_eq!(standing(&probe, third.sid()).await, "held");
+
+    third.call("wrap_session", json!({"story": "done"})).await;
+    for key in [&first, &second, &third] {
+        assert_eq!(standing(&probe, key.sid()).await, "wrapped");
+    }
+
+    let again = story.restarted().await;
+    let probe = again.as_bot("bot:otto").await;
+    assert_eq!(standing(&probe, third.sid()).await, "wrapped");
+    for forgotten in [&first, &second] {
+        assert_eq!(standing(&probe, forgotten.sid()).await, "gone");
+    }
+}
+
+/// **A run wrapped, reopened by its code and wrapped again is one run with both
+/// stories**, and reads the same after a restart.
+#[tokio::test]
+async fn a_run_closed_twice_reads_the_same_after_a_restart() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let run = story.as_bot("bot:gamma").await;
+    run.journal("working").await;
+    let wrapped = run
+        .call("wrap_session", json!({"story": "the first story"}))
+        .await
+        .json();
+    let code = wrapped["wrap_code"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the wrap hands back a code: {wrapped}"));
+    let (_, reopened) = story
+        .call(
+            "start_here",
+            json!({"bot": "gamma", "brief": true, "resume": code}),
+        )
+        .await;
+    let reopened = reopened.expect("the code hands back a key");
+    reopened
+        .call("wrap_session", json!({"story": "the second story"}))
+        .await;
+
+    let reader = story.as_bot("bot:gamma").await;
+    story.settle_counts().await;
+    let record = run_record(&reader, run.run(), None).await;
+    let keys = run_record(&reader, run.run(), Some("key")).await;
+    let prose = record["prose"].as_str().unwrap_or_default();
+    assert!(
+        prose.contains("the first story") && prose.contains("the second story"),
+        "{record}"
+    );
+    assert_eq!(standing(&reader, run.sid()).await, "wrapped");
+    assert_eq!(standing(&reader, reopened.sid()).await, "wrapped");
+
+    let again = story.restarted().await;
+    let reader = again.as_bot("bot:gamma").await;
+    assert_eq!(run_record(&reader, run.run(), None).await, record);
+    assert_eq!(run_record(&reader, run.run(), Some("key")).await, keys);
+    // The newest key that ended is the one a restart keeps.
+    assert_eq!(standing(&reader, reopened.sid()).await, "wrapped");
+    assert_eq!(standing(&reader, run.sid()).await, "gone");
+}
+
+/// **An entry corrected twice keeps each wording and its place**, the same after
+/// a restart.
+#[tokio::test]
+async fn an_amended_run_reads_the_same_after_a_restart() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let run = story.as_bot("bot:gamma").await;
+    run.journal("read the card").await;
+    run.call(
+        "journal",
+        json!({"entry": "found the cause", "focus": "writing the fix"}),
+    )
+    .await;
+    for wording in ["found the cause, said better", "found the cause, said best"] {
+        run.call("amend_journal", json!({"entry": wording})).await;
+    }
+
+    let reader = story.as_bot("bot:gamma").await;
+    story.settle_counts().await;
+    let record = run_record(&reader, run.run(), None).await;
+    let journal = run_record(&reader, run.run(), Some("journal")).await;
+    let prose = record["prose"].as_str().unwrap_or_default();
+    assert!(
+        prose.contains("said best") && !prose.contains("said better"),
+        "{record}"
+    );
+    assert!(
+        journal.to_string().contains("said better"),
+        "the earlier wording is kept: {journal}"
+    );
+
+    let again = story.restarted().await;
+    let reader = again.as_bot("bot:gamma").await;
+    assert_eq!(run_record(&reader, run.run(), None).await, record);
+    assert_eq!(
+        run_record(&reader, run.run(), Some("journal")).await,
+        journal
+    );
+}
+
+/// **A week the reader is still in reads as partial and the week before it does
+/// not**, a run that never wrote is not counted as begun, and a restart changes
+/// neither week.
+#[tokio::test]
+async fn the_weeks_of_a_bot_read_the_same_after_a_restart() {
+    let story = Story::begin_pretending_it_is("bot:otto", "2026-10-07").await;
+    let s = story.session().await;
+    s.add("bot:bart", "Bart").await;
+    story
+        .as_bot("bot:assistant")
+        .await
+        .call("capture", reporting_to("bot:bart", "bot:otto"))
+        .await;
+    let first = story.as_bot("bot:bart").await;
+    first.journal("working").await;
+    story.settle_counts().await;
+
+    let later = story.restarted_pretending_it_is("2026-10-14").await;
+    let second = later.as_bot("bot:bart").await;
+    second.journal("working").await;
+    let _never_writes = later.as_bot("bot:bart").await;
+
+    let weeks = async |story: &Story| -> Value {
+        story.settle_counts().await;
+        let reader = story.as_bot("bot:assistant").await;
+        reader
+            .call(
+                "recall",
+                json!({"view": "usage", "inputs": {"bot": "bot:bart"}}),
+            )
+            .await
+            .json()["objects"]
+            .clone()
+    };
+    let read = weeks(&later).await;
+    let shown: Vec<(&str, &str, &str)> = read
+        .as_array()
+        .expect("the weeks come back as a list")
+        .iter()
+        .map(|week| {
+            let field = |key: &str| week["fields"][key].as_str().unwrap_or_default();
+            (field("week"), field("partial"), field("runs"))
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [("2026-W42", "true", "1"), ("2026-W41", "false", "1")],
+        "{read}"
+    );
+
+    let again = later.restarted_pretending_it_is("2026-10-14").await;
+    assert_eq!(weeks(&again).await, read);
+}
