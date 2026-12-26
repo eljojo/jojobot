@@ -2275,9 +2275,12 @@ fn a_page_whose_left_out_ids_pass_the_ceiling_is_measured_a_few_times() {
         }),
     };
     let measures = std::cell::Cell::new(0);
+    let widest = std::cell::Cell::new(0);
     let mut served = Map::new();
     page.fit_measured("messages", &mut served, 1_000, &|_, _| {}, &|fields| {
         measures.set(measures.get() + 1);
+        let carried = fields["messages"].as_array().map_or(0, Vec::len);
+        widest.set(widest.get().max(carried));
         super::served_len(&Value::Object(fields.clone()))
     });
     assert_eq!(
@@ -2286,4 +2289,6 @@ fn a_page_whose_left_out_ids_pass_the_ceiling_is_measured_a_few_times() {
     );
     assert_eq!(served["not_shown"]["count"], 399);
     assert!(measures.get() <= 30, "measured {} times", measures.get());
+    // Items that pass the ceiling by their own size are never measured together.
+    assert_eq!(widest.get(), 1, "a measure carried {} items", widest.get());
 }
