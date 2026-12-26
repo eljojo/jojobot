@@ -6,7 +6,6 @@
 use super::*;
 use crate::harness::*;
 use crate::mailboxes::testing::*;
-use crate::memory::search::SearchArgs;
 use crate::memory::testing::{capture_args, capture_as, search_args};
 use jojobot_adapters::search::Retrieval;
 use jojobot_adapters::testing::log_harness::LogHarness;
@@ -54,10 +53,10 @@ async fn reports_to(jojobot: &Jojobot, bot: &str, manager: &str) {
     capture_as(
         jojobot,
         &assistant,
-        crate::memory::capture::CaptureArgs {
-            sets: Some([("reports_to".into(), format!("bot:{manager}"))].into()),
-            ..capture_args(&format!("bot:{bot}"), "who manages this bot")
-        },
+        with_args(
+            capture_args(&format!("bot:{bot}"), "who manages this bot"),
+            serde_json::json!({"sets": {"reports_to": format!("bot:{manager}")}}),
+        ),
     )
     .await;
 }
@@ -291,14 +290,16 @@ async fn listed(jojobot: &Jojobot, sid: &str, sender: &str) -> serde_json::Value
 async fn found(jojobot: &Jojobot, sid: &str, needle: &str, offset: u32) -> serde_json::Value {
     json_of(
         &jojobot
-            .search(Parameters(SearchArgs {
-                query: Some(needle.into()),
-                include_mail: Some(true),
-                sid: Some(sid.into()),
-                offset: Some(offset),
-                limit: Some(1),
-                ..search_args()
-            }))
+            .call(
+                "search",
+                with_args(
+                    search_args(),
+                    serde_json::json!({
+                        "query": needle, "include_mail": true, "sid": sid,
+                        "offset": offset, "limit": 1
+                    }),
+                ),
+            )
             .await
             .expect("search answers"),
     )
