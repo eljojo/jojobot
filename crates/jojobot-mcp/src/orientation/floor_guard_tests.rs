@@ -5,7 +5,34 @@ use super::floor_merge_tests::a_bot_at_the_brink;
 use crate::harness::*;
 use crate::memory::merge_entities::MergeArgs;
 use crate::memory::testing::*;
+use crate::memory::update_fact::UpdateFactArgs;
+use jojobot_domain::memory::{EntityId, FactAddress, NewFact};
 use rmcp::handler::server::wrapper::Parameters;
+
+/// A starred rule written past the guard, as a store written before the guard holds it.
+async fn star(jojobot: &crate::Jojobot, subject: &str, content: &str) -> FactAddress {
+    let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
+    let mut new = NewFact::about(EntityId(subject.into()), content.to_string(), today);
+    new.fields.insert("starred".into(), "true".into());
+    let landed = jojobot.writes.capture(new).await.unwrap();
+    landed.written().unwrap().address()
+}
+
+async fn floor_of(jojobot: &crate::Jojobot, bot: &EntityId) -> usize {
+    jojobot
+        .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
+        .await
+        .into_iter()
+        .find(|(held, _)| held == bot)
+        .expect("the bot's floor is measured")
+        .1
+}
+
+async fn update(jojobot: &crate::Jojobot, args: UpdateFactArgs) -> serde_json::Value {
+    writing_as(jojobot);
+    let answer = jojobot.update_fact(Parameters(args)).await;
+    json_of(&answer.expect("update answers"))
+}
 /// A readable merge and rename carry no unmeasured floor.
 #[tokio::test]
 async fn a_readable_merge_and_rename_have_no_unmeasured_floor() {
@@ -154,21 +181,13 @@ async fn a_merge_that_brings_only_a_long_name_takes_a_bots_boot_over_the_ceiling
 
 #[tokio::test]
 async fn merging_the_only_other_bot_can_shrink_a_full_boot() {
-    use jojobot_domain::memory::EntityId;
-
     let jojobot = crate::mailboxes::testing::mailbox_handler();
     a_bot_at_the_brink(&jojobot, "gamma").await;
     let long = "delta-with-a-name-that-is-long-and-carries-no-rule";
     make_bot(&jojobot, long).await;
     let bot = EntityId("bot:gamma".into());
     let floor = async || {
-        let floor = jojobot
-            .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
-            .await
-            .into_iter()
-            .find(|(handle, _)| handle == &bot)
-            .expect("gamma's floor")
-            .1;
+        let floor = floor_of(&jojobot, &bot).await;
         let parts = jojobot
             .boot_parts(
                 Some(&bot),
@@ -199,8 +218,6 @@ async fn merging_the_only_other_bot_can_shrink_a_full_boot() {
 
 #[tokio::test]
 async fn a_merge_counts_the_seat_count_carried_from_the_duplicate() {
-    use jojobot_domain::memory::{EntityId, NewFact};
-
     let jojobot = crate::mailboxes::testing::mailbox_handler();
     for slug in ["gamma", "delta", "sigma"] {
         make_bot(&jojobot, slug).await;
@@ -212,32 +229,19 @@ async fn a_merge_counts_the_seat_count_carried_from_the_duplicate() {
     let temporary = capture_ok(&jojobot, seats("bot:gamma")).await;
     capture_ok(&jojobot, seats("bot:delta")).await;
     let bot = EntityId("bot:gamma".into());
-    let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
     for index in 0..6 {
         let content = if index == 0 {
             "x".repeat(20_000)
         } else {
             format!("Rule {index}.")
         };
-        let mut new = NewFact::about(bot.clone(), content, today);
-        new.fields.insert("starred".into(), "true".into());
-        jojobot
-            .writes
-            .capture(new)
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
+        star(&jojobot, "bot:gamma", &content).await;
     }
-    let lowered = json_of(
-        &jojobot
-            .update_fact(Parameters(crate::memory::update_fact::UpdateFactArgs {
-                clear_fields: Some(vec!["rule_seats".into()]),
-                ..update_args(temporary["address"].as_str().unwrap())
-            }))
-            .await
-            .unwrap(),
-    );
+    let cleared = UpdateFactArgs {
+        clear_fields: Some(vec!["rule_seats".into()]),
+        ..update_args(temporary["address"].as_str().unwrap())
+    };
+    let lowered = update(&jojobot, cleared).await;
     assert_ne!(lowered["status"], "blocked", "{lowered}");
     let fields = jojobot.reads.fields(&bot).unwrap();
     assert!(!fields.contains_key("rule_seats"), "{fields:?}");
@@ -248,13 +252,7 @@ async fn a_merge_counts_the_seat_count_carried_from_the_duplicate() {
             .count(),
         6
     );
-    let before = jojobot
-        .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
-        .await
-        .into_iter()
-        .find(|(handle, _)| handle == &bot)
-        .unwrap()
-        .1;
+    let before = floor_of(&jojobot, &bot).await;
     assert!(before < 28_000, "the five carried rules fit: {before}");
     let refused = merged(&jojobot, "bot:delta", "bot:gamma").await;
     assert_eq!(
@@ -266,48 +264,25 @@ async fn a_merge_counts_the_seat_count_carried_from_the_duplicate() {
 }
 
 async fn a_full_bot_with_a_long_rule_waiting() -> (crate::Jojobot, String, String) {
-    use jojobot_domain::memory::{EntityId, NewFact};
-
     let jojobot = crate::mailboxes::testing::mailbox_handler();
     make_bot(&jojobot, "gamma").await;
-    let seats = capture_ok(
-        &jojobot,
-        crate::memory::CaptureArgs {
-            sets: Some([("rule_seats".into(), "2".into())].into()),
-            ..capture_args("bot:gamma", "Carries two rules.")
-        },
-    )
-    .await;
-    let seats = seats["address"].as_str().unwrap().to_string();
+    let seats = crate::memory::CaptureArgs {
+        sets: Some([("rule_seats".into(), "2".into())].into()),
+        ..capture_args("bot:gamma", "Carries two rules.")
+    };
+    let seats = address_of(&capture_ok(&jojobot, seats).await);
     let bot = EntityId("bot:gamma".into());
-    let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
-    let mut short = String::new();
-    for content in ["x".repeat(20_000), "Keep the rack tidy.".into()] {
-        let mut new = NewFact::about(bot.clone(), content, today);
-        new.fields.insert("starred".into(), "true".into());
-        short = jojobot
-            .writes
-            .capture(new)
-            .await
-            .unwrap()
-            .written()
-            .unwrap()
-            .address()
-            .to_string();
-    }
-    let lowered = json_of(
-        &jojobot
-            .update_fact(Parameters(crate::memory::update_fact::UpdateFactArgs {
-                sets: Some([("rule_seats".into(), "1".into())].into()),
-                ..update_args(&seats)
-            }))
-            .await
-            .unwrap(),
-    );
+    star(&jojobot, "bot:gamma", &"x".repeat(20_000)).await;
+    let short = star(&jojobot, "bot:gamma", "Keep the rack tidy.").await;
+    let one_seat = UpdateFactArgs {
+        sets: Some([("rule_seats".into(), "1".into())].into()),
+        ..update_args(&seats)
+    };
+    let lowered = update(&jojobot, one_seat).await;
     assert_ne!(lowered["status"], "blocked", "{lowered}");
     assert_eq!(jojobot.reads.fields(&bot).unwrap()["rule_seats"], "1");
     fill_charter(&jojobot, &bot).await;
-    (jojobot, seats, short)
+    (jojobot, seats, short.to_string())
 }
 
 async fn fill_charter(jojobot: &crate::Jojobot, bot: &jojobot_domain::memory::EntityId) {
@@ -335,15 +310,11 @@ async fn clearing_a_seat_count_measures_the_default_seats() {
     let (jojobot, seats, _) = a_full_bot_with_a_long_rule_waiting().await;
     let bot = jojobot_domain::memory::EntityId("bot:gamma".into());
     let before = jojobot.reads.recall(&bot).unwrap();
-    let refused = json_of(
-        &jojobot
-            .update_fact(Parameters(crate::memory::update_fact::UpdateFactArgs {
-                clear_fields: Some(vec!["rule_seats".into()]),
-                ..update_args(&seats)
-            }))
-            .await
-            .unwrap(),
-    );
+    let cleared = UpdateFactArgs {
+        clear_fields: Some(vec!["rule_seats".into()]),
+        ..update_args(&seats)
+    };
+    let refused = update(&jojobot, cleared).await;
     assert_eq!(refused["refusal_code"], "BootTooHeavy", "{refused}");
     assert_eq!(jojobot.reads.recall(&bot).unwrap(), before);
 }
@@ -353,15 +324,11 @@ async fn archiving_a_seated_rule_measures_the_rule_that_takes_its_seat() {
     let (jojobot, _, short) = a_full_bot_with_a_long_rule_waiting().await;
     let bot = jojobot_domain::memory::EntityId("bot:gamma".into());
     let before = jojobot.reads.recall(&bot).unwrap();
-    let refused = json_of(
-        &jojobot
-            .update_fact(Parameters(crate::memory::update_fact::UpdateFactArgs {
-                status: Some("archived".into()),
-                ..update_args(&short)
-            }))
-            .await
-            .unwrap(),
-    );
+    let archived = UpdateFactArgs {
+        status: Some("archived".into()),
+        ..update_args(&short)
+    };
+    let refused = update(&jojobot, archived).await;
     assert_eq!(refused["refusal_code"], "BootTooHeavy", "{refused}");
     assert_eq!(jojobot.reads.recall(&bot).unwrap(), before);
 }
@@ -390,10 +357,7 @@ async fn an_alias_edit_of_a_full_bot_is_refused() {
 
 #[tokio::test]
 async fn a_topic_renamed_into_a_bot_is_measured() {
-    use jojobot_domain::memory::{EntityId, NewFact};
-
     let jojobot = crate::mailboxes::testing::mailbox_handler();
-    let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
     for (slug, contents) in [
         ("delta", vec!["Keep the rack tidy.".into()]),
         ("gamma", vec!["x".repeat(20_000), "y".repeat(20_000)]),
@@ -402,15 +366,7 @@ async fn a_topic_renamed_into_a_bot_is_measured() {
         let to = EntityId(format!("bot:{slug}"));
         ensure(&jojobot, from.as_str()).await;
         for content in contents {
-            let mut new = NewFact::about(from.clone(), content, today);
-            new.fields.insert("starred".into(), "true".into());
-            jojobot
-                .writes
-                .capture(new)
-                .await
-                .unwrap()
-                .written()
-                .unwrap();
+            star(&jojobot, from.as_str(), &content).await;
         }
         let before = jojobot.reads.scan_entity(&from).unwrap();
         let claims = jojobot.reads.recall(&from).unwrap();
@@ -418,14 +374,7 @@ async fn a_topic_renamed_into_a_bot_is_measured() {
         if slug == "delta" {
             assert_ne!(answer["status"], "blocked", "{answer}");
             assert_eq!(jojobot.reads.recall(&to).unwrap().len(), claims.len());
-            let floors = jojobot
-                .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
-                .await;
-            assert!(
-                floors
-                    .iter()
-                    .any(|(bot, size)| bot == &to && *size <= 28_000)
-            );
+            assert!(floor_of(&jojobot, &to).await <= 28_000);
         } else {
             assert_eq!(answer["refusal_code"], "BootTooHeavy", "{answer}");
             assert_eq!(jojobot.reads.scan_entity(&from).unwrap(), before);
@@ -436,8 +385,6 @@ async fn a_topic_renamed_into_a_bot_is_measured() {
 
 #[tokio::test]
 async fn a_capture_measures_the_starred_rule_its_companion_rewrites() {
-    use jojobot_domain::memory::EntityId;
-
     for full in [false, true] {
         let jojobot = crate::mailboxes::testing::mailbox_handler();
         make_bot(&jojobot, "gamma").await;
@@ -488,20 +435,16 @@ async fn a_capture_measures_the_starred_rule_its_companion_rewrites() {
 async fn a_short_purpose_does_not_exempt_a_growing_companion() {
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::{ChunkPatch, Companions, job};
-    use jojobot_domain::memory::{EntityId, FactPatch, MemoryError, NewFact};
+    use jojobot_domain::memory::{FactPatch, MemoryError};
     use std::sync::Arc;
 
     let jojobot = crate::mailboxes::testing::mailbox_handler();
     make_bot(&jojobot, "gamma").await;
     let bot = EntityId("bot:gamma".into());
     let caller = EntityId("bot:otto".into());
-    let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
     let mut rules = Vec::new();
     for content in ["Keep the rack tidy.", "Keep the shelf clear."] {
-        let mut new = NewFact::about(bot.clone(), content, today);
-        new.fields.insert("starred".into(), "true".into());
-        let landed = jojobot.writes.capture(new).await.unwrap();
-        rules.push(landed.written().unwrap().address());
+        rules.push(star(&jojobot, "bot:gamma", content).await);
     }
     fill_charter(&jojobot, &bot).await;
     capture_ok(&jojobot, capture_args(bot.as_str(), "Label the bins.")).await;
@@ -612,35 +555,25 @@ async fn a_bot_over_the_ceiling_can_file_a_purpose_that_names_an_entity() {
     filing_over_the_ceiling(true).await;
 }
 
-async fn filing_over_the_ceiling(linked: bool) {
-    use jojobot_domain::memory::{EntityId, NewFact};
+const UNFILED: &str = "a second rule that names no purpose";
+
+/// A bot the off-the-tree warning holds over the ceiling, with one rule to file.
+async fn a_bot_over_with_an_unfiled_rule() -> (crate::Jojobot, EntityId) {
     let jojobot = crate::mailboxes::testing::mailbox_handler();
     a_bot_at_the_brink(&jojobot, "gamma").await;
     let bot = EntityId("bot:gamma".into());
-    // **Written past the guard, as a store written before the guard holds it.**
-    let mut second = NewFact::about(
-        bot.clone(),
-        "a second rule that names no purpose",
-        jiff::civil::Date::constant(2026, 3, 10),
-    );
-    second.fields = [("starred".to_string(), "true".to_string())].into();
-    jojobot
-        .writes
-        .capture(second)
-        .await
-        .expect("the rule is written");
+    star(&jojobot, bot.as_str(), UNFILED).await;
+    let floor = floor_of(&jojobot, &bot).await;
     let budget = jojobot_domain::text::BOOT_ANSWER.budget;
-    let floor = jojobot
-        .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
-        .await
-        .into_iter()
-        .find(|(held, _)| held == &bot)
-        .expect("the bot's floor is measured")
-        .1;
     assert!(
         floor > budget,
         "the floor is not over the ceiling, so the case proves nothing: {floor} of {budget}"
     );
+    (jojobot, bot)
+}
+
+async fn filing_over_the_ceiling(linked: bool) {
+    let (jojobot, bot) = a_bot_over_with_an_unfiled_rule().await;
     let held = jojobot.reads.recall(&bot).expect("the bot's claims");
     let address_of = |content: &str| {
         held.iter()
@@ -649,27 +582,12 @@ async fn filing_over_the_ceiling(linked: bool) {
             .address()
             .to_string()
     };
-    let update = |args: crate::memory::update_fact::UpdateFactArgs| {
-        let jojobot = &jojobot;
-        async move {
-            json_of(
-                &jojobot
-                    .update_fact(Parameters(crate::memory::update_fact::UpdateFactArgs {
-                        sid: Some(writing_as(jojobot)),
-                        ..args
-                    }))
-                    .await
-                    .expect("update answers"),
-            )
-        }
-    };
-
-    let growing = update(crate::memory::update_fact::UpdateFactArgs {
+    let growing = UpdateFactArgs {
         content: Some("x".repeat(3000)),
         provenance: Some("inference".into()),
-        ..update_args(&address_of("a second rule that names no purpose"))
-    })
-    .await;
+        ..update_args(&address_of(UNFILED))
+    };
+    let growing = update(&jojobot, growing).await;
     assert_eq!(
         growing["status"], "blocked",
         "a write that grows a rule landed over the ceiling: {growing}"
@@ -680,12 +598,12 @@ async fn filing_over_the_ceiling(linked: bool) {
         growing.get("floor_parts").is_some(),
         "the refusal is not the boot floor's: {growing}"
     );
+    let filed_as = |purpose: String| UpdateFactArgs {
+        fields: Some([("purpose".to_string(), purpose)].into()),
+        ..update_args(&address_of(UNFILED))
+    };
     // A purpose is a label: a long one is growth like any other.
-    let long = update(crate::memory::update_fact::UpdateFactArgs {
-        fields: Some([("purpose".to_string(), "x".repeat(400))].into()),
-        ..update_args(&address_of("a second rule that names no purpose"))
-    })
-    .await;
+    let long = update(&jojobot, filed_as("x".repeat(400))).await;
     assert!(
         long.get("floor_parts").is_some(),
         "a long purpose was taken for a filing: {long}"
@@ -698,11 +616,7 @@ async fn filing_over_the_ceiling(linked: bool) {
         long["purpose_cap"], cap,
         "the refusal names the cap: {long}"
     );
-    let just_over = update(crate::memory::update_fact::UpdateFactArgs {
-        fields: Some([("purpose".to_string(), "x".repeat(cap + 1))].into()),
-        ..update_args(&address_of("a second rule that names no purpose"))
-    })
-    .await;
+    let just_over = update(&jojobot, filed_as("x".repeat(cap + 1))).await;
     assert_eq!(
         just_over["purpose_cap"], cap,
         "one over the cap is refused with it: {just_over}"
@@ -718,11 +632,7 @@ async fn filing_over_the_ceiling(linked: bool) {
     } else {
         "x".repeat(cap)
     };
-    let filing = update(crate::memory::update_fact::UpdateFactArgs {
-        fields: Some([("purpose".to_string(), label.clone())].into()),
-        ..update_args(&address_of("a second rule that names no purpose"))
-    })
-    .await;
+    let filing = update(&jojobot, filed_as(label.clone())).await;
     assert_ne!(
         filing["status"], "blocked",
         "the filing the warning asks for was refused: {filing}"
@@ -730,7 +640,7 @@ async fn filing_over_the_ceiling(linked: bool) {
     let filed = jojobot.reads.recall(&bot).expect("the bot's claims");
     assert!(
         filed.iter().any(|fact| {
-            fact.content == "a second rule that names no purpose"
+            fact.content == UNFILED
                 && fact.fields.get("purpose").map(String::as_str) == Some(label.as_str())
         }),
         "the purpose landed: {filed:?}"
@@ -744,37 +654,11 @@ async fn filing_over_the_ceiling(linked: bool) {
 /// the filing above, which lands on the same bot.
 #[tokio::test]
 async fn a_filing_that_also_changes_another_attribute_is_refused_over_the_ceiling() {
-    use jojobot_domain::memory::{EntityId, NewFact};
-    let jojobot = crate::mailboxes::testing::mailbox_handler();
-    a_bot_at_the_brink(&jojobot, "gamma").await;
-    let bot = EntityId("bot:gamma".into());
-    let mut second = NewFact::about(
-        bot.clone(),
-        "a second rule that names no purpose",
-        jiff::civil::Date::constant(2026, 3, 10),
-    );
-    second.fields = [("starred".to_string(), "true".to_string())].into();
-    jojobot
-        .writes
-        .capture(second)
-        .await
-        .expect("the rule is written");
-    let budget = jojobot_domain::text::BOOT_ANSWER.budget;
-    let floor = jojobot
-        .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
-        .await
-        .into_iter()
-        .find(|(held, _)| held == &bot)
-        .expect("the bot's floor is measured")
-        .1;
-    assert!(
-        floor > budget,
-        "the floor is not over the ceiling, so the case proves nothing: {floor} of {budget}"
-    );
+    let (jojobot, bot) = a_bot_over_with_an_unfiled_rule().await;
     let held = jojobot.reads.recall(&bot).expect("the bot's claims");
     let rule = held
         .iter()
-        .find(|fact| fact.content == "a second rule that names no purpose")
+        .find(|fact| fact.content == UNFILED)
         .expect("the unfiled rule");
     let other = held
         .iter()
@@ -783,33 +667,17 @@ async fn a_filing_that_also_changes_another_attribute_is_refused_over_the_ceilin
         .address()
         .to_string();
     let address = rule.address().to_string();
-    let update = |args: crate::memory::update_fact::UpdateFactArgs| {
-        let jojobot = &jojobot;
-        async move {
-            json_of(
-                &jojobot
-                    .update_fact(Parameters(crate::memory::update_fact::UpdateFactArgs {
-                        sid: Some(writing_as(jojobot)),
-                        fields: Some([("purpose".to_string(), "boot".to_string())].into()),
-                        ..args
-                    }))
-                    .await
-                    .expect("update answers"),
-            )
-        }
-    };
-
     let beside = [
         (
             "a date",
-            crate::memory::update_fact::UpdateFactArgs {
+            UpdateFactArgs {
                 happened_at: Some("2026-02-01".into()),
                 ..update_args(&address)
             },
         ),
         (
             "an edge",
-            crate::memory::update_fact::UpdateFactArgs {
+            UpdateFactArgs {
                 shape: Some("about".into()),
                 object: Some("bot:gamma".into()),
                 ..update_args(&address)
@@ -817,14 +685,18 @@ async fn a_filing_that_also_changes_another_attribute_is_refused_over_the_ceilin
         ),
         (
             "a lineage pointer",
-            crate::memory::update_fact::UpdateFactArgs {
+            UpdateFactArgs {
                 derived_from: Some(other),
                 ..update_args(&address)
             },
         ),
     ];
     for (what, args) in beside {
-        let answer = update(args).await;
+        let args = UpdateFactArgs {
+            fields: Some([("purpose".to_string(), "boot".to_string())].into()),
+            ..args
+        };
+        let answer = update(&jojobot, args).await;
         assert!(
             answer.get("floor_parts").is_some(),
             "a filing beside {what} was taken for a filing: {answer}"

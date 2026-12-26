@@ -41,6 +41,20 @@ async fn creation_with_room(s: &Session, room: i64) -> u64 {
     (probe - large["over"].as_i64().expect("the boot overage") - room) as u64
 }
 
+/// What the boot of `bot:gamma` weighs besides its charter, read from a refused charter.
+async fn gamma_without_its_charter(s: &Session) -> u64 {
+    let heavy = json!({"bot":"bot:gamma","prose":"x".repeat(40_000)});
+    let weighed = s.refused("set_charter", heavy).await.json();
+    let parts = weighed["floor_parts"].as_array().unwrap();
+    let charter = parts.iter().find(|part| part["part"] == "charter").unwrap();
+    weighed["floor"].as_u64().unwrap() - charter["characters"].as_u64().unwrap()
+}
+
+async fn facts_of(s: &Session, bot: &str) -> serde_json::Value {
+    let args = json!({"subject":bot,"facts":true,"reship":true});
+    s.call("recall", args).await.json()["objects"][0]["facts"].clone()
+}
+
 #[tokio::test]
 async fn a_star_counts_the_normalized_text_the_store_keeps() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
@@ -68,40 +82,16 @@ async fn a_star_counts_the_normalized_text_the_store_keeps() {
     let address = answer["address"].as_str().unwrap();
     let second = s.refused("capture", starred("Rule.")).await.json();
     assert_eq!(second["refusal_code"], "BootTooHeavy", "{second}");
-    let held = s
-        .call(
-            "recall",
-            json!({"subject":"bot:gamma","facts":true,"reship":true}),
-        )
-        .await
-        .json();
-    let stored = held["objects"][0]["facts"]
+    let held = facts_of(&s, "bot:gamma").await;
+    let stored = held
         .as_array()
         .unwrap()
         .iter()
         .find(|fact| fact["address"] == address)
         .unwrap();
     assert_eq!(stored["content"], "Rule.");
-    let weighed = s
-        .refused(
-            "set_charter",
-            json!({"bot":"bot:gamma","prose":"x".repeat(40_000)}),
-        )
-        .await
-        .json();
-    let charter = weighed["floor_parts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|part| part["part"] == "charter")
-        .unwrap()["characters"]
-        .as_u64()
-        .unwrap();
-    let actual = weighed["floor"].as_u64().unwrap() - charter + room + 2;
-    assert!(
-        actual <= 28_000,
-        "the stored boot floor is {actual}: {weighed}"
-    );
+    let actual = gamma_without_its_charter(&s).await + room + 2;
+    assert!(actual <= 28_000, "the stored boot floor is {actual}");
 }
 
 #[tokio::test]
@@ -124,27 +114,9 @@ async fn a_creation_leaves_a_boot_with_room(settings: bool) {
     let made = made.json();
     assert_ne!(made["status"], "blocked", "the stored boot fits: {made}");
     assert_eq!(made["id"], "bot:gamma", "{made}");
-    let weighed = s
-        .refused(
-            "set_charter",
-            json!({"bot":"bot:gamma","prose":"x".repeat(40_000)}),
-        )
-        .await
-        .json();
-    let charter = weighed["floor_parts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|part| part["part"] == "charter")
-        .unwrap()["characters"]
-        .as_u64()
-        .unwrap();
-    let actual = weighed["floor"].as_u64().unwrap() - charter
-        + serde_json::Value::Null.to_string().chars().count() as u64;
-    assert!(
-        actual <= budget,
-        "the stored boot floor is {actual}: {weighed}"
-    );
+    let absent = serde_json::Value::Null.to_string().chars().count() as u64;
+    let actual = gamma_without_its_charter(&s).await + absent;
+    assert!(actual <= budget, "the stored boot floor is {actual}");
 }
 
 #[tokio::test]
@@ -188,13 +160,7 @@ async fn a_star_under_a_former_handle_is_measured_like_the_current_handle() {
         json!({"handle":"bot:gamma", "to":"bot:delta"}),
     )
     .await;
-    let before = s
-        .call(
-            "recall",
-            json!({"subject":"bot:delta", "facts":true, "reship":true}),
-        )
-        .await
-        .json();
+    let before = facts_of(&s, "bot:delta").await;
     let (answer, _) = story
         .call_either(
             "capture",
@@ -207,14 +173,8 @@ async fn a_star_under_a_former_handle_is_measured_like_the_current_handle() {
     let answer = answer.json();
     assert_eq!(answer["refusal_code"], "BootTooHeavy", "{answer}");
     assert_eq!(answer["wrote"], false, "{answer}");
-    let after = s
-        .call(
-            "recall",
-            json!({"subject":"bot:delta", "facts":true, "reship":true}),
-        )
-        .await
-        .json();
-    assert_eq!(before["objects"][0]["facts"], after["objects"][0]["facts"]);
+    let after = facts_of(&s, "bot:delta").await;
+    assert_eq!(before, after);
 }
 
 /// **An instance as heavy as a real one gets**: many bots, and one thing of each

@@ -507,6 +507,42 @@ async fn a_mention_of_a_number_held_below_a_numbering_collection_links_the_membe
     );
 }
 
+async fn next_number(s: &Session, collection: &str) -> Value {
+    let read = s.recall(collection).await.json();
+    the_object(&read, collection)["next_number"].clone()
+}
+
+/// The claim of `handle` at `address`, as a whole read serves it.
+fn claim_of(read: &Value, handle: &str, address: &str) -> Value {
+    the_object(read, handle)["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fact| fact["address"] == address)
+        .expect("the claim stays readable")
+        .clone()
+}
+
+/// A new member is refused the number `taken` and lands on `free`.
+async fn a_new_member_skips_to(s: &Session, taken: &str, free: &str) {
+    let (kind, slug) = PARKING.split_once(':').unwrap();
+    s.call(
+        "add_entity",
+        json!({"kind":kind,"handle":slug,"name":"Parking",
+        "source":"user-named","parent":COLLECTION}),
+    )
+    .await;
+    let claim = |number: &str| {
+        json!({"subject":PARKING,"content":"Parking number",
+        "provenance":"testimony","sets":{"number":number}})
+    };
+    s.refused("capture", claim(taken)).await.says(COLLECTION);
+    s.call("capture", claim(free)).await;
+    s.recall(&format!("{COLLECTION}/{free}"))
+        .await
+        .says(PARKING);
+}
+
 #[tokio::test]
 async fn a_number_held_at_founding_stays_reserved_after_retraction() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
@@ -524,8 +560,7 @@ async fn a_number_held_at_founding_stays_reserved_after_retraction() {
         "provenance": "testimony", "sets": {"numbers_by": "number"}}),
     )
     .await;
-    let founded = s.recall(COLLECTION).await.json();
-    assert_eq!(the_object(&founded, COLLECTION)["next_number"], 2);
+    assert_eq!(next_number(&s, COLLECTION).await, 2);
     s.call(
         "retract",
         json!({"address": address, "reason": "Written in error"}),
@@ -537,31 +572,9 @@ async fn a_number_held_at_founding_stays_reserved_after_retraction() {
             .get("number")
             .is_none()
     );
-    let after = s.recall(COLLECTION).await.json();
-    assert_eq!(the_object(&after, COLLECTION)["next_number"], 2);
-    let (kind, slug) = PARKING.split_once(':').unwrap();
-    s.call(
-        "add_entity",
-        json!({"kind":kind,"handle":slug,"name":"Parking",
-        "source":"user-named","parent":COLLECTION}),
-    )
-    .await;
-    s.refused(
-        "capture",
-        json!({"subject":PARKING,"content":"Parking number",
-        "provenance":"testimony","sets":{"number":"1"}}),
-    )
-    .await
-    .says(COLLECTION);
-    s.call(
-        "capture",
-        json!({"subject":PARKING,"content":"Parking number",
-        "provenance":"testimony","sets":{"number":"2"}}),
-    )
-    .await;
-    s.recall(&format!("{COLLECTION}/2")).await.says(PARKING);
-    let end = s.recall(COLLECTION).await.json();
-    assert_eq!(the_object(&end, COLLECTION)["next_number"], 3);
+    assert_eq!(next_number(&s, COLLECTION).await, 2);
+    a_new_member_skips_to(&s, "1", "2").await;
+    assert_eq!(next_number(&s, COLLECTION).await, 3);
 }
 
 async fn a_full_numbered_thought_room() -> (Story, Session, Session, String) {
@@ -616,43 +629,10 @@ async fn a_full_room_can_drop_a_thought_carrying_its_homes_number_without_reusin
     let bot = the_object(&after, "bot:gamma");
     assert!(bot["fields"].get("number").is_none());
     assert_eq!(bot["fields"]["thought_capacity"], "1");
-    let dropped = bot["facts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|fact| fact["address"] == old)
-        .expect("the dropped thought stays readable");
-    assert_eq!(dropped["status"], "archived");
-    let replacement = bot["facts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|fact| fact["address"] == new)
-        .expect("the replacement thought is stored");
-    assert_eq!(replacement["status"], "active");
-    let collection = s.recall(COLLECTION).await.json();
-    assert_eq!(the_object(&collection, COLLECTION)["next_number"], 2);
-    let (kind, slug) = PARKING.split_once(':').unwrap();
-    s.call(
-        "add_entity",
-        json!({"kind":kind,"handle":slug,"name":"Parking",
-        "source":"user-named","parent":COLLECTION}),
-    )
-    .await;
-    s.refused(
-        "capture",
-        json!({"subject":PARKING,"content":"Parking number",
-        "provenance":"testimony","sets":{"number":"1"}}),
-    )
-    .await
-    .says(COLLECTION);
-    s.call(
-        "capture",
-        json!({"subject":PARKING,"content":"Parking number",
-        "provenance":"testimony","sets":{"number":"2"}}),
-    )
-    .await;
-    s.recall(&format!("{COLLECTION}/2")).await.says(PARKING);
+    assert_eq!(claim_of(&after, "bot:gamma", &old)["status"], "archived");
+    assert_eq!(claim_of(&after, "bot:gamma", &new)["status"], "active");
+    assert_eq!(next_number(&s, COLLECTION).await, 2);
+    a_new_member_skips_to(&s, "1", "2").await;
 }
 
 #[tokio::test]
@@ -670,18 +650,10 @@ async fn a_full_room_replacement_can_keep_the_number_of_its_dropped_thought() {
     let after = gamma.recall("bot:gamma").await.json();
     let bot = the_object(&after, "bot:gamma");
     assert_eq!(bot["fields"]["number"], "1");
-    for (address, status) in [(old, "archived"), (new, "active")] {
-        let fact = bot["facts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|fact| fact["address"] == address)
-            .unwrap();
-        assert_eq!(fact["status"], status);
-    }
+    assert_eq!(claim_of(&after, "bot:gamma", &old)["status"], "archived");
+    assert_eq!(claim_of(&after, "bot:gamma", &new)["status"], "active");
     s.recall(&format!("{COLLECTION}/1")).await.says("bot:gamma");
-    let collection = s.recall(COLLECTION).await.json();
-    assert_eq!(the_object(&collection, COLLECTION)["next_number"], 2);
+    assert_eq!(next_number(&s, COLLECTION).await, 2);
 }
 
 #[tokio::test]
@@ -700,16 +672,9 @@ async fn a_full_room_replacement_cannot_change_the_number_of_its_dropped_thought
     let after = gamma.recall("bot:gamma").await.json();
     let bot = the_object(&after, "bot:gamma");
     assert_eq!(bot["fields"]["number"], "1");
-    let thought = bot["facts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|fact| fact["address"] == old)
-        .unwrap();
-    assert_eq!(thought["status"], "active");
+    assert_eq!(claim_of(&after, "bot:gamma", &old)["status"], "active");
     s.recall(&format!("{COLLECTION}/1")).await.says("bot:gamma");
-    let collection = s.recall(COLLECTION).await.json();
-    assert_eq!(the_object(&collection, COLLECTION)["next_number"], 2);
+    assert_eq!(next_number(&s, COLLECTION).await, 2);
 }
 
 async fn an_empty_root_and_an_unnumbered_parent(number: Option<&str>) -> (Story, Session) {
@@ -831,8 +796,7 @@ async fn withdrawn_members_can_leave_by_move_and_merge_without_releasing_the_num
     assert_eq!(the_object(&member, CURFEW)["parent"], LEAVES);
     s.merge_entities(PARKING, LEAVES, "The same ordinance", None)
         .await;
-    let collection = s.recall(COLLECTION).await.json();
-    assert_eq!(the_object(&collection, COLLECTION)["next_number"], 3);
+    assert_eq!(next_number(&s, COLLECTION).await, 3);
     s.call(
         "add_entity",
         json!({"kind":"decision","handle":SIGNS.split_once(':').unwrap().1,

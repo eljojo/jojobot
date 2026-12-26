@@ -86,6 +86,36 @@ fn gamma() -> jojobot_domain::memory::EntityId {
     jojobot_domain::memory::EntityId("bot:gamma".into())
 }
 
+/// The claim of gamma's at `local`.
+fn claim_at(local: &str) -> jojobot_domain::memory::FactAddress {
+    jojobot_domain::memory::FactAddress {
+        home: gamma(),
+        local: jojobot_domain::memory::FactId(local.into()),
+    }
+}
+
+fn unread() -> std::sync::Arc<crate::memory::reads_left::ReadsLeft> {
+    Default::default()
+}
+
+async fn renamed_to_epsilon(healthy: &crate::Jojobot) {
+    use rmcp::handler::server::wrapper::Parameters;
+
+    let args = crate::memory::rename_entity::RenameEntityArgs {
+        request_id: None,
+        handle: "bot:gamma".into(),
+        to: "bot:epsilon".into(),
+        parent: None,
+        recorded_at: None,
+        override_token: None,
+        override_reason: None,
+        sid: Some(writing_as(healthy)),
+    };
+    let answer = healthy.rename_entity(Parameters(args)).await;
+    let renamed = json_of(&answer.expect("rename answers"));
+    assert_ne!(renamed["status"], "blocked", "{renamed}");
+}
+
 /// **A seat count that is no number is judged before the claim is looked up.** An
 /// edit aimed at an address naming no claim, with a bad count, is refused for the
 /// count and not passed on to the missing-claim path. The order is deliberate: the
@@ -94,18 +124,14 @@ fn gamma() -> jojobot_domain::memory::EntityId {
 async fn an_edit_with_a_bad_seat_count_aimed_at_no_claim_is_refused_for_the_count() {
     let (healthy, _) = healthy_and_down(Down::Nothing);
     make_bot(&healthy, "gamma").await;
-    let address = jojobot_domain::memory::FactAddress {
-        home: gamma(),
-        local: jojobot_domain::memory::FactId("f999".into()),
-    };
+    let address = claim_at("f999");
     let writer = jojobot_domain::memory::EntityId("bot:otto".into());
     let patch = jojobot_domain::memory::FactPatch {
         fields: [("rule_seats".to_string(), "abc".to_string())].into(),
         ..Default::default()
     };
-    let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     match healthy
-        .edit_boot_check(&address, &patch, &writer, &reads)
+        .edit_boot_check(&address, &patch, &writer, &unread())
         .await
     {
         Some(jojobot_domain::memory::MemoryError::InvalidFact(words)) => {
@@ -122,17 +148,13 @@ async fn an_edit_with_a_bad_seat_count_aimed_at_no_claim_is_refused_for_the_coun
 async fn a_boot_check_of_a_write_that_does_not_plan_is_not_a_pass() {
     let (healthy, _) = healthy_and_down(Down::Nothing);
     make_bot(&healthy, "gamma").await;
-    let address = jojobot_domain::memory::FactAddress {
-        home: gamma(),
-        local: jojobot_domain::memory::FactId("f999".into()),
-    };
+    let address = claim_at("f999");
     let patch = jojobot_domain::memory::FactPatch {
         content: Some("a rule".into()),
         ..Default::default()
     };
-    let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     let checked = healthy
-        .edit_boot_check(&address, &patch, &gamma(), &reads)
+        .edit_boot_check(&address, &patch, &gamma(), &unread())
         .await;
     assert!(
         matches!(
@@ -170,19 +192,15 @@ async fn an_edit_naming_a_seat_count_that_is_no_number_is_refused_over_unreadabl
     let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
     world.damage_the_merge_chain_of("bot:gamma");
-    let address = jojobot_domain::memory::FactAddress {
-        home: gamma(),
-        local: jojobot_domain::memory::FactId("f1".into()),
-    };
+    let address = claim_at("f1");
     let writer = jojobot_domain::memory::EntityId("bot:otto".into());
     let seats = |written: &str| jojobot_domain::memory::FactPatch {
         fields: [("rule_seats".to_string(), written.to_string())].into(),
         ..Default::default()
     };
 
-    let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     let numeric = healthy
-        .edit_boot_check(&address, &seats("3"), &writer, &reads)
+        .edit_boot_check(&address, &seats("3"), &writer, &unread())
         .await;
     assert!(
         matches!(
@@ -192,9 +210,8 @@ async fn an_edit_naming_a_seat_count_that_is_no_number_is_refused_over_unreadabl
         "{numeric:?}"
     );
 
-    let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     match healthy
-        .edit_boot_check(&address, &seats("abc"), &writer, &reads)
+        .edit_boot_check(&address, &seats("abc"), &writer, &unread())
         .await
     {
         Some(jojobot_domain::memory::MemoryError::InvalidFact(words)) => {
@@ -410,27 +427,11 @@ async fn a_capture_measured_over_unreadable_claims_says_the_floor_was_not_measur
 #[tokio::test]
 async fn a_capture_through_a_former_handle_is_measured_under_the_current_handle() {
     use jojobot_domain::memory::NewFact;
-    use rmcp::handler::server::wrapper::Parameters;
     use std::sync::Arc;
 
     let (healthy, _) = handler_staged();
     make_bot(&healthy, "gamma").await;
-    let renamed = json_of(
-        &healthy
-            .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
-                request_id: None,
-                handle: "bot:gamma".into(),
-                to: "bot:epsilon".into(),
-                parent: None,
-                recorded_at: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(writing_as(&healthy)),
-            }))
-            .await
-            .expect("rename answers"),
-    );
-    assert_ne!(renamed["status"], "blocked", "{renamed}");
+    renamed_to_epsilon(&healthy).await;
 
     let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
     let planned = healthy.reads.at(Clone::clone).expect("the renamed State");
@@ -466,26 +467,9 @@ async fn a_capture_through_a_former_handle_is_measured_under_the_current_handle(
 /// The served capture uses the canonical bot and leaves no absent-size note.
 #[tokio::test]
 async fn a_served_capture_through_a_former_handle_has_no_unmeasured_floor() {
-    use rmcp::handler::server::wrapper::Parameters;
-
     let (healthy, _) = handler_staged();
     make_bot(&healthy, "gamma").await;
-    let renamed = json_of(
-        &healthy
-            .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
-                request_id: None,
-                handle: "bot:gamma".into(),
-                to: "bot:epsilon".into(),
-                parent: None,
-                recorded_at: None,
-                override_token: None,
-                override_reason: None,
-                sid: Some(writing_as(&healthy)),
-            }))
-            .await
-            .expect("rename answers"),
-    );
-    assert_ne!(renamed["status"], "blocked", "{renamed}");
+    renamed_to_epsilon(&healthy).await;
 
     let starred = |handle: &str, content: &str| crate::memory::CaptureArgs {
         fields: Some([("starred".to_string(), "true".to_string())].into()),
