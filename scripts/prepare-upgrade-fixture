@@ -36,6 +36,13 @@ RECORDER_INPUTS = (
     "crates/jojobot/tests/upgrade_sweep/mod.rs",
     "crates/jojobot-exercise/src/surface.rs",
 )
+# What records the deployed stories' answers; a change to any of them records again.
+ANSWER_RECORDER = "scripts/record-release-answers"
+ANSWER_INPUTS = (
+    ANSWER_RECORDER,
+    "crates/jojobot/tests/user_stories/dsl/recorder.rs",
+    "crates/jojobot/tests/user_stories/dsl/answers.rs",
+)
 
 
 def lock_cache(lock, tag):
@@ -50,8 +57,8 @@ def lock_cache(lock, tag):
             time.sleep(0.05)
 
 
-def record(tag, directory):
-    with subprocess.Popen(["scripts/refresh-upgrade-fixture", tag, str(directory)],
+def record(tag, directory, script="scripts/refresh-upgrade-fixture"):
+    with subprocess.Popen([script, tag, str(directory)],
                           start_new_session=True) as build:
         try:
             code = build.wait(timeout=BUILD_TIMEOUT)
@@ -74,9 +81,9 @@ def record(tag, directory):
             raise SystemExit(f"upgrade fixture refused: recording {tag} exited {code}")
 
 
-def recorder_digest():
+def recorder_digest(inputs=RECORDER_INPUTS):
     digest = hashlib.sha256()
-    for name in RECORDER_INPUTS:
+    for name in inputs:
         path = Path(name)
         digest.update(name.encode() + b"\0")
         digest.update(path.read_bytes() if path.is_file() else b"missing")
@@ -123,9 +130,46 @@ def main():
         raise SystemExit("upgrade fixture refused: no deployed tag is available")
     output = Path(os.environ["UPGRADE_FIXTURE_DIR"]).resolve()
     prepare(tags[0], output)
+    prepare_answers(tags[0], output / "answers")
     # A checkout without the tag gets no second store, and its cases fail on the missing files.
     if ROWS_TAG in git("tag", "--list", ROWS_TAG).splitlines():
         prepare(ROWS_TAG, output / ROWS_STORE)
+
+
+def prepare_answers(tag, output):
+    """The calls and answers of the tag's own stories, recorded once a day.
+
+    The comparison does not make days equal, so a recording serves only the day
+    it was made.
+    """
+    if not Path(ANSWER_RECORDER).is_file():
+        print("release answers: this checkout has no recorder", flush=True)
+        return
+    revision = git("rev-parse", f"{tag}^{{commit}}")
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    parent = cache_home / "jojobot" / "upgrade-fixtures"
+    parent.mkdir(parents=True, exist_ok=True)
+    name = tag.replace("/", "_") + "-" + revision
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    cache = parent / f"{name}-answers-{recorder_digest(ANSWER_INPUTS)}-{day}"
+    with (parent / (name + ".lock")).open("w") as lock:
+        lock_cache(lock, tag)
+        if (cache / "complete").is_file():
+            print(f"release answers: cache hit; tag {tag}; commit {revision}", flush=True)
+        else:
+            print(f"release answers: cache miss; recording tag {tag}; commit {revision}", flush=True)
+            for old in parent.glob(f"{name}-answers-*"):
+                shutil.rmtree(old)
+            with tempfile.TemporaryDirectory(prefix="record-", dir=parent) as temporary:
+                recording = Path(temporary) / "answers"
+                record(tag, recording, ANSWER_RECORDER)
+                if not any(recording.glob("*.jsonl")):
+                    raise SystemExit(f"upgrade fixture refused: {tag} recorded no story")
+                (recording / "complete").write_text(revision + "\n")
+                recording.rename(cache)
+        if output.exists():
+            shutil.rmtree(output)
+        shutil.copytree(cache, output)
 
 
 def prepare(tag, output):

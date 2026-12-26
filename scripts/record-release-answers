@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# CI records the calls and answers of the deployed tag's own user stories.
+#
+#     scripts/record-release-answers REF DIR
+#
+# REF is the deployed tag; DIR is an absolute directory outside git. The stories
+# and the server are the tag's. The recorder is this checkout's: it is laid over
+# the tag's story harness, so a release built before the recorder records too.
+# The tag is built in a detached worktree, removed on exit.
+set -euo pipefail
+
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+    echo "RECORDING REFUSED: old releases are built only in CI" >&2
+    exit 2
+fi
+REF="${1:?a deployed tag is required}"
+DIR="${2:?an absolute directory is required}"
+case "$DIR" in
+    /*) ;;
+    *) echo "RECORDING REFUSED: the directory must be absolute" >&2; exit 2 ;;
+esac
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RESOLVED="$(git -C "$REPO_ROOT" rev-parse "$REF^{commit}")"
+WORKTREE_DIR="$(mktemp -d)"
+
+cleanup() {
+    cd "$REPO_ROOT"
+    git worktree remove --force "$WORKTREE_DIR" 2>/dev/null || rm -rf "$WORKTREE_DIR"
+}
+trap cleanup EXIT
+
+git -C "$REPO_ROOT" worktree add --detach "$WORKTREE_DIR" "$RESOLVED"
+
+STORIES=crates/jojobot/tests/user_stories
+for file in dsl/recorder.rs dsl/answers.rs wanted_answer_changes.json; do
+    mkdir -p "$(dirname "$WORKTREE_DIR/$STORIES/$file")"
+    cp "$REPO_ROOT/$STORIES/$file" "$WORKTREE_DIR/$STORIES/$file"
+done
+
+# A tag that has the recorder already talks through it. An older one is wired
+# here, and a harness these lines no longer match is refused.
+python3 -I - "$WORKTREE_DIR/$STORIES/dsl.rs" <<'PYTHON'
+import sys
+
+path = sys.argv[1]
+source = open(path).read()
+if "mod recorder;" not in source:
+    for old, new in (
+        ("type Client = RunningService<rmcp::RoleClient, ClientInfo>;\n",
+         '#[path = "dsl/recorder.rs"]\nmod recorder;\nuse recorder::Client;\n'),
+        ("use rmcp::service::RunningService;\n", ""),
+        ("""        ClientInfo::new(
+            ClientCapabilities::default(),
+            Implementation::new("user-story", "0.0.1"),
+        )
+        .serve(transport)
+        .await
+        .unwrap()
+""", """        let served = ClientInfo::new(
+            ClientCapabilities::default(),
+            Implementation::new("user-story", "0.0.1"),
+        )
+        .serve(transport)
+        .await
+        .unwrap();
+        Client::new(served)
+"""),
+    ):
+        if source.count(old) != 1:
+            raise SystemExit(f"RECORDING REFUSED: the tag's harness does not hold {old!r} once")
+        source = source.replace(old, new)
+    open(path, "w").write(source)
+PYTHON
+
+# The tag is built with its own flake and into a target directory of its own,
+# as scripts/refresh-upgrade-fixture says.
+(cd "$WORKTREE_DIR" && nix develop -c env CARGO_TARGET_DIR="$WORKTREE_DIR/target" \
+    ANSWERS_RECORD="$DIR" cargo test --locked -p jojobot --test user_stories)
