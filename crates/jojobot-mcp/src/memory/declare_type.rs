@@ -532,6 +532,7 @@ mod tests {
     use crate::harness::with_args;
     use crate::harness::*;
     use jojobot_domain::memory::types::Origin;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     fn declare_args(name: &str, keys: &[&str]) -> serde_json::Value {
@@ -761,7 +762,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_fold_refusal_precedes_a_numbering_refusal() {
-        use jojobot_domain::memory::{NewEntity, NewFact};
+        use jojobot_domain::memory::NewEntity;
 
         let jojobot = handler();
         writing_as(&jojobot);
@@ -790,7 +791,7 @@ mod tests {
             (&member, "number", "1"),
         ] {
             let mut fact =
-                NewFact::about(subject.clone(), "a number", jiff::civil::date(2026, 11, 1));
+                build_new_fact(subject.clone(), "a number", jiff::civil::date(2026, 11, 1));
             fact.fields.insert(key.into(), value.into());
             fact.sets.insert(key.into());
             jojobot

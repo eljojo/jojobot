@@ -983,7 +983,7 @@ async fn a_key_history_of_a_damaged_thing_names_it_as_unreadable() {
 async fn roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates() {
     // Judge PORT: roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates.
     use jojobot_adapters::search::Retrieval;
-    use jojobot_domain::memory::{NewEntity, NewFact};
+    use jojobot_domain::memory::NewEntity;
 
     let memory = crate::harness::Served::plain();
     let indexed = memory.indexed().await;
@@ -1008,10 +1008,10 @@ async fn roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates() {
             "{added:?}"
         );
         if let Some(status) = status {
-            let mut note = jojobot_domain::memory::testing::contract::state(NewFact {
-                fields: [("status".to_string(), status.to_string())].into(),
-                ..NewFact::about(EntityId(handle.into()), "where it stands", day)
-            });
+            let mut note = jojobot_domain::memory::testing::contract::state(
+                build_new_fact(EntityId(handle.into()), "where it stands", day)
+                    .with_fields([("status".to_string(), status.to_string())].into()),
+            );
             note.sets = note.fields.keys().cloned().collect();
             let written = memory.writes.capture(note).await;
             assert!(

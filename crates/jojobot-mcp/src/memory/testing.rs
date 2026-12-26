@@ -9,6 +9,7 @@ use super::*;
 use crate::harness::with_args;
 use crate::harness::*;
 use jojobot_domain::memory::search::{EntityRef, RankedPage};
+use jojobot_domain::testing::*;
 use serde_json::json;
 use std::sync::Mutex;
 
@@ -680,16 +681,16 @@ async fn a_repeated_set_does_not_rewrite_a_shape_changed_between_its_reads() {
                 writes
                     .update_fact(
                         &address,
-                        FactPatch {
-                            fields: [
-                                ("agent".into(), "a2".into()),
-                                ("seat".into(), "front".into()),
-                            ]
-                            .into(),
-                            sets: ["agent".into(), "seat".into()].into(),
-                            session: Some(session),
-                            ..Default::default()
-                        },
+                        build_fact_patch()
+                            .with_fields(
+                                [
+                                    ("agent".into(), "a2".into()),
+                                    ("seat".into(), "front".into()),
+                                ]
+                                .into(),
+                            )
+                            .with_sets(["agent".into(), "seat".into()].into())
+                            .with_session(Some(session)),
                         &EntityId("bot:gamma".into()),
                     )
                     .await

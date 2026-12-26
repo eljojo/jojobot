@@ -8,6 +8,7 @@ use super::*;
 use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::{capture_args, capture_ok, ensure};
+use jojobot_domain::testing::*;
 use serde_json::json;
 use std::time::Duration;
 
@@ -21,15 +22,15 @@ async fn a_request_otto_manages(jojobot: &Jojobot) {
     }
     jojobot
         .writes
-        .capture(jojobot_domain::memory::NewFact {
-            fields: [("reports_to".to_string(), "bot:otto".to_string())].into(),
-            sets: ["reports_to".to_string()].into(),
-            ..jojobot_domain::memory::NewFact::about(
+        .capture(
+            build_new_fact(
                 EntityId::person("bot:lisa"),
                 "reports to otto",
                 jiff::civil::date(2026, 10, 1),
             )
-        })
+            .with_fields([("reports_to".to_string(), "bot:otto".to_string())].into())
+            .with_sets(["reports_to".to_string()].into()),
+        )
         .await
         .expect("the chart is placed");
     capture_ok(

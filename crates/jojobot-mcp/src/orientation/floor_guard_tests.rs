@@ -5,13 +5,14 @@ use super::floor_merge_tests::a_bot_at_the_brink;
 use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
-use jojobot_domain::memory::{EntityId, FactAddress, NewFact};
+use jojobot_domain::memory::{EntityId, FactAddress};
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 /// A starred rule written past the guard, as a store written before the guard holds it.
 async fn star(jojobot: &crate::Jojobot, subject: &str, content: &str) -> FactAddress {
     let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
-    let mut new = NewFact::about(EntityId(subject.into()), content.to_string(), today);
+    let mut new = build_new_fact(EntityId(subject.into()), content.to_string(), today);
     new.fields.insert("starred".into(), "true".into());
     let landed = jojobot.writes.capture(new).await.unwrap();
     landed.written().unwrap().address()
@@ -411,7 +412,7 @@ async fn a_capture_measures_the_starred_rule_its_companion_rewrites() {
 async fn a_short_purpose_does_not_exempt_a_growing_companion() {
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::{ChunkPatch, Companions, job};
-    use jojobot_domain::memory::{FactPatch, MemoryError};
+    use jojobot_domain::memory::MemoryError;
     use std::sync::Arc;
 
     let jojobot = crate::mailboxes::testing::mailbox_handler();
@@ -424,10 +425,7 @@ async fn a_short_purpose_does_not_exempt_a_growing_companion() {
     }
     fill_charter(&jojobot, &bot).await;
     capture_ok(&jojobot, capture_args(bot.as_str(), "Label the bins.")).await;
-    let filing = FactPatch {
-        fields: [("purpose".into(), "tidy".into())].into(),
-        ..Default::default()
-    };
+    let filing = build_fact_patch().with_fields([("purpose".into(), "tidy".into())].into());
     let task = || jojobot.capture_job(&Actor::Bot(caller.clone()), Arc::new(Default::default()));
     let alone = job::within(
         task(),
@@ -448,10 +446,7 @@ async fn a_short_purpose_does_not_exempt_a_growing_companion() {
             Companions {
                 chunks: vec![ChunkPatch {
                     address: rules[1].clone(),
-                    patch: FactPatch {
-                        content: Some("x".repeat(1_000)),
-                        ..Default::default()
-                    },
+                    patch: build_fact_patch().with_content(Some("x".repeat(1_000))),
                     caller: caller.clone(),
                 }],
                 ..Default::default()

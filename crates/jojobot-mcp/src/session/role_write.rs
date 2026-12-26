@@ -393,6 +393,7 @@ mod tests {
     use crate::harness::*;
     use crate::memory::testing::{capture_args, capture_ok, recall_args};
     use jojobot_domain::memory::NewEntity;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     fn boot(bot: &str, claim: Option<&str>) -> serde_json::Value {
@@ -671,22 +672,26 @@ mod tests {
     async fn carries(jojobot: &Jojobot, bot: &str, role: &str) {
         jojobot
             .writes
-            .capture(NewFact {
-                sets: [jojobot_domain::memory::CLAIMS_ROLE.to_string()]
-                    .into_iter()
-                    .collect(),
-                fields: [(
-                    jojobot_domain::memory::CLAIMS_ROLE.to_string(),
-                    role.to_string(),
-                )]
-                .into_iter()
-                .collect(),
-                ..NewFact::about(
+            .capture(
+                build_new_fact(
                     EntityId(bot.into()),
                     format!("{bot} runs {role}"),
                     jiff::civil::date(2026, 10, 7),
                 )
-            })
+                .with_sets(
+                    [jojobot_domain::memory::CLAIMS_ROLE.to_string()]
+                        .into_iter()
+                        .collect(),
+                )
+                .with_fields(
+                    [(
+                        jojobot_domain::memory::CLAIMS_ROLE.to_string(),
+                        role.to_string(),
+                    )]
+                    .into_iter()
+                    .collect(),
+                ),
+            )
             .await
             .expect("the key is written")
             .written()

@@ -6,10 +6,11 @@ use crate::harness::*;
 use crate::memory::reads_left::ReadsLeft;
 use crate::memory::testing::*;
 use jojobot_domain::memory::{EntityId, NewFact};
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 fn starred(jojobot: &crate::Jojobot, bot: &str, content: String) -> NewFact {
-    let mut new = NewFact::about(
+    let mut new = build_new_fact(
         EntityId(bot.into()),
         content,
         jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),

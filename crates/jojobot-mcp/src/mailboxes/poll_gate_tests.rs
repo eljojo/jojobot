@@ -12,6 +12,7 @@
 //! renewal does not build.
 
 use jojobot_adapters::testing::log_harness::LogHarness;
+use jojobot_domain::testing::*;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -136,7 +137,7 @@ impl World {
         let writes = self.served.writes.clone();
         let held = tokio::spawn(async move {
             let blocker = jojobot_domain::memory::EntityId("person:homer".into());
-            let fact = jojobot_domain::memory::NewFact::about(
+            let fact = build_new_fact(
                 blocker,
                 "a write that holds the writer",
                 jiff::civil::date(2026, 6, 1),

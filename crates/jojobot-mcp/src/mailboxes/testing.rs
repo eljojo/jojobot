@@ -8,6 +8,7 @@ use super::*;
 use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::SpySearch;
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 pub(crate) fn mailbox_handler() -> Jojobot {
@@ -194,7 +195,7 @@ pub(crate) async fn name_the_operator_as(jojobot: &Jojobot, sid: &str, person: &
             .reads
             .list_entities(Some(EntityKind::BOT))
             .expect("bots read");
-        let mut setting = jojobot_domain::memory::NewFact::about(
+        let mut setting = build_new_fact(
             EntityId("topic:instance".into()),
             "fixture posting permission",
             jiff::civil::date(2026, 1, 1),
@@ -441,17 +442,15 @@ impl Replacing {
                     .await
                     .unwrap()
                     .expect("the original is held");
-                mail.post_message(NewMessage {
-                    mailbox: original.mailbox,
-                    body: "the sender replaced it".into(),
-                    subject: None,
-                    sender: original.sender,
-                    sent_at: original.sent_at,
-                    in_reply_to: None,
-                    supersedes: Some(id),
-                    sender_mail_waiting_at_send: None,
-                    posted_by_session: None,
-                })
+                mail.post_message(
+                    build_new_message(
+                        original.mailbox,
+                        "the sender replaced it",
+                        original.sender,
+                        original.sent_at,
+                    )
+                    .with_supersedes(Some(id)),
+                )
                 .await
                 .unwrap()
                 .written()

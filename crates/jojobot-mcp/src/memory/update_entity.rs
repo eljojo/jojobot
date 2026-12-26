@@ -791,6 +791,7 @@ mod tests {
     use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     #[tokio::test]
@@ -1549,7 +1550,7 @@ mod tests {
             // The next two records are `f9` and `f10`.
             let day = jiff::civil::date(2026, 10, 23);
             loop {
-                let filler = NewFact::about(alpha.clone(), "a filler claim".to_string(), day);
+                let filler = build_new_fact(alpha.clone(), "a filler claim".to_string(), day);
                 let Ok(Guarded::Written(filler)) = world.writes.capture(filler).await else {
                     panic!("a filler claim lands");
                 };

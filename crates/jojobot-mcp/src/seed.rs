@@ -448,6 +448,7 @@ pub async fn ensure_instance_record(writes: &Writes, reads: &Reads) -> Seeded {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jojobot_domain::testing::*;
 
     use jojobot_domain::memory::types::Origin;
 
@@ -1016,7 +1017,7 @@ mod tests {
         let id = default_bot();
         memory
             .writes
-            .capture(jojobot_domain::memory::NewFact::about(
+            .capture(build_new_fact(
                 id.clone(),
                 "answers in one line unless asked otherwise",
                 jiff::civil::date(2026, 7, 1),
@@ -1084,7 +1085,7 @@ mod tests {
             .expect("add ok")
             .written()
             .expect("an empty board blocks nothing");
-        let mut fact = jojobot_domain::memory::NewFact::about(
+        let mut fact = build_new_fact(
             id.clone(),
             "who the operator is and where they live",
             jiff::civil::date(2026, 7, 1),

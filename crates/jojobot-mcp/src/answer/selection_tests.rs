@@ -7,6 +7,7 @@ use crate::memory::testing::{capture_args, capture_ok, ensure};
 use jojobot_domain::log::{
     Append, LogError, LogStore, Position, SealedBatch, ValidatedSnapshot, Validity,
 };
+use jojobot_domain::testing::*;
 use rmcp::model::{
     CallToolRequestParams, ClientCapabilities, ClientInfo, Implementation, ProtocolVersion,
 };
@@ -928,7 +929,7 @@ async fn s3_start_here_section_fetch_composes_its_mandatory_core() {
 
 #[tokio::test]
 async fn s3_served_oversized_boot_keeps_both_ceiling_notices() {
-    use jojobot_domain::memory::{EntityId, Guarded, NewFact};
+    use jojobot_domain::memory::{EntityId, Guarded};
     let handler = crate::harness::handler();
     crate::harness::make_bot(&handler, "gamma").await;
     let ordinary = served(
@@ -950,7 +951,7 @@ async fn s3_served_oversized_boot_keeps_both_ceiling_notices() {
     assert!(ordinary.get("over_budget").is_none(), "{ordinary}");
     assert!(ordinary.get("over_the_ceiling").is_none(), "{ordinary}");
     // The writer emits the stored rule shape that a build before the floor guard could keep.
-    let mut rule = NewFact::about(
+    let mut rule = build_new_fact(
         EntityId("bot:gamma".into()),
         "x".repeat(jojobot_domain::text::ANSWER_CEILING),
         handler.clock().today_in(&jiff::tz::TimeZone::UTC),

@@ -183,6 +183,7 @@ mod tests {
     use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::add_args;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     /// **Naming one handle as both sides is an answer, not a protocol
@@ -890,15 +891,15 @@ mod tests {
         }
         jojobot
             .writes
-            .capture(jojobot_domain::memory::NewFact {
-                fields: [("reports_to".to_string(), "bot:otto".to_string())].into(),
-                sets: ["reports_to".to_string()].into(),
-                ..jojobot_domain::memory::NewFact::about(
+            .capture(
+                build_new_fact(
                     EntityId::person("bot:lisa"),
                     "reports to otto",
                     jiff::civil::date(2026, 10, 1),
                 )
-            })
+                .with_fields([("reports_to".to_string(), "bot:otto".to_string())].into())
+                .with_sets(["reports_to".to_string()].into()),
+            )
             .await
             .expect("the chart is placed");
         capture_ok(
@@ -1002,15 +1003,15 @@ mod tests {
                 .unwrap();
             jojobot
                 .writes
-                .capture(jojobot_domain::memory::NewFact {
-                    fields: [("reports_to".into(), "bot:otto".into())].into(),
-                    sets: ["reports_to".into()].into(),
-                    ..jojobot_domain::memory::NewFact::about(
+                .capture(
+                    build_new_fact(
                         EntityId("bot:marge".into()),
                         "manager",
                         jiff::civil::date(2026, 10, 1),
                     )
-                })
+                    .with_fields([("reports_to".into(), "bot:otto".into())].into())
+                    .with_sets(["reports_to".into()].into()),
+                )
                 .await
                 .unwrap()
                 .written()
@@ -1065,15 +1066,15 @@ mod tests {
                 .unwrap();
             jojobot
                 .writes
-                .capture(jojobot_domain::memory::NewFact {
-                    fields: [("reports_to".into(), "bot:otto".into())].into(),
-                    sets: ["reports_to".into()].into(),
-                    ..jojobot_domain::memory::NewFact::about(
+                .capture(
+                    build_new_fact(
                         EntityId("bot:marge".into()),
                         "manager",
                         jiff::civil::date(2026, 10, 1),
                     )
-                })
+                    .with_fields([("reports_to".into(), "bot:otto".into())].into())
+                    .with_sets(["reports_to".into()].into()),
+                )
                 .await
                 .unwrap()
                 .written()

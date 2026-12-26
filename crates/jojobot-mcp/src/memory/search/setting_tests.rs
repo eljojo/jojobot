@@ -282,14 +282,12 @@ pub(super) async fn set_mode(jojobot: &Jojobot, _sid: &str, bot: &str, value: &s
     jojobot
         .writes
         .capture(jojobot_domain::memory::testing::contract::state(
-            jojobot_domain::memory::NewFact {
-                fields: [("setting_token_saving".into(), value.into())].into(),
-                ..jojobot_domain::memory::NewFact::about(
-                    EntityId(bot.into()),
-                    "Token saving for this bot",
-                    jiff::civil::date(2026, 7, 1),
-                )
-            },
+            build_new_fact(
+                EntityId(bot.into()),
+                "Token saving for this bot",
+                jiff::civil::date(2026, 7, 1),
+            )
+            .with_fields([("setting_token_saving".into(), value.into())].into()),
         ))
         .await
         .unwrap()

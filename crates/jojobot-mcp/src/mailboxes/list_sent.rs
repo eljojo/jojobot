@@ -424,6 +424,7 @@ mod tests {
     use crate::harness::*;
     use crate::mailboxes::testing::*;
     use jojobot_domain::log::mail::testing::take_messages_built;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     /// **A listing counts the block it adds when it cuts, at every size of
@@ -1031,17 +1032,12 @@ mod tests {
         let at = jiff::Timestamp::from_second(1_780_000_000).unwrap();
         for n in 1..=2 {
             boxes
-                .post_message(NewMessage {
-                    mailbox: MailboxName("pm".into()),
-                    body: format!("report {n}"),
-                    subject: None,
-                    sender: "bot:gamma".into(),
-                    sent_at: at,
-                    in_reply_to: None,
-                    sender_mail_waiting_at_send: None,
-                    posted_by_session: None,
-                    supersedes: None,
-                })
+                .post_message(build_new_message(
+                    MailboxName("pm".into()),
+                    format!("report {n}"),
+                    "bot:gamma",
+                    at,
+                ))
                 .await
                 .unwrap()
                 .written()

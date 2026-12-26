@@ -40,7 +40,7 @@ async fn a_subject_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of
             .await
             .expect("a thing lands");
         for i in 0..held {
-            let fact = NewFact::about(
+            let fact = build_new_fact(
                 subject.clone(),
                 format!("{i:04} {}", "x".repeat(content_len)),
                 "2026-10-01".parse().expect("a day"),
@@ -86,7 +86,7 @@ async fn a_kind_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of_ob
                 matches!(added, Ok(Guarded::Written(_))),
                 "a thing lands: {added:?}"
             );
-            let mut fact = NewFact::about(
+            let mut fact = build_new_fact(
                 id,
                 "a note".to_string(),
                 "2026-10-01".parse().expect("a day"),
@@ -148,7 +148,7 @@ async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
             .await
             .expect("a thing lands");
         for i in 0..held {
-            let fact = NewFact::about(
+            let fact = build_new_fact(
                 subject.clone(),
                 format!("{i:04} {}", "x".repeat(content_len)),
                 "2026-10-01".parse().expect("a day"),
@@ -206,7 +206,7 @@ async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
             .await
             .expect("a thing lands");
         for i in 0..held {
-            let fact = NewFact::about(
+            let fact = build_new_fact(
                 subject.clone(),
                 format!("{i:04} {}", "x".repeat(80)),
                 "2026-10-01".parse().expect("a day"),
@@ -227,7 +227,7 @@ async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
             .add_entity(NewEntity::new(small.clone(), "Widget", "user-named"))
             .await
             .expect("a thing lands");
-        let fact = NewFact::about(
+        let fact = build_new_fact(
             small.clone(),
             "one short claim",
             "2026-10-01".parse().expect("a day"),
@@ -279,7 +279,7 @@ async fn a_kind_recall_is_full_to_within_one_object_as_the_answer_is_served() {
                 ))
                 .await
                 .expect("a thing lands");
-            let mut fact = NewFact::about(
+            let mut fact = build_new_fact(
                 id,
                 "a note".to_string(),
                 "2026-10-01".parse().expect("a day"),

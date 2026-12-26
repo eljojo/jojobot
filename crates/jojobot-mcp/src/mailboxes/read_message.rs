@@ -261,6 +261,7 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     /// **A subject travels the whole surface.** It goes in on the post and comes
@@ -552,17 +553,12 @@ mod tests {
         for body in ["short", &"x".repeat(40_000)] {
             let posted = jojobot
                 .mailboxes
-                .post_message(jojobot_domain::mailbox::NewMessage {
-                    mailbox: jojobot_domain::mailbox::MailboxName("dev".into()),
-                    body: body.to_string(),
-                    subject: None,
-                    sender: "bot:epsilon".into(),
-                    sent_at: jiff::Timestamp::now(),
-                    in_reply_to: None,
-                    sender_mail_waiting_at_send: None,
-                    posted_by_session: None,
-                    supersedes: None,
-                })
+                .post_message(build_new_message(
+                    jojobot_domain::mailbox::MailboxName("dev".into()),
+                    body.to_string(),
+                    "bot:epsilon",
+                    jiff::Timestamp::now(),
+                ))
                 .await
                 .expect("post ok");
             let mailbox::Guarded::Written(posted) = posted else {

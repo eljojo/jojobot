@@ -252,6 +252,7 @@ pub(super) mod tests {
     use crate::harness::*;
     use crate::mailboxes::testing::mailbox_handler;
     use crate::memory::testing::*;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     use jojobot_domain::actor::Actor;
@@ -266,12 +267,11 @@ pub(super) mod tests {
         caller: &EntityId,
         stamp: Option<jiff::Timestamp>,
     ) -> Result<Vec<ClaimEvent>, MemoryError> {
-        let fact = NewFact {
-            subject: state
+        let fact = new.clone().with_subject(
+            state
                 .canonical_handle(new.subject.as_str())
                 .unwrap_or_else(|| new.subject.clone()),
-            ..new.clone()
-        };
+        );
         let new = &fact;
         let task = claims::capture_write::jobless_job(&Actor::Bot(caller.clone()));
         let declared = state.declared_types();
@@ -475,22 +475,20 @@ pub(super) mod tests {
                     {
                         continue;
                     }
-                    let new = NewFact {
-                        subject: bot.clone(),
-                        content: fact.content.clone(),
-                        details: fact.details.clone(),
-                        provenance: fact.provenance,
-                        standing: Some(fact.standing),
-                        status: fact.status,
-                        recorded_at: fact.recorded_at,
-                        attributes: fact.attributes.clone(),
-                        edge: fact.edge.clone(),
-                        fields: fact.fields.clone(),
-                        sets: fact.sets.clone(),
-                        refs: fact.refs.clone(),
-                        derived_from: fact.derived_from.clone(),
-                        ..NewFact::about(bot.clone(), &fact.content, fact.recorded_at)
-                    };
+                    let new = build_new_fact(bot.clone(), &fact.content, fact.recorded_at)
+                        .with_subject(bot.clone())
+                        .with_content(fact.content.clone())
+                        .with_details(fact.details.clone())
+                        .with_provenance(fact.provenance)
+                        .with_standing(Some(fact.standing))
+                        .with_status(fact.status)
+                        .with_recorded_at(fact.recorded_at)
+                        .with_attributes(fact.attributes.clone())
+                        .with_edge(fact.edge.clone())
+                        .with_fields(fact.fields.clone())
+                        .with_sets(fact.sets.clone())
+                        .with_refs(fact.refs.clone())
+                        .with_derived_from(fact.derived_from.clone());
                     let events = capture_plan(&state, &new, bot, fact.inserted_at).ok()?;
                     state = jojobot_domain::log::projection::stage_claims(
                         &state,
@@ -561,7 +559,7 @@ pub(super) mod tests {
         let booted = boot(&jojobot, "gamma").await;
         assert_eq!(booted["identity"]["owned_mailbox"]["available"], false);
         assert_eq!(booted["snapshot"]["mail"]["available"], false);
-        let mut new = NewFact::about(
+        let mut new = build_new_fact(
             bot.clone(),
             "Keep the rack in order.",
             jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
@@ -624,7 +622,7 @@ pub(super) mod tests {
             .await
             .expect("the message is read and unfinished");
         let now = jojobot.clock().now();
-        let mut new = NewFact::about(
+        let mut new = build_new_fact(
             bot.clone(),
             "Keep the rack in order.",
             jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
@@ -712,11 +710,9 @@ pub(super) mod tests {
                 .writes
                 .update_fact(
                     &claim.address(),
-                    FactPatch {
-                        content: Some("x".repeat(length)),
-                        provenance: Some(Provenance::Inference),
-                        ..Default::default()
-                    },
+                    build_fact_patch()
+                        .with_content(Some("x".repeat(length)))
+                        .with_provenance(Some(Provenance::Inference)),
                     &EntityId("bot:otto".into()),
                 )
                 .await
@@ -804,7 +800,7 @@ pub(super) mod tests {
             .expect("gamma takes delivery and leaves the message unfinished");
         let budget = jojobot_domain::text::BOOT_ANSWER.budget;
         let starred = |bot: &str, length: usize| {
-            let mut new = NewFact::about(
+            let mut new = build_new_fact(
                 EntityId(bot.into()),
                 "x".repeat(length),
                 jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
@@ -993,7 +989,7 @@ pub(super) mod tests {
         let bot = EntityId("bot:gamma".into());
         let budget = jojobot_domain::text::BOOT_ANSWER.budget;
         let starred = |content: String| {
-            let mut new = NewFact::about(
+            let mut new = build_new_fact(
                 bot.clone(),
                 content,
                 jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
@@ -1013,7 +1009,7 @@ pub(super) mod tests {
         make_bot(&jojobot, "delta").await;
         let stored = jojobot
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 EntityId("bot:delta".into()),
                 "a record the store stamps".to_string(),
                 jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
@@ -1099,7 +1095,7 @@ pub(super) mod tests {
         let budget = jojobot_domain::text::BOOT_ANSWER.budget;
         let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
         let starred = |content: String| {
-            let mut new = NewFact::about(bot.clone(), content, today);
+            let mut new = build_new_fact(bot.clone(), content, today);
             new.fields = [("starred".to_string(), "true".to_string())].into();
             new
         };
@@ -1151,11 +1147,9 @@ pub(super) mod tests {
         let refused = jojobot
             .edit_boot_check(
                 &stored.address(),
-                &FactPatch {
-                    content: Some("x".repeat(budget)),
-                    provenance: Some(Provenance::Inference),
-                    ..FactPatch::default()
-                },
+                &build_fact_patch()
+                    .with_content(Some("x".repeat(budget)))
+                    .with_provenance(Some(Provenance::Inference)),
                 &bot,
                 &Arc::new(ReadsLeft::default()),
             )
@@ -1188,7 +1182,7 @@ pub(super) mod tests {
         let bot = EntityId("bot:gamma".into());
         let budget = jojobot_domain::text::BOOT_ANSWER.budget;
         let starred = |content: String| {
-            let mut new = NewFact::about(
+            let mut new = build_new_fact(
                 bot.clone(),
                 content,
                 jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
@@ -1269,7 +1263,7 @@ pub(super) mod tests {
             (Provenance::Observation, Standing::Settled),
             (Provenance::Inference, Standing::Open),
         ] {
-            let mut new = NewFact::about(EntityId("bot:delta".into()), "a claim".to_string(), day);
+            let mut new = build_new_fact(EntityId("bot:delta".into()), "a claim".to_string(), day);
             new.provenance = provenance;
             // An observation has to name where it was read.
             new.fields = [("read_from".to_string(), "a ledger".to_string())].into();

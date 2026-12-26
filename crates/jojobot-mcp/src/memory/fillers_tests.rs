@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::harness::*;
-use jojobot_domain::memory::NewFact;
+use jojobot_domain::testing::*;
 
 /// **A record filed under a run no session row answers to still makes the bot
 /// that filed it a writer.** The write recorded the bot beside the run, and the
@@ -27,7 +27,7 @@ async fn a_record_filed_under_a_run_with_no_session_row_names_the_bot_that_filed
     let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
     let unattributed = jojobot
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             thread.clone(),
             "a record nobody owns",
             today,
@@ -47,11 +47,11 @@ async fn a_record_filed_under_a_run_with_no_session_row_names_the_bot_that_filed
 
     jojobot
         .writes
-        .capture(NewFact {
-            written_by_bot: Some(EntityId("bot:gamma".into())),
-            session: Some("no-such-run".to_string()),
-            ..NewFact::about(thread.clone(), "a record gamma filed", today)
-        })
+        .capture(
+            build_new_fact(thread.clone(), "a record gamma filed", today)
+                .with_written_by_bot(Some(EntityId("bot:gamma".into())))
+                .with_session(Some("no-such-run".to_string())),
+        )
         .await
         .expect("captures")
         .written()
@@ -97,10 +97,10 @@ async fn a_record_filed_under_the_run_of_a_folded_bot_names_its_survivor() {
     let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
     jojobot
         .writes
-        .capture(NewFact {
-            session: Some(run.0.clone()),
-            ..NewFact::about(thread.clone(), "a record gamma's run filed", today)
-        })
+        .capture(
+            build_new_fact(thread.clone(), "a record gamma's run filed", today)
+                .with_session(Some(run.0.clone())),
+        )
         .await
         .expect("captures")
         .written()

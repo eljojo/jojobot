@@ -639,11 +639,10 @@ fn passes_unmeasured(thing: &EntityId, error: &MemoryError) {
 mod tests {
     use super::*;
     use jojobot_domain::memory::NewEntity;
+    use jojobot_domain::testing::*;
 
     #[tokio::test]
     async fn the_scan_names_only_the_stored_record_over_the_ceiling() {
-        use jojobot_domain::memory::{FactPatch, NewFact};
-
         let memory = crate::harness::Served::bare();
         let subject = EntityId("thing:alpha".into());
         memory
@@ -657,7 +656,7 @@ mod tests {
         let mut addresses = Vec::new();
         for over in [true, false] {
             let mut new =
-                NewFact::about(subject.clone(), "record", jiff::civil::date(2026, 11, 25));
+                build_new_fact(subject.clone(), "record", jiff::civil::date(2026, 11, 25));
             new.details = Some("x".into());
             let fact = memory
                 .writes
@@ -690,10 +689,7 @@ mod tests {
                 .writes
                 .update_fact(
                     &fact.address(),
-                    FactPatch {
-                        details: Some("x".repeat(length)),
-                        ..Default::default()
-                    },
+                    build_fact_patch().with_details(Some("x".repeat(length))),
                     &EntityId("bot:sigma".into()),
                 )
                 .await

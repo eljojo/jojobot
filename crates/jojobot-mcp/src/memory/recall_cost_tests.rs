@@ -13,6 +13,7 @@
 //! the body of one claim written through the verbs.
 
 use crate::harness::with_args;
+use jojobot_domain::testing::*;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -22,7 +23,7 @@ use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_eve
 use jojobot_domain::log::claims::{ClaimEvent, emit, import};
 use jojobot_domain::log::{Event, ObjectId, RecordId};
 use jojobot_domain::memory::WriteClass;
-use jojobot_domain::memory::{EntityId, Fact, Guarded, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, Fact, Guarded, NewEntity};
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
@@ -153,7 +154,7 @@ async fn seed(memory: &Served, work: usize) -> World {
     let words = "Gizmo note: what is built, why it is shaped so, and what is owed. ".repeat(3);
     let noted = memory
         .writes
-        .capture(NewFact::about(sampled.clone(), words, day))
+        .capture(build_new_fact(sampled.clone(), words, day))
         .await;
     assert!(matches!(noted, Ok(Guarded::Written(_))), "{noted:?}");
     let mut sample = memory
@@ -592,7 +593,7 @@ async fn explicit_list_plan_keeps_due_overdue_and_ready_work() {
     seed(&memory, 128).await;
     let day = "2026-11-02".parse().expect("a day");
     for (n, date) in [(0, "2026-11-04"), (1, "2026-11-01"), (2, "2026-11-05")] {
-        let mut fact = NewFact::about(
+        let mut fact = build_new_fact(
             EntityId(numbered("work", "gamma", n)),
             "Gizmo decision day",
             day,

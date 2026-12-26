@@ -531,9 +531,10 @@ async fn keep_ledger(
 mod tests {
     use super::*;
     use crate::harness::Served;
+    use jojobot_domain::testing::*;
 
     use jojobot_domain::mailbox::{MailboxName, Message};
-    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity};
 
     const ONE: &str = "title: Homer's list can be ticked\nfor: roles whose steps live in prose\nreach_for_it_when: you keep ordered steps as prose\nmiss: Ticks stay unmarked.\n\n## What you can now do\n\nTick an entry.\n\n## Example\n\nHomer ticks the tent.\n\n## What to do\n\nUpdate your process.";
     const TWO: &str = "title: Marge reads her own history\nfor: roles that want their own past\nreach_for_it_when: you cannot find the runs you made\nmiss: History goes unread.\n\n## What you can now do\n\nRead a run.\n\n## Example\n\nMarge reads run one.\n\n## What to do\n\nAsk your manager.";
@@ -573,7 +574,7 @@ mod tests {
     }
 
     async fn reports_to(memory: &Served, bot: &EntityId, manager: &EntityId) {
-        let mut fact = NewFact::about(
+        let mut fact = build_new_fact(
             bot.clone(),
             format!("{bot} reports to {manager}"),
             jiff::civil::date(2026, 10, 1),
@@ -780,17 +781,13 @@ mod tests {
             messages.len()
         );
         for message in &messages {
-            let new = NewMessage {
-                mailbox: message.mailbox.clone(),
-                body: message.body.clone(),
-                subject: message.subject.clone(),
-                sender: message.sender.clone(),
-                sent_at: message.sent_at,
-                in_reply_to: None,
-                supersedes: None,
-                sender_mail_waiting_at_send: None,
-                posted_by_session: None,
-            };
+            let new = build_new_message(
+                message.mailbox.clone(),
+                message.body.clone(),
+                message.sender.clone(),
+                message.sent_at,
+            )
+            .with_subject(message.subject.clone());
             assert!(
                 crate::mailboxes::post_message::body_room_beyond(&new).is_none(),
                 "a message holds only what a message can be handed whole"
@@ -856,17 +853,13 @@ mod tests {
                 parse("b", &second).expect("the second parses"),
             ];
             let both: Vec<&Note> = notes.iter().collect();
-            let probe = NewMessage {
-                mailbox: MailboxName("homer".to_string()),
-                body: message_body(&both, None),
-                subject: Some(subject(&both, None)),
-                sender: SYSTEM_SENDER.to_string(),
-                sent_at: Clock::default().now(),
-                in_reply_to: None,
-                supersedes: None,
-                sender_mail_waiting_at_send: None,
-                posted_by_session: None,
-            };
+            let probe = build_new_message(
+                MailboxName("homer".to_string()),
+                message_body(&both, None),
+                SYSTEM_SENDER.to_string(),
+                Clock::default().now(),
+            )
+            .with_subject(Some(subject(&both, None)));
             crate::mailboxes::post_message::body_room_beyond(&probe).is_none()
         };
         let (mut low, mut high) = (0usize, 40_000usize);
@@ -890,17 +883,13 @@ mod tests {
         let messages = from_the_system(&mailboxes, "homer").await;
         assert!(messages.len() >= 2, "a third note forces a second message");
         for message in &messages {
-            let posted = NewMessage {
-                mailbox: message.mailbox.clone(),
-                body: message.body.clone(),
-                subject: message.subject.clone(),
-                sender: message.sender.clone(),
-                sent_at: message.sent_at,
-                in_reply_to: None,
-                supersedes: None,
-                sender_mail_waiting_at_send: None,
-                posted_by_session: None,
-            };
+            let posted = build_new_message(
+                message.mailbox.clone(),
+                message.body.clone(),
+                message.sender.clone(),
+                message.sent_at,
+            )
+            .with_subject(message.subject.clone());
             assert!(
                 crate::mailboxes::post_message::body_room_beyond(&posted).is_none(),
                 "a message holds only what a reader can be handed whole, subject included: {:?}",
@@ -1236,17 +1225,12 @@ mod tests {
         let mailboxes: Arc<Mail> = concrete;
         a_bot(&memory, &mailboxes, "homer").await;
         mailboxes
-            .post_message(NewMessage {
-                mailbox: MailboxName("homer".into()),
-                body: "Text.\n\nNotes: tick\n\n".into(),
-                subject: None,
-                sender: SYSTEM_SENDER.to_string(),
-                sent_at: Clock::default().now(),
-                in_reply_to: None,
-                supersedes: None,
-                sender_mail_waiting_at_send: None,
-                posted_by_session: None,
-            })
+            .post_message(build_new_message(
+                MailboxName("homer".into()),
+                "Text.\n\nNotes: tick\n\n",
+                SYSTEM_SENDER.to_string(),
+                Clock::default().now(),
+            ))
             .await
             .expect("the post lands");
         pass(&[("tick", ONE)], &memory, &mailboxes).await;

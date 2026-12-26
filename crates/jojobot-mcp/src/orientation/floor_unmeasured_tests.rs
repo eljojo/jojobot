@@ -7,6 +7,7 @@
 use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 async fn charter_of(jojobot: &crate::Jojobot, prose: &str) -> serde_json::Value {
@@ -46,7 +47,7 @@ async fn a_seat_count_that_is_no_number_is_refused_before_measuring_boot() {
     let gamma = jojobot_domain::memory::EntityId("bot:gamma".into());
     let writer = jojobot_domain::memory::EntityId("bot:otto".into());
     let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
-    let mut new = jojobot_domain::memory::NewFact::about(gamma, "gamma carries abc seats", today);
+    let mut new = build_new_fact(gamma, "gamma carries abc seats", today);
     new.fields = [("rule_seats".to_string(), "abc".to_string())].into();
     let check = async |jojobot: &crate::Jojobot, new: &jojobot_domain::memory::NewFact| {
         let reads = Arc::new(crate::memory::reads_left::ReadsLeft::default());
@@ -113,10 +114,8 @@ async fn an_edit_with_a_bad_seat_count_aimed_at_no_claim_is_refused_for_the_coun
     make_bot(&healthy, "gamma").await;
     let address = claim_at("f999");
     let writer = jojobot_domain::memory::EntityId("bot:otto".into());
-    let patch = jojobot_domain::memory::FactPatch {
-        fields: [("rule_seats".to_string(), "abc".to_string())].into(),
-        ..Default::default()
-    };
+    let patch =
+        build_fact_patch().with_fields([("rule_seats".to_string(), "abc".to_string())].into());
     match healthy
         .edit_boot_check(&address, &patch, &writer, &unread())
         .await
@@ -136,10 +135,7 @@ async fn a_boot_check_of_a_write_that_does_not_plan_is_not_a_pass() {
     let (healthy, _) = healthy_and_down(Down::Nothing);
     make_bot(&healthy, "gamma").await;
     let address = claim_at("f999");
-    let patch = jojobot_domain::memory::FactPatch {
-        content: Some("a rule".into()),
-        ..Default::default()
-    };
+    let patch = build_fact_patch().with_content(Some("a rule".into()));
     let checked = healthy
         .edit_boot_check(&address, &patch, &gamma(), &unread())
         .await;
@@ -181,9 +177,8 @@ async fn an_edit_naming_a_seat_count_that_is_no_number_is_refused_over_unreadabl
     world.damage_the_merge_chain_of("bot:gamma");
     let address = claim_at("f1");
     let writer = jojobot_domain::memory::EntityId("bot:otto".into());
-    let seats = |written: &str| jojobot_domain::memory::FactPatch {
-        fields: [("rule_seats".to_string(), written.to_string())].into(),
-        ..Default::default()
+    let seats = |written: &str| {
+        build_fact_patch().with_fields([("rule_seats".to_string(), written.to_string())].into())
     };
 
     let numeric = healthy
@@ -215,10 +210,7 @@ async fn an_edit_naming_a_seat_count_that_is_no_number_is_refused_over_unreadabl
 async fn a_relabelling_over_an_unreadable_scan_says_the_floor_was_not_measured() {
     let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
-    let patch = jojobot_domain::memory::EntityPatch {
-        name: Some("Gamma, renamed".into()),
-        ..Default::default()
-    };
+    let patch = build_entity_patch().with_name(Some("Gamma, renamed".into()));
 
     let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
     assert!(
@@ -381,9 +373,9 @@ async fn a_capture_measured_over_unreadable_claims_says_the_floor_was_not_measur
     let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
     let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
-    let mut starred = jojobot_domain::memory::NewFact::about(gamma(), "Label the rack.", today);
+    let mut starred = build_new_fact(gamma(), "Label the rack.", today);
     starred.fields = [("starred".to_string(), "true".to_string())].into();
-    let plain = jojobot_domain::memory::NewFact::about(gamma(), "The rack is green.", today);
+    let plain = build_new_fact(gamma(), "The rack is green.", today);
     let planned = healthy.reads.at(Clone::clone).expect("the readable State");
     let measure = async |new: &jojobot_domain::memory::NewFact| {
         let reads = Arc::new(crate::memory::reads_left::ReadsLeft::default());
@@ -416,7 +408,6 @@ async fn a_capture_measured_over_unreadable_claims_says_the_floor_was_not_measur
 /// A capture through either spelling measures the current bot's State.
 #[tokio::test]
 async fn a_capture_through_a_former_handle_is_measured_under_the_current_handle() {
-    use jojobot_domain::memory::NewFact;
     use std::sync::Arc;
 
     let (healthy, _) = handler_staged();
@@ -426,7 +417,7 @@ async fn a_capture_through_a_former_handle_is_measured_under_the_current_handle(
     let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
     let planned = healthy.reads.at(Clone::clone).expect("the renamed State");
     let measure = async |handle: &str| {
-        let mut new = NewFact::about(
+        let mut new = build_new_fact(
             jojobot_domain::memory::EntityId(handle.into()),
             "Label the rack.",
             today,
@@ -480,7 +471,7 @@ async fn a_served_capture_through_a_former_handle_has_no_unmeasured_floor() {
 async fn a_star_lands_when_its_job_cannot_measure_the_boot() {
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::job;
-    use jojobot_domain::memory::{Guarded, NewFact};
+    use jojobot_domain::memory::Guarded;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -497,7 +488,7 @@ async fn a_star_lands_when_its_job_cannot_measure_the_boot() {
         None
     }));
     let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
-    let mut starred = NewFact::about(gamma(), "Label the rack.", today);
+    let mut starred = build_new_fact(gamma(), "Label the rack.", today);
     starred.fields.insert("starred".into(), "true".into());
     let landed = job::within(task, healthy.writes.capture(starred)).await;
     let Ok(Guarded::Written(fact)) = landed else {

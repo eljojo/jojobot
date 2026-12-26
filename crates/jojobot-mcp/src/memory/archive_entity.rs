@@ -219,6 +219,7 @@ mod tests {
     use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     fn archive(handle: &str, reason: &str, sid: &str) -> serde_json::Value {
@@ -287,16 +288,18 @@ mod tests {
         ensure(&jojobot, "topic:instance").await;
         jojobot
             .writes
-            .capture(jojobot_domain::memory::NewFact {
-                fields: [("timezone".to_string(), zone.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..jojobot_domain::memory::NewFact::about(
+            .capture(
+                build_new_fact(
                     EntityId("topic:instance".into()),
                     "the instance works in one zone",
                     utc_today,
                 )
-            })
+                .with_fields(
+                    [("timezone".to_string(), zone.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            )
             .await
             .expect("capture ok");
         ensure(&jojobot, "person:bart").await;
@@ -512,15 +515,15 @@ mod tests {
                 .unwrap();
             jojobot
                 .writes
-                .capture(jojobot_domain::memory::NewFact {
-                    fields: [("reports_to".into(), "bot:otto".into())].into(),
-                    sets: ["reports_to".into()].into(),
-                    ..jojobot_domain::memory::NewFact::about(
+                .capture(
+                    build_new_fact(
                         EntityId("bot:marge".into()),
                         "manager",
                         jiff::civil::date(2026, 10, 1),
                     )
-                })
+                    .with_fields([("reports_to".into(), "bot:otto".into())].into())
+                    .with_sets(["reports_to".into()].into()),
+                )
                 .await
                 .unwrap()
                 .written()

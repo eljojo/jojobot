@@ -317,6 +317,7 @@ mod tests {
     use jojobot_domain::log::sessions::Summary;
     use jojobot_domain::memory::{ClaimWrite, FieldWrite};
     use jojobot_domain::session::SessionState;
+    use jojobot_domain::testing::*;
 
     /// A run of `bot` as the log reads it back: its card id and, when the card
     /// had one stored, its public name.
@@ -363,7 +364,7 @@ mod tests {
                 .written()
                 .expect("nothing collides with it");
         }
-        let mut declared = NewFact::about(bot.clone(), RECORD, jiff::civil::date(2026, 3, 1));
+        let mut declared = build_new_fact(bot.clone(), RECORD, jiff::civil::date(2026, 3, 1));
         declared.fields = [(WORKING_ON.to_string(), work.as_str().to_string())].into();
         declared.sets = [WORKING_ON.to_string()].into();
         declared.session = Some("s001".to_string());
@@ -442,7 +443,7 @@ mod tests {
         }
         let run = summary("c4r9x2", Some("s001"));
         assert_ne!(run.id.0, "s001", "the fixture's card id is not its name");
-        let mut declared = NewFact::about(bot.clone(), RECORD, jiff::civil::date(2026, 3, 1));
+        let mut declared = build_new_fact(bot.clone(), RECORD, jiff::civil::date(2026, 3, 1));
         declared.fields = [(WORKING_ON.to_string(), work.as_str().to_string())].into();
         declared.sets = [WORKING_ON.to_string()].into();
         declared.session = Some("s001".to_string());
@@ -495,7 +496,7 @@ mod tests {
                 .written()
                 .expect("nothing collides with it");
         }
-        let mut declared = NewFact::about(bot.clone(), RECORD, jiff::civil::date(2026, 3, 1));
+        let mut declared = build_new_fact(bot.clone(), RECORD, jiff::civil::date(2026, 3, 1));
         declared.fields = [(WORKING_ON.to_string(), work.as_str().to_string())].into();
         declared.sets = [WORKING_ON.to_string()].into();
         declared.session = Some("run-without-a-card".to_string());

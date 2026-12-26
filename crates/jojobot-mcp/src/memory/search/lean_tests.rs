@@ -3,6 +3,7 @@ use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
 use jojobot_domain::memory::FactId;
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 #[path = "setting_tests.rs"]
@@ -113,18 +114,16 @@ async fn search_lean_part2_counts_and_pages_distinct_session_passages() {
 }
 
 fn fact(content: &str, details: Option<String>) -> Fact {
-    Fact {
-        details,
-        provenance: Provenance::Testimony,
-        standing: Standing::Settled,
-        inserted_at: Some("2026-07-01T00:00:00Z".parse().unwrap()),
-        ..Fact::about(
-            FactId("f1".into()),
-            EntityId("person:alpha".into()),
-            content,
-            jiff::civil::date(2026, 7, 1),
-        )
-    }
+    build_fact(
+        FactId("f1".into()),
+        EntityId("person:alpha".into()),
+        content,
+        jiff::civil::date(2026, 7, 1),
+    )
+    .with_details(details)
+    .with_provenance(Provenance::Testimony)
+    .with_standing(Standing::Settled)
+    .with_inserted_at(Some("2026-07-01T00:00:00Z".parse().unwrap()))
 }
 
 fn hit(fact: Fact) -> Hit {

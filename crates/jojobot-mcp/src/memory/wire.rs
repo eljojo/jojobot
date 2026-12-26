@@ -834,6 +834,7 @@ pub(crate) fn settling_receipt_json(
 mod tests {
     use super::*;
     use crate::harness::with_args;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     /// **A rule a stored type holds reads back as it was declared**, and a type with
@@ -1039,21 +1040,19 @@ mod tests {
     /// given.
     #[test]
     fn a_facts_happened_through_reaches_the_caller_beside_happened_at() {
-        let fact = Fact {
-            provenance: Provenance::Testimony,
-            standing: Standing::Settled,
-            attributes: ClaimAttributes {
-                happened_at: Some(jiff::civil::date(2026, 4, 18)),
-                happened_through: Some(jiff::civil::date(2026, 4, 20)),
-                ..Default::default()
-            },
-            ..Fact::about(
-                jojobot_domain::memory::FactId("f1".into()),
-                EntityId::person("person:alpha"),
-                "A festival that ran more than one day",
-                jiff::civil::date(2026, 4, 20),
-            )
-        };
+        let fact = build_fact(
+            jojobot_domain::memory::FactId("f1".into()),
+            EntityId::person("person:alpha"),
+            "A festival that ran more than one day",
+            jiff::civil::date(2026, 4, 20),
+        )
+        .with_provenance(Provenance::Testimony)
+        .with_standing(Standing::Settled)
+        .with_attributes(ClaimAttributes {
+            happened_at: Some(jiff::civil::date(2026, 4, 18)),
+            happened_through: Some(jiff::civil::date(2026, 4, 20)),
+            ..Default::default()
+        });
         let served = fact_json(&fact, jiff::civil::date(2026, 4, 20), None).to_string();
         assert!(
             served.contains("\"happened_at\":\"2026-04-18\""),
@@ -1069,7 +1068,7 @@ mod tests {
     /// served answer strips it afterwards, so only this in-process rendering sees it.
     #[test]
     fn a_fact_with_no_days_renders_its_span_as_null_and_no_expiry() {
-        let fact = Fact::about(
+        let fact = build_fact(
             jojobot_domain::memory::FactId("f1".into()),
             EntityId::person("person:alpha"),
             "A claim about no day",
@@ -1100,16 +1099,14 @@ mod tests {
     /// top-level one and never a field, so a bot's own `fields` cannot spell it.
     #[test]
     fn a_claim_an_app_wrote_is_rendered_with_recorded_by_and_others_are_not() {
-        let mut fact = Fact {
-            provenance: Provenance::Observation,
-            standing: Standing::Settled,
-            ..Fact::about(
-                jojobot_domain::memory::FactId("f1".into()),
-                EntityId::person("person:alpha"),
-                "Deploy event: commit abc1234",
-                jiff::civil::date(2026, 10, 18),
-            )
-        };
+        let mut fact = build_fact(
+            jojobot_domain::memory::FactId("f1".into()),
+            EntityId::person("person:alpha"),
+            "Deploy event: commit abc1234",
+            jiff::civil::date(2026, 10, 18),
+        )
+        .with_provenance(Provenance::Observation)
+        .with_standing(Standing::Settled);
         let day = jiff::civil::date(2026, 10, 18);
         assert!(
             fact_json(&fact, day, None).get("recorded_by").is_none(),

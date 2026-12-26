@@ -748,6 +748,7 @@ impl Jojobot {
 mod tests {
     use super::*;
     use crate::harness::with_args;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     use crate::harness::*;
@@ -918,7 +919,7 @@ mod tests {
             "edges": sections.iter().map(|section| document::record_fields(section, "V")[document::EDGES].clone()).collect::<Vec<_>>(),
         }).to_string();
         let section = &sections[0];
-        let mut new = NewFact::about(
+        let mut new = build_new_fact(
             EntityId("document:alpha".into()),
             section.first_line.clone(),
             jiff::civil::Date::constant(2026, 11, 18),

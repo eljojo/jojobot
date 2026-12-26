@@ -330,6 +330,7 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     /// **A poll whose counts reach the ceiling says it is over, and still takes
@@ -346,19 +347,12 @@ mod tests {
             at: jiff::Timestamp::now(),
         };
         let post = |body: String| {
-            jojobot
-                .mailboxes
-                .post_message(jojobot_domain::mailbox::NewMessage {
-                    mailbox: jojobot_domain::mailbox::MailboxName("dev".into()),
-                    body,
-                    subject: None,
-                    sender: "bot:epsilon".into(),
-                    sent_at: jiff::Timestamp::now(),
-                    in_reply_to: None,
-                    sender_mail_waiting_at_send: None,
-                    posted_by_session: None,
-                    supersedes: None,
-                })
+            jojobot.mailboxes.post_message(build_new_message(
+                jojobot_domain::mailbox::MailboxName("dev".into()),
+                body,
+                "bot:epsilon",
+                jiff::Timestamp::now(),
+            ))
         };
         for n in 0..4_000 {
             let jojobot_domain::mailbox::Guarded::Written(posted) =
@@ -1240,17 +1234,12 @@ mod tests {
         // existed left behind.
         jojobot
             .mailboxes
-            .post_message(jojobot_domain::mailbox::NewMessage {
-                mailbox: jojobot_domain::mailbox::MailboxName("dev".into()),
-                body: "a message with no run recorded".into(),
-                subject: None,
-                sender: "bot:epsilon".into(),
-                sent_at: jiff::Timestamp::now(),
-                in_reply_to: None,
-                sender_mail_waiting_at_send: None,
-                posted_by_session: None,
-                supersedes: None,
-            })
+            .post_message(build_new_message(
+                jojobot_domain::mailbox::MailboxName("dev".into()),
+                "a message with no run recorded",
+                "bot:epsilon",
+                jiff::Timestamp::now(),
+            ))
             .await
             .expect("post ok");
 

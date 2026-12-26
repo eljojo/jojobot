@@ -11,6 +11,7 @@
 use super::*;
 use crate::memory::testing::{SpySearch, add_args};
 use jojobot_domain::log::mail::Mail;
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 use jojobot_domain::teaching::testing::InMemoryTeachings;
@@ -323,7 +324,7 @@ impl Served {
     /// working-on of the bot and a settings sentence, written through the verbs of this world.
     /// The fixture of the contract, over the log.
     pub(crate) async fn rules_index_records(&self) -> Vec<jojobot_domain::memory::Fact> {
-        use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+        use jojobot_domain::memory::{EntityId, NewEntity};
         const BOT: &str = "bot:smithers";
         let bot = EntityId(BOT.into());
         for handle in ["work:delta", BOT] {
@@ -360,14 +361,16 @@ impl Served {
         ] {
             let fact = self
                 .writes
-                .capture(NewFact {
-                    fields: fields
-                        .into_iter()
-                        .map(|(key, value)| (key.into(), value.into()))
-                        .collect(),
-                    sets: sets.into_iter().map(String::from).collect(),
-                    ..NewFact::about(bot.clone(), words, jiff::civil::date(2026, 7, 1))
-                })
+                .capture(
+                    build_new_fact(bot.clone(), words, jiff::civil::date(2026, 7, 1))
+                        .with_fields(
+                            fields
+                                .into_iter()
+                                .map(|(key, value)| (key.into(), value.into()))
+                                .collect(),
+                        )
+                        .with_sets(sets.into_iter().map(String::from).collect()),
+                )
                 .await
                 .expect("the record is captured")
                 .written()
@@ -554,7 +557,7 @@ fn staged_fields_events(
 ) -> Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>> {
     use jojobot_domain::log::RecordId;
     use jojobot_domain::log::claims::import::live;
-    use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId};
+    use jojobot_domain::log::claims::{ClaimEvent, FieldValue, KeyId};
     use jojobot_domain::memory::WriteClass;
 
     let at = jiff::Timestamp::now();
@@ -580,15 +583,13 @@ fn staged_fields_events(
     let mut events = vec![live(
         ClaimEvent::RecordCreated {
             record: record.clone(),
-            claim: ClaimBody {
-                inserted_at: Some(at),
-                ..ClaimBody::about(
-                    label,
-                    home.clone(),
-                    "staged past the guard",
-                    jiff::civil::date(2026, 8, 1),
-                )
-            },
+            claim: build_claim_body(
+                label,
+                home.clone(),
+                "staged past the guard",
+                jiff::civil::date(2026, 8, 1),
+            )
+            .with_inserted_at(Some(at)),
         },
         at,
         None,
@@ -1088,7 +1089,7 @@ pub(crate) fn handler_shipped() -> Jojobot {
 /// left.
 pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobot {
     use jojobot_adapters::testing::log_harness::LogHarness;
-    use jojobot_domain::memory::{NewEntity, NewFact};
+    use jojobot_domain::memory::NewEntity;
     // **The served stack's own way of holding a thing: the log.** The rows go in through
     // the write verbs of a first boot that supplies nothing, and a second boot over the
     // same log is told what the build supplies, in the order a new build meets a row an
@@ -1117,7 +1118,7 @@ pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobo
             .expect("the entity is not blocked");
         // **A row reads back only its own keys** (rule 508), so the row the boot
         // leaves holds the keys the build ships.
-        let mut keys = NewFact::about(
+        let mut keys = build_new_fact(
             id,
             "Shipped with the build.",
             jiff::civil::date(2026, 11, 9),

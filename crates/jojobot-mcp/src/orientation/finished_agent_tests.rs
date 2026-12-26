@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::harness::*;
-use jojobot_domain::memory::{FactPatch, NewFact};
+use jojobot_domain::testing::*;
+
 use jojobot_domain::session::SessionId;
 use serde_json::json;
 
@@ -53,11 +54,9 @@ async fn stale_agent(jojobot: &Jojobot) {
         .writes
         .update_fact(
             &record.address(),
-            FactPatch {
-                fields: [("agent".into(), "old-agent".into())].into(),
-                derived: ["agent".into()].into(),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_fields([("agent".into(), "old-agent".into())].into())
+                .with_derived(["agent".into()].into()),
             &EntityId("bot:gamma".into()),
         )
         .await
@@ -424,15 +423,15 @@ async fn p1_unwrapped_restore_and_wrap_code_correction_stay_available() {
 async fn separate_agent(jojobot: &Jojobot) {
     jojobot
         .writes
-        .capture(NewFact {
-            fields: [("agent".into(), "old-agent".into())].into(),
-            sets: ["agent".into()].into(),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 EntityId("role:dev-dispatch".into()),
                 "the old boot recorded its agent",
                 jiff::civil::date(2026, 7, 1),
             )
-        })
+            .with_fields([("agent".into(), "old-agent".into())].into())
+            .with_sets(["agent".into()].into()),
+        )
         .await
         .expect("legacy agent capture")
         .written()
@@ -852,15 +851,15 @@ async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
     seed_bot_in(&served, "gamma").await;
     jojobot
         .writes
-        .capture(NewFact {
-            fields: [("requires_agent".into(), "true".into())].into(),
-            sets: ["requires_agent".into()].into(),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 EntityId("bot:gamma".into()),
                 "Boot with an agent",
                 jiff::civil::date(2026, 8, 1),
             )
-        })
+            .with_fields([("requires_agent".into(), "true".into())].into())
+            .with_sets(["requires_agent".into()].into()),
+        )
         .await
         .expect("the manager marks the bot");
     let bot = EntityId("bot:gamma".into());

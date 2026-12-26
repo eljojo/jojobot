@@ -5,6 +5,7 @@
 
 use crate::harness::with_args;
 use jojobot_domain::request::{self, Scope};
+use jojobot_domain::testing::*;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -52,7 +53,7 @@ async fn leave_part(
         request::armed_part(
             part,
             Some(note.to_string()),
-            jojobot.writes.capture(NewFact::about(
+            jojobot.writes.capture(build_new_fact(
                 EntityId::person("thing:alpha"),
                 "a claim the former writer stored",
                 "2026-08-10".parse().unwrap(),

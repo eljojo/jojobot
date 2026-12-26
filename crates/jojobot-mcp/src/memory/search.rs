@@ -923,6 +923,7 @@ mod tests {
     use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     use jojobot_domain::memory::{Boot, FactId};
@@ -1711,22 +1712,16 @@ mod tests {
     #[tokio::test]
     async fn a_message_hit_arrives_with_its_whole_envelope() {
         let spy = Arc::new(SpySearch::answering(vec![Hit::Message {
-            message: Message {
-                id: MessageId("42".into()),
-                mailbox: MailboxName("pm".into()),
-                body: "The kiln rebuild landed; the damper is still hand-cut.".into(),
-                subject: Some("the kiln slice".into()),
-                sender: "bot:gamma".into(),
-                sent_at: jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
-                state: mailbox::MessageState::Processed,
-                notes: Some("filed".into()),
-                in_reply_to: None,
-                taken_by: None,
-                sender_mail_waiting_at_send: None,
-                posted_by_session: None,
-                superseded_by: None,
-                supersedes: None,
-            },
+            message: build_message(
+                MessageId("42".into()),
+                MailboxName("pm".into()),
+                "The kiln rebuild landed; the damper is still hand-cut.",
+                "bot:gamma",
+                jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
+            )
+            .with_subject(Some("the kiln slice".into()))
+            .with_state(mailbox::MessageState::Processed)
+            .with_notes(Some("filed".into())),
             snippet: "…the damper is still hand-cut…".into(),
         }]));
 
@@ -1868,22 +1863,14 @@ mod tests {
     async fn an_answer_carrying_a_message_never_claims_no_mail_was_searched() {
         let hit = || {
             vec![Hit::Message {
-                message: Message {
-                    id: MessageId("42".into()),
-                    mailbox: MailboxName("pm".into()),
-                    body: "the damper is still hand-cut".into(),
-                    subject: None,
-                    sender: "dev".into(),
-                    sent_at: jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
-                    state: mailbox::MessageState::New,
-                    notes: None,
-                    in_reply_to: None,
-                    taken_by: None,
-                    sender_mail_waiting_at_send: None,
-                    posted_by_session: None,
-                    superseded_by: None,
-                    supersedes: None,
-                },
+                message: build_message(
+                    MessageId("42".into()),
+                    MailboxName("pm".into()),
+                    "the damper is still hand-cut",
+                    "dev",
+                    jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
+                )
+                .with_state(mailbox::MessageState::New),
                 snippet: "…the damper…".into(),
             }]
         };
@@ -2666,20 +2653,18 @@ mod tests {
             badge: None,
             archived: None,
         };
-        let fact = Fact {
-            details: Some("said so in June".into()),
-            provenance: Provenance::Testimony,
-            edge: Some(Edge::new(
-                EdgeShape::Membership,
-                EntityId("org:contract-guild".into()),
-            )),
-            ..Fact::about(
-                FactId("f3".into()),
-                EntityId::person("person:alpha"),
-                "spending the winter away",
-                jiff::civil::date(2026, 7, 1),
-            )
-        };
+        let fact = build_fact(
+            FactId("f3".into()),
+            EntityId::person("person:alpha"),
+            "spending the winter away",
+            jiff::civil::date(2026, 7, 1),
+        )
+        .with_details(Some("said so in June".into()))
+        .with_provenance(Provenance::Testimony)
+        .with_edge(Some(Edge::new(
+            EdgeShape::Membership,
+            EntityId("org:contract-guild".into()),
+        )));
         let alpha = Entity {
             folded_names: Vec::new(),
             id: EntityId::person("person:alpha"),
@@ -2855,27 +2840,21 @@ mod tests {
     /// purpose, so counting the wrong side would not land on the same number
     /// as counting the right one.
     fn fact_missing_and_holding_happened_at() -> (Fact, Fact, Fact) {
-        let base = Fact {
-            provenance: Provenance::Testimony,
-            ..Fact::about(
-                FactId("f1".into()),
-                EntityId::person("person:alpha"),
-                "a claim",
-                jiff::civil::date(2026, 7, 1),
-            )
-        };
-        let undated_too = Fact {
-            id: FactId("f2".into()),
-            ..base.clone()
-        };
-        let dated = Fact {
-            id: FactId("f3".into()),
-            attributes: ClaimAttributes {
+        let base = build_fact(
+            FactId("f1".into()),
+            EntityId::person("person:alpha"),
+            "a claim",
+            jiff::civil::date(2026, 7, 1),
+        )
+        .with_provenance(Provenance::Testimony);
+        let undated_too = base.clone().with_id(FactId("f2".into()));
+        let dated = base
+            .clone()
+            .with_id(FactId("f3".into()))
+            .with_attributes(ClaimAttributes {
                 happened_at: Some(jiff::civil::date(2026, 6, 1)),
                 ..Default::default()
-            },
-            ..base.clone()
-        };
+            });
         (base, undated_too, dated)
     }
 

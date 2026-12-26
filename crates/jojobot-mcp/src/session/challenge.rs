@@ -667,7 +667,8 @@ mod tests {
     use crate::harness::with_args;
     use crate::harness::*;
     use jojobot_adapters::testing::log_harness::LogHarness;
-    use jojobot_domain::memory::NewFact;
+    use jojobot_domain::testing::*;
+
     use serde_json::json;
     use std::sync::Arc;
     use std::time::Duration;
@@ -943,11 +944,11 @@ mod tests {
         let jojobot = instance().await;
         jojobot
             .writes
-            .capture(NewFact {
-                fields: [("requires_agent".into(), "true".into())].into(),
-                sets: ["requires_agent".into()].into(),
-                ..NewFact::about(gamma(), "Boot with an agent", day())
-            })
+            .capture(
+                build_new_fact(gamma(), "Boot with an agent", day())
+                    .with_fields([("requires_agent".into(), "true".into())].into())
+                    .with_sets(["requires_agent".into()].into()),
+            )
             .await
             .expect("the manager marks the bot");
         let (challenge, code) = asked(&jojobot).await;
@@ -969,11 +970,11 @@ mod tests {
         let jojobot = instance().await;
         jojobot
             .writes
-            .capture(NewFact {
-                fields: [("requires_agent".into(), "true".into())].into(),
-                sets: ["requires_agent".into()].into(),
-                ..NewFact::about(gamma(), "Boot with an agent", day())
-            })
+            .capture(
+                build_new_fact(gamma(), "Boot with an agent", day())
+                    .with_fields([("requires_agent".into(), "true".into())].into())
+                    .with_sets(["requires_agent".into()].into()),
+            )
             .await
             .expect("the manager marks the bot");
         let (challenge, code) = asked(&jojobot).await;

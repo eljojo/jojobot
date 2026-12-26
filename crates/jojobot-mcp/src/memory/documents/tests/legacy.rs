@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::harness::with_args;
-use jojobot_domain::memory::NewFact;
+
 use serde_json::json;
 
 /// **Old section keys read in order, with their whitespace and continuation.**
@@ -14,51 +14,57 @@ async fn literal_legacy_section_records_keep_their_order_edges_and_continuation(
     let document = EntityId("document:alpha".into());
     let head = jojobot
         .writes
-        .capture(NewFact {
-            details: Some("body".into()),
-            fields: [
-                ("level".into(), "1".into()),
-                ("order".into(), "V".into()),
-                ("edges".into(), ";;\\n\\n;\\n\\n".into()),
-            ]
-            .into(),
-            ..NewFact::about(document.clone(), "# First", jiff::civil::date(2026, 10, 1))
-        })
+        .capture(
+            build_new_fact(document.clone(), "# First", jiff::civil::date(2026, 10, 1))
+                .with_details(Some("body".into()))
+                .with_fields(
+                    [
+                        ("level".into(), "1".into()),
+                        ("order".into(), "V".into()),
+                        ("edges".into(), ";;\\n\\n;\\n\\n".into()),
+                    ]
+                    .into(),
+                ),
+        )
         .await
         .unwrap()
         .written()
         .unwrap();
     let chunk = jojobot
         .writes
-        .capture(NewFact {
-            fields: [
-                ("level".into(), "0".into()),
-                ("order".into(), "a".into()),
-                ("edges".into(), ";;;\\n".into()),
-                ("continues".into(), head.id.0.clone()),
-            ]
-            .into(),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 document.clone(),
                 "carried paragraph",
                 jiff::civil::date(2026, 10, 1),
             )
-        })
+            .with_fields(
+                [
+                    ("level".into(), "0".into()),
+                    ("order".into(), "a".into()),
+                    ("edges".into(), ";;;\\n".into()),
+                    ("continues".into(), head.id.0.clone()),
+                ]
+                .into(),
+            ),
+        )
         .await
         .unwrap()
         .written()
         .unwrap();
     jojobot
         .writes
-        .capture(NewFact {
-            fields: [
-                ("level".into(), "1".into()),
-                ("order".into(), "G".into()),
-                ("edges".into(), ";;;\\n".into()),
-            ]
-            .into(),
-            ..NewFact::about(document.clone(), "# Second", jiff::civil::date(2026, 10, 1))
-        })
+        .capture(
+            build_new_fact(document.clone(), "# Second", jiff::civil::date(2026, 10, 1))
+                .with_fields(
+                    [
+                        ("level".into(), "1".into()),
+                        ("order".into(), "G".into()),
+                        ("edges".into(), ";;;\\n".into()),
+                    ]
+                    .into(),
+                ),
+        )
         .await
         .unwrap()
         .written()

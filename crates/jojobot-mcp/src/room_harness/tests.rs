@@ -1,5 +1,6 @@
 use super::*;
 use jojobot_adapters::search::Retrieval;
+use jojobot_domain::testing::*;
 
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 use serde_json::json;
@@ -39,17 +40,15 @@ async fn room_harness_reads_mail_without_an_account_or_a_state_change() {
         .expect("box");
     handler
         .mailboxes
-        .post_message(NewMessage {
-            mailbox: MailboxName("assistant".into()),
-            body: "a room brief".into(),
-            subject: Some("the room's goal".into()),
-            sender: "bot:assistant".into(),
-            sent_at: handler.clock.now(),
-            in_reply_to: None,
-            supersedes: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-        })
+        .post_message(
+            build_new_message(
+                MailboxName("assistant".into()),
+                "a room brief",
+                "bot:assistant",
+                handler.clock.now(),
+            )
+            .with_subject(Some("the room's goal".into())),
+        )
         .await
         .expect("message");
     let before = handler.mailboxes.scan_messages().await.expect("mail");

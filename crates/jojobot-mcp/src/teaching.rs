@@ -957,6 +957,7 @@ mod tests {
     use crate::harness::*;
     use crate::memory::testing::*;
     use crate::session::testing::resumed;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     use jojobot_domain::teaching::testing::InMemoryTeachings;
@@ -2003,18 +2004,16 @@ mod tests {
     #[tokio::test]
     async fn a_search_that_surfaces_a_fact_carries_the_claims_teaching_once() {
         use jojobot_domain::memory::search::Hit;
-        use jojobot_domain::memory::{Fact, FactId, Provenance, Standing};
+        use jojobot_domain::memory::{FactId, Provenance, Standing};
 
-        let fact = Fact {
-            provenance: Provenance::Testimony,
-            standing: Standing::Settled,
-            ..Fact::about(
-                FactId("f1".into()),
-                EntityId::person("person:alpha"),
-                "plays go",
-                jiff::civil::date(2026, 7, 1),
-            )
-        };
+        let fact = build_fact(
+            FactId("f1".into()),
+            EntityId::person("person:alpha"),
+            "plays go",
+            jiff::civil::date(2026, 7, 1),
+        )
+        .with_provenance(Provenance::Testimony)
+        .with_standing(Standing::Settled);
         let hit = Hit::Fact {
             fact: Box::new(fact),
             subject: jojobot_domain::memory::search::EntityRef::unresolved(EntityId::person(
@@ -2114,7 +2113,7 @@ mod tests {
         ensure(&jojobot, "person:alpha").await;
         memory
             .writes
-            .capture(jojobot_domain::memory::NewFact::about(
+            .capture(build_new_fact(
                 EntityId::person("person:alpha"),
                 "plays go",
                 jiff::civil::date(2026, 7, 1),
@@ -2205,7 +2204,7 @@ mod tests {
         ] {
             memory
                 .writes
-                .capture(jojobot_domain::memory::NewFact::about(
+                .capture(build_new_fact(
                     EntityId::person(handle),
                     "keeps a spare pair in the hall drawer",
                     date,
@@ -2311,7 +2310,7 @@ mod tests {
         ] {
             memory
                 .writes
-                .capture(jojobot_domain::memory::NewFact::about(
+                .capture(build_new_fact(
                     EntityId::person("person:alpha"),
                     content,
                     date,
@@ -2388,7 +2387,7 @@ mod tests {
             .expect("a sid")
             .to_string();
         ensure(&jojobot, "person:alpha").await;
-        let mut fact = jojobot_domain::memory::NewFact::about(
+        let mut fact = build_new_fact(
             EntityId::person("person:alpha"),
             "keeps a spare pair in the hall drawer",
             jiff::civil::date(2026, 1, 5),
@@ -2708,7 +2707,7 @@ mod tests {
         ensure(&jojobot, "person:alpha").await;
         memory
             .writes
-            .capture(jojobot_domain::memory::NewFact::about(
+            .capture(build_new_fact(
                 EntityId::person("person:alpha"),
                 "plays go",
                 jiff::civil::date(2026, 7, 1),

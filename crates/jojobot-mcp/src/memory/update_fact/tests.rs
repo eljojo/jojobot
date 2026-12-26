@@ -3,6 +3,7 @@ use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
 use crate::session::testing::journal_entry;
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 async fn captured_and_delivered(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
@@ -648,11 +649,9 @@ fn moving_before_the_write(world: &crate::harness::Served) -> Jojobot {
                             EntityId("person:alpha".into()),
                             jojobot_domain::memory::FactId("f1".into()),
                         ),
-                        jojobot_domain::memory::FactPatch {
-                            content: Some("moved on while the text was read".into()),
-                            provenance: Some(jojobot_domain::memory::Provenance::Inference),
-                            ..Default::default()
-                        },
+                        build_fact_patch()
+                            .with_content(Some("moved on while the text was read".into()))
+                            .with_provenance(Some(jojobot_domain::memory::Provenance::Inference)),
                         &EntityId("bot:assistant".into()),
                     )
                     .await

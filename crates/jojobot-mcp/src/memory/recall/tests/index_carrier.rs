@@ -127,10 +127,10 @@ async fn a_browse_that_does_not_fit_reads_only_what_it_serves_and_counts_the_res
         memory.place_past_the_guard(&id).await;
         memory
             .writes
-            .capture(NewFact {
-                details: Some("a long account of the visit ".repeat(30)),
-                ..NewFact::about(id, "was visited", jiff::civil::date(2026, 10, 1))
-            })
+            .capture(
+                build_new_fact(id, "was visited", jiff::civil::date(2026, 10, 1))
+                    .with_details(Some("a long account of the visit ".repeat(30))),
+            )
             .await
             .expect("the record is written");
     }

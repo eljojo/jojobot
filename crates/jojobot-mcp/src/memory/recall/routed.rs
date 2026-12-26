@@ -6,10 +6,11 @@
 //! of everyone does, page after page, and the reads of the State a query makes
 //! follow what it returns and not the size of the store.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
 use serde_json::{Value, json};
 
 use crate::Jojobot;
@@ -91,7 +92,7 @@ async fn tracked(n: usize) -> Served {
             _ => "other",
         };
         let mut first =
-            NewFact::about(id.clone(), "where it stands", jiff::civil::date(2026, 2, 1));
+            build_new_fact(id.clone(), "where it stands", jiff::civil::date(2026, 2, 1));
         for (key, value) in [
             ("status", status),
             ("assignee", who),
@@ -110,7 +111,7 @@ async fn tracked(n: usize) -> Served {
             .written()
             .expect("not blocked");
         for note in ["a second record", "a third record"] {
-            let mut more = NewFact::about(id.clone(), note, jiff::civil::date(2026, 2, 1));
+            let mut more = build_new_fact(id.clone(), note, jiff::civil::date(2026, 2, 1));
             more.session = Some("fixture".into());
             writes
                 .capture(more)

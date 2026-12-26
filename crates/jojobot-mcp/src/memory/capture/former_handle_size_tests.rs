@@ -1,6 +1,7 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 /// The current and former names must face the same size guard, while a small
@@ -85,7 +86,7 @@ async fn a_claim_through_a_shorter_former_handle_meets_the_room_of_the_current_o
     let over = |subject: &'static str, length: usize| {
         let jojobot = &jojobot;
         async move {
-            let new = jojobot_domain::memory::NewFact::about(
+            let new = build_new_fact(
                 EntityId(subject.into()),
                 "x".repeat(length),
                 jiff::civil::date(2026, 11, 7),
@@ -179,7 +180,7 @@ async fn a_claim_is_measured_from_the_state_as_the_store_measures_it() {
 
     let now = jojobot.clock().now();
     for content in ["short", &"y".repeat(500)] {
-        let new = NewFact::about(id.clone(), content, jiff::civil::date(2026, 4, 19));
+        let new = build_new_fact(id.clone(), content, jiff::civil::date(2026, 4, 19));
         let room = jojobot
             .room_for_records(&id)
             .await
@@ -252,7 +253,7 @@ async fn a_claim_through_a_shorter_former_handle_is_measured_under_the_current_o
     ]);
     let now = jojobot.clock().now();
     let about = |subject: &str| {
-        NewFact::about(
+        build_new_fact(
             EntityId(subject.into()),
             "a claim",
             jiff::civil::date(2026, 4, 19),
@@ -277,7 +278,7 @@ async fn a_claim_for_a_thing_the_state_cannot_read_is_not_waved_through() {
     let (jojobot, served) = crate::harness::handler_staged();
     ensure(&jojobot, "person:milhouse").await;
     served.damage_the_merge_chain_of("person:milhouse");
-    let huge = jojobot_domain::memory::NewFact::about(
+    let huge = build_new_fact(
         EntityId("person:milhouse".into()),
         "x".repeat(jojobot_domain::text::ANSWER_CEILING + 64),
         jiff::civil::date(2026, 11, 7),

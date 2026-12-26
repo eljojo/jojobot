@@ -649,6 +649,7 @@ mod tests {
     use crate::harness::with_args;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
+    use jojobot_domain::testing::*;
     use serde_json::json;
 
     /// **A post names the message it made, by its id and nothing of its words**
@@ -1180,16 +1181,13 @@ mod tests {
     /// body at the limit would land on one call and be refused on the next.
     #[test]
     fn the_room_for_a_body_does_not_depend_on_how_the_moment_prints() {
-        let message = |sent_at: &str| NewMessage {
-            mailbox: mailbox::MailboxName("otto".into()),
-            body: "x".repeat(40_000),
-            subject: None,
-            sender: "bot:epsilon".into(),
-            sent_at: sent_at.parse().expect("a moment"),
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
+        let message = |sent_at: &str| {
+            build_new_message(
+                mailbox::MailboxName("otto".into()),
+                "x".repeat(40_000),
+                "bot:epsilon",
+                sent_at.parse().expect("a moment"),
+            )
         };
         let short = message("2026-10-08T15:30:12Z");
         let long = message("2026-10-08T15:30:12.123456789Z");

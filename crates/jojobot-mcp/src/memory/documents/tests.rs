@@ -6,6 +6,7 @@ use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
 use jojobot_domain::memory::search::Hit;
+use jojobot_domain::testing::*;
 use jojobot_domain::text::ANSWER_CEILING;
 use serde_json::json;
 use std::sync::Arc;
@@ -948,10 +949,7 @@ async fn a_move_behind_a_chunk_whose_heading_is_gone_is_refused_and_writes_nothi
         .writes
         .update_fact(
             &FactAddress::parse(&big_head).expect("an address"),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                ..Default::default()
-            },
+            build_fact_patch().with_status(Some(FactStatus::Archived)),
             &EntityId("bot:alpha".into()),
         )
         .await
@@ -1885,15 +1883,17 @@ async fn an_unmarked_record_derived_from_a_version_is_never_taken_for_its_restor
 #[test]
 fn sections_that_share_an_order_key_read_in_the_order_of_their_ids() {
     use jojobot_domain::memory::FactId;
-    let section = |local: &str, order: &str| jojobot_domain::memory::Fact {
-        fields: [("order".to_string(), order.to_string())]
-            .into_iter()
-            .collect(),
-        ..jojobot_domain::memory::Fact::about(
+    let section = |local: &str, order: &str| {
+        build_fact(
             FactId(local.into()),
             EntityId("document:homer".into()),
             format!("# Section {local}"),
             jiff::civil::date(2026, 10, 16),
+        )
+        .with_fields(
+            [("order".to_string(), order.to_string())]
+                .into_iter()
+                .collect(),
         )
     };
     let facts = [section("f7", "m"), section("f2", "m"), section("f9", "a")];

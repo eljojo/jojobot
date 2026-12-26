@@ -1,3 +1,4 @@
+use jojobot_domain::testing::*;
 mod support;
 use crate::harness::with_args;
 use serde_json::json;
@@ -2419,7 +2420,7 @@ async fn a_field_filtered_recall_answers_the_carriers(
     writes: jojobot_domain::log::claims::Writes,
     writer: jojobot_adapters::writer::Writer,
 ) {
-    use jojobot_domain::memory::{NewEntity, NewFact};
+    use jojobot_domain::memory::NewEntity;
 
     let mailboxes = Arc::new(
         jojobot_domain::log::mail::Mail::over_log(
@@ -2481,13 +2482,14 @@ async fn a_field_filtered_recall_answers_the_carriers(
             5 => &[("steward", "marge"), ("status", "open")],
             _ => &[("mood", "curious")],
         };
-        let mut note = jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: fields
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect(),
-            ..NewFact::about(id.clone(), format!("a note about {i}"), day)
-        });
+        let mut note = jojobot_domain::memory::testing::contract::state(
+            build_new_fact(id.clone(), format!("a note about {i}"), day).with_fields(
+                fields
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            ),
+        );
         note.sets = note.fields.keys().cloned().collect();
         let written = writes.capture(note).await;
         assert!(
