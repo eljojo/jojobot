@@ -87,6 +87,8 @@ mod mention_contract_tests;
 #[cfg(test)]
 mod mention_step_tests;
 #[cfg(test)]
+mod publication_cases_tests;
+#[cfg(test)]
 mod second_claim_tests;
 #[cfg(test)]
 mod served_state_tests;

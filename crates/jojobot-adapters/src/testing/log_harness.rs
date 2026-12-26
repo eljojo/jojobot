@@ -445,6 +445,12 @@ impl LogHarness {
             .await;
     }
 
+    /// The seam the handles of this harness write through.
+    #[cfg(test)]
+    pub(crate) fn seam(&self) -> Arc<Seam> {
+        self.seam.clone()
+    }
+
     /// **Append events the verbs would not write**, as one batch at the head of the log,
     /// and apply them to the State: a merge chain that loops, a state the guard refuses.
     /// The batch is sealed at the harness's clock.
