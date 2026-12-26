@@ -463,7 +463,7 @@ fn limit_rows() -> Vec<Row> {
                 json!({"subject": "bot:otto", "content": "the limit",
                        "sets": {"thought_capacity": "9"}}),
             ),
-            None,
+            Some(json!("bot:otto")),
         ),
         row(
             "ThoughtTooLong",
@@ -473,7 +473,7 @@ fn limit_rows() -> Vec<Row> {
                 json!({"subject": "bot:otto", "content": long,
                        "shape": "connection", "object": "thing:gamma"}),
             ),
-            None,
+            Some(json!("bot:otto")),
         ),
         row(
             "RoomFull",
@@ -483,7 +483,7 @@ fn limit_rows() -> Vec<Row> {
                 a_thought("the rigging holds"),
             ],
             a_thought("the sail is torn"),
-            None,
+            Some(json!("bot:otto")),
         ),
         row(
             "SeatsFull",
