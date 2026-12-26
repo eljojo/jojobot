@@ -13,6 +13,7 @@ mod ui_home;
 mod ui_node_pages;
 mod ui_operator_mail;
 mod ui_org;
+mod ui_pages_as_they_stand;
 mod ui_project_pages;
 mod ui_rhythm_pages;
 mod ui_search_query;

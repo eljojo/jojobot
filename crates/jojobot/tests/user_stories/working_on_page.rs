@@ -215,3 +215,104 @@ async fn unrelated_declarations_keep_the_same_workers_on_the_work_page() {
         .says("work:sigma")
         .says("work:phi");
 }
+
+/// Otto's story with a second bot that declared `work:sigma` and wrapped before
+/// Otto did the same, so the order of the handles is not the order of the runs.
+async fn marge_then_otto_declared_sigma() -> (Story, super::dsl::Session) {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("project:atlas", "Atlas").await;
+    otto.add_under("project:atlas", "work:sigma", "Sigma").await;
+    otto.add_under("project:atlas", "work:phi", "Phi").await;
+    otto.add("bot:marge", "Marge").await;
+    for bot in ["bot:marge", "bot:otto"] {
+        let session = story.as_bot(bot).await;
+        session
+            .call(
+                "journal",
+                json!({"entry": "picked up sigma", "working_on": "work:sigma"}),
+            )
+            .await;
+        session
+            .call("wrap_session", json!({"story": "done for now"}))
+            .await;
+    }
+    let reader = story.as_bot("bot:assistant").await;
+    (story, reader)
+}
+
+/// **The past list puts the newest declaration first.**
+#[tokio::test]
+async fn the_past_list_puts_the_newest_declaration_first() {
+    let (story, _) = marge_then_otto_declared_sigma().await;
+    let past = story
+        .page("project:atlas/work:sigma")
+        .await
+        .section("working-on-past");
+    let at = |needle: &str| {
+        past.raw()
+            .find(needle)
+            .unwrap_or_else(|| panic!("no {needle} in {}", past.raw()))
+    };
+    assert!(at("bot:otto/") < at("bot:marge/"), "{}", past.raw());
+}
+
+/// **After the work is folded, its declarations stand on the survivor's page**,
+/// and the folded page says nobody.
+#[tokio::test]
+async fn declarations_of_folded_work_stand_on_the_survivors_page() {
+    let (story, reader) = marge_then_otto_declared_sigma().await;
+    reader
+        .merge_entities(
+            "work:sigma",
+            "work:phi",
+            "one piece of work, filed twice",
+            None,
+        )
+        .await;
+
+    story
+        .page("project:atlas/work:phi")
+        .await
+        .section("working-on-past")
+        .says("bot:otto")
+        .says("bot:marge");
+    story
+        .page("project:atlas/work:sigma")
+        .await
+        .says("id=\"working-on-none\"")
+        .never_says("id=\"working-on-past\"");
+}
+
+/// **A folded bot's declaration stands under the survivor with no session**,
+/// while the other bot's row keeps its link.
+#[tokio::test]
+async fn a_folded_bots_declaration_stands_under_the_survivor_without_a_session() {
+    let (story, reader) = marge_then_otto_declared_sigma().await;
+    reader.add("bot:lisa", "Lisa").await;
+    reader
+        .merge_entities("bot:marge", "bot:lisa", "one bot, two records", None)
+        .await;
+
+    let past = story
+        .page("project:atlas/work:sigma")
+        .await
+        .section("working-on-past");
+    past.never_says("bot:marge");
+    let row = |bot: &str| {
+        past.raw()
+            .split("<tr>")
+            .find(|row| row.contains(bot))
+            .unwrap_or_else(|| panic!("no row for {bot}: {}", past.raw()))
+            .to_string()
+    };
+    assert!(
+        row("bot:lisa/").contains("<td></td></tr>"),
+        "{}",
+        row("bot:lisa/")
+    );
+    assert!(
+        row("bot:otto/").contains("#session-"),
+        "{}",
+        row("bot:otto/")
+    );
+}
