@@ -157,45 +157,45 @@ impl State {
         depth: usize,
         direction: Direction,
     ) -> HashSet<ObjectId> {
-        let claims: Vec<&ClaimBody> = self.all_records().map(|(_, held)| &held.claim).collect();
         // A name starts with `@`, so words without one name nothing.
         let naming = |c: &ClaimBody| {
             c.content.contains('@') || c.details.as_deref().is_some_and(|d| d.contains('@'))
         };
-        let texts: Vec<&str> = claims
-            .iter()
-            .filter(|c| naming(c))
-            .flat_map(|c| std::iter::once(c.content.as_str()).chain(c.details.as_deref()))
-            .collect();
-        let known = self.roster_for(&texts);
+        let kinds = self.kind_set();
         // Each thing to what lies one link from it, going `direction`.
-        let mut next: HashMap<&ObjectId, Vec<&ObjectId>> = HashMap::new();
-        let mut link = |from, to| {
+        let mut next: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
+        let mut link = |from: &ObjectId, to: &ObjectId| {
             let (at, other) = match direction {
                 Direction::In => (to, from),
                 Direction::Out => (from, to),
             };
-            next.entry(at).or_default().push(other);
+            next.entry(at.clone()).or_default().push(other.clone());
         };
-        for claim in claims {
-            let details = claim.details.as_deref();
+        for (_, held) in self.all_records() {
+            let claim = &held.claim;
+            // The names are read and not rendered: rendering looks each one up in
+            // a list of every thing any claim names.
             let named = if naming(claim) {
                 #[cfg(test)]
                 Self::note_words();
-                let (content, details) =
-                    mention::rendered_words(&known.kinds, &claim.content, details, &known.known);
-                mention::served_names(&known.kinds, &content, details.as_deref())
+                let words = std::iter::once(claim.content.as_str()).chain(claim.details.as_deref());
+                mention::wanted_by(&kinds, &words.collect::<Vec<_>>())
             } else {
-                Vec::new()
+                Default::default()
             };
-            let targets = named
+            let marked: Vec<ObjectId> = named.badges.into_iter().map(ObjectId).collect();
+            // A walk reads `/N` after a handle as words, so the handle before it is named too.
+            let typed = named.handles.iter().flat_map(|handle| {
+                let before = handle.0.split_once('/').map(|(thing, _)| thing);
+                std::iter::once(handle.0.as_str()).chain(before)
+            });
+            let targets = marked
                 .iter()
-                .filter_map(|name| self.resolve(&name.0))
+                .chain(typed.filter_map(|handle| self.resolve(handle)))
                 .chain(claim.edge.iter().map(|(_, object)| object))
                 .chain(&claim.refs);
             for target in targets {
-                let from = self.survivor(&claim.home);
-                link(from, self.survivor(target));
+                link(self.survivor(&claim.home), self.survivor(target));
             }
         }
         for ((subject, _), writes) in &self.streams {
@@ -215,8 +215,8 @@ impl State {
             ring = ring
                 .iter()
                 .flat_map(|at| next.get(at).into_iter().flatten())
-                .filter(|to| found.insert((**to).clone()))
-                .map(|to| (*to).clone())
+                .filter(|to| found.insert((*to).clone()))
+                .cloned()
                 .collect();
         }
         found
