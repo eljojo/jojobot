@@ -52,7 +52,8 @@ pub fn stored_in(claims: &crate::log::claims::State, text: &str) -> Result<Strin
 /// **The text as a reader sees it**: each stored mention becomes the handle its
 /// badge answers to today. Text that fails to read is served as stored.
 pub fn rendered_in(claims: &crate::log::claims::State, text: &str) -> String {
-    mention::rendered(&claims.kind_set(), text, claims)
+    // A beat keeps a number nobody held as typed, so a read asks what holds it now.
+    mention::rendered(&claims.kind_set(), text, &Written(claims))
 }
 
 /// **A run as a reader sees it**: its focus and every entry rendered.
