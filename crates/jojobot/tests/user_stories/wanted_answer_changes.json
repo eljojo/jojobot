@@ -26,7 +26,7 @@
   {
     "key": "related",
     "allow": "ignored",
-    "reason": "The server picks among equal matches by a drawn id, so two runs of one build differ."
+    "reason": "This build offers the same related things on every read. 9.3.6.1 picks among equally rare words in a hash order."
   },
   {
     "story": "contract_answer_ceiling::a_page_of_long_pantry_notes_stays_under_the_ceiling_and_the_walk_returns_each_note_once",
