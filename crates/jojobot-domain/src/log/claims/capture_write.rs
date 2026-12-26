@@ -99,8 +99,10 @@ pub async fn request_of(
         request.draft.moment = Some(at);
         request.door.measures = measure(view, &request);
         // **Which bot each run belongs to is read for a write that could be a thought,
-        // and for a write made in a run that names no bot**, for the runs that first
-        // wrote the claims on its subject and the run it is written in.
+        // for one that names a guarded key, and for one made in a run that names no
+        // bot**, for the runs that first wrote the claims on its subject and the run
+        // it is written in. A guarded key asks who writes the subject, and a writer
+        // can be known by its run alone.
         let names_no_bot = request.door.run.is_some()
             && !matches!(
                 request.door.actor,
@@ -108,7 +110,8 @@ pub async fn request_of(
             );
         // A job that reads no run bot never reads the sessions State, so a failed
         // read of it cannot refuse the write.
-        if reads_runs && (request.could_be_a_thought() || names_no_bot) {
+        let guarded = crate::memory::names_a_guarded_key(&request.fields);
+        if reads_runs && (request.could_be_a_thought() || guarded || names_no_bot) {
             let mut runs = state.first_runs_on(&request.subject);
             runs.extend(request.door.run.clone());
             request.door.runs = job::run_bots(&view, runs)?;
