@@ -191,3 +191,25 @@ fn with_id(value: Value, id: &str) -> Value {
         other => other,
     }
 }
+
+/// **One refusal met by a session**, for a case whose setup is no list of calls:
+/// the code, who can fix it, and that the log gains nothing.
+pub async fn refuses(
+    story: &Story,
+    session: &Session,
+    (tool, args): (&str, Value),
+    code: &str,
+    fix_by: &str,
+) -> Value {
+    let before = story.log_events().await;
+    let answer = session.refusal_body(tool, args).await;
+    assert_eq!(answer["refusal_code"], code, "{answer}");
+    assert_eq!(
+        answer["fix_by"].as_str().unwrap_or_default(),
+        fix_by,
+        "{answer}"
+    );
+    assert_ne!(answer["wrote"], true, "{answer}");
+    assert_eq!(before, story.log_events().await, "{answer}");
+    answer
+}

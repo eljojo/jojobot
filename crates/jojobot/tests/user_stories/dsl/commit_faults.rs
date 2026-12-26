@@ -25,6 +25,18 @@ pub struct CommitFaults {
     refused_wholes: Mutex<Option<String>>,
     failed_mail: Mutex<Vec<Vec<&'static str>>>,
     refusing_counts: AtomicBool,
+    stopped: Mutex<Option<Stopped>>,
+}
+
+/// How every commit fails once a story stops the log: with or without a request id.
+#[derive(Clone, Copy)]
+pub enum Stopped {
+    Store,
+    Refused,
+    Conflict,
+    Indeterminate,
+    /// Only a commit that writes a claim fails, as a store that stopped taking writes.
+    Claims,
 }
 
 impl CommitFaults {
@@ -74,6 +86,26 @@ impl CommitFaults {
             .lock()
             .expect("the faults are not poisoned")
             .insert(part.to_string(), words.to_string());
+    }
+
+    /// Every commit from now on fails as `how`.
+    pub fn stop(&self, how: Stopped) {
+        *self.stopped.lock().expect("the faults are not poisoned") = Some(how);
+    }
+
+    fn stopped_for(&self, members: &[jojobot_domain::log::projection::Member]) -> Option<LogError> {
+        let how = (*self.stopped.lock().expect("the faults are not poisoned"))?;
+        let store = || LogError::Store("the store stopped taking writes".into());
+        match how {
+            Stopped::Store => Some(store()),
+            Stopped::Refused => Some(LogError::Refused("a rule of the store".into())),
+            Stopped::Conflict => Some(LogError::Conflict),
+            Stopped::Indeterminate => Some(LogError::Indeterminate),
+            Stopped::Claims => members
+                .iter()
+                .any(|member| matches!(member, jojobot_domain::log::projection::Member::Claims(_)))
+                .then(store),
+        }
     }
 
     /// The port that holds these faults over `inner`.
@@ -153,9 +185,11 @@ impl jojobot_domain::log::projection::FamilyPort for FaultingPort {
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), LogError> {
-        let met = receipt
-            .as_ref()
-            .and_then(|(reservation, _)| self.faults.meets(reservation));
+        let met = self.faults.stopped_for(&members).or_else(|| {
+            receipt
+                .as_ref()
+                .and_then(|(reservation, _)| self.faults.meets(reservation))
+        });
         if let Some(error) = met {
             // A failed commit tells its reservation, so the id stays unspent.
             if let Some((reservation, _)) = receipt {
@@ -205,6 +239,12 @@ impl jojobot_domain::log::projection::FamilyPort for FaultingFamilyPort {
         });
         if counts && self.faults.refusing_counts.load(Ordering::SeqCst) {
             return Err(LogError::Store("the store stopped taking counts".into()));
+        }
+        if let Some(error) = self.faults.stopped_for(&members) {
+            if let Some((held, _)) = receipt {
+                held.failed();
+            }
+            return Err(error);
         }
         if let Some(error) = receipt
             .as_ref()

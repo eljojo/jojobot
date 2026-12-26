@@ -127,6 +127,8 @@ async fn a_key_of_a_run_that_went_quiet_is_closed() {
 #[tokio::test]
 async fn a_wrong_code_is_counted_and_refused() {
     let (story, one) = Story::begin_with_session("bot:otto").await;
+    // Booted before the first write: a later boot is offered the first run.
+    let two = story.session().await;
     one.call(
         "add_entity",
         json!({"kind": "person", "handle": "milhouse", "name": "Milhouse",
@@ -139,7 +141,6 @@ async fn a_wrong_code_is_counted_and_refused() {
                "sets": {"operator": "person:milhouse"}}),
     )
     .await;
-    let two = story.session().await;
     let asked = two
         .attempt(
             "start_here",

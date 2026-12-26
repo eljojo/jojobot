@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 #[path = "dsl/commit_faults.rs"]
 mod commit_faults;
+pub use commit_faults::Stopped;
 #[path = "dsl/faults.rs"]
 mod faults;
 
@@ -555,6 +556,11 @@ impl Story {
     }
 
     /// A failed whole-call commit leaves every row in its transaction unchanged.
+    /// Every commit from now on fails as `how`, with or without a request id.
+    pub fn stops_the_log(&self, how: Stopped) {
+        self.faults.stop(how);
+    }
+
     pub fn fails_the_next_whole_commit(&self) {
         self.faults.fail_the_next_whole_commit();
     }

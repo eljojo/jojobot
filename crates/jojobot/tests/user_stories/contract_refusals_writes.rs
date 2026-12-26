@@ -97,7 +97,7 @@ fn write_rows() -> Vec<Row> {
                 ),
             ],
             sets("rhythm:theta", json!({"cadence_days": ""})),
-            None,
+            Some(json!("")),
         ),
         row(
             "UnmetNeeds",
@@ -113,7 +113,7 @@ fn write_rows() -> Vec<Row> {
             "ViewNarrowsNothing",
             vec![add("view", "gamma", "Gamma")],
             first("recall", json!({"view": "gamma"})),
-            None,
+            Some(json!("view:gamma")),
         ),
         row(
             "RefusalForFoldMoves",
@@ -168,7 +168,8 @@ async fn every_refusal_about_a_write_answers_from_outside() {
 /// own that boots as the assistant, and is no row of the table.
 #[tokio::test]
 async fn a_loop_in_the_chart_is_refused() {
-    let (story, assistant) = Story::begin_with_session("bot:assistant").await;
+    let story = Story::begin("bot:otto").await;
+    let assistant = story.as_bot("bot:assistant").await;
     for (slug, name) in [("gamma", "Gamma"), ("theta", "Theta")] {
         assistant
             .call(

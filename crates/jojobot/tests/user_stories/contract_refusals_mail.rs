@@ -4,7 +4,8 @@
 
 use serde_json::{Value, json};
 
-use super::contract_refusal_table::{Call, Row, check, first, marge};
+use super::contract_refusal_table::{Call, Row, check, first, marge, refuses};
+use super::dsl::{Session, Story};
 
 /// `bot:marge` exists, and so has a box.
 fn a_colleague() -> Call {
@@ -70,6 +71,15 @@ fn row(code: &'static str, needs: Vec<Call>, call: Call, attempted: Option<Value
 
 fn message_rows() -> Vec<Row> {
     vec![
+        row(
+            "SubjectDeclined",
+            vec![a_colleague()],
+            first(
+                "post_message",
+                json!({"to": "marge", "subject": "the `kiln`", "body": "it is cold"}),
+            ),
+            Some(json!("the `kiln`")),
+        ),
         row(
             "InvalidMessageId",
             vec![],
@@ -179,4 +189,76 @@ async fn every_refusal_about_a_post_answers_from_outside() {
 #[tokio::test]
 async fn every_refusal_about_the_operators_mail_answers_from_outside() {
     check(operator_rows()).await;
+}
+
+/// A bot whose box wears the name a box of `person:milhouse` takes.
+const AS_A_PERSONS_BOX: &str = "person-milhouse";
+
+/// `person:milhouse` is the operator, and `bot:otto` may post to them.
+async fn an_operator(story: &Story, one: &Session) {
+    one.call(
+        "add_entity",
+        json!({"kind": "person", "handle": "milhouse", "name": "Milhouse",
+               "source": "user-named", "root": true}),
+    )
+    .await;
+    one.call(
+        "capture",
+        json!({"subject": "topic:instance", "content": "who the operator is",
+               "sets": {"operator": "person:milhouse"}}),
+    )
+    .await;
+    story.permit_operator_posts("bot:otto").await;
+}
+
+fn to_the_operator() -> Value {
+    json!({"to": "person:milhouse", "body": "the kiln is cold"})
+}
+
+#[tokio::test]
+async fn a_post_that_would_open_a_taken_box_name_is_blocked() {
+    let (story, one) = Story::begin_with_session("bot:otto").await;
+    an_operator(&story, &one).await;
+    one.call(
+        "add_entity",
+        json!({"kind": "bot", "handle": AS_A_PERSONS_BOX, "name": "Kiln",
+               "source": "user-named"}),
+    )
+    .await;
+    refuses(
+        &story,
+        &one,
+        ("post_message", to_the_operator()),
+        "MailboxBlocked",
+        "change",
+    )
+    .await;
+}
+
+/// **A rename that moved the thing and not its box leaves the box to the next
+/// boot**, and that boot meets the name taken. The boot is answered: the refusal
+/// code is in the block of the box.
+#[tokio::test]
+async fn a_boot_that_cannot_finish_a_box_rename_says_the_name_is_taken() {
+    let (story, one) = Story::begin_with_session("bot:otto").await;
+    an_operator(&story, &one).await;
+    one.add("bot:marge", "Marge").await;
+    story.fails_the_next_commit_of("box");
+    one.attempt(
+        "rename_entity",
+        json!({"handle": "bot:marge", "to": format!("bot:{AS_A_PERSONS_BOX}"),
+               "request_id": "rename-1"}),
+    )
+    .await;
+    one.call("post_message", to_the_operator()).await;
+    let booted = one
+        .attempt(
+            "start_here",
+            json!({"bot": AS_A_PERSONS_BOX, "brief": true, "sid": null}),
+        )
+        .await;
+    let held = &booted["identity"]["owned_mailbox"];
+    assert_eq!(held["refusal_code"], "NameTaken", "{booted}");
+    assert_eq!(held["healed"], false, "{booted}");
+    assert_eq!(held["fix_by"], "change", "{booted}");
 }

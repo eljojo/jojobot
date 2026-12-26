@@ -393,8 +393,124 @@ fn marge_sets(key: &str, value: &str) -> Call {
     )
 }
 
+/// A member of `topic:zeta` that holds the number 1.
+fn a_member() -> Call {
+    first(
+        "add_entity",
+        json!({"kind": "thing", "handle": "gamma", "name": "Gamma", "source": "user-named",
+               "parent": "topic:zeta", "sets": {"number": "1"}}),
+    )
+}
+
+/// A thought on `bot:marge` that `bot:otto` wrote, so it counts once folded.
+fn marge_thinks(content: &str) -> Call {
+    first(
+        "capture",
+        json!({"subject": "bot:marge", "content": content,
+               "shape": "connection", "object": "thing:gamma"}),
+    )
+}
+
+fn marge_is_folded() -> Call {
+    first(
+        "merge_entities",
+        json!({"duplicate": "bot:marge", "survivor": "bot:otto"}),
+    )
+}
+
 fn shape_rows() -> Vec<Row> {
     vec![
+        row(
+            "BootTooHeavy",
+            vec![],
+            first(
+                "set_charter",
+                json!({"bot": "bot:otto", "prose": "x".repeat(40_000)}),
+            ),
+            Some(json!("bot:otto")),
+        ),
+        row(
+            "ThingTooLarge",
+            vec![],
+            first(
+                "add_entity",
+                json!({"kind": "bot", "handle": "gamma", "name": "Gamma",
+                       "source": "user-named", "aliases": ["x".repeat(28_000)]}),
+            ),
+            Some(json!("bot:gamma")),
+        ),
+        row(
+            "NumberFreed",
+            vec![numbering_topic(), a_member()],
+            first(
+                "capture",
+                json!({"subject": "thing:gamma", "content": "renumbered",
+                       "sets": {"number": "9"}}),
+            ),
+            Some(json!("")),
+        ),
+        row(
+            "NumberRetired",
+            vec![
+                numbering_topic(),
+                a_member(),
+                first(
+                    "retract",
+                    json!({"address": "thing:gamma#f1", "reason": "written in error"}),
+                ),
+            ],
+            first(
+                "add_entity",
+                json!({"kind": "thing", "handle": "theta", "name": "Theta",
+                       "source": "user-named", "parent": "topic:zeta",
+                       "sets": {"number": "1"}}),
+            ),
+            Some(json!("")),
+        ),
+        row(
+            "MembersBreakNumbering",
+            vec![
+                numbering_topic(),
+                thing("kettle", "Kettle"),
+                first(
+                    "add_entity",
+                    json!({"kind": "topic", "handle": "alpha", "name": "Alpha",
+                           "source": "user-named", "root": true}),
+                ),
+                first(
+                    "add_entity",
+                    json!({"kind": "thing", "handle": "jukebox", "name": "Jukebox",
+                           "source": "user-named", "parent": "topic:alpha",
+                           "sets": {"number": "thing:kettle"}}),
+                ),
+            ],
+            first(
+                "merge_entities",
+                json!({"duplicate": "topic:zeta", "survivor": "topic:alpha"}),
+            ),
+            Some(json!("")),
+        ),
+        row(
+            "MergeOverfillsRoom",
+            vec![
+                gamma(),
+                marge_sets("thought_capacity", "1"),
+                a_thought("the first"),
+                marge_thinks("the second"),
+            ],
+            marge_is_folded(),
+            Some(json!("bot:otto")),
+        ),
+        row(
+            "MergeThoughtTooLong",
+            vec![
+                gamma(),
+                marge_sets("thought_body_cap", "10"),
+                marge_thinks("a thought that is longer than ten characters"),
+            ],
+            marge_is_folded(),
+            Some(json!("bot:otto")),
+        ),
         row(
             "InvalidQuery",
             vec![],
