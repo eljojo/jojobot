@@ -117,11 +117,22 @@ impl Jojobot {
         let offset = args.offset.map_or(0, |o| o as usize);
         // **The final selection spends the ceiling in this order**, whole
         // entities only, with the status bar and held effects measured too.
-        let rendered: Vec<PageItem> = entities
-            .iter()
-            .skip(offset)
-            .map(|entity| PageItem::new(entity_json(entity)))
-            .collect();
+        let mut room = jojobot_domain::memory::graph::Room::new(crate::settings::budget().ceiling);
+        // Held rows can collapse before composition; their id is a lower bound.
+        let may_collapse = args.sid.is_some() && !args.reship.unwrap_or(false);
+        let mut rendered = Vec::new();
+        for entity in entities.iter().skip(offset) {
+            let item = entity_json(entity);
+            let size = if may_collapse {
+                crate::answer::served_len(&serde_json::json!({"id": entity.id.as_str()}))
+            } else {
+                crate::answer::served_len(&item)
+            };
+            rendered.push(PageItem::new(item));
+            if room.takes(size) {
+                break;
+            }
+        }
         let mut core = serde_json::json!({
             "count": rendered.len(),
             // 🚨 **How many this read excluded as archived** — a total, the
@@ -218,33 +229,52 @@ mod tests {
             "person:nelson",
             "person:ralph",
         ] {
-            ensure(&jojobot, handle).await;
+            jojobot
+                .writes
+                .add_entity(NewEntity::new(
+                    EntityId(handle.into()),
+                    handle,
+                    "s".repeat(200),
+                ))
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
         }
         let mut entities = jojobot.reads.list_entities(None).unwrap();
         entities.retain(Entity::browsable);
         entities.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-        for ceiling in [20, 1500, 100_000] {
+        for ceiling in [20, 400, 1500, 100_000] {
             for offset in [0, 2, 20] {
-                let budget = Budget {
-                    layers: 2400,
-                    ceiling,
-                };
-                let all: Vec<_> = entities.iter().skip(offset).map(entity_json).collect();
-                let mut spent = 0;
-                let mut prefix = 0;
-                for item in &all {
-                    prefix += 1;
-                    spent += crate::answer::served_len(item);
-                    if spent > ceiling {
-                        break;
+                for (sid, reship) in [
+                    (None, false),
+                    (Some(TEST_SID), false),
+                    (Some(TEST_SID), true),
+                ] {
+                    let budget = Budget {
+                        layers: 2400,
+                        ceiling,
+                    };
+                    let all: Vec<_> = entities.iter().skip(offset).map(entity_json).collect();
+                    let mut spent = 0;
+                    let mut prefix = 0;
+                    for item in &all {
+                        prefix += 1;
+                        spent += crate::answer::served_len(&if sid.is_some() && !reship {
+                            serde_json::json!({"id": item["id"]})
+                        } else {
+                            item.clone()
+                        });
+                        if spent > ceiling {
+                            break;
+                        }
                     }
-                }
-                crate::settings::CALL_BUDGET.scope(
+                    crate::settings::CALL_BUDGET.scope(
                     crate::settings::TokenSaving::with_budget(budget),
                     ENTITY_RENDERS.scope(std::cell::Cell::new(0), async {
                         let answer = jojobot.list_entities(Parameters(ListEntitiesArgs {
                             kind: None, parent: None, offset: Some(offset as u32),
-                            sid: None, reship: None,
+                            sid: sid.map(str::to_string), reship: Some(reship),
                         })).await.unwrap();
                         let renders = ENTITY_RENDERS.with(std::cell::Cell::get);
                         let mut core = answer.core();
@@ -254,8 +284,15 @@ mod tests {
                             Page { items: all.into_iter().map(PageItem::new).collect(), what: "entities", offset, limit: usize::MAX,
                                 total: entities.len(), not_shown: "not_shown", by_id: None },
                         ).with_count("count")]);
-                        let actual = delivered(&jojobot, answer, None, "list_entities").await;
-                        let expected = delivered(&jojobot, eager, None, "list_entities").await;
+                        if sid.is_some() {
+                            crate::settings::CALL_BUDGET.scope(
+                                crate::settings::TokenSaving::with_budget(Budget { layers: 2400, ceiling: 100_000 }),
+                                jojobot.answer_call(eager.clone(), &jojobot.call_context(sid, "list_entities", true)),
+                            ).await;
+                        }
+                        let rmcp::model::CallToolResponse::Complete(actual) = jojobot.answer_call(answer, &jojobot.call_context(sid, "list_entities", reship)).await else { panic!("inventory completes") };
+                        let rmcp::model::CallToolResponse::Complete(expected) = jojobot.answer_call(eager, &jojobot.call_context(sid, "list_entities", reship)).await else { panic!("inventory completes") };
+                        let (actual, expected) = (json_of(&actual), json_of(&expected));
                         assert_eq!(actual, expected, "ceiling={ceiling}, offset={offset}");
                         // **The listing is composed under the budget the dispatch sets**, with the
                         // complete answer charged: under a ceiling no entity fits, the first one
@@ -269,6 +306,7 @@ mod tests {
                             "rendered {renders}, prefix {prefix}, ceiling={ceiling}, offset={offset}");
                     }),
                 ).await;
+                }
             }
         }
     }
