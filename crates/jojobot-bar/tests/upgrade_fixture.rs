@@ -254,6 +254,21 @@ fn prepared(dir: &Path) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// **The last release that kept runs and mail in rows is recorded beside the last
+/// deploy**, so the gate cases that read those rows still have a store to read.
+#[test]
+fn upgrade_fixture_holds_the_rows_store_beside_the_last_deploy() {
+    let dir = recording_repository();
+    git(&dir, &["tag", "deploy-9.3.5"]);
+    git(&dir, &["commit", "-qm", "later", "--allow-empty"]);
+    git(&dir, &["tag", "deploy-9.3.6"]);
+    prepared(&dir);
+    let tag = |path: &str| fs::read_to_string(dir.join(path)).unwrap_or_default();
+    assert_eq!(tag("output/tag.txt").trim(), "deploy-9.3.6");
+    assert_eq!(tag("output/rows-store/tag.txt").trim(), "deploy-9.3.5");
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn upgrade_fixture_cache_key_follows_everything_the_recording_reads() {
     for input in RECORDER_INPUTS {

@@ -201,16 +201,25 @@ pub(super) async fn record(
             .must("read_mailbox", json!({"sid": sid, "new_only": false}))
             .await
             .expect("the bot takes its own delivery");
+        // The gate compares the order of the rows recording only, so that one must be
+        // whole. A build that keeps mail in the log has release notes too large for one
+        // answer: the answer names the rest, after the ones it shows.
         assert!(
-            delivery.get("not_shown").is_none(),
+            delivery.get("not_shown").is_none() || !super::store::has_table(&pool, "message").await,
             "delivery must be whole: {delivery}"
         );
-        let order: Vec<_> = delivery["messages"]
+        let mut order: Vec<_> = delivery["messages"]
             .as_array()
             .expect("a delivery has messages")
             .iter()
             .map(|m| m["id"].as_str().expect("a delivered id").to_string())
             .collect();
+        if let Some(rest) = delivery["not_shown"]["ids"].as_array() {
+            order.extend(
+                rest.iter()
+                    .map(|id| id.as_str().expect("a delivered id").to_string()),
+            );
+        }
         // Take the final counts and histories after delivery, so the oracle and dump
         // describe the same state. A count alone would describe the pre-delivery box.
         let counts = surface
