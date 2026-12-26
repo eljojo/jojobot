@@ -232,8 +232,10 @@ async fn a_chart_that_cannot_be_read_declines_the_usage_question() {
     let (jojobot, served) = staged_shipped();
     ensure(&jojobot, "bot:alpha").await;
     ensure(&jojobot, "bot:sigma").await;
-    capture_ok(
+    ensure(&jojobot, "bot:assistant").await;
+    capture_as(
         &jojobot,
+        &writing_as_bot(&jojobot, "bot:assistant"),
         with_args(
             capture_args("bot:sigma", "answers to alpha"),
             json!({"sets": {"reports_to": "bot:alpha"}}),
@@ -265,4 +267,102 @@ async fn wrote_a_run(jojobot: &Jojobot, bot: &str) {
         )
         .await
         .expect("journal ok");
+}
+
+/// The handles of an answer's objects.
+fn shown(answer: &serde_json::Value) -> Vec<&str> {
+    answer["objects"]
+        .as_array()
+        .unwrap_or_else(|| panic!("objects: {answer}"))
+        .iter()
+        .filter_map(|object| object["id"].as_str())
+        .collect()
+}
+
+/// A recall that asks the view `sigma` by name.
+fn by_sigma(args: serde_json::Value) -> serde_json::Value {
+    with_args(
+        with_args(
+            recall_args("unused"),
+            json!({"view": "sigma","subject": null,"facts": null}),
+        ),
+        args,
+    )
+}
+
+async fn set(jojobot: &Jojobot, handle: &str, sets: serde_json::Value) {
+    capture_ok(
+        jojobot,
+        with_args(
+            capture_args(handle, "set for a case"),
+            json!({"sets": sets}),
+        ),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_views_where_still_applies_beside_the_callers_own_fields() {
+    let jojobot = handler_indexed();
+    declared_view(
+        &jojobot,
+        "sigma",
+        &[("selects", "thing"), ("where", "color = red")],
+    )
+    .await;
+    for (handle, color) in [("thing:alpha", "red"), ("thing:omega", "blue")] {
+        set(&jojobot, handle, json!({"color": color,"size": "big"})).await;
+    }
+
+    let read = recall_json(
+        &jojobot,
+        by_sigma(json!({"fields": [{"key": "size","value": "big"}]})),
+    )
+    .await;
+    assert_eq!(shown(&read), ["thing:alpha"], "{read}");
+}
+
+#[tokio::test]
+async fn a_callers_where_runs_in_the_views_scope() {
+    let jojobot = handler_indexed();
+    declared_view(
+        &jojobot,
+        "sigma",
+        &[("selects", "thing"), ("scope", "record")],
+    )
+    .await;
+    set(
+        &jojobot,
+        "thing:alpha",
+        json!({"color": "red","size": "big"}),
+    )
+    .await;
+    set(&jojobot, "thing:omega", json!({"color": "red"})).await;
+    set(&jojobot, "thing:omega", json!({"size": "big"})).await;
+
+    let both = json!({"where": "color = red && size = big"});
+    let read = recall_json(&jojobot, by_sigma(both.clone())).await;
+    assert_eq!(shown(&read), ["thing:alpha"], "{read}");
+    // The caller's own scope wins, and then what a thing holds answers.
+    let held = recall_json(
+        &jojobot,
+        by_sigma(with_args(both, json!({"scope": "thing"}))),
+    )
+    .await;
+    let mut held = shown(&held);
+    held.sort_unstable();
+    assert_eq!(held, ["thing:alpha", "thing:omega"]);
+}
+
+#[tokio::test]
+async fn a_callers_where_runs_in_place_of_a_stored_where_that_does_not_read() {
+    let (jojobot, served) = staged_shipped();
+    declared_view(&jojobot, "sigma", &[("selects", "thing")]).await;
+    set(&jojobot, "thing:alpha", json!({"color": "red"})).await;
+    served.fields_past_the_guard("view:sigma", &[("where", "color =")]);
+
+    let stored = answered(&jojobot, by_sigma(json!({}))).await;
+    assert_declined(&stored);
+    let own = recall_json(&jojobot, by_sigma(json!({"where": "color = red"}))).await;
+    assert_eq!(shown(&own), ["thing:alpha"], "{own}");
 }
