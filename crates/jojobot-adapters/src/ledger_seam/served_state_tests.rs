@@ -439,3 +439,15 @@ async fn refused_replay_page(settle: bool) {
     );
     assert_eq!(reader.lock("test").0.claims_applied, head);
 }
+
+/// **A thread that holds the State does not ask for it again.** `std`'s lock admits no new
+/// reader while a writer waits, so the second take and the writer wait for each other for
+/// ever. A debug build refuses the second take, so the first case that reaches such a path
+/// fails.
+#[cfg(debug_assertions)]
+#[tokio::test]
+#[should_panic(expected = "served_read")]
+async fn a_thread_that_holds_the_state_is_refused_when_it_asks_again() {
+    let seam = booted(&InMemoryLog::default()).await;
+    seam.lend_families(&mut |_| seam.lend_now(&mut |_| {}));
+}

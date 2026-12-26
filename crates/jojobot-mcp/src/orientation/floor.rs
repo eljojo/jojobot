@@ -223,6 +223,8 @@ impl Jojobot {
             }
         };
         let mut floors = Vec::new();
+        // Asked before the reads below: it takes the State's lock, which they hold.
+        let mail_available = self.mailboxes.available();
         for bot in index.iter().filter(|e| e.browsable()) {
             match self
                 .session_log
@@ -230,7 +232,7 @@ impl Jojobot {
                     BootMeasure {
                         view,
                         clock: *self.clock(),
-                        mail_available: self.mailboxes.available(),
+                        mail_available,
                         skills: self.skills,
                     }
                     .floor(&bot.id)
@@ -438,6 +440,7 @@ pub(super) mod tests {
             rules: &[Fact],
             renamed: Option<&Entity>,
         ) -> Option<Floor> {
+            let mail_available = self.mailboxes.available();
             self.session_log.read(|view| {
                 let now = self.clock().now();
                 let mut state = view.claims.clone();
@@ -503,7 +506,7 @@ pub(super) mod tests {
                         ..view
                     },
                     clock: *self.clock(),
-                    mail_available: self.mailboxes.available(),
+                    mail_available,
                     skills: self.skills,
                 }
                 .floor(bot)

@@ -111,6 +111,42 @@ mod rows_submit_tests;
 /// (see [`Seam::admit`]).
 pub(crate) const CLAIMS_IMPORT_PREFIX: &str = "claims-import:";
 
+/// **The seams whose State lock this thread holds.** `std`'s lock admits no new reader while
+/// a writer waits, so a thread that asks again while it holds the lock waits for the writer,
+/// and the writer waits for it, for ever. It needs a write to arrive between the two takes,
+/// so a release build shows it rarely. A debug build refuses the second take every time.
+#[cfg(debug_assertions)]
+mod held_here {
+    use std::cell::RefCell;
+
+    thread_local!(static HELD: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) });
+
+    pub(super) struct Mark(usize);
+
+    impl Mark {
+        pub(super) fn take(seam: usize, site: &str) -> Self {
+            HELD.with_borrow_mut(|held| {
+                assert!(
+                    !held.contains(&seam),
+                    "{site}: this thread holds the State's lock and asked for it again"
+                );
+                held.push(seam);
+            });
+            Self(seam)
+        }
+    }
+
+    impl Drop for Mark {
+        fn drop(&mut self) {
+            HELD.with_borrow_mut(|held| {
+                if let Some(at) = held.iter().rposition(|seam| *seam == self.0) {
+                    held.remove(at);
+                }
+            });
+        }
+    }
+}
+
 struct HoldTimer(Instant, prometheus_client::metrics::histogram::Histogram);
 
 impl Drop for HoldTimer {
@@ -118,6 +154,14 @@ impl Drop for HoldTimer {
         self.1.observe(self.0.elapsed().as_secs_f64());
     }
 }
+
+#[cfg(debug_assertions)]
+type Mark = held_here::Mark;
+#[cfg(not(debug_assertions))]
+type Mark = ();
+
+/// What a take of the lock keeps until it ends.
+struct Held(#[allow(dead_code)] HoldTimer, #[allow(dead_code)] Mark);
 
 fn measured<T>(site: &'static str, take: impl FnOnce() -> T) -> (T, HoldTimer) {
     let [wait, hold] = crate::observe::SEAM_LOCK_HISTOGRAMS
@@ -211,17 +255,29 @@ impl Pending {
 }
 
 impl Seam {
-    fn lock(&self, site: &'static str) -> (RwLockReadGuard<'_, Replica>, HoldTimer) {
-        measured(site, || {
+    fn lock(&self, site: &'static str) -> (RwLockReadGuard<'_, Replica>, Held) {
+        let mark = self.mark(site);
+        let (guard, timer) = measured(site, || {
             self.held.read().expect("the ledger state is not poisoned")
-        })
+        });
+        (guard, Held(timer, mark))
     }
 
-    fn lock_mut(&self, site: &'static str) -> (RwLockWriteGuard<'_, Replica>, HoldTimer) {
-        measured(site, || {
+    fn lock_mut(&self, site: &'static str) -> (RwLockWriteGuard<'_, Replica>, Held) {
+        let mark = self.mark(site);
+        let (guard, timer) = measured(site, || {
             self.held.write().expect("the ledger state is not poisoned")
-        })
+        });
+        (guard, Held(timer, mark))
     }
+
+    #[cfg(debug_assertions)]
+    fn mark(&self, site: &'static str) -> held_here::Mark {
+        held_here::Mark::take(std::ptr::from_ref(self) as usize, site)
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn mark(&self, _site: &'static str) {}
 
     /// The rows' own log, for a write that stages in a transaction.
     pub(super) fn rows(&self) -> Result<&DoltLog, LedgerError> {
