@@ -15,6 +15,7 @@ use crate::memory::{
     EntityId, Fact, FactAddress, FactPatch, FactStatus, NewEntity, NewFact, Override, Provenance,
     Standing, kinds,
 };
+use crate::testing::*;
 
 /// The append boundary in memory, keeping each event with its place in the log.
 struct Log {
@@ -113,11 +114,10 @@ impl World {
 
     async fn capture(&self, fact: NewFact) -> Fact {
         self.writes
-            .capture(NewFact {
-                written_by_bot: Some(id("bot:gamma")),
-                session: Some("run-a".into()),
-                ..fact
-            })
+            .capture(
+                fact.with_written_by_bot(Some(id("bot:gamma")))
+                    .with_session(Some("run-a".into())),
+            )
             .await
             .expect("capture")
             .written()
@@ -128,10 +128,7 @@ impl World {
         self.writes
             .update_fact(
                 address,
-                FactPatch {
-                    session: Some("run-b".into()),
-                    ..patch
-                },
+                patch.with_session(Some("run-b".into())),
                 &id("bot:gamma"),
             )
             .await
@@ -178,46 +175,33 @@ impl World {
 
 /// A claim that sets `colour` on its subject.
 fn colour(subject: &str, content: &str, value: &str) -> NewFact {
-    NewFact {
-        fields: [("colour".to_string(), value.to_string())].into(),
-        sets: ["colour".to_string()].into(),
-        ..NewFact::about(id(subject), content, date(2026, 4, 1))
-    }
+    build_new_fact(id(subject), content, date(2026, 4, 1))
+        .with_fields([("colour".to_string(), value.to_string())].into())
+        .with_sets(["colour".to_string()].into())
 }
 
 fn set_colour(value: &str) -> FactPatch {
-    FactPatch {
-        fields: [("colour".to_string(), value.to_string())].into(),
-        sets: ["colour".to_string()].into(),
-        ..Default::default()
-    }
+    build_fact_patch()
+        .with_fields([("colour".to_string(), value.to_string())].into())
+        .with_sets(["colour".to_string()].into())
 }
 
 fn clear_colour() -> FactPatch {
-    FactPatch {
-        clear_fields: vec!["colour".to_string()],
-        ..Default::default()
-    }
+    build_fact_patch().with_clear_fields(vec!["colour".to_string()])
 }
 
 /// The value the thing holds, the values written under the key in order, and how many
 /// writes each of the two claims has.
 fn colour_now(
-    world: &World,
+    reads: &Reads,
     older: &Fact,
     newer: &Fact,
 ) -> (Option<String>, Vec<Option<String>>, [usize; 2]) {
-    let held = {
-        let state = world.log.state.lock().expect("the State lock");
-        state
-            .fields(
-                state.resolve("thing:alpha").expect("the thing"),
-                &state.declared_types(),
-            )
-            .get("colour")
-            .cloned()
-    };
-    let reads = world.reads();
+    let held = reads
+        .fields(&id("thing:alpha"))
+        .expect("the thing's fields")
+        .get("colour")
+        .cloned();
     let key = reads
         .history(&id("thing:alpha"), "colour")
         .expect("the key's history")
@@ -250,38 +234,47 @@ async fn two_claims_that_set_one_key_keep_both_histories_at_each_step() {
         .await;
     let (red, blue) = (Some("red"), Some("blue"));
     assert_eq!(
-        colour_now(&world, &older, &newer),
+        colour_now(&world.reads(), &older, &newer),
         (blue.map(str::to_string), text(&[red, blue]), [1, 1]),
         "two captures"
     );
     let mark = world.log.mark();
+    let at_this_cut = |world: &World| {
+        world.same_after_replay(mark, |reads| {
+            (
+                colour_now(reads, &older, &newer),
+                reads.recall(&id("thing:alpha")),
+                reads.claim_history(&older.address()),
+                reads.claim_history(&newer.address()),
+            )
+        })
+    };
 
     world.edit(&older.address(), set_colour("red")).await;
     assert_eq!(
-        colour_now(&world, &older, &newer),
+        colour_now(&world.reads(), &older, &newer),
         (red.map(str::to_string), text(&[red, blue, red]), [2, 1]),
         "the older value asserted again"
     );
+    at_this_cut(&world);
 
     world
         .edit(
             &newer.address(),
-            FactPatch {
-                content: Some("painted blue last spring".into()),
-                ..Default::default()
-            },
+            build_fact_patch().with_content(Some("painted blue last spring".into())),
         )
         .await;
     assert_eq!(
-        colour_now(&world, &older, &newer),
+        colour_now(&world.reads(), &older, &newer),
         (red.map(str::to_string), text(&[red, blue, red]), [2, 2]),
         "words alone write no key"
     );
+    at_this_cut(&world);
 
     // The history records this clear, and the thing keeps the other claim's value.
     world.edit(&newer.address(), clear_colour()).await;
     assert_eq!(
-        colour_now(&world, &older, &newer),
+        colour_now(&world.reads(), &older, &newer),
         (
             red.map(str::to_string),
             text(&[red, blue, red, None]),
@@ -289,22 +282,15 @@ async fn two_claims_that_set_one_key_keep_both_histories_at_each_step() {
         ),
         "a clear by the claim that does not hold the value"
     );
+    at_this_cut(&world);
 
     world.edit(&older.address(), clear_colour()).await;
     assert_eq!(
-        colour_now(&world, &older, &newer),
+        colour_now(&world.reads(), &older, &newer),
         (None, text(&[red, blue, red, None, None]), [3, 3]),
         "a clear by the holder"
     );
-
-    world.same_after_replay(mark, |reads| {
-        (
-            reads.recall(&id("thing:alpha")),
-            reads.claim_history(&older.address()),
-            reads.claim_history(&newer.address()),
-            reads.history(&id("thing:alpha"), "colour"),
-        )
-    });
+    at_this_cut(&world);
 }
 
 /// **A withdrawn claim leaves the histories in place and gives up its value.**
@@ -332,7 +318,7 @@ async fn a_withdrawn_claim_gives_up_its_value_and_keeps_its_history() {
         .expect("retract");
     let (red, blue) = (Some("red"), Some("blue"));
     assert_eq!(
-        colour_now(&world, &older, &newer),
+        colour_now(&world.reads(), &older, &newer),
         (red.map(str::to_string), text(&[red, blue]), [1, 2]),
         "the value of the claim that still stands"
     );
@@ -345,9 +331,9 @@ async fn a_withdrawn_claim_gives_up_its_value_and_keeps_its_history() {
 
     world.same_after_replay(mark, |reads| {
         (
+            colour_now(reads, &older, &newer),
             reads.recall(&id("thing:alpha")),
             reads.claim_history(&newer.address()),
-            reads.history(&id("thing:alpha"), "colour"),
         )
     });
 }
@@ -359,21 +345,21 @@ async fn a_withdrawn_claim_gives_up_its_value_and_keeps_its_history() {
 async fn a_merged_claim_with_a_colliding_label_keeps_what_it_said() {
     let world = world(&["person:homer", "person:bart", "thing:alpha"]).await;
     let kept = world
-        .capture(NewFact::about(id("person:homer"), "kept", date(2026, 4, 1)))
+        .capture(build_new_fact(id("person:homer"), "kept", date(2026, 4, 1)))
         .await;
     let moved = world
-        .capture(NewFact {
-            provenance: Provenance::Testimony,
-            standing: Some(Standing::Open),
-            ..NewFact::about(id("person:bart"), "moved", date(2020, 1, 1))
-        })
+        .capture(
+            build_new_fact(id("person:bart"), "moved", date(2020, 1, 1))
+                .with_provenance(Provenance::Testimony)
+                .with_standing(Some(Standing::Open)),
+        )
         .await;
     assert_eq!(kept.id, moved.id, "the two labels collide");
     let derived = world
-        .capture(NewFact {
-            derived_from: Some(moved.address()),
-            ..NewFact::about(id("thing:alpha"), "worked out", date(2026, 4, 2))
-        })
+        .capture(
+            build_new_fact(id("thing:alpha"), "worked out", date(2026, 4, 2))
+                .with_derived_from(Some(moved.address())),
+        )
         .await;
     let mark = world.log.mark();
 
@@ -432,7 +418,7 @@ async fn a_merged_claim_with_a_colliding_label_keeps_what_it_said() {
 async fn a_rename_changes_the_served_words_and_no_stored_word() {
     let world = world(&["thing:alpha", "thing:beta"]).await;
     let said = world
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             id("thing:alpha"),
             "sits beside @thing:beta",
             date(2026, 4, 1),
@@ -472,4 +458,44 @@ async fn a_rename_changes_the_served_words_and_no_stored_word() {
     let served = world.reads().recall(&id("thing:alpha")).expect("recall");
     assert_eq!(served[0].content, "sits beside @thing:tau");
     assert_eq!(served[0].address(), said.address());
+}
+
+/// **An imported claim with an empty list does not say what it pointed at.** A claim
+/// written after the import with an empty list says it pointed at nothing. A replay
+/// and a snapshot keep the two apart.
+#[tokio::test]
+async fn an_imported_empty_list_stays_apart_from_a_written_one() {
+    let world = world(&["thing:alpha"]).await;
+    let imported = world
+        .capture(build_new_fact(
+            id("thing:alpha"),
+            "carried over",
+            date(2026, 4, 1),
+        ))
+        .await;
+    world.log.append(super::import::import_completed(1));
+    let mark = world.log.mark();
+    let written = world
+        .capture(build_new_fact(
+            id("thing:alpha"),
+            "written since",
+            date(2026, 4, 2),
+        ))
+        .await;
+
+    let lists = |reads: &Reads, claim: &Fact| {
+        let history = reads
+            .claim_history(&claim.address())
+            .expect("the claim's history");
+        (history[0].refs.clone(), history[0].stands_for.clone())
+    };
+    let reads = world.reads();
+    assert_eq!(lists(&reads, &imported), (None, None));
+    assert_eq!(
+        lists(&reads, &written),
+        (Some(Vec::new()), Some(Vec::new()))
+    );
+    world.same_after_replay(mark, |reads| {
+        (lists(reads, &imported), lists(reads, &written))
+    });
 }

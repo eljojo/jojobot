@@ -413,7 +413,7 @@ fn text_bytes_in_claim_events_keep_the_words_and_provenance() {
 fn a_stored_claim_may_leave_an_optional_key_out_and_may_not_leave_a_list_out() {
     let event = enveloped(ClaimEvent::RecordCreated {
         record: record("r1"),
-        claim: ClaimBody::about("f1", object("k1"), "likes donuts", date(2026, 11, 5)),
+        claim: build_claim_body("f1", object("k1"), "likes donuts", date(2026, 11, 5)),
     });
     let stored: serde_json::Value = serde_json::from_slice(&encode(&event)).expect("json");
     let without = |key: &str| {
