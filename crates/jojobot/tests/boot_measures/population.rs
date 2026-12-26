@@ -177,11 +177,45 @@ async fn scale_to_grows_the_retained_log_population() {
     store.stop().await;
 }
 
+/// The members of one claim batch at most: the size of the batches that hold
+/// production's imported claims.
+const CLAIM_BATCH_MEMBERS: usize = 128;
+
+async fn append(log: &DoltLog, members: Vec<Vec<u8>>) {
+    use jojobot_domain::log::Append;
+
+    let head = log.head().expect("the population head reads");
+    let batch = SealedBatch::seal(
+        BatchId(format!("boot-population-{}", head.0)),
+        head,
+        jiff::Timestamp::now(),
+        1,
+        members,
+    )
+    .expect("the population batch seals");
+    assert!(matches!(
+        log.append(head, &batch)
+            .await
+            .expect("the population appends"),
+        Append::Committed(_)
+    ));
+}
+
+/// Add one claim's events to the pending batch, and append the batch first when
+/// they do not fit in it. The store's client refuses a statement above its
+/// packet limit, and one batch is one row.
+async fn push_claim(log: &DoltLog, pending: &mut Vec<Vec<u8>>, claim: Vec<Vec<u8>>) {
+    if !pending.is_empty() && pending.len() + claim.len() > CLAIM_BATCH_MEMBERS {
+        append(log, std::mem::take(pending)).await;
+    }
+    pending.extend(claim);
+}
+
 /// Retain the recorder's prefix and append copies through its log writer. The
 /// SQL scaler cannot see claims that the deployed recorder keeps only here.
 pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64; 4] {
     use jojobot_domain::log::claims::ClaimEvent;
-    use jojobot_domain::log::{Append, Event, ObjectId, RecordId};
+    use jojobot_domain::log::{Event, ObjectId, RecordId};
     use std::collections::BTreeMap;
 
     async fn events(log: &DoltLog) -> Vec<Event<ClaimEvent>> {
@@ -303,10 +337,11 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
             record: record.clone(),
             claim,
         };
-        members.push(jojobot_adapters::claims_log::codec::encode(&copy));
+        let mut claim_events = vec![jojobot_adapters::claims_log::codec::encode(&copy)];
         let copied = copy_fields(&fields[source], &record, &mut ordinals, usize::MAX);
         held[3] += copied.len() as i64;
-        members.extend(copied);
+        claim_events.extend(copied);
+        push_claim(&log, &mut members, claim_events).await;
         held[1] += 1;
         held[2] += 1;
     }
@@ -324,7 +359,7 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
             record: record.clone(),
             claim,
         };
-        members.push(jojobot_adapters::claims_log::codec::encode(&revision));
+        let mut claim_events = vec![jojobot_adapters::claims_log::codec::encode(&revision)];
         held[2] += 1;
         let copied = copy_fields(
             &fields[record],
@@ -337,25 +372,12 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
             "a load claim has no field writes to copy"
         );
         held[3] += copied.len() as i64;
-        members.extend(copied);
+        claim_events.extend(copied);
+        push_claim(&log, &mut members, claim_events).await;
         index += 1;
     }
     if !members.is_empty() {
-        let head = log.head().expect("the population head reads");
-        let batch = SealedBatch::seal(
-            BatchId(format!("boot-population-{}", head.0)),
-            head,
-            jiff::Timestamp::now(),
-            1,
-            members,
-        )
-        .expect("the population batch seals");
-        assert!(matches!(
-            log.append(head, &batch)
-                .await
-                .expect("the population appends"),
-            Append::Committed(_)
-        ));
+        append(&log, members).await;
     }
     dimensions(&events(&log).await)
 }
