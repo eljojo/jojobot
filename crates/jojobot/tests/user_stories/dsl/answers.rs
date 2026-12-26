@@ -1,9 +1,9 @@
 //! **Whether this build answers the stories' calls as the last release did.**
 //!
 //! `scripts/compare-release-answers` records the release's stories twice and
-//! this build's stories once, on one day, and runs the comparison here. A place
-//! that differs between the release's two recordings is not compared in that
-//! call. Both sides are made equal where every run differs, and nowhere else:
+//! this build's stories once, on one day, and runs the comparison here. It
+//! records a story that differs up to eight more times. A place that differs
+//! between the release's own recordings is not compared in that call. Both sides are made equal where every run differs, and nowhere else:
 //! drawn ids, port numbers, clock times and the sizes those move. Ids are
 //! numbered in the order they are compared, so an answer that names another
 //! thing still differs. Days are not made equal.
@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-/// Names the directory of the three recordings: `release`, `again` and `build`,
-/// with the stories left out named one a line in `left_out`.
+/// Names the directory of the recordings: `release`, `again`, `build` and the
+/// release's further ones `again2` to `again9`, with the stories left out named
+/// one a line in `left_out`.
 const COMPARE: &str = "ANSWERS_COMPARE";
 
 /// The wanted changes, each with its reason.
@@ -523,24 +524,32 @@ type Calls = BTreeMap<usize, Value>;
 struct Verdict {
     /// Differences nothing accounts for.
     differs: Vec<String>,
-    /// Differences at a place the release's own two recordings differ at.
+    /// Differences at a place the release's own recordings differ at.
     unstable: Vec<String>,
+    /// The stories with a difference nothing accounts for.
+    stories: BTreeSet<String>,
 }
 
-fn compare_story(allowed: &Allowed, release: &Calls, again: &Calls, build: &Calls) -> Verdict {
+fn compare_story(allowed: &Allowed, release: &Calls, again: &[&Calls], build: &Calls) -> Verdict {
     let mut verdict = Verdict::default();
     if allowed.skipped {
         return verdict;
     }
-    let [mut first, mut second, mut now] = [(); 3].map(|()| Equalizer::default());
+    let [mut first, mut now] = [(); 2].map(|()| Equalizer::default());
+    let mut others: Vec<Equalizer> = again.iter().map(|_| Equalizer::default()).collect();
     let numbers: BTreeSet<&usize> = release.keys().chain(build.keys()).collect();
     for number in numbers {
         let was = release
             .get(number)
             .map(|call| (call, allowed.reworded(&first.exchange(call))));
-        let twin = again
-            .get(number)
-            .map(|call| allowed.reworded(&second.exchange(call)));
+        let twins: Vec<Option<Value>> = again
+            .iter()
+            .zip(&mut others)
+            .map(|(calls, side)| {
+                let call = calls.get(number)?;
+                Some(allowed.reworded(&side.exchange(call)))
+            })
+            .collect();
         let built = build.get(number).map(|call| now.exchange(call));
         let call = |recorded: &Value| {
             format!(
@@ -551,11 +560,11 @@ fn compare_story(allowed: &Allowed, release: &Calls, again: &Calls, build: &Call
         match (was, built) {
             (Some((recorded, was)), Some(built)) => {
                 let mut unstable = Found::new();
-                match &twin {
-                    Some(twin) => {
-                        allowed.differences("call", "", &was, twin, &mut unstable);
-                    }
-                    None => unstable.push(("call".into(), String::new())),
+                for twin in twins.iter().flatten() {
+                    allowed.differences("call", "", &was, twin, &mut unstable);
+                }
+                if twins.iter().all(Option::is_none) {
+                    unstable.push(("call".into(), String::new()));
                 }
                 let mut found = Found::new();
                 allowed.differences("call", "", &was, &built, &mut found);
@@ -568,16 +577,16 @@ fn compare_story(allowed: &Allowed, release: &Calls, again: &Calls, build: &Call
                     }
                 }
             }
-            (Some((recorded, _)), None) if twin.is_some() => verdict.differs.push(format!(
+            (Some((recorded, _)), None) if twins.iter().all(Option::is_some) => verdict.differs.push(format!(
                 "{}: the release made this call and this build's story does not",
                 call(recorded)
             )),
-            (None, Some(built)) if twin.is_none() => verdict.differs.push(format!(
+            (None, Some(built)) if twins.iter().all(Option::is_none) => verdict.differs.push(format!(
                 "{}: this build's story makes a call the release's did not",
                 call(&built)
             )),
             _ => verdict.unstable.push(format!(
-                "call {number}: the release made it in one recording only"
+                "call {number}: the release made it in some recordings only"
             )),
         }
     }
@@ -613,11 +622,17 @@ fn stories(directory: &Path) -> BTreeMap<String, Calls> {
 fn compare(directory: &Path, list: &str) -> Verdict {
     let [release, again, build] =
         ["release", "again", "build"].map(|side| stories(&directory.join(side)));
+    let mut again = vec![again];
+    again.extend(
+        (2..=9)
+            .map(|more| directory.join(format!("again{more}")))
+            .filter(|side| side.is_dir())
+            .map(|side| stories(&side)),
+    );
     let left_out = std::fs::read_to_string(directory.join("left_out")).unwrap_or_default();
     let left_out: HashSet<&str> = left_out.lines().collect();
     let names: BTreeSet<&String> = release.keys().chain(build.keys()).collect();
     let mut verdict = Verdict::default();
-    let none = Calls::new();
     for story in names {
         if left_out.contains(story.as_str()) {
             continue;
@@ -625,7 +640,8 @@ fn compare(directory: &Path, list: &str) -> Verdict {
         let allowed = Allowed::read(list, story);
         let one = match (release.get(story), build.get(story)) {
             (Some(release), Some(build)) => {
-                compare_story(&allowed, release, again.get(story).unwrap_or(&none), build)
+                let again: Vec<&Calls> = again.iter().filter_map(|side| side.get(story)).collect();
+                compare_story(&allowed, release, &again, build)
             }
             _ if allowed.skipped => continue,
             (Some(_), None) => Verdict {
@@ -637,6 +653,9 @@ fn compare(directory: &Path, list: &str) -> Verdict {
                 ..Verdict::default()
             },
         };
+        if !one.differs.is_empty() {
+            verdict.stories.insert(story.clone());
+        }
         let named = |line: String| format!("story {story}, {line}");
         verdict.differs.extend(one.differs.into_iter().map(named));
         verdict.unstable.extend(one.unstable.into_iter().map(named));
@@ -652,8 +671,11 @@ fn the_release_and_this_build_answer_alike() {
     };
     let verdict = compare(&directory, WANTED);
     for line in &verdict.unstable {
-        println!("not compared, the release's two recordings differ here: {line}");
+        println!("not compared, the release's own recordings differ here: {line}");
     }
+    println!("places not compared: {}", verdict.unstable.len());
+    let stories: String = verdict.stories.iter().map(|s| format!("{s}\n")).collect();
+    std::fs::write(directory.join("differs"), stories).expect("the stories that differ");
     assert!(
         verdict.differs.is_empty(),
         "{} differences from the last release. A wanted change goes in \
@@ -673,7 +695,7 @@ mod tests {
         let release = Calls::from([(1, was)]);
         let allowed = Allowed::read(list, "alpha::beta");
         let build = Calls::from([(1, now)]);
-        compare_story(&allowed, &release, &release, &build)
+        compare_story(&allowed, &release, &[&release], &build)
             .differs
             .pop()
     }
@@ -849,13 +871,15 @@ mod tests {
         };
         let allowed = Allowed::read("[]", "alpha::beta");
         let (one, other) = (run("alpha", "read"), run("beta", "read"));
-        let verdict = compare_story(&allowed, &one, &other, &run("beta", "read"));
+        let verdict = compare_story(&allowed, &one, &[&other], &run("beta", "read"));
         assert!(verdict.differs.is_empty(), "{:?}", verdict.differs);
         assert_eq!(verdict.unstable.len(), 1);
-        let verdict = compare_story(&allowed, &one, &other, &run("beta", "skip"));
+        let verdict = compare_story(&allowed, &one, &[&other], &run("beta", "skip"));
         assert_eq!(verdict.differs.len(), 1, "{:?}", verdict.differs);
-        let verdict = compare_story(&allowed, &one, &one, &run("beta", "read"));
+        let verdict = compare_story(&allowed, &one, &[&one], &run("beta", "read"));
         assert_eq!(verdict.differs.len(), 1, "{:?}", verdict.differs);
+        let verdict = compare_story(&allowed, &one, &[&one, &other], &run("beta", "read"));
+        assert!(verdict.differs.is_empty(), "{:?}", verdict.differs);
     }
 
     #[test]
@@ -864,8 +888,8 @@ mod tests {
         let one = Calls::from([(1, call.clone())]);
         let two = Calls::from([(1, call.clone()), (2, call)]);
         let allowed = Allowed::read("[]", "alpha::beta");
-        assert_eq!(compare_story(&allowed, &two, &two, &one).differs.len(), 1);
-        assert_eq!(compare_story(&allowed, &one, &one, &two).differs.len(), 1);
+        assert_eq!(compare_story(&allowed, &two, &[&two], &one).differs.len(), 1);
+        assert_eq!(compare_story(&allowed, &one, &[&one], &two).differs.len(), 1);
 
         let directory = std::env::temp_dir().join(format!("answers-{}", std::process::id()));
         for (side, story) in [("release", "old"), ("again", "old"), ("build", "new")] {

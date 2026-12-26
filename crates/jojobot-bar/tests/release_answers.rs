@@ -39,8 +39,10 @@ fn repository(name: &str) -> PathBuf {
     dir
 }
 
-/// Run the script with `failing` stories in the release's first run.
-fn compare(dir: &Path, failing: &[&str], comparison: &str) -> Output {
+/// Run the script with `failing` stories in the release's first run, and a
+/// comparison that finds a difference the first `differing` times it is asked.
+fn compare(dir: &Path, failing: &[&str], comparison: &str, differing: usize) -> Output {
+    let _ = fs::remove_file(dir.join("runs"));
     let failed: String = failing
         .iter()
         .map(|story| format!("echo 'test {story} ... FAILED'\n"))
@@ -52,18 +54,28 @@ fn compare(dir: &Path, failing: &[&str], comparison: &str) -> Output {
             r#"#!/bin/sh
 set -eu
 shift 3
+exact=""
+for word; do
+    [ -z "$exact" ] || only="${{only:-}} $word"
+    [ "$word" != --exact ] || exact=1
+done
 for word; do
     case "$word" in
         ANSWERS_RECORD=*)
             into="${{word#ANSWERS_RECORD=}}"
             mkdir -p "$into"
             echo '{{"n":1}}' > "$into/alpha.beta.jsonl"
-            echo "${{into##*/}}" >> "{log}"
+            echo "${{into##*/}}${{only:-}}" >> "{log}"
             case "$into" in */release) {failed} : ;; esac
             echo 'test result: ok. 1 passed'
             exit 0 ;;
         ANSWERS_COMPARE=*)
             echo compared >> "{log}"
+            if [ "$(grep -c compared "{log}")" -le {differing} ]; then
+                echo alpha::beta > "${{word#ANSWERS_COMPARE=}}/differs"
+                echo 'test result: FAILED. 0 passed'
+                exit 101
+            fi
             echo 'test result: {comparison}'
             exit 0 ;;
     esac
@@ -94,13 +106,13 @@ exit 9
 #[test]
 fn the_release_runs_twice_and_this_build_once_before_the_comparison() {
     let dir = repository("jojobot-answers-runs");
-    let out = compare(&dir, &[], "ok. 1 passed");
+    let out = compare(&dir, &[], "ok. 1 passed", 0);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
         fs::read_to_string(dir.join("runs")).unwrap(),
         "release\nagain\nbuild\ncompared\n"
     );
-    let none = compare(&dir, &[], "ok. 0 passed");
+    let none = compare(&dir, &[], "ok. 0 passed", 0);
     assert!(!none.status.success(), "{none:?}");
     fs::remove_dir_all(dir).unwrap();
 }
@@ -109,7 +121,7 @@ fn the_release_runs_twice_and_this_build_once_before_the_comparison() {
 fn a_failing_story_is_left_out_by_name_and_a_fourth_refuses_the_comparison() {
     let dir = repository("jojobot-answers-left-out");
     let three = ["a::one", "a::two", "a::three"];
-    let out = compare(&dir, &three, "ok. 1 passed");
+    let out = compare(&dir, &three, "ok. 1 passed", 0);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
         fs::read_to_string(dir.join("out/left_out")).unwrap(),
@@ -127,8 +139,26 @@ fn a_failing_story_is_left_out_by_name_and_a_fourth_refuses_the_comparison() {
         &dir,
         &["a::one", "a::two", "a::three", "a::four"],
         "ok. 1 passed",
+        0,
     );
     assert!(!four.status.success(), "{four:?}");
     assert!(!dir.join("out/left_out").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn only_a_differing_story_is_recorded_again_and_at_most_eight_times() {
+    let dir = repository("jojobot-answers-again");
+    let out = compare(&dir, &[], "ok. 1 passed", 2);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(dir.join("runs")).unwrap(),
+        "release\nagain\nbuild\ncompared\nagain2 alpha::beta\ncompared\nagain3 alpha::beta\ncompared\n"
+    );
+    let still = compare(&dir, &[], "ok. 1 passed", 99);
+    assert_eq!(still.status.code(), Some(101), "{still:?}");
+    let runs = fs::read_to_string(dir.join("runs")).unwrap();
+    assert_eq!(runs.matches("alpha::beta").count(), 8, "{runs}");
+    assert!(runs.ends_with("again9 alpha::beta\ncompared\n"), "{runs}");
     fs::remove_dir_all(dir).unwrap();
 }

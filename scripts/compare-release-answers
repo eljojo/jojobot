@@ -3,11 +3,12 @@
 
     scripts/compare-release-answers DIR
 
-CI only. DIR receives three recordings: `release` and `again`, two runs of the
-deployed tag's own stories, and `build`, one run of this checkout's. The
-comparison in dsl/answers.rs does not compare a place where the two release
-runs differ. It does not make days equal, so the three runs are made on one UTC
-day, and made again when the day changes under them.
+CI only. DIR receives `release` and `again`, two runs of the deployed tag's own
+stories, and `build`, one run of this checkout's. A story that then differs is
+run again on the tag, into `again2` to `again9`, until nothing differs. The
+comparison in dsl/answers.rs does not compare a place where the release's own
+runs differ. It does not make days equal, so all runs are made on one UTC day,
+and made again when the day changes under them.
 
 A story that fails in any run is left out and named. It needs a card. More than
 MOST_LEFT_OUT of them fail the comparison.
@@ -24,6 +25,7 @@ import time
 ROOT = Path(__file__).resolve().parent.parent
 STORIES = "crates/jojobot/tests/user_stories"
 MOST_LEFT_OUT = 3
+MOST_MORE_RECORDINGS = 8
 COMPARISON = "dsl::answers::the_release_and_this_build_answer_alike"
 TEST = ["cargo", "test", "--locked", "-p", "jojobot", "--test", "user_stories"]
 # The tag's app route answers, as a release built before the recorder wrote them.
@@ -53,9 +55,13 @@ def run(directory, command):
     return child.returncode, "".join(lines)
 
 
-def record(directory, into, settings=()):
-    """Run the stories of `directory` into `into`. Answers the stories that failed."""
-    code, said = run(directory, ["env", *settings, f"ANSWERS_RECORD={into}", *TEST])
+def record(directory, into, settings=(), only=()):
+    """Run the stories of `directory`, or `only` those, into `into`.
+
+    Answers the stories that failed.
+    """
+    chosen = ["--", "--exact", *only] if only else []
+    code, said = run(directory, ["env", *settings, f"ANSWERS_RECORD={into}", *TEST, *chosen])
     failed = set(re.findall(r"^test (\S+) \.\.\. FAILED$", said, re.MULTILINE))
     if "test result:" not in said or (code and not failed):
         refused(f"the stories of {directory} did not run to their end; exit {code}")
@@ -112,6 +118,20 @@ def wire(tree):
                             f".unwrap_or(Value::String(text));\n        {call}\n")])
 
 
+def compare(output, failed):
+    """Name the left out stories and compare. Answers the exit code."""
+    for story in sorted(failed):
+        print(f"LEFT OUT, it failed: {story}. File a card for it.", flush=True)
+    if len(failed) > MOST_LEFT_OUT:
+        refused(f"{len(failed)} stories failed; at most {MOST_LEFT_OUT} may be left out")
+    (output / "left_out").write_text("".join(f"{story}\n" for story in sorted(failed)))
+    code, said = run(ROOT, ["env", f"ANSWERS_COMPARE={output}", *TEST,
+                            "--", "--exact", COMPARISON, "--nocapture"])
+    if "test result:" not in said or (not code and "1 passed" not in said):
+        refused("the comparison did not run")
+    return code
+
+
 def today():
     return time.strftime("%Y-%m-%d", time.gmtime())
 
@@ -139,6 +159,17 @@ def main():
             failed = record(tree, output / "release", target)
             failed |= record(tree, output / "again", target)
             failed |= record(ROOT, output / "build")
+            code = compare(output, failed)
+            for more in range(2, 2 + MOST_MORE_RECORDINGS):
+                if not code:
+                    break
+                # Only a story the release has can be recorded from it.
+                only = [story for story in (output / "differs").read_text().split()
+                        if (output / "release" / f"{story.replace('::', '.')}.jsonl").is_file()]
+                if not only:
+                    break
+                failed |= record(tree, output / f"again{more}", target, only)
+                code = compare(output, failed)
             if today() == day:
                 break
             print("the UTC day changed during the runs: recording again", flush=True)
@@ -146,15 +177,6 @@ def main():
             refused("the UTC day changed during both recordings")
     finally:
         git("worktree", "remove", "--force", str(tree))
-    for story in sorted(failed):
-        print(f"LEFT OUT, it failed: {story}. File a card for it.", flush=True)
-    if len(failed) > MOST_LEFT_OUT:
-        refused(f"{len(failed)} stories failed; at most {MOST_LEFT_OUT} may be left out")
-    (output / "left_out").write_text("".join(f"{story}\n" for story in sorted(failed)))
-    code, said = run(ROOT, ["env", f"ANSWERS_COMPARE={output}", *TEST,
-                            "--", "--exact", COMPARISON, "--nocapture"])
-    if not code and "1 passed" not in said:
-        refused("the comparison did not run")
     raise SystemExit(code)
 
 
