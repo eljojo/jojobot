@@ -649,10 +649,5 @@
     "story": "link_texts::an_at_and_a_hash_that_make_no_stored_mark_come_back_the_same",
     "allow": "ignored",
     "reason": "Deploy-9.3.6.1 has no such story."
-  },
-  {
-    "story": "request_ids::a_message_posted_and_retired_twice_under_one_id_is_posted_and_retired_once",
-    "allow": "ignored",
-    "reason": "The mail it reads holds the release notes, which differ: the release note of deploy-9.3.6.1 is too long for one answer and this build's is not."
   }
 ]
