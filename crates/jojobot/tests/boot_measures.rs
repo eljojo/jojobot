@@ -130,6 +130,7 @@ mod memory_report;
 
 #[path = "boot_measures/population.rs"]
 mod population;
+use population::{copy_rows, count_of, legacy_count_of};
 
 #[path = "boot_measures/recorder.rs"]
 mod recorder;
@@ -1075,69 +1076,6 @@ fn dump_grown_store(grown: &Scratch, out: &std::path::Path, counts: &str) {
         .expect("the dump is copied");
     std::fs::write(out.join("grown.txt"), format!("{counts}\n"))
         .expect("the record of what was grown");
-}
-
-/// Copy the rows of `table` that `filter` selects, once, with the columns in
-/// `replace` computed instead of copied. The column list is read from the store,
-/// so a column a later migration adds is copied too.
-async fn copy_rows(pool: &sqlx::MySqlPool, table: &str, replace: &[(&str, String)], filter: &str) {
-    use sqlx::Row;
-    let columns: Vec<String> =
-        sqlx::query(sqlx::AssertSqlSafe(format!("SHOW COLUMNS FROM {table}")))
-            .fetch_all(pool)
-            .await
-            .expect("the columns read")
-            .iter()
-            .map(|row| row.get::<String, _>("Field"))
-            .collect();
-    let names = columns
-        .iter()
-        .map(|column| format!("`{column}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let values = columns
-        .iter()
-        .map(|column| {
-            replace.iter().find(|(name, _)| name == column).map_or_else(
-                || format!("`{column}`"),
-                |(_, expression)| expression.clone(),
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let statement =
-        format!("INSERT INTO {table} ({names}) SELECT {values} FROM {table} WHERE {filter}");
-    sqlx::query(sqlx::AssertSqlSafe(statement.clone()))
-        .execute(pool)
-        .await
-        .unwrap_or_else(|e| panic!("copying rows failed on:\n{statement}\n{e}"));
-}
-
-async fn count_of(pool: &sqlx::MySqlPool, what: &str) -> i64 {
-    sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
-        "SELECT CAST({what} AS SIGNED)"
-    )))
-    .fetch_one(pool)
-    .await
-    .unwrap_or_else(|e| panic!("counting {what} failed: {e}"))
-}
-
-/// The baseline omits these families' old tables. A profiling fixture can hold
-/// their recorded shape, but an absent table contributes no rows or bytes.
-async fn legacy_count_of(pool: &sqlx::MySqlPool, table: &str, what: &str) -> i64 {
-    let held: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM information_schema.tables
-         WHERE table_schema = DATABASE() AND table_name = ?",
-    )
-    .bind(table)
-    .fetch_one(pool)
-    .await
-    .expect("the legacy table's presence reads");
-    if held == 0 {
-        0
-    } else {
-        count_of(pool, what).await
-    }
 }
 
 /// **Bring the tool-written store to the live instance's counts** by copying rows
