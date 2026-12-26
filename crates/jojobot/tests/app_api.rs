@@ -13,6 +13,7 @@ use jojobot::app_api::Apps;
 use jojobot::build_app;
 use jojobot_domain::app::{AppPrincipal, AppSpec, hash_token, mint_token};
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::memory::{EntityId, EntityKind, NewEntity};
 use tokio_util::sync::CancellationToken;
 
@@ -37,6 +38,8 @@ struct Served {
     addr: SocketAddr,
     memory: jojobot_domain::log::claims::Reads,
     writes: jojobot_domain::log::claims::Writes,
+    /// The log under the served stack, where a case injects a fault.
+    log: InMemoryLog,
     /// Where the metrics router listens, when the case counts.
     metrics_addr: Option<SocketAddr>,
     _stop: CancellationToken,
@@ -64,8 +67,10 @@ async fn serve_counting(
 ) -> Served {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let stack = log_stack::LogStack::boot(Clock::default()).await;
-    let mailboxes = stack.harness.mail.clone();
+    let log = InMemoryLog::default();
+    let opened = log_stack::LogStack::open(Clock::default(), Some(log.clone())).await;
+    let mailboxes = opened.harness.mail.clone();
+    let stack = opened.start(Clock::default(), &mailboxes).await;
     let validator = auth_on.then(|| {
         Arc::new(jojobot::auth::Validator::from_keys(
             "https://issuer.example",
@@ -128,6 +133,7 @@ async fn serve_counting(
         addr,
         memory: reads,
         writes,
+        log,
         metrics_addr,
         _stop: ct,
     }
@@ -262,6 +268,23 @@ async fn a_retry_answers_the_first_receipt_and_another_body_is_a_conflict() {
         1,
         "neither wrote a second event"
     );
+}
+
+/// **A save whose outcome is unknown asks for the same call again.** The attempt id
+/// makes the resend safe: it answers the receipt and no second event is written.
+#[tokio::test]
+async fn a_save_with_an_unknown_outcome_asks_for_a_retry_that_writes_one_event() {
+    let (app, token) = enrolled("springfield-ci", false);
+    let served = serve(vec![app], false).await;
+    served.log.inject(Fault::LandedWithNoFence).await;
+
+    let (status, lost) = post_event(&served, &token, deploy("run-1", "host-alpha")).await;
+    assert_eq!(status, 503, "{lost}");
+
+    let (status, again) = post_event(&served, &token, deploy("run-1", "host-alpha")).await;
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again["repeat"], true, "{again}");
+    assert_eq!(events(&served).await.len(), 1);
 }
 
 /// **A write that landed is never reported as failed** (rule 130). The layers after

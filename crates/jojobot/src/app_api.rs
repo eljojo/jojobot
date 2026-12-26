@@ -241,7 +241,8 @@ pub async fn deploy_event(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({ "error": "another write landed at the same moment; send the same call again" }),
         ),
-        Err(MemoryError::Store(_)) => store_down(),
+        // The attempt id makes a second send safe, so an unknown outcome asks for one.
+        Err(MemoryError::Store(_) | MemoryError::Indeterminate) => store_down(),
         Err(other) => {
             tracing::warn!(app = %app.id, error = %other, "app write refused by the store");
             answer(
