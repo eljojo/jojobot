@@ -388,4 +388,87 @@ mod tests {
         assert_eq!(counts[0].key.day, jiff::civil::date(2000, 1, 1));
         assert_eq!(counts[0].count, 1);
     }
+
+    /// **A count is judged when the lane writes it, not when it was queued.** A
+    /// fold made in between moves the handle to the survivor while the run stays
+    /// with the folded bot, so both counts of that run are refused and the
+    /// survivor's own count lands.
+    #[tokio::test]
+    async fn a_count_still_queued_at_a_fold_is_refused_with_the_ones_made_after_it() {
+        use jojobot_domain::log::{RunId, sessions::Begin};
+        use jojobot_domain::memory::{EntityId, NewEntity};
+        let world = LogHarness::boot(&Default::default(), &[]).await;
+        let lisa = EntityId("bot:lisa".into());
+        let marge = EntityId("bot:marge".into());
+        let now = Clock::Real.now();
+        let day = jiff::civil::date(2026, 11, 1);
+        for (bot, name, run) in [(&lisa, "Lisa", "tsttst"), (&marge, "Marge", "tstsur")] {
+            world
+                .writes
+                .add_entity(NewEntity::new(bot.clone(), name, "fixture"))
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+            world
+                .sessions
+                .begin(
+                    Begin {
+                        run: RunId(run.into()),
+                        bot: bot.clone(),
+                        focus: "working".into(),
+                        started_at: now,
+                        timezone: None,
+                        started_on: None,
+                        charter_told: None,
+                    },
+                    now,
+                )
+                .await
+                .unwrap();
+        }
+        let counting = Counting::new(world.sessions.clone(), Clock::Real);
+        let of = |bot: &EntityId, verb: &str, run: &str| Call {
+            bot: Some(bot.clone()),
+            verb: verb.into(),
+            outcome: CallOutcome::Landed,
+            run: Some(run.into()),
+        };
+
+        let writer = world.writer();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let before = writer.submitted_jobs();
+        let held = tokio::spawn({
+            let (writer, release) = (writer.clone(), release.clone());
+            async move { writer.run(async move { release.notified().await }).await }
+        });
+        while writer.submitted_jobs() == before {
+            tokio::task::yield_now().await;
+        }
+        counting.count_call(of(&lisa, "journal", "tsttst"), CountDay::Known(day));
+        let queued = writer.submitted_jobs();
+        let fold = tokio::spawn({
+            let (writes, lisa, marge) = (world.writes.clone(), lisa.clone(), marge.clone());
+            async move { writes.merge(&lisa, &marge, None, day, &marge, None).await }
+        });
+        while writer.submitted_jobs() == queued {
+            tokio::task::yield_now().await;
+        }
+        counting.count_call(of(&lisa, "recall", "tsttst"), CountDay::Known(day));
+        counting.count_call(of(&marge, "search", "tstsur"), CountDay::Known(day));
+        release.notify_one();
+        held.await.expect("the held write ends");
+        fold.await.expect("the fold runs").expect("the fold lands");
+        counting.settle().await;
+
+        let landed: Vec<String> = world
+            .sessions
+            .read(|view| call_counts(view.sessions))
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|count| count.key.verb)
+            .collect();
+        assert_eq!(landed, ["search"]);
+    }
 }
