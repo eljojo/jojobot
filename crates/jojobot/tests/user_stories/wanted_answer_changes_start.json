@@ -106,5 +106,20 @@
     "story": "built_on_order::claims_built_on_one_claim_are_served_oldest_first",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::a_journal_number_a_member_takes_later_reads_without_a_warning",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::a_posted_number_nobody_holds_follows_its_collection_through_a_rename",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::a_posted_number_nobody_holds_keeps_its_spelling_through_a_merge",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]
