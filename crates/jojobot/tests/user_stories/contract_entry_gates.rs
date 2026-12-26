@@ -276,5 +276,5 @@ async fn a_blank_sid_on_a_read_is_served_as_a_call_with_no_key() {
     let answer = s
         .attempt("recall", json!({"subject": TOPIC, "sid": ""}))
         .await;
-    assert_eq!(answer["objects"][0]["handle"], TOPIC, "{answer}");
+    assert_eq!(answer["objects"][0]["id"], TOPIC, "{answer}");
 }
