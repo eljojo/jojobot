@@ -2,7 +2,7 @@
 //! record it needs cannot be read, and what the review pass drops without a count.
 
 use super::*;
-use crate::harness::{with_args, writing_as_bot};
+use crate::harness::{Served, seeded_registry, served, with_args, writing_as_bot};
 use serde_json::json;
 
 /// The answer of one call, or `None` when the call itself failed.
@@ -20,6 +20,24 @@ fn assert_declined(answer: &Option<serde_json::Value>) {
         assert_eq!(answer["status"], "blocked", "{answer}");
         assert!(answer.get("objects").is_none(), "{answer}");
     }
+}
+
+/// The shipped views over a world whose records a case can damage.
+fn staged_shipped() -> (Jojobot, Served) {
+    let served = Served::of(served(&crate::provisions()));
+    let jojobot = Jojobot::new(
+        crate::MemoryPorts {
+            reads: served.reads.clone(),
+            writes: served.writes.clone(),
+            sessions: served.sessions.clone(),
+            counting: served.counting.clone(),
+        },
+        Arc::new(SpySearch::default()),
+        served.mail.clone(),
+        Arc::new(InMemoryTeachings::new()),
+        seeded_registry(),
+    );
+    (jojobot, served)
 }
 
 #[tokio::test]
@@ -110,7 +128,7 @@ fn ready_ask(jojobot: &Jojobot) -> serde_json::Value {
 
 #[tokio::test]
 async fn a_dependency_that_cannot_be_read_declines_the_whole_ready_question() {
-    let (jojobot, served) = crate::harness::handler_staged();
+    let (jojobot, served) = staged_shipped();
     waiting_work(&jojobot).await;
     let whole = answered(&jojobot, ready_ask(&jojobot)).await;
     assert!(
@@ -124,7 +142,7 @@ async fn a_dependency_that_cannot_be_read_declines_the_whole_ready_question() {
 
 #[tokio::test]
 async fn an_instance_record_that_cannot_be_read_declines_the_ready_question() {
-    let (jojobot, served) = crate::harness::handler_staged();
+    let (jojobot, served) = staged_shipped();
     ensure(&jojobot, "topic:instance").await;
     waiting_work(&jojobot).await;
     let whole = answered(&jojobot, ready_ask(&jojobot)).await;
@@ -168,5 +186,15 @@ async fn the_review_pass_drops_a_reviewed_thing_and_counts_nothing() {
     let queue = recall_json(&jojobot, ask(Some(true))).await;
     assert_eq!(queue["count"], 1, "{queue}");
     assert_eq!(queue["objects"][0]["id"], "thing:epsilon", "{queue}");
-    assert!(!queue.to_string().contains("left_out"), "{queue}");
+    let keys = |answer: &serde_json::Value| {
+        answer
+            .as_object()
+            .expect("an answer")
+            .keys()
+            .filter(|key| *key != "teaching")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&queue), keys(&all), "{queue}");
+    assert_eq!(queue["withheld"], 0, "{queue}");
 }
