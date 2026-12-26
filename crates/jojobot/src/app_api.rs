@@ -241,8 +241,16 @@ pub async fn deploy_event(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({ "error": "another write landed at the same moment; send the same call again" }),
         ),
-        // The attempt id makes a second send safe, so an unknown outcome asks for one.
-        Err(MemoryError::Store(_) | MemoryError::Indeterminate) => store_down(),
+        Err(MemoryError::Store(_)) => store_down(),
+        // The event may be saved, so the text must not say that it is not. The
+        // attempt id makes a second send safe.
+        Err(MemoryError::Indeterminate) => {
+            tracing::warn!(app = %app.id, outcome = "unknown", "app write outcome unknown");
+            answer(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({ "error": "the outcome of the save is unknown; send the same call again" }),
+            )
+        }
         Err(other) => {
             tracing::warn!(app = %app.id, error = %other, "app write refused by the store");
             answer(

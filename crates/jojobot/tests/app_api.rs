@@ -277,14 +277,61 @@ async fn a_save_with_an_unknown_outcome_asks_for_a_retry_that_writes_one_event()
     let (app, token) = enrolled("springfield-ci", false);
     let served = serve(vec![app], false).await;
     served.log.inject(Fault::LandedWithNoFence).await;
+    // No other case in this binary may reach the warning: one that reaches it first
+    // on a thread with no subscriber can leave it disabled for this one.
+    let (logged, _guard) = capture_logs();
 
     let (status, lost) = post_event(&served, &token, deploy("run-1", "host-alpha")).await;
     assert_eq!(status, 503, "{lost}");
+    // An app may record this text, so it must not say the event was not saved.
+    assert!(
+        lost["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("unknown")),
+        "{lost}"
+    );
 
     let (status, again) = post_event(&served, &token, deploy("run-1", "host-alpha")).await;
     assert_eq!(status, 200, "{again}");
     assert_eq!(again["repeat"], true, "{again}");
     assert_eq!(events(&served).await.len(), 1);
+    let text = logged.text();
+    assert!(
+        text.lines()
+            .any(|line| line.contains("WARN") && line.contains("outcome=\"unknown\"")),
+        "{text}"
+    );
+}
+
+/// A buffer a subscriber writes into, read back by the case that installed it.
+#[derive(Clone, Default)]
+struct Logged(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logged {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Logged {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+/// Capture what is logged on this thread, which the case and its server share.
+fn capture_logs() -> (Logged, tracing::subscriber::DefaultGuard) {
+    let buffer = Logged::default();
+    let writer = buffer.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    (buffer, tracing::subscriber::set_default(subscriber))
 }
 
 /// **A write that landed is never reported as failed** (rule 130). The layers after
