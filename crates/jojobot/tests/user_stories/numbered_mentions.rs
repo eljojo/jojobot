@@ -70,17 +70,20 @@ async fn a_posted_message_naming_a_members_number_links_the_member() {
 }
 
 /// **A message follows its collection through a rename, even for a number nobody holds.**
-/// No member carries that number, so no stored mark moves with the collection.
+/// No member carries that number, so no stored mark moves with the collection. A held
+/// number follows its member, and both read the same after a restart.
 #[tokio::test]
 async fn a_posted_number_nobody_holds_follows_its_collection_through_a_rename() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     ordinances(&s).await;
     let renamed = "topic:contract-ordinances-new";
 
     s.post(
         "otto",
         "a note to self",
-        &format!("the tickets are set by @{COLLECTION}/999 and nobody has read it"),
+        &format!(
+            "the tickets are set by @{COLLECTION}/999 and the fines by @{COLLECTION}/2 as before"
+        ),
     )
     .await;
     s.call(
@@ -91,7 +94,54 @@ async fn a_posted_number_nobody_holds_follows_its_collection_through_a_rename() 
     s.call("read_mailbox", json!({}))
         .await
         .says(&format!("{renamed}/999 (no such handle)"))
+        .says(PARKING)
         .never_says(&format!("{COLLECTION}/999"));
+
+    story
+        .restarted()
+        .await
+        .session_in("UTC", Some("new"))
+        .await
+        .call("read_mailbox", json!({"new_only": false}))
+        .await
+        .says(&format!("{renamed}/999 (no such handle)"))
+        .says(PARKING)
+        .never_says(&format!("{COLLECTION}/999"));
+}
+
+/// **A merge alone keeps the number as typed.** The collection folded away numbers
+/// for nobody, so the message keeps its spelling; a held number stays its member.
+#[tokio::test]
+async fn a_posted_number_nobody_holds_keeps_its_spelling_through_a_merge() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    ordinances(&s).await;
+    // A collection with members refuses a merge, so this one numbers and holds none.
+    let duplicate = "topic:contract-ordinances-empty";
+    let survivor = "topic:contract-ordinances-new";
+    s.add(duplicate, "Empty ordinances").await;
+    s.numbers_its_members(duplicate).await;
+    s.add(survivor, "New ordinances").await;
+
+    s.post(
+        "otto",
+        "a note to self",
+        &format!(
+            "the tickets are set by @{duplicate}/999 and the fines by @{COLLECTION}/2 as before"
+        ),
+    )
+    .await;
+    s.call(
+        "merge_entities",
+        json!({"duplicate": duplicate, "survivor": survivor, "reason": "filed twice"}),
+    )
+    .await
+    .never_says("blocked");
+    s.call("read_mailbox", json!({}))
+        .await
+        // A merge is not a rename: the number stays as typed, with no mark.
+        .says(&format!("{duplicate}/999 and"))
+        .says(PARKING)
+        .never_says(&format!("{survivor}/999"));
 }
 
 #[tokio::test]
