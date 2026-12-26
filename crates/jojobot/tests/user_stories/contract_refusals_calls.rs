@@ -47,7 +47,7 @@ fn call_rows() -> Vec<Row> {
             "NoSuchView",
             vec![],
             first("recall", json!({"view": "zeta"})),
-            None,
+            Some(json!("view:zeta")),
         ),
         row(
             "CheckIn",
@@ -56,27 +56,33 @@ fn call_rows() -> Vec<Row> {
                 "capture",
                 json!({"subject": "thing:gamma", "content": "it ran", "check_in": "ran"}),
             ),
-            None,
+            Some(json!("thing:gamma")),
         ),
-        row(
-            "AddEntity",
-            vec![],
-            first(
-                "add_entity",
-                json!({"kind": "thing", "handle": "gamma", "name": "Gamma",
+        Row {
+            candidates: &["thing:gamma"],
+            ..row(
+                "AddEntity",
+                vec![],
+                first(
+                    "add_entity",
+                    json!({"kind": "thing", "handle": "gamma", "name": "Gamma",
                        "source": "user-named", "parent": "thing:gamma"}),
-            ),
-            None,
-        ),
-        row(
-            "RenameEntity",
-            vec![gamma()],
-            first(
-                "rename_entity",
-                json!({"handle": "thing:gamma", "to": "thing:gamma", "parent": "thing:gamma"}),
-            ),
-            None,
-        ),
+                ),
+                Some(json!("thing:gamma")),
+            )
+        },
+        Row {
+            candidates: &["thing:gamma"],
+            ..row(
+                "RenameEntity",
+                vec![gamma()],
+                first(
+                    "rename_entity",
+                    json!({"handle": "thing:gamma", "to": "thing:gamma", "parent": "thing:gamma"}),
+                ),
+                Some(json!("thing:gamma")),
+            )
+        },
         row(
             "UpdateEntity",
             vec![gamma()],
@@ -84,7 +90,7 @@ fn call_rows() -> Vec<Row> {
                 "update_entity",
                 json!({"handle": "thing:gamma", "reviewed": true}),
             ),
-            None,
+            Some(json!("thing:gamma")),
         ),
         row(
             "MarkReviewedInBulk",
@@ -93,18 +99,13 @@ fn call_rows() -> Vec<Row> {
                 "update_entity",
                 json!({"handle": "thing:gamma,thing:theta"}),
             ),
-            None,
+            Some(json!("thing:gamma,thing:theta")),
         ),
-        row(
-            "RefusesAHandWrittenReviewStamp",
-            vec![gamma()],
-            first(
-                "capture",
-                json!({"subject": "thing:gamma", "content": "looked over",
-                       "sets": {"defragged_at": "2026-01-01T00:00:00Z"}}),
-            ),
-            None,
-        ),
+        // `RefusesAHandWrittenReviewStamp` (`memory/review.rs`) has no row: no
+        // caller can get it. `capture`, `update_fact`, `add_entity` and
+        // `update_entity` call `drop_read_keys` (`memory/placement_gate.rs`)
+        // before the guard, and `copied_read_key` in the domain's
+        // `memory/validation.rs` drops each key that the guard looks for.
         row(
             "RefusesAHandWrittenDueMoment",
             vec![gamma()],
@@ -113,7 +114,7 @@ fn call_rows() -> Vec<Row> {
                 json!({"subject": "thing:gamma", "content": "when it is due",
                        "sets": {"due_on": "2026-01-01"}}),
             ),
-            None,
+            Some(json!("thing:gamma")),
         ),
     ]
 }

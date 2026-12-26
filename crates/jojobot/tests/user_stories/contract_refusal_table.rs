@@ -140,7 +140,11 @@ async fn check_row(row: Row) -> Result<(), String> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|c| c.as_str().or_else(|| c["id"].as_str()))
+        .filter_map(|c| {
+            c.as_str()
+                .or_else(|| c["id"].as_str())
+                .or_else(|| c["handle"].as_str())
+        })
         .collect();
     if candidates != row.candidates {
         wrong.push(format!("candidates are {}", answer["candidates"]));

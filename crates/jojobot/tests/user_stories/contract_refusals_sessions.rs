@@ -6,6 +6,7 @@
 use serde_json::{Value, json};
 
 use super::contract_refusal_table::{Call, Row, check, first, second};
+use super::dsl::Story;
 
 fn row(code: &'static str, needs: Vec<Call>, call: Call, attempted: Option<Value>) -> Row {
     Row {
@@ -26,9 +27,11 @@ fn session_rows() -> Vec<Row> {
     vec![
         row(
             "InvalidEntry",
-            vec![],
+            // The beat comes first: on a run with no record, the refused call
+            // starts one.
+            vec![a_beat()],
             first("journal", json!({"entry": "  "})),
-            None,
+            Some(json!("")),
         ),
         row(
             "SessionNothingToAmend",
@@ -52,13 +55,7 @@ fn session_rows() -> Vec<Row> {
                 "journal",
                 json!({"entry": "the kiln is cold", "sid": "sk-gamma"}),
             ),
-            None,
-        ),
-        row(
-            "Closed",
-            vec![a_beat(), first("wrap_session", json!({"story": "done"}))],
-            a_beat(),
-            None,
+            Some(json!("")),
         ),
         row(
             "BootingUnknown",
@@ -70,10 +67,22 @@ fn session_rows() -> Vec<Row> {
             fix_by: "retry",
             ..row(
                 "AskForCode",
-                vec![second(
-                    "start_here",
-                    json!({"bot": "otto", "ask_for_code": true, "sid": null}),
-                )],
+                vec![
+                    first(
+                        "add_entity",
+                        json!({"kind": "person", "handle": "milhouse", "name": "Milhouse",
+                               "source": "user-named", "root": true}),
+                    ),
+                    first(
+                        "capture",
+                        json!({"subject": "topic:instance", "content": "who runs this",
+                               "sets": {"operator": "person:milhouse"}}),
+                    ),
+                    second(
+                        "start_here",
+                        json!({"bot": "otto", "ask_for_code": true, "sid": null}),
+                    ),
+                ],
                 second(
                     "start_here",
                     json!({"bot": "otto", "ask_for_code": true, "sid": null}),
@@ -87,4 +96,28 @@ fn session_rows() -> Vec<Row> {
 #[tokio::test]
 async fn every_refusal_about_a_session_answers_from_outside() {
     check(session_rows()).await;
+}
+
+/// **`Closed` needs a run that went quiet**, which is a restart on a later day
+/// and so no row of the table. The server runs on the lease an instance has.
+#[tokio::test]
+async fn a_key_of_a_run_that_went_quiet_is_closed() {
+    let (story, one) = Story::begin_with_session("bot:otto").await;
+    one.call("journal", json!({"entry": "the kiln is cold"}))
+        .await;
+    let later = story
+        .restarted_on_the_real_lease_pretending_it_is("2099-01-01")
+        .await;
+    let probe = later.as_bot("bot:otto").await;
+    let before = later.log_events().await;
+    let answer = probe
+        .refusal_body(
+            "journal",
+            json!({"entry": "the kiln is hot", "sid": one.sid()}),
+        )
+        .await;
+    assert_eq!(answer["refusal_code"], "Closed", "{answer}");
+    assert_eq!(answer["fix_by"], "change", "{answer}");
+    assert_eq!(answer["wrote"], false, "{answer}");
+    assert_eq!(before, later.log_events().await, "{answer}");
 }
