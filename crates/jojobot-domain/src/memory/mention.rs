@@ -70,6 +70,46 @@ pub const MARK: &str = "@#";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KindsUnloaded;
 
+/// **What a render asks about the names a text holds**: a list of entities
+/// answers it, and so does the claims State, by key.
+pub trait Named {
+    /// The handle a stored badge reads as now, through any merge. `None` when
+    /// nothing wears it.
+    fn wearer(&self, badge: &str) -> Option<EntityId>;
+    /// Whether a typed handle, or a collection's numbering marker, is here.
+    fn holds(&self, handle: &EntityId) -> bool;
+}
+
+impl Named for [Entity] {
+    fn wearer(&self, badge: &str) -> Option<EntityId> {
+        wearing(self, badge).map(|e| e.id.clone())
+    }
+
+    fn holds(&self, handle: &EntityId) -> bool {
+        self.iter().any(|e| e.id == *handle)
+    }
+}
+
+impl Named for Vec<Entity> {
+    fn wearer(&self, badge: &str) -> Option<EntityId> {
+        self.as_slice().wearer(badge)
+    }
+
+    fn holds(&self, handle: &EntityId) -> bool {
+        self.as_slice().holds(handle)
+    }
+}
+
+impl Named for Roster {
+    fn wearer(&self, badge: &str) -> Option<EntityId> {
+        self.known.wearer(badge)
+    }
+
+    fn holds(&self, handle: &EntityId) -> bool {
+        self.known.holds(handle)
+    }
+}
+
 /// Every entity an author named in this text, in the order they wrote them.
 ///
 /// **Shape and kind only.** Whether the handle names anything is the caller's
@@ -143,7 +183,7 @@ pub fn resolved(
 /// ⛔️ **Neither is served bare.** A broken link that renders as ordinary text
 /// reads as a sentence that is complete, and the reader has no way to know the
 /// pointer is gone.
-pub fn rendered(kinds: &kinds::KindSet, text: &str, known: &[Entity]) -> String {
+pub fn rendered<N: Named + ?Sized>(kinds: &kinds::KindSet, text: &str, known: &N) -> String {
     rendered_mapped(kinds, text, known).0
 }
 
@@ -164,10 +204,10 @@ pub struct Piece {
 /// distance away. A caller that changes the served text and has to write the
 /// stored text uses the map to carry the change over without touching a stored
 /// byte outside it.
-pub fn rendered_mapped(
+pub fn rendered_mapped<N: Named + ?Sized>(
     kinds: &kinds::KindSet,
     text: &str,
-    known: &[Entity],
+    known: &N,
 ) -> (String, Vec<Piece>) {
     rendered_mapped_beside(kinds, text, Beside::Nothing, known)
 }
@@ -215,11 +255,11 @@ impl Beside<'_> {
 
 /// [`rendered_mapped`] for one field of a claim, with the code decided beside the
 /// other field.
-pub fn rendered_mapped_beside(
+pub fn rendered_mapped_beside<N: Named + ?Sized>(
     kinds: &kinds::KindSet,
     text: &str,
     beside: Beside<'_>,
-    known: &[Entity],
+    known: &N,
 ) -> (String, Vec<Piece>) {
     rewrite_mapped_in(text, &beside.code_in(text), |at, in_code| {
         if text[at..].starts_with(MARK) {
@@ -228,8 +268,8 @@ pub fn rendered_mapped_beside(
                 return None;
             }
             let end = at + MARK.len() + badge.len();
-            return Some(match wearing(known, badge) {
-                Some(entity) => (format!("@{}", entity.id.as_str()), end),
+            return Some(match known.wearer(badge) {
+                Some(id) => (format!("@{id}"), end),
                 None => (format!("{MARK}{badge} {GONE}"), end),
             });
         }
@@ -239,7 +279,7 @@ pub fn rendered_mapped_beside(
         let Attempt::Mention(handle, end) = mention_at(kinds, text, at, known) else {
             return None;
         };
-        match known.iter().any(|e| e.id == handle) {
+        match known.holds(&handle) {
             // It reads as a link and it names something that is here. Nothing
             // to say: marking it would be reporting damage that is not there.
             true => None,
@@ -664,11 +704,11 @@ pub fn resolved_words(
 
 /// [`rendered`] for a claim's words: what a reader sees of the content and of the
 /// details, with what is code decided over both as one text.
-pub fn rendered_words(
+pub fn rendered_words<N: Named + ?Sized>(
     kinds: &kinds::KindSet,
     content: &str,
     details: Option<&str>,
-    known: &[Entity],
+    known: &N,
 ) -> (String, Option<String>) {
     match words_joined(content, details) {
         Some(text) => words_split(rendered(kinds, &text, known)),
@@ -773,7 +813,7 @@ pub fn bound_expression(text: &str, known: &Roster) -> Result<String, super::Mem
 /// handle its thing wears today. A badge nothing wears stays as it is, so the
 /// expression still reads and matches nothing rather than naming a thing that
 /// is not there.
-pub fn unbound_expression(text: &str, known: &[Entity]) -> String {
+pub fn unbound_expression<N: Named + ?Sized>(text: &str, known: &N) -> String {
     // Only the stored mark is read here, and the mark is jojobot's own, so it is
     // read inside code as well (rule 450, 2176).
     rewrite(text, |at, _in_code| {
@@ -784,8 +824,8 @@ pub fn unbound_expression(text: &str, known: &[Entity]) -> String {
         if badge.is_empty() {
             return None;
         }
-        let entity = wearing(known, badge)?;
-        Some((entity.id.to_string(), at + MARK.len() + badge.len()))
+        let id = known.wearer(badge)?;
+        Some((id.to_string(), at + MARK.len() + badge.len()))
     })
 }
 
@@ -862,10 +902,10 @@ pub(crate) fn doc_texts<'a>(
 /// **A claim's text as a reader is served it**: its words rendered, and its fields.
 /// The one rendering, shared by the layer over a store and by the claims State's
 /// reads, so the two cannot serve a claim differently.
-pub(crate) fn render_fact_for_reader(
+pub(crate) fn render_fact_for_reader<N: Named + ?Sized>(
     kinds: &kinds::KindSet,
     fact: &mut super::Fact,
-    known: &[Entity],
+    known: &N,
     declared: &[super::types::DeclaredType],
 ) {
     (fact.content, fact.details) =
@@ -879,10 +919,10 @@ pub(crate) fn render_fact_for_reader(
 /// Used over a fact's own fields and over the folded fields a scan carries.
 /// [`Reads::fields`](crate::log::claims::Reads::fields) unbinds the same keys at its own
 /// door, so a thing's fields read the same by either.
-pub(crate) fn render_fields_for_reader(
+pub(crate) fn render_fields_for_reader<N: Named + ?Sized>(
     kinds: &kinds::KindSet,
     fields: &mut std::collections::BTreeMap<String, String>,
-    known: &[Entity],
+    known: &N,
     declared: &[super::types::DeclaredType],
 ) {
     for (key, value) in fields.iter_mut() {
@@ -900,20 +940,20 @@ pub(crate) fn render_fields_for_reader(
 }
 
 /// **The note a field write carries, as a reader is served it.**
-pub(crate) fn render_write_note(
+pub(crate) fn render_write_note<N: Named + ?Sized>(
     kinds: &kinds::KindSet,
     write: &mut super::FieldWrite,
-    known: &[Entity],
+    known: &N,
 ) {
     if let Some(note) = &write.note {
         write.note = Some(rendered(kinds, note, known));
     }
 }
 
-pub(crate) fn render_backing_for_reader(
+pub(crate) fn render_backing_for_reader<N: Named + ?Sized>(
     kinds: &kinds::KindSet,
     backing: &mut std::collections::BTreeMap<String, super::FieldBacking>,
-    known: &[Entity],
+    known: &N,
 ) {
     for held in backing.values_mut() {
         if let Some(note) = &held.note {
@@ -933,10 +973,10 @@ pub mod testing {
 }
 
 /// **One wording of a claim, as a reader is served it.**
-pub(crate) fn render_claim_write(
+pub(crate) fn render_claim_write<N: Named + ?Sized>(
     kinds: &kinds::KindSet,
     write: &mut super::ClaimWrite,
-    known: &[Entity],
+    known: &N,
 ) {
     #[cfg(any(test, feature = "testing"))]
     testing::CLAIM_WRITES_RENDERED.with(|n| n.set(n.get() + 1));
@@ -946,10 +986,10 @@ pub(crate) fn render_claim_write(
 
 /// **The page a version of a thing held, as a reader is served it.** Names and
 /// aliases are text a caller wrote as is, and stay.
-pub(crate) fn render_version_prose(
+pub(crate) fn render_version_prose<N: Named + ?Sized>(
     kinds: &kinds::KindSet,
     version: &mut super::EntityVersion,
-    known: &[Entity],
+    known: &N,
 ) {
     if let Some(snapshot) = &mut version.snapshot {
         snapshot.prose = rendered(kinds, &snapshot.prose, known);
@@ -958,7 +998,11 @@ pub(crate) fn render_version_prose(
 
 /// **The reason an archived thing was archived for, as a reader is served it.** It
 /// is free text a caller wrote and carries mentions like any other.
-pub(crate) fn render_archive_reason(kinds: &kinds::KindSet, entity: &mut Entity, known: &[Entity]) {
+pub(crate) fn render_archive_reason<N: Named + ?Sized>(
+    kinds: &kinds::KindSet,
+    entity: &mut Entity,
+    known: &N,
+) {
     if let Some(archived) = entity.archived.as_mut() {
         archived.reason = rendered(kinds, &archived.reason, known);
     }
@@ -966,9 +1010,9 @@ pub(crate) fn render_archive_reason(kinds: &kinds::KindSet, entity: &mut Entity,
 
 /// **A thing's fields as `fields` serves them**: each value of a key declared to hold
 /// an expression is unbound, and no other value changes.
-pub(crate) fn unbind_fields_for_reader(
+pub(crate) fn unbind_fields_for_reader<N: Named + ?Sized>(
     fields: &mut std::collections::BTreeMap<String, String>,
-    known: &[Entity],
+    known: &N,
     declared: &[super::types::DeclaredType],
 ) {
     for (key, value) in fields.iter_mut() {
@@ -980,10 +1024,10 @@ pub(crate) fn unbind_fields_for_reader(
 
 /// **A whole document as a reader is served it**: its page, its folded fields and
 /// every claim on it.
-pub(crate) fn render_scan_for_reader(
+pub(crate) fn render_scan_for_reader<N: Named + ?Sized>(
     kinds: &kinds::KindSet,
     doc: &mut super::search::DocScan,
-    known: &[Entity],
+    known: &N,
     declared: &[super::types::DeclaredType],
 ) {
     doc.prose = rendered(kinds, &doc.prose, known);
@@ -1148,8 +1192,7 @@ pub fn rendered_reason_in(
         return Ok(reason.to_string());
     }
     let kinds = state.kind_set();
-    let known = roster::known_from(state, &[reason]);
-    Ok(rendered(&kinds, reason, &known))
+    Ok(rendered(&kinds, reason, state))
 }
 
 /// **Claims a write hands back, rendered as a reader is served them**: the names their
@@ -1162,14 +1205,9 @@ pub fn rendered_facts_in(
         return Ok(());
     }
     let declared = state.declared_types_shared();
-    let texts: Vec<&str> = facts
-        .iter()
-        .flat_map(|fact| fact_texts(fact, &declared))
-        .collect();
     let kinds = state.kind_set();
-    let known = roster::known_from(state, &texts);
     for fact in facts {
-        render_fact_for_reader(&kinds, fact, &known, &declared);
+        render_fact_for_reader(&kinds, fact, state, &declared);
     }
     Ok(())
 }

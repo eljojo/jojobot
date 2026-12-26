@@ -8,8 +8,63 @@ use std::collections::BTreeSet;
 
 use super::super::State;
 use crate::log::ObjectId;
+use crate::memory::mention::Named;
 use crate::memory::numbered::numbered_handle;
 use crate::memory::{Entity, EntityId, Names, Wanted};
+
+/// **The names a read renders with, asked of the State by key.** It answers as
+/// the listing does: a handle is here when some row wears it as its own.
+impl Named for State {
+    fn wearer(&self, badge: &str) -> Option<EntityId> {
+        let worn = ObjectId(badge.to_string());
+        if self
+            .objects
+            .get(&worn)?
+            .metadata
+            .get("badge")
+            .map(String::as_str)
+            != Some(badge)
+        {
+            return None;
+        }
+        let own = self.own_handle_of(&worn)?;
+        let mut at = &worn;
+        let mut visited: BTreeSet<&ObjectId> = BTreeSet::new();
+        while let Some(next) = self.redirects.get(at) {
+            // A row whose forwarding loops reads as itself.
+            if !visited.insert(at) {
+                return Some(own);
+            }
+            at = next;
+        }
+        Some(self.own_handle_of(at).unwrap_or(own))
+    }
+
+    fn holds(&self, handle: &EntityId) -> bool {
+        let wears = |object: &ObjectId, spelling: &str| {
+            self.objects.contains_key(object) && self.own_handle_str(object) == Some(spelling)
+        };
+        if let Some(collection) = handle.as_str().strip_suffix("/#") {
+            return self.addresses.get(collection).is_some_and(|object| {
+                wears(object, collection)
+                    && !self.redirects.contains_key(object)
+                    && !self.objects[object].archived
+                    && self.numbers_by(object).is_some()
+            });
+        }
+        if self
+            .wearer_of(&handle.0)
+            .is_some_and(|object| wears(object, &handle.0))
+        {
+            return true;
+        }
+        // A handle a stored row gave up is the build's again.
+        let supplied = super::super::import::supply_identity(&handle.0);
+        !self.addresses.contains_key(&handle.0)
+            && self.is_supplied(&supplied)
+            && wears(&supplied, &handle.0)
+    }
+}
 
 impl State {
     /// **What a set of texts asks for, as the renderers take it**: see [`Names`].

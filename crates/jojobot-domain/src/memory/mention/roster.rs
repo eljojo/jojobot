@@ -315,13 +315,13 @@ pub(super) fn mention_among(
 }
 
 /// [`mention_among`] over a roster.
-pub(super) fn mention_at(
+pub(super) fn mention_at<N: super::Named + ?Sized>(
     kinds: &crate::memory::kinds::KindSet,
     text: &str,
     at: usize,
-    known: &[Entity],
+    known: &N,
 ) -> Attempt {
-    mention_among(kinds, text, at, &|id| known.iter().any(|e| e.id == *id))
+    mention_among(kinds, text, at, &|id| known.holds(id))
 }
 
 /// **The entities a claim's served words name**, for a walk over the graph. The

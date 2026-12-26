@@ -28,7 +28,7 @@ fn refuse_forged(text: &[&str]) -> Result<(), SessionError> {
 /// names nothing reads back as `@handle (no such handle)` and a handle renamed
 /// since reads back as the new one: the words come back different from the words
 /// sent. A caller that must recognise an entry it wrote compares with this, made
-/// of the two steps [`Mentioning`] takes on a write and on a read.
+/// of the two steps the session verbs take on a write and on a read.
 pub fn as_read(reads: &crate::log::claims::Reads, text: &str) -> Result<String, SessionError> {
     let store = |e: crate::memory::MemoryError| SessionError::Store(e.to_string());
     reads
@@ -36,14 +36,12 @@ pub fn as_read(reads: &crate::log::claims::Reads, text: &str) -> Result<String, 
             let for_write = mention::roster_from(claims, &[text], Default::default());
             let stored = mention::resolved(&for_write.kinds, text, &for_write.known)
                 .map_err(|_| SessionError::KindsNeverLoaded)?;
-            let for_read = mention::known_from(claims, &[stored.as_str()]);
-            Ok(mention::rendered(&for_write.kinds, &stored, &for_read))
+            Ok(mention::rendered(&for_write.kinds, &stored, claims))
         })
         .map_err(store)?
 }
 
 /// **The text as it is stored**: each mention resolved to the badge its row wears.
-/// The twin of what [`Mentioning`] did on a write, over the claims State.
 pub fn stored_in(claims: &crate::log::claims::State, text: &str) -> Result<String, SessionError> {
     refuse_forged(&[text])?;
     let roster = mention::roster_from(claims, &[text], Default::default());
@@ -54,8 +52,7 @@ pub fn stored_in(claims: &crate::log::claims::State, text: &str) -> Result<Strin
 /// **The text as a reader sees it**: each stored mention becomes the handle its
 /// badge answers to today. Text that fails to read is served as stored.
 pub fn rendered_in(claims: &crate::log::claims::State, text: &str) -> String {
-    let roster = mention::roster_from(claims, &[text], Default::default());
-    mention::rendered(&roster.kinds, text, &roster.known)
+    mention::rendered(&claims.kind_set(), text, claims)
 }
 
 /// **A run as a reader sees it**: its focus and every entry rendered.
