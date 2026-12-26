@@ -7,6 +7,7 @@
 
 use serde_json::{Value, json};
 
+use super::chain_of_trust::{an_instance_with_an_operator, ask_and_read};
 use super::chart::reporting_to;
 use super::dsl::{Session, Story};
 
@@ -126,14 +127,25 @@ async fn a_run_taken_over_twice_tells_both_earlier_keys_why() {
     let third = story.session_resuming("bot:gamma", &second).await;
     let probe = story.as_bot("bot:otto").await;
 
+    let mut moments = Vec::new();
     for old in [&first, &second] {
         let refused = probe
             .refused("recall", json!({"subject": "bot:gamma", "sid": old.sid()}))
             .await;
         refused.says(first.run()).never_says(old.sid());
         assert!(refused.json()["in_flight"].is_object(), "{}", refused.raw());
+        let moment = refused
+            .raw()
+            .split(|c: char| !(c.is_ascii_digit() || "-:.TZ".contains(c)))
+            .find_map(|word| word.trim_end_matches('.').parse::<jiff::Timestamp>().ok())
+            .unwrap_or_else(|| panic!("the refusal says when: {}", refused.raw()));
+        moments.push(moment);
         assert_eq!(standing(&probe, old.sid()).await, "gone");
     }
+    assert!(
+        moments[0] < moments[1],
+        "each key has its own moment: {moments:?}"
+    );
     assert_eq!(standing(&probe, third.sid()).await, "held");
 
     third.call("wrap_session", json!({"story": "done"})).await;
@@ -288,4 +300,178 @@ async fn the_weeks_of_a_bot_read_the_same_after_a_restart() {
 
     let again = later.restarted_pretending_it_is("2026-10-14").await;
     assert_eq!(weeks(&again).await, read);
+}
+
+/// **A run that lost its role cannot journal, and its memory writes and its mail
+/// still land.** The write check asks only whether a run is quiet or wrapped.
+#[tokio::test]
+async fn a_run_that_lost_its_role_still_writes_memory_and_mail() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session().await.asking_whole();
+    an_instance_with_an_operator(&s).await;
+    s.add("bot:gamma", "Gamma").await;
+    s.add("bot:delta", "Delta").await;
+    s.add("topic:widgets", "Widgets").await;
+    let claim = json!({"bot": "gamma", "brief": true, "claim": "carpool", "resume": "new"});
+    let (_, holder) = story.call("start_here", claim.clone()).await;
+    let holder = holder.expect("a run");
+    holder.journal("holding").await;
+
+    let (challenge, code) = ask_and_read(&story, "gamma").await;
+    let mut with_code = claim;
+    with_code["challenge"] = challenge.into();
+    with_code["code"] = code.into();
+    let (_, taker) = story.call("start_here", with_code).await;
+    let taker = taker.expect("the coded boot hands back a run");
+
+    holder
+        .refused("journal", json!({"entry": "still here"}))
+        .await
+        .says(taker.run());
+    holder
+        .call(
+            "capture",
+            json!({"subject": "topic:widgets", "content": "written after losing the role"}),
+        )
+        .await;
+    holder
+        .call(
+            "post_message",
+            json!({"to": "bot:delta", "body": "sent after losing the role"}),
+        )
+        .await;
+
+    s.call("recall", json!({"subject": "topic:widgets", "facts": true}))
+        .await
+        .says("written after losing the role");
+    story
+        .as_bot("bot:delta")
+        .await
+        .call("read_mailbox", json!({}))
+        .await
+        .says("sent after losing the role");
+}
+
+/// The run names one list of runs holds.
+fn names(listed: &Value) -> Vec<&str> {
+    listed["runs"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a list of runs: {listed}"))
+        .iter()
+        .filter_map(|run| run["run"].as_str())
+        .collect()
+}
+
+/// **A folded bot's runs stay its own.** The survivor's list and board leave them
+/// out and its weeks count them. The calls of a run that is still going are not
+/// counted, and the number of runs another bot is shown is one bot's, not the sum.
+#[tokio::test]
+async fn a_folded_bots_runs_are_in_the_survivors_weeks_and_not_in_its_list() {
+    let story = Story::begin_pretending_it_is("bot:otto", "2026-10-07").await;
+    let s = story.session().await;
+    s.add("bot:lisa", "Lisa").await;
+    s.add("bot:marge", "Marge").await;
+    let mut lisa = Vec::new();
+    for _ in 0..2 {
+        let run = story.as_bot("bot:lisa").await;
+        run.journal("working").await;
+        lisa.push(run);
+    }
+    let mut marge = Vec::new();
+    for _ in 0..3 {
+        let run = story.as_bot("bot:marge").await;
+        run.journal("working").await;
+        marge.push(run);
+    }
+    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+        .await;
+    let going = &lisa[1];
+    going.journal("still going").await;
+    going.journal("and again").await;
+    story.settle_counts().await;
+
+    let listed = marge[0].call("list_runs", json!({})).await.json();
+    let held = names(&listed);
+    assert!(
+        marge.iter().all(|run| held.contains(&run.run())),
+        "{listed}"
+    );
+    assert!(
+        lisa.iter().all(|run| !held.contains(&run.run())),
+        "{listed}"
+    );
+    let (offer, _) = story
+        .call("start_here", json!({"bot": "marge", "brief": true}))
+        .await;
+    offer.says(marge[0].run());
+    for run in &lisa {
+        offer.never_says(run.run());
+    }
+
+    let weeks = marge[0]
+        .call(
+            "recall",
+            json!({"view": "usage", "inputs": {"bot": "bot:marge"}}),
+        )
+        .await
+        .json();
+    let fields = &weeks["objects"][0]["fields"];
+    assert_eq!(fields["runs"], "5", "{weeks}");
+    assert_eq!(fields["calls_journal"], "5", "{weeks}");
+
+    let browsed = s
+        .call("recall", json!({"kind": "session", "parent": "bot:marge"}))
+        .await
+        .json();
+    let shown = browsed["withheld"].as_u64();
+    assert!(shown == Some(2) || shown == Some(3), "{browsed}");
+}
+
+/// **The wanted difference, first half: a run of a folded bot answers under the
+/// folded name until a restart.** Card 9 makes it the present name at once, so
+/// the first assertion changes there and the second does not.
+#[tokio::test]
+async fn a_run_of_a_folded_bot_keeps_the_folded_name_until_a_restart() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:lisa", "Lisa").await;
+    s.add("bot:marge", "Marge").await;
+    s.add("bot:delta", "Delta").await;
+    let run = story.as_bot("bot:lisa").await;
+    run.journal("working").await;
+    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+        .await;
+    let post = json!({"to": "bot:delta", "body": "from the folded run"});
+
+    let live = run.call("post_message", post.clone()).await.json();
+    assert_eq!(live["sender"], "bot:lisa", "{live}");
+
+    let again = story.restarted().await;
+    let run = again.session_carried_from(&run).await;
+    let restarted = run.call("post_message", post).await.json();
+    assert_eq!(restarted["sender"], "bot:marge", "{restarted}");
+}
+
+/// **The wanted difference, second half: a replaced key names the old handle
+/// after a rename, until a restart.** Card 9 names the present one at once.
+#[tokio::test]
+async fn a_replaced_key_names_the_old_handle_after_a_rename_until_a_restart() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let first = story.as_bot("bot:gamma").await;
+    first.journal("working").await;
+    let _second = story.session_resuming("bot:gamma", &first).await;
+    s.call(
+        "rename_entity",
+        json!({"handle": "bot:gamma", "to": "bot:epsilon"}),
+    )
+    .await;
+    let ask = json!({"subject": "bot:otto", "sid": first.sid()});
+
+    let live = s.refused("recall", ask.clone()).await.json();
+    assert_eq!(live["in_flight"]["bot"], "bot:gamma", "{live}");
+
+    let again = story.restarted().await;
+    let probe = again.as_bot("bot:otto").await;
+    let restarted = probe.refused("recall", ask).await.json();
+    assert_eq!(restarted["in_flight"]["bot"], "bot:epsilon", "{restarted}");
 }
