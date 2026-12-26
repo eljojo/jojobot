@@ -699,6 +699,33 @@ impl Story {
             .collect()
     }
 
+    /// **What the store holds, as text**: every member of the log, and the
+    /// snapshot a process would leave on it now.
+    pub async fn stored_text(&self) -> (String, String) {
+        use jojobot_domain::log::{LogStore, Position};
+        let World::Log(log) = &self.world;
+        let members = log
+            .read_from(Position(0), usize::MAX)
+            .await
+            .expect("the log is read")
+            .iter()
+            .flat_map(|batch| batch.members())
+            .map(|member| String::from_utf8_lossy(member).into_owned())
+            .collect::<Vec<_>>()
+            .join("\n");
+        jojobot_adapters::log_snapshot::take_snapshot(log, jiff::Timestamp::now())
+            .await
+            .expect("a snapshot is taken");
+        let snapshot = log
+            .load_snapshot()
+            .await
+            .expect("the snapshot is read")
+            .expect("a snapshot stands");
+        let state =
+            zstd::stream::decode_all(&snapshot.blob[..]).expect("the snapshot decompresses");
+        (members, String::from_utf8_lossy(&state).into_owned())
+    }
+
     /// **A second server over the same stores on the real clock**, whose index
     /// is built from what the stores now hold. The handles of the first server
     /// address nothing here.

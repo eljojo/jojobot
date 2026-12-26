@@ -980,6 +980,48 @@ async fn a_compaction_report_whose_total_failed_is_sent_again_and_marks_the_run_
     assert_eq!(marks().await, 1);
 }
 
+/// The report's answer hands the run its own key. The id stores the answer, so
+/// the key must not be in what it stores.
+#[tokio::test]
+async fn a_stored_compaction_answer_holds_no_key() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let run = story.as_bot("bot:gamma").await;
+    run.journal("opened the run").await;
+    let args = json!({ "compacted": true, "brief": true, "request_id": "compaction-1" });
+
+    let first = run.call("start_here", args.clone()).await.json();
+    let key = first["session"]["sid"]
+        .as_str()
+        .expect("the caller is handed its key")
+        .to_string();
+
+    let (log, snapshot) = story.stored_text().await;
+    // What the absences rest on: both texts hold the stored answer's id.
+    assert!(log.contains("compaction-1"), "the log holds the id");
+    assert!(
+        snapshot.contains("compaction-1"),
+        "the snapshot holds the id"
+    );
+    assert!(!log.contains(&key), "the log holds the key {key}");
+    assert!(!snapshot.contains(&key), "the snapshot holds the key {key}");
+
+    // The run that sent the id and another run of the same bot are both answered
+    // from what is stored.
+    let other = story.as_bot("bot:gamma").await;
+    for sender in [&run, &other] {
+        let answer = sender.call("start_here", args.clone()).await;
+        let repeat = answer.json();
+        assert_eq!(repeat["repeat"], true, "{repeat}");
+        assert_eq!(
+            repeat["session"]["run"], first["session"]["run"],
+            "{repeat}"
+        );
+        assert!(repeat["session"]["sid"].is_null(), "{repeat}");
+        assert!(!repeat.to_string().contains(&key), "{repeat}");
+    }
+}
+
 #[tokio::test]
 async fn an_edit_that_ends_what_is_owed_is_written_whole_by_sending_it_again() {
     let (story, s) = Story::begin_with_session("bot:otto").await;

@@ -290,6 +290,7 @@ impl Jojobot {
                 if let Some(result) = kept.as_mut() {
                     crate::held::without_notice(result);
                     without_resume_marks(result);
+                    without_key(result);
                 }
                 if let Some(result) = &kept
                     && let Ok(receipt) = serde_json::to_string(result)
@@ -310,6 +311,7 @@ impl Jojobot {
             };
             if let Some(result) = kept.as_mut() {
                 crate::held::without_notice(result);
+                without_key(result);
             }
             if let Some(result) = &kept
                 && let Ok(receipt) = serde_json::to_string(result)
@@ -362,6 +364,31 @@ fn without_resume_marks(result: &mut CallToolResult) {
         object.remove(key);
     }
     *block = ContentBlock::text(body.to_string());
+}
+
+/// **A stored receipt holds no session key.** The answer to a compaction report
+/// hands the caller a key, and the receipt goes into the log and the snapshot.
+fn without_key(result: &mut CallToolResult) {
+    let Some(block) = result.content.first_mut() else {
+        return;
+    };
+    let Some(text) = block.as_text() else {
+        return;
+    };
+    let Ok(mut body) = serde_json::from_str::<Value>(&text.text) else {
+        return;
+    };
+    if drop_key(&mut body) {
+        *block = ContentBlock::text(body.to_string());
+    }
+}
+
+/// Take the session key out of an answer's body. Says whether it held one.
+fn drop_key(body: &mut Value) -> bool {
+    body.get_mut("session")
+        .and_then(Value::as_object_mut)
+        .and_then(|session| session.remove("sid"))
+        .is_some()
 }
 
 /// **The answer to a call whose id holds parts the former writer left.** A claim, its
@@ -478,7 +505,7 @@ fn replay(stored: &Stored, verb: &str, digest: &str) -> CallToolResult {
                 .and_then(|text| serde_json::from_str::<Value>(&text.text).ok())?;
             body.is_object().then_some((result, body))
         });
-    let (mut result, body) = match kept {
+    let (mut result, mut body) = match kept {
         Some(kept) => kept,
         None => {
             let landed = serde_json::from_str::<Value>(&stored.landed)
@@ -491,6 +518,9 @@ fn replay(stored: &Stored, verb: &str, digest: &str) -> CallToolResult {
             (CallToolResult::success(Vec::new()), body)
         }
     };
+    // **A repeat hands out no key**, whoever sends it: another run of the bot may
+    // send the id, and an answer stored by an earlier build can still hold one.
+    drop_key(&mut body);
     // The saved receipt is the core, and the marks are layers beside it.
     let mut body =
         crate::answer::compose::beside_saved(body, replay_marker_layers(stored, verb, digest));
@@ -697,6 +727,27 @@ mod tests {
         assert_eq!(body["receipt_kept"], false);
         assert_eq!(body["status"], "landed");
         assert_eq!(body["landed"]["address"], "person:milhouse#f1");
+    }
+
+    /// **An answer stored with a key is repeated without it**, as text and as
+    /// structured content.
+    #[test]
+    fn a_repeat_of_an_answer_stored_with_a_key_hands_out_none() {
+        let kept = serde_json::to_string(&CallToolResult::success(vec![ContentBlock::text(
+            r#"{"session":{"run":"jm7z","sid":"sk-held"}}"#,
+        )]))
+        .expect("a receipt");
+        for structured in [false, true] {
+            let CallToolResponse::Complete(served) = crate::answer::finish_replay(
+                replay(&stored(Some(&kept)), "capture", &digest_of("{}")),
+                structured,
+            ) else {
+                panic!("a repeat is a completed call");
+            };
+            let served = serde_json::to_string(&served).expect("an answer");
+            assert!(served.contains("jm7z"), "{served}");
+            assert!(!served.contains("sk-held"), "{served}");
+        }
     }
 
     /// **A missing receipt has two causes and the note names both.** A client that
