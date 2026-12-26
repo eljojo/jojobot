@@ -269,12 +269,12 @@ async fn an_alias_and_its_canonical_name_are_one_call_under_a_request_id() {
     assert!(again.get("arguments_differed").is_none(), "{again}");
 }
 
-/// **A blank `sid` on a read is judged as a key that addresses nothing.**
+/// **A blank `sid` on a read is a call with no key.** The read is served.
 #[tokio::test]
-async fn a_blank_sid_on_a_read_is_refused() {
+async fn a_blank_sid_on_a_read_is_served_as_a_call_with_no_key() {
     let (_story, s) = two_topics().await;
     let answer = s
         .attempt("recall", json!({"subject": TOPIC, "sid": ""}))
         .await;
-    assert_eq!(answer["status"], "blocked", "{answer}");
+    assert_eq!(answer["objects"][0]["handle"], TOPIC, "{answer}");
 }
