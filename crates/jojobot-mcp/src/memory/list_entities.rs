@@ -203,6 +203,76 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn inventory_renders_only_a_ceiling_prefix_and_keeps_the_eager_answer() {
+        use super::super::wire::ENTITY_RENDERS;
+        use crate::answer::compose::Budget;
+
+        let jojobot = handler();
+        for handle in [
+            "person:bart",
+            "person:lisa",
+            "person:marge",
+            "person:homer",
+            "person:milhouse",
+            "person:nelson",
+            "person:ralph",
+        ] {
+            ensure(&jojobot, handle).await;
+        }
+        let mut entities = jojobot.reads.list_entities(None).unwrap();
+        entities.retain(Entity::browsable);
+        entities.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+        for ceiling in [20, 1500, 100_000] {
+            for offset in [0, 2, 20] {
+                let budget = Budget {
+                    layers: 2400,
+                    ceiling,
+                };
+                let all: Vec<_> = entities.iter().skip(offset).map(entity_json).collect();
+                let mut spent = 0;
+                let mut prefix = 0;
+                for item in &all {
+                    prefix += 1;
+                    spent += crate::answer::served_len(item);
+                    if spent > ceiling {
+                        break;
+                    }
+                }
+                crate::settings::CALL_BUDGET.scope(
+                    crate::settings::TokenSaving::with_budget(budget),
+                    ENTITY_RENDERS.scope(std::cell::Cell::new(0), async {
+                        let answer = jojobot.list_entities(Parameters(ListEntitiesArgs {
+                            kind: None, parent: None, offset: Some(offset as u32),
+                            sid: None, reship: None,
+                        })).await.unwrap();
+                        let renders = ENTITY_RENDERS.with(std::cell::Cell::get);
+                        let mut core = answer.core();
+                        core["count"] = all.len().into();
+                        let eager = Answer::new(core, vec![Layer::items(
+                            "entities", Kind::Core, Tier::High, "list_entities",
+                            Page { items: all.into_iter().map(PageItem::new).collect(), what: "entities", offset, limit: usize::MAX,
+                                total: entities.len(), not_shown: "not_shown", by_id: None },
+                        ).with_count("count")]);
+                        let actual = delivered(&jojobot, answer, None, "list_entities").await;
+                        let expected = delivered(&jojobot, eager, None, "list_entities").await;
+                        assert_eq!(actual, expected, "ceiling={ceiling}, offset={offset}");
+                        // **The listing is composed under the budget the dispatch sets**, with the
+                        // complete answer charged: under a ceiling no entity fits, the first one
+                        // ships whole and the answer says how far over it is.
+                        if ceiling == 20 && offset == 0 {
+                            assert_eq!(actual["entities"].as_array().map(Vec::len), Some(1), "{actual}");
+                            assert!(actual[crate::answer::compose::OVER_BUDGET_KEY].is_u64(), "{actual}");
+                            assert!(actual["not_shown"].is_object(), "{actual}");
+                        }
+                        assert!(renders <= prefix,
+                            "rendered {renders}, prefix {prefix}, ceiling={ceiling}, offset={offset}");
+                    }),
+                ).await;
+            }
+        }
+    }
+
     /// A `recall` call naming nothing but a subject — the direct door.
     fn of_subject(subject: &str) -> RecallArgs {
         RecallArgs {
@@ -289,41 +359,6 @@ mod tests {
             ids.contains(&"person:milhouse"),
             "a live entity is missing from the default read: {body}",
         );
-    }
-
-    /// **The listing is composed under the budget the dispatch sets**, with the
-    /// complete answer charged: under a ceiling no entity fits, the first one
-    /// ships whole and the answer says how far over it is.
-    #[tokio::test]
-    async fn a_listing_under_a_tiny_ceiling_serves_one_entity_and_says_it_is_over() {
-        use crate::answer::compose::{Budget, OVER_BUDGET_KEY};
-        let jojobot = handler();
-        ensure(&jojobot, "person:bart").await;
-        ensure(&jojobot, "person:milhouse").await;
-        let body = crate::settings::CALL_BUDGET
-            .scope(
-                crate::settings::TokenSaving::with_budget(Budget {
-                    layers: 2400,
-                    ceiling: 20,
-                }),
-                async {
-                    let answer = jojobot
-                        .list_entities(Parameters(ListEntitiesArgs {
-                            kind: None,
-                            parent: None,
-                            offset: None,
-                            sid: None,
-                            reship: None,
-                        }))
-                        .await
-                        .expect("list_entities ok");
-                    delivered(&jojobot, answer, None, "list_entities").await
-                },
-            )
-            .await;
-        assert_eq!(body["entities"].as_array().map(Vec::len), Some(1), "{body}");
-        assert!(body[OVER_BUDGET_KEY].is_u64(), "{body}");
-        assert!(body["not_shown"].is_object(), "{body}");
     }
 
     /// 🚨 **The listing accounts for what it excluded as archived** — the

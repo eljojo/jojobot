@@ -675,10 +675,17 @@ pub(crate) fn edge_json(edge: &Edge) -> serde_json::Value {
     body
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static ENTITY_RENDERS: std::cell::Cell<usize>;
+}
+
 /// An entity on the wire. `type` is the schema.org-flavored **name** for its
 /// kind (`Person`, `CreativeWork`, `Organization`); the lowercase kind token
 /// stays the input grammar and the handle's prefix.
 pub(crate) fn entity_json(entity: &Entity) -> serde_json::Value {
+    #[cfg(test)]
+    let _ = ENTITY_RENDERS.try_with(|count| count.set(count.get() + 1));
     let mut wire = serde_json::json!({
         "id": entity.id.as_str(),
         "type": type_name(entity.kind),
