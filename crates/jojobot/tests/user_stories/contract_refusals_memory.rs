@@ -171,7 +171,7 @@ fn entity_rows() -> Vec<Row> {
                 json!({"kind": "thing", "handle": "gamma/1", "name": "Gamma",
                        "source": "user-named", "root": true}),
             ),
-            None,
+            Some(json!("")),
         ),
         row(
             "UnknownEntity",
@@ -191,7 +191,7 @@ fn claim_rows() -> Vec<Row> {
                 "capture",
                 json!({"subject": "session:gamma", "content": "the rigging holds"}),
             ),
-            None,
+            Some(json!("")),
         ),
         row(
             "WeekOfUsageWritten",
@@ -200,7 +200,7 @@ fn claim_rows() -> Vec<Row> {
                 "capture",
                 json!({"subject": "usage:gamma", "content": "the rigging holds"}),
             ),
-            None,
+            Some(json!("usage:gamma")),
         ),
         row(
             "InvalidFact",
@@ -209,7 +209,7 @@ fn claim_rows() -> Vec<Row> {
                 "capture",
                 json!({"subject": "thing:gamma", "content": "the rigging\nholds"}),
             ),
-            None,
+            Some(json!("")),
         ),
         row(
             "InvalidEdge",
@@ -229,7 +229,7 @@ fn claim_rows() -> Vec<Row> {
                 json!({"subject": "thing:gamma", "content": "the rigging holds",
                        "provenance": "observation"}),
             ),
-            None,
+            Some(json!("")),
         ),
         Row {
             fix_by: "person",
@@ -240,7 +240,7 @@ fn claim_rows() -> Vec<Row> {
                     "update_fact",
                     json!({"address": "thing:gamma#f1", "provenance": "testimony"}),
                 ),
-                None,
+                Some(json!("")),
             )
         },
         row(
@@ -258,7 +258,7 @@ fn claim_rows() -> Vec<Row> {
                 "update_fact",
                 json!({"address": "thing:gamma#f1", "content": "the rigging is slack"}),
             ),
-            None,
+            Some(json!("")),
         ),
         row(
             "TestimonyRewritten",
@@ -276,7 +276,7 @@ fn claim_rows() -> Vec<Row> {
                 "update_fact",
                 json!({"address": "thing:gamma#f1", "standing": "settled"}),
             ),
-            None,
+            Some(json!("")),
         ),
         row(
             "ReceiptWithoutSettling",
@@ -285,7 +285,7 @@ fn claim_rows() -> Vec<Row> {
                 "update_fact",
                 json!({"address": "thing:gamma#f1", "receipt": {"check": "looked"}}),
             ),
-            None,
+            Some(json!("")),
         ),
         row(
             "InvalidAddress",
@@ -354,7 +354,7 @@ fn claim_rows() -> Vec<Row> {
                 "update_fact",
                 json!({"address": "thing:gamma#f1", "fields": {"colour": "blue"}}),
             ),
-            None,
+            Some(json!("colour")),
         ),
     ]
 }
@@ -395,12 +395,17 @@ fn marge_sets(key: &str, value: &str) -> Call {
 
 fn shape_rows() -> Vec<Row> {
     vec![
-        row("InvalidQuery", vec![], first("search", json!({})), None),
+        row(
+            "InvalidQuery",
+            vec![],
+            first("search", json!({})),
+            Some(json!("")),
+        ),
         row(
             "InvalidType",
             vec![],
             first("declare_type", json!({"name": "gadget", "fields": []})),
-            None,
+            Some(json!("")),
         ),
         row(
             "ShippedType",
@@ -409,7 +414,7 @@ fn shape_rows() -> Vec<Row> {
                 "declare_type",
                 json!({"name": "rhythm", "fields": [{"key": "colour"}]}),
             ),
-            None,
+            Some(json!("rhythm")),
         ),
         row(
             "BreaksType",
@@ -419,7 +424,7 @@ fn shape_rows() -> Vec<Row> {
                 json!({"kind": "project", "handle": "zeta", "name": "Zeta",
                        "source": "user-named", "root": true, "sets": {"columns": "alpha"}}),
             ),
-            None,
+            Some(json!("")),
         ),
         row(
             "RemapsShippedWord",
@@ -430,19 +435,19 @@ fn shape_rows() -> Vec<Row> {
                        "source": "user-named", "root": true,
                        "sets": {"status_word/done": "next"}}),
             ),
-            None,
+            Some(json!("")),
         ),
         row(
             "NotANumber",
             vec![numbering_topic()],
             member("gamma", "Gamma", "alpha"),
-            None,
+            Some(json!("")),
         ),
         row(
             "NumberTaken",
             vec![numbering_topic(), member("gamma", "Gamma", "1")],
             member("theta", "Theta", "1"),
-            None,
+            Some(json!("")),
         ),
     ]
 }
@@ -495,7 +500,7 @@ fn limit_rows() -> Vec<Row> {
                 json!({"subject": "bot:otto", "content": "check the sail",
                        "fields": {"starred": "true"}}),
             ),
-            None,
+            Some(json!("bot:otto")),
         ),
         row(
             "OverCapacity",
@@ -522,7 +527,7 @@ fn limit_rows() -> Vec<Row> {
                 "capture",
                 json!({"subject": "thread:zeta", "content": "it was replaced"}),
             ),
-            None,
+            Some(json!("thread:zeta")),
         ),
         row(
             "ClaimTooLarge",
@@ -532,7 +537,7 @@ fn limit_rows() -> Vec<Row> {
                 json!({"subject": "thing:gamma", "content": "the rigging holds",
                        "details": "kiln ".repeat(8000)}),
             ),
-            None,
+            Some(json!("thing:gamma")),
         ),
     ]
 }
