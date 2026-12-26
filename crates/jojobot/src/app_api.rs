@@ -289,6 +289,7 @@ pub async fn unstable_operation(
         received_at: state.clock.now().to_string(),
     };
     let app_id = app.id.clone();
+    let started = std::time::Instant::now();
     let answered = entry
         .run(Call {
             handler: ops.handler.clone(),
@@ -297,6 +298,19 @@ pub async fn unstable_operation(
             body,
         })
         .await;
+    if let Some(metrics) = &state.metrics {
+        use jojobot_mcp::observe::{CallEnd, CallObserver};
+        metrics.call_answered(
+            &format!("app_{}", entry.name()),
+            if matches!(&answered, Answer::Done(_)) {
+                CallEnd::Answered
+            } else {
+                CallEnd::Refused
+            },
+            "",
+            started.elapsed(),
+        );
+    }
     match answered {
         Answer::Done(view) => {
             tracing::info!(app = %app_id, operation, outcome = "done", "app call landed");

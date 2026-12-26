@@ -63,6 +63,7 @@ struct Served {
     writes: jojobot_domain::log::claims::Writes,
     mailboxes: Arc<jojobot_domain::log::mail::Mail>,
     session_log: jojobot_domain::log::sessions::Sessions,
+    metrics: Arc<jojobot::metrics::Metrics>,
     _stop: CancellationToken,
 }
 
@@ -89,6 +90,7 @@ async fn serve_over(
     // an app that asks the view `ready` meets the one a bot meets.
     let stack = support::log_stack::LogStack::boot(jojobot_domain::clock::Clock::default()).await;
     let mailboxes = stack.harness.mail.clone();
+    let metrics = Arc::new(jojobot::metrics::Metrics::new());
     let state = AppState {
         resource: format!("http://{addr}/mcp"),
         issuer: None,
@@ -119,7 +121,7 @@ async fn serve_over(
         clock: jojobot_domain::clock::Clock::default(),
         quiet_after: None,
         apps: Apps::new(apps),
-        metrics: None,
+        metrics: Some(metrics.clone()),
     };
     jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
     let _ = jojobot_mcp::seed::ensure_shipped_types(&state.writes).await;
@@ -173,6 +175,7 @@ async fn serve_over(
         writes,
         session_log: mailboxes.sessions(),
         mailboxes,
+        metrics,
         _stop: ct,
     }
 }
@@ -1525,4 +1528,88 @@ async fn unstable_mailbox_counts_agrees_with_the_board_over_processed_read_new_a
         (Some(2), Some(1)),
         "{counted}"
     );
+}
+
+#[tokio::test]
+async fn unstable_app_reads_reach_the_call_timer_and_its_100_ms_bucket() {
+    use tower::ServiceExt;
+    let (app, token) = enrolled(
+        "springfield-reader",
+        vec![op("recall", &[], &[]), op("mailbox_counts", &[], &[])],
+    );
+    let mut registry = Registry::shipped();
+    for name in ["recall", "mailbox_counts"] {
+        let entry = registry.get(name).unwrap().clone();
+        registry = registry.with(Entry::new(name, move |call| {
+            let entry = entry.clone();
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                entry.run(call).await
+            }
+        }));
+    }
+    let served = serve(vec![app], registry).await;
+    for (operation, body) in [
+        ("recall", json!({"subject": "work:beta"})),
+        ("mailbox_counts", json!({})),
+    ] {
+        let (status, view) = call(&served, &token, operation, body).await;
+        assert_eq!(status, 200, "{view}");
+    }
+    let (status, _) = call(&served, &token, "recall", json!({"unexpected": true})).await;
+    assert_eq!(status, 422);
+    let (status, _) = call(
+        &served,
+        &token,
+        "capture",
+        json!({"subject": "work:beta", "content": "Seen at the gate."}),
+    )
+    .await;
+    assert_eq!(status, 403);
+    let (status, _) = call(&served, &token, "caller_chosen", json!({})).await;
+    assert_eq!(status, 404);
+    let response = jojobot::metrics::router(
+        served.metrics.clone(),
+        jojobot::metrics::Ports {
+            clock: Default::default(),
+            sessions: served.session_log.clone(),
+            mailboxes: served.mailboxes.clone(),
+        },
+    )
+    .oneshot(
+        axum::http::Request::builder()
+            .uri("/metrics")
+            .body(axum::body::Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    for (verb, count) in [
+        ("app_recall", "2"),
+        ("app_mailbox_counts", "1"),
+        ("app_capture", "1"),
+    ] {
+        assert!(
+            text.lines().any(|line| line
+                == format!("jojobot_mcp_call_duration_seconds_count{{verb=\"{verb}\"}} {count}")),
+            "{verb}: {text}"
+        );
+    }
+    for verb in ["app_recall", "app_mailbox_counts"] {
+        assert!(
+            text.lines().any(
+                |line| line.starts_with("jojobot_mcp_call_duration_seconds_bucket{")
+                    && line.contains(&format!("verb=\"{verb}\""))
+                    && line.contains("le=\"0.1\"")
+                    && line.ends_with(" 0")
+            ),
+            "{verb}: {text}"
+        );
+    }
+    assert!(!text.contains("caller_chosen"), "{text}");
+    assert!(!text.contains("verb=\"recall\""), "{text}");
 }

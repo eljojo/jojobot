@@ -271,13 +271,13 @@ impl Metrics {
         let calls = Family::<VerbEnd, Counter>::default();
         registry.register(
             "jojobot_mcp_calls",
-            "MCP tool calls by verb and how they ended: answered, or refused with who fixes it",
+            "Tool and app operation calls by verb (app_ for app operations) and outcome",
             calls.clone(),
         );
         let call_duration: LabelHistogram<String> = Family::new_with_constructor(call_latency);
         registry.register(
             "jojobot_mcp_call_duration_seconds",
-            "Time an MCP tool call took to answer, by verb",
+            "Time a tool or app operation took to answer, by verb (app_ for app operations)",
             call_duration.clone(),
         );
         let recall_duration: LabelHistogram<&'static str> =
