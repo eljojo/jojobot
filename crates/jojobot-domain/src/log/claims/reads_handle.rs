@@ -266,10 +266,7 @@ impl Reads {
                     .ok_or_else(|| contradicted(&entity.id))?,
             );
         }
-        let kinds = state.kind_set();
-        for doc in &mut docs {
-            mention::render_scan_for_reader(&kinds, doc, state, &declared);
-        }
+        mention::serve_read(state, &mut docs);
         Ok(docs)
     }
 
@@ -288,7 +285,7 @@ impl Reads {
     ) -> Result<std::collections::BTreeMap<String, memory::FieldBacking>, MemoryError> {
         Self::served_from(state, entity, |state, object, declared| {
             let mut backing = state.backing(object, declared);
-            mention::render_backing_for_reader(&state.kind_set(), &mut backing, state);
+            mention::serve_read(state, backing.values_mut());
             Ok(backing)
         })
     }
@@ -408,12 +405,12 @@ impl Reads {
                 if let Some(doc) = scan.as_mut()
                     && had_content
                 {
-                    mention::render_scan_for_reader(&state.kind_set(), doc, state, declared);
+                    mention::serve_read(state, [doc]);
                 }
                 if let Some(entity) = scan.as_mut().and_then(|doc| doc.entity.as_mut())
                     && entity.archived.is_some()
                 {
-                    mention::render_archive_reason(&state.kind_set(), entity, state);
+                    mention::serve_read(state, [entity]);
                 }
                 Ok(scan)
             })();
@@ -478,7 +475,7 @@ impl Reads {
         if claims && doc.prose.is_empty() && doc.facts.is_empty() {
             return Ok(Some(doc));
         }
-        mention::render_scan_for_reader(&state.kind_set(), &mut doc, state, &declared);
+        mention::serve_read(state, [&mut doc]);
         Ok(Some(doc))
     }
 
@@ -808,10 +805,7 @@ impl Reads {
                 .is_some_and(|a| a.reason.contains(mention::MARK))
         };
         if listed.iter().any(marked) {
-            let kinds = state.kind_set();
-            for entity in &mut listed {
-                mention::render_archive_reason(&kinds, entity, state);
-            }
+            mention::serve_read(state, &mut listed);
         }
         Ok(listed)
     }
@@ -820,10 +814,7 @@ impl Reads {
     pub fn history(&self, entity: &EntityId, key: &str) -> Result<Vec<FieldWrite>, MemoryError> {
         self.served(entity, |state, object, _| {
             let mut writes = state.key_history(object, key);
-            let kinds = state.kind_set();
-            for write in &mut writes {
-                mention::render_write_note(&kinds, write, state);
-            }
+            mention::serve_read(state, &mut writes);
             Ok(writes)
         })
     }
@@ -834,7 +825,6 @@ impl Reads {
             let mut trails = state.key_trails_served(object);
             // **The notes and the values a reader is served**: a value holding a stored mark
             // reads as the handle its badge answers to, as the fields of the thing do.
-            let kinds = state.kind_set();
             let unbound = |value: &mut Option<String>| {
                 if let Some(held) = value
                     && held.contains(mention::MARK)
@@ -842,8 +832,8 @@ impl Reads {
                     *held = mention::unbound_expression(held, state);
                 }
             };
+            mention::serve_read(state, trails.history.values_mut().flatten());
             for write in trails.history.values_mut().flatten() {
-                mention::render_write_note(&kinds, write, state);
                 unbound(&mut write.value);
             }
             for write in &mut trails.record_writes {
@@ -868,10 +858,7 @@ impl Reads {
     ) -> Result<HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
         Self::served_from(state, entity, |state, object, _| {
             let mut chains = state.claim_chains_of(object);
-            let kinds = state.kind_set();
-            for write in chains.values_mut().flatten() {
-                mention::render_claim_write(&kinds, write, state);
-            }
+            mention::serve_read(state, chains.values_mut().flatten());
             Ok(chains)
         })
     }
@@ -895,10 +882,7 @@ impl Reads {
         address: &FactAddress,
     ) -> Result<Vec<ClaimWrite>, MemoryError> {
         let mut chain = stored_chain_in(state, address)?;
-        let kinds = state.kind_set();
-        for write in &mut chain {
-            mention::render_claim_write(&kinds, write, state);
-        }
+        mention::serve_read(state, &mut chain);
         Ok(chain)
     }
 
@@ -907,10 +891,7 @@ impl Reads {
         self.named("entity_history")?;
         self.served(entity, |state, object, _| {
             let mut versions = state.entity_versions_of(object);
-            let kinds = state.kind_set();
-            for version in &mut versions {
-                mention::render_version_prose(&kinds, version, state);
-            }
+            mention::serve_read(state, &mut versions);
             Ok(versions)
         })
     }
@@ -1104,11 +1085,7 @@ fn rendered_facts(state: &State, mut facts: Vec<Fact>) -> Result<Vec<Fact>, Memo
             }
         }
     }
-    let declared = state.declared_types_shared();
-    let kinds = state.kind_set();
-    for fact in &mut facts {
-        mention::render_fact_for_reader(&kinds, fact, state, &declared);
-    }
+    mention::serve_read(state, &mut facts);
     Ok(facts)
 }
 
@@ -1119,13 +1096,11 @@ fn fields_in(
     declared: &[DeclaredType],
 ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
     let mut fields = state.fields_served(object, declared);
-    if !fields
-        .keys()
-        .any(|key| mention::holds_an_expression(key, declared))
-    {
-        return Ok(fields);
+    for (key, value) in fields.iter_mut() {
+        if mention::holds_an_expression(key, declared) {
+            *value = mention::unbound_expression(value, state);
+        }
     }
-    mention::unbind_fields_for_reader(&mut fields, state, declared);
     Ok(fields)
 }
 

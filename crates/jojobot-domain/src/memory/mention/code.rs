@@ -19,16 +19,6 @@ pub(crate) fn outside_code(text: &str) -> Vec<usize> {
         .collect()
 }
 
-/// [`outside_code`] for one field of a claim, with the code decided beside the
-/// other field.
-pub(super) fn outside_code_beside(text: &str, beside: super::Beside<'_>) -> Vec<usize> {
-    let code = beside.code_in(text);
-    text.match_indices('@')
-        .map(|(at, _)| at)
-        .filter(|at| !within(&code, *at))
-        .collect()
-}
-
 /// Whether a position sits inside one of these ranges.
 pub(super) fn within(code: &[std::ops::Range<usize>], at: usize) -> bool {
     code.iter().any(|range| range.contains(&at))

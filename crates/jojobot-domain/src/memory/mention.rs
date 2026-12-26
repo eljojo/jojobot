@@ -46,7 +46,7 @@ use super::{Entity, EntityId, kinds};
 
 mod code;
 pub(crate) use code::outside_code;
-use code::{code_ranges, outside_code_beside, within};
+use code::{code_ranges, within};
 
 /// **What marks a resolved mention in stored text.**
 ///
@@ -156,15 +156,125 @@ pub fn resolved<N: Binds + ?Sized>(
     if any_unknowable(kinds, &[text]) {
         return Err(KindsUnloaded);
     }
-    Ok(rewrite(text, |at, in_code| {
-        if in_code {
+    Ok(bind(kinds, text, &code_ranges(text), 0..text.len(), known).0)
+}
+
+/// A handle a write wrote that no mark stands for.
+struct Unbound {
+    handle: EntityId,
+    /// It runs past the part of the text being written.
+    past_window: bool,
+}
+
+/// **The one binding, for storage and for refusal.** Each handle written outside
+/// `code`, at a place `window` holds, becomes the mark of the badge its row wears.
+/// The first handle that names nothing, or runs past the window, comes back
+/// beside the text: a caller that screens refuses it, and one that does not keeps
+/// the words.
+fn bind<N: Binds + ?Sized>(
+    kinds: &kinds::KindSet,
+    text: &str,
+    code: &[std::ops::Range<usize>],
+    window: std::ops::Range<usize>,
+    known: &N,
+) -> (String, Option<Unbound>) {
+    let mut first = None;
+    let (stored, _) = rewrite(text, code, |at, in_code| {
+        if in_code || !window.contains(&at) {
             return None;
         }
         let Attempt::Mention(handle, end) = mention_at(kinds, text, at, known) else {
             return None;
         };
-        Some((format!("{MARK}{}", known.badge_of(&handle)?), end))
-    }))
+        let past_window = end > window.end;
+        if !past_window && let Some(badge) = known.badge_of(&handle) {
+            return Some((mark(&badge), end));
+        }
+        // A thing wearing no badge is the record the build supplies: its handle
+        // is as permanent as anything here, so it is kept as written.
+        if past_window || !known.holds(&handle) {
+            first.get_or_insert(Unbound {
+                handle,
+                past_window,
+            });
+        }
+        None
+    });
+    (stored, first)
+}
+
+/// **Content and details through one walk**, as the one text they are read as.
+fn as_words(
+    content: &str,
+    details: Option<&str>,
+    mut walk: impl FnMut(&str) -> String,
+) -> (String, Option<String>) {
+    let Some(text) = words_joined(content, details) else {
+        return (walk(content), details.map(walk));
+    };
+    // Content is one line and a walk adds no line break, so the first blank line
+    // is the join.
+    let walked = walk(&text);
+    match walked.split_once(WORDS_BREAK) {
+        Some((content, details)) => (content.to_string(), Some(details.to_string())),
+        None => (walked, None),
+    }
+}
+
+/// [`bind`] for a claim's words: what to store of each, and the first handle in
+/// them that names nothing.
+fn bind_words<N: Binds + ?Sized>(
+    kinds: &kinds::KindSet,
+    content: &str,
+    details: Option<&str>,
+    known: &N,
+) -> Result<(String, Option<String>, Option<EntityId>), KindsUnloaded> {
+    let parts: Vec<&str> = std::iter::once(content).chain(details).collect();
+    if any_unknowable(kinds, &parts) {
+        return Err(KindsUnloaded);
+    }
+    let mut missed = None;
+    let (content, details) = as_words(content, details, |text| {
+        let (stored, first) = bind(kinds, text, &code_ranges(text), 0..text.len(), known);
+        missed = missed.take().or(first.map(|unbound| unbound.handle));
+        stored
+    });
+    Ok((content, details, missed))
+}
+
+/// **A write may not name something that is not there.** The same rule an edge's
+/// object faces: the handle comes back with what the guard found nearby.
+fn blocked<T, N: Binds + ?Sized>(handle: EntityId, known: &N) -> super::Guarded<T> {
+    super::Guarded::Blocked {
+        candidates: known.near(&handle),
+        attempted: handle,
+    }
+}
+
+/// [`blocked`] as an error, for a verb whose answer has no blocked shape.
+fn unknown<N: Binds + ?Sized>(handle: EntityId, known: &N) -> super::MemoryError {
+    super::MemoryError::UnknownEntity {
+        nearest: known.near(&handle),
+        attempted: handle.to_string(),
+    }
+}
+
+/// **The stored form of a link to the row wearing `badge`.**
+fn mark(badge: &str) -> String {
+    format!("{MARK}{badge}")
+}
+
+/// The badge of the stored mark at `at`, and where the mark ends.
+fn mark_at(text: &str, at: usize) -> Option<(&str, usize)> {
+    text[at..].strip_prefix(MARK)?;
+    let badge = run_of(text, at + MARK.len(), is_badge_byte);
+    (!badge.is_empty()).then(|| (badge, at + MARK.len() + badge.len()))
+}
+
+/// Every badge a stored mark in `text` names, in code or not.
+fn marked(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices('@')
+        .filter_map(|(at, _)| Some(mark_at(text, at)?.0))
 }
 
 /// **What a reader sees**: every stored mention becomes the handle its badge
@@ -260,16 +370,12 @@ pub fn rendered_mapped_beside<N: Named + ?Sized>(
     beside: Beside<'_>,
     known: &N,
 ) -> (String, Vec<Piece>) {
-    rewrite_mapped_in(text, &beside.code_in(text), |at, in_code| {
+    rewrite(text, &beside.code_in(text), |at, in_code| {
         if text[at..].starts_with(MARK) {
-            let badge = run_of(text, at + MARK.len(), is_badge_byte);
-            if badge.is_empty() {
-                return None;
-            }
-            let end = at + MARK.len() + badge.len();
+            let (badge, end) = mark_at(text, at)?;
             return Some(match known.wearer(badge) {
                 Some(id) => (format!("@{id}"), end),
-                None => (format!("{MARK}{badge} {GONE}"), end),
+                None => (format!("{} {GONE}", mark(badge)), end),
             });
         }
         if in_code {
@@ -350,35 +456,22 @@ pub fn edited_stored<N: Binds + ?Sized>(
     // text the reader will see decides what is code, and a handle that runs past
     // its end is a link this edit would half write.
     let put = found.start..found.start + edit.replace.len();
-    let mut resolved = String::with_capacity(edit.replace.len());
-    let mut cut = put.start;
-    for at in outside_code_beside(&after, beside) {
-        if !put.contains(&at) {
-            continue;
-        }
-        let Attempt::Mention(handle, end) = mention_at(kinds, &after, at, known) else {
-            continue;
-        };
-        if end > put.end {
+    let (bound, unbound) = bind(kinds, &after, &beside.code_in(&after), put.clone(), known);
+    if let Some(Unbound {
+        handle,
+        past_window,
+    }) = unbound
+    {
+        if past_window {
             return Err(super::MemoryError::InvalidFact(format!(
                 "`replace` ends inside the handle '@{}'. Send the whole handle in `replace`, or \
                  leave it out.",
                 handle.as_str()
             )));
         }
-        if !known.holds(&handle) {
-            return Ok(Err(handle));
-        }
-        // A thing wearing no badge is the record the build supplies: its handle
-        // is as permanent as anything here, so it is kept as written.
-        let Some(badge) = known.badge_of(&handle) else {
-            continue;
-        };
-        resolved.push_str(&after[cut..at]);
-        resolved.push_str(&format!("{MARK}{badge}"));
-        cut = end;
+        return Ok(Err(handle));
     }
-    resolved.push_str(&after[cut..put.end]);
+    let resolved = &bound[put.start..bound.len() - (after.len() - put.end)];
     Ok(Ok(format!(
         "{}{}{}",
         &stored[..stored_at(found.start)],
@@ -475,29 +568,17 @@ fn wearing<'a>(known: &'a [Entity], badge: &str) -> Option<&'a Entity> {
 }
 
 /// Walk every `@` in the text and let `at` decide what replaces it, told
-/// whether the `@` sits inside code.
+/// whether the `@` sits inside `code`, and say where each piece sat before and
+/// sits after.
 ///
 /// **One walk for both directions**, so the two can never disagree about where
 /// a mention starts or ends. **It offers the `@` inside code too**, because the
 /// stored mark is jojobot's own and is read wherever it sits: a handle in a code
 /// span was resolved before code was literal, and the row holds the badge there.
-fn rewrite(text: &str, at: impl Fn(usize, bool) -> Option<(String, usize)>) -> String {
-    rewrite_mapped(text, at).0
-}
-
-/// [`rewrite`], and where each piece it replaced sat before and sits after.
-fn rewrite_mapped(
-    text: &str,
-    at: impl Fn(usize, bool) -> Option<(String, usize)>,
-) -> (String, Vec<Piece>) {
-    rewrite_mapped_in(text, &code_ranges(text), at)
-}
-
-/// [`rewrite_mapped`] over code ranges the caller already found.
-fn rewrite_mapped_in(
+fn rewrite(
     text: &str,
     code: &[std::ops::Range<usize>],
-    at: impl Fn(usize, bool) -> Option<(String, usize)>,
+    mut at: impl FnMut(usize, bool) -> Option<(String, usize)>,
 ) -> (String, Vec<Piece>) {
     let mut out = String::with_capacity(text.len());
     let mut pieces = Vec::new();
@@ -581,9 +662,7 @@ pub use roster::{render_roster, roster_for_whole};
 /// is known. A mark with no badge after it reads as ordinary text and is
 /// not one.
 pub fn forged_mark(text: &str) -> bool {
-    text.match_indices('@').any(|(at, _)| {
-        text[at..].starts_with(MARK) && !run_of(text, at + MARK.len(), is_badge_byte).is_empty()
-    })
+    marked(text).next().is_some()
 }
 
 /// **What a text that carries the stored mark is told**, or `None` when none of
@@ -609,18 +688,14 @@ fn unloaded(_: KindsUnloaded) -> super::MemoryError {
 /// The mark is not authority: an unknown badge is refused, including in code,
 /// where a stored link still renders. Known badges already are resolved links.
 fn refuse_forged<N: Named + ?Sized>(text: &[&str], known: &N) -> Result<(), super::MemoryError> {
-    for part in text {
-        for (at, _) in part.match_indices(MARK) {
-            let badge = run_of(part, at + MARK.len(), is_badge_byte);
-            if !badge.is_empty() && known.wearer(badge).is_none() {
-                return Err(super::MemoryError::InvalidFact(format!(
-                    "the stored link '{MARK}{badge}' names no thing jojobot knows. \
-                     Write @kind:slug to link an existing thing, or leave the '{MARK}' off."
-                )));
-            }
-        }
+    let mut badges = text.iter().flat_map(|part| marked(part));
+    match badges.find(|badge| known.wearer(badge).is_none()) {
+        Some(badge) => Err(super::MemoryError::InvalidFact(format!(
+            "the stored link '{MARK}{badge}' names no thing jojobot knows. \
+             Write @kind:slug to link an existing thing, or leave the '{MARK}' off."
+        ))),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// How a claim's content and its details are joined when the question is what
@@ -638,16 +713,6 @@ const WORDS_BREAK: &str = "\n\n";
 fn words_joined(content: &str, details: Option<&str>) -> Option<String> {
     let details = details?;
     (!super::breaks_the_row(content)).then(|| format!("{content}{WORDS_BREAK}{details}"))
-}
-
-/// A text read through [`words_joined`], cut back into content and details at
-/// the blank line it was joined with. Content is one line and a replacement holds
-/// no line break, so the first blank line is the join.
-fn words_split(text: String) -> (String, Option<String>) {
-    match text.split_once(WORDS_BREAK) {
-        Some((content, details)) => (content.to_string(), Some(details.to_string())),
-        None => (text, None),
-    }
 }
 
 /// The texts a claim's words are read as: one joined text, or the content and the
@@ -683,23 +748,6 @@ pub fn named_words(
     found
 }
 
-/// [`resolved`] for a claim's words: what the store keeps of the content and of
-/// the details, with what is code decided over both as one text.
-pub fn resolved_words<N: Binds + ?Sized>(
-    kinds: &kinds::KindSet,
-    content: &str,
-    details: Option<&str>,
-    known: &N,
-) -> Result<(String, Option<String>), KindsUnloaded> {
-    match words_joined(content, details) {
-        Some(text) => Ok(words_split(resolved(kinds, &text, known)?)),
-        None => Ok((
-            resolved(kinds, content, known)?,
-            details.map(|d| resolved(kinds, d, known)).transpose()?,
-        )),
-    }
-}
-
 /// [`rendered`] for a claim's words: what a reader sees of the content and of the
 /// details, with what is code decided over both as one text.
 pub fn rendered_words<N: Named + ?Sized>(
@@ -708,13 +756,7 @@ pub fn rendered_words<N: Named + ?Sized>(
     details: Option<&str>,
     known: &N,
 ) -> (String, Option<String>) {
-    match words_joined(content, details) {
-        Some(text) => words_split(rendered(kinds, &text, known)),
-        None => (
-            rendered(kinds, content, known),
-            details.map(|d| rendered(kinds, d, known)),
-        ),
-    }
+    as_words(content, details, |text| rendered(kinds, text, known))
 }
 
 /// **What the words of a claim would be refused for, asked before anything is
@@ -730,9 +772,8 @@ pub fn refusal_for_words<N: Binds + ?Sized>(
 ) -> Option<super::MemoryError> {
     let parts: Vec<&str> = std::iter::once(content).chain(details).collect();
     refuse_forged(&parts, known).err().or_else(|| {
-        let texts = words_text(content, details);
-        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-        screen_or_unknown(kinds, &texts, known)
+        let (_, _, missed) = bind_words(kinds, content, details, known).ok()?;
+        missed.map(|handle| unknown(handle, known))
     })
 }
 
@@ -803,7 +844,7 @@ pub fn bound_expression<N: Binds + ?Sized>(
             continue;
         };
         out.extend(&chars[cut..value.start]);
-        out.push_str(&format!("{MARK}{badge}"));
+        out.push_str(&mark(&badge));
         cut = value.end;
     }
     out.extend(&chars[cut..]);
@@ -817,17 +858,11 @@ pub fn bound_expression<N: Binds + ?Sized>(
 pub fn unbound_expression<N: Named + ?Sized>(text: &str, known: &N) -> String {
     // Only the stored mark is read here, and the mark is jojobot's own, so it is
     // read inside code as well (rule 450, 2176).
-    rewrite(text, |at, _in_code| {
-        if !text[at..].starts_with(MARK) {
-            return None;
-        }
-        let badge = run_of(text, at + MARK.len(), is_badge_byte);
-        if badge.is_empty() {
-            return None;
-        }
-        let id = known.wearer(badge)?;
-        Some((id.to_string(), at + MARK.len() + badge.len()))
+    rewrite(text, &code_ranges(text), |at, _in_code| {
+        let (badge, end) = mark_at(text, at)?;
+        Some((known.wearer(badge)?.to_string(), end))
     })
+    .0
 }
 
 /// **Bind the handles in every key declared to hold an expression**, on the way
@@ -863,67 +898,112 @@ pub(crate) fn holds_an_expression(key: &str, declared: &[super::types::DeclaredT
         .any(|f| f.holds == super::types::ValueType::Expression)
 }
 
-/// **A claim's text as a reader is served it**: its words rendered, and its fields.
-/// The one rendering, shared by the layer over a store and by the claims State's
-/// reads, so the two cannot serve a claim differently.
-pub(crate) fn render_fact_for_reader<N: Named + ?Sized>(
-    kinds: &kinds::KindSet,
-    fact: &mut super::Fact,
-    known: &N,
-    declared: &[super::types::DeclaredType],
-) {
-    (fact.content, fact.details) =
-        rendered_words(kinds, &fact.content, fact.details.as_deref(), known);
-    render_fields_for_reader(kinds, &mut fact.fields, known, declared);
+/// **One place a served record holds stored text.**
+pub(crate) enum Text<'a> {
+    /// A note, a page or a reason.
+    Line(&'a mut String),
+    /// A claim's content and details, read as one text.
+    Words(&'a mut String, &'a mut Option<String>),
+    /// Field values: the archive reason is words, a key declared to hold an
+    /// expression holds operands, and every other value is served as stored.
+    Fields(&'a mut std::collections::BTreeMap<String, String>),
 }
 
-/// **The field values that are words or expressions, as a reader is served them.**
-/// Every other value is returned as the store served it.
-///
-/// Used over a fact's own fields and over the folded fields a scan carries.
-/// [`Reads::fields`](crate::log::claims::Reads::fields) unbinds the same keys at its own
-/// door, so a thing's fields read the same by either.
-pub(crate) fn render_fields_for_reader<N: Named + ?Sized>(
-    kinds: &kinds::KindSet,
-    fields: &mut std::collections::BTreeMap<String, String>,
-    known: &N,
-    declared: &[super::types::DeclaredType],
-) {
-    for (key, value) in fields.iter_mut() {
-        // **The reason an archive records is words a reader is served.** It is
-        // made from the details the layer resolved on the way in, so it is kept
-        // with its mentions as badges and is rendered like the claim's own words.
-        if key == super::ARCHIVE_REASON {
-            *value = rendered(kinds, value, known);
-            continue;
+/// **A record a reader is served**, naming the places it holds stored text.
+pub(crate) trait Stored {
+    fn texts(&mut self, visit: &mut dyn FnMut(Text<'_>));
+}
+
+impl Stored for super::Fact {
+    fn texts(&mut self, visit: &mut dyn FnMut(Text<'_>)) {
+        visit(Text::Words(&mut self.content, &mut self.details));
+        visit(Text::Fields(&mut self.fields));
+    }
+}
+
+impl Stored for super::ClaimWrite {
+    fn texts(&mut self, visit: &mut dyn FnMut(Text<'_>)) {
+        #[cfg(any(test, feature = "testing"))]
+        testing::CLAIM_WRITES_RENDERED.with(|n| n.set(n.get() + 1));
+        visit(Text::Words(&mut self.content, &mut self.details));
+    }
+}
+
+impl Stored for super::FieldWrite {
+    fn texts(&mut self, visit: &mut dyn FnMut(Text<'_>)) {
+        self.note
+            .iter_mut()
+            .for_each(|note| visit(Text::Line(note)));
+    }
+}
+
+impl Stored for super::FieldBacking {
+    fn texts(&mut self, visit: &mut dyn FnMut(Text<'_>)) {
+        self.note
+            .iter_mut()
+            .for_each(|note| visit(Text::Line(note)));
+    }
+}
+
+/// Names and aliases are text a caller wrote as is, and stay.
+impl Stored for super::EntityVersion {
+    fn texts(&mut self, visit: &mut dyn FnMut(Text<'_>)) {
+        if let Some(snapshot) = &mut self.snapshot {
+            visit(Text::Line(&mut snapshot.prose));
         }
-        if holds_an_expression(key, declared) {
-            *value = unbound_expression(value, known);
+    }
+}
+
+impl Stored for Entity {
+    fn texts(&mut self, visit: &mut dyn FnMut(Text<'_>)) {
+        if let Some(archived) = self.archived.as_mut() {
+            visit(Text::Line(&mut archived.reason));
         }
     }
 }
 
-/// **The note a field write carries, as a reader is served it.**
-pub(crate) fn render_write_note<N: Named + ?Sized>(
-    kinds: &kinds::KindSet,
-    write: &mut super::FieldWrite,
-    known: &N,
-) {
-    if let Some(note) = &write.note {
-        write.note = Some(rendered(kinds, note, known));
+/// A whole document: its page, its folded fields and every claim on it.
+impl Stored for super::search::DocScan {
+    fn texts(&mut self, visit: &mut dyn FnMut(Text<'_>)) {
+        visit(Text::Line(&mut self.prose));
+        visit(Text::Fields(&mut self.fields));
+        self.facts.iter_mut().for_each(|fact| fact.texts(visit));
     }
 }
 
-pub(crate) fn render_backing_for_reader<N: Named + ?Sized>(
-    kinds: &kinds::KindSet,
-    backing: &mut std::collections::BTreeMap<String, super::FieldBacking>,
+/// **Records as a reader is served them**, with the names `known` answers.
+fn serve<'a, S: Stored + 'a, N: Named + ?Sized>(
+    state: &crate::log::claims::State,
     known: &N,
+    records: impl IntoIterator<Item = &'a mut S>,
 ) {
-    for held in backing.values_mut() {
-        if let Some(note) = &held.note {
-            held.note = Some(rendered(kinds, note, known));
-        }
+    let kinds = state.kind_set();
+    let declared = state.declared_types_shared();
+    for record in records {
+        record.texts(&mut |text| match text {
+            Text::Line(line) => *line = rendered(&kinds, line, known),
+            Text::Words(content, details) => {
+                (*content, *details) = rendered_words(&kinds, content, details.as_deref(), known);
+            }
+            Text::Fields(fields) => {
+                for (key, value) in fields.iter_mut() {
+                    if key == super::ARCHIVE_REASON {
+                        *value = rendered(&kinds, value, known);
+                    } else if holds_an_expression(key, &declared) {
+                        *value = unbound_expression(value, known);
+                    }
+                }
+            }
+        });
     }
+}
+
+/// [`serve`] with the names a read answers from the State.
+pub(crate) fn serve_read<'a, S: Stored + 'a>(
+    state: &crate::log::claims::State,
+    records: impl IntoIterator<Item = &'a mut S>,
+) {
+    serve(state, state, records);
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -936,158 +1016,7 @@ pub mod testing {
     }
 }
 
-/// **One wording of a claim, as a reader is served it.**
-pub(crate) fn render_claim_write<N: Named + ?Sized>(
-    kinds: &kinds::KindSet,
-    write: &mut super::ClaimWrite,
-    known: &N,
-) {
-    #[cfg(any(test, feature = "testing"))]
-    testing::CLAIM_WRITES_RENDERED.with(|n| n.set(n.get() + 1));
-    (write.content, write.details) =
-        rendered_words(kinds, &write.content, write.details.as_deref(), known);
-}
-
-/// **The page a version of a thing held, as a reader is served it.** Names and
-/// aliases are text a caller wrote as is, and stay.
-pub(crate) fn render_version_prose<N: Named + ?Sized>(
-    kinds: &kinds::KindSet,
-    version: &mut super::EntityVersion,
-    known: &N,
-) {
-    if let Some(snapshot) = &mut version.snapshot {
-        snapshot.prose = rendered(kinds, &snapshot.prose, known);
-    }
-}
-
-/// **The reason an archived thing was archived for, as a reader is served it.** It
-/// is free text a caller wrote and carries mentions like any other.
-pub(crate) fn render_archive_reason<N: Named + ?Sized>(
-    kinds: &kinds::KindSet,
-    entity: &mut Entity,
-    known: &N,
-) {
-    if let Some(archived) = entity.archived.as_mut() {
-        archived.reason = rendered(kinds, &archived.reason, known);
-    }
-}
-
-/// **A thing's fields as `fields` serves them**: each value of a key declared to hold
-/// an expression is unbound, and no other value changes.
-pub(crate) fn unbind_fields_for_reader<N: Named + ?Sized>(
-    fields: &mut std::collections::BTreeMap<String, String>,
-    known: &N,
-    declared: &[super::types::DeclaredType],
-) {
-    for (key, value) in fields.iter_mut() {
-        if holds_an_expression(key, declared) {
-            *value = unbound_expression(value, known);
-        }
-    }
-}
-
-/// **A whole document as a reader is served it**: its page, its folded fields and
-/// every claim on it.
-pub(crate) fn render_scan_for_reader<N: Named + ?Sized>(
-    kinds: &kinds::KindSet,
-    doc: &mut super::search::DocScan,
-    known: &N,
-    declared: &[super::types::DeclaredType],
-) {
-    doc.prose = rendered(kinds, &doc.prose, known);
-    // The folded fields ride the scan, and a reader that takes them from it
-    // is served what `fields` serves: a saved expression unbound.
-    render_fields_for_reader(kinds, &mut doc.fields, known, declared);
-    for fact in &mut doc.facts {
-        render_fact_for_reader(kinds, fact, known, declared);
-    }
-}
-
 // --- the steps a write takes over the names a State holds ------------------
-
-/// **A write may not name something that is not there.**
-///
-/// The same rule an edge's object faces and a record's refs face: every
-/// entity a claim names must already exist, so a mention is screened rather
-/// than stored as a spelling nobody can follow. A caller that meant the
-/// words rather than the link changes the words; a caller that meant the
-/// link creates the thing, which is two deliberate steps exactly as it is
-/// everywhere else here.
-///
-/// **Says nothing about a mention this process cannot resolve at all** —
-/// an unloaded set makes `named` see no mentions rather than an absent
-/// one, so this never finds anything to block over it. That refusal
-/// belongs to [`resolved`], which every caller of this also calls on the
-/// same text right after: one property, checked once, rather than a copy
-/// here that would only ever agree with it.
-fn screen<T, N: Binds + ?Sized>(
-    kinds: &kinds::KindSet,
-    text: &[&str],
-    known: &N,
-) -> Option<super::Guarded<T>> {
-    first_unresolved(kinds, text, known).map(|(attempted, candidates)| super::Guarded::Blocked {
-        attempted,
-        candidates,
-    })
-}
-
-/// **[`screen`] for a claim's words**, over content and details as one
-/// text, so a handle inside a fence that opens on the content line is code.
-fn screen_words<T, N: Binds + ?Sized>(
-    kinds: &kinds::KindSet,
-    content: &str,
-    details: Option<&str>,
-    known: &N,
-) -> Option<super::Guarded<T>> {
-    let texts = words_text(content, details);
-    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-    screen(kinds, &texts, known)
-}
-
-/// **The same rule, answered as an error.**
-///
-/// `retract` and `merge` return `Retraction`/`Merge` directly — neither
-/// carries a `Guarded` shape to answer blocked in. A mention naming
-/// nothing is the same near-miss the write guard already raises for
-/// any OTHER absent handle on these two verbs (an unknown address, an
-/// unknown duplicate or survivor): [`super::MemoryError::UnknownEntity`],
-/// which the surface already renders as blocked-with-candidates.
-fn screen_or_unknown<N: Binds + ?Sized>(
-    kinds: &kinds::KindSet,
-    text: &[&str],
-    known: &N,
-) -> Option<super::MemoryError> {
-    first_unresolved(kinds, text, known).map(|(attempted, nearest)| {
-        super::MemoryError::UnknownEntity {
-            attempted: attempted.to_string(),
-            nearest,
-        }
-    })
-}
-
-/// **The mention screen's shared core**: the first handle named in this
-/// text that nothing answers to, and what the guard found nearby.
-/// [`screen`] and [`screen_or_unknown`] each wrap this in
-/// the shape their own caller's return type can carry.
-fn first_unresolved<N: Binds + ?Sized>(
-    kinds: &kinds::KindSet,
-    text: &[&str],
-    known: &N,
-) -> Option<(EntityId, Vec<super::guard::EntityMatch>)> {
-    for part in text {
-        for at in outside_code(part) {
-            let Attempt::Mention(handle, _) = mention_at(kinds, part, at, known) else {
-                continue;
-            };
-            if known.holds(&handle) {
-                continue;
-            }
-            let candidates = known.near(&handle);
-            return Some((handle, candidates));
-        }
-    }
-    None
-}
 
 /// **A claim's words resolved for writing, once, over the claims State.** Every
 /// handle an author wrote becomes the badge its row wears; a stored mark that names
@@ -1103,8 +1032,10 @@ pub fn prepare_fact(
         fact.drop_because.as_deref().unwrap_or(""),
     ];
     refuse_forged(&said, &known)?;
-    if let Some(blocked) = screen_words(&kinds, &fact.content, fact.details.as_deref(), &known) {
-        return Ok(blocked);
+    let (content, details, missed) =
+        bind_words(&kinds, &fact.content, fact.details.as_deref(), &known).map_err(unloaded)?;
+    if let Some(handle) = missed {
+        return Ok(blocked(handle, &known));
     }
     let mut fields = fact.fields.clone();
     bind_expression_fields(
@@ -1113,8 +1044,6 @@ pub fn prepare_fact(
         &known,
         &fact.subject,
     )?;
-    let (content, details) =
-        resolved_words(&kinds, &fact.content, fact.details.as_deref(), &known).map_err(unloaded)?;
     // **A new list entry that names one thing is about it**: the edge is drawn
     // from the words the author wrote, and an object the caller sent wins.
     let edge = match (&fact.edge, super::entries::is_new_entry(&fact)) {
@@ -1151,15 +1080,15 @@ pub fn prepared_reason(
     screened: bool,
 ) -> Result<Option<String>, super::MemoryError> {
     let (kinds, known) = (state.kind_set(), Written(state));
-    let said = [reason.unwrap_or("")];
-    refuse_forged(&said, &known)?;
-    if screened && let Some(err) = screen_or_unknown(&kinds, &said, &known) {
-        return Err(err);
+    let Some(reason) = reason else {
+        return Ok(None);
+    };
+    refuse_forged(&[reason], &known)?;
+    let (stored, _, missed) = bind_words(&kinds, reason, None, &known).map_err(unloaded)?;
+    match missed {
+        Some(handle) if screened => Err(unknown(handle, &known)),
+        _ => Ok(Some(stored)),
     }
-    reason
-        .map(|reason| resolved(&kinds, reason, &known))
-        .transpose()
-        .map_err(unloaded)
 }
 
 /// **A reason an answer carries, rendered as a reader is served it.** Reads the roster
@@ -1181,13 +1110,8 @@ pub fn rendered_facts_in(
     state: &crate::log::claims::State,
     facts: &mut [super::Fact],
 ) -> Result<(), super::MemoryError> {
-    if facts.is_empty() {
-        return Ok(());
-    }
-    let declared = state.declared_types_shared();
-    let kinds = state.kind_set();
-    for fact in facts {
-        render_fact_for_reader(&kinds, fact, state, &declared);
+    if !facts.is_empty() {
+        serve_read(state, facts);
     }
     Ok(())
 }
@@ -1199,8 +1123,7 @@ pub fn rendered_fact_after(
     state: &crate::log::claims::State,
     fact: &mut super::Fact,
 ) -> Result<(), super::MemoryError> {
-    let declared = state.declared_types_shared();
-    render_fact_for_reader(&state.kind_set(), fact, &Written(state), &declared);
+    serve(state, &Written(state), [fact]);
     Ok(())
 }
 
@@ -1275,10 +1198,12 @@ pub fn prepare_edit(
         (None, None) => None,
     };
     refuse_forged(&screened, &known)?;
-    if let Some((c, d)) = &words
-        && let Some(blocked) = screen_words(&kinds, c, d.as_deref(), &known)
-    {
-        return Ok(blocked);
+    let bound = match &words {
+        Some((c, d)) => Some(bind_words(&kinds, c, d.as_deref(), &known).map_err(unloaded)?),
+        None => None,
+    };
+    if let Some(handle) = bound.as_ref().and_then(|(_, _, missed)| missed.clone()) {
+        return Ok(blocked(handle, &known));
     }
     let mut fields = patch.fields.clone();
     bind_expression_fields(
@@ -1287,16 +1212,10 @@ pub fn prepare_edit(
         &known,
         &address.home,
     )?;
-    let resolved_in_words = match &words {
-        Some((c, d)) => Some(resolved_words(&kinds, c, d.as_deref(), &known).map_err(unloaded)?),
-        None => None,
-    };
-    let mut content = sent_content
-        .and(resolved_in_words.as_ref())
-        .map(|(c, _)| c.clone());
+    let mut content = sent_content.and(bound.as_ref()).map(|(c, ..)| c.clone());
     let mut details = sent_details
-        .and(resolved_in_words.as_ref())
-        .and_then(|(_, d)| d.clone());
+        .and(bound.as_ref())
+        .and_then(|(_, d, _)| d.clone());
     let mut expected_revision = patch.expected_revision;
     if let Some(edit) = &patch.text_edit {
         // **Read as stored**, so the match is made over what the reader is
@@ -1330,13 +1249,7 @@ pub fn prepare_edit(
         };
         let text = match edited_stored(&kinds, address, current, beside, edit, &known)? {
             Ok(text) => text,
-            Err(handle) => {
-                let candidates = known.near(&handle);
-                return Ok(super::Guarded::Blocked {
-                    attempted: handle,
-                    candidates,
-                });
-            }
+            Err(handle) => return Ok(blocked(handle, &known)),
         };
         match edit.field {
             TextField::Content => content = Some(text),

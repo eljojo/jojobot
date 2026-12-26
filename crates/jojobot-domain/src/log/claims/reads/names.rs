@@ -51,21 +51,28 @@ impl Named for State {
                     && self.numbers_by(object).is_some()
             });
         }
-        if self
-            .wearer_of(&handle.0)
-            .is_some_and(|object| wears(object, &handle.0))
-        {
-            return true;
-        }
-        // A handle a stored row gave up is the build's again.
-        let supplied = super::super::import::supply_identity(&handle.0);
-        !self.addresses.contains_key(&handle.0)
-            && self.is_supplied(&supplied)
-            && wears(&supplied, &handle.0)
+        self.row_named(handle).is_some()
     }
 }
 
 impl State {
+    /// The row that wears `handle` as its own, and whether it is the record the
+    /// build supplies, which takes a handle back once a stored row gives it up.
+    fn row_named(&self, handle: &EntityId) -> Option<(ObjectId, bool)> {
+        let wears = |object: &ObjectId| {
+            self.objects.contains_key(object)
+                && self.own_handle_str(object) == Some(handle.as_str())
+        };
+        if let Some(object) = self.wearer_of(&handle.0)
+            && wears(object)
+        {
+            return Some((object.clone(), false));
+        }
+        let supplied = super::super::import::supply_identity(&handle.0);
+        (!self.addresses.contains_key(&handle.0) && self.is_supplied(&supplied) && wears(&supplied))
+            .then_some((supplied, true))
+    }
+
     /// Whether `spelling`, typed before `/N`, leads to a collection that numbers: by
     /// its own handle, one it gave up, or a numbered address.
     pub(crate) fn numbers_at(&self, spelling: &EntityId) -> bool {
@@ -152,16 +159,11 @@ impl Binds for Written<'_> {
         let badge = match self.member(handle) {
             Some(member) => member.badge,
             None => {
-                if !self.0.holds(handle) {
+                // The build's own record wears no badge.
+                let (object, false) = self.0.row_named(handle)? else {
                     return None;
-                }
-                // A handle a stored row gave up is the build's, which wears no badge.
-                let supplied = super::super::import::supply_identity(&handle.0);
-                if !self.0.addresses.contains_key(&handle.0) && self.0.is_supplied(&supplied) {
-                    return None;
-                }
-                let object = self.0.wearer_of(&handle.0)?;
-                self.0.objects.get(object)?.metadata.get("badge").cloned()
+                };
+                self.0.objects.get(&object)?.metadata.get("badge").cloned()
             }
         };
         badge.filter(|badge| !badge.is_empty())
