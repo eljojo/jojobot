@@ -2296,3 +2296,22 @@ fn a_page_whose_left_out_ids_pass_the_ceiling_is_measured_a_few_times() {
         widest.get()
     );
 }
+
+/// The served length is the characters of the text the surface sends: without
+/// the null keys it drops, with the ones it keeps and the nulls in a list.
+#[test]
+fn the_served_length_counts_the_characters_that_ship() {
+    for (value, ships) in [
+        (
+            json!({"a": "é—", "b": [null, {"c": null, "name": null}]}),
+            json!({"a": "é—", "b": [null, {"name": null}]}),
+        ),
+        (
+            json!({"a": "é—", "name": null}),
+            json!({"a": "é—", "name": null}),
+        ),
+        (json!({"gone": null}), json!({})),
+    ] {
+        assert_eq!(super::served_len(&value), ships.to_string().chars().count());
+    }
+}
