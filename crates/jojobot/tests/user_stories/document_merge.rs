@@ -325,3 +325,41 @@ async fn a_restore_to_a_day_before_a_merge_does_not_bring_back_the_folded_archiv
         "no two active sections share an order key: {active_keys:?}"
     );
 }
+
+/// **A read as of a day between two merges holds what the first brought and
+/// nothing of the second.** Beta is merged into alpha in October and sigma in
+/// November.
+#[tokio::test]
+async fn a_read_as_of_between_two_merges_holds_only_the_first_ones_sections() {
+    let (story, clock) = Story::begin_on_a_store_clock_that_moves("bot:gamma", AUGUST).await;
+    let s = story.session().await;
+    alpha_and_a_short_beta(&s).await;
+    s.add("document:sigma", "Sigma notes").await;
+    s.call(
+        "put_document",
+        json!({"document": "document:sigma", "markdown": "# Sigma one\n\nlater body\n"}),
+    )
+    .await;
+    clock.stating(OCTOBER.parse().expect("a day"));
+    s.merge_entities("document:beta", "document:alpha", "one manual twice", None)
+        .await;
+    clock.stating("2026-11-02".parse().expect("a day"));
+    s.merge_entities("document:sigma", "document:alpha", "one manual again", None)
+        .await;
+
+    assert_eq!(
+        read_whole(&s, "document:alpha", Some(OCTOBER)).await,
+        format!("{ALPHA}{BETAS}"),
+        "as of October the second merge has not happened"
+    );
+    assert_eq!(
+        read_whole(&s, "document:alpha", Some(SEPTEMBER)).await,
+        ALPHA,
+        "as of September neither merge has happened"
+    );
+    assert_eq!(
+        read_whole(&s, "document:alpha", None).await,
+        format!("{ALPHA}{BETAS}# Sigma one\n\nlater body\n"),
+        "today the document holds all three"
+    );
+}
