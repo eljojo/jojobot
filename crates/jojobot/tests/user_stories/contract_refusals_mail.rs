@@ -74,7 +74,7 @@ fn message_rows() -> Vec<Row> {
             "InvalidMessageId",
             vec![],
             first("read_message", json!({"message_id": "no such id"})),
-            None,
+            Some(json!("no such id")),
         ),
         row(
             "UnknownMessage",
@@ -118,7 +118,7 @@ fn posting_rows() -> Vec<Row> {
             "InvalidMessage",
             vec![a_colleague()],
             first("post_message", json!({"to": "marge", "body": "  "})),
-            None,
+            Some(json!("")),
         ),
         row(
             "NoSuchAddressee",
