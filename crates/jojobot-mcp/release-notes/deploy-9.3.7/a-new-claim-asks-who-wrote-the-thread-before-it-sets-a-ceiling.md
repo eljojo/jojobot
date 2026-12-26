@@ -10,6 +10,8 @@ The ceilings of a thread now hold against the bot that made it. A bot that write
 
 A bot above a writer of the thread still sets these keys.
 
+The third ceiling, `record_capacity`, does not change. `capture` already refused it to that writer, on a thread and on any other kind of thing. On a thing that is not a thread, `thought_capacity` and `thought_ages_after_runs` do not change.
+
 ## Example
 
 Gamma makes a thread and writes nothing else. Gamma then sends `capture` on the thread with `sets` `{thought_capacity: "50"}`. The answer is a refusal that names the bot above Gamma.
