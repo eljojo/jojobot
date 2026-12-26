@@ -192,7 +192,12 @@ impl Mail {
     pub async fn message_history(&self, id: &MessageId) -> Result<Vec<MessageEvent>, MailboxError> {
         self.read(|view| {
             let mut history = super::message_history(view.mail, id)?;
-            render_history(view.claims, &mut history);
+            let kinds = view.claims.kind_set();
+            let render = |text: &str| mention::rendered(&kinds, text, view.claims);
+            for event in &mut history {
+                event.notes = event.notes.as_deref().map(render);
+                event.reason = event.reason.as_deref().map(render);
+            }
             Ok(history)
         })
     }
@@ -797,15 +802,6 @@ pub fn render_messages<'a>(claims: &Claims, messages: impl Iterator<Item = &'a m
         message.body = render(&message.body);
         message.subject = message.subject.as_deref().map(render);
         message.notes = message.notes.as_deref().map(render);
-    }
-}
-
-fn render_history(claims: &Claims, history: &mut [MessageEvent]) {
-    let kinds = claims.kind_set();
-    let render = |text: &str| mention::rendered(&kinds, text, claims);
-    for event in history {
-        event.notes = event.notes.as_deref().map(render);
-        event.reason = event.reason.as_deref().map(render);
     }
 }
 

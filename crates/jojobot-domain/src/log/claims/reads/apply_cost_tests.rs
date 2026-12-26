@@ -275,7 +275,7 @@ fn fields_from_apply_a_hit_lists_nothing_and_a_miss_offers_from_one_inventory() 
     reset();
     assert!(state.holds(&EntityId("work:alpha".into())));
     assert_eq!(State::listings_examined(), 0, "a held handle lists nothing");
-    let asked = EntityId("work:alpha0".into());
+    let asked = EntityId("work:alpha-queue".into());
     let crate::memory::MemoryError::UnknownEntity { nearest, .. } = state.unknown_entity(&asked)
     else {
         unreachable!()
