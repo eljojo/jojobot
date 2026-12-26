@@ -554,9 +554,23 @@ pub(crate) fn strip_nulls(value: &mut serde_json::Value) {
 /// and not on keys the surface removes after the verb returns. It is the same
 /// function the surface strips with, not a second copy of its rule.
 pub(crate) fn served_len(value: &serde_json::Value) -> usize {
+    // A copy is made only when there is a null to take out of it.
+    if !drops_a_null(value) {
+        return value.to_string().chars().count();
+    }
     let mut served = value.clone();
     strip_nulls(&mut served);
     served.to_string().chars().count()
+}
+
+fn drops_a_null(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(fields) => fields.iter().any(|(key, held)| {
+            (held.is_null() && !KEPT_NULLS.contains(&key.as_str())) || drops_a_null(held)
+        }),
+        serde_json::Value::Array(items) => items.iter().any(drops_a_null),
+        _ => false,
+    }
 }
 
 /// Apply [`strip_nulls`] to the body of a completed answer. An answer this

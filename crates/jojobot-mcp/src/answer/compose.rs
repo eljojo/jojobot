@@ -1324,10 +1324,12 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
             let base = served.clone();
             // A conditional note outside the budget is added after the page is
             // fixed, so the page leaves its room.
+            // Only a note that reserves room reads the candidates.
+            let reads = answer.notes.iter().any(|note| note.layer.outside_budget);
             let candidates: Vec<Value> = page
                 .items
                 .iter()
-                .take(page.limit.max(1))
+                .take(if reads { page.limit.max(1) } else { 0 })
                 .map(|item| item.body.clone())
                 .collect();
             let reserved: usize = answer

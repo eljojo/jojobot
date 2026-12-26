@@ -613,7 +613,10 @@ pub(crate) fn delivery_layer(core: &mut serde_json::Value) -> crate::answer::com
         .as_object_mut()
         .expect("a delivery")
         .remove("messages")
-        .and_then(|value| value.as_array().cloned())
+        .and_then(|value| match value {
+            serde_json::Value::Array(messages) => Some(messages),
+            _ => None,
+        })
         .expect("delivery messages");
     let previous = core.as_object_mut().unwrap().remove("not_shown");
     let items = messages
