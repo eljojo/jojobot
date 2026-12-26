@@ -1613,3 +1613,178 @@ async fn unstable_app_reads_reach_the_call_timer_and_its_100_ms_bucket() {
     assert!(!text.contains("caller_chosen"), "{text}");
     assert!(!text.contains("verb=\"recall\""), "{text}");
 }
+
+/// What a call can change, read below the route: the claims on the card the
+/// writes aim at, the thing a creation would make, every box's counts and a
+/// bot's charter prose.
+#[derive(Debug, PartialEq)]
+struct Held {
+    claims: Vec<String>,
+    created: usize,
+    boxes: Vec<(String, usize, usize)>,
+    prose: Option<String>,
+}
+
+async fn held(served: &Served) -> Held {
+    let claims_on = |handle: &str| {
+        served
+            .memory
+            .recall(&EntityId(handle.into()))
+            .map(|facts| facts.iter().map(|f| f.content.clone()).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    let mut boxes: Vec<_> = served
+        .mailboxes
+        .list_mailboxes()
+        .await
+        .expect("lists")
+        .iter()
+        .map(|b| (b.name.as_str().to_string(), b.counts.new, b.counts.read))
+        .collect();
+    boxes.sort();
+    Held {
+        claims: claims_on("role:alpha"),
+        created: claims_on("role:delta").len(),
+        boxes,
+        prose: served
+            .memory
+            .scan_entity(&EntityId("bot:assistant".into()))
+            .expect("the page reads")
+            .map(|page| page.prose),
+    }
+}
+
+/// An app under this grant, live or switched off by the operator.
+fn narrow(operations: Vec<OperationSpec>, revoked: bool) -> (AppPrincipal, String) {
+    let (mut app, token) = enrolled("springfield-narrow", operations);
+    app.revoked = revoked;
+    (app, token)
+}
+
+/// **Every operation the registry serves, three ways**: an app granted that one
+/// operation runs it, an app granted every other one is refused it, and a
+/// revoked app is refused at the door. A refused call leaves the store as it was.
+#[tokio::test]
+async fn unstable_each_operation_runs_under_its_own_grant_and_no_other() {
+    let rows: Vec<(&str, Option<OperationSpec>, Value)> = vec![
+        (
+            "recall",
+            Some(op("recall", &[], &[])),
+            json!({"subject": "role:alpha"}),
+        ),
+        (
+            "capture",
+            Some(op("capture", &["role"], &["watch_state"])),
+            json!({"subject": "role:alpha", "content": "Seen at the gate.",
+                   "sets": {"watch_state": "ok"}}),
+        ),
+        (
+            "add_entity",
+            Some(op("add_entity", &["role"], &["watch_state"])),
+            json!({"kind": "role", "handle": "delta", "name": "Delta", "source": "the watcher",
+                   "sets": {"watch_state": "ok"}}),
+        ),
+        (
+            "post_message",
+            Some(op("post_message", &[], &[])),
+            json!({"to": "person:homer", "body": "The gate is open."}),
+        ),
+        (
+            "mailbox_counts",
+            Some(op("mailbox_counts", &[], &[])),
+            json!({}),
+        ),
+        // No grant can name it, so it has no allowed column.
+        (
+            "set_charter",
+            None,
+            json!({"bot": "bot:assistant", "prose": "Mine."}),
+        ),
+    ];
+    let mut served_names: Vec<String> = Registry::shipped()
+        .names()
+        .iter()
+        .map(|n| n.to_string())
+        .collect();
+    served_names.sort();
+    let mut row_names: Vec<String> = rows.iter().map(|(name, ..)| name.to_string()).collect();
+    row_names.sort();
+    assert_eq!(row_names, served_names, "one row for each operation served");
+
+    for (name, grant, body) in &rows {
+        let others: Vec<OperationSpec> = rows
+            .iter()
+            .filter(|(other, ..)| other != name)
+            .filter_map(|(_, grant, _)| grant.clone())
+            .collect();
+
+        if let Some(grant) = grant {
+            let (app, token) = narrow(vec![grant.clone()], false);
+            let served = serve(vec![app], Registry::shipped()).await;
+            let before = held(&served).await;
+            let (status, answer) = call(&served, &token, name, body.clone()).await;
+            assert_eq!(status, 200, "{name} allowed: {answer}");
+            let after = held(&served).await;
+            match *name {
+                "recall" => {
+                    assert_eq!(answer["objects"][0]["handle"], "role:alpha", "{answer}");
+                    assert_eq!(after, before, "{name} is a read");
+                }
+                "mailbox_counts" => {
+                    assert!(
+                        answer["boxes"].as_array().is_some_and(|b| !b.is_empty()),
+                        "{answer}"
+                    );
+                    assert_eq!(after, before, "{name} is a read");
+                }
+                // The positive the refusals below rest on: `held` sees each write.
+                _ => assert_ne!(after, before, "{name} writes: {answer}"),
+            }
+        } else {
+            let token = mint_token();
+            let spec = AppSpec {
+                name: "springfield-narrow".into(),
+                operation: String::new(),
+                thread: String::new(),
+                kind: String::new(),
+                keys: vec![],
+                operations: vec![op(name, &[], &[])],
+                revoked: false,
+            };
+            assert!(
+                AppPrincipal::from_spec(&spec, &hash_token(&token)).is_err(),
+                "{name} cannot be granted"
+            );
+        }
+
+        let mut every_grant = others.clone();
+        every_grant.extend(grant.clone());
+        for (case, operations, revoked, expected) in [
+            ("not allowed", others, false, 403),
+            ("revoked", every_grant, true, 401),
+        ] {
+            let (app, token) = narrow(operations, revoked);
+            let served = serve(vec![app], Registry::shipped()).await;
+            let before = held(&served).await;
+            let (status, refused) = call(&served, &token, name, body.clone()).await;
+            assert_eq!(status, expected, "{name} {case}: {refused}");
+            if revoked {
+                // The door's one refusal, which says nothing about the app.
+                assert_eq!(refused, json!("unauthorized"), "{name} {case}");
+            } else {
+                let said: Vec<&String> = refused
+                    .as_object()
+                    .map(|o| o.keys().collect())
+                    .unwrap_or_default();
+                assert_eq!(said, ["error"], "{name} {case} serves no data: {refused}");
+                assert!(
+                    refused["error"]
+                        .as_str()
+                        .is_some_and(|why| why.contains(name)),
+                    "{name} {case}: {refused}"
+                );
+            }
+            assert_eq!(held(&served).await, before, "{name} {case} writes nothing");
+        }
+    }
+}
