@@ -101,7 +101,8 @@ async fn the_ready_view_asked_by_a_number_counts_the_blocked_work_and_does_not_s
 }
 
 /// A folded work reads as ready under its old handle while the work it was folded into is
-/// blocked. Release 1 keeps this; `work:q-ready-follows-a-fold-and-apps-hear-one-view` mends it.
+/// blocked. Release 1 keeps this
+/// answer.
 #[tokio::test]
 async fn a_folded_work_says_ready_while_the_one_it_was_folded_into_is_blocked() {
     let jojobot = crate::harness::handler_shipped();

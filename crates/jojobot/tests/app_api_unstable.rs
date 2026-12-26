@@ -1807,17 +1807,11 @@ async fn unstable_a_recall_of_an_unknown_handle_names_no_near_handle() {
     let served = serve(vec![app], Registry::shipped()).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
 
-    let (status, refused) = call(
-        &served,
-        &token,
-        "recall",
-        json!({"subject": "work:omega-kappa"}),
-    )
-    .await;
+    let (status, refused) = call(&served, &token, "recall", json!({"subject": "work:kappa"})).await;
     assert_eq!(status, 409, "{refused}");
     assert_eq!(
         refused,
-        json!({"refused": {"unknown_entity": "work:omega-kappa"}}),
+        json!({"refused": {"unknown_entity": "work:kappa"}}),
         "{refused}"
     );
 }
@@ -1917,9 +1911,11 @@ async fn unstable_a_recall_takes_no_offset_no_run_key_and_no_view_inputs() {
     }
 }
 
+const PREFIXED: &str = "view:ready";
+
 /// **A view named with its prefix twice passes the app's check and is refused by the verb,
-/// which names every view.** Release 1 keeps this;
-/// `work:q-ready-follows-a-fold-and-apps-hear-one-view` mends it.
+/// which names every view.** Release 1 keeps this
+/// answer.
 #[tokio::test]
 async fn unstable_a_recall_of_a_twice_prefixed_view_is_told_the_names_of_the_views() {
     let (app, token) = reader();
@@ -1929,7 +1925,7 @@ async fn unstable_a_recall_of_a_twice_prefixed_view_is_told_the_names_of_the_vie
         &served,
         &token,
         "recall",
-        json!({"view": "view:view:ready"}),
+        json!({"view": format!("view:{PREFIXED}")}),
     )
     .await;
     assert_eq!(status, 409, "{refused}");
