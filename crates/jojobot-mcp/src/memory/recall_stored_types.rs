@@ -5,10 +5,7 @@
 use crate::harness::*;
 use crate::memory::testing::*;
 use jojobot_domain::memory::types::{DESCRIBING_KEYS, DeclaredType, Field, Fold, ValueType};
-use rmcp::handler::server::wrapper::Parameters;
 use serde_json::json;
-
-use super::RecallArgs;
 
 /// A pantry as an older build kept it: the describing `key` with a fold of its
 /// own, and `donuts`.
@@ -25,10 +22,6 @@ fn stored_pantry(key: &str) -> DeclaredType {
     )
 }
 
-fn recall_args(value: serde_json::Value) -> RecallArgs {
-    serde_json::from_value(value).expect("recall arguments")
-}
-
 /// **For each of the six keys: the stored pantry names the key as lacking, the
 /// same calls over a clean stored type fit the thing, and the view agrees.**
 #[tokio::test]
@@ -37,14 +30,15 @@ async fn a_stored_type_with_a_describing_key_answers_recall_by_type() {
         let (jojobot, world) = handler_staged();
         ensure(&jojobot, "thing:tau").await;
         jojobot
-            .capture(Parameters(crate::memory::CaptureArgs {
-                sets: Some(
-                    [("donuts".to_string(), "2".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..capture_args("thing:tau", "ate two")
-            }))
+            .call(
+                "capture",
+                json!({
+                    "subject": "thing:tau",
+                    "content": "ate two",
+                    "sets": {"donuts": "2"},
+                    "sid": TEST_SID,
+                }),
+            )
             .await
             .expect("capture ok");
         world.stored_type_past_the_guard(stored_pantry(key));
@@ -64,7 +58,7 @@ async fn a_stored_type_with_a_describing_key_answers_recall_by_type() {
         ] {
             let found = json_of(
                 &jojobot
-                    .recall(Parameters(recall_args(call)))
+                    .call("recall", call)
                     .await
                     .unwrap_or_else(|e| panic!("{key}, {what}: {e:?}")),
             );
@@ -78,9 +72,10 @@ async fn a_stored_type_with_a_describing_key_answers_recall_by_type() {
         }
         let clean = json_of(
             &jojobot
-                .recall(Parameters(recall_args(
+                .call(
+                    "recall",
                     json!({"kind": "thing", "answers_type": "legacy-clean"}),
-                )))
+                )
                 .await
                 .expect("recall ok"),
         );

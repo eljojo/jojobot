@@ -1307,6 +1307,90 @@ pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
     )
 }
 
+/// **A tool called by its name with JSON.** A case here names the tool and the
+/// JSON a caller sends, and not the argument struct of the tool.
+///
+/// The argument gates of the dispatch run first, and the JSON is decoded as the
+/// router decodes it. A call that the gates or the decoding turn back holds
+/// something no caller can send, so it panics. The verb then answers as itself:
+/// it is not handed the raw input, so its receipt is not narrowed to it, and the
+/// layers the dispatch adds are not there. A case about those sends a whole request.
+impl Jojobot {
+    pub(crate) async fn call(
+        &self,
+        verb: &str,
+        arguments: serde_json::Value,
+    ) -> Result<Answer, McpError> {
+        let serde_json::Value::Object(map) = &arguments else {
+            panic!("{verb}: a tool takes an object of arguments, not {arguments}");
+        };
+        let mut request = CallToolRequestParams::new(verb.to_string()).with_arguments(map.clone());
+        arguments::aliases::accept_names(&mut request);
+        if let Some(refused) = self
+            .unimplemented_arguments(&request)
+            .or_else(|| self.missing_arguments(&request))
+        {
+            panic!("{verb}: no caller can send this: {}", text_of(&refused));
+        }
+        let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
+        match verb {
+            "ping" => Box::pin(self.ping(decoded("ping", arguments))).await,
+            "start_here" => Box::pin(self.start_here(decoded("start_here", arguments))).await,
+            "add_entity" => Box::pin(self.add_entity(decoded("add_entity", arguments))).await,
+            "capture" => Box::pin(self.capture(decoded("capture", arguments))).await,
+            "recall" => Box::pin(self.recall(decoded("recall", arguments))).await,
+            "search" => Box::pin(self.search(decoded("search", arguments))).await,
+            "update_fact" => Box::pin(self.update_fact(decoded("update_fact", arguments))).await,
+            "retract" => Box::pin(self.retract(decoded("retract", arguments))).await,
+            "list_entities" => {
+                Box::pin(self.list_entities(decoded("list_entities", arguments))).await
+            }
+            "update_entity" => {
+                Box::pin(self.update_entity(decoded("update_entity", arguments))).await
+            }
+            "archive_entity" => {
+                Box::pin(self.archive_entity(decoded("archive_entity", arguments))).await
+            }
+            "merge_entities" => {
+                Box::pin(self.merge_entities(decoded("merge_entities", arguments))).await
+            }
+            "rename_entity" => {
+                Box::pin(self.rename_entity(decoded("rename_entity", arguments))).await
+            }
+            "declare_type" => Box::pin(self.declare_type(decoded("declare_type", arguments))).await,
+            "set_charter" => Box::pin(self.set_charter(decoded("set_charter", arguments))).await,
+            "put_document" => Box::pin(self.put_document(decoded("put_document", arguments))).await,
+            "read_document" => {
+                Box::pin(self.read_document(decoded("read_document", arguments))).await
+            }
+            "post_message" => Box::pin(self.post_message(decoded("post_message", arguments))).await,
+            "read_mailbox" => Box::pin(self.read_mailbox(decoded("read_mailbox", arguments))).await,
+            "read_message" => Box::pin(self.read_message(decoded("read_message", arguments))).await,
+            "mark_processed" => {
+                Box::pin(self.mark_processed(decoded("mark_processed", arguments))).await
+            }
+            "list_sent" => Box::pin(self.list_sent(decoded("list_sent", arguments))).await,
+            "journal" => Box::pin(self.journal(decoded("journal", arguments))).await,
+            "wrap_session" => Box::pin(self.wrap_session(decoded("wrap_session", arguments))).await,
+            "amend_journal" => {
+                Box::pin(self.amend_journal(decoded("amend_journal", arguments))).await
+            }
+            "list_runs" => Box::pin(self.list_runs(decoded("list_runs", arguments))).await,
+            _ => panic!("{verb} is not a tool"),
+        }
+    }
+}
+
+fn decoded<T: serde::de::DeserializeOwned>(
+    verb: &str,
+    arguments: serde_json::Value,
+) -> rmcp::handler::server::wrapper::Parameters<T> {
+    rmcp::handler::server::wrapper::Parameters(
+        serde_json::from_value(arguments)
+            .unwrap_or_else(|error| panic!("{verb}: no caller can send this: {error}")),
+    )
+}
+
 /// Unit assertions render native parts; served-call cases use the MCP transport.
 pub(crate) trait TestReply {
     fn text(&self) -> String;
