@@ -1,0 +1,59 @@
+[
+  {
+    "key": "related",
+    "allow": "ignored",
+    "reason": "The server picks among equal matches by a drawn id, so two runs of one build differ."
+  },
+  {
+    "story": "contract_answer_ceiling::a_page_of_long_pantry_notes_stays_under_the_ceiling_and_the_walk_returns_each_note_once",
+    "key": "results",
+    "allow": "ignored",
+    "reason": "The server picks among equal matches by a drawn id, so two runs of one build differ."
+  },
+  {
+    "story": "contract_answer_ceiling::a_subject_past_the_ceiling_is_read_in_parts_that_return_each_fact_once",
+    "key": "held_collapsed",
+    "allow": "ignored",
+    "reason": "The server picks among equal matches by a drawn id, so two runs of one build differ."
+  },
+  {
+    "story": "entitlements::an_overflowing_block_of_admitting_records_keeps_its_own_note",
+    "key": "items",
+    "allow": "ignored",
+    "reason": "The server picks among equal matches by a drawn id, so two runs of one build differ."
+  },
+  {
+    "story": "entitlements::an_overflowing_block_of_related_records_names_the_walk_that_reads_them_all",
+    "key": "items",
+    "allow": "ignored",
+    "reason": "The server picks among equal matches by a drawn id, so two runs of one build differ."
+  },
+  {
+    "story": "run_cost::a_run_reads_what_it_was_served_over_its_life_and_since_its_compaction",
+    "key": "value",
+    "allow": "ignored",
+    "reason": "A history of a served size moves with the length of a drawn id or a time."
+  },
+  {
+    "key": "served_since_compaction",
+    "allow": "ignored",
+    "reason": "A read shows the session totals the counting lane last flushed, on a one second timer, so two runs of one build differ."
+  },
+  {
+    "key": "served_lifetime",
+    "allow": "ignored",
+    "reason": "A read shows the session totals the counting lane last flushed, on a one second timer, so two runs of one build differ."
+  },
+  {
+    "story": "contract_answer_ceiling::s6_recall_finished_history_cuts_wordings_with_held_news",
+    "key": "calls",
+    "allow": "ignored",
+    "reason": "A read shows the call counts the counting lane last flushed, so two runs of one build differ."
+  },
+  {
+    "story": "contract_answer_ceiling::s6_recall_finished_history_cuts_wordings_with_held_news",
+    "key": "refused",
+    "allow": "ignored",
+    "reason": "A read shows the call counts the counting lane last flushed, so two runs of one build differ."
+  }
+]

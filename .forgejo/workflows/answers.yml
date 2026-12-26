@@ -2,13 +2,19 @@
 # Dispatched on the exact head: POST actions/workflows/answers.yml/dispatches with
 # {"ref":"<branch-or-sha>"}. No other job needs it. A refactor card cites a green
 # run of it before it merges.
+# With `start`, a commit, that commit stands where the release stands.
 name: answers
 
 on:
   workflow_dispatch:
+    inputs:
+      start:
+        description: 'A commit to compare with instead of the last deployed release'
+        required: false
+        default: ''
 
 concurrency:
-  group: answers-${{ forgejo.ref }}
+  group: answers-${{ forgejo.ref }}-${{ forgejo.event.inputs.start }}
   cancel-in-progress: true
 
 jobs:
@@ -23,8 +29,10 @@ jobs:
       - uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
-      - name: Compare with the last release
-        run: nix develop -c python3 scripts/compare-release-answers target/answers
+      - name: Compare the answers
+        env:
+          START: ${{ forgejo.event.inputs.start }}
+        run: nix develop -c python3 scripts/compare-release-answers target/answers ${START:+"$START"}
       - name: Keep the recordings
         if: ${{ !cancelled() }}
         uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5

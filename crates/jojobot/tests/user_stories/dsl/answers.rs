@@ -20,6 +20,8 @@ const COMPARE: &str = "ANSWERS_COMPARE";
 
 /// The wanted changes, each with its reason.
 const WANTED: &str = include_str!("../wanted_answer_changes.json");
+/// The list for a comparison with a starting commit, which has the same stories.
+const WANTED_FROM_START: &str = include_str!("../wanted_answer_changes_start.json");
 
 /// How far a size may move: ids and clock times are not all one length.
 const SIZE_SLACK: u64 = 64;
@@ -720,7 +722,11 @@ fn the_release_and_this_build_answer_alike() {
     let Some(directory) = std::env::var_os(COMPARE).map(PathBuf::from) else {
         return;
     };
-    let verdict = compare(&directory, WANTED);
+    let (list, name) = match std::env::var_os("ANSWERS_START") {
+        Some(_) => (WANTED_FROM_START, "wanted_answer_changes_start.json"),
+        None => (WANTED, "wanted_answer_changes.json"),
+    };
+    let verdict = compare(&directory, list);
     for line in &verdict.unstable {
         println!("served as another release recording did: {line}");
     }
@@ -732,8 +738,8 @@ fn the_release_and_this_build_answer_alike() {
     std::fs::write(directory.join("differs"), stories).expect("the stories that differ");
     assert!(
         verdict.differs.is_empty(),
-        "{} differences from the last release. A wanted change goes in \
-         crates/jojobot/tests/user_stories/wanted_answer_changes.json with its reason.\n{}",
+        "{} differences from the earlier build. A wanted change goes in \
+         crates/jojobot/tests/user_stories/{name} with its reason.\n{}",
         verdict.differs.len(),
         verdict.differs.join("\n")
     );

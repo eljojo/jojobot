@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Compare the answers this checkout's user stories get with the last deployed release's.
 
-    scripts/compare-release-answers DIR
+    scripts/compare-release-answers DIR [START]
+
+With START, a commit, that commit stands where the deployed tag stands below,
+the list is wanted_answer_changes_start.json, and no story is left out: a story
+that fails refuses the comparison.
 
 CI only. DIR receives `release` and `again`, two runs of the deployed tag's own
 stories, and `build`, one run of this checkout's. A story that then differs is
@@ -139,14 +143,16 @@ def recording(into, story):
     return into / f"{story.replace('::', '.')}.jsonl"
 
 
-def compare(output, failed):
+def compare(output, failed, start):
     """Name the left out stories and compare. Answers the exit code."""
     for story in sorted(failed):
         print(f"LEFT OUT, it failed: {story}. File a card for it.", flush=True)
-    if len(failed) > MOST_LEFT_OUT:
-        refused(f"{len(failed)} stories failed; at most {MOST_LEFT_OUT} may be left out")
+    most = 0 if start else MOST_LEFT_OUT
+    if len(failed) > most:
+        refused(f"{len(failed)} stories failed; at most {most} may be left out")
     (output / "left_out").write_text("".join(f"{story}\n" for story in sorted(failed)))
-    code, said = run(ROOT, ["env", f"ANSWERS_COMPARE={output}", *TEST,
+    listed = ["ANSWERS_START=1"] if start else []
+    code, said = run(ROOT, ["env", *listed, f"ANSWERS_COMPARE={output}", *TEST,
                             "--", "--exact", COMPARISON, "--nocapture"])
     if "test result:" not in said or (not code and "1 passed" not in said):
         refused("the comparison did not run")
@@ -161,12 +167,17 @@ def main():
     if os.environ.get("GITHUB_ACTIONS") != "true":
         refused("old releases are built only in CI")
     output = Path(sys.argv[1]).resolve()
-    tags = git("-c", "versionsort.suffix=-pre", "tag", "--list", "deploy-*",
-               "--sort=-version:refname").splitlines()
-    if not tags:
-        refused("no deployed tag is available")
-    revision = git("rev-parse", f"{tags[0]}^{{commit}}")
-    print(f"the release compared with: {tags[0]}, commit {revision}", flush=True)
+    start = sys.argv[2] if len(sys.argv) > 2 else ""
+    if start:
+        revision = git("rev-parse", f"{start}^{{commit}}")
+        print(f"the starting commit compared with: {revision}", flush=True)
+    else:
+        tags = git("-c", "versionsort.suffix=-pre", "tag", "--list", "deploy-*",
+                   "--sort=-version:refname").splitlines()
+        if not tags:
+            refused("no deployed tag is available")
+        revision = git("rev-parse", f"{tags[0]}^{{commit}}")
+        print(f"the release compared with: {tags[0]}, commit {revision}", flush=True)
     tree = Path(tempfile.mkdtemp())
     git("worktree", "add", "--detach", str(tree), revision)
     try:
@@ -182,7 +193,7 @@ def main():
             broken = record(ROOT, output / "build")
             if broken:
                 refused(f"stories fail on this build: {' '.join(sorted(broken))}")
-            code = compare(output, failed)
+            code = compare(output, failed, start)
             for more in range(2, 2 + MOST_MORE_RECORDINGS):
                 if not code:
                     break
@@ -194,7 +205,7 @@ def main():
                 # A failing run says nothing of the story; its others still hold.
                 for story in record(tree, output / f"again{more}", target, only):
                     recording(output / f"again{more}", story).unlink(missing_ok=True)
-                code = compare(output, failed)
+                code = compare(output, failed, start)
             if today() == day:
                 break
             print("the UTC day changed during the runs: recording again", flush=True)

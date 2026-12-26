@@ -57,6 +57,18 @@ fn compare_with(
     differing: usize,
     recorded: &str,
 ) -> Output {
+    compare_from(dir, None, failing, comparison, differing, recorded)
+}
+
+/// The same, from a starting commit when one is named.
+fn compare_from(
+    dir: &Path,
+    start: Option<&str>,
+    failing: &[&str],
+    comparison: &str,
+    differing: usize,
+    recorded: &str,
+) -> Output {
     let _ = fs::remove_file(dir.join("runs"));
     let failed: String = failing
         .iter()
@@ -76,6 +88,8 @@ for word; do
 done
 for word; do
     case "$word" in
+        ANSWERS_START=1)
+            echo starting >> "{log}" ;;
         ANSWERS_RECORD=*)
             into="${{word#ANSWERS_RECORD=}}"
             mkdir -p "$into"
@@ -105,6 +119,7 @@ exit 9
         Command::new("python3")
             .arg(dir.join("scripts/compare-release-answers"))
             .arg(dir.join("out"))
+            .args(start)
             .current_dir(dir)
             .env("GITHUB_ACTIONS", "true")
             .env(
@@ -229,5 +244,23 @@ fn the_release_restarts_the_usage_story_on_the_day_this_build_does() {
     assert!(out.status.success(), "{out:?}");
     let wired = fs::read_to_string(dir.join("wired")).unwrap();
     assert!(wired.contains("2026-10-13"), "{wired}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_named_start_has_its_own_list_and_leaves_no_story_out() {
+    let dir = repository("jojobot-answers-start");
+    let out = compare_from(&dir, Some("HEAD"), &[], "ok. 1 passed", 0, "");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(dir.join("runs")).unwrap(),
+        "release\nagain\nbuild\nstarting\ncompared\n"
+    );
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("the starting commit compared with"), "{said}");
+    let failed = compare_from(&dir, Some("HEAD"), &["b::one"], "ok. 1 passed", 0, "");
+    assert!(!failed.status.success(), "{failed:?}");
+    let runs = fs::read_to_string(dir.join("runs")).unwrap();
+    assert!(!runs.contains("compared"), "{runs}");
     fs::remove_dir_all(dir).unwrap();
 }
