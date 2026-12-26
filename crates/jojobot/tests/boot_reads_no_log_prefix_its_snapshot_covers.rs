@@ -12,7 +12,8 @@ use jojobot_adapters::dolt_log::DoltLog;
 use jojobot_adapters::log_snapshot::take_snapshot;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
 /// The decoder's own word for where a payload stopped parsing ("expected value at line
 /// 1 column 1"): only a batch that cannot be decoded puts it in the boot's error.
@@ -38,7 +39,7 @@ async fn a_full_boot_uses_its_snapshot_without_replaying_the_covered_prefix() {
     for index in 0..count {
         fixture
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 home.clone(),
                 format!("prefix {index}"),
                 jiff::civil::date(2026, 9, 1),

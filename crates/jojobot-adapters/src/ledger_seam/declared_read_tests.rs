@@ -5,12 +5,13 @@
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::memory::graph::{self, Along, Direction, FieldFilter, Follow, GraphQuery};
 use jojobot_domain::memory::types::{Compare, DeclaredType, Field, Origin, ValueType};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
 use super::logstore_tests::{reads_of, writes_with_a_bot_and_homer};
 
 async fn written(writes: &Writes, subject: &EntityId, born: &str, owner: &EntityId) {
-    let mut fact = NewFact::about(subject.clone(), "a fixture", jiff::civil::date(2026, 11, 1));
+    let mut fact = build_new_fact(subject.clone(), "a fixture", jiff::civil::date(2026, 11, 1));
     for (key, value) in [("born", born), ("owner", owner.0.as_str())] {
         fact.fields.insert(key.into(), value.into());
         fact.sets.insert(key.into());

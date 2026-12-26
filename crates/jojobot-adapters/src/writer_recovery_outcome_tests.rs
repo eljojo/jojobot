@@ -1,5 +1,6 @@
 //! Native outcomes keep publication separate from the caller's receipt.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use crate::dolt::Dolt;
@@ -9,7 +10,7 @@ use crate::testing::{Scratch, free_port, migrated_database};
 async fn writer_recovery_a_capture_whose_receipt_was_lost_is_answered_and_served() {
     use crate::{dolt::lease_note::HeartbeatHome, served_state::ServedState};
     use jojobot_domain::memory::testing::contract::state;
-    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     #[derive(Default)]
@@ -70,7 +71,7 @@ async fn writer_recovery_a_capture_whose_receipt_was_lost_is_answered_and_served
         for number in 0..10 {
             seeding
                 .writes
-                .capture(state(NewFact::about(
+                .capture(state(build_new_fact(
                     id.clone(),
                     format!("{name} {number}"),
                     date,
@@ -106,7 +107,7 @@ async fn writer_recovery_a_capture_whose_receipt_was_lost_is_answered_and_served
     counted.reset();
     armed.store(true, Ordering::SeqCst);
     writes
-        .capture(state(NewFact::about(
+        .capture(state(build_new_fact(
             seeded[0].clone(),
             "Alpha recovered",
             date,
@@ -142,7 +143,7 @@ async fn writer_recovery_a_capture_whose_receipt_was_lost_is_answered_and_served
 async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writer() {
     use crate::served_state::ServedState;
     use jojobot_domain::memory::testing::contract::state;
-    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity};
 
     let scratch = Scratch::new("writer-fence-drop");
     let mut server = Dolt::start(&scratch.0, free_port())
@@ -205,7 +206,7 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
     let mut taken = false;
     for _ in 0..20 {
         let landed = writes
-            .capture(state(NewFact::about(id.clone(), "alpha, again", date)))
+            .capture(state(build_new_fact(id.clone(), "alpha, again", date)))
             .await
             .map(|guarded| guarded.written().is_some());
         if landed.unwrap_or(false) {

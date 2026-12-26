@@ -7,6 +7,7 @@
 use super::base::thing_fields;
 use super::support::{add, capture, other_caller, state, state_patch};
 use super::*;
+use crate::testing::*;
 
 /// The handle of a fixture built from a slug, in the way the neighbouring cases
 /// build theirs.
@@ -42,7 +43,7 @@ pub async fn what_was_built_on_a_folded_claim_is_found_from_every_address_it_has
     }
     let own = capture(
         store,
-        NewFact::about(
+        build_new_fact(
             survivor.clone(),
             "keeps a cobalt notebook",
             date(2026, 6, 1),
@@ -51,23 +52,19 @@ pub async fn what_was_built_on_a_folded_claim_is_found_from_every_address_it_has
     .await;
     let owed = capture(
         store,
-        NewFact::about(folded.clone(), "owes a dollar", date(2026, 6, 2)),
+        build_new_fact(folded.clone(), "owes a dollar", date(2026, 6, 2)),
     )
     .await;
     capture(
         store,
-        NewFact {
-            derived_from: Some(owed.address()),
-            ..NewFact::about(watcher.clone(), "so the school bus waits", date(2026, 6, 2))
-        },
+        build_new_fact(watcher.clone(), "so the school bus waits", date(2026, 6, 2))
+            .with_derived_from(Some(owed.address())),
     )
     .await;
     capture(
         store,
-        NewFact {
-            derived_from: Some(own.address()),
-            ..NewFact::about(watcher.clone(), "so the notebook is lent", date(2026, 6, 2))
-        },
+        build_new_fact(watcher.clone(), "so the notebook is lent", date(2026, 6, 2))
+            .with_derived_from(Some(own.address())),
     )
     .await;
     store
@@ -88,10 +85,8 @@ pub async fn what_was_built_on_a_folded_claim_is_found_from_every_address_it_has
         .expect("the claim moved with the merge");
     capture(
         store,
-        NewFact {
-            derived_from: Some(served.clone()),
-            ..NewFact::about(watcher.clone(), "and the bell rings", date(2026, 6, 4))
-        },
+        build_new_fact(watcher.clone(), "and the bell rings", date(2026, 6, 4))
+            .with_derived_from(Some(served.clone())),
     )
     .await;
 
@@ -150,10 +145,10 @@ pub async fn a_bot_that_reported_to_a_folded_bot_reports_to_the_survivor(store: 
     };
     let placed = capture(
         store,
-        state(NewFact {
-            fields: reporting(&folded),
-            ..NewFact::about(report.clone(), "reports to the manager", date(2026, 10, 1))
-        }),
+        state(
+            build_new_fact(report.clone(), "reports to the manager", date(2026, 10, 1))
+                .with_fields(reporting(&folded)),
+        ),
     )
     .await;
     store
@@ -173,10 +168,7 @@ pub async fn a_bot_that_reported_to_a_folded_bot_reports_to_the_survivor(store: 
         .expect("reads")
         .unwrap_or_else(|| placed.address());
     let move_to_elsewhere = |caller: EntityId| {
-        let patch = state_patch(FactPatch {
-            fields: reporting(&elsewhere),
-            ..Default::default()
-        });
+        let patch = state_patch(build_fact_patch().with_fields(reporting(&elsewhere)));
         let at = at.clone();
         async move { store.update_fact(&at, patch, &caller).await }
     };
@@ -236,10 +228,10 @@ pub async fn a_manager_folded_through_a_long_chain_is_the_bot_it_became(store: &
     };
     let placed = capture(
         store,
-        state(NewFact {
-            fields: reporting(&chain[0]),
-            ..NewFact::about(report.clone(), "reports to the first", date(2026, 10, 1))
-        }),
+        state(
+            build_new_fact(report.clone(), "reports to the first", date(2026, 10, 1))
+                .with_fields(reporting(&chain[0])),
+        ),
     )
     .await;
     for pair in chain.windows(2) {
@@ -264,10 +256,7 @@ pub async fn a_manager_folded_through_a_long_chain_is_the_bot_it_became(store: &
     let moved = store
         .update_fact(
             &at,
-            state_patch(FactPatch {
-                fields: reporting(&elsewhere),
-                ..Default::default()
-            }),
+            state_patch(build_fact_patch().with_fields(reporting(&elsewhere))),
             last,
         )
         .await;
@@ -333,10 +322,7 @@ pub async fn a_receipt_of_a_survivor_names_the_folded_names_the_roster_shows(sto
     let edited = store
         .update_entity(
             &kept,
-            EntityPatch {
-                crm: Some("card:2332".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_crm(Some("card:2332".into())),
         )
         .await
         .expect("the edit lands")
@@ -346,10 +332,7 @@ pub async fn a_receipt_of_a_survivor_names_the_folded_names_the_roster_shows(sto
     let alone_edited = store
         .update_entity(
             &alone,
-            EntityPatch {
-                crm: Some("card:2332".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_crm(Some("card:2332".into())),
         )
         .await
         .expect("the edit lands")

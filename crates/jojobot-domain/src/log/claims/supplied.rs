@@ -547,6 +547,7 @@ mod tests {
     use super::*;
     use crate::memory::owned::Provision;
     use crate::memory::{Entity, EntityId, EntityKind};
+    use crate::testing::*;
     use std::collections::BTreeMap;
 
     /// Supplied values survive replay without a build-side read wrapper.
@@ -621,14 +622,12 @@ mod tests {
     #[test]
     fn an_edit_of_a_supplied_record_decides_the_overlay() {
         use crate::log::claims::entity_write::prepare_overlay_edit;
-        use crate::memory::{EntityPatch, MemoryError};
+        use crate::memory::MemoryError;
         let (handle, supplied) = loops();
         let state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
-        let patch = EntityPatch {
-            name: Some("Weekly rounds".into()),
-            aliases: Some(vec!["Rounds".into()]),
-            ..Default::default()
-        };
+        let patch = build_entity_patch()
+            .with_name(Some("Weekly rounds".into()))
+            .with_aliases(Some(vec!["Rounds".into()]));
         let edit = prepare_overlay_edit(&state, handle.as_str(), &patch)
             .expect("a decision")
             .expect("a supplied record");
@@ -641,16 +640,13 @@ mod tests {
                 .keys()
                 .all(|key| crate::memory::owned::is_overlay_key(key))
         );
-        let source = EntityPatch {
-            source: Some("mine".into()),
-            ..patch.clone()
-        };
+        let source = patch.clone().with_source(Some("mine".into()));
         assert!(matches!(
             prepare_overlay_edit(&state, handle.as_str(), &source),
             Err(MemoryError::Blocked { ref candidates, .. }) if candidates[0].handle == handle
         ));
         assert!(matches!(
-            prepare_overlay_edit(&state, handle.as_str(), &EntityPatch::default()),
+            prepare_overlay_edit(&state, handle.as_str(), &build_entity_patch()),
             Err(MemoryError::Blocked { .. })
         ));
         assert!(matches!(
@@ -982,7 +978,7 @@ mod tests {
         use crate::log::claims::entity_write::{
             ArchiveRequest, ProseRequest, prepare_archive, prepare_set_prose, prepare_update_entity,
         };
-        use crate::memory::EntityPatch;
+
         let (handle, mut supplied) = loops();
         supplied.extend(vec![
             Provision::prose(handle.clone(), "Cadence."),
@@ -1047,10 +1043,7 @@ mod tests {
             prepare_update_entity(
                 &state,
                 "view:loops",
-                &EntityPatch {
-                    name: Some("Rounds, renamed".into()),
-                    ..Default::default()
-                },
+                &build_entity_patch().with_name(Some("Rounds, renamed".into())),
                 &crate::actor::Actor::Operator,
             )
             .is_ok(),
@@ -1179,7 +1172,7 @@ mod tests {
     #[test]
     fn an_edit_made_during_retirement_survives_the_handle_returning() {
         use crate::log::claims::entity_write::prepare_update_entity;
-        use crate::memory::EntityPatch;
+
         let (handle, supplied) = loops();
         let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
         let identity = import::supply_identity("view:loops");
@@ -1192,11 +1185,9 @@ mod tests {
         let (events, _) = prepare_update_entity(
             &state,
             "view:loops",
-            &EntityPatch {
-                name: Some("Rounds, renamed".into()),
-                aliases: Some(vec!["Mine".into()]),
-                ..Default::default()
-            },
+            &build_entity_patch()
+                .with_name(Some("Rounds, renamed".into()))
+                .with_aliases(Some(vec!["Mine".into()])),
             &crate::actor::Actor::Operator,
         )
         .expect("a dropped record is editable");
@@ -1359,7 +1350,7 @@ mod tests {
     #[test]
     fn an_old_overlay_does_not_return_over_the_build_name_the_operator_chose() {
         use crate::log::claims::entity_write::prepare_update_entity;
-        use crate::memory::EntityPatch;
+
         let (handle, supplied) = loops();
         let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
         let identity = import::supply_identity("view:loops");
@@ -1372,10 +1363,7 @@ mod tests {
         let (events, _) = prepare_update_entity(
             &state,
             "view:loops",
-            &EntityPatch {
-                name: Some("Loops".into()),
-                ..Default::default()
-            },
+            &build_entity_patch().with_name(Some("Loops".into())),
             &crate::actor::Actor::Operator,
         )
         .expect("a dropped record is editable");

@@ -7,6 +7,7 @@ use crate::memory::types::{DeclaredType, Field, Fold, ValueType};
 use crate::memory::{
     EntityId, FactAddress, FactId, FactStatus, MemoryError, Provenance, Standing, WriteClass,
 };
+use crate::testing::*;
 
 fn thing() -> Vec<ClaimEvent> {
     vec![
@@ -48,12 +49,10 @@ fn plain(events: &[ClaimEvent]) -> State {
 }
 
 fn noted(label: &str, content: &str, details: &str) -> ClaimBody {
-    ClaimBody {
-        details: Some(details.to_string()),
-        provenance: Provenance::Observation,
-        standing: Standing::Open,
-        ..claim(label, "work:alpha", content, 3)
-    }
+    claim(label, "work:alpha", content, 3)
+        .with_details(Some(details.to_string()))
+        .with_provenance(Provenance::Observation)
+        .with_standing(Standing::Open)
 }
 
 /// **The backing of a key is the claim whose write holds the value**: its
@@ -411,10 +410,8 @@ fn supplying_fixture() -> Reads {
             write("r1", &shipped.0, "holds", 1, "the operator's own"),
             created(
                 "r2",
-                ClaimBody {
-                    derived_from: Some(record("r1")),
-                    ..claim("f1", "work:alpha", "built on the shipped one", 4)
-                },
+                claim("f1", "work:alpha", "built on the shipped one", 4)
+                    .with_derived_from(Some(record("r1"))),
             ),
             write("r2", "work:alpha", "holds", 1, "the operator's own"),
             created(

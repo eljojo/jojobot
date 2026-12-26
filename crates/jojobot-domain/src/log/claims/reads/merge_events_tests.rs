@@ -1,7 +1,8 @@
 use super::super::tests::{body, claim, moment, object, record, under};
-use super::super::{ClaimBody, ClaimEvent, MovedRecord, State};
+use super::super::{ClaimEvent, MovedRecord, State};
 use crate::log::Event;
 use crate::memory::{EntityId, FactId, MergeEvent};
+use crate::testing::*;
 
 fn made(id: &str, handle: &str) -> [ClaimEvent; 2] {
     [
@@ -477,11 +478,9 @@ fn a_history_names_the_label_a_chain_of_merges_gave_the_claim() {
                 claim_made("k2/f1", "f1", "k2"),
                 plain(ClaimEvent::RecordCreated {
                     record: record("k4/f1"),
-                    claim: ClaimBody {
-                        stands_for: vec![record("k2/f1")],
-                        refs: vec![object("k2")],
-                        ..claim("f1", "k4", "points at the source", 2)
-                    },
+                    claim: claim("f1", "k4", "points at the source", 2)
+                        .with_stands_for(vec![record("k2/f1")])
+                        .with_refs(vec![object("k2")]),
                 }),
                 merged("k2", "k1", &[("k2/f1", "f2")]),
                 merged("k1", "k3", &[("k2/f1", "f3")]),

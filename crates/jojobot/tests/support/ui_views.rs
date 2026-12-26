@@ -1,7 +1,8 @@
 use crate::support;
 use crate::support::ui_board::*;
 use jiff::civil::Date;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, NewEntity, Provenance};
+use jojobot_domain::testing::*;
 use std::net::SocketAddr;
 
 // --- a view's page runs the view -------------------------------------------
@@ -49,20 +50,22 @@ pub(crate) async fn memory_with_views() -> LogBoard {
         ("rhythm:abseiling", "2024-01-06"),
     ] {
         memory
-            .capture(set_on(NewFact {
-                fields: [
-                    ("cadence_days".to_string(), "7".to_string()),
-                    ("advances_from".to_string(), "due_date".to_string()),
-                    ("counts_from".to_string(), counts_from.to_string()),
-                ]
-                .into_iter()
-                .collect(),
-                ..NewFact::about(
+            .capture(set_on(
+                build_new_fact(
                     EntityId(handle.into()),
                     "the loop was set up",
                     Date::constant(2026, 3, 5),
                 )
-            }))
+                .with_fields(
+                    [
+                        ("cadence_days".to_string(), "7".to_string()),
+                        ("advances_from".to_string(), "due_date".to_string()),
+                        ("counts_from".to_string(), counts_from.to_string()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+            ))
             .await
             .expect("the schedule is written");
     }
@@ -202,17 +205,19 @@ pub(crate) async fn memory_with_views() -> LogBoard {
     ] {
         put_entity(memory, EntityId(handle.into()), name, "the fixture roster").await;
         memory
-            .capture(set_on(NewFact {
-                fields: fields
-                    .into_iter()
-                    .map(|(key, value)| (key.to_string(), value.to_string()))
-                    .collect(),
-                ..NewFact::about(
+            .capture(set_on(
+                build_new_fact(
                     EntityId(handle.into()),
                     "where the work stands",
                     Date::constant(2026, 3, 5),
                 )
-            }))
+                .with_fields(
+                    fields
+                        .into_iter()
+                        .map(|(key, value)| (key.to_string(), value.to_string()))
+                        .collect(),
+                ),
+            ))
             .await
             .expect("the work's state is written");
     }
@@ -256,13 +261,14 @@ pub(crate) async fn set_fields(
     keys: &[(&str, &str)],
 ) {
     memory
-        .capture(set_on(NewFact {
-            fields: keys
-                .iter()
-                .map(|(key, value)| (key.to_string(), value.to_string()))
-                .collect(),
-            ..NewFact::about(EntityId(handle.into()), content, Date::constant(2026, 3, 5))
-        }))
+        .capture(set_on(
+            build_new_fact(EntityId(handle.into()), content, Date::constant(2026, 3, 5))
+                .with_fields(
+                    keys.iter()
+                        .map(|(key, value)| (key.to_string(), value.to_string()))
+                        .collect(),
+                ),
+        ))
         .await
         .unwrap_or_else(|error| panic!("{content:?} on {handle} is written: {error:?}"));
 }
@@ -323,16 +329,18 @@ pub(crate) async fn memory_with_a_reporting_line() -> LogBoard {
             .unwrap_or_else(|| panic!("{handle} collides with something on this board"));
         if let Some(boss) = boss {
             memory
-                .capture(set_on(NewFact {
-                    fields: [("reports_to".to_string(), boss.to_string())]
-                        .into_iter()
-                        .collect(),
-                    ..NewFact::about(
+                .capture(set_on(
+                    build_new_fact(
                         EntityId(handle.into()),
                         "who this bot reports to",
                         Date::constant(2026, 3, 5),
                     )
-                }))
+                    .with_fields(
+                        [("reports_to".to_string(), boss.to_string())]
+                            .into_iter()
+                            .collect(),
+                    ),
+                ))
                 .await
                 .expect("the reporting line is written");
         }
@@ -355,19 +363,21 @@ pub(crate) async fn memory_with_a_board() -> LogBoard {
     )
     .await;
     memory
-        .capture(set_on(NewFact {
-            fields: [(
-                "columns".to_string(),
-                "someday, next, now, waiting, done, considering, review".to_string(),
-            )]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(
+        .capture(set_on(
+            build_new_fact(
                 EntityId("project:atlas".into()),
                 "the columns this project lists",
                 Date::constant(2026, 3, 5),
             )
-        }))
+            .with_fields(
+                [(
+                    "columns".to_string(),
+                    "someday, next, now, waiting, done, considering, review".to_string(),
+                )]
+                .into_iter()
+                .collect(),
+            ),
+        ))
         .await
         .expect("the columns are written");
     // The piece of work moving to "now" was "next" before: two writes of one key.
@@ -415,17 +425,19 @@ pub(crate) async fn memory_with_a_board() -> LogBoard {
     // in a value must name something, and a write that is blocked is not an error.
     for (handle, fields) in states {
         memory
-            .capture(set_on(NewFact {
-                fields: fields
-                    .into_iter()
-                    .map(|(key, value)| (key.to_string(), value.to_string()))
-                    .collect(),
-                ..NewFact::about(
+            .capture(set_on(
+                build_new_fact(
                     EntityId(handle.into()),
                     "where the work stands",
                     Date::constant(2026, 3, 5),
                 )
-            }))
+                .with_fields(
+                    fields
+                        .into_iter()
+                        .map(|(key, value)| (key.to_string(), value.to_string()))
+                        .collect(),
+                ),
+            ))
             .await
             .expect("the work's state is written")
             .written()
@@ -461,22 +473,24 @@ pub(crate) async fn memory_with_two_loops() -> (LogBoard, Date, Date) {
             .written()
             .unwrap_or_else(|| panic!("{handle} collides with something on this board"));
         memory
-            .capture(set_on(NewFact {
-                fields: [
-                    ("name".to_string(), name.to_string()),
-                    ("last_check_in".to_string(), days(-20).to_string()),
-                    ("cadence_days".to_string(), "7".to_string()),
-                    ("advances_from".to_string(), "due_date".to_string()),
-                    ("counts_from".to_string(), counts_from.to_string()),
-                ]
-                .into_iter()
-                .collect(),
-                ..NewFact::about(
+            .capture(set_on(
+                build_new_fact(
                     EntityId(handle.into()),
                     "the loop was set up",
                     Date::constant(2026, 3, 5),
                 )
-            }))
+                .with_fields(
+                    [
+                        ("name".to_string(), name.to_string()),
+                        ("last_check_in".to_string(), days(-20).to_string()),
+                        ("cadence_days".to_string(), "7".to_string()),
+                        ("advances_from".to_string(), "due_date".to_string()),
+                        ("counts_from".to_string(), counts_from.to_string()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+            ))
             .await
             .expect("the schedule is written")
             .written()
@@ -525,7 +539,7 @@ pub(crate) async fn memory_with_a_kitchen_thread() -> LogBoard {
             .written()
             .unwrap_or_else(|| panic!("{handle} collides with something on this board"));
         memory
-            .capture(NewFact::about(EntityId(handle.into()), said, day))
+            .capture(build_new_fact(EntityId(handle.into()), said, day))
             .await
             .expect("the decision is said");
     }
@@ -539,7 +553,7 @@ pub(crate) async fn memory_with_a_kitchen_thread() -> LogBoard {
         .expect("archive_entity ok");
     for finding in 1..=3 {
         memory
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 EntityId("thread:simpson-kitchen".into()),
                 format!("finding {finding}: a contractor quoted a different price"),
                 day,
@@ -575,7 +589,7 @@ pub(crate) async fn price_written_twice_then_the_older_rewritten(
         ("5", Provenance::Testimony, "the price is five", 10),
         ("7", Provenance::Inference, "the price looks like seven", 11),
     ] {
-        let mut claim = NewFact::about(id.clone(), said, Date::constant(2026, 3, day));
+        let mut claim = build_new_fact(id.clone(), said, Date::constant(2026, 3, day));
         claim.provenance = provenance;
         // Testimony is rewritten in place only by the session of its first write.
         claim.session = Some("alpha-run".to_string());
@@ -604,14 +618,14 @@ pub(crate) async fn rewrite_price(
     memory
         .update_fact(
             address,
-            jojobot_domain::memory::FactPatch {
-                fields: [("price".to_string(), value.to_string())]
-                    .into_iter()
-                    .collect(),
-                sets: ["price".to_string()].into_iter().collect(),
-                session: Some("alpha-run".to_string()),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_fields(
+                    [("price".to_string(), value.to_string())]
+                        .into_iter()
+                        .collect(),
+                )
+                .with_sets(["price".to_string()].into_iter().collect())
+                .with_session(Some("alpha-run".to_string())),
             &EntityId("person:alpha".into()),
         )
         .await

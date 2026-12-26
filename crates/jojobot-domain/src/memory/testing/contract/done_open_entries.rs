@@ -6,14 +6,16 @@ use super::support::{add, capture, edit, other_caller, state, state_patch};
 use super::*;
 use crate::memory::entries::{TICK_ACT, TICK_ENTRY};
 use crate::memory::{document, entries};
+use crate::testing::*;
 
 fn status(thing: &EntityId, word: &str) -> NewFact {
-    state(NewFact {
-        fields: [("status".to_string(), word.to_string())]
-            .into_iter()
-            .collect(),
-        ..NewFact::about(thing.clone(), "the status", date(2026, 11, 2))
-    })
+    state(
+        build_new_fact(thing.clone(), "the status", date(2026, 11, 2)).with_fields(
+            [("status".to_string(), word.to_string())]
+                .into_iter()
+                .collect(),
+        ),
+    )
 }
 
 /// A work item with a list hung on it. `tick` is the list's setting.
@@ -48,12 +50,13 @@ async fn a_thing_with_a_list(
     .await;
     capture(
         store,
-        state(NewFact {
-            fields: [("tick".to_string(), tick.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(list.clone(), "the setting", date(2026, 11, 2))
-        }),
+        state(
+            build_new_fact(list.clone(), "the setting", date(2026, 11, 2)).with_fields(
+                [("tick".to_string(), tick.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     (work, list)
@@ -74,12 +77,11 @@ async fn a_bare_work_item(store: &LogMemory, slug: &str) -> EntityId {
 async fn an_entry(store: &LogMemory, list: &EntityId, words: &str, order: &str) -> Fact {
     capture(
         store,
-        NewFact {
-            fields: [(document::ORDER.to_string(), order.to_string())]
+        build_new_fact(list.clone(), words, date(2026, 11, 2)).with_fields(
+            [(document::ORDER.to_string(), order.to_string())]
                 .into_iter()
                 .collect(),
-            ..NewFact::about(list.clone(), words, date(2026, 11, 2))
-        },
+        ),
     )
     .await
 }
@@ -87,15 +89,14 @@ async fn an_entry(store: &LogMemory, list: &EntityId, words: &str, order: &str) 
 async fn a_tick(store: &LogMemory, list: &EntityId, entry: &Fact, act: &str) {
     capture(
         store,
-        NewFact {
-            fields: [
+        build_new_fact(list.clone(), "a tick", date(2026, 11, 2)).with_fields(
+            [
                 (TICK_ENTRY.to_string(), entry.id.0.clone()),
                 (TICK_ACT.to_string(), act.to_string()),
             ]
             .into_iter()
             .collect(),
-            ..NewFact::about(list.clone(), "a tick", date(2026, 11, 2))
-        },
+        ),
     )
     .await;
 }
@@ -190,12 +191,13 @@ pub async fn an_edit_to_done_is_refused_and_only_the_transition_is_checked(store
         store
             .update_fact(
                 &claim.address(),
-                state_patch(FactPatch {
-                    fields: [("status".to_string(), "done".to_string())]
-                        .into_iter()
-                        .collect(),
-                    ..FactPatch::default()
-                }),
+                state_patch(
+                    build_fact_patch().with_fields(
+                        [("status".to_string(), "done".to_string())]
+                            .into_iter()
+                            .collect(),
+                    ),
+                ),
                 &other_caller(),
             )
             .await
@@ -207,13 +209,13 @@ pub async fn an_edit_to_done_is_refused_and_only_the_transition_is_checked(store
     edit(
         store,
         &claim.address(),
-        FactPatch {
-            fields: [("status".to_string(), "done".to_string())]
-                .into_iter()
-                .collect(),
-            sets: ["status".to_string()].into(),
-            ..FactPatch::default()
-        },
+        build_fact_patch()
+            .with_fields(
+                [("status".to_string(), "done".to_string())]
+                    .into_iter()
+                    .collect(),
+            )
+            .with_sets(["status".to_string()].into()),
     )
     .await;
 

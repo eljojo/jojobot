@@ -5,6 +5,7 @@ use super::super::{ClaimBody, ClaimEvent, FieldValue, KeyId};
 use super::{Origin, event};
 use crate::log::{Event, ObjectId, RecordId};
 use crate::memory::{Fact, WriteClass};
+use crate::testing::*;
 
 /// **Where a claim is served and what it points at**, every name turned into the
 /// key it stands for. A pointer to a claim names the record that claim is stored
@@ -22,24 +23,24 @@ pub struct Served {
 /// **A claim as the State holds it**, from the claim as it was written and the
 /// keys the store resolved for it.
 pub fn claim_body(fact: &Fact, served: Served) -> ClaimBody {
-    ClaimBody {
-        label: served.label,
-        home: served.home,
-        content: fact.content.clone(),
-        details: fact.details.clone(),
-        provenance: fact.provenance,
-        standing: fact.standing,
-        status: fact.status,
-        recorded_at: fact.recorded_at,
-        attributes: fact.attributes.clone(),
-        edge: served.edge,
-        derived_from: served.derived_from,
-        refs: served.refs,
-        stands_for: served.stands_for,
-        receipt: fact.receipt.clone(),
-        app: fact.app_stamp.clone(),
-        inserted_at: fact.inserted_at,
-    }
+    build_claim_body(
+        served.label,
+        served.home,
+        fact.content.clone(),
+        fact.recorded_at,
+    )
+    .with_details(fact.details.clone())
+    .with_provenance(fact.provenance)
+    .with_standing(fact.standing)
+    .with_status(fact.status)
+    .with_attributes(fact.attributes.clone())
+    .with_edge(served.edge)
+    .with_derived_from(served.derived_from)
+    .with_refs(served.refs)
+    .with_stands_for(served.stands_for)
+    .with_receipt(fact.receipt.clone())
+    .with_app(fact.app_stamp.clone())
+    .with_inserted_at(fact.inserted_at)
 }
 
 /// **The event of one claim write**: the first write of a claim creates its

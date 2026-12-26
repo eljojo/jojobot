@@ -2,6 +2,7 @@
 //! the survivor numbers by the same key and the two never issued one number,
 //! held or taken back.
 
+use crate::testing::*;
 use std::collections::BTreeMap;
 
 use jiff::civil::date;
@@ -1195,9 +1196,9 @@ fn bot(slug: &str) -> Vec<ClaimEvent> {
 /// same merge with the run unnamed counts it, and the survivor's room of one is full.
 #[test]
 fn a_duplicates_thought_written_by_another_bots_run_takes_no_seat_in_the_survivors_room() {
-    let thought = |label: &str, home: &str| ClaimBody {
-        edge: Some(("connection".into(), object("thing:kettle"))),
-        ..claim(label, home, "the kettle needs descaling", 1)
+    let thought = |label: &str, home: &str| {
+        claim(label, home, "the kettle needs descaling", 1)
+            .with_edge(Some(("connection".into(), object("thing:kettle"))))
     };
     let mut state = replay(&[bot("beta"), bot("eta"), bot("lisa")].concat());
     let own = EntityId("bot:beta".into());
@@ -1246,9 +1247,8 @@ fn a_duplicates_thought_written_by_another_bots_run_takes_no_seat_in_the_survivo
 /// is now. A free slot, and a thought exactly at the cap, land.
 #[test]
 fn a_merge_is_judged_by_the_survivors_room_and_body_cap() {
-    let thought = |home: &str, content: &str| ClaimBody {
-        edge: Some(("connection".into(), object("thing:kettle"))),
-        ..claim("f1", home, content, 1)
+    let thought = |home: &str, content: &str| {
+        claim("f1", home, content, 1).with_edge(Some(("connection".into(), object("thing:kettle"))))
     };
     let merged = |key: &str, limit: &str, held: bool, arriving: &str| {
         let mut state = replay(&[bot("beta"), bot("eta")].concat());

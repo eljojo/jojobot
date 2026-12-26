@@ -1,5 +1,6 @@
 use super::support::{add, capture, ensure, state};
 use super::*;
+use crate::testing::*;
 
 // --- declared types ------------------------------------------------------
 
@@ -101,14 +102,16 @@ pub async fn a_graph_query_filters_on_a_stored_value_and_walks_an_edge(store: &L
 
     let yes = "yes = certain, ~confirmed~ 100% ünïcode";
     let reply = |who: &EntityId, answer: &str, said: &str| {
-        state(NewFact {
-            edge: Some(Edge::new(EdgeShape::Attendance, gathering.clone())),
-            fields: [("answer".to_string(), answer.to_string())]
-                .into_iter()
-                .collect(),
-            refs: Vec::new(),
-            ..NewFact::about(who.clone(), said, date(2026, 8, 10))
-        })
+        state(
+            build_new_fact(who.clone(), said, date(2026, 8, 10))
+                .with_edge(Some(Edge::new(EdgeShape::Attendance, gathering.clone())))
+                .with_fields(
+                    [("answer".to_string(), answer.to_string())]
+                        .into_iter()
+                        .collect(),
+                )
+                .with_refs(Vec::new()),
+        )
     };
     capture(store, reply(&coming, yes, "will be there")).await;
     capture(store, reply(&staying, "no", "cannot make it")).await;
@@ -245,10 +248,7 @@ pub async fn a_documents_id_is_not_the_handle_and_survives_a_rewrite(store: &Log
     store
         .update_entity(
             &held,
-            EntityPatch {
-                name: Some("Contract Badged, renamed".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Contract Badged, renamed".into())),
         )
         .await
         .expect("update_entity should succeed")
@@ -293,20 +293,18 @@ pub async fn a_relation_walk_reads_what_a_thing_holds_now(store: &LogMemory) {
     for (value, day) in [(format!("{dropped}, {held}"), 10), (held.to_string(), 11)] {
         capture(
             store,
-            state(NewFact {
-                fields: needs(value),
-                ..NewFact::about(holder.clone(), "what the holder needs", date(2026, 8, day))
-            }),
+            state(
+                build_new_fact(holder.clone(), "what the holder needs", date(2026, 8, day))
+                    .with_fields(needs(value)),
+            ),
         )
         .await;
     }
     for (value, day) in [(dropped.to_string(), 10), (held.to_string(), 11)] {
         capture(
             store,
-            NewFact {
-                fields: needs(value),
-                ..NewFact::about(own.clone(), "what this record names", date(2026, 8, day))
-            },
+            build_new_fact(own.clone(), "what this record names", date(2026, 8, day))
+                .with_fields(needs(value)),
         )
         .await;
     }
@@ -400,20 +398,22 @@ pub async fn a_handle_under_an_undeclared_key_follows_a_rename(store: &LogMemory
     }
     let held = capture(
         store,
-        state(NewFact {
-            fields: [
-                ("blocks".to_string(), was.to_string()),
-                ("waits_on".to_string(), format!("{was}, {other}")),
-                ("note".to_string(), format!("held up by {was} today")),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(
+        state(
+            build_new_fact(
                 holder.clone(),
                 "waits on the work before it moves",
                 date(2026, 8, 1),
             )
-        }),
+            .with_fields(
+                [
+                    ("blocks".to_string(), was.to_string()),
+                    ("waits_on".to_string(), format!("{was}, {other}")),
+                    ("note".to_string(), format!("held up by {was} today")),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ),
     )
     .await;
 
@@ -517,13 +517,15 @@ pub async fn a_thing_reads_back_as_its_fields_folded(store: &LogMemory) {
     for fields in sittings {
         capture(
             store,
-            state(NewFact {
-                fields: fields
-                    .iter()
-                    .map(|(key, value)| (key.to_string(), value.to_string()))
-                    .collect(),
-                ..NewFact::about(subject.clone(), "a sitting at the bench", date(2026, 4, 18))
-            }),
+            state(
+                build_new_fact(subject.clone(), "a sitting at the bench", date(2026, 4, 18))
+                    .with_fields(
+                        fields
+                            .iter()
+                            .map(|(key, value)| (key.to_string(), value.to_string()))
+                            .collect(),
+                    ),
+            ),
         )
         .await;
     }

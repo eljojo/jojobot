@@ -3,7 +3,8 @@ use super::super::tests::{
 };
 use super::{CaptureRequest, PatchRequest, State, prepare, prepare_patch};
 use crate::log::claims::ClaimEvent;
-use crate::memory::{FactAddress, FactPatch, MemoryError};
+use crate::memory::{FactAddress, MemoryError};
+use crate::testing::*;
 
 fn world() -> State {
     let mut events = Vec::new();
@@ -45,10 +46,8 @@ fn citation_table(edit: bool) {
                 &[],
                 &PatchRequest {
                     address: "thing:alpha#f3".into(),
-                    patch: FactPatch {
-                        derived_from: Some(FactAddress::parse(source).expect("an address")),
-                        ..FactPatch::default()
-                    },
+                    patch: build_fact_patch()
+                        .with_derived_from(Some(FactAddress::parse(source).expect("an address"))),
                     door: sent.door,
                     retraction: false,
                 },

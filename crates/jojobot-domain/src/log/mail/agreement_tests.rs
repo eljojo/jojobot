@@ -7,10 +7,11 @@
 use super::tests::{TestHandles, at, obj, party};
 use super::*;
 use crate::mailbox::{
-    Guarded, MailboxName, Message, MessageId, MessageState, NewMessage, OwnerLookup, TakenBy,
+    Guarded, MailboxName, Message, MessageId, MessageState, OwnerLookup, TakenBy,
 };
 use crate::memory::kinds::KindSet;
 use crate::push::Policy;
+use crate::testing::*;
 
 struct Scene {
     events: Vec<MailEvent>,
@@ -116,17 +117,15 @@ impl Scene {
         replaces: Option<&str>,
     ) -> MessageId {
         let id = self.mint();
-        let sent = NewMessage {
-            mailbox: MailboxName(to.into()),
-            body: format!("body of {id}"),
-            subject: None,
-            sender: from.into(),
-            sent_at: self.now(),
-            in_reply_to: reply.map(|r| MessageId(r.into())),
-            supersedes: replaces.map(|r| MessageId(r.into())),
-            sender_mail_waiting_at_send: Some(0),
-            posted_by_session: None,
-        };
+        let sent = build_new_message(
+            MailboxName(to.into()),
+            format!("body of {id}"),
+            from,
+            self.now(),
+        )
+        .with_in_reply_to(reply.map(|r| MessageId(r.into())))
+        .with_supersedes(replaces.map(|r| MessageId(r.into())))
+        .with_sender_mail_waiting_at_send(Some(0));
         let own = from
             .strip_prefix("bot:")
             .map(|slug| BoxId(format!("box-{slug}")))

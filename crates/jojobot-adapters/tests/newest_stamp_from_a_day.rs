@@ -12,9 +12,10 @@ use jojobot_adapters::testing::shared_database;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RunId;
 use jojobot_domain::log::sessions::{Begin, Sessions};
-use jojobot_domain::mailbox::{MailboxName, NewMessage};
+use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::session::{EntryId, NewEntry};
+use jojobot_domain::testing::*;
 
 fn newest_stamp_from(
     writer: &jojobot_adapters::writer::Writer,
@@ -232,17 +233,12 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
         .written()
         .expect("not blocked");
     let posted = mail
-        .post_message(NewMessage {
-            mailbox: MailboxName("person-ned-flanders".into()),
-            body: "a word for the person".into(),
-            subject: None,
-            sender: "jojobot".into(),
-            sent_at: at("2026-06-01T10:00:00Z"),
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        })
+        .post_message(build_new_message(
+            MailboxName("person-ned-flanders".into()),
+            "a word for the person",
+            "jojobot",
+            at("2026-06-01T10:00:00Z"),
+        ))
         .await
         .expect("post ok")
         .written()

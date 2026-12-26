@@ -4,7 +4,8 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database};
-use jojobot_domain::memory::{EntityId, FactAddress, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactAddress, NewEntity};
+use jojobot_domain::testing::*;
 
 use jojobot_adapters::testing::Scratch;
 
@@ -44,7 +45,7 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     }
     let mapped = fixture
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             gone.clone(),
             "plays the saxophone",
             date(2026, 9, 1),
@@ -87,7 +88,7 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     stray_event.run = None;
     assert!(stray_event.written_at.is_some());
     let expected = jojobot_domain::memory::ClaimWrite::of(
-        &jojobot_domain::memory::Fact::about(
+        &build_fact(
             jojobot_domain::memory::FactId("f9".into()),
             gone.clone(),
             "a stray claim",

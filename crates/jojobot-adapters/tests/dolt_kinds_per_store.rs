@@ -3,12 +3,13 @@
 
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
+use jojobot_domain::testing::*;
 
 #[tokio::test]
 async fn two_dolt_stores_each_see_only_the_kinds_they_declare() {
     use jojobot_adapters::testing::{TestStore, legacy};
     use jojobot_domain::memory::{
-        EntityId, MemoryError, NewFact,
+        EntityId, MemoryError,
         kinds::{self, NotAKind},
         types::Origin,
     };
@@ -79,7 +80,7 @@ async fn two_dolt_stores_each_see_only_the_kinds_they_declare() {
         (&second, "second", "walrus", "sloth"),
     ] {
         let id = |kind: &str| EntityId(format!("{kind}:slow"));
-        let claim = |kind: &str| NewFact::about(id(kind), "a claim", jiff::civil::date(2026, 8, 1));
+        let claim = |kind: &str| build_new_fact(id(kind), "a claim", jiff::civil::date(2026, 8, 1));
         assert!(
             !not_declared(store.writes.capture(claim(own)).await),
             "{name} admits {own} in a claim"
@@ -178,7 +179,7 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
 /// the writer's own log reads do not ask the pool for a second connection.
 #[tokio::test]
 async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
-    use jojobot_domain::memory::{EntityId, EntityPatch, NewEntity};
+    use jojobot_domain::memory::{EntityId, NewEntity};
     use std::time::Duration;
 
     let scratch = Scratch::new("entity-one-connection");
@@ -223,10 +224,7 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
         writes
             .update_entity(
                 &homer,
-                EntityPatch {
-                    name: Some("Homer J".into()),
-                    ..Default::default()
-                },
+                build_entity_patch().with_name(Some("Homer J".into())),
             )
             .await
             .expect("the edit answers")

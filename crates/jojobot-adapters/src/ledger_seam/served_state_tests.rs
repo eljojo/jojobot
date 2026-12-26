@@ -3,6 +3,7 @@
 
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::filter::Test;
+use jojobot_domain::testing::*;
 
 use super::logstore_tests::booted;
 use crate::served_state::ServedState;
@@ -207,7 +208,7 @@ async fn apply_hold_ends_before_a_slow_publish() {
 /// thing and its claim, a merge survivor with the folded thing's claim and holder, and a role.
 #[tokio::test]
 async fn the_served_state_says_whole_what_a_merge_left() {
-    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity};
 
     let (writes, _reads, seam, _log, _home) = super::logstore_tests::writes_over_a_role().await;
     let (thing, gone) = (
@@ -223,7 +224,7 @@ async fn the_served_state_says_whole_what_a_merge_left() {
             .expect("not blocked");
     }
     writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             thing.clone(),
             "before the unknown commit",
             jiff::civil::date(2026, 9, 1),
@@ -232,7 +233,7 @@ async fn the_served_state_says_whole_what_a_merge_left() {
         .expect("captured")
         .written()
         .expect("not blocked");
-    let mut assigned = NewFact::about(gone.clone(), "assigned", jiff::civil::date(2026, 9, 2));
+    let mut assigned = build_new_fact(gone.clone(), "assigned", jiff::civil::date(2026, 9, 2));
     assigned.fields = [("agent".to_string(), "bot:homer".to_string())].into();
     assigned.sets = ["agent".to_string()].into();
     writes
@@ -336,12 +337,12 @@ async fn a_write_lands_while_a_snapshot_is_encoded_and_the_snapshot_does_not_hol
 /// Live writes refresh immediately; replay rebuilds once after its last batch.
 #[tokio::test]
 async fn replay_writer_map_refreshes_once_and_matches_live_writes() {
-    use jojobot_domain::memory::{EntityId, FactPatch, NewFact};
+    use jojobot_domain::memory::EntityId;
     let (writes, seam, log, person) = super::logstore_tests::writes_with_a_bot_and_homer().await;
     let bot = EntityId("bot:homer".into());
     let map = || seam.lock("test").0.projection.working_on_writers.clone();
     let before = seam.lock("test").0.writer_refreshes;
-    let mut fact = NewFact::about(bot.clone(), "working", jiff::civil::date(2026, 9, 1));
+    let mut fact = build_new_fact(bot.clone(), "working", jiff::civil::date(2026, 9, 1));
     fact.fields = [("working_on".into(), person.to_string())].into();
     fact.sets = ["working_on".into()].into();
     fact.session = Some("run-a".into());
@@ -368,11 +369,9 @@ async fn replay_writer_map_refreshes_once_and_matches_live_writes() {
     writes
         .update_fact(
             &address,
-            FactPatch {
-                clear_fields: vec!["working_on".into()],
-                session: Some("run-b".into()),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_clear_fields(vec!["working_on".into()])
+                .with_session(Some("run-b".into())),
             &bot,
         )
         .await
@@ -399,13 +398,13 @@ async fn replay_claims_page_error_refreshes_the_applied_claims() {
 
 async fn refused_replay_page(settle: bool) {
     use jojobot_domain::log::{BatchId, LogStore, SealedBatch};
-    use jojobot_domain::memory::{EntityId, NewFact};
+    use jojobot_domain::memory::EntityId;
     let (writes, live, log, person) = super::logstore_tests::writes_with_a_bot_and_homer().await;
     let reader = super::Seam::over(std::sync::Arc::new(log.clone()))
         .await
         .unwrap();
     let bot = EntityId("bot:homer".into());
-    let mut fact = NewFact::about(bot.clone(), "working", jiff::civil::date(2026, 9, 1));
+    let mut fact = build_new_fact(bot.clone(), "working", jiff::civil::date(2026, 9, 1));
     fact.fields = [("working_on".into(), person.to_string())].into();
     fact.sets = ["working_on".into()].into();
     fact.session = Some("run-a".into());

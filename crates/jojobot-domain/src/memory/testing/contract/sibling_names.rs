@@ -5,6 +5,7 @@
 use super::support::add;
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 /// **A numbered handle under one parent says which one it is**, so a follow-up
 /// card filed beside an earlier one is not refused for its name. Two cards on
@@ -187,10 +188,7 @@ async fn numbered_siblings_with_a_suffix(store: &LogMemory) {
     let renamed = store
         .update_entity(
             &next,
-            EntityPatch {
-                name: Some("Deploy 9.3 checklist: mail".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Deploy 9.3 checklist: mail".into())),
         )
         .await
         .expect("relabel answers");
@@ -210,13 +208,7 @@ async fn numbered_siblings_with_a_suffix(store: &LogMemory) {
     }
     for name in ["Deploy 9 checklist", "Deploy 9 checklisx"] {
         let copied = store
-            .update_entity(
-                &next,
-                EntityPatch {
-                    name: Some(name.into()),
-                    ..Default::default()
-                },
-            )
+            .update_entity(&next, build_entity_patch().with_name(Some(name.into())))
             .await
             .expect("relabel answers");
         assert!(matches!(copied, Guarded::Blocked { .. }), "{copied:?}");
@@ -273,10 +265,7 @@ async fn numbered_siblings_when_relabelled(store: &LogMemory) {
     let answer = store
         .update_entity(
             &edited,
-            EntityPatch {
-                name: Some("Queue: card 2318 on dev8".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Queue: card 2318 on dev8".into())),
         )
         .await
         .expect("the relabel answers");
@@ -290,13 +279,7 @@ async fn numbered_siblings_when_relabelled(store: &LogMemory) {
         ),
     ] {
         let answer = store
-            .update_entity(
-                handle,
-                EntityPatch {
-                    name: Some(name.into()),
-                    ..Default::default()
-                },
-            )
+            .update_entity(handle, build_entity_patch().with_name(Some(name.into())))
             .await
             .expect("the relabel answers");
         assert!(

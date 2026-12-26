@@ -42,7 +42,7 @@ use jojobot_domain::memory::{
     types::DeclaredType,
 };
 #[cfg(test)]
-use jojobot_domain::memory::{EntityKind, EntityPatch, FactPatch, Guarded};
+use jojobot_domain::memory::{EntityKind, FactPatch, Guarded};
 
 mod decorators;
 mod distinct;

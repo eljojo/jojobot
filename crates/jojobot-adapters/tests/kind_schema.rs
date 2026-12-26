@@ -17,9 +17,8 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{TestStore, free_port, start_unhurried};
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{
-    Boot, EntityId, EntityKind, FactPatch, NewEntity, NewFact, Provenance, graph,
-};
+use jojobot_domain::memory::{Boot, EntityId, EntityKind, NewEntity, NewFact, Provenance, graph};
+use jojobot_domain::testing::*;
 
 // These fixtures set the thing's fields rather than retaining them on the record.
 fn state(mut fact: NewFact) -> NewFact {
@@ -175,17 +174,19 @@ async fn the_rhythm_kind_owns_its_name_and_asks_for_two_keys() {
 
     let record = store
         .writes
-        .capture(state(NewFact {
-            provenance: Provenance::Testimony,
-            fields: [
-                ("name".to_string(), "the loop that has run".to_string()),
-                ("last_check_in".to_string(), "2026-05-02".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            session: Some("kind-schema-session".to_string()),
-            ..NewFact::about(ran.clone(), "a record", jiff::civil::date(2026, 5, 2))
-        }))
+        .capture(state(
+            build_new_fact(ran.clone(), "a record", jiff::civil::date(2026, 5, 2))
+                .with_provenance(Provenance::Testimony)
+                .with_fields(
+                    [
+                        ("name".to_string(), "the loop that has run".to_string()),
+                        ("last_check_in".to_string(), "2026-05-02".to_string()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                )
+                .with_session(Some("kind-schema-session".to_string())),
+        ))
         .await
         .expect("the record is written")
         .written()
@@ -195,11 +196,9 @@ async fn the_rhythm_kind_owns_its_name_and_asks_for_two_keys() {
         .writes
         .update_fact(
             &record.address(),
-            FactPatch {
-                clear_fields: vec!["last_check_in".to_string()],
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_clear_fields(vec!["last_check_in".to_string()])
+                .with_session(Some("kind-schema-session".to_string())),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -225,14 +224,16 @@ async fn the_rhythm_kind_owns_its_name_and_asks_for_two_keys() {
         .expect("nothing resembles it");
     store
         .writes
-        .capture(state(NewFact {
-            provenance: Provenance::Testimony,
-            fields: [("name".to_string(), "water the plant".to_string())]
-                .into_iter()
-                .collect(),
-            session: Some("kind-schema-session".to_string()),
-            ..NewFact::about(bare.clone(), "a record", jiff::civil::date(2026, 5, 2))
-        }))
+        .capture(state(
+            build_new_fact(bare.clone(), "a record", jiff::civil::date(2026, 5, 2))
+                .with_provenance(Provenance::Testimony)
+                .with_fields(
+                    [("name".to_string(), "water the plant".to_string())]
+                        .into_iter()
+                        .collect(),
+                )
+                .with_session(Some("kind-schema-session".to_string())),
+        ))
         .await
         .expect("a loop with only a name is a loop")
         .written()
@@ -339,20 +340,22 @@ async fn an_ordering_on_the_schedule_date_is_licensed_by_the_kind() {
             .expect("nothing resembles it");
         store
             .writes
-            .capture(state(NewFact {
-                provenance: Provenance::Testimony,
-                fields: [
-                    ("name".to_string(), slug.to_string()),
-                    ("last_check_in".to_string(), counts_from.to_string()),
-                    ("counts_from".to_string(), counts_from.to_string()),
-                    ("cadence_days".to_string(), "30".to_string()),
-                    ("advances_from".to_string(), "due_date".to_string()),
-                ]
-                .into_iter()
-                .collect(),
-                session: Some("kind-schema-session".to_string()),
-                ..NewFact::about(loop_id, "a record", jiff::civil::date(2026, 6, 20))
-            }))
+            .capture(state(
+                build_new_fact(loop_id, "a record", jiff::civil::date(2026, 6, 20))
+                    .with_provenance(Provenance::Testimony)
+                    .with_fields(
+                        [
+                            ("name".to_string(), slug.to_string()),
+                            ("last_check_in".to_string(), counts_from.to_string()),
+                            ("counts_from".to_string(), counts_from.to_string()),
+                            ("cadence_days".to_string(), "30".to_string()),
+                            ("advances_from".to_string(), "due_date".to_string()),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    )
+                    .with_session(Some("kind-schema-session".to_string())),
+            ))
             .await
             .expect("the record is written")
             .written()
@@ -449,12 +452,12 @@ async fn the_required_keys_are_the_ones_the_loop_actually_writes() {
     );
     store
         .writes
-        .capture(state(NewFact {
-            provenance: Provenance::Testimony,
-            fields,
-            session: Some("kind-schema-session".to_string()),
-            ..NewFact::about(descale.clone(), "a record", jiff::civil::date(2026, 6, 1))
-        }))
+        .capture(state(
+            build_new_fact(descale.clone(), "a record", jiff::civil::date(2026, 6, 1))
+                .with_provenance(Provenance::Testimony)
+                .with_fields(fields)
+                .with_session(Some("kind-schema-session".to_string())),
+        ))
         .await
         .expect("the record is written")
         .written()
@@ -543,16 +546,18 @@ async fn a_type_named_after_a_kind_does_not_gate_that_kinds_writes() {
     // this write reached the store refused before the halves were kept apart.
     store
         .writes
-        .capture(state(NewFact {
-            fields: [("postcode".to_string(), "SW1A".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
+        .capture(state(
+            build_new_fact(
                 moes.clone(),
                 "the postcode is SW1A",
                 jiff::civil::date(2026, 8, 19),
             )
-        }))
+            .with_fields(
+                [("postcode".to_string(), "SW1A".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("an ordinary write to a place is not governed by a caller's type")
         .written()
@@ -565,12 +570,13 @@ async fn a_type_named_after_a_kind_does_not_gate_that_kinds_writes() {
     added(&store, &one, "The Short Trip").await;
     let refused = store
         .writes
-        .capture(state(NewFact {
-            fields: [("leaves_on".to_string(), "some day".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(one, "it leaves some day", jiff::civil::date(2026, 8, 19))
-        }))
+        .capture(state(
+            build_new_fact(one, "it leaves some day", jiff::civil::date(2026, 8, 19)).with_fields(
+                [("leaves_on".to_string(), "some day".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect_err("a kind's own key still holds a write to what it says");
     assert!(

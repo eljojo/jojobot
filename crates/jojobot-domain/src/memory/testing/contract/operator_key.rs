@@ -12,6 +12,7 @@
 use super::support::{add, capture, ensure, state, state_patch};
 use super::*;
 use crate::memory::MayWrite;
+use crate::testing::*;
 
 /// **The edit, the retraction and the merge answer the same way.**
 pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_the_chart(
@@ -46,16 +47,8 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
             .into_iter()
             .collect()
     };
-    let edit = |who: &EntityId| {
-        state_patch(FactPatch {
-            fields: naming(who),
-            ..Default::default()
-        })
-    };
-    let off = FactPatch {
-        clear_fields: vec![crate::memory::OPERATOR.to_string()],
-        ..Default::default()
-    };
+    let edit = |who: &EntityId| state_patch(build_fact_patch().with_fields(naming(who)));
+    let off = build_fact_patch().with_clear_fields(vec![crate::memory::OPERATOR.to_string()]);
     // The refusal, and the bots it names as the ones that may make the write.
     let refused = |err: MemoryError, what: &str| -> Vec<String> {
         match err {
@@ -81,16 +74,16 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
     // somebody. The carriers are other records, where the key is free.
     let claim = capture(
         store,
-        NewFact::about(record.clone(), "who the operator is", date(2026, 10, 1)),
+        build_new_fact(record.clone(), "who the operator is", date(2026, 10, 1)),
     )
     .await;
     for (carrier, who) in [(&spare, &one), (&second, &two)] {
         capture(
             store,
-            state(NewFact {
-                fields: naming(who),
-                ..NewFact::about(carrier.clone(), "who the operator is", date(2026, 10, 1))
-            }),
+            state(
+                build_new_fact(carrier.clone(), "who the operator is", date(2026, 10, 1))
+                    .with_fields(naming(who)),
+            ),
         )
         .await;
     }
@@ -112,12 +105,13 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
     ] {
         capture(
             store,
-            state(NewFact {
-                fields: [(crate::memory::REPORTS_TO.to_string(), to.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(who.clone(), said, date(2026, 10, 3))
-            }),
+            state(
+                build_new_fact(who.clone(), said, date(2026, 10, 3)).with_fields(
+                    [(crate::memory::REPORTS_TO.to_string(), to.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ),
         )
         .await;
     }
@@ -216,7 +210,7 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
     // Named, changed by a bot that heads nothing, in a store that has a head.
     let note = capture(
         store,
-        NewFact::about(plain.clone(), "who runs it", date(2026, 10, 6)),
+        build_new_fact(plain.clone(), "who runs it", date(2026, 10, 6)),
     )
     .await;
     store
@@ -241,10 +235,10 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
     // key would not pass.
     capture(
         store,
-        state(NewFact {
-            fields: naming(&one),
-            ..NewFact::about(record.clone(), "who the operator is", date(2026, 10, 7))
-        }),
+        state(
+            build_new_fact(record.clone(), "who the operator is", date(2026, 10, 7))
+                .with_fields(naming(&one)),
+        ),
     )
     .await;
     assert!(

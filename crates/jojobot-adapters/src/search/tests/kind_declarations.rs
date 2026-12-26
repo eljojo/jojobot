@@ -21,11 +21,11 @@ async fn a_log_thing_with_two_laps() -> (
     for (words, day) in [("lap one", 1), ("lap two", 2)] {
         harness
             .writes
-            .capture(NewFact {
-                fields: BTreeMap::from([("laps".into(), "1".into())]),
-                sets: ["laps".into()].into_iter().collect(),
-                ..NewFact::about(thing.clone(), words, date(2026, 9, day))
-            })
+            .capture(
+                build_new_fact(thing.clone(), words, date(2026, 9, day))
+                    .with_fields(BTreeMap::from([("laps".into(), "1".into())]))
+                    .with_sets(["laps".into()].into_iter().collect()),
+            )
             .await
             .expect("capture ok")
             .written()

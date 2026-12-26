@@ -8,9 +8,9 @@
 
 use jojobot_domain::memory::types::{DeclaredType, Field};
 use jojobot_domain::memory::{
-    EntityId, EntityKind, EntityPatch, Fact, FactAddress, FactPatch, MemoryError, NewEntity,
-    NewFact, Override, Provenance,
+    EntityId, EntityKind, Fact, FactAddress, MemoryError, NewEntity, NewFact, Override, Provenance,
 };
+use jojobot_domain::testing::*;
 
 use crate::testing::log_harness::LogHarness;
 
@@ -35,7 +35,7 @@ async fn add_thing(world: &LogHarness, who: &EntityId, name: &str) {
 
 /// A claim of `about` that says `what` and keeps `kept`, as a guess.
 fn said(about: &EntityId, what: &str, kept: &[(&str, &str)]) -> NewFact {
-    let mut fact = NewFact::about(about.clone(), what, day());
+    let mut fact = build_new_fact(about.clone(), what, day());
     fact.provenance = Provenance::Inference;
     fact.fields = kept
         .iter()
@@ -61,12 +61,10 @@ async fn rewritten(world: &LogHarness, at: &FactAddress, mood: &str, bot: &Entit
         .writes
         .update_fact(
             at,
-            FactPatch {
-                fields: [("mood".to_string(), mood.to_string())].into(),
-                sets: ["mood".to_string()].into(),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_fields([("mood".to_string(), mood.to_string())].into())
+                .with_sets(["mood".to_string()].into())
+                .with_provenance(Some(Provenance::Inference)),
             bot,
         )
         .await
@@ -96,13 +94,11 @@ async fn a_claim_written_twice_holds_what_its_last_write_set() {
         .writes
         .update_fact(
             &made,
-            FactPatch {
-                content: Some("eats donuts daily".into()),
-                fields: [("mood".to_string(), "grumpy".to_string())].into(),
-                sets: ["mood".to_string()].into(),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("eats donuts daily".into()))
+                .with_fields([("mood".to_string(), "grumpy".to_string())].into())
+                .with_sets(["mood".to_string()].into())
+                .with_provenance(Some(Provenance::Inference)),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -214,11 +210,9 @@ async fn a_clear_and_a_retraction_leave_the_key_the_newest_live_write_holds() {
                 .writes
                 .update_fact(
                     &at,
-                    FactPatch {
-                        clear_fields: vec!["mood".to_string()],
-                        provenance: Some(Provenance::Inference),
-                        ..Default::default()
-                    },
+                    build_fact_patch()
+                        .with_clear_fields(vec!["mood".to_string()])
+                        .with_provenance(Some(Provenance::Inference)),
                     &sigma,
                 )
                 .await
@@ -293,11 +287,9 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
         .writes
         .update_fact(
             &made,
-            FactPatch {
-                content: Some("felt giddy all day".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("felt giddy all day".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &sigma,
         )
         .await
@@ -386,7 +378,7 @@ async fn a_composite_with_a_companion_about_another_thing_leaves_the_claims_stat
     add_thing(&world, &lisa, "Lisa").await;
     let before = world.read_claims(|state| state.clone());
     let malformed = || {
-        NewFact::about(
+        build_new_fact(
             lisa.clone(),
             "plays the saxophone",
             jiff::civil::date(2026, 9, 2),
@@ -418,10 +410,7 @@ async fn a_composite_with_a_companion_about_another_thing_leaves_the_claims_stat
         .writes
         .update_entity_with_claim(
             &homer,
-            EntityPatch {
-                name: Some("Homer J".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Homer J".into())),
             malformed(),
         )
         .await;
@@ -459,7 +448,7 @@ async fn a_bare_line_name_is_refused_over_the_log() {
         add_thing(&world, id, name).await;
     }
     let line = |value: &str| {
-        let mut fact = NewFact::about(work.clone(), "assigned a line", day());
+        let mut fact = build_new_fact(work.clone(), "assigned a line", day());
         fact.fields.insert("line".into(), value.into());
         fact.sets.insert("line".into());
         fact
@@ -562,10 +551,7 @@ async fn a_page_survives_two_renames_and_the_writes_after_each() {
         .writes
         .update_entity(
             &marge,
-            EntityPatch {
-                name: Some("Marge B".into()),
-                ..EntityPatch::default()
-            },
+            build_entity_patch().with_name(Some("Marge B".into())),
         )
         .await
         .expect("the edit after the rename lands");
@@ -600,13 +586,7 @@ async fn a_page_survives_two_renames_and_the_writes_after_each() {
     );
     world
         .writes
-        .update_entity(
-            &lisa,
-            EntityPatch {
-                name: Some("Lisa S".into()),
-                ..EntityPatch::default()
-            },
-        )
+        .update_entity(&lisa, build_entity_patch().with_name(Some("Lisa S".into())))
         .await
         .expect("the edit after the second rename lands");
     assert_eq!(

@@ -5,8 +5,9 @@ use super::*;
 use crate::testing::log_harness::LogHarness;
 use jiff::civil::date;
 use jojobot_domain::log::claims::Writes;
+use jojobot_domain::memory::NewEntity;
 use jojobot_domain::memory::Override;
-use jojobot_domain::memory::{NewEntity, NewFact};
+use jojobot_domain::testing::*;
 
 fn person(slug: &str) -> EntityId {
     EntityId::person(format!("person:{slug}"))
@@ -88,7 +89,7 @@ async fn an_address_under_a_former_handle_follows_the_thing_through_a_merge() {
     add(&harness.writes, &survivor).await;
     let claim = harness
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             alpha.clone(),
             "plays chess",
             date(2026, 9, 1),

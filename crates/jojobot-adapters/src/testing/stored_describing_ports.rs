@@ -2,7 +2,8 @@
 use super::log_harness::LogHarness;
 use jiff::civil::date;
 use jojobot_domain::memory::types::{self, DeclaredType, Field, Fold, ValueType};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
 /// Imported declarations bypass today's declaration guard, as an old store does.
 async fn stored_type(memory: &LogHarness, declared: DeclaredType) {
@@ -61,7 +62,7 @@ async fn bake(memory: &LogHarness, handle: &str, said: &str, fields: &[(&str, &s
             .written()
             .expect("nothing collides");
     }
-    let mut fact = NewFact::about(id, said, date(2026, 8, 1));
+    let mut fact = build_new_fact(id, said, date(2026, 8, 1));
     fact.fields = fields
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -102,7 +103,7 @@ async fn a_stored_counter_on_a_describing_key_does_not_fold_onto_the_thing() {
         }
         // A write that sets the key on the thing is refused, as it is for the key
         // under no stored type at all.
-        let mut sets = NewFact::about(EntityId(handle.clone()), "set it", date(2026, 8, 2));
+        let mut sets = build_new_fact(EntityId(handle.clone()), "set it", date(2026, 8, 2));
         sets.fields = [(key.to_string(), "1".to_string())].into_iter().collect();
         sets.sets = [key.to_string()].into_iter().collect();
         assert!(

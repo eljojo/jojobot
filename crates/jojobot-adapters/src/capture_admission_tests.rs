@@ -3,6 +3,7 @@
 //! measure is taken on the State the job finds, not on one before it.
 
 use jojobot_domain::log::LogStore;
+use jojobot_domain::testing::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,8 +14,8 @@ use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::job::{CaptureJob, within};
 use jojobot_domain::log::claims::{
-    BootFloor, CaptureRequest, ClaimBody, ClaimEvent, ClaimSize, Door, Draft, KindId, Measures,
-    ObjectBody, Route,
+    BootFloor, CaptureRequest, ClaimEvent, ClaimSize, Door, Draft, KindId, Measures, ObjectBody,
+    Route,
 };
 use jojobot_domain::log::{Event, ObjectId, Position, RecordId, RunId};
 use jojobot_domain::memory::{
@@ -153,16 +154,14 @@ fn seeded_things() -> Vec<Event<ClaimEvent>> {
             run: Some(RunId("run-x".into())),
             ..envelope(ClaimEvent::RecordCreated {
                 record: RecordId("seed-record".into()),
-                claim: ClaimBody {
-                    provenance: Provenance::Testimony,
-                    standing: Standing::Settled,
-                    ..ClaimBody::about(
-                        "f1",
-                        ObjectId("k2".into()),
-                        "an earlier thought",
-                        date(2026, 4, 1),
-                    )
-                },
+                claim: build_claim_body(
+                    "f1",
+                    ObjectId("k2".into()),
+                    "an earlier thought",
+                    date(2026, 4, 1),
+                )
+                .with_provenance(Provenance::Testimony)
+                .with_standing(Standing::Settled),
             })
         },
     ]
@@ -388,7 +387,7 @@ async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
             .await;
     }
     let memory = declared(&writer, &store).await;
-    let fact = NewFact::about(
+    let fact = build_new_fact(
         EntityId("person:homer".into()),
         "typed under the old handle",
         date(2026, 4, 19),
@@ -412,7 +411,7 @@ async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
 async fn a_bots_write_is_filed_under_its_id_and_not_its_handle() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-actor-id").await;
     let memory = declared(&writer, &store).await;
-    let fact = NewFact::about(
+    let fact = build_new_fact(
         EntityId("person:homer".into()),
         "written by a bot",
         date(2026, 4, 19),
@@ -449,7 +448,7 @@ async fn a_bots_write_is_filed_under_its_id_and_not_its_handle() {
 async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-bot").await;
     let memory = declared(&writer, &store).await;
-    let mut fact = NewFact::about(
+    let mut fact = build_new_fact(
         EntityId("person:homer".into()),
         "written in a run",
         date(2026, 4, 19),
@@ -481,7 +480,7 @@ async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
 async fn an_engine_record_made_in_a_bots_run_stays_the_engines() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-engine").await;
     let memory = declared(&writer, &store).await;
-    let mut fact = NewFact::about(
+    let mut fact = build_new_fact(
         EntityId("person:homer".into()),
         "written by the engine in a run",
         date(2026, 4, 19),
@@ -538,7 +537,7 @@ async fn a_refused_capture_leaves_nothing() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-refused").await;
     let memory = declared(&writer, &store).await;
     let cursor = writer.seam().unwrap().applied().unwrap();
-    let fact = NewFact::about(
+    let fact = build_new_fact(
         EntityId("person:marge".into()),
         "a claim",
         date(2026, 4, 19),
@@ -672,7 +671,7 @@ async fn the_ports_capture_with_a_job_is_decided_over_the_state() {
     let memory = declared(&writer, &store).await;
     let written = {
         let memory = Arc::clone(&memory);
-        let fact = NewFact::about(
+        let fact = build_new_fact(
             EntityId("person:homer".into()),
             "a claim",
             date(2026, 4, 19),
@@ -697,7 +696,7 @@ async fn the_ports_capture_with_a_job_is_decided_over_the_state() {
 
     let blocked = {
         let memory = Arc::clone(&memory);
-        let fact = NewFact::about(
+        let fact = build_new_fact(
             EntityId("person:marge".into()),
             "a claim",
             date(2026, 4, 19),
@@ -726,11 +725,9 @@ fn fact_record(seam: &Arc<crate::ledger_seam::Seam>, label: &str) -> String {
 }
 
 fn starred(subject: &str) -> NewFact {
-    NewFact {
-        fields: [("starred".to_string(), "true".to_string())].into(),
-        sets: ["starred".to_string()].into(),
-        ..NewFact::about(EntityId(subject.into()), "a rule", date(2026, 4, 19))
-    }
+    build_new_fact(EntityId(subject.into()), "a rule", date(2026, 4, 19))
+        .with_fields([("starred".to_string(), "true".to_string())].into())
+        .with_sets(["starred".to_string()].into())
 }
 
 /// **A star that makes the boot too heavy is refused, and nothing is written.**
@@ -744,7 +741,7 @@ async fn a_key_jojobot_writes_is_admitted_for_the_engine_and_refused_for_a_verb(
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-engine").await;
     let memory = declared(&writer, &store).await;
     let record = || {
-        let mut fact = NewFact::about(
+        let mut fact = build_new_fact(
             EntityId("person:homer".into()),
             "a record of the engine",
             date(2026, 4, 19),
@@ -821,7 +818,7 @@ async fn a_capture_of_a_request_spec_through_the_port_is_numbered_once() {
     let memory = declared(&writer, &store).await;
     for desired in ["running", "stopped", "stopped"] {
         let memory = Arc::clone(&memory);
-        let mut fact = NewFact::about(
+        let mut fact = build_new_fact(
             EntityId("bot-request:alpha".into()),
             "a spec",
             date(2026, 4, 19),
@@ -918,7 +915,7 @@ async fn the_boot_is_asked_only_of_a_write_that_could_grow_it() {
         let job = job_with_boot(None, Arc::clone(&asked));
         within(job, writer.run(async move { memory.capture(fact).await }))
     };
-    let plain = NewFact::about(EntityId("bot:alpha".into()), "a note", date(2026, 4, 19));
+    let plain = build_new_fact(EntityId("bot:alpha".into()), "a note", date(2026, 4, 19));
     assert!(matches!(capture(plain).await, Ok(Guarded::Written(_))));
     assert_eq!(
         asked.load(Ordering::SeqCst),
@@ -1025,7 +1022,7 @@ async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_sta
     // The name edit creates the engine's overlay claim through the public write
     // handle; an ordinary capture cannot set engine-owned overlay keys.
     let subject = EntityId("view:loops".into());
-    let claim = NewFact::about(
+    let claim = build_new_fact(
         subject.clone(),
         "Set the name and aliases of this record.",
         date(2026, 4, 19),
@@ -1038,11 +1035,9 @@ async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_sta
                 memory
                     .update_entity_with_claim(
                         &subject,
-                        jojobot_domain::memory::EntityPatch {
-                            name: Some("Weekly rounds".into()),
-                            aliases: Some(vec!["Rounds".into()]),
-                            ..Default::default()
-                        },
+                        build_entity_patch()
+                            .with_name(Some("Weekly rounds".into()))
+                            .with_aliases(Some(vec!["Rounds".into()])),
                         claim,
                     )
                     .await

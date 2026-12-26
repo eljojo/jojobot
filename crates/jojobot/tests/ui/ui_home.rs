@@ -7,7 +7,8 @@ use jiff::civil::Date;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Writes;
-use jojobot_domain::memory::{Entity, EntityId, FactPatch, MemoryError, NewEntity, NewFact};
+use jojobot_domain::memory::{Entity, EntityId, MemoryError, NewEntity, NewFact};
+use jojobot_domain::testing::*;
 use jojobot_query_api::{
     Answered, Answerer, Failed, QueryHandle, Question, SearchQuestion, Searched,
 };
@@ -158,14 +159,14 @@ async fn memory_for_the_homepage() -> LogBoard {
             .written()
             .unwrap_or_else(|| panic!("{handle} collides with something on this board"));
         memory
-            .capture(NewFact::about(EntityId(handle.into()), "a note", day))
+            .capture(build_new_fact(EntityId(handle.into()), "a note", day))
             .await
             .expect("the note is written");
     }
     // `topic:stunt-rehearsals`, the topic written FIRST, is written once more
     // after the rest: a thing's last write is its newest claim, not its first.
     memory
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("topic:stunt-rehearsals".into()),
             "a second note",
             day,
@@ -184,7 +185,7 @@ async fn memory_for_the_homepage() -> LogBoard {
     // passes write it in a world that boots after its fixtures. The log board booted before
     // them, so the record is noted again here and leads the newest-first box.
     memory
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("topic:instance".into()),
             "the instance was noted last",
             day,
@@ -194,7 +195,7 @@ async fn memory_for_the_homepage() -> LogBoard {
     // Two roots, written last: the place after the person.
     for handle in ["person:alpha", "place:shelbyville"] {
         memory
-            .capture(NewFact::about(EntityId(handle.into()), "a late note", day))
+            .capture(build_new_fact(EntityId(handle.into()), "a late note", day))
             .await
             .expect("the note is written");
     }
@@ -370,16 +371,18 @@ async fn a_last_write_is_the_day_it_fell_on_in_the_instances_zone() {
     let board = memory_for_the_homepage().await;
     let memory = &board.stack.harness.writes;
     memory
-        .capture(set_on(NewFact {
-            fields: [("timezone".to_string(), zone.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
+        .capture(set_on(
+            build_new_fact(
                 EntityId("topic:instance".into()),
                 "where the operator lives",
                 Date::constant(2026, 3, 5),
             )
-        }))
+            .with_fields(
+                [("timezone".to_string(), zone.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("the zone is written");
 
@@ -562,7 +565,7 @@ async fn claim_on(writes: &Writes, handle: &str, words: &str) -> NewFact {
         ))
         .await
         .expect("the thing is written");
-    NewFact::about(EntityId(handle.into()), words, Date::constant(2026, 4, 1))
+    build_new_fact(EntityId(handle.into()), words, Date::constant(2026, 4, 1))
 }
 
 /// Two things: `NEW` was taken in first and its key written last, `OLD` was taken
@@ -585,10 +588,7 @@ async fn board_where_the_key_write_is_the_newest() -> LogBoard {
     on(4)
         .update_fact(
             &taken.address(),
-            FactPatch {
-                fields: [("weight".to_string(), "heavy".to_string())].into(),
-                ..Default::default()
-            },
+            build_fact_patch().with_fields([("weight".to_string(), "heavy".to_string())].into()),
             &EntityId("bot:otto".into()),
         )
         .await

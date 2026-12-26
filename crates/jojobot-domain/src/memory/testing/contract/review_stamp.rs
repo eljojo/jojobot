@@ -3,6 +3,7 @@
 use super::support::{add, capture};
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 /// **The review stamp is written in the same act as the rest of its write, so it
 /// is never a later change than the write that carries it** (rule 458). A claim
@@ -25,20 +26,20 @@ pub async fn a_review_stamp_is_not_a_later_change_than_the_write_that_carries_it
     };
     capture(
         store,
-        NewFact {
-            fields: [
-                ("alpha_key", "a"),
-                (DEFRAGGED_AT, "2026-09-01T00:00:00Z"),
-                ("zeta_key", "z"),
-            ]
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect(),
-            sets: named(&["alpha_key", "zeta_key"]),
-            derived: named(&[DEFRAGGED_AT]),
-            session: Some("session-reviewed".to_string()),
-            ..NewFact::about(thing.clone(), "a write by defrag", date(2026, 9, 1))
-        },
+        build_new_fact(thing.clone(), "a write by defrag", date(2026, 9, 1))
+            .with_fields(
+                [
+                    ("alpha_key", "a"),
+                    (DEFRAGGED_AT, "2026-09-01T00:00:00Z"),
+                    ("zeta_key", "z"),
+                ]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            )
+            .with_sets(named(&["alpha_key", "zeta_key"]))
+            .with_derived(named(&[DEFRAGGED_AT]))
+            .with_session(Some("session-reviewed".to_string())),
     )
     .await;
     let ages = store.field_ages(&thing).await.expect("ages read");
@@ -52,15 +53,15 @@ pub async fn a_review_stamp_is_not_a_later_change_than_the_write_that_carries_it
     );
     capture(
         store,
-        NewFact {
-            fields: [("alpha_key", "b")]
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect(),
-            sets: named(&["alpha_key"]),
-            session: Some("session-reviewed".to_string()),
-            ..NewFact::about(thing.clone(), "a write by somebody else", date(2026, 9, 2))
-        },
+        build_new_fact(thing.clone(), "a write by somebody else", date(2026, 9, 2))
+            .with_fields(
+                [("alpha_key", "b")]
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            )
+            .with_sets(named(&["alpha_key"]))
+            .with_session(Some("session-reviewed".to_string())),
     )
     .await;
     let after = store.field_ages(&thing).await.expect("ages read");

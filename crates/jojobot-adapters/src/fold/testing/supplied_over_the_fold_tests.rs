@@ -3,7 +3,8 @@ use crate::testing::log_harness::{LogHarness, ObservedLog};
 use crate::testing::log_memory::LogMemory;
 use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::owned::{Provision, Provisions};
-use jojobot_domain::memory::{Entity, EntityId, EntityKind, EntityPatch, NewEntity};
+use jojobot_domain::memory::{Entity, EntityId, EntityKind, NewEntity};
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 struct Store {
@@ -96,9 +97,7 @@ async fn add_things(layer: &Store, ids: &[&EntityId]) {
 }
 
 async fn claim_key(layer: &Store, subject: &EntityId, words: &str, field: &str, value: &str) {
-    use jojobot_domain::memory::NewFact;
-
-    let mut fact = NewFact::about(subject.clone(), words, jiff::civil::date(2026, 9, 2));
+    let mut fact = build_new_fact(subject.clone(), words, jiff::civil::date(2026, 9, 2));
     fact.session = Some("fold-image".into());
     fact.fields.insert(field.into(), value.into());
     fact.sets = std::collections::BTreeSet::from([field.to_string()]);
@@ -537,10 +536,7 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
         .writes
         .update_entity(
             &loops(),
-            EntityPatch {
-                name: Some("The operator's board".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("The operator's board".into())),
         )
         .await
         .expect("the operator names the record")
@@ -613,7 +609,6 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
 
 #[tokio::test]
 async fn a_handle_outside_code_only_when_content_and_details_are_read_together_is_named() {
-    use jojobot_domain::memory::FactPatch;
     use jojobot_domain::memory::text_edit::{TextEdit, TextField};
 
     let world = World::new().await;
@@ -645,10 +640,7 @@ async fn a_handle_outside_code_only_when_content_and_details_are_read_together_i
     let plain = world
         .capture(&opening, Some("nothing here".into()), "a plain capture")
         .await;
-    let patch = FactPatch {
-        details: Some(closing(&named)),
-        ..Default::default()
-    };
+    let patch = build_fact_patch().with_details(Some(closing(&named)));
     world
         .edit(&plain, patch, "an edit of the details alone")
         .await;
@@ -656,14 +648,11 @@ async fn a_handle_outside_code_only_when_content_and_details_are_read_together_i
     let plain = world
         .capture(&opening, Some("nothing here".into()), "a plain capture")
         .await;
-    let patch = FactPatch {
-        text_edit: Some(TextEdit {
-            field: TextField::Details,
-            find: "nothing here".into(),
-            replace: closing(&named),
-        }),
-        ..Default::default()
-    };
+    let patch = build_fact_patch().with_text_edit(Some(TextEdit {
+        field: TextField::Details,
+        find: "nothing here".into(),
+        replace: closing(&named),
+    }));
     world.edit(&plain, patch, "a find and replace").await;
 
     // The pair exposes `/2` outside code and the details alone expose a `/01`, which names
@@ -683,10 +672,10 @@ async fn a_handle_outside_code_only_when_content_and_details_are_read_together_i
 async fn a_scan_of_an_edited_supplied_record_carries_the_shipped_fields_once() {
     let harness = LogHarness::boot(&shipped(), &[]).await;
     let stack = Store::of(&harness);
-    use jojobot_domain::memory::NewFact;
+
     stack
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             loops(),
             "is pinned",
             jiff::civil::date(2026, 9, 1),
@@ -720,8 +709,6 @@ async fn a_scan_of_an_edited_supplied_record_carries_the_shipped_fields_once() {
 
 #[tokio::test]
 async fn a_claim_a_write_returns_renders_the_marks_it_was_stored_with() {
-    use jojobot_domain::memory::FactPatch;
-
     let world = World::new().await;
     let expected = format!("saw @{}", world.named.0);
     let caller = EntityId("bot:sigma".into());
@@ -729,7 +716,7 @@ async fn a_claim_a_write_returns_renders_the_marks_it_was_stored_with() {
     let stored = world.capture(&expected, None, "captured").await;
     assert_eq!(stored.content, expected);
 
-    let mut patch = FactPatch::default();
+    let mut patch = build_fact_patch();
     patch.fields.insert("note".into(), "kept".into());
     let edited = world.edit(&stored, patch, "not blocked").await;
     assert_eq!(edited.content, expected, "a fields-only edit");
@@ -743,11 +730,7 @@ async fn a_claim_a_write_returns_renders_the_marks_it_was_stored_with() {
     assert_eq!(retraction.retracted.content, expected, "a retraction");
 
     let second = world.capture(&expected, None, "captured").await;
-    let mut claim = jojobot_domain::memory::NewFact::about(
-        world.about.clone(),
-        "a note that names nothing",
-        day,
-    );
+    let mut claim = build_new_fact(world.about.clone(), "a note that names nothing", day);
     claim.session = Some("fold-image".into());
     let (retraction, _) = world
         .layer
@@ -775,11 +758,9 @@ async fn a_search_by_the_operators_alias_finds_a_supplied_record_through_the_sta
         .writes
         .update_entity(
             &loops(),
-            EntityPatch {
-                name: Some("Weekly rounds".into()),
-                aliases: Some(vec!["rounds".into()]),
-                ..Default::default()
-            },
+            build_entity_patch()
+                .with_name(Some("Weekly rounds".into()))
+                .with_aliases(Some(vec!["rounds".into()])),
         )
         .await
         .expect("the operator names the record")
@@ -800,9 +781,9 @@ async fn a_search_by_the_operators_alias_finds_a_supplied_record_through_the_sta
 
 #[tokio::test]
 async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
+    use jojobot_domain::memory::NewEntity;
     use jojobot_domain::memory::filter::Test;
     use jojobot_domain::memory::testing::holding_by_reading;
-    use jojobot_domain::memory::{NewEntity, NewFact};
 
     let (without_default, with_own, with_default, bare) = (
         spelled_thing(1),
@@ -855,7 +836,7 @@ async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
         (&role, "5"),
         (&survivor, "9"),
     ] {
-        let mut fact = NewFact::about(id.clone(), "holds a rank", jiff::civil::date(2026, 9, 2));
+        let mut fact = build_new_fact(id.clone(), "holds a rank", jiff::civil::date(2026, 9, 2));
         fact.session = Some("fold-image".into());
         fact.fields.insert("rank".into(), value.into());
         fact.sets.insert("rank".into());
@@ -906,10 +887,7 @@ async fn a_supplied_record_the_operator_named_lists_and_scans_by_that_name_with_
         .writes
         .update_entity(
             &loops(),
-            EntityPatch {
-                name: Some("Weekly rounds".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Weekly rounds".into())),
         )
         .await
         .expect("the operator names the record")
@@ -949,11 +927,10 @@ async fn a_supplied_record_the_operator_named_lists_and_scans_by_that_name_with_
 
 #[tokio::test]
 async fn a_per_thing_read_of_a_supplied_record_reads_no_store() {
-    use jojobot_domain::memory::NewFact;
     let (stack, counted, _store) = observed_stack().await;
     stack
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             loops(),
             "is pinned",
             jiff::civil::date(2026, 9, 1),
@@ -987,22 +964,20 @@ async fn a_per_thing_read_of_a_supplied_record_reads_no_store() {
 async fn a_sets_only_edit_of_a_supplied_record_lands_through_the_fold_and_reads_back() {
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::job;
-    use jojobot_domain::memory::NewFact;
+
     let (stack, counted, _store) = observed_stack().await;
-    let claim = NewFact {
-        sets: ["note_9".to_string()].into(),
-        fields: [("note_9".to_string(), "kept on top".to_string())].into(),
-        ..NewFact::about(
-            loops(),
-            "Set note_9 on the shipped view.",
-            jiff::civil::date(2026, 11, 9),
-        )
-    };
+    let claim = build_new_fact(
+        loops(),
+        "Set note_9 on the shipped view.",
+        jiff::civil::date(2026, 11, 9),
+    )
+    .with_sets(["note_9".to_string()].into())
+    .with_fields([("note_9".to_string(), "kept on top".to_string())].into());
     job::within(
         job::test_job(&Actor::Operator),
         stack
             .writes
-            .update_entity_with_claim(&loops(), EntityPatch::default(), claim),
+            .update_entity_with_claim(&loops(), build_entity_patch(), claim),
     )
     .await
     .expect("the edit is a write the gate allows")
@@ -1080,11 +1055,7 @@ impl World {
         details: Option<String>,
         what: &str,
     ) -> jojobot_domain::memory::Fact {
-        let mut fact = jojobot_domain::memory::NewFact::about(
-            self.about.clone(),
-            content,
-            jiff::civil::date(2026, 9, 2),
-        );
+        let mut fact = build_new_fact(self.about.clone(), content, jiff::civil::date(2026, 9, 2));
         fact.session = Some("fold-image".into());
         fact.details = details;
         let captured = self.layer.writes.capture(fact).await.expect("captured");

@@ -1,4 +1,5 @@
 use super::*;
+use jojobot_domain::testing::*;
 
 use crate::log_snapshot::take_snapshot;
 
@@ -495,7 +496,7 @@ async fn a_snapshot_of_the_served_state_reads_no_batch_and_holds_every_family() 
 #[tokio::test]
 async fn the_served_state_is_the_state_a_replay_of_the_log_builds() {
     use jojobot_domain::mailbox::MailboxName;
-    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity};
 
     let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     let log = world.log().clone();
@@ -519,7 +520,7 @@ async fn the_served_state_is_the_state_a_replay_of_the_log_builds() {
         .unwrap();
     world
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             homer.clone(),
             "a kettle".to_string(),
             jiff::civil::date(2026, 9, 1),

@@ -8,6 +8,7 @@
 use super::numbered::numbered;
 use super::support::{add, capture, state};
 use super::*;
+use crate::testing::*;
 use std::collections::BTreeMap;
 
 /// An outer collection that numbers its members; member 2 is itself a
@@ -39,10 +40,13 @@ async fn world(store: &LogMemory) -> Nested {
     .await;
     capture(
         store,
-        state(NewFact {
-            fields: BTreeMap::from([("numbers_by".to_string(), "number".to_string())]),
-            ..NewFact::about(world.outer.clone(), "numbers its members", date(2026, 5, 1))
-        }),
+        state(
+            build_new_fact(world.outer.clone(), "numbers its members", date(2026, 5, 1))
+                .with_fields(BTreeMap::from([(
+                    "numbers_by".to_string(),
+                    "number".to_string(),
+                )])),
+        ),
     )
     .await;
     for (member, parent, name, number, numbers) in [
@@ -63,14 +67,14 @@ async fn world(store: &LogMemory) -> Nested {
         }
         capture(
             store,
-            state(NewFact {
-                fields,
-                ..NewFact::about(
+            state(
+                build_new_fact(
                     member.clone(),
                     format!("{name} is {number}"),
                     date(2026, 5, 2),
                 )
-            }),
+                .with_fields(fields),
+            ),
         )
         .await;
     }
@@ -93,15 +97,18 @@ pub async fn a_nested_numbered_address_is_the_final_member_everywhere(store: &Lo
     let missing = numbered(&numbered(&w.outer, 2), 9);
 
     let landed = store
-        .capture(state(NewFact {
-            edge: Some(Edge {
-                shape: EdgeShape::Connection,
-                object: address.clone(),
-            }),
-            refs: vec![address.clone()],
-            fields: BTreeMap::from([("governed_by".to_string(), address.to_string())]),
-            ..NewFact::about(w.writer.clone(), "is bound to the ward", date(2026, 6, 1))
-        }))
+        .capture(state(
+            build_new_fact(w.writer.clone(), "is bound to the ward", date(2026, 6, 1))
+                .with_edge(Some(Edge {
+                    shape: EdgeShape::Connection,
+                    object: address.clone(),
+                }))
+                .with_refs(vec![address.clone()])
+                .with_fields(BTreeMap::from([(
+                    "governed_by".to_string(),
+                    address.to_string(),
+                )])),
+        ))
         .await
         .expect("the capture is answered")
         .written()
@@ -117,13 +124,14 @@ pub async fn a_nested_numbered_address_is_the_final_member_everywhere(store: &Lo
     );
 
     let refused = store
-        .capture(NewFact {
-            edge: Some(Edge {
-                shape: EdgeShape::Connection,
-                object: missing.clone(),
-            }),
-            ..NewFact::about(w.writer.clone(), "is bound to no ward", date(2026, 6, 2))
-        })
+        .capture(
+            build_new_fact(w.writer.clone(), "is bound to no ward", date(2026, 6, 2)).with_edge(
+                Some(Edge {
+                    shape: EdgeShape::Connection,
+                    object: missing.clone(),
+                }),
+            ),
+        )
         .await
         .expect("the capture is answered");
     assert!(matches!(refused, Guarded::Blocked { .. }), "{refused:?}");
@@ -170,17 +178,14 @@ pub async fn a_nested_numbered_address_is_the_final_member_everywhere(store: &Lo
     let edited = store
         .update_entity(
             &address,
-            EntityPatch {
-                aliases: Some(vec!["ward eight again".to_string()]),
-                ..Default::default()
-            },
+            build_entity_patch().with_aliases(Some(vec!["ward eight again".to_string()])),
         )
         .await
         .expect("the edit is answered")
         .written()
         .expect("a nested address selects the final member");
     assert_eq!(edited.id, w.leaf, "{edited:?}");
-    let missed = store.update_entity(&missing, EntityPatch::default()).await;
+    let missed = store.update_entity(&missing, build_entity_patch()).await;
     assert!(
         matches!(missed, Err(MemoryError::UnknownEntity { .. })),
         "{missed:?}"
@@ -224,10 +229,11 @@ pub async fn a_renamed_collection_answers_for_its_numbers_by_its_old_handle(stor
     .await;
     capture(
         store,
-        state(NewFact {
-            fields: BTreeMap::from([("numbers_by".to_string(), "number".to_string())]),
-            ..NewFact::about(old.clone(), "numbers its members", date(2026, 5, 1))
-        }),
+        state(
+            build_new_fact(old.clone(), "numbers its members", date(2026, 5, 1)).with_fields(
+                BTreeMap::from([("numbers_by".to_string(), "number".to_string())]),
+            ),
+        ),
     )
     .await;
     add(
@@ -240,10 +246,10 @@ pub async fn a_renamed_collection_answers_for_its_numbers_by_its_old_handle(stor
     .await;
     capture(
         store,
-        state(NewFact {
-            fields: BTreeMap::from([("number".to_string(), "20".to_string())]),
-            ..NewFact::about(member.clone(), "is ordinance 20", date(2026, 5, 2))
-        }),
+        state(
+            build_new_fact(member.clone(), "is ordinance 20", date(2026, 5, 2))
+                .with_fields(BTreeMap::from([("number".to_string(), "20".to_string())])),
+        ),
     )
     .await;
     store
@@ -273,13 +279,14 @@ pub async fn a_renamed_collection_answers_for_its_numbers_by_its_old_handle(stor
     assert_eq!(by_old.len(), direct.len(), "{by_old:?}");
 
     let edge = store
-        .capture(NewFact {
-            edge: Some(Edge {
-                shape: EdgeShape::Connection,
-                object: through_old.clone(),
-            }),
-            ..NewFact::about(writer.clone(), "cites the old spelling", date(2026, 6, 10))
-        })
+        .capture(
+            build_new_fact(writer.clone(), "cites the old spelling", date(2026, 6, 10)).with_edge(
+                Some(Edge {
+                    shape: EdgeShape::Connection,
+                    object: through_old.clone(),
+                }),
+            ),
+        )
         .await
         .expect("the capture is answered");
     let edge = match edge {
@@ -291,10 +298,7 @@ pub async fn a_renamed_collection_answers_for_its_numbers_by_its_old_handle(stor
     let edited = store
         .update_entity(
             &through_old,
-            EntityPatch {
-                aliases: Some(vec!["the twentieth ordinance".to_string()]),
-                ..Default::default()
-            },
+            build_entity_patch().with_aliases(Some(vec!["the twentieth ordinance".to_string()])),
         )
         .await
         .expect("the edit is answered")
@@ -303,17 +307,17 @@ pub async fn a_renamed_collection_answers_for_its_numbers_by_its_old_handle(stor
     assert_eq!(edited.id, member, "{edited:?}");
 
     let whole = store
-        .capture(NewFact {
-            edge: Some(Edge {
-                shape: EdgeShape::Connection,
-                object: old,
-            }),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 writer.clone(),
                 "cites the old handle whole",
                 date(2026, 6, 11),
             )
-        })
+            .with_edge(Some(Edge {
+                shape: EdgeShape::Connection,
+                object: old,
+            })),
+        )
         .await
         .expect("the capture is answered");
     assert!(

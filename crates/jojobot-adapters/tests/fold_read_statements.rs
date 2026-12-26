@@ -4,6 +4,7 @@
 //! fold holds and the kinds it admits by are kind objects in that State, so neither
 //! the number of things nor the number of claims a thing holds moves the count.
 
+use jojobot_domain::testing::*;
 use std::io::Write as _;
 
 use jiff::civil::date;
@@ -11,7 +12,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -94,7 +95,7 @@ async fn statements_of_a_full_read(store: &Dolt, name: &str, things: usize, clai
     for id in &ids {
         for claim in 0..claims {
             let target = ids[ids.len() - 1 - (claim % 2)].clone();
-            let mut fact = NewFact::about(
+            let mut fact = build_new_fact(
                 id.clone(),
                 format!("claim number {claim}"),
                 date(2026, 8, 1 + (claim % 27) as i8),

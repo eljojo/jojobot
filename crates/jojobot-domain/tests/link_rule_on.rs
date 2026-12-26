@@ -1,7 +1,8 @@
 //! Historical unmarked values remain text through renames and spelling reuse.
 
 use jojobot_domain::memory::testing::contract;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Override};
+use jojobot_domain::memory::{EntityId, NewEntity, Override};
+use jojobot_domain::testing::*;
 
 #[path = "support/claims_log.rs"]
 mod claims_log;
@@ -114,14 +115,14 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
     }
     memory
         .writes
-        .capture(contract::state(NewFact {
-            fields: [("marked".into(), beta.to_string())].into_iter().collect(),
-            ..NewFact::about(
+        .capture(contract::state(
+            build_new_fact(
                 holder.clone(),
                 "names a marked thing",
                 jiff::civil::date(2026, 8, 1),
             )
-        }))
+            .with_fields([("marked".into(), beta.to_string())].into_iter().collect()),
+        ))
         .await
         .unwrap()
         .written()

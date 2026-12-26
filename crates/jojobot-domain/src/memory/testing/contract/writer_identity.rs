@@ -12,6 +12,7 @@ use super::*;
 use crate::memory::capacity::RECORD_CAPACITY;
 use crate::memory::testing::LogMemory;
 use crate::memory::{Edge, EdgeShape, Override, THOUGHT_BODY_CAP};
+use crate::testing::*;
 
 /// **A bot renamed twice still reads its own thought as its own.** The thought
 /// is written under the handle the bot wore at the time and read after the bot
@@ -29,12 +30,13 @@ pub async fn a_bot_renamed_twice_still_reads_its_own_thought_as_its_own(store: &
     }
     capture(
         store,
-        state(NewFact {
-            fields: [(THOUGHT_BODY_CAP.to_string(), "5".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(first.clone(), "cap is five", date(2026, 10, 6))
-        }),
+        state(
+            build_new_fact(first.clone(), "cap is five", date(2026, 10, 6)).with_fields(
+                [(THOUGHT_BODY_CAP.to_string(), "5".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     let rename = |from: &EntityId, to: &EntityId| {
@@ -52,20 +54,16 @@ pub async fn a_bot_renamed_twice_still_reads_its_own_thought_as_its_own(store: &
     rename(&first, &second).await;
     let own = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-            written_by_bot: Some(second.clone()),
-            ..NewFact::about(second.clone(), "abcde", date(2026, 10, 8))
-        },
+        build_new_fact(second.clone(), "abcde", date(2026, 10, 8))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone())))
+            .with_written_by_bot(Some(second.clone())),
     )
     .await;
     let others = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-            written_by_bot: Some(other.clone()),
-            ..NewFact::about(second.clone(), "abcdefgh", date(2026, 10, 8))
-        },
+        build_new_fact(second.clone(), "abcdefgh", date(2026, 10, 8))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone())))
+            .with_written_by_bot(Some(other.clone())),
     )
     .await;
     // **The capture returns the flag it computed**, so a receipt built from it
@@ -97,11 +95,11 @@ pub async fn a_bot_renamed_twice_still_reads_its_own_thought_as_its_own(store: &
     );
     // The thought still faces the cap the bot set on itself.
     let refused = store
-        .capture(NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-            written_by_bot: Some(third.clone()),
-            ..NewFact::about(third.clone(), "abcdef", date(2026, 10, 9))
-        })
+        .capture(
+            build_new_fact(third.clone(), "abcdef", date(2026, 10, 9))
+                .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone())))
+                .with_written_by_bot(Some(third.clone())),
+        )
         .await
         .expect_err("a bot's own thought faces its cap");
     assert!(
@@ -127,25 +125,27 @@ pub async fn a_run_with_no_session_row_that_filled_a_thread_is_a_writer_of_it(st
     }
     capture(
         store,
-        state(NewFact {
-            fields: [(crate::memory::REPORTS_TO.to_string(), boss.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(filler.clone(), "reports up", date(2026, 10, 1))
-        }),
+        state(
+            build_new_fact(filler.clone(), "reports up", date(2026, 10, 1)).with_fields(
+                [(crate::memory::REPORTS_TO.to_string(), boss.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     let capacity = |value: &str| {
-        super::support::state_patch(FactPatch {
-            fields: [(RECORD_CAPACITY.to_string(), value.to_string())]
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        })
+        super::support::state_patch(
+            build_fact_patch().with_fields(
+                [(RECORD_CAPACITY.to_string(), value.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        )
     };
     let ceiling_of_empty = capture(
         store,
-        NewFact::about(empty.clone(), "the thread's room", date(2026, 10, 2)),
+        build_new_fact(empty.clone(), "the thread's room", date(2026, 10, 2)),
     )
     .await;
     store
@@ -157,20 +157,18 @@ pub async fn a_run_with_no_session_row_that_filled_a_thread_is_a_writer_of_it(st
 
     let room = capture(
         store,
-        NewFact::about(thread.clone(), "the thread's room", date(2026, 10, 2)),
+        build_new_fact(thread.clone(), "the thread's room", date(2026, 10, 2)),
     )
     .await;
     capture(
         store,
-        NewFact {
-            written_by_bot: Some(filler.clone()),
-            session: Some("no-such-run".to_string()),
-            ..NewFact::about(
-                thread.clone(),
-                "a record the filler filed",
-                date(2026, 10, 3),
-            )
-        },
+        build_new_fact(
+            thread.clone(),
+            "a record the filler filed",
+            date(2026, 10, 3),
+        )
+        .with_written_by_bot(Some(filler.clone()))
+        .with_session(Some("no-such-run".to_string())),
     )
     .await;
     let refused = store
@@ -206,18 +204,14 @@ pub async fn a_bot_folded_into_another_reads_as_the_survivor_in_a_claims_history
     }
     let by_folded = capture(
         store,
-        NewFact {
-            written_by_bot: Some(folded.clone()),
-            ..NewFact::about(home.clone(), "the folded bot wrote this", date(2026, 10, 8))
-        },
+        build_new_fact(home.clone(), "the folded bot wrote this", date(2026, 10, 8))
+            .with_written_by_bot(Some(folded.clone())),
     )
     .await;
     let by_other = capture(
         store,
-        NewFact {
-            written_by_bot: Some(other.clone()),
-            ..NewFact::about(home.clone(), "the bystander wrote this", date(2026, 10, 8))
-        },
+        build_new_fact(home.clone(), "the bystander wrote this", date(2026, 10, 8))
+            .with_written_by_bot(Some(other.clone())),
     )
     .await;
     store
@@ -272,18 +266,19 @@ pub async fn a_nested_merge_keeps_a_foreign_thoughts_author_when_the_cap_is_judg
     }
     capture(
         store,
-        state(NewFact {
-            fields: [(THOUGHT_BODY_CAP.to_string(), "5".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(survivor.clone(), "cap is five", date(2026, 10, 10))
-        }),
+        state(
+            build_new_fact(survivor.clone(), "cap is five", date(2026, 10, 10)).with_fields(
+                [(THOUGHT_BODY_CAP.to_string(), "5".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
-    let thought = |home: &EntityId, writer: &EntityId| NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-        written_by_bot: Some(writer.clone()),
-        ..NewFact::about(home.clone(), "abcdefgh", date(2026, 10, 10))
+    let thought = |home: &EntityId, writer: &EntityId| {
+        build_new_fact(home.clone(), "abcdefgh", date(2026, 10, 10))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone())))
+            .with_written_by_bot(Some(writer.clone()))
     };
     capture(store, thought(&author, &author)).await;
     capture(store, thought(&direct, &direct)).await;

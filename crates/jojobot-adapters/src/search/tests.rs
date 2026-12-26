@@ -1,3 +1,4 @@
+use jojobot_domain::testing::*;
 mod ingestion;
 mod mail;
 mod retrieval;
@@ -17,8 +18,8 @@ use jojobot_domain::memory::search::{
 };
 use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::{
-    Archived, Boot, ClaimAttributes, Edge, EdgeShape, FactStatus, NewEntity, NewFact, Provenance,
-    Standing, validate_subject_in,
+    Archived, Boot, ClaimAttributes, Edge, EdgeShape, FactStatus, NewEntity, Provenance, Standing,
+    validate_subject_in,
 };
 
 pub(super) use super::mail_fixtures::asking_for_mail;
@@ -151,7 +152,7 @@ async fn a_search_after_a_write_finds_it_without_scanning_the_store() {
         .written()
         .expect("lands");
     let captured = store
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             bart.clone(),
             "keeps a lasagna in the cellar",
             date(2026, 7, 1),
@@ -219,7 +220,7 @@ async fn hits_whose_scores_differ_by_float_noise_alone_are_served_by_the_day() {
             .written()
             .expect("lands");
         store
-            .capture(NewFact::about(who.clone(), said, day))
+            .capture(build_new_fact(who.clone(), said, day))
             .await
             .expect("captures")
             .written()
@@ -275,12 +276,13 @@ async fn a_fold_reaches_its_holders_without_a_scan_of_the_store() {
             .expect("lands");
     }
     store
-        .capture(contract::state(NewFact {
-            fields: [("companion".to_string(), spare.as_str().to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(holder.clone(), "keeps the spare one", date(2026, 7, 1))
-        }))
+        .capture(contract::state(
+            build_new_fact(holder.clone(), "keeps the spare one", date(2026, 7, 1)).with_fields(
+                [("companion".to_string(), spare.as_str().to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("captures")
         .written()
@@ -316,12 +318,13 @@ async fn a_pet_and_the_person_who_keeps_it(
             .expect("lands");
     }
     store
-        .capture(contract::state(NewFact {
-            fields: [("companion".to_string(), pet.as_str().to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(holder.clone(), "keeps the quokka", date(2026, 7, 1))
-        }))
+        .capture(contract::state(
+            build_new_fact(holder.clone(), "keeps the quokka", date(2026, 7, 1)).with_fields(
+                [("companion".to_string(), pet.as_str().to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("captures")
         .written()
@@ -393,7 +396,7 @@ async fn a_rename_reaches_the_words_that_mention_the_renamed_thing() {
         .written()
         .expect("lands");
     store
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             holder.clone(),
             "feeds @pet:contract-quokka-kept at dusk",
             date(2026, 7, 1),
@@ -464,10 +467,7 @@ async fn an_entity_edit_is_found_without_a_scan_of_the_store() {
     store
         .update_entity(
             &pet,
-            EntityPatch {
-                name: Some("Marmalade Quokka".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Marmalade Quokka".into())),
         )
         .await
         .expect("edits")
@@ -489,11 +489,8 @@ async fn an_entity_edit_with_a_claim_is_found_without_a_scan_of_the_store() {
     store
         .update_entity_with_claim(
             &pet,
-            EntityPatch {
-                name: Some("Marmalade Quokka".into()),
-                ..Default::default()
-            },
-            NewFact::about(pet.clone(), "naps in the pantry", date(2026, 7, 2)),
+            build_entity_patch().with_name(Some("Marmalade Quokka".into())),
+            build_new_fact(pet.clone(), "naps in the pantry", date(2026, 7, 2)),
         )
         .await
         .expect("edits")
@@ -559,10 +556,10 @@ async fn a_folded_page_found_by_its_prose_carries_no_edges_of_the_survivor() {
         .await
         .expect("prose lands");
     store
-        .capture(NewFact {
-            edge: Some(Edge::new(EdgeShape::About, holder.clone())),
-            ..NewFact::about(pet.clone(), "walks with the ringer", date(2026, 7, 1))
-        })
+        .capture(
+            build_new_fact(pet.clone(), "walks with the ringer", date(2026, 7, 1))
+                .with_edge(Some(Edge::new(EdgeShape::About, holder.clone()))),
+        )
         .await
         .expect("captures")
         .written()
@@ -691,7 +688,7 @@ pub(super) fn entity(id: &str, name: &str) -> Entity {
 }
 
 pub(super) fn fact(home: &str, id: &str, content: &str, on: jiff::civil::Date) -> Fact {
-    Fact::about(
+    build_fact(
         jojobot_domain::memory::FactId(id.into()),
         EntityId(home.into()),
         content,
@@ -724,7 +721,7 @@ async fn an_edit_leaves_one_indexed_copy_saying_the_new_thing() {
     let captured = world
         .harness
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId::person("person:alpha"),
             "works at the old place",
             date(2026, 7, 1),
@@ -739,11 +736,9 @@ async fn an_edit_leaves_one_indexed_copy_saying_the_new_thing() {
         .writes
         .update_fact(
             &captured.address(),
-            FactPatch {
-                content: Some("works at the new place".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("works at the new place".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -791,7 +786,7 @@ async fn a_fair_and_a_college_sharing_a_word(
         let captured = world
             .harness
             .writes
-            .capture(NewFact::about(id.clone(), "certificate", date(2026, 7, 1)))
+            .capture(build_new_fact(id.clone(), "certificate", date(2026, 7, 1)))
             .await
             .expect("capture ok")
             .written()
@@ -816,11 +811,9 @@ async fn a_short_index_offers_nothing_as_related() {
         .writes
         .update_fact(
             &claim,
-            FactPatch {
-                content: Some("axolotl".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("axolotl".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -952,7 +945,7 @@ async fn a_shipped_charter_relates_nothing_and_a_written_one_does() {
         }
         harness
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 fair.clone(),
                 "certificate",
                 date(2026, 7, 1),
@@ -964,7 +957,7 @@ async fn a_shipped_charter_relates_nothing_and_a_written_one_does() {
         if !claim.is_empty() {
             harness
                 .writes
-                .capture(NewFact::about(bot.clone(), claim, date(2026, 7, 1)))
+                .capture(build_new_fact(bot.clone(), claim, date(2026, 7, 1)))
                 .await
                 .expect("capture ok")
                 .written()
@@ -1008,7 +1001,7 @@ async fn a_blocked_write_indexes_nothing() {
     let blocked = world
         .harness
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId::person("person:zenit"),
             "should not be indexed",
             date(2026, 7, 1),
@@ -1040,7 +1033,7 @@ async fn rebuild_indexes_a_store_that_was_already_full() {
         .await
         .expect("add ok");
     inner
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId::person("person:alpha"),
             "was here before the server started",
             date(2026, 7, 1),
@@ -1098,7 +1091,7 @@ async fn rebuild_indexes_a_store_that_was_already_full_over_the_log() {
     ))
     .await
     .expect("add ok");
-    port.capture(NewFact::about(
+    port.capture(build_new_fact(
         EntityId::person("person:alpha"),
         "was here before the server started",
         date(2026, 7, 1),
@@ -1161,7 +1154,7 @@ async fn a_claim_taken_back_before_the_scan_is_not_served_after_it() {
         .await
         .expect("add ok");
     let stands = inner
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId::person("person:alpha"),
             "the quartet rehearsed",
             date(2026, 7, 1),
@@ -1171,7 +1164,7 @@ async fn a_claim_taken_back_before_the_scan_is_not_served_after_it() {
         .written()
         .expect("not blocked");
     let taken_back = inner
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId::person("person:alpha"),
             "the quartet rehearsed twice",
             date(2026, 7, 2),
@@ -1193,7 +1186,7 @@ async fn a_claim_taken_back_before_the_scan_is_not_served_after_it() {
     // The card's claim names both states, so both are driven: they leave a
     // row standing for different reasons and are marked by different verbs.
     let moved_past = inner
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId::person("person:alpha"),
             "the quartet rehearsed on Tuesdays",
             date(2026, 7, 4),
@@ -1205,10 +1198,7 @@ async fn a_claim_taken_back_before_the_scan_is_not_served_after_it() {
     inner
         .update_fact(
             &moved_past.address(),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                ..Default::default()
-            },
+            build_fact_patch().with_status(Some(FactStatus::Archived)),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -1301,22 +1291,15 @@ pub(super) fn message(
     body: &str,
     state: MessageState,
 ) -> Message {
-    Message {
-        id: MessageId(id.into()),
-        mailbox: MailboxName(mailbox.into()),
-        body: body.into(),
-        subject: subject.map(str::to_string),
-        sender: sender.into(),
-        sent_at: jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
-        state,
-        notes: None,
-        in_reply_to: None,
-        taken_by: None,
-        sender_mail_waiting_at_send: None,
-        posted_by_session: None,
-        superseded_by: None,
-        supersedes: None,
-    }
+    build_message(
+        MessageId(id.into()),
+        MailboxName(mailbox.into()),
+        body,
+        sender,
+        jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
+    )
+    .with_subject(subject.map(str::to_string))
+    .with_state(state)
 }
 
 /// The ids of the messages a mail search returns for one distinctive word.
@@ -1392,19 +1375,19 @@ async fn a_declaration_the_fold_holds_shows_in_the_next_whole_scan() {
         .written()
         .expect("not blocked");
     inner
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: BTreeMap::from([("laps".to_string(), "1".to_string())]),
-            ..NewFact::about(alpha.clone(), "lap one", date(2026, 9, 1))
-        }))
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(alpha.clone(), "lap one", date(2026, 9, 1))
+                .with_fields(BTreeMap::from([("laps".to_string(), "1".to_string())])),
+        ))
         .await
         .expect("capture ok")
         .written()
         .expect("not blocked");
     inner
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: BTreeMap::from([("laps".to_string(), "1".to_string())]),
-            ..NewFact::about(alpha.clone(), "lap two", date(2026, 9, 2))
-        }))
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(alpha.clone(), "lap two", date(2026, 9, 2))
+                .with_fields(BTreeMap::from([("laps".to_string(), "1".to_string())])),
+        ))
         .await
         .expect("capture ok")
         .written()

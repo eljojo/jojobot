@@ -1,3 +1,4 @@
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use super::*;
@@ -26,13 +27,15 @@ async fn link_rule_leftovers_search_and_walk_read_marked_own_and_held_fields() {
     }
     world
         .writes
-        .capture(NewFact {
-            sets: ["labels".into()].into_iter().collect(),
-            fields: [("labels".into(), format!("kitchen, {marked}"))]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(holder.clone(), "names two things", date(2026, 8, 1))
-        })
+        .capture(
+            build_new_fact(holder.clone(), "names two things", date(2026, 8, 1))
+                .with_sets(["labels".into()].into_iter().collect())
+                .with_fields(
+                    [("labels".into(), format!("kitchen, {marked}"))]
+                        .into_iter()
+                        .collect(),
+                ),
+        )
         .await
         .unwrap()
         .written()
@@ -140,21 +143,19 @@ pub(super) async fn import_legacy_fields(
     holder: &EntityId,
     fields: &[(&str, &str)],
 ) {
-    use jojobot_domain::log::claims::{ClaimBody, FieldValue, KeyId, import};
+    use jojobot_domain::log::claims::{FieldValue, KeyId, import};
     use jojobot_domain::memory::WriteClass;
     let home = world
         .reads
         .at(|state| state.resolve(holder.as_str()).unwrap().clone())
         .unwrap();
-    let claim = ClaimBody {
-        inserted_at: Some(jiff::Timestamp::now()),
-        ..ClaimBody::about(
-            "f2",
-            home.clone(),
-            "staged past the guard",
-            date(2026, 8, 1),
-        )
-    };
+    let claim = build_claim_body(
+        "f2",
+        home.clone(),
+        "staged past the guard",
+        date(2026, 8, 1),
+    )
+    .with_inserted_at(Some(jiff::Timestamp::now()));
     let mut rows = import::Rows::default();
     rows.facts.push(import::FactRow {
         home: home.clone(),

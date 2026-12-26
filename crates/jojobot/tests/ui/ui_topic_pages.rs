@@ -4,7 +4,8 @@ use crate::support::ui_board::*;
 use crate::support::{browser, log_in, spawn_idp};
 use crate::ui_views::memory_with_views;
 use jiff::civil::Date;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
 /// **A topic with a standing decision shows its decisions box first**, as a
 /// thread's page does, before the topic's own claims.
@@ -33,7 +34,7 @@ async fn a_topics_page_puts_its_standing_decisions_first() {
         .written()
         .expect("nothing on this board collides with it");
     memory
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("decision:cabinets-oak".into()),
             "The cabinets are oak, not pine",
             Date::constant(2026, 3, 5),
@@ -41,7 +42,7 @@ async fn a_topics_page_puts_its_standing_decisions_first() {
         .await
         .expect("the decision is said");
     memory
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("topic:pegs".into()),
             "the widget stall opens at nine",
             Date::constant(2026, 3, 5),
@@ -72,7 +73,7 @@ async fn a_topics_standing_decision_comes_with_the_pages_one_answer() {
     new.parent = Some(EntityId("topic:widgets".into()));
     memory.add_entity(new).await.unwrap();
     memory
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("decision:cabinets-oak".into()),
             "The cabinets are oak",
             day,

@@ -8,13 +8,14 @@
 //! the stated day, over a store seeded by another process, and read the stamp of
 //! a write it makes.
 
+use jojobot_domain::testing::*;
 use std::process::Stdio;
 
 use jiff::Timestamp;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, start_unhurried};
-use jojobot_domain::mailbox::{MailboxName, NewMessage};
+use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::{EntityId, NewEntity};
 
 const DAY: &str = "2026-06-01";
@@ -86,17 +87,12 @@ async fn stamp_of_a_beat_over(
             .expect("not blocked");
         // Stamped at the day's first second, so the beat the binary writes is
         // still within minutes of midnight when nothing else moves the clock.
-        mail.post_message(NewMessage {
-            mailbox: MailboxName::named_for(&person),
-            body: "a word for the person".into(),
-            subject: None,
-            sender: "jojobot".into(),
-            sent_at: format!("{DAY}T00:00:01Z").parse().expect("a moment"),
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        })
+        mail.post_message(build_new_message(
+            MailboxName::named_for(&person),
+            "a word for the person",
+            "jojobot",
+            format!("{DAY}T00:00:01Z").parse().expect("a moment"),
+        ))
         .await
         .expect("the post lands")
         .written()

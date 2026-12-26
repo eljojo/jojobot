@@ -3,6 +3,7 @@
 //! stored form is read from the State itself, beneath the render, because every read above
 //! it shows handles whether or not marks were stored.
 
+use jojobot_domain::testing::*;
 use std::collections::BTreeMap;
 
 use jiff::civil::date;
@@ -120,7 +121,7 @@ pub(super) async fn plant(
     day: jiff::civil::Date,
 ) -> FactAddress {
     use jojobot_domain::log::RecordId;
-    use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, import::live};
+    use jojobot_domain::log::claims::{ClaimEvent, import::live};
     use std::sync::atomic::{AtomicUsize, Ordering};
     static PLANTED: AtomicUsize = AtomicUsize::new(0);
     let number = PLANTED.fetch_add(1, Ordering::SeqCst);
@@ -128,10 +129,8 @@ pub(super) async fn plant(
         .read_claims(|state| state.resolve(subject.as_str()).cloned())
         .unwrap_or_else(|| panic!("{subject} is held by the State"));
     let label = format!("planted-{number}");
-    let claim = ClaimBody {
-        details: Some(details.to_string()),
-        ..ClaimBody::about(label.clone(), home, content, day)
-    };
+    let claim =
+        build_claim_body(label.clone(), home, content, day).with_details(Some(details.to_string()));
     let at = jiff::Timestamp::from_second(1_790_000_000 + number as i64).unwrap();
     harness
         .submit_events(vec![live(
@@ -186,10 +185,13 @@ pub(super) async fn ordinances(harness: &LogHarness, name: &str, handles: [&str;
     .await;
     capture(
         harness,
-        state(NewFact {
-            fields: BTreeMap::from([("numbers_by".to_string(), "number".to_string())]),
-            ..NewFact::about(collection.clone(), "numbers its members", date(2026, 5, 1))
-        }),
+        state(
+            build_new_fact(collection.clone(), "numbers its members", date(2026, 5, 1))
+                .with_fields(BTreeMap::from([(
+                    "numbers_by".to_string(),
+                    "number".to_string(),
+                )])),
+        ),
     )
     .await;
     for (id, title, number) in [
@@ -208,17 +210,17 @@ pub(super) async fn ordinances(harness: &LogHarness, name: &str, handles: [&str;
         .await;
         capture(
             harness,
-            state(NewFact {
-                fields: BTreeMap::from([
-                    ("number".to_string(), number.to_string()),
-                    ("title".to_string(), title.to_string()),
-                ]),
-                ..NewFact::about(
+            state(
+                build_new_fact(
                     id.clone(),
                     format!("{title} is ordinance {number}"),
                     date(2026, 5, 2),
                 )
-            }),
+                .with_fields(BTreeMap::from([
+                    ("number".to_string(), number.to_string()),
+                    ("title".to_string(), title.to_string()),
+                ])),
+            ),
         )
         .await;
     }

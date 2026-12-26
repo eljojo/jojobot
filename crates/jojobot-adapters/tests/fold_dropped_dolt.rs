@@ -9,6 +9,7 @@
 //! The row also checks that the write changed what is served, so a call that wrote nothing
 //! cannot pass for one that was dropped.
 
+use jojobot_domain::testing::*;
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,7 +22,7 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::{Reads, State, Writes};
 use jojobot_domain::log::projection::FamilyPort;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{EntityId, EntityPatch, FactPatch, NewEntity, NewFact, Override};
+use jojobot_domain::memory::{EntityId, NewEntity, Override};
 
 /// A port that holds every commit after it landed, until the case lets it go.
 struct HoldsAfterTheCommit {
@@ -145,7 +146,7 @@ impl World {
     async fn say(&self, handle: &str, content: &str) -> jojobot_domain::memory::Fact {
         self.store
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 EntityId(handle.into()),
                 content,
                 date(2026, 9, 1),
@@ -243,7 +244,7 @@ async fn a_log_write_dropped_after_the_real_store_committed_leaves_what_is_serve
         .dropped("add_entity_with_first_claim", |w| async move {
             w.add_entity_with_first_claim(
                 NewEntity::new(EntityId("work:zeta".into()), "Zeta job", "fold-dropped"),
-                NewFact::about(
+                build_new_fact(
                     EntityId("work:zeta".into()),
                     "zeta, born with a claim",
                     date(2026, 9, 2),
@@ -254,7 +255,7 @@ async fn a_log_write_dropped_after_the_real_store_committed_leaves_what_is_serve
         .await;
     world
         .dropped("capture", |w| async move {
-            w.capture(NewFact::about(
+            w.capture(build_new_fact(
                 EntityId("person:homer".into()),
                 "homer likes donuts",
                 date(2026, 9, 2),
@@ -269,10 +270,7 @@ async fn a_log_write_dropped_after_the_real_store_committed_leaves_what_is_serve
         .dropped("update_fact", move |w| async move {
             w.update_fact(
                 &held.address(),
-                FactPatch {
-                    content: Some("gamma is nearly done".into()),
-                    ..Default::default()
-                },
+                build_fact_patch().with_content(Some("gamma is nearly done".into())),
                 &by,
             )
             .await
@@ -298,10 +296,7 @@ async fn a_log_write_dropped_after_the_real_store_committed_leaves_what_is_serve
         .dropped("update_entity", |w| async move {
             w.update_entity(
                 &EntityId("work:gamma".into()),
-                EntityPatch {
-                    name: Some("Gamma errand".into()),
-                    ..Default::default()
-                },
+                build_entity_patch().with_name(Some("Gamma errand".into())),
             )
             .await
         })
@@ -310,11 +305,8 @@ async fn a_log_write_dropped_after_the_real_store_committed_leaves_what_is_serve
         .dropped("update_entity_with_claim", |w| async move {
             w.update_entity_with_claim(
                 &EntityId("work:zeta".into()),
-                EntityPatch {
-                    name: Some("Zeta errand".into()),
-                    ..Default::default()
-                },
-                NewFact::about(
+                build_entity_patch().with_name(Some("Zeta errand".into())),
+                build_new_fact(
                     EntityId("work:zeta".into()),
                     "zeta is renamed with a claim",
                     date(2026, 9, 3),

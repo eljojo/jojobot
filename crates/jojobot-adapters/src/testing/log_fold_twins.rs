@@ -2,13 +2,14 @@
 //! through the write handle and reads through the reads of a log, the path the served process
 //! runs, and states what it expects as values; none compares with a store.
 
+use jojobot_domain::testing::*;
 use std::collections::BTreeMap;
 
 use jiff::civil::date;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{EntityId, EntityPatch, NewEntity, NewFact, Override};
+use jojobot_domain::memory::{EntityId, NewEntity, Override};
 
 use super::log_harness::LogHarness;
 use super::log_memory::LogMemory;
@@ -52,10 +53,10 @@ async fn add(port: &Store, id: &EntityId, name: &str) {
 
 async fn say(port: &Store, about: &EntityId, words: &str, day: i8, field: (&str, &str)) {
     port.writes
-        .capture(contract::state(NewFact {
-            fields: BTreeMap::from([(field.0.to_string(), field.1.to_string())]),
-            ..NewFact::about(about.clone(), words, date(2026, 9, day))
-        }))
+        .capture(contract::state(
+            build_new_fact(about.clone(), words, date(2026, 9, day))
+                .with_fields(BTreeMap::from([(field.0.to_string(), field.1.to_string())])),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -298,10 +299,7 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
     port.writes
         .update_entity(
             &stan,
-            EntityPatch {
-                source: Some("entity-parity".into()),
-                ..EntityPatch::default()
-            },
+            build_entity_patch().with_source(Some("entity-parity".into())),
         )
         .await
         .expect("update ok")
@@ -333,10 +331,10 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
     port.writes
         .add_entity_with_first_claim(
             NewEntity::new(butters.clone(), "Butters", "user-named"),
-            contract::state(NewFact {
-                fields: BTreeMap::from([("friend".into(), alpha.to_string())]),
-                ..NewFact::about(butters, "has a friend", date(2026, 9, 2))
-            }),
+            contract::state(
+                build_new_fact(butters, "has a friend", date(2026, 9, 2))
+                    .with_fields(BTreeMap::from([("friend".into(), alpha.to_string())])),
+            ),
         )
         .await
         .expect("add with claim ok")
@@ -350,14 +348,11 @@ async fn entity_writes_keep_the_records_pointing_at_a_thing_over_the_log() {
     port.writes
         .update_entity_with_claim(
             &stan,
-            EntityPatch {
-                source: Some("entity-with-claim".into()),
-                ..EntityPatch::default()
-            },
-            contract::state(NewFact {
-                fields: BTreeMap::from([("friend".into(), gamma.to_string())]),
-                ..NewFact::about(stan.clone(), "another friend", date(2026, 9, 3))
-            }),
+            build_entity_patch().with_source(Some("entity-with-claim".into())),
+            contract::state(
+                build_new_fact(stan.clone(), "another friend", date(2026, 9, 3))
+                    .with_fields(BTreeMap::from([("friend".into(), gamma.to_string())])),
+            ),
         )
         .await
         .expect("edit with claim ok")
@@ -582,7 +577,6 @@ async fn a_capture_publishes_the_one_thing_it_touched_over_the_log() {
 async fn a_graph_with_mentions(
     port: &Store,
 ) -> (Vec<EntityId>, jojobot_domain::memory::FactAddress) {
-    use jojobot_domain::memory::FactPatch;
     port.writes
         .declare_type(
             DeclaredType::new(
@@ -608,21 +602,23 @@ async fn a_graph_with_mentions(
     }
     let claim = port
         .writes
-        .capture(NewFact {
-            details: Some("checks @pet:santas-little-helper".into()),
-            fields: [
-                ("selector".into(), "owner = pet:santas-little-helper".into()),
-                ("purpose".into(), "fixture".into()),
-            ]
-            .into_iter()
-            .collect(),
-            sets: ["selector".into()].into_iter().collect(),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 homer.clone(),
                 "feeds @pet:santas-little-helper at dusk",
                 date(2026, 7, 1),
             )
-        })
+            .with_details(Some("checks @pet:santas-little-helper".into()))
+            .with_fields(
+                [
+                    ("selector".into(), "owner = pet:santas-little-helper".into()),
+                    ("purpose".into(), "fixture".into()),
+                ]
+                .into_iter()
+                .collect(),
+            )
+            .with_sets(["selector".into()].into_iter().collect()),
+        )
         .await
         .expect("captures")
         .written()
@@ -630,10 +626,7 @@ async fn a_graph_with_mentions(
     port.writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                content: Some("feeds @pet:santas-little-helper at dawn".into()),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_content(Some("feeds @pet:santas-little-helper at dawn".into())),
             &homer,
         )
         .await
@@ -652,7 +645,7 @@ async fn a_graph_with_mentions(
         .archive_entity(&snowball, "moved in with @person:marge", None)
         .await
         .expect("archives");
-    let mut derived = NewFact::about(
+    let mut derived = build_new_fact(
         marge.clone(),
         "checks @pet:santas-little-helper",
         date(2026, 7, 1),
@@ -904,7 +897,7 @@ async fn the_history_of_a_claim_serves_plain_words_and_mentions_over_the_log() {
             Some(format!("met @{}", other.0)),
         ),
     ] {
-        let mut fact = contract::state(NewFact::about(about.clone(), words, date(2026, 9, 2)));
+        let mut fact = contract::state(build_new_fact(about.clone(), words, date(2026, 9, 2)));
         fact.details = details;
         written.push(
             port.writes
@@ -954,7 +947,7 @@ async fn a_holder_query_finds_a_role_a_survivor_and_a_plain_holder_over_the_log(
         add(&port, id, &id.0).await;
     }
     for id in [&role, &survivor, &plain] {
-        let mut fact = contract::state(NewFact::about(
+        let mut fact = contract::state(build_new_fact(
             id.clone(),
             "holds an agent",
             date(2026, 9, 2),
@@ -1024,7 +1017,7 @@ async fn the_writers_of_a_thread_are_the_bot_whose_thought_points_at_it_over_the
     for (id, name) in [(&bot, "Beta"), (&thread, "Gamma")] {
         add(&port, id, name).await;
     }
-    let mut thought = NewFact::about(bot.clone(), "follow the thread", date(2026, 7, 1));
+    let mut thought = build_new_fact(bot.clone(), "follow the thread", date(2026, 7, 1));
     thought.edge = Some(Edge::new(EdgeShape::Connection, thread.clone()));
     port.writes
         .capture(thought)
@@ -1047,7 +1040,7 @@ async fn a_taken_back_number_is_not_issued_again_over_the_log() {
     let (things, _) = a_graph_with_mentions(&port).await;
     let root = &things[0];
     let child = EntityId("thing:alpha".into());
-    let mut founding = NewFact::about(root.clone(), "numbers the collection", date(2026, 7, 1));
+    let mut founding = build_new_fact(root.clone(), "numbers the collection", date(2026, 7, 1));
     founding.fields.insert("numbers_by".into(), "rank".into());
     founding.sets.insert("numbers_by".into());
     port.writes
@@ -1056,7 +1049,7 @@ async fn a_taken_back_number_is_not_issued_again_over_the_log() {
         .expect("founds")
         .written()
         .expect("lands");
-    let mut first = NewFact::about(child.clone(), "holds the first number", date(2026, 7, 1));
+    let mut first = build_new_fact(child.clone(), "holds the first number", date(2026, 7, 1));
     first.fields.insert("rank".into(), "7".into());
     first.sets.insert("rank".into());
     let first = port
@@ -1070,7 +1063,7 @@ async fn a_taken_back_number_is_not_issued_again_over_the_log() {
         .retract(&first.address(), None, date(2026, 7, 1), root, None)
         .await
         .expect("takes back number");
-    let mut second = NewFact::about(child.clone(), "holds another number", date(2026, 7, 1));
+    let mut second = build_new_fact(child.clone(), "holds another number", date(2026, 7, 1));
     second.fields.insert("rank".into(), "3".into());
     second.sets.insert("rank".into());
     port.writes

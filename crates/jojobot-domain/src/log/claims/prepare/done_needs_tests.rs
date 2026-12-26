@@ -2,12 +2,13 @@
 //! while anything the thing needs is unfinished; the refusal names each unmet
 //! need and mints the token that lets the same write land with a reason.
 
+use crate::testing::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::tests::request;
 use super::{CaptureRequest, Refusal, prepare};
 use crate::log::claims::tests::{body, claim, created, key, object, record, replay};
-use crate::log::claims::{ClaimBody, ClaimEvent, FieldValue, ObjectBody, State};
+use crate::log::claims::{ClaimEvent, FieldValue, ObjectBody, State};
 use crate::memory::{MemoryError, Provenance, Standing, WriteClass, done_gate};
 
 /// Three works and a promise, and `needs` pairs of (the one that needs, what it
@@ -55,11 +56,9 @@ fn world_mapping(
         // An inference, which an edit may rewrite; a testimony it may not.
         events.push(created(
             &id,
-            ClaimBody {
-                provenance: Provenance::Inference,
-                standing: Standing::Open,
-                ..claim("f1", on, "holds", 1)
-            },
+            claim("f1", on, "holds", 1)
+                .with_provenance(Provenance::Inference)
+                .with_standing(Standing::Open),
         ));
         events.push(ClaimEvent::FieldWritten {
             record: record(&id),
@@ -279,16 +278,14 @@ fn finishing_a_project_does_not_read_the_work_below_it() {
 #[test]
 fn an_edit_that_finishes_a_thing_is_held_and_lifted_by_the_patch_override() {
     use super::patch::{PatchRequest, prepare_patch};
-    use crate::memory::FactPatch;
+
     let state = world(&[("work:phi", "work:sigma")], &[("work:sigma", "doing")]);
     let edit = |needs_override| PatchRequest {
         address: "work:phi#f1".to_string(),
-        patch: FactPatch {
-            fields: BTreeMap::from([("status".to_string(), "done".to_string())]),
-            sets: BTreeSet::from(["status".to_string()]),
-            needs_override,
-            ..FactPatch::default()
-        },
+        patch: build_fact_patch()
+            .with_fields(BTreeMap::from([("status".to_string(), "done".to_string())]))
+            .with_sets(BTreeSet::from(["status".to_string()]))
+            .with_needs_override(needs_override),
         door: request("work:phi").door,
         retraction: false,
     };

@@ -12,7 +12,8 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity};
+use jojobot_domain::testing::*;
 
 use jojobot_adapters::testing::Scratch;
 
@@ -42,7 +43,7 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
             .unwrap();
         fixture
             .writes
-            .capture(NewFact::about(id.clone(), what, date(2026, 9, 1)))
+            .capture(build_new_fact(id.clone(), what, date(2026, 9, 1)))
             .await
             .unwrap()
             .written()

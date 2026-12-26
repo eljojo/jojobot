@@ -2,6 +2,7 @@
 //! with the claim the State holds, so `sets` may never name a key that `fields`
 //! does not hold.
 
+use crate::testing::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::tests::{apply, object, record, shipped_state};
@@ -9,7 +10,7 @@ use super::super::{ClaimEvent, State};
 use super::tests::{request as capture_of, thing};
 use super::{CaptureRequest, PatchRequest, Refusal, prepare, prepare_patch};
 use crate::memory::types::{DeclaredType, Field};
-use crate::memory::{FactPatch, MemoryError, Provenance, Standing};
+use crate::memory::{MemoryError, Provenance, Standing};
 
 fn pairs(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
@@ -80,12 +81,10 @@ fn a_claim_names_as_settings_only_the_keys_it_still_holds() {
     ] {
         let asked = PatchRequest {
             address: claim.address().to_string(),
-            patch: FactPatch {
-                fields: pairs(&sent),
-                sets: named(&sets),
-                clear_fields: clear.iter().map(|key| key.to_string()).collect(),
-                ..FactPatch::default()
-            },
+            patch: build_fact_patch()
+                .with_fields(pairs(&sent))
+                .with_sets(named(&sets))
+                .with_clear_fields(clear.iter().map(|key| key.to_string()).collect()),
             door: capture_of("thing:alpha").door,
             retraction: false,
         };
@@ -139,12 +138,10 @@ fn a_key_stays_in_its_bag_and_only_a_setting_reaches_the_thing() {
     let edit = |state: &State, fields: &[(&str, &str)], sets: &[&str], clear: &[&str]| {
         let asked = PatchRequest {
             address: address.clone(),
-            patch: FactPatch {
-                fields: pairs(fields),
-                sets: named(sets),
-                clear_fields: clear.iter().map(|key| key.to_string()).collect(),
-                ..FactPatch::default()
-            },
+            patch: build_fact_patch()
+                .with_fields(pairs(fields))
+                .with_sets(named(sets))
+                .with_clear_fields(clear.iter().map(|key| key.to_string()).collect()),
             door: capture_of("thing:alpha").door,
             retraction: false,
         };

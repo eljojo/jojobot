@@ -154,18 +154,19 @@ pub fn carried_seats_status(in_force: &[Fact], seats: usize) -> Option<CarriedSe
 mod unfiled_tests {
     use super::*;
     use crate::memory::{EntityId, FactId};
+    use crate::testing::*;
 
     /// One claim on the fixture bot, as a read of it serves the claim.
     fn record(id: &str, words: &str, fields: &[(&str, &str)], sets: &[&str]) -> Fact {
         let bot = EntityId("bot:smithers".into());
-        Fact {
-            sets: sets.iter().map(|key| key.to_string()).collect(),
-            fields: fields
-                .iter()
-                .map(|(key, value)| (key.to_string(), value.to_string()))
-                .collect(),
-            ..Fact::about(FactId(id.into()), bot, words, jiff::civil::date(2026, 7, 1))
-        }
+        build_fact(FactId(id.into()), bot, words, jiff::civil::date(2026, 7, 1))
+            .with_sets(sets.iter().map(|key| key.to_string()).collect())
+            .with_fields(
+                fields
+                    .iter()
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+                    .collect(),
+            )
     }
 
     fn filed(rule: &Fact, purpose: Option<&str>) -> Fact {

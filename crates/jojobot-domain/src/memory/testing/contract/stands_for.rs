@@ -1,6 +1,7 @@
 use super::support::{add, capture, edit, other_caller};
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 /// **A mark names claims, and each has to be there** — the same rule
 /// [`prepare`](fn@crate::log::claims::prepare) enforces, just plural: a
@@ -14,12 +15,12 @@ pub async fn stands_for_must_name_facts_that_exist(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-basic");
     let alpha = capture(
         store,
-        NewFact::about(subject.clone(), "drinks oat milk", date(2026, 5, 1)),
+        build_new_fact(subject.clone(), "drinks oat milk", date(2026, 5, 1)),
     )
     .await;
     let beta = capture(
         store,
-        NewFact::about(subject.clone(), "drinks oat milk too", date(2026, 5, 2)),
+        build_new_fact(subject.clone(), "drinks oat milk too", date(2026, 5, 2)),
     )
     .await;
 
@@ -27,10 +28,7 @@ pub async fn stands_for_must_name_facts_that_exist(store: &LogMemory) {
     let marked = edit(
         store,
         &alpha.address(),
-        FactPatch {
-            stands_for: Some(vec![beta.address()]),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_stands_for(Some(vec![beta.address()])),
     )
     .await;
     assert_eq!(
@@ -44,10 +42,7 @@ pub async fn stands_for_must_name_facts_that_exist(store: &LogMemory) {
     let refused = store
         .update_fact(
             &alpha.address(),
-            FactPatch {
-                stands_for: Some(vec![missing.clone()]),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_stands_for(Some(vec![missing.clone()])),
             &other_caller(),
         )
         .await;
@@ -66,10 +61,7 @@ pub async fn stands_for_must_name_facts_that_exist(store: &LogMemory) {
     let refused = store
         .update_fact(
             &alpha.address(),
-            FactPatch {
-                stands_for: Some(vec![nowhere]),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_stands_for(Some(vec![nowhere])),
             &other_caller(),
         )
         .await;
@@ -106,23 +98,23 @@ pub async fn an_ordinary_field_of_the_same_name_is_not_a_mark(store: &LogMemory)
     let subject = EntityId::person("person:contract-stands-for-decoy");
     let source = capture(
         store,
-        NewFact::about(subject.clone(), "said the tide was low", date(2026, 5, 3)),
+        build_new_fact(subject.clone(), "said the tide was low", date(2026, 5, 3)),
     )
     .await;
 
     // An ordinary field named "stands_for" is just a field.
     let decoy = capture(
         store,
-        NewFact {
-            fields: [("stands_for".to_string(), source.address().to_string())]
+        build_new_fact(
+            subject.clone(),
+            "so the pier was reachable",
+            date(2026, 5, 4),
+        )
+        .with_fields(
+            [("stands_for".to_string(), source.address().to_string())]
                 .into_iter()
                 .collect(),
-            ..NewFact::about(
-                subject.clone(),
-                "so the pier was reachable",
-                date(2026, 5, 4),
-            )
-        },
+        ),
     )
     .await;
     assert!(
@@ -139,10 +131,7 @@ pub async fn an_ordinary_field_of_the_same_name_is_not_a_mark(store: &LogMemory)
     let real = edit(
         store,
         &decoy.address(),
-        FactPatch {
-            stands_for: Some(vec![source.address()]),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_stands_for(Some(vec![source.address()])),
     )
     .await;
     assert_eq!(
@@ -179,17 +168,14 @@ pub async fn a_mark_standing_for_nothing_is_refused(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-empty");
     let record = capture(
         store,
-        NewFact::about(subject.clone(), "a plain claim", date(2026, 5, 5)),
+        build_new_fact(subject.clone(), "a plain claim", date(2026, 5, 5)),
     )
     .await;
 
     let refused = store
         .update_fact(
             &record.address(),
-            FactPatch {
-                stands_for: Some(Vec::new()),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_stands_for(Some(Vec::new())),
             &other_caller(),
         )
         .await;
@@ -216,17 +202,14 @@ pub async fn a_record_cannot_stand_for_itself(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-self");
     let record = capture(
         store,
-        NewFact::about(subject.clone(), "a claim about itself", date(2026, 5, 6)),
+        build_new_fact(subject.clone(), "a claim about itself", date(2026, 5, 6)),
     )
     .await;
 
     let refused = store
         .update_fact(
             &record.address(),
-            FactPatch {
-                stands_for: Some(vec![record.address()]),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_stands_for(Some(vec![record.address()])),
             &other_caller(),
         )
         .await;
@@ -245,12 +228,12 @@ pub async fn a_shape_cannot_name_a_source_that_is_itself_a_shape(store: &LogMemo
     let subject = EntityId::person("person:contract-stands-for-stack");
     let leaf_one = capture(
         store,
-        NewFact::about(subject.clone(), "the first leaf", date(2026, 5, 17)),
+        build_new_fact(subject.clone(), "the first leaf", date(2026, 5, 17)),
     )
     .await;
     let leaf_two = capture(
         store,
-        NewFact::about(subject.clone(), "the second leaf", date(2026, 5, 18)),
+        build_new_fact(subject.clone(), "the second leaf", date(2026, 5, 18)),
     )
     .await;
 
@@ -258,26 +241,20 @@ pub async fn a_shape_cannot_name_a_source_that_is_itself_a_shape(store: &LogMemo
     edit(
         store,
         &leaf_one.address(),
-        FactPatch {
-            stands_for: Some(vec![leaf_two.address()]),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_stands_for(Some(vec![leaf_two.address()])),
     )
     .await;
 
     // A third record tries to fold the shape into its own mark.
     let outer = capture(
         store,
-        NewFact::about(subject.clone(), "the outer claim", date(2026, 5, 19)),
+        build_new_fact(subject.clone(), "the outer claim", date(2026, 5, 19)),
     )
     .await;
     let refused = store
         .update_fact(
             &outer.address(),
-            FactPatch {
-                stands_for: Some(vec![leaf_one.address()]),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_stands_for(Some(vec![leaf_one.address()])),
             &other_caller(),
         )
         .await;
@@ -314,16 +291,13 @@ pub async fn a_record_that_is_a_source_cannot_be_marked_as_a_shape(store: &LogMe
         claims.push(
             capture(
                 store,
-                NewFact::about(subject.clone(), *words, date(2026, 5, 20 + n as i8)),
+                build_new_fact(subject.clone(), *words, date(2026, 5, 20 + n as i8)),
             )
             .await,
         );
     }
     let (holder, source, third, fresh) = (&claims[0], &claims[1], &claims[2], &claims[3]);
-    let marking = |sources: Vec<FactAddress>| FactPatch {
-        stands_for: Some(sources),
-        ..FactPatch::default()
-    };
+    let marking = |sources: Vec<FactAddress>| build_fact_patch().with_stands_for(Some(sources));
 
     // The holder stands for the source, so the source is not the top of a pile.
     edit(store, &holder.address(), marking(vec![source.address()])).await;
@@ -361,10 +335,7 @@ pub async fn a_record_that_is_a_source_cannot_be_marked_as_a_shape(store: &LogMe
     edit(
         store,
         &holder.address(),
-        FactPatch {
-            clear_stands_for: true,
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_clear_stands_for(true),
     )
     .await;
     let marked = edit(store, &source.address(), marking(vec![third.address()])).await;
@@ -380,7 +351,7 @@ pub async fn a_record_that_is_a_source_cannot_be_marked_as_a_shape(store: &LogMe
         more.push(
             capture(
                 store,
-                NewFact::about(subject.clone(), *words, date(2026, 5, 25 + n as i8)),
+                build_new_fact(subject.clone(), *words, date(2026, 5, 25 + n as i8)),
             )
             .await,
         );
@@ -401,11 +372,9 @@ pub async fn a_record_that_is_a_source_cannot_be_marked_as_a_shape(store: &LogMe
     edit(
         store,
         &held_by.address(),
-        FactPatch {
-            status: Some(FactStatus::Archived),
-            details: Some("the synthesis was premature".into()),
-            ..FactPatch::default()
-        },
+        build_fact_patch()
+            .with_status(Some(FactStatus::Archived))
+            .with_details(Some("the synthesis was premature".into())),
     )
     .await;
     let marked = edit(store, &under.address(), marking(vec![beyond.address()])).await;
@@ -419,22 +388,19 @@ pub async fn a_mark_cannot_repeat_the_same_source(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-repeat");
     let record = capture(
         store,
-        NewFact::about(subject.clone(), "the standing claim", date(2026, 5, 7)),
+        build_new_fact(subject.clone(), "the standing claim", date(2026, 5, 7)),
     )
     .await;
     let source = capture(
         store,
-        NewFact::about(subject.clone(), "one of the duplicates", date(2026, 5, 8)),
+        build_new_fact(subject.clone(), "one of the duplicates", date(2026, 5, 8)),
     )
     .await;
 
     let refused = store
         .update_fact(
             &record.address(),
-            FactPatch {
-                stands_for: Some(vec![source.address(), source.address()]),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_stands_for(Some(vec![source.address(), source.address()])),
             &other_caller(),
         )
         .await;
@@ -451,22 +417,19 @@ pub async fn clear_stands_for_takes_the_mark_off(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-clear");
     let record = capture(
         store,
-        NewFact::about(subject.clone(), "the standing claim", date(2026, 5, 9)),
+        build_new_fact(subject.clone(), "the standing claim", date(2026, 5, 9)),
     )
     .await;
     let source = capture(
         store,
-        NewFact::about(subject.clone(), "a duplicate", date(2026, 5, 10)),
+        build_new_fact(subject.clone(), "a duplicate", date(2026, 5, 10)),
     )
     .await;
 
     let marked = edit(
         store,
         &record.address(),
-        FactPatch {
-            stands_for: Some(vec![source.address()]),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_stands_for(Some(vec![source.address()])),
     )
     .await;
     assert_eq!(marked.stands_for, vec![source.address()]);
@@ -474,10 +437,7 @@ pub async fn clear_stands_for_takes_the_mark_off(store: &LogMemory) {
     let cleared = edit(
         store,
         &record.address(),
-        FactPatch {
-            clear_stands_for: true,
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_clear_stands_for(true),
     )
     .await;
     assert!(
@@ -489,17 +449,15 @@ pub async fn clear_stands_for_takes_the_mark_off(store: &LogMemory) {
     // both meant the set it named — never a no-op and never an empty write.
     let other = capture(
         store,
-        NewFact::about(subject.clone(), "another duplicate", date(2026, 5, 11)),
+        build_new_fact(subject.clone(), "another duplicate", date(2026, 5, 11)),
     )
     .await;
     let both = edit(
         store,
         &record.address(),
-        FactPatch {
-            clear_stands_for: true,
-            stands_for: Some(vec![other.address()]),
-            ..FactPatch::default()
-        },
+        build_fact_patch()
+            .with_clear_stands_for(true)
+            .with_stands_for(Some(vec![other.address()])),
     )
     .await;
     assert_eq!(
@@ -518,27 +476,24 @@ pub async fn stands_for_replaces_rather_than_merges(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stands-for-replace");
     let record = capture(
         store,
-        NewFact::about(subject.clone(), "the standing claim", date(2026, 5, 12)),
+        build_new_fact(subject.clone(), "the standing claim", date(2026, 5, 12)),
     )
     .await;
     let first = capture(
         store,
-        NewFact::about(subject.clone(), "first duplicate", date(2026, 5, 13)),
+        build_new_fact(subject.clone(), "first duplicate", date(2026, 5, 13)),
     )
     .await;
     let second = capture(
         store,
-        NewFact::about(subject.clone(), "second duplicate", date(2026, 5, 14)),
+        build_new_fact(subject.clone(), "second duplicate", date(2026, 5, 14)),
     )
     .await;
 
     edit(
         store,
         &record.address(),
-        FactPatch {
-            stands_for: Some(vec![first.address(), second.address()]),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_stands_for(Some(vec![first.address(), second.address()])),
     )
     .await;
 
@@ -548,10 +503,7 @@ pub async fn stands_for_replaces_rather_than_merges(store: &LogMemory) {
     let narrowed = edit(
         store,
         &record.address(),
-        FactPatch {
-            stands_for: Some(vec![first.address()]),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_stands_for(Some(vec![first.address()])),
     )
     .await;
     assert_eq!(
@@ -569,12 +521,12 @@ pub async fn sources_stay_active_and_walkable_after_being_marked(store: &LogMemo
     let subject = EntityId::person("person:contract-stands-for-untouched");
     let shape = capture(
         store,
-        NewFact::about(subject.clone(), "the standing claim", date(2026, 5, 15)),
+        build_new_fact(subject.clone(), "the standing claim", date(2026, 5, 15)),
     )
     .await;
     let source = capture(
         store,
-        NewFact::about(
+        build_new_fact(
             subject.clone(),
             "a duplicate, kept in full",
             date(2026, 5, 16),
@@ -585,10 +537,7 @@ pub async fn sources_stay_active_and_walkable_after_being_marked(store: &LogMemo
     edit(
         store,
         &shape.address(),
-        FactPatch {
-            stands_for: Some(vec![source.address()]),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_stands_for(Some(vec![source.address()])),
     )
     .await;
 
@@ -623,30 +572,25 @@ pub async fn a_claims_refs_and_marks_are_kept_at_each_write(store: &LogMemory) {
     .await;
     let claim = capture(
         store,
-        NewFact {
-            refs: vec![pointed.clone()],
-            ..NewFact::about(subject.clone(), "met at the fair", date(2026, 5, 1))
-        },
+        build_new_fact(subject.clone(), "met at the fair", date(2026, 5, 1))
+            .with_refs(vec![pointed.clone()]),
     )
     .await;
     let beta = capture(
         store,
-        NewFact::about(subject.clone(), "stood by the stall", date(2026, 5, 2)),
+        build_new_fact(subject.clone(), "stood by the stall", date(2026, 5, 2)),
     )
     .await;
     let gamma = capture(
         store,
-        NewFact::about(subject.clone(), "bought a ticket", date(2026, 5, 3)),
+        build_new_fact(subject.clone(), "bought a ticket", date(2026, 5, 3)),
     )
     .await;
     for named in [&beta, &gamma] {
         edit(
             store,
             &claim.address(),
-            FactPatch {
-                stands_for: Some(vec![named.address()]),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_stands_for(Some(vec![named.address()])),
         )
         .await;
     }

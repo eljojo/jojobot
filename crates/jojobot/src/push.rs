@@ -335,11 +335,12 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jojobot_domain::testing::*;
 
     use jojobot_domain::log::LogError;
     use jojobot_domain::log::mail::PushEnd;
     use jojobot_domain::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
-    use jojobot_domain::mailbox::{Guarded, MailboxName, NewMessage};
+    use jojobot_domain::mailbox::{Guarded, MailboxName};
     use jojobot_domain::memory::{EntityId, NewEntity};
     use jojobot_domain::push::testing::FakeNotifier;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -430,17 +431,15 @@ mod tests {
             .written()
             .unwrap();
         let posted = boxes
-            .post_message(NewMessage {
-                mailbox: MailboxName("person-ned-flanders".into()),
-                body: "a body".into(),
-                subject: Some("a subject".into()),
-                sender: "jojobot".into(),
-                sent_at: Timestamp::now(),
-                in_reply_to: None,
-                supersedes: None,
-                sender_mail_waiting_at_send: None,
-                posted_by_session: None,
-            })
+            .post_message(
+                build_new_message(
+                    MailboxName("person-ned-flanders".into()),
+                    "a body",
+                    "jojobot",
+                    Timestamp::now(),
+                )
+                .with_subject(Some("a subject".into())),
+            )
             .await
             .unwrap();
         let Guarded::Written(posted) = posted else {

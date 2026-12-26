@@ -1,6 +1,7 @@
 use super::support::{add, capture, edit, other_caller, state};
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 // --- retrieval: the search verb ------------------------------------------
 //
@@ -94,18 +95,16 @@ pub async fn a_hit_carries_the_clocks_the_store_kept<S: Search>(store: &LogMemor
     let subject = EntityId::person("person:contract-nelson");
     let watched = capture(
         store,
-        NewFact {
-            attributes: ClaimAttributes {
+        build_new_fact(subject.clone(), "rides a penny farthing", date(2026, 7, 1))
+            .with_attributes(ClaimAttributes {
                 stale_after: Some(date(2026, 11, 30)),
                 ..Default::default()
-            },
-            ..NewFact::about(subject.clone(), "rides a penny farthing", date(2026, 7, 1))
-        },
+            }),
     )
     .await;
     capture(
         store,
-        NewFact::about(subject.clone(), "owns a penny whistle", date(2026, 7, 1)),
+        build_new_fact(subject.clone(), "owns a penny whistle", date(2026, 7, 1)),
     )
     .await;
 
@@ -148,11 +147,9 @@ pub async fn search_fact_hits_carry_an_address_and_provenance<S: Search>(
     let subject = EntityId::person("person:contract-searchable");
     capture(
         store,
-        NewFact {
-            provenance: Provenance::Testimony,
-            details: Some("said so twice".into()),
-            ..NewFact::about(subject.clone(), "cycles to the velodrome", date(2026, 7, 1))
-        },
+        build_new_fact(subject.clone(), "cycles to the velodrome", date(2026, 7, 1))
+            .with_provenance(Provenance::Testimony)
+            .with_details(Some("said so twice".into())),
     )
     .await;
 
@@ -192,7 +189,7 @@ pub async fn a_term_from_a_superseded_wording_is_found_only_when_asked_for<S: Se
     let subject = EntityId::person("person:contract-superseded-wording");
     let captured = capture(
         store,
-        NewFact::about(
+        build_new_fact(
             subject.clone(),
             "borrowed the drill from milhouse on tuesday",
             date(2026, 7, 1),
@@ -202,11 +199,9 @@ pub async fn a_term_from_a_superseded_wording_is_found_only_when_asked_for<S: Se
     edit(
         store,
         &captured.address(),
-        FactPatch {
-            content: Some("returned the drill to milhouse".into()),
-            provenance: Some(Provenance::Inference),
-            ..Default::default()
-        },
+        build_fact_patch()
+            .with_content(Some("returned the drill to milhouse".into()))
+            .with_provenance(Some(Provenance::Inference)),
     )
     .await;
 
@@ -279,12 +274,12 @@ pub async fn search_excludes_a_retracted_record_by_default<S: Search>(
     let subject = EntityId::person("person:contract-retraction-hit");
     let live = capture(
         store,
-        NewFact::about(subject.clone(), "the quartet rehearsed", date(2026, 7, 1)),
+        build_new_fact(subject.clone(), "the quartet rehearsed", date(2026, 7, 1)),
     )
     .await;
     let taken_back = capture(
         store,
-        NewFact::about(
+        build_new_fact(
             subject.clone(),
             "the quartet rehearsed twice",
             date(2026, 7, 2),
@@ -343,12 +338,12 @@ pub async fn search_serves_superseded_below_the_standing_and_lists_only_it_on_re
     let subject = EntityId::person("person:contract-search-superseded");
     let live = capture(
         store,
-        NewFact::about(subject.clone(), "plays the theremin", date(2026, 7, 1)),
+        build_new_fact(subject.clone(), "plays the theremin", date(2026, 7, 1)),
     )
     .await;
     let retired = capture(
         store,
-        NewFact::about(
+        build_new_fact(
             subject.clone(),
             "plays the theremin on Tuesdays",
             date(2026, 7, 2),
@@ -358,10 +353,7 @@ pub async fn search_serves_superseded_below_the_standing_and_lists_only_it_on_re
     edit(
         store,
         &retired.address(),
-        FactPatch {
-            status: Some(FactStatus::Archived),
-            ..Default::default()
-        },
+        build_fact_patch().with_status(Some(FactStatus::Archived)),
     )
     .await;
 
@@ -422,7 +414,7 @@ pub async fn search_answers_ask_across_by_kind_and_edge<S: Search>(store: &LogMe
     let talker = EntityId::person("person:contract-away-talker");
     capture(
         store,
-        NewFact::about(
+        build_new_fact(
             talker.clone(),
             "keeps talking about contract-faraway",
             date(2026, 7, 3),
@@ -433,14 +425,12 @@ pub async fn search_answers_ask_across_by_kind_and_edge<S: Search>(store: &LogMe
     let project = EntityId("project:contract-away-project".into());
     capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Location, far.clone())),
-            ..NewFact::about(
-                project.clone(),
-                "runs out of contract-faraway",
-                date(2026, 7, 4),
-            )
-        },
+        build_new_fact(
+            project.clone(),
+            "runs out of contract-faraway",
+            date(2026, 7, 4),
+        )
+        .with_edge(Some(Edge::new(EdgeShape::Location, far.clone()))),
     )
     .await;
 
@@ -476,26 +466,22 @@ pub async fn search_by_edge_object_alone_finds_any_shape<S: Search>(store: &LogM
     let fest = EntityId("event:contract-connected-fest".into());
     let attendee = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Attendance, fest.clone())),
-            ..NewFact::about(
-                EntityId::person("person:contract-conn-one"),
-                "went both nights",
-                date(2026, 7, 1),
-            )
-        },
+        build_new_fact(
+            EntityId::person("person:contract-conn-one"),
+            "went both nights",
+            date(2026, 7, 1),
+        )
+        .with_edge(Some(Edge::new(EdgeShape::Attendance, fest.clone()))),
     )
     .await;
     let about = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::About, fest.clone())),
-            ..NewFact::about(
-                EntityId("work:contract-conn-mix".into()),
-                "recorded live that weekend",
-                date(2026, 7, 2),
-            )
-        },
+        build_new_fact(
+            EntityId("work:contract-conn-mix".into()),
+            "recorded live that weekend",
+            date(2026, 7, 2),
+        )
+        .with_edge(Some(Edge::new(EdgeShape::About, fest.clone()))),
     )
     .await;
 
@@ -504,17 +490,15 @@ pub async fn search_by_edge_object_alone_finds_any_shape<S: Search>(store: &LogM
     // everything would satisfy it — "connected to X" has to mean X.
     let elsewhere = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(
-                EdgeShape::Attendance,
-                EntityId("event:contract-connected-other".into()),
-            )),
-            ..NewFact::about(
-                EntityId::person("person:contract-conn-two"),
-                "went to the other one",
-                date(2026, 7, 3),
-            )
-        },
+        build_new_fact(
+            EntityId::person("person:contract-conn-two"),
+            "went to the other one",
+            date(2026, 7, 3),
+        )
+        .with_edge(Some(Edge::new(
+            EdgeShape::Attendance,
+            EntityId("event:contract-connected-other".into()),
+        ))),
     )
     .await;
 
@@ -777,12 +761,13 @@ pub async fn a_holder_of_the_folded_thing_is_found_by_the_survivor_after_a_fold<
     ] {
         capture(
             store,
-            state(NewFact {
-                fields: [("companion".to_string(), pet.as_str().to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(who.clone(), said, date(2026, 7, 1))
-            }),
+            state(
+                build_new_fact(who.clone(), said, date(2026, 7, 1)).with_fields(
+                    [("companion".to_string(), pet.as_str().to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ),
         )
         .await;
     }
@@ -838,12 +823,12 @@ pub async fn a_claim_of_the_folded_thing_is_found_under_the_survivor_after_a_fol
     }
     capture(
         store,
-        NewFact::about(kept.clone(), "collects ornate teaspoons", date(2026, 7, 1)),
+        build_new_fact(kept.clone(), "collects ornate teaspoons", date(2026, 7, 1)),
     )
     .await;
     capture(
         store,
-        NewFact::about(
+        build_new_fact(
             spare.clone(),
             "restores quillfeather lamps",
             date(2026, 7, 1),
@@ -908,7 +893,7 @@ pub async fn search_fact_hits_name_their_subject_and_home<S: Search>(
     .await;
     capture(
         store,
-        NewFact::about(subject.clone(), "reads a map for fun", date(2026, 7, 1)),
+        build_new_fact(subject.clone(), "reads a map for fun", date(2026, 7, 1)),
     )
     .await;
 
@@ -953,10 +938,8 @@ pub async fn search_fact_hits_name_their_subject_and_home<S: Search>(
 async fn capture_at(store: &LogMemory, who: &str, place: &EntityId, on: Date) -> Fact {
     capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Location, place.clone())),
-            ..NewFact::about(EntityId::person(who), "spending the season there", on)
-        },
+        build_new_fact(EntityId::person(who), "spending the season there", on)
+            .with_edge(Some(Edge::new(EdgeShape::Location, place.clone()))),
     )
     .await
 }
@@ -1002,10 +985,10 @@ pub async fn search_finds_things_that_answer_a_type_structurally<S: Search>(
     ] {
         capture(
             store,
-            state(NewFact {
-                fields: [(key.to_string(), value.to_string())].into_iter().collect(),
-                ..NewFact::about(whole.clone(), said, date(2026, 8, 1))
-            }),
+            state(
+                build_new_fact(whole.clone(), said, date(2026, 8, 1))
+                    .with_fields([(key.to_string(), value.to_string())].into_iter().collect()),
+            ),
         )
         .await;
     }
@@ -1013,32 +996,36 @@ pub async fn search_finds_things_that_answer_a_type_structurally<S: Search>(
     let partial = EntityId::person("person:contract-crate-partial");
     capture(
         store,
-        state(NewFact {
-            fields: [("weight".to_string(), "3".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
+        state(
+            build_new_fact(
                 partial.clone(),
                 "a lighter one, and nobody wrote down when it lands",
                 date(2026, 8, 2),
             )
-        }),
+            .with_fields(
+                [("weight".to_string(), "3".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     // Carries neither, and is a thing all the same.
     let unrelated = EntityId::person("person:contract-crate-unrelated");
     capture(
         store,
-        state(NewFact {
-            fields: [("mood".to_string(), "curious".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
+        state(
+            build_new_fact(
                 unrelated.clone(),
                 "nothing to do with crates",
                 date(2026, 8, 3),
             )
-        }),
+            .with_fields(
+                [("mood".to_string(), "curious".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
 
@@ -1139,26 +1126,28 @@ pub async fn search_keeps_only_what_fits_when_the_caller_asks<S: Search>(
     ] {
         capture(
             store,
-            state(NewFact {
-                fields: [(key.to_string(), value.to_string())].into_iter().collect(),
-                ..NewFact::about(whole.clone(), said, date(2026, 8, 1))
-            }),
+            state(
+                build_new_fact(whole.clone(), said, date(2026, 8, 1))
+                    .with_fields([(key.to_string(), value.to_string())].into_iter().collect()),
+            ),
         )
         .await;
     }
     let partial = EntityId("thing:contract-pallet-half".into());
     capture(
         store,
-        state(NewFact {
-            fields: [("stacked".to_string(), "3".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
+        state(
+            build_new_fact(
                 partial.clone(),
                 "a shorter stack, and no day",
                 date(2026, 8, 2),
             )
-        }),
+            .with_fields(
+                [("stacked".to_string(), "3".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
 
@@ -1300,10 +1289,7 @@ pub async fn search_finds_the_things_holding_a_key_and_a_value<S: Search>(
     ] {
         capture(
             store,
-            state(NewFact {
-                fields,
-                ..NewFact::about(thing.clone(), said, day)
-            }),
+            state(build_new_fact(thing.clone(), said, day).with_fields(fields)),
         )
         .await;
     }
@@ -1311,19 +1297,16 @@ pub async fn search_finds_the_things_holding_a_key_and_a_value<S: Search>(
     // record that carried it still says so.
     let said = capture(
         store,
-        state(NewFact {
-            fields: with(&[("temper", "calm")]),
-            ..NewFact::about(record_only.clone(), "it was calm, once", day)
-        }),
+        state(
+            build_new_fact(record_only.clone(), "it was calm, once", day)
+                .with_fields(with(&[("temper", "calm")])),
+        ),
     )
     .await;
     edit(
         store,
         &said.address(),
-        FactPatch {
-            clear_fields: vec!["temper".to_string()],
-            ..Default::default()
-        },
+        build_fact_patch().with_clear_fields(vec!["temper".to_string()]),
     )
     .await;
 

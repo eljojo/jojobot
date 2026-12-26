@@ -10,6 +10,7 @@
 //! Sending one of the two writes around the writer, to the store directly,
 //! lets the two transactions overlap, and the cases go red.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use std::time::Duration;
@@ -22,7 +23,7 @@ use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::testing::contract as memory;
 use jojobot_domain::memory::{
-    EntityId, FactAddress, FactPatch, MemoryError, NewEntity, NewFact, Provenance,
+    EntityId, FactAddress, FactPatch, MemoryError, NewEntity, Provenance,
 };
 use tokio::time::timeout;
 
@@ -91,12 +92,10 @@ impl Store {
 }
 
 fn edit(content: &str, revision: usize) -> FactPatch {
-    FactPatch {
-        content: Some(content.to_string()),
-        provenance: Some(Provenance::Inference),
-        expected_revision: Some(revision),
-        ..Default::default()
-    }
+    build_fact_patch()
+        .with_content(Some(content.to_string()))
+        .with_provenance(Some(Provenance::Inference))
+        .with_expected_revision(Some(revision))
 }
 
 /// Two edits of one claim, both written against revision 1: exactly one lands.
@@ -116,7 +115,7 @@ async fn stale_revision() {
     for round in 0..ROUNDS {
         let captured = served
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 thing.clone(),
                 format!("works at the old place {round}"),
                 date(2026, 10, 1),
@@ -194,12 +193,13 @@ async fn chain_change() {
             let bot = make(served, handle).await;
             let claim = served
                 .writes
-                .capture(memory::state(NewFact {
-                    fields: [("reports_to".to_string(), sigma.to_string())]
-                        .into_iter()
-                        .collect(),
-                    ..NewFact::about(bot.clone(), "reports up", date(2026, 8, 1))
-                }))
+                .capture(memory::state(
+                    build_new_fact(bot.clone(), "reports up", date(2026, 8, 1)).with_fields(
+                        [("reports_to".to_string(), sigma.to_string())]
+                            .into_iter()
+                            .collect(),
+                    ),
+                ))
                 .await
                 .expect("capture ok")
                 .written()
@@ -212,12 +212,13 @@ async fn chain_change() {
     };
     served
         .writes
-        .capture(memory::state(NewFact {
-            fields: [("reports_to".to_string(), otto.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(sigma.clone(), "reports up", date(2026, 8, 1))
-        }))
+        .capture(memory::state(
+            build_new_fact(sigma.clone(), "reports up", date(2026, 8, 1)).with_fields(
+                [("reports_to".to_string(), otto.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -245,13 +246,13 @@ async fn chain_change() {
     ];
     for (round, handle) in reports.into_iter().enumerate() {
         let (bot, address) = report(handle).await;
-        let change = FactPatch {
-            fields: [("reports_to".to_string(), otto.to_string())]
-                .into_iter()
-                .collect(),
-            provenance: Some(Provenance::Inference),
-            ..Default::default()
-        };
+        let change = build_fact_patch()
+            .with_fields(
+                [("reports_to".to_string(), otto.to_string())]
+                    .into_iter()
+                    .collect(),
+            )
+            .with_provenance(Some(Provenance::Inference));
         let change = memory::state_patch(change);
 
         let before = writer.submitted_jobs();

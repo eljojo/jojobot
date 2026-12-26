@@ -48,6 +48,7 @@ impl Subscriber for NudgeOnPost {
 
 #[cfg(test)]
 mod tests {
+    use jojobot_domain::testing::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use jiff::Timestamp;
@@ -68,17 +69,12 @@ mod tests {
     }
 
     fn new(to: &str) -> NewMessage {
-        NewMessage {
-            mailbox: MailboxName(to.into()),
-            body: "a body".into(),
-            subject: None,
-            sender: "jojobot".into(),
-            sent_at: Timestamp::UNIX_EPOCH,
-            in_reply_to: None,
-            supersedes: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-        }
+        build_new_message(
+            MailboxName(to.into()),
+            "a body",
+            "jojobot",
+            Timestamp::UNIX_EPOCH,
+        )
     }
 
     /// **A post wakes the push when it lands in a person's box, and only then.**

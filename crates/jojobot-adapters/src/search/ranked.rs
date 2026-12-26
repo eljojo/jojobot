@@ -297,6 +297,7 @@ mod tests {
     use super::*;
     use crate::search::tests::{entity, fact, index_of, scan};
     use jojobot_domain::memory::types::{Field as Key, ValueType};
+    use jojobot_domain::testing::*;
 
     #[tokio::test]
     async fn strict_type_count_checks_every_key_present_candidate() {
@@ -319,10 +320,8 @@ mod tests {
                 .enumerate()
                 .map(|(at, handle)| {
                     let crates = if at % 2 == 0 { "1" } else { "many" };
-                    let counted = Fact {
-                        fields: [("crates".to_string(), crates.to_string())].into(),
-                        ..fact(handle, "f1", "counted", jiff::civil::date(2026, 1, 1))
-                    };
+                    let counted = fact(handle, "f1", "counted", jiff::civil::date(2026, 1, 1))
+                        .with_fields([("crates".to_string(), crates.to_string())].into());
                     scan(handle, entity(handle, handle), "", vec![counted])
                 })
                 .collect(),

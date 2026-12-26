@@ -17,6 +17,7 @@
 //! unit's `memoryMax` and the case asserts only that the instrument saw what it
 //! reads: every boot line and every call of the day.
 
+use jojobot_domain::testing::*;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -1938,9 +1939,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
                 .expect("the initial batches are readable");
         let expected_link_bytes;
         {
-            use jojobot_domain::memory::{
-                EntityId, FactPatch, Guarded, NewEntity, NewFact, Provenance, Receipt,
-            };
+            use jojobot_domain::memory::{EntityId, Guarded, NewEntity, Provenance, Receipt};
             let writer = jojobot_adapters::writer::Writer::default();
             jojobot_adapters::testing::open_seam(&writer, &pool).await;
             let writes = jojobot_domain::log::claims::Writes::over_log(
@@ -1954,7 +1953,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
                 .await
                 .unwrap();
             let Guarded::Written(first) = writes
-                .capture(NewFact::about(
+                .capture(build_new_fact(
                     home.clone(),
                     "eats donuts",
                     jiff::civil::date(2026, 9, 1),
@@ -1965,7 +1964,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
                 panic!("claim admitted")
             };
             let mut second =
-                NewFact::about(home.clone(), "wears a hat", jiff::civil::date(2026, 9, 1));
+                build_new_fact(home.clone(), "wears a hat", jiff::civil::date(2026, 9, 1));
             second.provenance = Provenance::Testimony;
             second.receipt = Some(Receipt::Check("fixture check".into()));
             second.app_stamp = Some(jojobot_domain::app::AppStamp {
@@ -1989,11 +1988,9 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             writes
                 .update_fact(
                     &first.address(),
-                    FactPatch {
-                        content: Some("eats donuts daily".into()),
-                        stands_for: Some(vec![second.address()]),
-                        ..Default::default()
-                    },
+                    build_fact_patch()
+                        .with_content(Some("eats donuts daily".into()))
+                        .with_stands_for(Some(vec![second.address()])),
                     &home,
                 )
                 .await

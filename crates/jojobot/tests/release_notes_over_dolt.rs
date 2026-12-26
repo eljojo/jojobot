@@ -7,14 +7,15 @@
 //! stored message whose body ends with a newline still counts, and a bot whose
 //! box holds no message but whose record lists the notes is sent nothing.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{begin_fresh_log, free_port, migrated_database, start_unhurried};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::mailbox::{MailboxName, Message, NewMessage};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::mailbox::{MailboxName, Message};
+use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_mcp::release_notes::{SYSTEM_SENDER, send_unsent_notes};
 
 /// A real store of this case's own, migrated and seeded with the kinds.
@@ -215,17 +216,12 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
         .await
         .expect("the box opens");
     mailboxes
-        .post_message(NewMessage {
-            mailbox: MailboxName("bart".into()),
-            body: format!("Notes sent before.\n\n{ledger}\n\n"),
-            subject: None,
-            sender: SYSTEM_SENDER.to_string(),
-            sent_at: Clock::default().now(),
-            in_reply_to: None,
-            supersedes: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-        })
+        .post_message(build_new_message(
+            MailboxName("bart".into()),
+            format!("Notes sent before.\n\n{ledger}\n\n"),
+            SYSTEM_SENDER.to_string(),
+            Clock::default().now(),
+        ))
         .await
         .expect("the post lands");
     let stored = from_the_system(&mailboxes, "bart").await;
@@ -259,25 +255,27 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
     // A record an older build wrote, spelled out rather than read from the
     // constants the code reads it with.
     memory
-        .capture(NewFact {
-            fields: [
-                ("engine_record".to_string(), "release_notes".to_string()),
-                (
-                    "release_notes_told".to_string(),
-                    ledger
-                        .strip_prefix("Notes: ")
-                        .unwrap_or_default()
-                        .to_string(),
-                ),
-            ]
-            .into(),
-            sets: ["release_notes_told".to_string()].into(),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 milhouse,
                 "kept for this case",
                 "2026-10-01".parse().expect("a day"),
             )
-        })
+            .with_fields(
+                [
+                    ("engine_record".to_string(), "release_notes".to_string()),
+                    (
+                        "release_notes_told".to_string(),
+                        ledger
+                            .strip_prefix("Notes: ")
+                            .unwrap_or_default()
+                            .to_string(),
+                    ),
+                ]
+                .into(),
+            )
+            .with_sets(["release_notes_told".to_string()].into()),
+        )
         .await
         .expect("the record is written");
     drop((memory, reads, mailboxes));

@@ -4,13 +4,14 @@
 //! `set_prose` this way; these cases run the verbs the claims and the roles reach.
 
 use jojobot_domain::log::LogStore;
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RequestId as LogRequestId;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::memory::{EntityId, FactPatch, MemoryError, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 use jojobot_domain::request::{self, Scope};
 use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
@@ -175,7 +176,7 @@ async fn a_capture_over_the_real_store_spends_its_id_and_reads_back() {
 
     let fact = request::within(
         scope.clone(),
-        request::armed(world.writes.capture(NewFact::about(
+        request::armed(world.writes.capture(build_new_fact(
             world.homer.clone(),
             "likes donuts",
             date(2026, 11, 1),
@@ -210,7 +211,7 @@ async fn a_capture_group_over_the_real_store_spends_its_id_once_and_reads_back()
     let world = world("serial-capture-many").await;
     let before = world.batches().await;
     let scope = a_call("alpha");
-    let claim = |content: &str| NewFact::about(world.homer.clone(), content, date(2026, 11, 1));
+    let claim = |content: &str| build_new_fact(world.homer.clone(), content, date(2026, 11, 1));
 
     // A group is admitted under the job of the verb layer, as a served call carries one.
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator);
@@ -257,7 +258,7 @@ async fn an_edit_over_the_real_store_spends_its_id_and_reads_back() {
     let world = world("serial-update-fact").await;
     let claim = world
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             world.homer.clone(),
             "likes donuts",
             date(2026, 11, 1),
@@ -272,10 +273,7 @@ async fn an_edit_over_the_real_store_spends_its_id_and_reads_back() {
         scope.clone(),
         request::armed(world.writes.update_fact(
             &claim.address(),
-            FactPatch {
-                content: Some("likes jam".into()),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_content(Some("likes jam".into())),
             &world.bot,
         )),
     )
@@ -318,15 +316,15 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
 
     let claim = world
         .writes
-        .capture(NewFact {
-            fields: fields_at("delta", claimed),
-            derived: derived("delta", claimed),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 world.role.clone(),
                 "delta claims the role",
                 date(2026, 11, 1),
             )
-        })
+            .with_fields(fields_at("delta", claimed))
+            .with_derived(derived("delta", claimed)),
+        )
         .await
         .expect("the claim commits")
         .written()
@@ -399,15 +397,15 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
     // claims again: a rival is refused while the lease is live.
     world
         .writes
-        .capture(NewFact {
-            fields: fields_at("delta", now),
-            derived: derived("delta", now),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 world.role.clone(),
                 "delta claims the role again",
                 date(2026, 11, 1),
             )
-        })
+            .with_fields(fields_at("delta", now))
+            .with_derived(derived("delta", now)),
+        )
         .await
         .expect("the claim commits");
     assert!(

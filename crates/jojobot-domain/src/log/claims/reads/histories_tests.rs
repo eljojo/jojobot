@@ -1,8 +1,9 @@
 use super::super::tests::{archived, body, claim, created, moment, object, record, stamped, under};
-use super::super::{ClaimBody, ClaimEvent, MovedRecord, ObjectBody, State};
+use super::super::{ClaimEvent, MovedRecord, ObjectBody, State};
 use crate::actor::Actor;
 use crate::log::Event;
 use crate::memory::{EntityId, FactAddress, FactId, FactStatus, Provenance};
+use crate::testing::*;
 
 pub(super) fn version_snapshot(
     kind: &str,
@@ -29,7 +30,7 @@ pub(super) fn version_snapshot(
 /// Sabotage: omit the folded object's merge version.
 #[tokio::test]
 async fn a_live_merge_keeps_six_literal_versions_after_a_later_claim() {
-    use crate::memory::{EntityPatch, NewEntity, NewFact};
+    use crate::memory::NewEntity;
     let (writes, reads, _) = crate::memory::testing::state_log::state_log();
     for (id, name) in [
         ("bot:beta", "Beta"),
@@ -60,10 +61,7 @@ async fn a_live_merge_keeps_six_literal_versions_after_a_later_claim() {
         writes
             .update_entity(
                 &EntityId(id.into()),
-                EntityPatch {
-                    name: Some(name.into()),
-                    ..Default::default()
-                },
+                build_entity_patch().with_name(Some(name.into())),
             )
             .await
             .unwrap()
@@ -73,7 +71,7 @@ async fn a_live_merge_keeps_six_literal_versions_after_a_later_claim() {
     let homer = EntityId("person:homer".into());
     let bart = EntityId("person:bart".into());
     writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             bart.clone(),
             "before the merge",
             jiff::civil::date(2026, 4, 1),
@@ -98,7 +96,7 @@ async fn a_live_merge_keeps_six_literal_versions_after_a_later_claim() {
         .inserted_at
         .expect("the merge account is stamped");
     writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             homer.clone(),
             "after the merge",
             jiff::civil::date(2026, 4, 3),
@@ -170,7 +168,7 @@ async fn a_live_merge_keeps_six_literal_versions_after_a_later_claim() {
 /// Sabotage: version only the children filed directly under the folded thing.
 #[tokio::test]
 async fn a_second_fold_versions_the_child_the_first_one_moved() {
-    use crate::memory::{EntityPatch, EntityVersion, NewEntity};
+    use crate::memory::{EntityVersion, NewEntity};
     let (writes, reads, _) = crate::memory::testing::state_log::state_log();
     let id = |handle: &str| EntityId(handle.into());
     for (handle, name, parent, session) in [
@@ -195,11 +193,9 @@ async fn a_second_fold_versions_the_child_the_first_one_moved() {
     writes
         .update_entity(
             &id("person:bart"),
-            EntityPatch {
-                name: Some("Bart epsilon".into()),
-                session: Some("run-rename".into()),
-                ..Default::default()
-            },
+            build_entity_patch()
+                .with_name(Some("Bart epsilon".into()))
+                .with_session(Some("run-rename".into())),
         )
         .await
         .unwrap()
@@ -294,10 +290,7 @@ fn things() -> Vec<ClaimEvent> {
 fn revised(id: &str, content: &str, provenance: Provenance) -> ClaimEvent {
     ClaimEvent::RecordRevised {
         record: record(id),
-        claim: ClaimBody {
-            provenance,
-            ..claim("f1", "work:alpha", content, 3)
-        },
+        claim: claim("f1", "work:alpha", content, 3).with_provenance(provenance),
     }
 }
 
@@ -471,11 +464,9 @@ fn a_claim_serves_the_lineage_and_mark_of_a_record_the_state_does_not_hold() {
         None,
         created(
             "work:alpha/f2",
-            ClaimBody {
-                derived_from: Some(record("view:loops/f1")),
-                stands_for: vec![record("zz/f7"), record("person:moe/f9")],
-                ..claim("f2", "work:alpha", "follows from nothing held", 2)
-            },
+            claim("f2", "work:alpha", "follows from nothing held", 2)
+                .with_derived_from(Some(record("view:loops/f1")))
+                .with_stands_for(vec![record("zz/f7"), record("person:moe/f9")]),
         ),
     ));
     let missing = FactAddress::new(EntityId("view:loops".into()), FactId("f1".into()));
@@ -562,10 +553,8 @@ fn a_missing_record_is_served_under_its_homes_handle() {
             None,
             created(
                 "work:alpha/f2",
-                ClaimBody {
-                    derived_from: Some(record(&format!("{home}/f3"))),
-                    ..claim("f2", "work:alpha", "follows from a record nothing holds", 2)
-                },
+                claim("f2", "work:alpha", "follows from a record nothing holds", 2)
+                    .with_derived_from(Some(record(&format!("{home}/f3")))),
             ),
         ));
         let served = FactAddress::new(EntityId(handle.into()), FactId("f3".into()));
@@ -672,11 +661,9 @@ fn a_lineage_follows_the_label_a_merge_gave_the_claim() {
         None,
         created(
             "work:alpha/f1",
-            ClaimBody {
-                derived_from: Some(record("work:beta/f1")),
-                stands_for: vec![record("work:beta/f1")],
-                ..claim("f1", "work:alpha", "worked out from the source", 4)
-            },
+            claim("f1", "work:alpha", "worked out from the source", 4)
+                .with_derived_from(Some(record("work:beta/f1")))
+                .with_stands_for(vec![record("work:beta/f1")]),
         ),
     ));
     state.apply(&stamped(
@@ -848,11 +835,9 @@ fn an_imported_write_with_an_empty_list_reads_as_not_kept() {
         state.apply(&stamped(None, None, event));
     }
     let imported_bare = claim("f1", "work:alpha", "imported bare", 1);
-    let imported_held = ClaimBody {
-        refs: vec![object("work:beta")],
-        stands_for: vec![record("work:beta/f1")],
-        ..claim("f2", "work:alpha", "imported held", 1)
-    };
+    let imported_held = claim("f2", "work:alpha", "imported held", 1)
+        .with_refs(vec![object("work:beta")])
+        .with_stands_for(vec![record("work:beta/f1")]);
     let imported_sources = claim("f3", "work:beta", "the source", 1);
     state.apply_at(
         &stamped(None, None, created("work:alpha/f1", imported_bare)),
@@ -901,7 +886,7 @@ fn an_imported_write_with_an_empty_list_reads_as_not_kept() {
 
 #[tokio::test]
 async fn newest_claim_wording_is_held_once_and_history_keeps_edits() {
-    use crate::memory::{FactPatch, NewEntity, NewFact};
+    use crate::memory::NewEntity;
     let (writes, reads, port) = crate::memory::testing::state_log::state_log();
     let subject = EntityId("thing:alpha".into());
     let actor = EntityId("bot:beta".into());
@@ -916,7 +901,7 @@ async fn newest_claim_wording_is_held_once_and_history_keeps_edits() {
     let bytes = || port.0.lock().unwrap().history_payload_bytes();
     let baseline = bytes();
     let fact = writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             subject.clone(),
             "first wording",
             jiff::civil::date(2026, 1, 1),
@@ -928,10 +913,7 @@ async fn newest_claim_wording_is_held_once_and_history_keeps_edits() {
     writes
         .update_fact(
             &fact.address(),
-            FactPatch {
-                content: Some("new wording".into()),
-                ..Default::default()
-            },
+            build_fact_patch().with_content(Some("new wording".into())),
             &actor,
         )
         .await

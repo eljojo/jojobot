@@ -5,6 +5,7 @@
 //! that, and a change made past the application must still be found. The
 //! instrument is the store's own statement log, counted per search.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -13,7 +14,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::{free_port, migrated_database};
 use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 
 /// **One case's count of the statements its own store logs.** The subscriber a case
@@ -196,7 +197,7 @@ async fn a_search_after_a_write_costs_what_a_search_after_none_costs() {
 
     // A write, then the search that follows it.
     writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             bart.clone(),
             "keeps a lasagna in the cellar",
             date(2026, 7, 1),
@@ -277,7 +278,7 @@ async fn a_search_while_an_outcome_is_unknown_says_the_answer_may_be_behind() {
             .expect("nothing collides with it");
     }
     writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             milhouse.clone(),
             "keeps a lasagna in the cellar",
             date(2026, 7, 1),

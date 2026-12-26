@@ -1,3 +1,4 @@
+use crate::testing::*;
 use std::collections::BTreeSet;
 
 use super::*;
@@ -138,11 +139,9 @@ pub(super) fn body(kind: &str, name: &str) -> ObjectBody {
 }
 
 pub(super) fn claim(label: &str, home: &str, content: &str, on: i8) -> ClaimBody {
-    ClaimBody {
-        provenance: Provenance::Testimony,
-        standing: Standing::Settled,
-        ..ClaimBody::about(label, object(home), content, day(on))
-    }
+    build_claim_body(label, object(home), content, day(on))
+        .with_provenance(Provenance::Testimony)
+        .with_standing(Standing::Settled)
 }
 
 pub(super) fn created(id: &str, body: ClaimBody) -> ClaimEvent {
@@ -155,10 +154,7 @@ pub(super) fn created(id: &str, body: ClaimBody) -> ClaimEvent {
 pub(super) fn archived(id: &str, label: &str, home: &str) -> ClaimEvent {
     ClaimEvent::RecordRevised {
         record: record(id),
-        claim: ClaimBody {
-            status: FactStatus::Archived,
-            ..claim(label, home, "taken back", 2)
-        },
+        claim: claim(label, home, "taken back", 2).with_status(FactStatus::Archived),
     }
 }
 
@@ -801,10 +797,7 @@ fn each_key_write_keeps_the_moment_of_its_own_event() {
     );
     let importer = moment("2026-05-01T00:00:00Z");
     let mut state = State::default();
-    let stamped_claim = ClaimBody {
-        inserted_at: Some(t0),
-        ..claim("f1", "alpha", "a", 1)
-    };
+    let stamped_claim = claim("f1", "alpha", "a", 1).with_inserted_at(Some(t0));
     state.apply(&envelope(created("r1", stamped_claim)));
     for (ordinal, written, source) in [
         (1, Some(t1), None),
@@ -1199,10 +1192,7 @@ fn the_payload_counts_what_the_state_serves_now_and_no_history() {
         // r3 is archived with the wording it had.
         ClaimEvent::RecordRevised {
             record: record("r3"),
-            claim: ClaimBody {
-                status: FactStatus::Archived,
-                ..claim("f3", "alpha", "gone", 3)
-            },
+            claim: claim("f3", "alpha", "gone", 3).with_status(FactStatus::Archived),
         },
     ];
     let payload = replay(&events).payload();
@@ -1231,10 +1221,7 @@ fn archiving_a_claim_or_an_object_leaves_the_payload_unchanged() {
         &mut state,
         &ClaimEvent::RecordRevised {
             record: record("r1"),
-            claim: ClaimBody {
-                status: FactStatus::Archived,
-                ..claim("f1", "alpha", "tense", 1)
-            },
+            claim: claim("f1", "alpha", "tense", 1).with_status(FactStatus::Archived),
         },
     );
     apply(
@@ -1609,7 +1596,7 @@ fn a_folded_object_with_no_handle_is_left_out_of_its_survivors_names_on_both_rea
 /// names, so the answer has to be turned back into handles on the way out.
 #[tokio::test]
 async fn an_edit_answers_refs_under_the_handles_they_answer_to() {
-    use crate::memory::{EntityId, FactPatch, NewEntity, NewFact, Provenance};
+    use crate::memory::{EntityId, NewEntity, Provenance};
 
     let (writes, reads, _log) = crate::memory::testing::state_log::state_log();
     let first = EntityId("thing:alpha".into());
@@ -1626,10 +1613,9 @@ async fn an_edit_answers_refs_under_the_handles_they_answer_to() {
     let day = jiff::civil::date(2026, 8, 12);
     let named = vec![first, second];
     let written = writes
-        .capture(NewFact {
-            refs: named.clone(),
-            ..NewFact::about(subject.clone(), "touches two things", day)
-        })
+        .capture(
+            build_new_fact(subject.clone(), "touches two things", day).with_refs(named.clone()),
+        )
         .await
         .unwrap()
         .written()
@@ -1639,11 +1625,9 @@ async fn an_edit_answers_refs_under_the_handles_they_answer_to() {
     let edited = writes
         .update_fact(
             &written.address(),
-            FactPatch {
-                content: Some("touches the same two things".into()),
-                provenance: Some(Provenance::Inference),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_content(Some("touches the same two things".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -1672,14 +1656,14 @@ fn no_optional_value_of_a_claim_is_named_like_a_key_of_its_record() {
         .collect();
     assert!(!keys.is_empty(), "the group serialised no key");
     let day = jiff::civil::date(2026, 7, 1);
-    let body = serde_json::to_string(&ClaimBody::about(
+    let body = serde_json::to_string(&build_claim_body(
         "f1",
         ObjectId("k1".into()),
         "likes donuts",
         day,
     ))
     .expect("a claim body serialises");
-    let fact = serde_json::to_string(&crate::memory::Fact::about(
+    let fact = serde_json::to_string(&build_fact(
         crate::memory::FactId("f1".into()),
         crate::memory::EntityId("person:homer".into()),
         "likes donuts",

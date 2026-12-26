@@ -1,10 +1,11 @@
+use crate::testing::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::tests::{
     apply, archived, body, claim, clear, created, day, declare_shipped_kinds, object, record,
     replay as replay_bare, under, write,
 };
-use super::super::{ClaimBody, ClaimEvent, ObjectBody, State};
+use super::super::{ClaimEvent, ObjectBody, State};
 use super::{
     Admitted, BootFloor, BootSize, CaptureRequest, ClaimSize, Door, Draft, Measures, Refusal,
     Route, prepare, refuses_boot,
@@ -15,7 +16,7 @@ use crate::memory::numbered::NUMBERS_BY;
 use crate::memory::receipt::Receipt;
 use crate::memory::types::{DeclaredType, Field, ValueType};
 use crate::memory::{
-    EdgeShape, EntityId, FactStatus, MemoryError, NewFact, Provenance, READ_FROM, Standing,
+    EdgeShape, EntityId, FactStatus, MemoryError, Provenance, READ_FROM, Standing,
 };
 
 /// A State built by hand from `events`, declaring the shipped kinds as a booted
@@ -194,11 +195,10 @@ fn capture_standing_uses_the_declaration_or_provenance_default() {
             (Some(Standing::Open), Standing::Open),
             (Some(Standing::Settled), Standing::Settled),
         ] {
-            let mut fact = NewFact {
-                provenance,
-                standing,
-                ..NewFact::about(EntityId("thing:alpha".into()), "keeps the ledger", day(3))
-            };
+            let mut fact =
+                build_new_fact(EntityId("thing:alpha".into()), "keeps the ledger", day(3))
+                    .with_provenance(provenance)
+                    .with_standing(standing);
             if provenance == Provenance::Observation {
                 fact.fields.insert(READ_FROM.into(), "fixture".into());
             }
@@ -2861,10 +2861,10 @@ pub(super) fn roomy(kept: usize, by: Actor, touched: jiff::Timestamp) -> State {
     }
     for n in 0..kept {
         let id = format!("t{n}");
-        let thought = ClaimBody {
-            edge: Some((EdgeShape::Connection.to_string(), object("bot:alpha"))),
-            ..claim(&format!("f{}", n + 2), "bot:alpha", "a thought", 1)
-        };
+        let thought = claim(&format!("f{}", n + 2), "bot:alpha", "a thought", 1).with_edge(Some((
+            EdgeShape::Connection.to_string(),
+            object("bot:alpha"),
+        )));
         for payload in [
             created(&id, thought),
             write(&id, "bot:alpha", "note", 1, "x"),
@@ -2890,10 +2890,10 @@ fn bare_room(created_at: jiff::Timestamp, edited_at: Option<jiff::Timestamp>) ->
         event
     };
     for n in 0..2 {
-        let thought = ClaimBody {
-            edge: Some((EdgeShape::Connection.to_string(), object("bot:alpha"))),
-            ..claim(&format!("f{}", n + 2), "bot:alpha", "a thought", 1)
-        };
+        let thought = claim(&format!("f{}", n + 2), "bot:alpha", "a thought", 1).with_edge(Some((
+            EdgeShape::Connection.to_string(),
+            object("bot:alpha"),
+        )));
         state.apply(&at(created_at, created(&format!("t{n}"), thought.clone())));
         if let Some(edited_at) = edited_at {
             // The edited thought also holds an older field write: the one shape
@@ -2906,10 +2906,7 @@ fn bare_room(created_at: jiff::Timestamp, edited_at: Option<jiff::Timestamp>) ->
                 edited_at,
                 ClaimEvent::RecordRevised {
                     record: record(&format!("t{n}")),
-                    claim: ClaimBody {
-                        content: "a thought, kept".into(),
-                        ..thought
-                    },
+                    claim: thought.with_content("a thought, kept".into()),
                 },
             ));
         }
@@ -3093,10 +3090,10 @@ fn a_room_binds_any_thing_that_carries_a_capacity_and_names_it_by_handle() {
             events.push(write("r0", "o-pet", "thought_capacity", 1, capacity));
         }
         for n in 0..thoughts {
-            let thought = ClaimBody {
-                edge: Some((EdgeShape::Connection.to_string(), object("o-thread"))),
-                ..claim(&format!("f{}", n + 2), "o-pet", "a thought", 1)
-            };
+            let thought = claim(&format!("f{}", n + 2), "o-pet", "a thought", 1).with_edge(Some((
+                EdgeShape::Connection.to_string(),
+                object("o-thread"),
+            )));
             events.push(created(&format!("t{n}"), thought));
         }
         for event in &events {
@@ -3300,10 +3297,10 @@ fn a_stored_thoughts_first_run_identifies_its_writer() {
     for event in held("bot", "bot:beta", &[]) {
         apply(&mut state, &event);
     }
-    let thought = ClaimBody {
-        edge: Some((EdgeShape::Connection.to_string(), object("bot:alpha"))),
-        ..claim("f3", "bot:alpha", "a thought", 1)
-    };
+    let thought = claim("f3", "bot:alpha", "a thought", 1).with_edge(Some((
+        EdgeShape::Connection.to_string(),
+        object("bot:alpha"),
+    )));
     for payload in [
         created("t1", thought),
         write("t1", "bot:alpha", "note", 1, "x"),

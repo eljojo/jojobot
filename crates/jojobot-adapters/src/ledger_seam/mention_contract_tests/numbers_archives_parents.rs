@@ -4,9 +4,9 @@
 use jiff::civil::date;
 use jojobot_domain::memory::mention::MARK;
 use jojobot_domain::memory::{
-    ARCHIVE_REASON, EntityId, FactPatch, FactStatus, Guarded, MemoryError, NewEntity, NewFact,
-    Override,
+    ARCHIVE_REASON, EntityId, FactStatus, Guarded, MemoryError, NewEntity, Override,
 };
+use jojobot_domain::testing::*;
 
 use super::{add, capture, ensure, ordinances, other_caller, raw, served, world};
 
@@ -36,7 +36,7 @@ async fn a_mention_written_as_a_numbered_address_links_the_member() {
 
     let written = capture(
         &harness,
-        NewFact::about(
+        build_new_fact(
             author.clone(),
             format!(
                 "the rule is in @{}/2 and the list in @{}",
@@ -69,7 +69,7 @@ async fn a_mention_written_as_a_numbered_address_links_the_member() {
 
     let missing = harness
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             author.clone(),
             format!("see @{}/999", o.collection),
             date(2026, 4, 18),
@@ -111,7 +111,7 @@ async fn the_reason_an_archive_records_is_served_with_its_mentions_as_handles() 
     .await;
     let claim = capture(
         &harness,
-        NewFact::about(author.clone(), "a claim to archive", date(2026, 4, 18)),
+        build_new_fact(author.clone(), "a claim to archive", date(2026, 4, 18)),
     )
     .await;
 
@@ -119,11 +119,9 @@ async fn the_reason_an_archive_records_is_served_with_its_mentions_as_handles() 
         .writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                details: Some(format!("moved to @{thread}")),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_status(Some(FactStatus::Archived))
+                .with_details(Some(format!("moved to @{thread}"))),
             &other_caller(),
         )
         .await

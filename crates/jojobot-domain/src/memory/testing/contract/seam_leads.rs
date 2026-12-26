@@ -7,6 +7,7 @@
 use super::support::{add, other_caller};
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 /// **Another session's patch to the lead of a testimony section.** The section is
 /// written by one session. Whitespace in its lead lands from another session and
@@ -22,20 +23,20 @@ pub async fn another_sessions_blank_lead_on_a_testimony_section_lands_and_nothin
     )
     .await;
     let section = store
-        .capture(NewFact {
-            provenance: Provenance::Testimony,
-            session: Some("session-a".into()),
-            fields: [("edges".to_string(), ";;\\n\\n;".to_string())].into(),
-            ..NewFact::about(document, "## Opening", date(2026, 10, 21))
-        })
+        .capture(
+            build_new_fact(document, "## Opening", date(2026, 10, 21))
+                .with_provenance(Provenance::Testimony)
+                .with_session(Some("session-a".into()))
+                .with_fields([("edges".to_string(), ";;\\n\\n;".to_string())].into()),
+        )
         .await
         .expect("the section is written")
         .written()
         .expect("nothing blocks it");
-    let patch = |edges: &str| FactPatch {
-        fields: [("edges".to_string(), edges.to_string())].into(),
-        session: Some("session-b".into()),
-        ..FactPatch::default()
+    let patch = |edges: &str| {
+        build_fact_patch()
+            .with_fields([("edges".to_string(), edges.to_string())].into())
+            .with_session(Some("session-b".into()))
     };
 
     for rewrite in [

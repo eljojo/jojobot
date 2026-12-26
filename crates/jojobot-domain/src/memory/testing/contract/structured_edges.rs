@@ -2,6 +2,7 @@ use super::base::{read_back, thing_fields};
 use super::support::{add, capture, edit, ensure, other_caller, state, state_patch};
 use super::*;
 use crate::memory::{CLAIMS_ROLE, RULE_SEATS, THOUGHT_CAPACITY, thought_room};
+use crate::testing::*;
 
 // --- structured edges at capture -----------------------------------------
 
@@ -16,14 +17,12 @@ pub async fn capture_writes_an_edge_that_reads_back(store: &LogMemory) {
     );
     let captured = capture(
         store,
-        NewFact {
-            edge: Some(edge.clone()),
-            ..NewFact::about(
-                subject.clone(),
-                "spending the winter away",
-                date(2026, 7, 1),
-            )
-        },
+        build_new_fact(
+            subject.clone(),
+            "spending the winter away",
+            date(2026, 7, 1),
+        )
+        .with_edge(Some(edge.clone())),
     )
     .await;
     assert_eq!(captured.edge.as_ref(), Some(&edge));
@@ -52,46 +51,43 @@ pub async fn a_refused_capture_does_not_drop_the_thought_it_named(store: &LogMem
     ensure(store, &bot).await;
     capture(
         store,
-        state(NewFact {
-            fields: [(THOUGHT_CAPACITY.to_string(), "2".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), "capacity is two", date(2026, 7, 1))
-        }),
+        state(
+            build_new_fact(bot.clone(), "capacity is two", date(2026, 7, 1)).with_fields(
+                [(THOUGHT_CAPACITY.to_string(), "2".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     let first = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, a.clone())),
-            ..NewFact::about(bot.clone(), "the jukebox needs a needle", date(2026, 7, 2))
-        },
+        build_new_fact(bot.clone(), "the jukebox needs a needle", date(2026, 7, 2))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, a.clone()))),
     )
     .await;
     capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, b.clone())),
-            ..NewFact::about(bot.clone(), "the kettle is descaling", date(2026, 7, 3))
-        },
+        build_new_fact(bot.clone(), "the kettle is descaling", date(2026, 7, 3))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, b.clone()))),
     )
     .await;
     ensure(store, &c).await;
     let before = store.recall(&bot).await.expect("recall ok");
 
-    let faulty = NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, c.clone())),
-        drop: Some(first.address()),
-        drop_because: Some("the jukebox got fixed".into()),
-        fields: [(
-            "working_on".to_string(),
-            "some words, no handle".to_string(),
-        )]
-        .into_iter()
-        .collect(),
-        sets: ["working_on".to_string()].into_iter().collect(),
-        ..NewFact::about(bot.clone(), "the fern needs water", date(2026, 7, 4))
-    };
+    let faulty = build_new_fact(bot.clone(), "the fern needs water", date(2026, 7, 4))
+        .with_edge(Some(Edge::new(EdgeShape::Connection, c.clone())))
+        .with_drop(Some(first.address()))
+        .with_drop_because(Some("the jukebox got fixed".into()))
+        .with_fields(
+            [(
+                "working_on".to_string(),
+                "some words, no handle".to_string(),
+            )]
+            .into_iter()
+            .collect(),
+        )
+        .with_sets(["working_on".to_string()].into_iter().collect());
     store
         .capture(faulty.clone())
         .await
@@ -112,11 +108,11 @@ pub async fn a_refused_capture_does_not_drop_the_thought_it_named(store: &LogMem
 
     // Paired: the same capture without the fault lands and drops it.
     let landed = store
-        .capture(NewFact {
-            fields: Default::default(),
-            sets: Default::default(),
-            ..faulty
-        })
+        .capture(
+            faulty
+                .with_fields(Default::default())
+                .with_sets(Default::default()),
+        )
         .await
         .expect("capture ok")
         .written()
@@ -143,23 +139,24 @@ pub async fn a_full_rooms_refusal_serves_each_thought_whole(store: &LogMemory) {
     ensure(store, &a).await;
     capture(
         store,
-        state(NewFact {
-            fields: [(THOUGHT_CAPACITY.to_string(), "1".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), "capacity is one", date(2026, 7, 1))
-        }),
+        state(
+            build_new_fact(bot.clone(), "capacity is one", date(2026, 7, 1)).with_fields(
+                [(THOUGHT_CAPACITY.to_string(), "1".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     let held = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, a.clone())),
-            fields: [("mood".to_string(), "calm".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), "the jukebox needs a needle", date(2026, 7, 2))
-        },
+        build_new_fact(bot.clone(), "the jukebox needs a needle", date(2026, 7, 2))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, a.clone())))
+            .with_fields(
+                [("mood".to_string(), "calm".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
     )
     .await;
     store
@@ -177,10 +174,10 @@ pub async fn a_full_rooms_refusal_serves_each_thought_whole(store: &LogMemory) {
         .expect("not blocked");
     ensure(store, &c).await;
     let refused = store
-        .capture(NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, c.clone())),
-            ..NewFact::about(bot.clone(), "the fern needs water", date(2026, 7, 4))
-        })
+        .capture(
+            build_new_fact(bot.clone(), "the fern needs water", date(2026, 7, 4))
+                .with_edge(Some(Edge::new(EdgeShape::Connection, c.clone()))),
+        )
         .await
         .expect_err("a full room with no drop named is refused");
     let MemoryError::RoomFull { room, .. } = refused else {
@@ -214,13 +211,13 @@ pub async fn a_claim_made_after_a_merge_gets_an_id_nobody_holds(store: &LogMemor
     ensure(store, &folds).await;
     capture(
         store,
-        NewFact::about(keeps.clone(), "the survivor", date(2026, 7, 1)),
+        build_new_fact(keeps.clone(), "the survivor", date(2026, 7, 1)),
     )
     .await;
     for n in 0..3 {
         capture(
             store,
-            NewFact::about(
+            build_new_fact(
                 folds.clone(),
                 format!("a folded claim {n}"),
                 date(2026, 7, 2),
@@ -243,7 +240,7 @@ pub async fn a_claim_made_after_a_merge_gets_an_id_nobody_holds(store: &LogMemor
     let held = store.recall(&keeps).await.expect("recall ok");
     let made = capture(
         store,
-        NewFact::about(keeps.clone(), "made after the merge", date(2026, 7, 4)),
+        build_new_fact(keeps.clone(), "made after the merge", date(2026, 7, 4)),
     )
     .await;
     let after = store.recall(&keeps).await.expect("recall ok");
@@ -281,16 +278,18 @@ pub async fn a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_key(
     let subject = EntityId("thing:contract-two-faults".into());
     ensure(store, &subject).await;
     let refused = store
-        .capture(NewFact {
-            receipt: Some(crate::memory::Receipt::Check("  ".into())),
-            fields: [(
-                RETRACTS.to_string(),
-                "thing:contract-two-faults#f1".to_string(),
-            )]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(subject.clone(), "two faults", date(2026, 7, 1))
-        })
+        .capture(
+            build_new_fact(subject.clone(), "two faults", date(2026, 7, 1))
+                .with_receipt(Some(crate::memory::Receipt::Check("  ".into())))
+                .with_fields(
+                    [(
+                        RETRACTS.to_string(),
+                        "thing:contract-two-faults#f1".to_string(),
+                    )]
+                    .into_iter()
+                    .collect(),
+                ),
+        )
         .await
         .expect_err("a reserved key is refused");
     match refused {
@@ -318,7 +317,7 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
     for (key, value) in [(RULE_SEATS, "8"), (CLAIMS_ROLE, "dispatch")] {
         let record = capture(
             store,
-            NewFact::about(
+            build_new_fact(
                 bot.clone(),
                 "a rule about nothing in particular",
                 date(2026, 8, 1),
@@ -327,10 +326,8 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
         .await;
         // As one of the claim's own fields the key never reaches the thing, and
         // the bot is still refused: the key is not the bot's to write in either bag.
-        let own = FactPatch {
-            fields: [(key.to_string(), value.to_string())].into_iter().collect(),
-            ..Default::default()
-        };
+        let own = build_fact_patch()
+            .with_fields([(key.to_string(), value.to_string())].into_iter().collect());
         let refused = store
             .update_fact(&record.address(), own, &bot)
             .await
@@ -339,10 +336,10 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
             matches!(&refused, MemoryError::KeyNotYours { key: held, .. } if held == key),
             "expected KeyNotYours naming {key} in the fields bag, got {refused:?}"
         );
-        let patch = state_patch(FactPatch {
-            fields: [(key.to_string(), value.to_string())].into_iter().collect(),
-            ..Default::default()
-        });
+        let patch = state_patch(
+            build_fact_patch()
+                .with_fields([(key.to_string(), value.to_string())].into_iter().collect()),
+        );
         let refused = store
             .update_fact(&record.address(), patch.clone(), &bot)
             .await
@@ -383,21 +380,20 @@ pub async fn an_aged_thought_frees_the_room(store: &LogMemory) {
 
     capture(
         store,
-        state(NewFact {
-            fields: [(THOUGHT_CAPACITY.to_string(), "1".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), "capacity is one", date(2026, 7, 1))
-        }),
+        state(
+            build_new_fact(bot.clone(), "capacity is one", date(2026, 7, 1)).with_fields(
+                [(THOUGHT_CAPACITY.to_string(), "1".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
 
     let old = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, a.clone())),
-            ..NewFact::about(bot.clone(), "the couch needs a leg fixed", date(2026, 7, 2))
-        },
+        build_new_fact(bot.clone(), "the couch needs a leg fixed", date(2026, 7, 2))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, a.clone()))),
     )
     .await;
 
@@ -408,11 +404,11 @@ pub async fn an_aged_thought_frees_the_room(store: &LogMemory) {
     // and the write lands with nothing dropped.
     ensure(store, &b).await;
     let fresh = store
-        .capture(NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, b.clone())),
-            aged_before: Some(cutoff),
-            ..NewFact::about(bot.clone(), "the fern needs water", date(2026, 7, 3))
-        })
+        .capture(
+            build_new_fact(bot.clone(), "the fern needs water", date(2026, 7, 3))
+                .with_edge(Some(Edge::new(EdgeShape::Connection, b.clone())))
+                .with_aged_before(Some(cutoff)),
+        )
         .await
         .expect("capture should succeed")
         .written()
@@ -438,11 +434,11 @@ pub async fn an_aged_thought_frees_the_room(store: &LogMemory) {
     let c = EntityId("thing:the-furnace".into());
     ensure(store, &c).await;
     let refused = store
-        .capture(NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, c.clone())),
-            aged_before: Some(cutoff),
-            ..NewFact::about(bot.clone(), "the furnace needs a filter", date(2026, 7, 4))
-        })
+        .capture(
+            build_new_fact(bot.clone(), "the furnace needs a filter", date(2026, 7, 4))
+                .with_edge(Some(Edge::new(EdgeShape::Connection, c.clone())))
+                .with_aged_before(Some(cutoff)),
+        )
         .await
         .expect_err("capacity one, with the fresh thought still live, must refuse a third");
     match refused {
@@ -484,20 +480,19 @@ pub async fn a_dropped_thoughts_edge_survives_the_pointers_own_rename(store: &Lo
 
     capture(
         store,
-        state(NewFact {
-            fields: [(THOUGHT_CAPACITY.to_string(), "1".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), "capacity is one", date(2026, 9, 1))
-        }),
+        state(
+            build_new_fact(bot.clone(), "capacity is one", date(2026, 9, 1)).with_fields(
+                [(THOUGHT_CAPACITY.to_string(), "1".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     let dropped = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, pointer_v1.clone())),
-            ..NewFact::about(bot.clone(), "the pointer needs attention", date(2026, 9, 2))
-        },
+        build_new_fact(bot.clone(), "the pointer needs attention", date(2026, 9, 2))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, pointer_v1.clone()))),
     )
     .await;
 
@@ -518,12 +513,12 @@ pub async fn a_dropped_thoughts_edge_survives_the_pointers_own_rename(store: &Lo
         .expect("the guard must not block the rename");
 
     store
-        .capture(NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, other.clone())),
-            drop: Some(dropped.address()),
-            drop_because: Some("moved on".into()),
-            ..NewFact::about(bot.clone(), "a second thought", date(2026, 9, 4))
-        })
+        .capture(
+            build_new_fact(bot.clone(), "a second thought", date(2026, 9, 4))
+                .with_edge(Some(Edge::new(EdgeShape::Connection, other.clone())))
+                .with_drop(Some(dropped.address()))
+                .with_drop_because(Some("moved on".into())),
+        )
         .await
         .expect("capture should succeed")
         .written()
@@ -576,14 +571,12 @@ pub async fn reading_a_bots_thoughts_never_touches_their_history(store: &LogMemo
     let pointer = EntityId("thing:jukebox".into());
     let thought = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, pointer.clone())),
-            ..NewFact::about(
-                bot.clone(),
-                "the jukebox needs a new needle",
-                date(2026, 7, 1),
-            )
-        },
+        build_new_fact(
+            bot.clone(),
+            "the jukebox needs a new needle",
+            date(2026, 7, 1),
+        )
+        .with_edge(Some(Edge::new(EdgeShape::Connection, pointer.clone()))),
     )
     .await;
     let address = thought.address();
@@ -626,14 +619,12 @@ pub async fn every_edge_shape_reads_back(store: &LogMemory) {
         let object = EntityId::new(kind, format!("contract-object-{shape}"));
         let captured = capture(
             store,
-            NewFact {
-                edge: Some(Edge::new(shape, object.clone())),
-                ..NewFact::about(
-                    subject.clone(),
-                    format!("a {shape} claim"),
-                    date(2026, 7, 1),
-                )
-            },
+            build_new_fact(
+                subject.clone(),
+                format!("a {shape} claim"),
+                date(2026, 7, 1),
+            )
+            .with_edge(Some(Edge::new(shape, object.clone()))),
         )
         .await;
         let seen = read_back(store, &subject, &captured.id).await;
@@ -680,10 +671,10 @@ pub async fn an_edge_object_is_screened_by_the_guard(store: &LogMemory) {
 
     let typo = EntityId("place:contract-shelbyvlle".into());
     let outcome = store
-        .capture(NewFact {
-            edge: Some(Edge::new(EdgeShape::Location, typo.clone())),
-            ..NewFact::about(subject.clone(), "should not land yet", date(2026, 7, 1))
-        })
+        .capture(
+            build_new_fact(subject.clone(), "should not land yet", date(2026, 7, 1))
+                .with_edge(Some(Edge::new(EdgeShape::Location, typo.clone()))),
+        )
         .await
         .expect("the call itself succeeds; the guard answers in the result");
     let Guarded::Blocked {
@@ -703,10 +694,8 @@ pub async fn an_edge_object_is_screened_by_the_guard(store: &LogMemory) {
     // Confirming the existing object is the ordinary path out.
     let landed = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Location, object.clone())),
-            ..NewFact::about(subject.clone(), "now it lands", date(2026, 7, 1))
-        },
+        build_new_fact(subject.clone(), "now it lands", date(2026, 7, 1))
+            .with_edge(Some(Edge::new(EdgeShape::Location, object.clone()))),
     )
     .await;
     assert_eq!(landed.edge.map(|e| e.object), Some(object));
@@ -725,15 +714,16 @@ pub async fn field_ages_say_when_each_key_was_taken_in_and_when_anything_was(sto
     let subject = EntityId::person("person:contract-ages");
     let first = capture(
         store,
-        state(NewFact {
-            fields: [
-                ("colour".to_string(), "red".to_string()),
-                ("size".to_string(), "big".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(subject.clone(), "the first look", date(2026, 7, 1))
-        }),
+        state(
+            build_new_fact(subject.clone(), "the first look", date(2026, 7, 1)).with_fields(
+                [
+                    ("colour".to_string(), "red".to_string()),
+                    ("size".to_string(), "big".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ),
     )
     .await;
     let before = store
@@ -746,12 +736,13 @@ pub async fn field_ages_say_when_each_key_was_taken_in_and_when_anything_was(sto
     // A key rewritten later: the later moment. The other keeps the first.
     capture(
         store,
-        state(NewFact {
-            fields: [("colour".to_string(), "blue".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(subject.clone(), "repainted", date(2026, 7, 2))
-        }),
+        state(
+            build_new_fact(subject.clone(), "repainted", date(2026, 7, 2)).with_fields(
+                [("colour".to_string(), "blue".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     let after = store.field_ages(&subject).await.expect("ages read");
@@ -769,7 +760,7 @@ pub async fn field_ages_say_when_each_key_was_taken_in_and_when_anything_was(sto
     // A claim with no fields moves the newest moment and no key's.
     capture(
         store,
-        NewFact::about(
+        build_new_fact(
             subject.clone(),
             "nothing to do with the keys",
             date(2026, 7, 3),
@@ -784,10 +775,7 @@ pub async fn field_ages_say_when_each_key_was_taken_in_and_when_anything_was(sto
     edit(
         store,
         &first.address(),
-        FactPatch {
-            status: Some(FactStatus::Archived),
-            ..Default::default()
-        },
+        build_fact_patch().with_status(Some(FactStatus::Archived)),
     )
     .await;
     let archived = store.field_ages(&subject).await.expect("ages read");
@@ -797,10 +785,7 @@ pub async fn field_ages_say_when_each_key_was_taken_in_and_when_anything_was(sto
     store
         .update_entity(
             &subject,
-            EntityPatch {
-                crm: Some("kanban:ages".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_crm(Some("kanban:ages".into())),
         )
         .await
         .expect("the row is edited");
@@ -813,13 +798,14 @@ pub async fn field_ages_say_when_each_key_was_taken_in_and_when_anything_was(sto
     store
         .update_entity_with_claim(
             &subject,
-            EntityPatch::default(),
-            state(NewFact {
-                fields: [("colour".to_string(), "green".to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(subject.clone(), "repainted again", date(2026, 7, 4))
-            }),
+            build_entity_patch(),
+            state(
+                build_new_fact(subject.clone(), "repainted again", date(2026, 7, 4)).with_fields(
+                    [("colour".to_string(), "green".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ),
         )
         .await
         .expect("the call answers")
@@ -858,21 +844,19 @@ pub async fn field_ages_say_when_each_key_was_taken_in_and_when_anything_was(sto
 /// claim carries none. The refusal: a record about another thing makes nothing.
 pub async fn a_creation_writes_the_records_beside_its_first_claim_in_one_act(store: &LogMemory) {
     let subject = EntityId::person("person:contract-alongside");
-    let record = NewFact {
-        fields: [("kept".to_string(), "by the engine".to_string())]
-            .into_iter()
-            .collect(),
-        sets: ["kept".to_string()].into_iter().collect(),
-        ..NewFact::about(subject.clone(), "the engine keeps this", date(2026, 7, 1))
-    };
-    let first = NewFact {
-        also_written: vec![record],
-        ..NewFact::about(
-            subject.clone(),
-            "the caller's first claim",
-            date(2026, 7, 1),
+    let record = build_new_fact(subject.clone(), "the engine keeps this", date(2026, 7, 1))
+        .with_fields(
+            [("kept".to_string(), "by the engine".to_string())]
+                .into_iter()
+                .collect(),
         )
-    };
+        .with_sets(["kept".to_string()].into_iter().collect());
+    let first = build_new_fact(
+        subject.clone(),
+        "the caller's first claim",
+        date(2026, 7, 1),
+    )
+    .with_also_written(vec![record]);
     let landed = store
         .add_entity_with_first_claim(
             NewEntity::new(subject.clone(), "Contract Alongside", "user-named"),
@@ -905,14 +889,9 @@ pub async fn a_creation_writes_the_records_beside_its_first_claim_in_one_act(sto
 
     // A record about another thing makes nothing.
     let other = EntityId::person("person:contract-alongside-refused");
-    let wrong = NewFact {
-        also_written: vec![NewFact::about(
-            subject.clone(),
-            "not about it",
-            date(2026, 7, 1),
-        )],
-        ..NewFact::about(other.clone(), "a claim", date(2026, 7, 1))
-    };
+    let wrong = build_new_fact(other.clone(), "a claim", date(2026, 7, 1)).with_also_written(vec![
+        build_new_fact(subject.clone(), "not about it", date(2026, 7, 1)),
+    ]);
     assert!(
         store
             .add_entity_with_first_claim(
@@ -950,29 +929,25 @@ pub async fn a_correction_keeps_what_the_claim_used_to_say(store: &LogMemory) {
     let subject = EntityId::person("person:contract-corrected");
     let corrected = capture(
         store,
-        NewFact {
-            provenance: Provenance::Inference,
-            ..NewFact::about(subject.clone(), "was at the fair", date(2026, 4, 18))
-        },
+        build_new_fact(subject.clone(), "was at the fair", date(2026, 4, 18))
+            .with_provenance(Provenance::Inference),
     )
     .await;
     let untouched = capture(
         store,
-        NewFact::about(subject.clone(), "walked home afterwards", date(2026, 4, 18)),
+        build_new_fact(subject.clone(), "walked home afterwards", date(2026, 4, 18)),
     )
     .await;
 
     store
         .update_fact(
             &corrected.address(),
-            FactPatch {
-                content: Some("was never at the fair".into()),
+            build_fact_patch()
+                .with_content(Some("was never at the fair".into()))
                 // The operator's own word, so the correction promotes the
                 // claim — which is the second thing a write versions.
-                provenance: Some(Provenance::Testimony),
-                confirmed_by_user: true,
-                ..Default::default()
-            },
+                .with_provenance(Some(Provenance::Testimony))
+                .with_confirmed_by_user(true),
             &other_caller(),
         )
         .await
@@ -1047,7 +1022,7 @@ pub async fn each_write_of_a_claim_records_its_own_moment(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stamped");
     let claim = capture(
         store,
-        NewFact::about(subject.clone(), "was at the fair", date(2026, 4, 18)),
+        build_new_fact(subject.clone(), "was at the fair", date(2026, 4, 18)),
     )
     .await;
     let taken_in = claim
@@ -1057,11 +1032,9 @@ pub async fn each_write_of_a_claim_records_its_own_moment(store: &LogMemory) {
     store
         .update_fact(
             &claim.address(),
-            FactPatch {
-                content: Some("was never at the fair".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("was never at the fair".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &other_caller(),
         )
         .await
@@ -1106,7 +1079,7 @@ pub async fn update_fact_attaches_an_edge(store: &LogMemory) {
     let subject = EntityId::person("person:contract-edge-later");
     let captured = capture(
         store,
-        NewFact::about(subject.clone(), "was at the festival", date(2026, 7, 1)),
+        build_new_fact(subject.clone(), "was at the festival", date(2026, 7, 1)),
     )
     .await;
     assert_eq!(captured.edge, None);
@@ -1118,10 +1091,7 @@ pub async fn update_fact_attaches_an_edge(store: &LogMemory) {
     let updated = edit(
         store,
         &captured.address(),
-        FactPatch {
-            edge: Some(edge.clone()),
-            ..Default::default()
-        },
+        build_fact_patch().with_edge(Some(edge.clone())),
     )
     .await;
     assert_eq!(updated.edge.as_ref(), Some(&edge));
@@ -1190,15 +1160,13 @@ pub async fn a_records_fields_survive_capture(store: &LogMemory) {
     .collect();
     let captured = capture(
         store,
-        NewFact {
-            fields: recorded.clone(),
-            refs: vec![touched.clone()],
-            ..NewFact::about(
-                subject.clone(),
-                "the kiln was finally lit",
-                date(2026, 7, 2),
-            )
-        },
+        build_new_fact(
+            subject.clone(),
+            "the kiln was finally lit",
+            date(2026, 7, 2),
+        )
+        .with_fields(recorded.clone())
+        .with_refs(vec![touched.clone()]),
     )
     .await;
     assert_eq!(
@@ -1230,7 +1198,7 @@ pub async fn retracting_a_record_marks_it_and_records_why(store: &LogMemory) {
     let subject = EntityId::person("person:contract-retracted");
     let event = capture(
         store,
-        NewFact::about(subject.clone(), "moved to the 14th", date(2026, 7, 3)),
+        build_new_fact(subject.clone(), "moved to the 14th", date(2026, 7, 3)),
     )
     .await;
 
@@ -1283,7 +1251,7 @@ pub async fn a_retraction_is_one_way(store: &LogMemory) {
     let subject = EntityId::person("person:contract-oneway");
     let event = capture(
         store,
-        NewFact::about(subject.clone(), "it happened", date(2026, 7, 3)),
+        build_new_fact(subject.clone(), "it happened", date(2026, 7, 3)),
     )
     .await;
     let taken_back = store
@@ -1334,10 +1302,7 @@ pub async fn a_retraction_is_one_way(store: &LogMemory) {
     let edited = store
         .update_fact(
             &event.address(),
-            FactPatch {
-                status: Some(FactStatus::Active),
-                ..Default::default()
-            },
+            build_fact_patch().with_status(Some(FactStatus::Active)),
             &other_caller(),
         )
         .await;
@@ -1368,12 +1333,14 @@ pub async fn the_retraction_marker_is_not_one_of_the_things_fields(store: &LogMe
     let subject = EntityId("thing:contract-marker-not-a-field".into());
     let claim = capture(
         store,
-        state(NewFact {
-            fields: [("cost".to_string(), "40".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(subject.clone(), "bought at the counter", date(2026, 4, 18))
-        }),
+        state(
+            build_new_fact(subject.clone(), "bought at the counter", date(2026, 4, 18))
+                .with_fields(
+                    [("cost".to_string(), "40".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+        ),
     )
     .await;
     assert_eq!(

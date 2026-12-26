@@ -198,6 +198,7 @@ fn live(fact: &Fact, as_of: Date) -> bool {
 mod tests {
     use super::*;
     use crate::memory::{FactId, FactStatus};
+    use crate::testing::*;
     use jiff::civil::date;
     use std::collections::BTreeMap;
 
@@ -221,17 +222,15 @@ mod tests {
         if let Some(until) = window.1 {
             fields.insert(VALID_UNTIL.to_string(), until.to_string());
         }
-        Fact {
-            field_links,
-            provenance,
-            fields,
-            ..Fact::about(
-                FactId(id.into()),
-                EntityId(holder.into()),
-                "holds one",
-                date(2026, 8, 1),
-            )
-        }
+        build_fact(
+            FactId(id.into()),
+            EntityId(holder.into()),
+            "holds one",
+            date(2026, 8, 1),
+        )
+        .with_field_links(field_links)
+        .with_provenance(provenance)
+        .with_fields(fields)
     }
 
     fn keys() -> Vec<String> {
@@ -310,9 +309,8 @@ mod tests {
     #[test]
     fn an_archived_claim_is_not_something_anybody_holds() {
         let target = EntityId("event:krusty-fest".into());
-        let with_status = |id: &str, holder: &str, status: FactStatus| Fact {
-            status,
-            ..holding(
+        let with_status = |id: &str, holder: &str, status: FactStatus| {
+            holding(
                 id,
                 holder,
                 ADMITS,
@@ -320,6 +318,7 @@ mod tests {
                 (None, None),
                 Provenance::Testimony,
             )
+            .with_status(status)
         };
         let facts = vec![
             with_status("f1", "person:milhouse", FactStatus::Archived),

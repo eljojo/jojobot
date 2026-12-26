@@ -15,6 +15,7 @@
 use super::support::ensure;
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 /// The handle a capture's refusal says missed, or a panic naming what came back.
 async fn missed(store: &LogMemory, fact: NewFact) -> String {
@@ -33,14 +34,12 @@ pub const MALFORMED_SUBJECT: &str = "thing:contract-order-malformed-subject";
 pub async fn a_setting_with_no_value_on_a_missing_subject(
     store: &LogMemory,
 ) -> Result<Guarded<Fact>, MemoryError> {
-    let fact = NewFact {
-        sets: ["contract_order_setting".to_string()].into(),
-        ..NewFact::about(
-            EntityId(MALFORMED_SUBJECT.into()),
-            "a malformed write on nobody",
-            date(2026, 7, 1),
-        )
-    };
+    let fact = build_new_fact(
+        EntityId(MALFORMED_SUBJECT.into()),
+        "a malformed write on nobody",
+        date(2026, 7, 1),
+    )
+    .with_sets(["contract_order_setting".to_string()].into());
     store.capture(fact).await
 }
 
@@ -59,17 +58,15 @@ pub async fn a_setting_with_no_value_is_refused_before_a_missing_subject(store: 
 /// **The subject is judged before the edge's object.** Both name nobody; the
 /// answer names the subject.
 pub async fn a_missing_subject_is_refused_before_a_missing_edge_object(store: &LogMemory) {
-    let fact = NewFact {
-        edge: Some(Edge::new(
-            EdgeShape::Location,
-            EntityId("place:contract-order-no-place".into()),
-        )),
-        ..NewFact::about(
-            EntityId("thing:contract-order-no-subject".into()),
-            "two names that miss",
-            date(2026, 7, 1),
-        )
-    };
+    let fact = build_new_fact(
+        EntityId("thing:contract-order-no-subject".into()),
+        "two names that miss",
+        date(2026, 7, 1),
+    )
+    .with_edge(Some(Edge::new(
+        EdgeShape::Location,
+        EntityId("place:contract-order-no-place".into()),
+    )));
     assert_eq!(
         missed(store, fact).await,
         "thing:contract-order-no-subject",
@@ -82,14 +79,12 @@ pub async fn a_missing_subject_is_refused_before_a_missing_edge_object(store: &L
 pub async fn a_missing_edge_object_is_refused_before_a_missing_ref(store: &LogMemory) {
     let subject = EntityId("thing:contract-order-edge-subject".into());
     ensure(store, &subject).await;
-    let fact = NewFact {
-        edge: Some(Edge::new(
+    let fact = build_new_fact(subject, "two names that miss", date(2026, 7, 1))
+        .with_edge(Some(Edge::new(
             EdgeShape::Location,
             EntityId("place:contract-order-no-edge".into()),
-        )),
-        refs: vec![EntityId("person:contract-order-edge-ref".into())],
-        ..NewFact::about(subject, "two names that miss", date(2026, 7, 1))
-    };
+        )))
+        .with_refs(vec![EntityId("person:contract-order-edge-ref".into())]);
     assert_eq!(
         missed(store, fact).await,
         "place:contract-order-no-edge",
@@ -119,16 +114,16 @@ pub async fn the_name_missed_by_a_missing_ref_and_a_missing_reference_field(
         .expect("declaring a type of my own is accepted");
     let subject = EntityId("thing:contract-order-field-subject".into());
     ensure(store, &subject).await;
-    let fact = NewFact {
-        fields: [(
-            "order_loaned_to".to_string(),
-            REFERENCE_FIELD_VALUE.to_string(),
-        )]
-        .into_iter()
-        .collect(),
-        refs: vec![EntityId(FIRST_REF.into())],
-        ..NewFact::about(subject, "two names that miss", date(2026, 7, 1))
-    };
+    let fact = build_new_fact(subject, "two names that miss", date(2026, 7, 1))
+        .with_fields(
+            [(
+                "order_loaned_to".to_string(),
+                REFERENCE_FIELD_VALUE.to_string(),
+            )]
+            .into_iter()
+            .collect(),
+        )
+        .with_refs(vec![EntityId(FIRST_REF.into())]);
     missed(store, fact).await
 }
 
@@ -154,28 +149,25 @@ pub async fn a_thought_over_its_cap_is_refused_before_a_full_room(store: &LogMem
     for handle in [&owner, &first, &second] {
         ensure(store, handle).await;
     }
-    let settings = super::support::state(NewFact {
-        fields: [
-            (crate::memory::THOUGHT_CAPACITY.to_string(), "1".to_string()),
-            (crate::memory::THOUGHT_BODY_CAP.to_string(), "5".to_string()),
-        ]
-        .into_iter()
-        .collect(),
-        ..NewFact::about(owner.clone(), "room of one", date(2026, 7, 1))
-    });
+    let settings = super::support::state(
+        build_new_fact(owner.clone(), "room of one", date(2026, 7, 1)).with_fields(
+            [
+                (crate::memory::THOUGHT_CAPACITY.to_string(), "1".to_string()),
+                (crate::memory::THOUGHT_BODY_CAP.to_string(), "5".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+    );
     store.capture(settings).await.expect("the settings land");
-    let filling = NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, first)),
-        ..NewFact::about(owner.clone(), "fills", date(2026, 7, 2))
-    };
+    let filling = build_new_fact(owner.clone(), "fills", date(2026, 7, 2))
+        .with_edge(Some(Edge::new(EdgeShape::Connection, first)));
     store
         .capture(filling)
         .await
         .expect("the room's one thought lands");
-    let too_long = NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, second)),
-        ..NewFact::about(owner, "far too long for five", date(2026, 7, 3))
-    };
+    let too_long = build_new_fact(owner, "far too long for five", date(2026, 7, 3))
+        .with_edge(Some(Edge::new(EdgeShape::Connection, second)));
     match store.capture(too_long).await {
         Err(MemoryError::ThoughtTooLong { .. }) => {}
         other => panic!("the cap is judged before the room, got {other:?}"),
@@ -192,24 +184,21 @@ pub async fn a_full_room_is_refused_before_a_full_thread(store: &LogMemory) {
     for handle in [&thread, &first, &second] {
         ensure(store, handle).await;
     }
-    let settings = super::support::state(NewFact {
-        fields: [(crate::memory::THOUGHT_CAPACITY.to_string(), "1".to_string())]
-            .into_iter()
-            .collect(),
-        ..NewFact::about(thread.clone(), "room of one", date(2026, 7, 1))
-    });
+    let settings = super::support::state(
+        build_new_fact(thread.clone(), "room of one", date(2026, 7, 1)).with_fields(
+            [(crate::memory::THOUGHT_CAPACITY.to_string(), "1".to_string())]
+                .into_iter()
+                .collect(),
+        ),
+    );
     store.capture(settings).await.expect("the settings land");
-    let filling = NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, first)),
-        ..NewFact::about(thread.clone(), "fills the room", date(2026, 7, 2))
-    };
+    let filling = build_new_fact(thread.clone(), "fills the room", date(2026, 7, 2))
+        .with_edge(Some(Edge::new(EdgeShape::Connection, first)));
     store.capture(filling).await.expect("the one thought lands");
-    let third = NewFact::about(thread.clone(), "a plain record", date(2026, 7, 3));
+    let third = build_new_fact(thread.clone(), "a plain record", date(2026, 7, 3));
     store.capture(third).await.expect("the third record lands");
-    let both = NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, second)),
-        ..NewFact::about(thread, "breaks both limits", date(2026, 7, 4))
-    };
+    let both = build_new_fact(thread, "breaks both limits", date(2026, 7, 4))
+        .with_edge(Some(Edge::new(EdgeShape::Connection, second)));
     match store.capture(both).await {
         Err(MemoryError::RoomFull { .. }) => {}
         other => panic!("the room is judged before the thread's records, got {other:?}"),
@@ -239,27 +228,25 @@ pub async fn a_missing_source_is_refused_before_a_held_role(store: &LogMemory) {
     .await;
     let now = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
     let claim = |claimant: &str| {
-        super::support::computed(NewFact {
-            fields: [
-                (
-                    crate::session::ROLE_HOLDER.to_string(),
-                    claimant.to_string(),
-                ),
-                (crate::session::ROLE_CLAIMED_AT.to_string(), now.to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(role.clone(), "a claim on the role", date(2026, 7, 1))
-        })
+        super::support::computed(
+            build_new_fact(role.clone(), "a claim on the role", date(2026, 7, 1)).with_fields(
+                [
+                    (
+                        crate::session::ROLE_HOLDER.to_string(),
+                        claimant.to_string(),
+                    ),
+                    (crate::session::ROLE_CLAIMED_AT.to_string(), now.to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        )
     };
     store
         .capture(claim("delta"))
         .await
         .expect("the first claim lands");
-    let rival = NewFact {
-        derived_from: Some(cited.clone()),
-        ..claim("epsilon")
-    };
+    let rival = claim("epsilon").with_derived_from(Some(cited.clone()));
     match store.capture(rival).await {
         Err(MemoryError::UnknownFact { attempted, .. }) if attempted == cited.to_string() => {}
         other => panic!("the missing source is judged before the held role, got {other:?}"),

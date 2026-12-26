@@ -5,6 +5,7 @@
 
 use super::support::{add, capture, ensure, other_caller, state, state_patch};
 use super::*;
+use crate::testing::*;
 
 /// **A promise that holds its day refuses a blank day, and a blank in a key the
 /// kind does not require goes through and clears it.** Paired in one case: a
@@ -24,22 +25,23 @@ pub async fn a_blank_day_on_a_promise_is_refused_like_a_clear(store: &LogMemory)
     .await;
     let dated = capture(
         store,
-        state(NewFact {
-            fields: [
-                ("promised_by".to_string(), "2026-07-01".to_string()),
-                ("note".to_string(), "borrowed it".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(promise, "has to go back", date(2026, 6, 1))
-        }),
+        state(
+            build_new_fact(promise, "has to go back", date(2026, 6, 1)).with_fields(
+                [
+                    ("promised_by".to_string(), "2026-07-01".to_string()),
+                    ("note".to_string(), "borrowed it".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ),
     )
     .await;
     let blank = |key: &str| {
-        state_patch(FactPatch {
-            fields: [(key.to_string(), String::new())].into_iter().collect(),
-            ..Default::default()
-        })
+        state_patch(
+            build_fact_patch()
+                .with_fields([(key.to_string(), String::new())].into_iter().collect()),
+        )
     };
     let before = store.recall(&dated.home).await.unwrap();
     let history = store.history(&dated.home, "promised_by").await.unwrap();

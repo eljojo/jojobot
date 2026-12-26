@@ -9,6 +9,7 @@
 //! does — it points the existing cases at the store and lets them say whether
 //! it behaves.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 #[tokio::test]
@@ -35,7 +36,7 @@ async fn an_update_fact_hit_answers_with_no_full_listing_and_a_miss_still_gets_c
     }
     let claim = memory
         .writes
-        .capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
+        .capture(build_new_fact(gamma.clone(), "seeded", date(2026, 9, 1)))
         .await
         .expect("capture ok")
         .written()
@@ -47,11 +48,9 @@ async fn an_update_fact_hit_answers_with_no_full_listing_and_a_miss_still_gets_c
         .writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                content: Some("seeded again".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("seeded again".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &caller,
         )
         .await
@@ -64,13 +63,10 @@ async fn an_update_fact_hit_answers_with_no_full_listing_and_a_miss_still_gets_c
         .writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                edge: Some(Edge {
-                    shape: EdgeShape::Connection,
-                    object: delta.clone(),
-                }),
-                ..Default::default()
-            },
+            build_fact_patch().with_edge(Some(Edge {
+                shape: EdgeShape::Connection,
+                object: delta.clone(),
+            })),
             &caller,
         )
         .await
@@ -84,13 +80,10 @@ async fn an_update_fact_hit_answers_with_no_full_listing_and_a_miss_still_gets_c
         .writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                edge: Some(Edge {
-                    shape: EdgeShape::Connection,
-                    object: EntityId::person("person:gama"),
-                }),
-                ..Default::default()
-            },
+            build_fact_patch().with_edge(Some(Edge {
+                shape: EdgeShape::Connection,
+                object: EntityId::person("person:gama"),
+            })),
             &caller,
         )
         .await
@@ -108,11 +101,9 @@ async fn an_update_fact_hit_answers_with_no_full_listing_and_a_miss_still_gets_c
         .writes
         .update_fact(
             &FactAddress::new(EntityId::person("person:gama"), claim.id.clone()),
-            FactPatch {
-                content: Some("nothing".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("nothing".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &caller,
         )
         .await
@@ -157,7 +148,7 @@ async fn an_update_fact_naming_a_source_or_a_mark_builds_no_listing_until_a_name
         claims.push(
             memory
                 .writes
-                .capture(NewFact::about(about.clone(), words, date(2026, 9, 1)))
+                .capture(build_new_fact(about.clone(), words, date(2026, 9, 1)))
                 .await
                 .expect("capture ok")
                 .written()
@@ -172,10 +163,7 @@ async fn an_update_fact_naming_a_source_or_a_mark_builds_no_listing_until_a_name
         .writes
         .update_fact(
             &edited.address(),
-            FactPatch {
-                derived_from: Some(source.address()),
-                ..Default::default()
-            },
+            build_fact_patch().with_derived_from(Some(source.address())),
             &caller,
         )
         .await
@@ -189,10 +177,8 @@ async fn an_update_fact_naming_a_source_or_a_mark_builds_no_listing_until_a_name
         .writes
         .update_fact(
             &edited.address(),
-            FactPatch {
-                stands_for: Some(vec![source.address(), second_source.address()]),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_stands_for(Some(vec![source.address(), second_source.address()])),
             &caller,
         )
         .await
@@ -211,10 +197,7 @@ async fn an_update_fact_naming_a_source_or_a_mark_builds_no_listing_until_a_name
         .writes
         .update_fact(
             &edited.address(),
-            FactPatch {
-                derived_from: Some(nowhere.clone()),
-                ..Default::default()
-            },
+            build_fact_patch().with_derived_from(Some(nowhere.clone())),
             &caller,
         )
         .await
@@ -232,10 +215,7 @@ async fn an_update_fact_naming_a_source_or_a_mark_builds_no_listing_until_a_name
         .writes
         .update_fact(
             &edited.address(),
-            FactPatch {
-                stands_for: Some(vec![nowhere]),
-                ..Default::default()
-            },
+            build_fact_patch().with_stands_for(Some(vec![nowhere])),
             &caller,
         )
         .await
@@ -256,7 +236,7 @@ async fn a_retract_hit_answers_with_no_full_listing_and_both_misses_still_build_
     let (memory, _reads, gamma) = a_memory_with_gamma().await;
     let claim = memory
         .writes
-        .capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
+        .capture(build_new_fact(gamma.clone(), "seeded", date(2026, 9, 1)))
         .await
         .expect("capture ok")
         .written()
@@ -335,8 +315,7 @@ use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
 use jojobot_domain::memory::testing::contract as memory;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, EntityPatch, FactAddress, FactPatch, MemoryError, NewEntity,
-    NewFact, Provenance, Receipt, Standing,
+    Edge, EdgeShape, EntityId, FactAddress, MemoryError, NewEntity, Provenance, Receipt, Standing,
 };
 use jojobot_domain::teaching::testing::contract as teachings;
 
@@ -564,10 +543,7 @@ async fn an_entity_keeps_its_badge_through_every_rewrite() {
         .writes
         .update_entity(
             &alpha,
-            EntityPatch {
-                name: Some("Badge Alpha, renamed".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Badge Alpha, renamed".into())),
         )
         .await
         .expect("update_entity ok")
@@ -768,12 +744,14 @@ async fn a_merge_that_would_leave_a_bot_above_itself_is_refused_in_every_shape()
         for (bot, manager) in reports {
             memory
                 .writes
-                .capture(memory::state(NewFact {
-                    fields: [("reports_to".to_string(), (*manager).to_string())]
-                        .into_iter()
-                        .collect(),
-                    ..NewFact::about(EntityId((*bot).into()), "reports up", date(2026, 8, 1))
-                }))
+                .capture(memory::state(
+                    build_new_fact(EntityId((*bot).into()), "reports up", date(2026, 8, 1))
+                        .with_fields(
+                            [("reports_to".to_string(), (*manager).to_string())]
+                                .into_iter()
+                                .collect(),
+                        ),
+                ))
                 .await
                 .expect("capture ok")
                 .written()
@@ -914,7 +892,7 @@ async fn the_substrate_keeps_what_a_correction_overwrote() {
 
     let claim = memory
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             subject.clone(),
             "was at the fair",
             date(2026, 8, 10),
@@ -925,7 +903,7 @@ async fn the_substrate_keeps_what_a_correction_overwrote() {
         .expect("the guard waves it through");
     let alone_claim = memory
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             untouched.clone(),
             "stayed home",
             date(2026, 8, 10),
@@ -939,11 +917,9 @@ async fn the_substrate_keeps_what_a_correction_overwrote() {
         .writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                content: Some("was never at the fair".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("was never at the fair".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -1072,15 +1048,16 @@ async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_follows_a_renam
     }
     memory
         .writes
-        .capture(memory::state(NewFact {
-            fields: [
-                ("blocks".to_string(), target.to_string()),
-                ("waits_on".to_string(), format!("{target}, {other}")),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(holder.clone(), "waits on two things", date(2026, 8, 1))
-        }))
+        .capture(memory::state(
+            build_new_fact(holder.clone(), "waits on two things", date(2026, 8, 1)).with_fields(
+                [
+                    ("blocks".to_string(), target.to_string()),
+                    ("waits_on".to_string(), format!("{target}, {other}")),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -1149,7 +1126,7 @@ async fn a_receipt_a_claim_settled_with_is_read_back_from_the_state() {
         .expect("nothing collides with it");
     let claim = memory
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             subject.clone(),
             "the bike has two locks",
             date(2026, 10, 1),
@@ -1171,11 +1148,9 @@ async fn a_receipt_a_claim_settled_with_is_read_back_from_the_state() {
         .writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                standing: Some(Standing::Settled),
-                receipt: Some(Receipt::Check("counted the locks".into())),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_standing(Some(Standing::Settled))
+                .with_receipt(Some(Receipt::Check("counted the locks".into()))),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -1193,10 +1168,7 @@ async fn a_receipt_a_claim_settled_with_is_read_back_from_the_state() {
         .writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                receipt: Some(confirmed.clone()),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_receipt(Some(confirmed.clone())),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -1211,7 +1183,7 @@ async fn a_receipt_a_claim_settled_with_is_read_back_from_the_state() {
 /// no member.
 #[tokio::test]
 async fn a_member_named_by_its_number_is_read_through_the_fold() {
-    use jojobot_domain::memory::{NewEntity, NewFact};
+    use jojobot_domain::memory::NewEntity;
     let pool = shared_database("numberedread")
         .await
         .expect("a database of this case's own");
@@ -1233,10 +1205,10 @@ async fn a_member_named_by_its_number_is_read_through_the_fold() {
         .expect("not blocked");
     folded
         .writes
-        .capture(memory::state(NewFact {
-            fields: [("numbers_by".to_string(), "number".to_string())].into(),
-            ..NewFact::about(collection.clone(), "numbers its members", date(2026, 5, 1))
-        }))
+        .capture(memory::state(
+            build_new_fact(collection.clone(), "numbers its members", date(2026, 5, 1))
+                .with_fields([("numbers_by".to_string(), "number".to_string())].into()),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -1258,14 +1230,15 @@ async fn a_member_named_by_its_number_is_read_through_the_fold() {
             .expect("not blocked");
         folded
             .writes
-            .capture(memory::state(NewFact {
-                fields: [
-                    ("number".to_string(), number.to_string()),
-                    ("title".to_string(), name.to_string()),
-                ]
-                .into(),
-                ..NewFact::about(member, format!("number {number}"), date(2026, 5, 1))
-            }))
+            .capture(memory::state(
+                build_new_fact(member, format!("number {number}"), date(2026, 5, 1)).with_fields(
+                    [
+                        ("number".to_string(), number.to_string()),
+                        ("title".to_string(), name.to_string()),
+                    ]
+                    .into(),
+                ),
+            ))
             .await
             .expect("capture ok")
             .written()
@@ -1311,12 +1284,14 @@ async fn two_writes_of_one_number_at_once_land_one_and_refuse_the_other_naming_i
         .expect("not blocked");
     folded
         .writes
-        .capture(memory::state(NewFact {
-            fields: [("numbers_by".to_string(), "number".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(collection.clone(), "numbers its members", date(2026, 5, 1))
-        }))
+        .capture(memory::state(
+            build_new_fact(collection.clone(), "numbers its members", date(2026, 5, 1))
+                .with_fields(
+                    [("numbers_by".to_string(), "number".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -1376,12 +1351,13 @@ async fn two_writes_of_one_number_at_once_land_one_and_refuse_the_other_naming_i
     }
     let write = |id: &EntityId, number: &str| {
         let folded = folded.clone();
-        let fact = memory::state(NewFact {
-            fields: [("number".to_string(), number.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(id.clone(), format!("takes {number}"), date(2026, 5, 2))
-        });
+        let fact = memory::state(
+            build_new_fact(id.clone(), format!("takes {number}"), date(2026, 5, 2)).with_fields(
+                [("number".to_string(), number.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        );
         async move { folded.writes.capture(fact).await }
     };
     let (first, second, third) = tokio::join!(
@@ -1444,10 +1420,10 @@ async fn a_write_keeps_its_references_and_marks_in_the_state() {
     }
     let claim = memory
         .writes
-        .capture(NewFact {
-            refs: vec![pointed.clone()],
-            ..NewFact::about(subject, "points at someone", date(2026, 5, 1))
-        })
+        .capture(
+            build_new_fact(subject, "points at someone", date(2026, 5, 1))
+                .with_refs(vec![pointed.clone()]),
+        )
         .await
         .expect("the claim is written")
         .written()
@@ -1619,7 +1595,7 @@ async fn an_edit_does_not_re_stamp_the_claims_own_moment() {
         .expect("the guard waves it through");
     let claim = memory
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             subject.clone(),
             "was at the fair",
             date(2026, 8, 10),
@@ -1648,11 +1624,9 @@ async fn an_edit_does_not_re_stamp_the_claims_own_moment() {
         .writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                content: Some("was never at the fair".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("was never at the fair".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -1690,13 +1664,17 @@ async fn a_folded_values_backing_carries_the_note_its_record_carries() {
         .written()
         .expect("the guard waves it through");
 
-    let with_a_note = memory::state(NewFact {
-        details: Some("exact day not given, approximated as mid-summer".into()),
-        fields: [("moved_in".to_string(), "2026-08-15".to_string())]
-            .into_iter()
-            .collect(),
-        ..NewFact::about(subject.clone(), "when they moved in", date(2026, 8, 15))
-    });
+    let with_a_note = memory::state(
+        build_new_fact(subject.clone(), "when they moved in", date(2026, 8, 15))
+            .with_details(Some(
+                "exact day not given, approximated as mid-summer".into(),
+            ))
+            .with_fields(
+                [("moved_in".to_string(), "2026-08-15".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+    );
     memory
         .writes
         .capture(with_a_note)
@@ -1705,12 +1683,13 @@ async fn a_folded_values_backing_carries_the_note_its_record_carries() {
         .written()
         .expect("the guard waves it through");
 
-    let plain = memory::state(NewFact {
-        fields: [("rent".to_string(), "950".to_string())]
-            .into_iter()
-            .collect(),
-        ..NewFact::about(subject.clone(), "what the rent is", date(2026, 8, 15))
-    });
+    let plain = memory::state(
+        build_new_fact(subject.clone(), "what the rent is", date(2026, 8, 15)).with_fields(
+            [("rent".to_string(), "950".to_string())]
+                .into_iter()
+                .collect(),
+        ),
+    );
     memory
         .writes
         .capture(plain)
@@ -1776,7 +1755,7 @@ async fn a_store_acting_out_a_day_stamps_that_day() {
         .expect("the guard waves it through");
     let claim = memory
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             subject.clone(),
             "ate an apple",
             date(2026, 6, 1),
@@ -1845,7 +1824,7 @@ async fn a_memory_with_gamma() -> (TestStore, jojobot_domain::log::claims::Reads
 async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
     use jojobot_domain::memory::filter::Test;
     use jojobot_domain::memory::testing::holding_by_reading;
-    use jojobot_domain::memory::{Guarded, NewEntity, NewFact};
+    use jojobot_domain::memory::{Guarded, NewEntity};
     use jojobot_domain::session::role_write::RoleWrite;
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
@@ -1906,10 +1885,10 @@ async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
     };
     let claim = memory
         .writes
-        .capture(memory::state(NewFact {
-            fields: fields_at(t0),
-            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
-        }))
+        .capture(memory::state(
+            build_new_fact(role.clone(), "delta claims the role", date(2026, 9, 1))
+                .with_fields(fields_at(t0)),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -2083,16 +2062,14 @@ impl LeaseWorld {
     }
 
     async fn claim(&mut self, slug: &str, at: jiff::Timestamp) {
-        use jojobot_domain::memory::NewFact;
-
         let role = EntityId(format!("role:{slug}"));
         let fact = self
             .folded
             .writes
-            .capture(memory::state(NewFact {
-                fields: Self::lease(at),
-                ..NewFact::about(role, "delta claims the role", date(2026, 9, 1))
-            }))
+            .capture(memory::state(
+                build_new_fact(role, "delta claims the role", date(2026, 9, 1))
+                    .with_fields(Self::lease(at)),
+            ))
             .await
             .expect("capture ok")
             .written()
@@ -2178,7 +2155,7 @@ async fn a_renewal_older_than_the_survivors_claim_does_not_override_it_in_a_merg
 /// home holds it. The first is read off the State, the last off the home's table.
 #[tokio::test]
 async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
-    use jojobot_domain::memory::{Guarded, NewEntity, NewFact};
+    use jojobot_domain::memory::{Guarded, NewEntity};
     use jojobot_domain::session::role_write::RoleWrite;
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
@@ -2220,11 +2197,13 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
             (ROLE_CLAIMED_AT.to_string(), at.to_string()),
         ])
     };
-    let claim = as_the_engine(memory.writes.capture(NewFact {
-        fields: fields_at(t0),
-        derived: fields_at(t0).into_keys().collect(),
-        ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
-    }))
+    let claim = as_the_engine(
+        memory.writes.capture(
+            build_new_fact(role.clone(), "delta claims the role", date(2026, 9, 1))
+                .with_fields(fields_at(t0))
+                .with_derived(fields_at(t0).into_keys().collect()),
+        ),
+    )
     .await
     .expect("capture ok")
     .written()
@@ -2376,17 +2355,18 @@ async fn a_field_write_joins_its_holder_to_each_target_and_referring_to_reads_th
     }
     let held = memory
         .writes
-        .capture(memory::state(NewFact {
-            fields: [
-                ("blocks".to_string(), alpha.to_string()),
-                ("waits_on".to_string(), format!("{alpha}, {beta}")),
-                ("friends".to_string(), beta.to_string()),
-                ("note".to_string(), "only words".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(holder.clone(), "waits on two things", date(2026, 8, 1))
-        }))
+        .capture(memory::state(
+            build_new_fact(holder.clone(), "waits on two things", date(2026, 8, 1)).with_fields(
+                [
+                    ("blocks".to_string(), alpha.to_string()),
+                    ("waits_on".to_string(), format!("{alpha}, {beta}")),
+                    ("friends".to_string(), beta.to_string()),
+                    ("note".to_string(), "only words".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -2466,12 +2446,13 @@ async fn a_merge_carries_the_links_of_the_folded_thing_to_the_survivor() {
     }
     memory
         .writes
-        .capture(memory::state(NewFact {
-            fields: [("blocks".to_string(), alpha.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(duplicate.clone(), "waits on alpha", date(2026, 8, 1))
-        }))
+        .capture(memory::state(
+            build_new_fact(duplicate.clone(), "waits on alpha", date(2026, 8, 1)).with_fields(
+                [("blocks".to_string(), alpha.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -2560,12 +2541,13 @@ async fn a_merge_of_two_things_holding_the_same_key_keeps_both_writes() {
     ] {
         memory
             .writes
-            .capture(memory::state(NewFact {
-                fields: [("status".to_string(), value.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(id.clone(), "where it stands", date(2026, 8, day))
-            }))
+            .capture(memory::state(
+                build_new_fact(id.clone(), "where it stands", date(2026, 8, day)).with_fields(
+                    [("status".to_string(), value.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ))
             .await
             .expect("capture ok")
             .written()
@@ -2638,12 +2620,13 @@ async fn latest_write_wins(survivor_day: i8, duplicate_day: i8, holds: &str) {
     let write_status = async |memory: &TestStore, id: &EntityId, value: &str| {
         memory
             .writes
-            .capture(memory::state(NewFact {
-                fields: [("status".to_string(), value.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(id.clone(), "where it stands", date(2026, 8, 1))
-            }))
+            .capture(memory::state(
+                build_new_fact(id.clone(), "where it stands", date(2026, 8, 1)).with_fields(
+                    [("status".to_string(), value.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ))
             .await
             .expect("capture ok")
             .written()
@@ -2744,12 +2727,13 @@ async fn a_merge_places_a_keys_writes_by_the_stamp_the_store_gave_them() {
         for (id, value) in writers {
             memory
                 .writes
-                .capture(memory::state(NewFact {
-                    fields: [("status".to_string(), value.to_string())]
-                        .into_iter()
-                        .collect(),
-                    ..NewFact::about(id.clone(), "where it stands", date(2026, 8, 1))
-                }))
+                .capture(memory::state(
+                    build_new_fact(id.clone(), "where it stands", date(2026, 8, 1)).with_fields(
+                        [("status".to_string(), value.to_string())]
+                            .into_iter()
+                            .collect(),
+                    ),
+                ))
                 .await
                 .expect("capture ok")
                 .written()
@@ -2825,12 +2809,13 @@ async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_
     for (id, day) in [(&survivor, 1), (&duplicate, 2)] {
         memory
             .writes
-            .capture(memory::state(NewFact {
-                fields: [("blocks".to_string(), alpha.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(id.clone(), "waits on alpha", date(2026, 8, day))
-            }))
+            .capture(memory::state(
+                build_new_fact(id.clone(), "waits on alpha", date(2026, 8, day)).with_fields(
+                    [("blocks".to_string(), alpha.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ))
             .await
             .expect("capture ok")
             .written()
@@ -2921,10 +2906,10 @@ async fn dolt_keeps_the_session_that_wrote_a_claim_and_holds_a_rewrite_to_it() {
         ))
         .await
         .expect("the person is added");
-    let written_in = |session: Option<&str>, provenance: Provenance, words: &str| NewFact {
-        provenance,
-        session: session.map(str::to_string),
-        ..NewFact::about(home.clone(), words, date(2026, 7, 1))
+    let written_in = |session: Option<&str>, provenance: Provenance, words: &str| {
+        build_new_fact(home.clone(), words, date(2026, 7, 1))
+            .with_provenance(provenance)
+            .with_session(session.map(str::to_string))
     };
     let mut claims = Vec::new();
     for fact in [
@@ -2942,11 +2927,11 @@ async fn dolt_keeps_the_session_that_wrote_a_claim_and_holds_a_rewrite_to_it() {
         );
     }
     let caller = EntityId("bot:sigma".into());
-    let rewrite = |session: &str| FactPatch {
-        content: Some("prefers coffee".to_string()),
-        provenance: Some(Provenance::Testimony),
-        session: Some(session.to_string()),
-        ..Default::default()
+    let rewrite = |session: &str| {
+        build_fact_patch()
+            .with_content(Some("prefers coffee".to_string()))
+            .with_provenance(Some(Provenance::Testimony))
+            .with_session(Some(session.to_string()))
     };
     let refused = contract
         .update_fact(&claims[0].address(), rewrite("session-b"), &caller)
@@ -2959,11 +2944,9 @@ async fn dolt_keeps_the_session_that_wrote_a_claim_and_holds_a_rewrite_to_it() {
     contract
         .update_fact(
             &claims[0].address(),
-            FactPatch {
-                content: Some("prefers green tea".to_string()),
-                session: Some("session-a".to_string()),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("prefers green tea".to_string()))
+                .with_session(Some("session-a".to_string())),
             &caller,
         )
         .await
@@ -3091,12 +3074,12 @@ async fn dolt_keeps_the_bag_each_write_was_made_under() {
         keys.iter().map(|k| k.to_string()).collect()
     };
     let claim = contract
-        .capture(NewFact {
-            fields: pairs(&[("own_key", "o"), ("set_key", "s")]),
-            sets: named(&["set_key"]),
-            session: Some("session-bags".to_string()),
-            ..NewFact::about(thing.clone(), "one call, two bags", date(2026, 9, 1))
-        })
+        .capture(
+            build_new_fact(thing.clone(), "one call, two bags", date(2026, 9, 1))
+                .with_fields(pairs(&[("own_key", "o"), ("set_key", "s")]))
+                .with_sets(named(&["set_key"]))
+                .with_session(Some("session-bags".to_string())),
+        )
         .await
         .expect("capture ok")
         .written()
@@ -3116,13 +3099,11 @@ async fn dolt_keeps_the_bag_each_write_was_made_under() {
         contract
             .update_fact(
                 &claim.address(),
-                FactPatch {
-                    fields,
-                    sets,
-                    clear_fields: clear,
-                    session: Some("session-bags".to_string()),
-                    ..Default::default()
-                },
+                build_fact_patch()
+                    .with_fields(fields)
+                    .with_sets(sets)
+                    .with_clear_fields(clear)
+                    .with_session(Some("session-bags".to_string())),
                 &caller,
             )
             .await
@@ -3203,8 +3184,8 @@ async fn the_operators_name_on_a_supplied_record_reads_and_screens_over_the_real
 #[tokio::test]
 async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_store() {
     use jojobot_adapters::testing::overlay_contract::supplied;
+    use jojobot_domain::memory::MemoryError;
     use jojobot_domain::memory::owned::OVERLAY_NAME;
-    use jojobot_domain::memory::{EntityPatch, MemoryError};
 
     let pool = shared_database("overlay_keys_refused")
         .await
@@ -3214,7 +3195,7 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
     let served = jojobot_adapters::testing::TestStore::knowing(&pool, supplied()).await;
     let id = EntityId("view:loops".into());
     let sneaking = || {
-        let mut fact = NewFact::about(id.clone(), "a name", jiff::civil::date(2026, 10, 12));
+        let mut fact = build_new_fact(id.clone(), "a name", jiff::civil::date(2026, 10, 12));
         fact.fields
             .insert(OVERLAY_NAME.to_string(), "Sneaked".to_string());
         fact.sets.insert(OVERLAY_NAME.to_string());
@@ -3234,7 +3215,7 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
     assert!(matches!(
         served
             .writes
-            .update_entity_with_claim(&id, EntityPatch::default(), sneaking())
+            .update_entity_with_claim(&id, build_entity_patch(), sneaking())
             .await,
         Err(MemoryError::InvalidFact(_))
     ));
@@ -3243,7 +3224,7 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
     // claim alike.
     let ordinary = served
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             id.clone(),
             "an ordinary claim",
             jiff::civil::date(2026, 10, 12),
@@ -3253,7 +3234,7 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
         .written()
         .expect("nothing blocks it");
     let caller = EntityId("bot:sigma".into());
-    let mut patch = jojobot_domain::memory::FactPatch::default();
+    let mut patch = build_fact_patch();
     patch
         .fields
         .insert(OVERLAY_NAME.to_string(), "Sneaked".to_string());
@@ -3264,7 +3245,7 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
             .await,
         Err(MemoryError::InvalidFact(_))
     ));
-    let mut clearing = jojobot_domain::memory::FactPatch::default();
+    let mut clearing = build_fact_patch();
     clearing.clear_fields.push(OVERLAY_NAME.to_string());
     assert!(matches!(
         served
@@ -3302,7 +3283,6 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
 #[tokio::test]
 async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_top() {
     use jojobot_adapters::testing::overlay_contract::{shipped_record_as, supplied};
-    use jojobot_domain::memory::EntityPatch;
 
     let pool = shared_database("overlay_upgrade")
         .await
@@ -3326,10 +3306,7 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
         .writes
         .update_entity(
             &named,
-            EntityPatch {
-                name: Some("Weekly rounds".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Weekly rounds".into())),
         )
         .await
         .expect("the operator names it")
@@ -3382,7 +3359,6 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
 #[tokio::test]
 async fn a_sets_only_edit_of_a_still_supplied_record_lands_over_the_real_store() {
     use jojobot_adapters::testing::overlay_contract::supplied;
-    use jojobot_domain::memory::EntityPatch;
 
     let pool = shared_database("overlay_edit")
         .await
@@ -3401,29 +3377,29 @@ async fn a_sets_only_edit_of_a_still_supplied_record_lands_over_the_real_store()
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log_supplying(&pool, &provisions).await;
     let served = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
     let handle = EntityId("view:loops".into());
-    let claim = jojobot_domain::memory::NewFact {
-        sets: ["note_9".to_string()].into(),
-        verb_labels: [
+    let claim = build_new_fact(
+        handle.clone(),
+        "Set note_9 on @view:loops.",
+        date(2026, 11, 9),
+    )
+    .with_sets(["note_9".to_string()].into())
+    .with_verb_labels(
+        [
             jojobot_domain::memory::review::SETTINGS_RECORD.to_string(),
             jojobot_domain::memory::review::REVIEW_MARK.to_string(),
         ]
         .into(),
-        fields: jojobot_domain::memory::review::settings_fields(
-            [("note_9".to_string(), "kept on top".to_string())].into(),
-        ),
-        ..jojobot_domain::memory::NewFact::about(
-            handle.clone(),
-            "Set note_9 on @view:loops.",
-            date(2026, 11, 9),
-        )
-    };
+    )
+    .with_fields(jojobot_domain::memory::review::settings_fields(
+        [("note_9".to_string(), "kept on top".to_string())].into(),
+    ));
     let job =
         || jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator);
     let (_, landed) = jojobot_domain::log::claims::job::within(
         job(),
         served
             .writes
-            .update_entity_with_claim(&handle, EntityPatch::default(), claim.clone()),
+            .update_entity_with_claim(&handle, build_entity_patch(), claim.clone()),
     )
     .await
     .expect("the edit answers")
@@ -3497,11 +3473,9 @@ async fn a_name_and_aliases_set_on_a_supplied_record_are_served_back_over_the_re
         an_operator_job(),
         served.writes.update_entity(
             &handle,
-            EntityPatch {
-                name: Some("Weekly rounds".into()),
-                aliases: Some(vec!["rounds".into()]),
-                ..Default::default()
-            },
+            build_entity_patch()
+                .with_name(Some("Weekly rounds".into()))
+                .with_aliases(Some(vec!["rounds".into()])),
         ),
     )
     .await
@@ -3547,11 +3521,11 @@ async fn a_claim_captured_on_a_supplied_record_is_read_back_over_the_real_store(
 
     let landed = jojobot_domain::log::claims::job::within(
         an_operator_job(),
-        served.writes.capture(NewFact {
-            sets: ["answer_9".to_string()].into(),
-            fields: [("answer_9".to_string(), "kept on top".to_string())].into(),
-            ..NewFact::about(handle.clone(), "an answer", date(2026, 11, 9))
-        }),
+        served.writes.capture(
+            build_new_fact(handle.clone(), "an answer", date(2026, 11, 9))
+                .with_sets(["answer_9".to_string()].into())
+                .with_fields([("answer_9".to_string(), "kept on top".to_string())].into()),
+        ),
     )
     .await
     .expect("the capture answers")
@@ -3595,7 +3569,7 @@ async fn a_claim_that_points_at_a_supplied_record_is_read_back_by_handle_over_th
 
     let source = jojobot_domain::log::claims::job::within(
         an_operator_job(),
-        served.writes.capture(NewFact::about(
+        served.writes.capture(build_new_fact(
             target.clone(),
             "the claim it comes from",
             date(2026, 11, 9),
@@ -3607,15 +3581,15 @@ async fn a_claim_that_points_at_a_supplied_record_is_read_back_by_handle_over_th
     .expect("nothing blocks the first capture");
     let pointing = jojobot_domain::log::claims::job::within(
         an_operator_job(),
-        served.writes.capture(NewFact {
-            edge: Some(Edge {
-                shape: EdgeShape::About,
-                object: target.clone(),
-            }),
-            refs: vec![target.clone()],
-            derived_from: Some(FactAddress::new(target.clone(), source.id.clone())),
-            ..NewFact::about(from.clone(), "points at the other view", date(2026, 11, 9))
-        }),
+        served.writes.capture(
+            build_new_fact(from.clone(), "points at the other view", date(2026, 11, 9))
+                .with_edge(Some(Edge {
+                    shape: EdgeShape::About,
+                    object: target.clone(),
+                }))
+                .with_refs(vec![target.clone()])
+                .with_derived_from(Some(FactAddress::new(target.clone(), source.id.clone()))),
+        ),
     )
     .await
     .expect("the second capture answers")
@@ -3662,21 +3636,21 @@ async fn a_legacy_write_naming_a_supplied_record_files_its_pointers_on_its_ident
     let loops = EntityId("view:loops".into());
     let holder = EntityId("work:contract-links-alpha".into());
 
-    let first = NewFact {
-        edge: Some(Edge {
-            shape: EdgeShape::About,
-            object: loops.clone(),
-        }),
-        refs: vec![loops.clone()],
-        fields: [("blocks".to_string(), loops.to_string())]
+    let first = build_new_fact(
+        holder.clone(),
+        "keeps an eye on the loops",
+        date(2026, 11, 9),
+    )
+    .with_edge(Some(Edge {
+        shape: EdgeShape::About,
+        object: loops.clone(),
+    }))
+    .with_refs(vec![loops.clone()])
+    .with_fields(
+        [("blocks".to_string(), loops.to_string())]
             .into_iter()
             .collect(),
-        ..NewFact::about(
-            holder.clone(),
-            "keeps an eye on the loops",
-            date(2026, 11, 9),
-        )
-    };
+    );
     let (_, landed) = jojobot_domain::log::claims::job::within(
         an_operator_job(),
         served.writes.add_entity_with_first_claim(
@@ -3794,13 +3768,13 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
             .expect("not blocked");
     }
     let milhouse = EntityId("bot:milhouse".into());
-    let thought = |on: &EntityId, by: &str| NewFact {
-        edge: Some(Edge::new(
-            EdgeShape::Connection,
-            EntityId("thing:the-fern".into()),
-        )),
-        written_by_bot: Some(EntityId(by.into())),
-        ..NewFact::about(on.clone(), "the fern needs water", date(2026, 10, 1))
+    let thought = |on: &EntityId, by: &str| {
+        build_new_fact(on.clone(), "the fern needs water", date(2026, 10, 1))
+            .with_edge(Some(Edge::new(
+                EdgeShape::Connection,
+                EntityId("thing:the-fern".into()),
+            )))
+            .with_written_by_bot(Some(EntityId(by.into())))
     };
     let own = writer
         .writes
@@ -3872,7 +3846,7 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
 /// `merged`, the role is first merged into another renewed once, and the survivor's
 /// lease is the one compared.
 async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
-    use jojobot_domain::memory::{Guarded, NewEntity, NewFact};
+    use jojobot_domain::memory::{Guarded, NewEntity};
     use jojobot_domain::session::role_write::RoleWrite;
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
@@ -3920,13 +3894,13 @@ async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
             .expect("not blocked");
         let claim = folded
             .writes
-            .capture(memory::state(NewFact {
-                fields: std::collections::BTreeMap::from([
-                    (ROLE_HOLDER.to_string(), "delta".to_string()),
-                    (ROLE_CLAIMED_AT.to_string(), t0.to_string()),
-                ]),
-                ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
-            }))
+            .capture(memory::state(
+                build_new_fact(role.clone(), "delta claims the role", date(2026, 9, 1))
+                    .with_fields(std::collections::BTreeMap::from([
+                        (ROLE_HOLDER.to_string(), "delta".to_string()),
+                        (ROLE_CLAIMED_AT.to_string(), t0.to_string()),
+                    ])),
+            ))
             .await
             .expect("capture ok")
             .written()
@@ -4283,20 +4257,21 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
     let lisa = EntityId("bot:lisa".into());
     jojobot_adapters::testing::start_run(&memory.writer(), "sa01", "bot:milhouse").await;
     jojobot_adapters::testing::start_run(&memory.writer(), "sb01", "bot:lisa").await;
-    let thought = |on: &EntityId, to: &str, words: &str, run: Option<&str>| NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, EntityId(to.into()))),
-        session: run.map(str::to_string),
-        ..NewFact::about(on.clone(), words, date(2026, 10, 1))
+    let thought = |on: &EntityId, to: &str, words: &str, run: Option<&str>| {
+        build_new_fact(on.clone(), words, date(2026, 10, 1))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, EntityId(to.into()))))
+            .with_session(run.map(str::to_string))
     };
 
     memory
         .writes
-        .capture(memory::state(NewFact {
-            fields: [("thought_capacity".to_string(), "2".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(milhouse.clone(), "capacity is two", date(2026, 10, 1))
-        }))
+        .capture(memory::state(
+            build_new_fact(milhouse.clone(), "capacity is two", date(2026, 10, 1)).with_fields(
+                [("thought_capacity".to_string(), "2".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("captured")
         .written()
@@ -4317,15 +4292,15 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
     // ── another bot's claim lands in the full room, and takes no seat ────────
     let foreign = memory
         .writes
-        .capture(NewFact {
-            written_by_bot: Some(lisa.clone()),
-            ..thought(
+        .capture(
+            thought(
                 &milhouse,
                 "thing:the-couch",
                 "the couch needs a leg",
                 Some("sb01"),
             )
-        })
+            .with_written_by_bot(Some(lisa.clone())),
+        )
         .await
         .expect("a claim another bot writes is not refused for a full room")
         .written()
@@ -4395,12 +4370,10 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         .writes
         .update_fact(
             &FactAddress::new(milhouse.clone(), foreign.id.clone()),
-            FactPatch {
-                content: Some("the couch needs a new leg".into()),
-                provenance: Some(Provenance::Inference),
-                session: Some("sa01".into()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_content(Some("the couch needs a new leg".into()))
+                .with_provenance(Some(Provenance::Inference))
+                .with_session(Some("sa01".into())),
             &lisa,
         )
         .await
@@ -4504,10 +4477,10 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
     let thread = EntityId("thread:milhouse-moves".into());
     jojobot_adapters::testing::start_run(&memory.writer(), "sa01", "bot:milhouse").await;
     jojobot_adapters::testing::start_run(&memory.writer(), "sb01", "bot:lisa").await;
-    let points_at_the_thread = |words: &str, run: &str| NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, thread.clone())),
-        session: Some(run.to_string()),
-        ..NewFact::about(milhouse.clone(), words, date(2026, 10, 1))
+    let points_at_the_thread = |words: &str, run: &str| {
+        build_new_fact(milhouse.clone(), words, date(2026, 10, 1))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, thread.clone())))
+            .with_session(Some(run.to_string()))
     };
 
     // lisa's claim on milhouse is judged by its run, which is lisa's: milhouse writes nothing here.

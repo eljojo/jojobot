@@ -12,6 +12,7 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_domain::memory::{EntityId, FactPatch, Guarded, NewEntity, NewFact};
+use jojobot_domain::testing::*;
 
 #[path = "support/fold_image_log.rs"]
 mod fold_image_log;
@@ -203,29 +204,32 @@ async fn renewal(
     let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
         + jiff::SignedDuration::from_secs(60);
     let claimed = writes
-        .capture(computed(NewFact {
-            fields: role_fields("delta", t0),
-            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 7, 1))
-        }))
+        .capture(computed(
+            build_new_fact(role.clone(), "delta claims the role", date(2026, 7, 1))
+                .with_fields(role_fields("delta", t0)),
+        ))
         .await
         .expect("capture")
         .written()
         .expect("not blocked");
     let renewing = |at, extra: FactPatch| {
-        computed_patch(FactPatch {
-            fields: role_fields("delta", at)
-                .into_iter()
-                .chain(extra.fields.clone())
-                .collect(),
-            role_move: Some(jojobot_domain::session::RoleMove {
-                kind: jojobot_domain::session::RoleMoveKind::Renew,
-                role: role.slug().to_string(),
-                claimant: "delta".to_string(),
-            }),
-            ..extra
-        })
+        computed_patch(
+            extra
+                .clone()
+                .with_fields(
+                    role_fields("delta", at)
+                        .into_iter()
+                        .chain(extra.fields.clone())
+                        .collect(),
+                )
+                .with_role_move(Some(jojobot_domain::session::RoleMove {
+                    kind: jojobot_domain::session::RoleMoveKind::Renew,
+                    role: role.slug().to_string(),
+                    claimant: "delta".to_string(),
+                })),
+        )
     };
-    let plain = FactPatch::default();
+    let plain = build_fact_patch();
 
     // The claim's own words ride in the renewal.
     let at = t0 + jiff::SignedDuration::from_mins(5);
@@ -234,10 +238,9 @@ async fn renewal(
             &claimed.address(),
             renewing(
                 at,
-                FactPatch {
-                    details: Some("renewed with a note".to_string()),
-                    ..plain.clone()
-                },
+                plain
+                    .clone()
+                    .with_details(Some("renewed with a note".to_string())),
             ),
             &bot,
         )
@@ -271,12 +274,13 @@ async fn renewal(
             &claimed.address(),
             renewing(
                 at,
-                computed_patch(FactPatch {
-                    fields: [("agent".to_string(), "an-agent-id".to_string())]
-                        .into_iter()
-                        .collect(),
-                    ..plain.clone()
-                }),
+                computed_patch(
+                    plain.clone().with_fields(
+                        [("agent".to_string(), "an-agent-id".to_string())]
+                            .into_iter()
+                            .collect(),
+                    ),
+                ),
             ),
             &bot,
         )

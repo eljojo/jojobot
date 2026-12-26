@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use jojobot_domain::memory::{
-    EntityId, Fact, FactAddress,
+    EntityId, FactAddress,
     types::{self, DeclaredType},
 };
 

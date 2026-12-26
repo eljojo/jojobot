@@ -13,7 +13,7 @@ impl Story {
     ) -> String {
         use jojobot_domain::log::RecordId;
         use jojobot_domain::log::claims::import::live;
-        use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId};
+        use jojobot_domain::log::claims::{ClaimEvent, FieldValue, KeyId};
         use jojobot_domain::memory::WriteClass;
 
         let harness = &self
@@ -42,15 +42,13 @@ impl Story {
         let mut events = vec![live(
             ClaimEvent::RecordCreated {
                 record: record.clone(),
-                claim: ClaimBody {
-                    inserted_at: Some(at),
-                    ..ClaimBody::about(
-                        label.clone(),
-                        home.clone(),
-                        content,
-                        jiff::civil::date(2026, 10, 20),
-                    )
-                },
+                claim: build_claim_body(
+                    label.clone(),
+                    home.clone(),
+                    content,
+                    jiff::civil::date(2026, 10, 20),
+                )
+                .with_inserted_at(Some(at)),
             },
             at,
             None,

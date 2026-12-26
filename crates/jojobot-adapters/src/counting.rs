@@ -148,6 +148,7 @@ mod tests {
     use super::*;
     use crate::testing::log_harness::LogHarness;
     use jojobot_domain::log::sessions::call_counts;
+    use jojobot_domain::testing::*;
     use jojobot_domain::usage::CallOutcome;
     use std::sync::Arc;
 
@@ -277,7 +278,7 @@ mod tests {
             RunId,
             sessions::{Begin, served_days},
         };
-        use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+        use jojobot_domain::memory::{EntityId, NewEntity};
         let world = LogHarness::boot(&Default::default(), &[]).await;
         let instance = EntityId("topic:instance".into());
         let bot = EntityId("bot:otto".into());
@@ -303,7 +304,7 @@ mod tests {
             clock.now() > answered_at,
             "the flush is after the answer's midnight"
         );
-        let mut frame = NewFact::about(instance.clone(), "Use the instance frame", answered_on);
+        let mut frame = build_new_fact(instance.clone(), "Use the instance frame", answered_on);
         frame.fields.insert("timezone".into(), "Etc/GMT+5".into());
         frame.sets.insert("timezone".into());
         world

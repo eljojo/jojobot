@@ -12,6 +12,7 @@
 //! that landed publishes what it touched into the harness's writer, so an index built
 //! by [`LogHarness::indexed`] reads a moved thing again.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
@@ -473,23 +474,21 @@ impl LogHarness {
         content: &str,
     ) {
         use jojobot_domain::log::RecordId;
-        use jojobot_domain::log::claims::ClaimBody;
+
         use jojobot_domain::memory::{Provenance, Standing};
 
         let home = self
             .read_claims(|state| state.wearer_of(folded.as_str()).cloned())
             .unwrap_or_else(|| panic!("{folded} was worn by an object the State holds"));
         let at = self.clock.now();
-        let claim = ClaimBody {
-            provenance: Provenance::Testimony,
-            standing: Standing::Settled,
-            ..ClaimBody::about(
-                "f100",
-                home.clone(),
-                content,
-                self.clock.today_in(&jiff::tz::TimeZone::UTC),
-            )
-        };
+        let claim = build_claim_body(
+            "f100",
+            home.clone(),
+            content,
+            self.clock.today_in(&jiff::tz::TimeZone::UTC),
+        )
+        .with_provenance(Provenance::Testimony)
+        .with_standing(Standing::Settled);
         let record = RecordId(format!("{}/f100", home.0));
         self.submit_events(vec![jojobot_domain::log::claims::import::live(
             ClaimEvent::RecordCreated { record, claim },
@@ -515,7 +514,7 @@ impl LogHarness {
         value: &str,
         points_at: Option<&jojobot_domain::memory::EntityId>,
     ) {
-        use jojobot_domain::log::claims::{ClaimBody, FieldValue, KeyId};
+        use jojobot_domain::log::claims::{FieldValue, KeyId};
         use jojobot_domain::log::{ObjectId, RecordId};
         use jojobot_domain::memory::{Provenance, Standing, WriteClass};
 
@@ -529,16 +528,14 @@ impl LogHarness {
             self.clock.now().as_nanosecond()
         ));
         let at = self.clock.now();
-        let claim = ClaimBody {
-            provenance: Provenance::Testimony,
-            standing: Standing::Settled,
-            ..ClaimBody::about(
-                format!("planted-{key}"),
-                home.clone(),
-                content,
-                self.clock.today_in(&jiff::tz::TimeZone::UTC),
-            )
-        };
+        let claim = build_claim_body(
+            format!("planted-{key}"),
+            home.clone(),
+            content,
+            self.clock.today_in(&jiff::tz::TimeZone::UTC),
+        )
+        .with_provenance(Provenance::Testimony)
+        .with_standing(Standing::Settled);
         let live = |event| jojobot_domain::log::claims::import::live(event, at, None);
         self.submit_events(vec![
             live(ClaimEvent::RecordCreated {
@@ -634,7 +631,7 @@ mod tests {
     use jojobot_domain::log::claims::ClaimEvent;
     use jojobot_domain::memory::MemoryError;
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity};
 
     use super::*;
 
@@ -654,7 +651,7 @@ mod tests {
             .expect("the entity is not blocked");
         harness
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 homer.clone(),
                 "likes donuts",
                 jiff::civil::date(2026, 11, 25),
@@ -694,7 +691,7 @@ mod tests {
             .written()
             .expect("the entity is not blocked");
         let claim = || {
-            NewFact::about(
+            build_new_fact(
                 homer.clone(),
                 "likes donuts",
                 jiff::civil::date(2026, 11, 25),
@@ -747,7 +744,7 @@ mod tests {
                 .expect("the entity is not blocked");
         }
         let naming = |operator: &str| {
-            let mut naming = NewFact::about(
+            let mut naming = build_new_fact(
                 instance.clone(),
                 "who the operator is",
                 jiff::civil::date(2026, 3, 4),
@@ -1221,14 +1218,14 @@ mod tests {
     async fn retracting_the_newer_write_of_a_key_brings_the_older_back() {
         let harness = LogHarness::boot(&Provisions::default(), &[]).await;
         let lisa = a_person_and_a_writer(&harness, "person:lisa", "Lisa").await;
-        let nickname = |value: &str| NewFact {
-            sets: ["nickname".to_string()].into(),
-            fields: [("nickname".to_string(), value.to_string())].into(),
-            ..NewFact::about(
+        let nickname = |value: &str| {
+            build_new_fact(
                 lisa.clone(),
                 format!("called {value}"),
                 jiff::civil::date(2026, 9, 1),
             )
+            .with_sets(["nickname".to_string()].into())
+            .with_fields([("nickname".to_string(), value.to_string())].into())
         };
         harness
             .writes
@@ -1424,11 +1421,11 @@ mod tests {
         // Ralph holds a field whose value is Lisa's handle, so he holds her name.
         harness
             .writes
-            .capture(NewFact {
-                sets: ["likes".to_string()].into(),
-                fields: [("likes".to_string(), lisa.to_string())].into(),
-                ..NewFact::about(ralph.clone(), "likes her", jiff::civil::date(2026, 9, 1))
-            })
+            .capture(
+                build_new_fact(ralph.clone(), "likes her", jiff::civil::date(2026, 9, 1))
+                    .with_sets(["likes".to_string()].into())
+                    .with_fields([("likes".to_string(), lisa.to_string())].into()),
+            )
             .await
             .expect("captured")
             .written()
@@ -1504,11 +1501,11 @@ mod tests {
         for (count, said) in [("1", "one donut"), ("2", "two donuts")] {
             harness
                 .writes
-                .capture(NewFact {
-                    sets: ["donuts".to_string()].into(),
-                    fields: [("donuts".to_string(), count.to_string())].into(),
-                    ..NewFact::about(lisa.clone(), said, jiff::civil::date(2026, 9, 1))
-                })
+                .capture(
+                    build_new_fact(lisa.clone(), said, jiff::civil::date(2026, 9, 1))
+                        .with_sets(["donuts".to_string()].into())
+                        .with_fields([("donuts".to_string(), count.to_string())].into()),
+                )
                 .await
                 .expect("the claim lands");
         }

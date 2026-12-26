@@ -12,7 +12,8 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database, shared_database};
 use jojobot_domain::memory::testing::contract as memory;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
 const MARK: &str = "@#";
 
@@ -120,10 +121,10 @@ async fn link_rule_leftovers_declarations_keep_rows_across_two_store_restarts() 
     for owner in [&holder, &other] {
         let fact = memory
             .writes
-            .capture(memory::state(NewFact {
-                fields: [("labels".into(), value.clone())].into_iter().collect(),
-                ..NewFact::about(owner.clone(), "keeps the links", date(2026, 8, 1))
-            }))
+            .capture(memory::state(
+                build_new_fact(owner.clone(), "keeps the links", date(2026, 8, 1))
+                    .with_fields([("labels".into(), value.clone())].into_iter().collect()),
+            ))
             .await
             .unwrap()
             .written()
@@ -215,10 +216,10 @@ async fn marked_engine_accounts_keep_their_rows_without_linking_or_warning() {
         .unwrap();
     world
         .writes
-        .capture(memory::state(NewFact {
-            fields: [("owner_of".into(), survivor.to_string())].into(),
-            ..NewFact::about(holder.clone(), "names the survivor", date(2026, 8, 3))
-        }))
+        .capture(memory::state(
+            build_new_fact(holder.clone(), "names the survivor", date(2026, 8, 3))
+                .with_fields([("owner_of".into(), survivor.to_string())].into()),
+        ))
         .await
         .unwrap()
         .written()
@@ -316,15 +317,16 @@ async fn written_world(
 async fn a_mixed_list_links_its_handle_and_a_later_declaration_moves_no_link() {
     let (_pool, writes, reads, [holder, alpha, beta]) = written_world("links-by-mark-write").await;
     let held = writes
-        .capture(NewFact {
-            fields: [
-                ("labels".to_string(), format!("kitchen, {alpha}")),
-                ("note".to_string(), "only words".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(holder.clone(), "worded loosely", date(2026, 8, 1))
-        })
+        .capture(
+            build_new_fact(holder.clone(), "worded loosely", date(2026, 8, 1)).with_fields(
+                [
+                    ("labels".to_string(), format!("kitchen, {alpha}")),
+                    ("note".to_string(), "only words".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        )
         .await
         .expect("capture ok")
         .written()
@@ -392,10 +394,10 @@ async fn a_bare_id_under_a_declared_key_links_at_the_write() {
         })
         .expect("the target key reads");
     let held = writes
-        .capture(NewFact {
-            fields: [("friends".to_string(), alpha_badge)].into_iter().collect(),
-            ..NewFact::about(holder.clone(), "names a thing by its id", date(2026, 8, 1))
-        })
+        .capture(
+            build_new_fact(holder.clone(), "names a thing by its id", date(2026, 8, 1))
+                .with_fields([("friends".to_string(), alpha_badge)].into_iter().collect()),
+        )
         .await
         .expect("capture ok")
         .written()

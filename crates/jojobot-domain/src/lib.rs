@@ -21,6 +21,8 @@ pub mod recurrence;
 pub mod request;
 pub mod session;
 pub mod teaching;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod text;
 pub mod trust;
 pub mod usage;

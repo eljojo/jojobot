@@ -8,6 +8,7 @@ use super::support::{capture, ensure};
 use super::*;
 use crate::actor::Actor;
 use crate::app::{AppId, AppStamp};
+use crate::testing::*;
 use std::collections::BTreeMap;
 
 fn stamp() -> AppStamp {
@@ -38,13 +39,11 @@ async fn key_history(store: &LogMemory) {
     ensure(store, &bot).await;
     let claim = capture(
         store,
-        NewFact {
-            fields: staged("draft"),
-            sets: ["stage".to_string()].into(),
-            session: Some("kwyj".to_string()),
-            written_by_bot: Some(bot.clone()),
-            ..NewFact::about(thing.clone(), "the stage of the edict", date(2026, 10, 1))
-        },
+        build_new_fact(thing.clone(), "the stage of the edict", date(2026, 10, 1))
+            .with_fields(staged("draft"))
+            .with_sets(["stage".to_string()].into())
+            .with_session(Some("kwyj".to_string()))
+            .with_written_by_bot(Some(bot.clone())),
     )
     .await;
     // **The edit is made by the bot the run belongs to**, as every edit is, and a
@@ -52,12 +51,10 @@ async fn key_history(store: &LogMemory) {
     store
         .update_fact(
             &claim.address(),
-            FactPatch {
-                fields: staged("final"),
-                sets: ["stage".to_string()].into(),
-                session: Some("cnf1".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_fields(staged("final"))
+                .with_sets(["stage".to_string()].into())
+                .with_session(Some("cnf1".to_string())),
             &bot,
         )
         .await
@@ -66,16 +63,14 @@ async fn key_history(store: &LogMemory) {
         .expect("the guard must not block the edit");
     capture(
         store,
-        NewFact {
-            fields: BTreeMap::from([
+        build_new_fact(thing.clone(), "the edict was deployed", date(2026, 10, 2))
+            .with_fields(BTreeMap::from([
                 ("stage".to_string(), "deployed".to_string()),
                 ("read_from".to_string(), "springfield-ci".to_string()),
-            ]),
-            sets: ["stage".to_string()].into(),
-            app_stamp: Some(stamp()),
-            provenance: Provenance::Observation,
-            ..NewFact::about(thing.clone(), "the edict was deployed", date(2026, 10, 2))
-        },
+            ]))
+            .with_sets(["stage".to_string()].into())
+            .with_app_stamp(Some(stamp()))
+            .with_provenance(Provenance::Observation),
     )
     .await;
 

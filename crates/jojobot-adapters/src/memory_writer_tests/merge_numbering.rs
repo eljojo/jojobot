@@ -152,21 +152,24 @@ async fn a_request_and_two_notes_that_each_change_its_spec(
     };
     capture(
         store,
-        state(NewFact {
-            fields: fields(&[(jojobot_domain::memory::REPORTS_TO, manager.as_str())]),
-            ..NewFact::about(
+        state(
+            build_new_fact(
                 target.clone(),
                 "target reports to manager",
                 date(2026, 10, 1),
             )
-        }),
+            .with_fields(fields(&[(
+                jojobot_domain::memory::REPORTS_TO,
+                manager.as_str(),
+            )])),
+        ),
     )
     .await;
     let spec = |subject: &EntityId, pairs: &[(&str, &str)], day: i8| {
-        let mut fact = state(NewFact {
-            fields: fields(pairs),
-            ..NewFact::about(subject.clone(), "a spec", date(2026, 10, day))
-        });
+        let mut fact = state(
+            build_new_fact(subject.clone(), "a spec", date(2026, 10, day))
+                .with_fields(fields(pairs)),
+        );
         if subject == &request {
             fact.derived.insert(GENERATION.to_string());
         }

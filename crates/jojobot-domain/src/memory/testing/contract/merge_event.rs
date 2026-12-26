@@ -8,6 +8,7 @@
 
 use super::support::{add, capture, other_caller};
 use super::*;
+use crate::testing::*;
 
 /// One boy folded into another, with two claims on the folded one and one on
 /// the survivor, so both sides own an `f1`. Returns `(survivor, folded, [the
@@ -41,7 +42,7 @@ async fn fold_one_into_the_other(
     .await;
     capture(
         store,
-        NewFact::about(
+        build_new_fact(
             survivor.clone(),
             "keeps a cobalt notebook",
             date(2026, 6, 1),
@@ -53,7 +54,7 @@ async fn fold_one_into_the_other(
         moved.push(
             capture(
                 store,
-                NewFact::about(folded.clone(), content, date(2026, 6, 2)),
+                build_new_fact(folded.clone(), content, date(2026, 6, 2)),
             )
             .await,
         );
@@ -73,10 +74,8 @@ async fn fold_one_into_the_other(
     .await;
     capture(
         store,
-        NewFact {
-            derived_from: Some(moved[0].address()),
-            ..NewFact::about(onlooker, "so the school bus waits", date(2026, 6, 2))
-        },
+        build_new_fact(onlooker, "so the school bus waits", date(2026, 6, 2))
+            .with_derived_from(Some(moved[0].address())),
     )
     .await;
     store
@@ -247,11 +246,9 @@ pub async fn an_address_from_before_a_merge_still_names_its_claim(store: &LogMem
     store
         .update_fact(
             &old_first,
-            FactPatch {
-                content: Some("skates to the old school".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("skates to the old school".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &other_caller(),
         )
         .await
@@ -429,7 +426,7 @@ pub async fn a_chain_of_sixty_five_merges_loses_no_claim(store: &LogMemory) {
     }
     let made = capture(
         store,
-        NewFact::about(chain[0].clone(), "keeps a long ledger", date(2026, 6, 1)),
+        build_new_fact(chain[0].clone(), "keeps a long ledger", date(2026, 6, 1)),
     )
     .await;
     for pair in chain.windows(2) {
@@ -489,11 +486,9 @@ pub async fn merged_testimony_is_rewritten_only_by_the_session_that_made_it(stor
     }
     let said = capture(
         store,
-        NewFact {
-            provenance: Provenance::Testimony,
-            session: Some("session-a".to_string()),
-            ..NewFact::about(folded.clone(), "prefers tea", date(2026, 6, 2))
-        },
+        build_new_fact(folded.clone(), "prefers tea", date(2026, 6, 2))
+            .with_provenance(Provenance::Testimony)
+            .with_session(Some("session-a".to_string())),
     )
     .await;
     store
@@ -512,11 +507,11 @@ pub async fn merged_testimony_is_rewritten_only_by_the_session_that_made_it(stor
         .await
         .expect("reads")
         .expect("the claim moved with the merge");
-    let rewrite = |session: &str, words: &str| FactPatch {
-        content: Some(words.to_string()),
-        provenance: Some(Provenance::Testimony),
-        session: Some(session.to_string()),
-        ..Default::default()
+    let rewrite = |session: &str, words: &str| {
+        build_fact_patch()
+            .with_content(Some(words.to_string()))
+            .with_provenance(Some(Provenance::Testimony))
+            .with_session(Some(session.to_string()))
     };
 
     let refused = store
@@ -565,11 +560,9 @@ pub async fn a_key_only_the_folded_thing_wrote_has_a_trail_on_the_survivor(store
     for (about, key, value) in [(&survivor, "size", "big"), (&folded, "colour", "red")] {
         capture(
             store,
-            NewFact {
-                fields: [(key.to_string(), value.to_string())].into_iter().collect(),
-                sets: [key.to_string()].into_iter().collect(),
-                ..NewFact::about(about.clone(), format!("is {value}"), date(2026, 6, 2))
-            },
+            build_new_fact(about.clone(), format!("is {value}"), date(2026, 6, 2))
+                .with_fields([(key.to_string(), value.to_string())].into_iter().collect())
+                .with_sets([key.to_string()].into_iter().collect()),
         )
         .await;
     }

@@ -4,6 +4,7 @@ use crate::testing::overlay_contract::{shipped_record, supplied};
 use jiff::civil::{Date, date};
 use jojobot_domain::memory::owned::{Provision, Provisions};
 use jojobot_domain::memory::*;
+use jojobot_domain::testing::*;
 use std::collections::BTreeMap;
 const CORE: &str = "You answer in one line unless asked otherwise.";
 async fn fresh(supply: &Provisions) -> LogHarness {
@@ -249,7 +250,7 @@ async fn an_edit_that_only_sets_lands_on_a_supplied_record_and_one_that_changes_
     let over = resupply(fresh(&supplied.clone()).await, supplied).await;
     let id = EntityId("view:loops".into());
     let claim = |content: &str, key: &str| {
-        let mut fact = NewFact::about(id.clone(), content, Date::constant(2026, 10, 12));
+        let mut fact = build_new_fact(id.clone(), content, Date::constant(2026, 10, 12));
         fact.fields
             .insert(key.to_string(), "kept on top".to_string());
         fact.sets.insert(key.to_string());
@@ -258,7 +259,7 @@ async fn an_edit_that_only_sets_lands_on_a_supplied_record_and_one_that_changes_
 
     let landed = over
         .writes
-        .update_entity_with_claim(&id, EntityPatch::default(), claim("a note", "note"))
+        .update_entity_with_claim(&id, build_entity_patch(), claim("a note", "note"))
         .await
         .expect("a sets-only edit of a supplied record answers");
     match landed {
@@ -290,10 +291,7 @@ async fn an_edit_that_only_sets_lands_on_a_supplied_record_and_one_that_changes_
         .writes
         .update_entity_with_claim(
             &id,
-            EntityPatch {
-                source: Some("the operator".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_source(Some("the operator".into())),
             claim("another note", "other"),
         )
         .await
@@ -312,8 +310,8 @@ async fn an_edit_that_only_sets_lands_on_a_supplied_record_and_one_that_changes_
         .writes
         .update_entity_with_claim(
             &id,
-            EntityPatch::default(),
-            NewFact::about(
+            build_entity_patch(),
+            build_new_fact(
                 EntityId("view:ready".into()),
                 "about another record",
                 Date::constant(2026, 10, 12),
@@ -348,13 +346,7 @@ async fn the_operators_name_faces_the_screen_and_source_and_crm_stay_the_builds(
     let id = EntityId("view:loops".into());
     let taken = over
         .writes
-        .update_entity(
-            &id,
-            EntityPatch {
-                name: Some("The week".into()),
-                ..Default::default()
-            },
-        )
+        .update_entity(&id, build_entity_patch().with_name(Some("The week".into())))
         .await
         .expect("a refusal is an answer");
     let Guarded::Blocked { candidates, .. } = taken else {
@@ -374,14 +366,8 @@ async fn the_operators_name_faces_the_screen_and_source_and_crm_stay_the_builds(
     assert!(over.reads.recall(&id).expect("recall").is_empty());
 
     for patch in [
-        EntityPatch {
-            source: Some("the operator".into()),
-            ..Default::default()
-        },
-        EntityPatch {
-            crm: Some("card-1".into()),
-            ..Default::default()
-        },
+        build_entity_patch().with_source(Some("the operator".into())),
+        build_entity_patch().with_crm(Some("card-1".into())),
     ] {
         let refused = over
             .writes
@@ -500,19 +486,21 @@ async fn stored_over_supplied() -> LogHarness {
         .expect("nothing shipped it yet");
     store
         .writes
-        .capture(state(NewFact {
-            fields: [
-                ("selects".to_string(), "work".to_string()),
-                ("where".to_string(), "status = now".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(
+        .capture(state(
+            build_new_fact(
                 board,
                 "what the operator selects",
                 Date::constant(2026, 6, 2),
             )
-        }))
+            .with_fields(
+                [
+                    ("selects".to_string(), "work".to_string()),
+                    ("where".to_string(), "status = now".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ))
         .await
         .expect("the operator's keys land")
         .written()
@@ -610,10 +598,7 @@ async fn a_stored_row_at_a_supplied_handle_takes_edit_rename_archive_and_restore
         .writes
         .update_entity(
             &board,
-            EntityPatch {
-                name: Some("Mine, edited".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Mine, edited".into())),
         )
         .await
         .expect("the edit reaches the store");
@@ -709,11 +694,8 @@ async fn a_stored_row_at_a_supplied_handle_merges_and_takes_a_named_edit_with_a_
         .writes
         .update_entity_with_claim(
             &board,
-            EntityPatch {
-                name: Some("Mine again".into()),
-                ..Default::default()
-            },
-            NewFact::about(
+            build_entity_patch().with_name(Some("Mine again".into())),
+            build_new_fact(
                 board.clone(),
                 "renamed by hand",
                 Date::constant(2026, 6, 14),
@@ -758,19 +740,21 @@ async fn a_supplied_field_default_sits_under_what_the_operator_wrote() {
     );
 
     over.writes
-        .capture(state(NewFact {
-            fields: [(
-                "one_liner".to_string(),
-                "Files the weekly note.".to_string(),
-            )]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(
+        .capture(state(
+            build_new_fact(
                 bot.clone(),
                 "gamma's own one-liner",
                 Date::constant(2026, 4, 18),
             )
-        }))
+            .with_fields(
+                [(
+                    "one_liner".to_string(),
+                    "Files the weekly note.".to_string(),
+                )]
+                .into_iter()
+                .collect(),
+            ),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -835,19 +819,21 @@ async fn a_scan_carries_a_supplied_field_default_under_what_the_operator_wrote()
     }
 
     over.writes
-        .capture(state(NewFact {
-            fields: [(
-                "one_liner".to_string(),
-                "Files the weekly note.".to_string(),
-            )]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(
+        .capture(state(
+            build_new_fact(
                 bot.clone(),
                 "gamma's own one-liner",
                 Date::constant(2026, 4, 18),
             )
-        }))
+            .with_fields(
+                [(
+                    "one_liner".to_string(),
+                    "Files the weekly note.".to_string(),
+                )]
+                .into_iter()
+                .collect(),
+            ),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -904,14 +890,14 @@ async fn an_echoed_default_is_named_and_frozen_while_an_unwritten_key_still_foll
     );
 
     over.writes
-        .capture(state(NewFact {
-            fields: sent,
-            ..NewFact::about(
+        .capture(state(
+            build_new_fact(
                 bot.clone(),
                 "gamma's own fields, one of them a deliberate match on today's default",
                 Date::constant(2026, 4, 18),
             )
-        }))
+            .with_fields(sent),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -1071,7 +1057,7 @@ async fn a_key_set_on_a_supplied_record_scans_beside_the_fields_the_build_ships(
     let supplied_id = EntityId("view:loops".into());
 
     for subject in [&stored_id, &supplied_id] {
-        let mut fact = NewFact::about(
+        let mut fact = build_new_fact(
             subject.clone(),
             "a measurement",
             jiff::civil::date(2026, 10, 12),
@@ -1159,7 +1145,7 @@ async fn a_claim_on_a_supplied_or_stored_record_takes_new_words() {
     for record in [EntityId("view:loops".into()), stored] {
         let written = over
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 record.clone(),
                 "before the edit",
                 date(2026, 5, 22),
@@ -1172,11 +1158,9 @@ async fn a_claim_on_a_supplied_or_stored_record_takes_new_words() {
             .writes
             .update_fact(
                 &written.address(),
-                FactPatch {
-                    content: Some("after the edit".to_string()),
-                    provenance: Some(Provenance::Inference),
-                    ..Default::default()
-                },
+                build_fact_patch()
+                    .with_content(Some("after the edit".to_string()))
+                    .with_provenance(Some(Provenance::Inference)),
                 &other_caller(),
             )
             .await
@@ -1213,7 +1197,7 @@ async fn a_stored_row_under_a_supplied_handle_stays_one_document_with_its_claims
         .expect("nothing shipped it yet");
     let claim = store
         .writes
-        .capture(state(NewFact::about(
+        .capture(state(build_new_fact(
             shipped.clone(),
             "a stored zarbleflux habit",
             jiff::civil::date(2026, 6, 2),
@@ -1293,7 +1277,7 @@ async fn the_claim_beside_a_retraction_cannot_set_the_overlay_keys() {
     ] {
         let made = store
             .writes
-            .capture(NewFact::about(id.clone(), words, day))
+            .capture(build_new_fact(id.clone(), words, day))
             .await
             .expect("a claim lands")
             .written()
@@ -1302,7 +1286,7 @@ async fn the_claim_beside_a_retraction_cannot_set_the_overlay_keys() {
     }
     let over = resupply(store, Provisions::new(vec![shipped_record("loops")])).await;
     let beside = |words: &str, overlay: bool| {
-        let mut claim = NewFact::about(id.clone(), words, day);
+        let mut claim = build_new_fact(id.clone(), words, day);
         if overlay {
             claim.fields.insert(keys.to_string(), "Sneaked".to_string());
             claim.sets.insert(keys.to_string());
@@ -1355,7 +1339,7 @@ async fn the_claim_beside_a_retraction_cannot_set_the_overlay_keys() {
 /// overlay key is the case left. Sabotage: commit the edit before the overlay-key refusal.
 #[tokio::test]
 async fn the_claim_beside_an_edit_cannot_set_the_overlay_keys() {
-    use jojobot_domain::memory::{FactPatch, FactStatus};
+    use jojobot_domain::memory::FactStatus;
     let keys = jojobot_domain::memory::owned::OVERLAY_NAME;
     let id = EntityId("thing:merge-kept".into());
     let day = Date::constant(2026, 6, 13);
@@ -1381,7 +1365,7 @@ async fn the_claim_beside_an_edit_cannot_set_the_overlay_keys() {
     ] {
         let made = store
             .writes
-            .capture(NewFact::about(id.clone(), words, day))
+            .capture(build_new_fact(id.clone(), words, day))
             .await
             .expect("a claim lands")
             .written()
@@ -1389,7 +1373,7 @@ async fn the_claim_beside_an_edit_cannot_set_the_overlay_keys() {
         addresses.push(made.address());
     }
     let over = resupply(store, Provisions::new(vec![shipped_record("loops")])).await;
-    let mut patch = FactPatch::default();
+    let mut patch = build_fact_patch();
     patch.fields.insert(keys.to_string(), "Sneaked".to_string());
     let edit_patch = over.writes.update_fact(&addresses[2], patch, &caller).await;
     assert!(
@@ -1416,11 +1400,9 @@ async fn overlay_names(over: &LogHarness) {
         .writes
         .update_entity(
             &id,
-            EntityPatch {
-                name: Some("Weekly rounds".into()),
-                aliases: Some(vec!["Rounds".into()]),
-                ..Default::default()
-            },
+            build_entity_patch()
+                .with_name(Some("Weekly rounds".into()))
+                .with_aliases(Some(vec!["Rounds".into()])),
         )
         .await
         .expect("a name and aliases on a supplied record answer");
@@ -1511,10 +1493,7 @@ async fn overlay_names(over: &LogHarness) {
         .writes
         .update_entity(
             &EntityId("view:my-week".into()),
-            EntityPatch {
-                name: Some("Rounds".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Rounds".into())),
         )
         .await
         .expect("an edit answers");
@@ -1527,10 +1506,7 @@ async fn overlay_names(over: &LogHarness) {
     over.writes
         .update_entity(
             &id,
-            EntityPatch {
-                name: Some("Rounds weekly".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Rounds weekly".into())),
         )
         .await
         .expect("answers")
@@ -1562,13 +1538,15 @@ async fn own_fields_stay_while_settings_and_computed_keys_reach(store: &LogHarne
     };
     let claim = capture(
         store,
-        NewFact {
-            fields: pairs(&[("own_key", "o"), ("set_key", "s"), ("computed_key", "c")]),
-            sets: named(&["set_key"]),
-            derived: named(&["computed_key"]),
-            session: Some("session-stays".to_string()),
-            ..NewFact::about(thing.clone(), "three keys, three ways", date(2026, 9, 1))
-        },
+        build_new_fact(thing.clone(), "three keys, three ways", date(2026, 9, 1))
+            .with_fields(pairs(&[
+                ("own_key", "o"),
+                ("set_key", "s"),
+                ("computed_key", "c"),
+            ]))
+            .with_sets(named(&["set_key"]))
+            .with_derived(named(&["computed_key"]))
+            .with_session(Some("session-stays".to_string())),
     )
     .await;
     let held = store.reads.fields(&thing).expect("fields read");
@@ -1593,12 +1571,10 @@ async fn own_fields_stay_while_settings_and_computed_keys_reach(store: &LogHarne
         .writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                fields: pairs(&[("own_key", "o2"), ("computed_key", "c2")]),
-                derived: named(&["computed_key"]),
-                session: Some("session-stays".to_string()),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_fields(pairs(&[("own_key", "o2"), ("computed_key", "c2")]))
+                .with_derived(named(&["computed_key"]))
+                .with_session(Some("session-stays".to_string())),
             &other_caller(),
         )
         .await
@@ -1632,7 +1608,7 @@ async fn a_claim_on_a_supplied_record_is_in_its_one_document(served: &LogHarness
     .await;
     let about_shipped = capture(
         served,
-        state(NewFact::about(
+        state(build_new_fact(
             shipped.clone(),
             "read at dawn, a zarbleflux habit",
             date(2026, 6, 2),
@@ -1641,7 +1617,7 @@ async fn a_claim_on_a_supplied_record_is_in_its_one_document(served: &LogHarness
     .await;
     let about_person = capture(
         served,
-        state(NewFact::about(
+        state(build_new_fact(
             person.clone(),
             "keeps a quuxwort jar",
             date(2026, 6, 2),
@@ -1775,17 +1751,15 @@ async fn every_claim_write_screens_overlay_keys() {
         for (id, name) in [(&kept, "merge-kept"), (&thread, "contract-deploys")] {
             add(&store, NewEntity::new(id.clone(), name, "the operator")).await;
         }
-        let original = capture(&store, NewFact::about(kept.clone(), "original", day)).await;
+        let original = capture(&store, build_new_fact(kept.clone(), "original", day)).await;
         let over = resupply(store, Provisions::new(vec![shipped_record("loops")])).await;
-        let plain = NewFact::about(kept.clone(), "beside", day);
+        let plain = build_new_fact(kept.clone(), "beside", day);
         let mut claim = plain.clone();
         claim.fields.insert(OVERLAY_NAME.into(), "Sneaked".into());
         claim.sets.insert(OVERLAY_NAME.into());
-        let patch = FactPatch {
-            fields: claim.fields.clone(),
-            sets: claim.sets.clone(),
-            ..FactPatch::default()
-        };
+        let patch = build_fact_patch()
+            .with_fields(claim.fields.clone())
+            .with_sets(claim.sets.clone());
         let address = original.address();
 
         let refused = match route {
@@ -1798,7 +1772,7 @@ async fn every_claim_write_screens_overlay_keys() {
             }
             "update_entity_with_claim" => over
                 .writes
-                .update_entity_with_claim(&kept, EntityPatch::default(), claim)
+                .update_entity_with_claim(&kept, build_entity_patch(), claim)
                 .await
                 .map(|_| ()),
             "capture" => over.writes.capture(claim).await.map(|_| ()),
@@ -1847,7 +1821,7 @@ async fn every_claim_write_screens_overlay_keys() {
             }
             "update_entity_with_claim" => {
                 over.writes
-                    .update_entity_with_claim(&kept, EntityPatch::default(), plain.clone())
+                    .update_entity_with_claim(&kept, build_entity_patch(), plain.clone())
                     .await
                     .expect("plain companion passes")
                     .written()
@@ -1865,10 +1839,7 @@ async fn every_claim_write_screens_overlay_keys() {
                 over.writes
                     .update_fact(
                         &address,
-                        FactPatch {
-                            content: Some("beside".into()),
-                            ..FactPatch::default()
-                        },
+                        build_fact_patch().with_content(Some("beside".into())),
                         &caller,
                     )
                     .await

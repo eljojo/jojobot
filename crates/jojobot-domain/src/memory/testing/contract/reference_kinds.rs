@@ -6,15 +6,14 @@
 use super::support::{capture, ensure};
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 use std::collections::BTreeMap;
 
 /// A work item's claim that sets one key to one handle.
 fn sets_key(work: &EntityId, key: &str, value: &str) -> NewFact {
-    NewFact {
-        fields: BTreeMap::from([(key.to_string(), value.to_string())]),
-        sets: [key.to_string()].into(),
-        ..NewFact::about(work.clone(), "waiting on something", date(2026, 11, 2))
-    }
+    build_new_fact(work.clone(), "waiting on something", date(2026, 11, 2))
+        .with_fields(BTreeMap::from([(key.to_string(), value.to_string())]))
+        .with_sets([key.to_string()].into())
 }
 
 /// **A work handle under `waiting_on` is refused and the refusal names the key

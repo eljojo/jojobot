@@ -6,6 +6,7 @@
 
 use super::support::{capture, ensure, state, state_patch};
 use super::*;
+use crate::testing::*;
 use std::collections::BTreeMap;
 
 const KEY: &str = "contract_link_tags";
@@ -32,10 +33,10 @@ async fn written(
 ) -> String {
     capture(
         store,
-        state(NewFact {
-            fields: BTreeMap::from([(key.to_string(), value)]),
-            ..NewFact::about(holder.clone(), said, date(2026, 8, 2))
-        }),
+        state(
+            build_new_fact(holder.clone(), said, date(2026, 8, 2))
+                .with_fields(BTreeMap::from([(key.to_string(), value)])),
+        ),
     )
     .await
     .address()
@@ -150,14 +151,12 @@ pub async fn an_edit_decides_links_at_the_write_as_a_capture_does(store: &LogMem
         (true, "contract_link_edited_sets"),
     ] {
         let two = format!("kitchen, {second}, {first}, kitchen");
-        let fact = NewFact {
-            fields: BTreeMap::from([(key.into(), two.clone())]),
-            ..NewFact::about(
-                holder.clone(),
-                format!("mixed links in {key}"),
-                date(2026, 8, 2),
-            )
-        };
+        let fact = build_new_fact(
+            holder.clone(),
+            format!("mixed links in {key}"),
+            date(2026, 8, 2),
+        )
+        .with_fields(BTreeMap::from([(key.into(), two.clone())]));
         let fact = if sets { state(fact) } else { fact };
         let written = store.capture(fact).await.unwrap().written().unwrap();
         let address = written.address();
@@ -181,14 +180,12 @@ pub async fn an_edit_decides_links_at_the_write_as_a_capture_does(store: &LogMem
         assert_eq!(captured.sets.contains(key), sets);
 
         let missing = format!("kitchen, {second}, {nobody}, {first}");
-        let fact = NewFact {
-            fields: BTreeMap::from([(key.into(), missing.clone())]),
-            ..NewFact::about(
-                holder.clone(),
-                "a mixed capture that cannot land",
-                date(2026, 8, 2),
-            )
-        };
+        let fact = build_new_fact(
+            holder.clone(),
+            "a mixed capture that cannot land",
+            date(2026, 8, 2),
+        )
+        .with_fields(BTreeMap::from([(key.into(), missing.clone())]));
         let fact = if sets { state(fact) } else { fact };
         let refused = store.capture(fact).await.unwrap();
         assert!(
@@ -202,10 +199,7 @@ pub async fn an_edit_decides_links_at_the_write_as_a_capture_does(store: &LogMem
         );
 
         let edited = format!("pantry, {first}, {second}, pantry");
-        let patch = FactPatch {
-            fields: BTreeMap::from([(key.into(), edited.clone())]),
-            ..Default::default()
-        };
+        let patch = build_fact_patch().with_fields(BTreeMap::from([(key.into(), edited.clone())]));
         let patch = if sets { state_patch(patch) } else { patch };
         store
             .update_fact(&address, patch, &super::support::other_caller())
@@ -227,10 +221,7 @@ pub async fn an_edit_decides_links_at_the_write_as_a_capture_does(store: &LogMem
         if sets {
             assert_eq!(store.fields(&holder).await.unwrap().get(key), Some(&edited));
         }
-        let patch = FactPatch {
-            fields: BTreeMap::from([(key.into(), missing)]),
-            ..Default::default()
-        };
+        let patch = build_fact_patch().with_fields(BTreeMap::from([(key.into(), missing)]));
         let patch = if sets { state_patch(patch) } else { patch };
         let refused = store
             .update_fact(&address, patch, &super::support::other_caller())
@@ -325,12 +316,13 @@ pub async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &LogMemory
     store
         .update_fact(
             &address,
-            state_patch(FactPatch {
-                fields: [(KEY.into(), format!("pantry, {old}, pantry, {survivor}"))]
-                    .into_iter()
-                    .collect(),
-                ..Default::default()
-            }),
+            state_patch(
+                build_fact_patch().with_fields(
+                    [(KEY.into(), format!("pantry, {old}, pantry, {survivor}"))]
+                        .into_iter()
+                        .collect(),
+                ),
+            ),
             &super::support::other_caller(),
         )
         .await
@@ -497,12 +489,13 @@ pub async fn a_bare_id_links_only_under_a_declared_reference_key(store: &LogMemo
     let changed = store
         .update_fact(
             &words.address(),
-            state_patch(FactPatch {
-                fields: [("contract_link_by_id".into(), badge)]
-                    .into_iter()
-                    .collect(),
-                ..Default::default()
-            }),
+            state_patch(
+                build_fact_patch().with_fields(
+                    [("contract_link_by_id".into(), badge)]
+                        .into_iter()
+                        .collect(),
+                ),
+            ),
             &super::support::other_caller(),
         )
         .await
@@ -564,10 +557,9 @@ pub async fn a_bare_id_links_only_under_a_declared_reference_key(store: &LogMemo
         .find(|fact| fact.address().to_string() == valid)
         .unwrap()
         .address();
-    let patch = state_patch(FactPatch {
-        fields: [("line".into(), "dev7".into())].into_iter().collect(),
-        ..Default::default()
-    });
+    let patch = state_patch(
+        build_fact_patch().with_fields([("line".into(), "dev7".into())].into_iter().collect()),
+    );
     let result = store
         .update_fact(&address, patch, &super::support::other_caller())
         .await;
@@ -578,10 +570,10 @@ pub async fn a_bare_id_links_only_under_a_declared_reference_key(store: &LogMemo
     assert_eq!(store.recall(&holder).await.unwrap(), before);
     assert_eq!(store.fields(&holder).await.unwrap(), fields);
     let result = store
-        .capture(state(NewFact {
-            fields: [("line".into(), "dev7".into())].into_iter().collect(),
-            ..NewFact::about(holder.clone(), "names no line", date(2026, 8, 4))
-        }))
+        .capture(state(
+            build_new_fact(holder.clone(), "names no line", date(2026, 8, 4))
+                .with_fields([("line".into(), "dev7".into())].into_iter().collect()),
+        ))
         .await;
     assert!(
         matches!(&result, Err(MemoryError::InvalidFact(_))),
@@ -599,10 +591,11 @@ pub async fn a_caller_cannot_send_the_mark(store: &LogMemory) {
     let badge = badge_of(store, &first).await;
     let forged = format!("kitchen, {}", crate::memory::marked_stored_handle(&badge));
     let sent = store
-        .capture(state(NewFact {
-            fields: BTreeMap::from([("contract_link_forged".to_string(), forged.clone())]),
-            ..NewFact::about(holder.clone(), "sends a mark", date(2026, 8, 5))
-        }))
+        .capture(state(
+            build_new_fact(holder.clone(), "sends a mark", date(2026, 8, 5)).with_fields(
+                BTreeMap::from([("contract_link_forged".to_string(), forged.clone())]),
+            ),
+        ))
         .await;
     assert!(
         matches!(sent, Err(MemoryError::InvalidFact(_))),
@@ -627,10 +620,10 @@ pub async fn a_caller_cannot_send_the_mark(store: &LogMemory) {
     let edited = store
         .update_fact(
             &address,
-            state_patch(FactPatch {
-                fields: BTreeMap::from([("contract_link_forged".to_string(), forged)]),
-                ..Default::default()
-            }),
+            state_patch(build_fact_patch().with_fields(BTreeMap::from([(
+                "contract_link_forged".to_string(),
+                forged,
+            )]))),
             &super::support::other_caller(),
         )
         .await;

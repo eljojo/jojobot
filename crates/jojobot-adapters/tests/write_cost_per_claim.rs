@@ -11,6 +11,7 @@
 //! for a thing of 48. It prints the table in the boundary log. The second holds
 //! the patched lists to a full ask of the store after each kind of claim write.
 
+use jojobot_domain::testing::*;
 use std::io::Write as _;
 use std::sync::Arc;
 use std::time::Instant;
@@ -22,8 +23,7 @@ use jojobot_adapters::search::IndexedMemory;
 use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, Fact, FactPatch, FactStatus, Guarded, NewEntity, NewFact,
-    Provenance, guard,
+    Edge, EdgeShape, EntityId, Fact, FactStatus, Guarded, NewEntity, NewFact, Provenance, guard,
 };
 
 const CLAIMS: usize = 48;
@@ -137,21 +137,21 @@ async fn put(memory: &jojobot_domain::log::claims::Writes, mut fact: NewFact) ->
 
 /// A claim of `thing` naming `owner`, as the build bots' work items do.
 fn claim(thing: &EntityId, owner: &EntityId, n: usize, anchor: Option<&EntityId>) -> NewFact {
-    NewFact {
-        details: Some(body(n, 0)),
-        edge: anchor.filter(|_| n.is_multiple_of(4)).map(|anchor| Edge {
+    build_new_fact(thing.clone(), body(n, 0), date(2026, 10, 1))
+        .with_details(Some(body(n, 0)))
+        .with_edge(anchor.filter(|_| n.is_multiple_of(4)).map(|anchor| Edge {
             shape: EdgeShape::Connection,
             object: anchor.clone(),
-        }),
-        fields: [
-            (format!("key_{}", n % 6), format!("value {n}")),
-            ("status".to_string(), "now".to_string()),
-            ("owner".to_string(), owner.as_str().to_string()),
-        ]
-        .into_iter()
-        .collect(),
-        ..NewFact::about(thing.clone(), body(n, 0), date(2026, 10, 1))
-    }
+        }))
+        .with_fields(
+            [
+                (format!("key_{}", n % 6), format!("value {n}")),
+                ("status".to_string(), "now".to_string()),
+                ("owner".to_string(), owner.as_str().to_string()),
+            ]
+            .into_iter()
+            .collect(),
+        )
 }
 
 /// **A capture through the fold sends a bounded number of statements, and a few
@@ -394,14 +394,14 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     let moved = writes
         .update_fact(
             &second.address(),
-            FactPatch {
-                sets: ["owner".to_string()].into_iter().collect(),
-                fields: [("owner".to_string(), other.as_str().to_string())]
-                    .into_iter()
-                    .collect(),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_sets(["owner".to_string()].into_iter().collect())
+                .with_fields(
+                    [("owner".to_string(), other.as_str().to_string())]
+                        .into_iter()
+                        .collect(),
+                )
+                .with_provenance(Some(Provenance::Inference)),
             &caller(),
         )
         .await
@@ -412,14 +412,14 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     writes
         .update_fact(
             &second.address(),
-            FactPatch {
-                sets: ["owner".to_string()].into_iter().collect(),
-                fields: [("owner".to_string(), owner.as_str().to_string())]
-                    .into_iter()
-                    .collect(),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_sets(["owner".to_string()].into_iter().collect())
+                .with_fields(
+                    [("owner".to_string(), owner.as_str().to_string())]
+                        .into_iter()
+                        .collect(),
+                )
+                .with_provenance(Some(Provenance::Inference)),
             &caller(),
         )
         .await
@@ -431,10 +431,7 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
     writes
         .update_fact(
             &first.address(),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                ..Default::default()
-            },
+            build_fact_patch().with_status(Some(FactStatus::Archived)),
             &caller(),
         )
         .await

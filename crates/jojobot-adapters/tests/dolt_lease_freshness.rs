@@ -6,9 +6,10 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{booted, shared_database};
 use jojobot_domain::log::claims::lease_home::LeaseHome;
-use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
+use jojobot_domain::testing::*;
 
 fn fields_at(holder: &str, at: jiff::Timestamp) -> std::collections::BTreeMap<String, String> {
     std::collections::BTreeMap::from([
@@ -55,11 +56,11 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
     let claimed = now - jiff::SignedDuration::from_mins(60);
     let renewed_at = now - jiff::SignedDuration::from_mins(5);
     writes
-        .capture(NewFact {
-            fields: fields_at("delta", claimed),
-            derived: fields_at("delta", claimed).into_keys().collect(),
-            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
-        })
+        .capture(
+            build_new_fact(role.clone(), "delta claims the role", date(2026, 9, 1))
+                .with_fields(fields_at("delta", claimed))
+                .with_derived(fields_at("delta", claimed).into_keys().collect()),
+        )
         .await
         .expect("capture ok")
         .written()
@@ -95,11 +96,11 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
     );
 
     let rival = writes
-        .capture(NewFact {
-            fields: fields_at("gamma", now),
-            derived: fields_at("gamma", now).into_keys().collect(),
-            ..NewFact::about(role.clone(), "gamma claims the role", date(2026, 9, 1))
-        })
+        .capture(
+            build_new_fact(role.clone(), "gamma claims the role", date(2026, 9, 1))
+                .with_fields(fields_at("gamma", now))
+                .with_derived(fields_at("gamma", now).into_keys().collect()),
+        )
         .await;
     assert!(
         matches!(rival, Err(MemoryError::RoleTaken { .. })),
@@ -119,15 +120,15 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         .await
         .expect("the home now holds an expired renewal");
     let taken = writes
-        .capture(NewFact {
-            fields: fields_at("gamma", now),
-            derived: fields_at("gamma", now).into_keys().collect(),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 role.clone(),
                 "gamma takes the expired role",
                 date(2026, 9, 1),
             )
-        })
+            .with_fields(fields_at("gamma", now))
+            .with_derived(fields_at("gamma", now).into_keys().collect()),
+        )
         .await
         .expect("the expired lease can be taken")
         .written()
@@ -172,11 +173,11 @@ async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
     let now = jiff::Timestamp::now();
     let claimed = now - jiff::SignedDuration::from_mins(10);
     before_writes
-        .capture(NewFact {
-            fields: fields_at("delta", claimed),
-            derived: fields_at("delta", claimed).into_keys().collect(),
-            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
-        })
+        .capture(
+            build_new_fact(role.clone(), "delta claims the role", date(2026, 9, 1))
+                .with_fields(fields_at("delta", claimed))
+                .with_derived(fields_at("delta", claimed).into_keys().collect()),
+        )
         .await
         .expect("capture ok")
         .written()
@@ -199,11 +200,11 @@ async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
     let after = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
     let after_writes = after.writes.clone();
     let rival = after_writes
-        .capture(NewFact {
-            fields: fields_at("gamma", now),
-            derived: fields_at("gamma", now).into_keys().collect(),
-            ..NewFact::about(role.clone(), "gamma claims the role", date(2026, 9, 1))
-        })
+        .capture(
+            build_new_fact(role.clone(), "gamma claims the role", date(2026, 9, 1))
+                .with_fields(fields_at("gamma", now))
+                .with_derived(fields_at("gamma", now).into_keys().collect()),
+        )
         .await;
     assert!(
         matches!(rival, Err(MemoryError::RoleTaken { .. })),
@@ -250,11 +251,11 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
     let claimed = now - jiff::SignedDuration::from_hours(3);
     let renewed = now - jiff::SignedDuration::from_mins(5);
     before_writes
-        .capture(NewFact {
-            fields: fields_at("delta", claimed),
-            derived: fields_at("delta", claimed).into_keys().collect(),
-            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
-        })
+        .capture(
+            build_new_fact(role.clone(), "delta claims the role", date(2026, 9, 1))
+                .with_fields(fields_at("delta", claimed))
+                .with_derived(fields_at("delta", claimed).into_keys().collect()),
+        )
         .await
         .expect("capture ok")
         .written()
@@ -298,11 +299,11 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
         .await
         .expect("the home is laid over the State");
     let rival = after_writes
-        .capture(NewFact {
-            fields: fields_at("gamma", now),
-            derived: fields_at("gamma", now).into_keys().collect(),
-            ..NewFact::about(role.clone(), "gamma claims the role", date(2026, 9, 1))
-        })
+        .capture(
+            build_new_fact(role.clone(), "gamma claims the role", date(2026, 9, 1))
+                .with_fields(fields_at("gamma", now))
+                .with_derived(fields_at("gamma", now).into_keys().collect()),
+        )
         .await;
     assert!(
         matches!(rival, Err(MemoryError::RoleTaken { .. })),
@@ -345,11 +346,11 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
     let now = jiff::Timestamp::now();
     let claimed = now - jiff::SignedDuration::from_mins(10);
     let claim = memory_writes
-        .capture(NewFact {
-            fields: fields_at("delta", claimed),
-            derived: fields_at("delta", claimed).into_keys().collect(),
-            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
-        })
+        .capture(
+            build_new_fact(role.clone(), "delta claims the role", date(2026, 9, 1))
+                .with_fields(fields_at("delta", claimed))
+                .with_derived(fields_at("delta", claimed).into_keys().collect()),
+        )
         .await
         .expect("capture ok")
         .written()
@@ -412,11 +413,11 @@ async fn a_renewal_on_a_stated_day_is_kept_on_that_day() {
         .expect("not blocked");
     let claimed = clock.now();
     let claim = memory_writes
-        .capture(NewFact {
-            fields: fields_at("delta", claimed),
-            derived: fields_at("delta", claimed).into_keys().collect(),
-            ..NewFact::about(role.clone(), "delta claims the role", day)
-        })
+        .capture(
+            build_new_fact(role.clone(), "delta claims the role", day)
+                .with_fields(fields_at("delta", claimed))
+                .with_derived(fields_at("delta", claimed).into_keys().collect()),
+        )
         .await
         .expect("capture ok")
         .written()
@@ -478,11 +479,14 @@ async fn a_renewal_appends_nothing_to_the_log() {
         .expect("not blocked");
     let now = jiff::Timestamp::now();
     let claim = memory_writes
-        .capture(NewFact {
-            fields: fields_at("delta", now - jiff::SignedDuration::from_mins(10)),
-            derived: fields_at("delta", now).into_keys().collect(),
-            ..NewFact::about(role.clone(), "delta claims the role", date(2026, 9, 1))
-        })
+        .capture(
+            build_new_fact(role.clone(), "delta claims the role", date(2026, 9, 1))
+                .with_fields(fields_at(
+                    "delta",
+                    now - jiff::SignedDuration::from_mins(10),
+                ))
+                .with_derived(fields_at("delta", now).into_keys().collect()),
+        )
         .await
         .expect("capture ok")
         .written()

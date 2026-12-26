@@ -4,13 +4,14 @@
 //! under the same id is a conflict that appends nothing, and a write whose
 //! acknowledgement was lost leaves the id unspent for that call.
 
+use jojobot_domain::testing::*;
 use std::future::Future;
 use std::pin::Pin;
 
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{LogStore, Position};
-use jojobot_domain::memory::{EntityId, EntityPatch, MemoryError, NewEntity};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 use jojobot_domain::request;
 
 use super::Seam;
@@ -165,15 +166,9 @@ fn added(w: &Writes, handle: &str, name: &str) -> Call<'static> {
 fn updated(w: &Writes, handle: &str, name: &str) -> Call<'static> {
     let (w, handle, name) = (w.clone(), id(handle), name.to_string());
     Box::pin(async move {
-        w.update_entity(
-            &handle,
-            EntityPatch {
-                name: Some(name),
-                ..Default::default()
-            },
-        )
-        .await
-        .map(|_| ())
+        w.update_entity(&handle, build_entity_patch().with_name(Some(name)))
+            .await
+            .map(|_| ())
     })
 }
 

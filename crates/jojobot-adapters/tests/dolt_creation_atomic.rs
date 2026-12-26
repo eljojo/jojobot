@@ -6,13 +6,14 @@
 //! thing's row is in it, and asserts the thing is not there afterwards and that
 //! no table holds a row it did not hold before the call.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, NewEntity, Provenance};
 use sqlx::MySqlPool;
 
 #[derive(Clone)]
@@ -78,7 +79,7 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
 
     let eta = EntityId("work:eta".to_string());
     let claim = |subject: &EntityId| {
-        let mut fact = NewFact::about(subject.clone(), "the first claim", date(2026, 10, 7));
+        let mut fact = build_new_fact(subject.clone(), "the first claim", date(2026, 10, 7));
         fact.provenance = Provenance::Testimony;
         fact
     };
@@ -184,7 +185,7 @@ async fn a_first_claim_under_a_job_is_stored_trimmed_as_without_one() {
             .into_folded(),
     );
     let theta = EntityId("work:theta".to_string());
-    let mut claim = NewFact::about(theta.clone(), "  alpha  ", date(2026, 10, 7));
+    let mut claim = build_new_fact(theta.clone(), "  alpha  ", date(2026, 10, 7));
     claim.provenance = Provenance::Testimony;
     claim.details = Some("   ".to_string());
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(

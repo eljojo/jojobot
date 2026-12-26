@@ -1,6 +1,7 @@
 use super::support::{add, capture, other_caller, state, state_patch};
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 use std::collections::BTreeMap;
 
 /// **A numbered collection and its members**, built the same way for every
@@ -24,10 +25,13 @@ pub(super) async fn ordinances(store: &LogMemory, name: &str, handles: [&str; 5]
     .await;
     capture(
         store,
-        state(NewFact {
-            fields: BTreeMap::from([("numbers_by".to_string(), "number".to_string())]),
-            ..NewFact::about(collection.clone(), "numbers its members", date(2026, 5, 1))
-        }),
+        state(
+            build_new_fact(collection.clone(), "numbers its members", date(2026, 5, 1))
+                .with_fields(BTreeMap::from([(
+                    "numbers_by".to_string(),
+                    "number".to_string(),
+                )])),
+        ),
     )
     .await;
     for (id, title, number) in [
@@ -46,17 +50,17 @@ pub(super) async fn ordinances(store: &LogMemory, name: &str, handles: [&str; 5]
         .await;
         capture(
             store,
-            state(NewFact {
-                fields: BTreeMap::from([
-                    ("number".to_string(), number.to_string()),
-                    ("title".to_string(), title.to_string()),
-                ]),
-                ..NewFact::about(
+            state(
+                build_new_fact(
                     id.clone(),
                     format!("{title} is ordinance {number}"),
                     date(2026, 5, 2),
                 )
-            }),
+                .with_fields(BTreeMap::from([
+                    ("number".to_string(), number.to_string()),
+                    ("title".to_string(), title.to_string()),
+                ])),
+            ),
         )
         .await;
     }
@@ -151,14 +155,14 @@ pub async fn numbers_are_held_as_stored(store: &LogMemory) {
     )
     .await;
     let number = |value: &str| {
-        state(NewFact {
-            fields: BTreeMap::from([("number".to_string(), value.to_string())]),
-            ..NewFact::about(
+        state(
+            build_new_fact(
                 sign.clone(),
                 format!("signs take {value}"),
                 date(2026, 5, 3),
             )
-        })
+            .with_fields(BTreeMap::from([("number".to_string(), value.to_string())])),
+        )
     };
     let refused = store.capture(number("4")).await;
     assert!(
@@ -184,10 +188,10 @@ pub async fn numbers_are_held_as_stored(store: &LogMemory) {
     let refused = store
         .update_fact(
             &claim.address(),
-            state_patch(FactPatch {
-                fields: BTreeMap::from([("number".to_string(), "1".to_string())]),
-                ..FactPatch::default()
-            }),
+            state_patch(
+                build_fact_patch()
+                    .with_fields(BTreeMap::from([("number".to_string(), "1".to_string())])),
+            ),
             &other_caller(),
         )
         .await;
@@ -207,16 +211,16 @@ pub async fn numbers_are_held_as_stored(store: &LogMemory) {
     );
     // A blank value of a key that is no number takes the key off.
     let set = |value: &str| {
-        state_patch(FactPatch {
-            fields: BTreeMap::from([("title".to_string(), value.to_string())]),
-            ..FactPatch::default()
-        })
+        state_patch(
+            build_fact_patch()
+                .with_fields(BTreeMap::from([("title".to_string(), value.to_string())])),
+        )
     };
     let titled = store
-        .capture(state(NewFact {
-            fields: BTreeMap::from([("title".to_string(), "Signs".to_string())]),
-            ..NewFact::about(sign.clone(), "signs are titled", date(2026, 5, 4))
-        }))
+        .capture(state(
+            build_new_fact(sign.clone(), "signs are titled", date(2026, 5, 4))
+                .with_fields(BTreeMap::from([("title".to_string(), "Signs".to_string())])),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -263,10 +267,10 @@ pub async fn a_write_the_numbering_refuses_changes_nothing(store: &LogMemory) {
     .await;
     capture(
         store,
-        state(NewFact {
-            fields: BTreeMap::from([("number".to_string(), "2".to_string())]),
-            ..NewFact::about(outsider.clone(), "outside rule is 2", date(2026, 5, 3))
-        }),
+        state(
+            build_new_fact(outsider.clone(), "outside rule is 2", date(2026, 5, 3))
+                .with_fields(BTreeMap::from([("number".to_string(), "2".to_string())])),
+        ),
     )
     .await;
     // A member with no number: merging the outsider into it would give the
@@ -284,10 +288,10 @@ pub async fn a_write_the_numbering_refuses_changes_nothing(store: &LogMemory) {
     // number fireworks holds.
     capture(
         store,
-        state(NewFact {
-            fields: BTreeMap::from([("number".to_string(), "2".to_string())]),
-            ..NewFact::about(o.parking.clone(), "parking confirmed", date(2026, 5, 4))
-        }),
+        state(
+            build_new_fact(o.parking.clone(), "parking confirmed", date(2026, 5, 4))
+                .with_fields(BTreeMap::from([("number".to_string(), "2".to_string())])),
+        ),
     )
     .await;
     let held = || async {

@@ -4,7 +4,8 @@
 
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::claims::job;
-use jojobot_domain::memory::{EntityId, FactAddress, FactPatch, MemoryError, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactAddress, MemoryError, NewEntity, NewFact};
+use jojobot_domain::testing::*;
 
 fn day() -> jiff::civil::Date {
     jiff::civil::date(2026, 12, 5)
@@ -39,11 +40,11 @@ async fn a_fill_written_inside_a_run_is_the_runs_bots_by_the_sessions_state() {
             .written()
             .expect("not blocked");
     }
-    let mut reports = NewFact::about(EntityId("bot:marge".into()), "marge reports up", day());
+    let mut reports = build_new_fact(EntityId("bot:marge".into()), "marge reports up", day());
     reports.fields = [("reports_to".to_string(), "bot:otto".to_string())].into();
     reports.sets = ["reports_to".to_string()].into();
     as_operator(writes, reports).await;
-    let mut ceiling = NewFact::about(
+    let mut ceiling = build_new_fact(
         EntityId("thread:milhouse-moves".into()),
         "how many notes",
         day(),
@@ -53,15 +54,15 @@ async fn a_fill_written_inside_a_run_is_the_runs_bots_by_the_sessions_state() {
     let ceiling = as_operator(writes, ceiling).await;
 
     crate::testing::start_run(&store.writer(), "run-marge", "bot:marge").await;
-    let mut fill = NewFact::about(EntityId("thread:milhouse-moves".into()), "a note", day());
+    let mut fill = build_new_fact(EntityId("thread:milhouse-moves".into()), "a note", day());
     fill.session = Some("run-marge".into());
     as_operator(writes, fill).await;
 
     let address = FactAddress::parse(&ceiling).expect("an address");
-    let raise = || FactPatch {
-        fields: [("record_capacity".to_string(), "50".to_string())].into(),
-        sets: ["record_capacity".to_string()].into(),
-        ..FactPatch::default()
+    let raise = || {
+        build_fact_patch()
+            .with_fields([("record_capacity".to_string(), "50".to_string())].into())
+            .with_sets(["record_capacity".to_string()].into())
     };
     let refused = writes
         .update_fact(&address, raise(), &EntityId("bot:marge".into()))

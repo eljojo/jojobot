@@ -5,6 +5,7 @@
 //! that was never mounted, a layer that was never added and a gate in the wrong
 //! order all fail here and nowhere a function-level test could see.
 
+use jojobot_domain::testing::*;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -483,7 +484,7 @@ async fn an_apps_event_is_dated_in_the_instances_zone() {
     let (app, token) = enrolled("springfield-ci", false);
     let served = serve(vec![app], false).await;
     let instance = EntityId("topic:instance".into());
-    let mut zoned = jojobot_domain::memory::NewFact::about(
+    let mut zoned = build_new_fact(
         instance,
         "where the operator lives",
         jiff::civil::Date::constant(2026, 3, 5),

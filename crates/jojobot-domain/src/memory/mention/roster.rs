@@ -370,6 +370,7 @@ pub(super) fn resolved_reason(
 mod tests {
     use super::*;
     use crate::memory::Boot;
+    use crate::testing::*;
 
     fn thing(handle: &str, badge: Option<&str>) -> Entity {
         Entity {
@@ -427,7 +428,7 @@ mod tests {
         crate::log::claims::Reads,
         std::sync::Arc<crate::memory::testing::state_log::StateLog>,
     ) {
-        use crate::memory::{NewEntity, NewFact};
+        use crate::memory::NewEntity;
         let (memory, reads, log) = crate::memory::testing::state_log::state_log();
         let put = |handle: &str, name: &str, parent: Option<&str>, keys: &[(&str, &str)]| {
             let id = EntityId(handle.into());
@@ -435,14 +436,13 @@ mod tests {
                 parent: parent.map(|p| EntityId(p.into())),
                 ..NewEntity::new(id.clone(), name, "contract-fixture")
             };
-            let fact = NewFact {
-                sets: keys.iter().map(|(key, _)| key.to_string()).collect(),
-                fields: keys
-                    .iter()
-                    .map(|(key, value)| (key.to_string(), value.to_string()))
-                    .collect(),
-                ..NewFact::about(id, "sets its numbering", jiff::civil::date(2026, 10, 23))
-            };
+            let fact = build_new_fact(id, "sets its numbering", jiff::civil::date(2026, 10, 23))
+                .with_sets(keys.iter().map(|(key, _)| key.to_string()).collect())
+                .with_fields(
+                    keys.iter()
+                        .map(|(key, value)| (key.to_string(), value.to_string()))
+                        .collect(),
+                );
             (new, fact, keys.is_empty())
         };
         for (new, fact, bare) in [

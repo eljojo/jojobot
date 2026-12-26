@@ -3,7 +3,8 @@
 use jiff::civil::date;
 use jojobot_domain::log::LogStore;
 use jojobot_domain::log::ObjectId;
-use jojobot_domain::memory::{EntityId, EntityPatch, MemoryError, NewEntity, Override};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, Override};
+use jojobot_domain::testing::*;
 
 use crate::dolt::Dolt;
 use crate::testing::{Scratch, free_port, migrated_database};
@@ -72,7 +73,7 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
     use crate::testing::log_harness::LogHarness;
     use jojobot_domain::log::claims::{ClaimEvent, MovedRecord};
     use jojobot_domain::log::{Event, LogStore, Position};
-    use jojobot_domain::memory::{FactPatch, NewFact};
+
     for variant in 0..4 {
         let harness = LogHarness::boot(&Default::default(), &[]).await;
         let alpha = id("person:alpha");
@@ -96,7 +97,7 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
             .expect("not blocked");
         let off_chain_claim = harness
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 off_chain.clone(),
                 "a claim off the loop",
                 date(2026, 9, 1),
@@ -108,7 +109,7 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
             .address();
         let held = harness
             .writes
-            .capture(NewFact::about(alpha.clone(), "one claim", date(2026, 9, 1)))
+            .capture(build_new_fact(alpha.clone(), "one claim", date(2026, 9, 1)))
             .await
             .expect("capture")
             .written()
@@ -173,7 +174,7 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
             .len();
         let refused = if variant < 2 {
             let mut fact =
-                NewFact::about(alpha.clone(), "a write the loop refuses", date(2026, 9, 4));
+                build_new_fact(alpha.clone(), "a write the loop refuses", date(2026, 9, 4));
             fact.fields.insert("mood".into(), "calm".into());
             fact.sets.insert("mood".into());
             harness.writes.capture(fact).await.map(|_| ())
@@ -182,10 +183,7 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
                 .writes
                 .update_fact(
                     &held,
-                    FactPatch {
-                        content: Some("a revision the loop refuses".into()),
-                        ..Default::default()
-                    },
+                    build_fact_patch().with_content(Some("a revision the loop refuses".into())),
                     &id(jojobot_domain::memory::ASSISTANT),
                 )
                 .await
@@ -290,11 +288,9 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
     assert!(created.aliases.is_empty(), "a creation names no alias");
     assert!(created.archived.is_none(), "a creation is not archived");
 
-    let patch = EntityPatch {
-        name: Some("Homer Simpson".into()),
-        aliases: Some(vec!["Homie".into()]),
-        ..EntityPatch::default()
-    };
+    let patch = build_entity_patch()
+        .with_name(Some("Homer Simpson".into()))
+        .with_aliases(Some(vec!["Homie".into()]));
     writes
         .update_entity(&homer, patch)
         .await
@@ -753,7 +749,7 @@ async fn built_on_a_claim_of_an_archived_kind_still_reads() {
     let (source, derived) = world
         .job(async move {
             let source = writes
-                .capture(jojobot_domain::memory::NewFact::about(
+                .capture(build_new_fact(
                     id(ARCHIVED_THING),
                     "the source claim",
                     date(2026, 9, 1),
@@ -769,7 +765,7 @@ async fn built_on_a_claim_of_an_archived_kind_still_reads() {
                 .expect("the holder is added")
                 .written()
                 .expect("not blocked");
-            let mut derived = jojobot_domain::memory::NewFact::about(
+            let mut derived = build_new_fact(
                 id("person:homer"),
                 "derived from the former kind",
                 date(2026, 9, 1),
@@ -831,11 +827,8 @@ async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
                 .expect("the referring thing is added")
                 .written()
                 .expect("not blocked");
-            let mut claim = jojobot_domain::memory::NewFact::about(
-                pointing,
-                "points at the retired kind",
-                date(2026, 9, 1),
-            );
+            let mut claim =
+                build_new_fact(pointing, "points at the retired kind", date(2026, 9, 1));
             claim.fields.insert("points_at".into(), target.to_string());
             writes
                 .capture(claim)
@@ -899,7 +892,7 @@ async fn the_thought_writers_of_a_thing_of_an_archived_kind_still_read() {
                 .expect("the writing bot is added")
                 .written()
                 .expect("not blocked");
-            let mut thought = jojobot_domain::memory::NewFact::about(
+            let mut thought = build_new_fact(
                 id("bot:sigma"),
                 "a thought on the former kind",
                 date(2026, 9, 1),
@@ -977,7 +970,7 @@ async fn the_fold_reads_what_was_built_on_a_claim_of_an_archived_kind() {
     let (source, derived) = world
         .job(async move {
             let source = writes
-                .capture(jojobot_domain::memory::NewFact::about(
+                .capture(build_new_fact(
                     id(ARCHIVED_THING),
                     "the source claim",
                     date(2026, 9, 1),
@@ -993,7 +986,7 @@ async fn the_fold_reads_what_was_built_on_a_claim_of_an_archived_kind() {
                 .expect("the holder is added")
                 .written()
                 .expect("not blocked");
-            let mut derived = jojobot_domain::memory::NewFact::about(
+            let mut derived = build_new_fact(
                 id("person:homer"),
                 "derived from the former kind",
                 date(2026, 9, 1),
@@ -1037,7 +1030,7 @@ async fn the_fold_reads_who_points_at_a_thing_of_an_archived_kind() {
                 .expect("the referring holder is added")
                 .written()
                 .expect("not blocked");
-            let mut claim = jojobot_domain::memory::NewFact::about(
+            let mut claim = build_new_fact(
                 id("person:homer"),
                 "points at the former kind",
                 date(2026, 9, 1),
@@ -1085,7 +1078,7 @@ async fn the_fold_reads_the_thought_writers_of_a_thing_of_an_archived_kind() {
                 .expect("the writing bot is added")
                 .written()
                 .expect("not blocked");
-            let mut thought = jojobot_domain::memory::NewFact::about(
+            let mut thought = build_new_fact(
                 id("bot:sigma"),
                 "a thought on the former kind",
                 date(2026, 9, 1),
@@ -1124,7 +1117,7 @@ async fn the_fold_reads_the_thought_writers_of_a_thing_of_an_archived_kind() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_write_after_a_merge_leaves_the_held_fields_what_a_fold_makes() {
     use jojobot_domain::memory::testing::contract::state;
-    use jojobot_domain::memory::{FactPatch, NewFact};
+
     use std::collections::BTreeMap;
 
     let mut world = world("folded-write-newest").await;
@@ -1148,10 +1141,10 @@ async fn a_write_after_a_merge_leaves_the_held_fields_what_a_fold_makes() {
             .expect("not blocked");
     }
     let mood = |handle: &EntityId, claim: &str, value: &str, day: i8| {
-        state(NewFact {
-            fields: BTreeMap::from([("mood".to_string(), value.to_string())]),
-            ..NewFact::about(handle.clone(), claim, date(2026, 9, day))
-        })
+        state(
+            build_new_fact(handle.clone(), claim, date(2026, 9, day))
+                .with_fields(BTreeMap::from([("mood".to_string(), value.to_string())])),
+        )
     };
     let check = |world: &World, after: &str| {
         let seam = world.writer.seam().expect("the seam opened");
@@ -1263,11 +1256,12 @@ async fn a_write_after_a_merge_leaves_the_held_fields_what_a_fold_makes() {
                 memory
                     .update_fact(
                         &moved,
-                        FactPatch {
-                            fields: BTreeMap::from([("mood".to_string(), "cross".to_string())]),
-                            sets: ["mood".to_string()].into(),
-                            ..FactPatch::default()
-                        },
+                        build_fact_patch()
+                            .with_fields(BTreeMap::from([(
+                                "mood".to_string(),
+                                "cross".to_string(),
+                            )]))
+                            .with_sets(["mood".to_string()].into()),
                         &EntityId(jojobot_domain::memory::ASSISTANT.into()),
                     )
                     .await
@@ -1316,8 +1310,8 @@ async fn a_write_after_a_merge_leaves_the_held_fields_what_a_fold_makes() {
 /// a fold of the writes makes. A chain of merges has no length limit, and the walk has none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor() {
+    use jojobot_domain::memory::Guarded;
     use jojobot_domain::memory::testing::contract::state;
-    use jojobot_domain::memory::{FactPatch, Guarded, NewFact};
     use std::collections::BTreeMap;
 
     const MERGES: usize = 65;
@@ -1378,10 +1372,10 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
     let held = {
         let (memory, fact) = (
             memory.clone(),
-            state(NewFact {
-                fields: BTreeMap::from([("mood".to_string(), "calm".to_string())]),
-                ..NewFact::about(things[0].clone(), "calm at first", date(2026, 9, 1))
-            }),
+            state(
+                build_new_fact(things[0].clone(), "calm at first", date(2026, 9, 1))
+                    .with_fields(BTreeMap::from([("mood".to_string(), "calm".to_string())])),
+            ),
         );
         world
             .job(async move { memory.capture(fact).await })
@@ -1416,11 +1410,12 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
                 memory
                     .update_fact(
                         &held,
-                        FactPatch {
-                            fields: BTreeMap::from([("mood".to_string(), "cross".to_string())]),
-                            sets: ["mood".to_string()].into(),
-                            ..FactPatch::default()
-                        },
+                        build_fact_patch()
+                            .with_fields(BTreeMap::from([(
+                                "mood".to_string(),
+                                "cross".to_string(),
+                            )]))
+                            .with_sets(["mood".to_string()].into()),
                         &EntityId(jojobot_domain::memory::ASSISTANT.into()),
                     )
                     .await

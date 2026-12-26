@@ -7,7 +7,8 @@ use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::ClaimSize;
 use jojobot_domain::log::claims::job::{CaptureJob, within};
-use jojobot_domain::memory::{Entity, EntityId, Guarded, NewEntity, NewFact, Override};
+use jojobot_domain::memory::{Entity, EntityId, Guarded, NewEntity, Override};
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing_subscriber::layer::{Context, SubscriberExt};
@@ -107,7 +108,7 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
         )
     };
     for n in 0..1000 {
-        let mut fact = NewFact::about(
+        let mut fact = build_new_fact(
             id("person:marge"),
             format!("names bart {n}"),
             date(2026, 4, 20),

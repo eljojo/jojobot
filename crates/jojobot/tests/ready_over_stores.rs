@@ -14,7 +14,8 @@ use jojobot_adapters::testing::log_harness::LogHarness;
 use jojobot_adapters::testing::{free_port, migrated_database, start_unhurried};
 use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::readiness::{Blocker, Why};
-use jojobot_domain::memory::{EntityId, Guarded, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, Guarded, NewEntity};
+use jojobot_domain::testing::*;
 use jojobot_mcp::memory::ready::{Asked, Verdict, verdicts_of};
 
 /// A piece of work holding these fields, all of them setting the thing.
@@ -24,7 +25,7 @@ async fn work(memory: &Writes, handle: &str, held: &[(&str, &str)]) {
         .add_entity(NewEntity::new(id.clone(), handle.to_string(), "user-named"))
         .await;
     assert!(matches!(added, Ok(Guarded::Written(_))), "{added:?}");
-    let mut note = NewFact::about(id, "what it holds", date(2026, 10, 1));
+    let mut note = build_new_fact(id, "what it holds", date(2026, 10, 1));
     for (key, value) in held {
         note.fields.insert(key.to_string(), value.to_string());
         note.sets.insert(key.to_string());

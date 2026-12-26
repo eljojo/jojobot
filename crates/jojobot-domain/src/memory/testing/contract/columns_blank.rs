@@ -4,6 +4,7 @@
 
 use super::support::{add, capture, state};
 use super::*;
+use crate::testing::*;
 
 /// **A project's columns, written blank, are accepted and name no column, so the
 /// board shows its default columns; a list that drops a shipped status is refused
@@ -20,12 +21,13 @@ pub async fn an_empty_columns_list_is_the_default_and_a_short_one_is_refused(sto
     )
     .await;
     let columns_on = |columns: &str| {
-        state(NewFact {
-            fields: [("columns".to_string(), columns.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(board.clone(), "the columns", date(2026, 10, 1))
-        })
+        state(
+            build_new_fact(board.clone(), "the columns", date(2026, 10, 1)).with_fields(
+                [("columns".to_string(), columns.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        )
     };
 
     let own = "inbox, someday, next, now, waiting, done";

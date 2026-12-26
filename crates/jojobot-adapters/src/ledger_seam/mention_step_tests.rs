@@ -2,6 +2,7 @@
 //! resolves what a text names once, over the claims State, as the `Mentioning` wrapper
 //! does over a store: no `Memory` stands behind the handle, so nothing else could have.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
@@ -117,7 +118,7 @@ fn stored_claims(seam: &Seam, entity: &EntityId) -> Vec<String> {
 }
 
 fn about(entity: &EntityId, words: &str) -> NewFact {
-    NewFact::about(entity.clone(), words, jiff::civil::date(2026, 11, 1))
+    build_new_fact(entity.clone(), words, jiff::civil::date(2026, 11, 1))
 }
 
 /// **A claim that names a thing is stored as the mark the thing wears and answered as
@@ -281,10 +282,7 @@ async fn update_fact_through_the_writes_handle_stores_a_mention_as_a_mark_and_an
     let answered = edited(
         &writes,
         &fact,
-        jojobot_domain::memory::FactPatch {
-            content: Some("Married to @person:marge.".into()),
-            ..Default::default()
-        },
+        build_fact_patch().with_content(Some("Married to @person:marge.".into())),
     )
     .await;
 
@@ -306,10 +304,7 @@ async fn update_fact_through_the_writes_handle_blocks_a_mention_that_names_nothi
     let answered = edited(
         &writes,
         &fact,
-        jojobot_domain::memory::FactPatch {
-            content: Some("Knows @person:zeta.".into()),
-            ..Default::default()
-        },
+        build_fact_patch().with_content(Some("Knows @person:zeta.".into())),
     )
     .await;
 
@@ -328,14 +323,11 @@ async fn update_fact_through_the_writes_handle_applies_a_text_edit_over_the_serv
     let kept = edited(
         &writes,
         &fact,
-        jojobot_domain::memory::FactPatch {
-            text_edit: Some(TextEdit {
-                field: TextField::Content,
-                find: "Married".into(),
-                replace: "Wed".into(),
-            }),
-            ..Default::default()
-        },
+        build_fact_patch().with_text_edit(Some(TextEdit {
+            field: TextField::Content,
+            find: "Married".into(),
+            replace: "Wed".into(),
+        })),
     )
     .await;
 
@@ -352,14 +344,11 @@ async fn update_fact_through_the_writes_handle_applies_a_text_edit_over_the_serv
     let brought = edited(
         &writes,
         &stored,
-        jojobot_domain::memory::FactPatch {
-            text_edit: Some(TextEdit {
-                field: TextField::Content,
-                find: "Wed to".into(),
-                replace: "Knows @person:homer, wed to".into(),
-            }),
-            ..Default::default()
-        },
+        build_fact_patch().with_text_edit(Some(TextEdit {
+            field: TextField::Content,
+            find: "Wed to".into(),
+            replace: "Knows @person:homer, wed to".into(),
+        })),
     )
     .await;
 
@@ -408,21 +397,18 @@ async fn a_forged_mark_is_refused_in_every_text_a_claim_carries() {
     refused(
         "claim details",
         writes
-            .capture(NewFact {
-                details: Some(forged.clone()),
-                ..about(&homer, "waits")
-            })
+            .capture(about(&homer, "waits").with_details(Some(forged.clone())))
             .await
             .map(|_| Guarded::Written(())),
     );
     refused(
         "a drop reason",
         writes
-            .capture(NewFact {
-                drop: Some(held.address()),
-                drop_because: Some(forged.clone()),
-                ..about(&homer, "a new thought")
-            })
+            .capture(
+                about(&homer, "a new thought")
+                    .with_drop(Some(held.address()))
+                    .with_drop_because(Some(forged.clone())),
+            )
             .await
             .map(|_| Guarded::Written(())),
     );
@@ -440,11 +426,7 @@ async fn a_forged_mark_is_refused_in_every_text_a_claim_carries() {
     refused(
         "a claim written with an edit",
         writes
-            .update_entity_with_claim(
-                &homer,
-                jojobot_domain::memory::EntityPatch::default(),
-                about(&homer, &forged),
-            )
+            .update_entity_with_claim(&homer, build_entity_patch(), about(&homer, &forged))
             .await
             .map(|_| Guarded::Written(())),
     );

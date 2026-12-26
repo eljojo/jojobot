@@ -4,7 +4,8 @@ use jojobot_domain::log::claims::Writes;
 use jojobot_domain::log::projection::FamilyPort;
 use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::types::{Field, ValueType};
-use jojobot_domain::memory::{EntityPatch, FactId, NewEntity, NewFact};
+use jojobot_domain::memory::{FactId, NewEntity};
+use jojobot_domain::testing::*;
 use std::collections::BTreeMap;
 
 fn alpha() -> EntityId {
@@ -35,10 +36,11 @@ async fn a_capture_dropped_after_the_store_committed_is_in_the_image() {
     let writes = world.writes_over(held.clone(), jojobot_domain::clock::Clock::Real);
     let waited = crate::fold_dropped_tests::cancelled_after_commit(
         held.stalled.notified(),
-        writes.capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: BTreeMap::from([("due_on".to_string(), "2026-09-14".to_string())]),
-            ..NewFact::about(alpha(), "written, then the caller left", date(2026, 9, 1))
-        })),
+        writes.capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(alpha(), "written, then the caller left", date(2026, 9, 1)).with_fields(
+                BTreeMap::from([("due_on".to_string(), "2026-09-14".to_string())]),
+            ),
+        )),
     )
     .await;
     assert!(waited.is_err(), "the capture is cancelled: {waited:?}");
@@ -76,7 +78,7 @@ async fn the_writes_of_a_claim_a_survivor_cannot_serve_are_read_from_the_state()
     seeded(&world.writes, &beta(), "Beta").await;
     let landed = world
         .writes
-        .capture(NewFact::about(beta(), "plays the cornet", date(2026, 9, 1)))
+        .capture(build_new_fact(beta(), "plays the cornet", date(2026, 9, 1)))
         .await
         .expect("capture ok")
         .written()
@@ -103,13 +105,12 @@ async fn the_writes_of_a_claim_a_survivor_cannot_serve_are_read_from_the_state()
         (beta(), "a stray claim", "stray-record"),
         (alpha(), "a survivor claim", "survivor-record"),
     ] {
-        let fact = Fact {
-            id: stray.local.clone(),
-            home: home.clone(),
-            subject: home.clone(),
-            content: words.into(),
-            ..landed.clone()
-        };
+        let fact = landed
+            .clone()
+            .with_id(stray.local.clone())
+            .with_home(home.clone())
+            .with_subject(home.clone())
+            .with_content(words.into());
         let object =
             world.read_claims(|state| state.stored_object_named(&home).expect("stored").clone());
         let body = emit::claim_body(
@@ -192,10 +193,11 @@ async fn merge_moves_the_fold_to_the_survivor() {
 
     world
         .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: BTreeMap::from([("due_on".to_string(), "2026-09-14".to_string())]),
-            ..NewFact::about(alpha(), "alpha's own due date", date(2026, 9, 1))
-        }))
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(alpha(), "alpha's own due date", date(2026, 9, 1)).with_fields(
+                BTreeMap::from([("due_on".to_string(), "2026-09-14".to_string())]),
+            ),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -340,10 +342,10 @@ async fn a_second_write_waits_for_the_first_and_the_image_ends_at_the_later_valu
         let writes = writes.clone();
         tokio::spawn(async move {
             writes
-                .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-                    fields: BTreeMap::from([("due_on".to_string(), value.to_string())]),
-                    ..NewFact::about(alpha(), format!("{value} writes"), date(2026, 9, day))
-                }))
+                .capture(jojobot_domain::memory::testing::contract::state(
+                    build_new_fact(alpha(), format!("{value} writes"), date(2026, 9, day))
+                        .with_fields(BTreeMap::from([("due_on".to_string(), value.to_string())])),
+                ))
                 .await
         })
     };
@@ -413,20 +415,20 @@ async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to() 
 
     world
         .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: BTreeMap::from([("laps".to_string(), "1".to_string())]),
-            ..NewFact::about(alpha(), "lap one", date(2026, 9, 1))
-        }))
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(alpha(), "lap one", date(2026, 9, 1))
+                .with_fields(BTreeMap::from([("laps".to_string(), "1".to_string())])),
+        ))
         .await
         .expect("capture ok")
         .written()
         .expect("not blocked");
     world
         .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: BTreeMap::from([("laps".to_string(), "1".to_string())]),
-            ..NewFact::about(alpha(), "lap two", date(2026, 9, 2))
-        }))
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(alpha(), "lap two", date(2026, 9, 2))
+                .with_fields(BTreeMap::from([("laps".to_string(), "1".to_string())])),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -474,10 +476,11 @@ async fn a_rename_drops_the_old_handles_entry_so_it_answers_current_data() {
 
     world
         .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: BTreeMap::from([("due_on".to_string(), "before".to_string())]),
-            ..NewFact::about(alpha(), "before the rename", date(2026, 9, 1))
-        }))
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(alpha(), "before the rename", date(2026, 9, 1)).with_fields(
+                BTreeMap::from([("due_on".to_string(), "before".to_string())]),
+            ),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -514,10 +517,11 @@ async fn a_rename_drops_the_old_handles_entry_so_it_answers_current_data() {
     // A write under the CURRENT handle, after the rename.
     world
         .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: BTreeMap::from([("due_on".to_string(), "after".to_string())]),
-            ..NewFact::about(gamma.clone(), "after the rename", date(2026, 9, 3))
-        }))
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(gamma.clone(), "after the rename", date(2026, 9, 3)).with_fields(
+                BTreeMap::from([("due_on".to_string(), "after".to_string())]),
+            ),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -568,10 +572,11 @@ async fn a_rename_drops_the_cached_fields_that_name_the_old_handle() {
     }
     world
         .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: BTreeMap::from([("friend".to_string(), alpha().to_string())]),
-            ..NewFact::about(holder.clone(), "has a friend", date(2026, 9, 1))
-        }))
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(holder.clone(), "has a friend", date(2026, 9, 1)).with_fields(
+                BTreeMap::from([("friend".to_string(), alpha().to_string())]),
+            ),
+        ))
         .await
         .expect("capture ok")
         .written()
@@ -623,10 +628,7 @@ async fn entity_writes_patch_referring_without_asking_for_unchanged_names() {
         .writes
         .update_entity(
             &EntityId::person("person:stan"),
-            EntityPatch {
-                name: Some("Stan Marsh".into()),
-                ..EntityPatch::default()
-            },
+            build_entity_patch().with_name(Some("Stan Marsh".into())),
         )
         .await
         .expect("edit ok")
@@ -690,10 +692,7 @@ async fn entity_writes_keep_referring_lists_equal_to_the_store() {
         .writes
         .update_entity(
             &stan,
-            EntityPatch {
-                source: Some("entity-parity".into()),
-                ..EntityPatch::default()
-            },
+            build_entity_patch().with_source(Some("entity-parity".into())),
         )
         .await
         .unwrap()
@@ -722,10 +721,10 @@ async fn entity_writes_keep_referring_lists_equal_to_the_store() {
         .writes
         .add_entity_with_first_claim(
             NewEntity::new(butters.clone(), "Butters", "user-named"),
-            contract::state(NewFact {
-                fields: BTreeMap::from([("friend".into(), alpha().to_string())]),
-                ..NewFact::about(butters, "has a friend", date(2026, 9, 2))
-            }),
+            contract::state(
+                build_new_fact(butters, "has a friend", date(2026, 9, 2))
+                    .with_fields(BTreeMap::from([("friend".into(), alpha().to_string())])),
+            ),
         )
         .await
         .unwrap()
@@ -737,14 +736,11 @@ async fn entity_writes_keep_referring_lists_equal_to_the_store() {
         .writes
         .update_entity_with_claim(
             &stan,
-            EntityPatch {
-                source: Some("entity-with-claim".into()),
-                ..EntityPatch::default()
-            },
-            contract::state(NewFact {
-                fields: BTreeMap::from([("friend".into(), gamma.to_string())]),
-                ..NewFact::about(stan.clone(), "another friend", date(2026, 9, 3))
-            }),
+            build_entity_patch().with_source(Some("entity-with-claim".into())),
+            contract::state(
+                build_new_fact(stan.clone(), "another friend", date(2026, 9, 3))
+                    .with_fields(BTreeMap::from([("friend".into(), gamma.to_string())])),
+            ),
         )
         .await
         .unwrap()
@@ -804,10 +800,10 @@ async fn a_store_with_links() -> crate::testing::log_harness::LogHarness {
     for (holder, friend) in [(&kenny, alpha()), (&stan, alpha()), (&stan, beta())] {
         world
             .writes
-            .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-                fields: BTreeMap::from([("friend".to_string(), friend.to_string())]),
-                ..NewFact::about(holder.clone(), "has a friend", date(2026, 9, 1))
-            }))
+            .capture(jojobot_domain::memory::testing::contract::state(
+                build_new_fact(holder.clone(), "has a friend", date(2026, 9, 1))
+                    .with_fields(BTreeMap::from([("friend".to_string(), friend.to_string())])),
+            ))
             .await
             .expect("capture ok")
             .written()

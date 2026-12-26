@@ -8,7 +8,8 @@
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database, shared_database};
-use jojobot_domain::memory::{EntityId, EntityPatch, NewEntity};
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
 use jojobot_adapters::testing::Scratch;
 
@@ -102,11 +103,9 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
     writer
         .update_entity(
             &handcart,
-            EntityPatch {
-                name: Some("The Cart".into()),
-                session: Some("mk02".into()),
-                ..EntityPatch::default()
-            },
+            build_entity_patch()
+                .with_name(Some("The Cart".into()))
+                .with_session(Some("mk02".into())),
         )
         .await
         .expect("a rename of the display name")
@@ -115,11 +114,9 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
     writer
         .update_entity(
             &handcart,
-            EntityPatch {
-                aliases: Some(vec!["wagon".into()]),
-                session: Some("mk03".into()),
-                ..EntityPatch::default()
-            },
+            build_entity_patch()
+                .with_aliases(Some(vec!["wagon".into()]))
+                .with_session(Some("mk03".into())),
         )
         .await
         .expect("an alias change")

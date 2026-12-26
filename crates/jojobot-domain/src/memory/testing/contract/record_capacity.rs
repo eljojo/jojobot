@@ -12,9 +12,10 @@ use super::support::{capture, ensure, other_caller, state};
 use super::*;
 use crate::memory::capacity::RECORD_CAPACITY;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 fn note(home: &EntityId, content: &str) -> NewFact {
-    NewFact::about(home.clone(), content, date(2026, 10, 1))
+    build_new_fact(home.clone(), content, date(2026, 10, 1))
 }
 
 /// The refusal a write earned, or a panic naming what it got instead.
@@ -48,10 +49,8 @@ pub async fn a_thread_holds_three_live_records_and_refuses_a_fourth(store: &LogM
     capture(store, note(&child, "a decision under the thread")).await;
     capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, thread.clone())),
-            ..note(&bot, "a thought pointing at the thread")
-        },
+        note(&bot, "a thought pointing at the thread")
+            .with_edge(Some(Edge::new(EdgeShape::Connection, thread.clone()))),
     )
     .await;
 
@@ -96,21 +95,19 @@ pub async fn a_thread_holds_three_live_records_and_refuses_a_fourth(store: &LogM
     store
         .update_fact(
             &first.address(),
-            FactPatch {
-                content: Some("the first record, reworded".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("the first record, reworded".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &other_caller(),
         )
         .await
         .expect("a rewrite at full lands");
 
     // Archiving one makes room.
-    let archive = |why: &str| FactPatch {
-        status: Some(FactStatus::Archived),
-        details: Some(why.into()),
-        ..Default::default()
+    let archive = |why: &str| {
+        build_fact_patch()
+            .with_status(Some(FactStatus::Archived))
+            .with_details(Some(why.into()))
     };
     store
         .update_fact(&first.address(), archive("made room"), &other_caller())
@@ -124,10 +121,7 @@ pub async fn a_thread_holds_three_live_records_and_refuses_a_fourth(store: &LogM
 
     // A borrow lands one over; a second is refused while the debt stands.
     let borrowed = store
-        .capture(NewFact {
-            borrow: true,
-            ..note(&thread, "the borrowed record")
-        })
+        .capture(note(&thread, "the borrowed record").with_borrow(true))
         .await
         .expect("a borrow at exactly the ceiling lands")
         .written()
@@ -136,10 +130,7 @@ pub async fn a_thread_holds_three_live_records_and_refuses_a_fourth(store: &LogM
     assert!(matches!(
         refusal(
             store
-                .capture(NewFact {
-                    borrow: true,
-                    ..note(&thread, "a second borrowed record")
-                })
+                .capture(note(&thread, "a second borrowed record").with_borrow(true))
                 .await
         ),
         MemoryError::OverCapacity {
@@ -158,11 +149,9 @@ pub async fn a_thread_holds_three_live_records_and_refuses_a_fourth(store: &LogM
     store
         .update_fact(
             &second.address(),
-            FactPatch {
-                content: Some("the second record, edited over the ceiling".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("the second record, edited over the ceiling".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &other_caller(),
         )
         .await
@@ -174,10 +163,7 @@ pub async fn a_thread_holds_three_live_records_and_refuses_a_fourth(store: &LogM
         .await
         .expect("archiving the borrowed record lands");
     store
-        .capture(NewFact {
-            borrow: true,
-            ..note(&thread, "borrowing again once repaid")
-        })
+        .capture(note(&thread, "borrowing again once repaid").with_borrow(true))
         .await
         .expect("the reserve is back once the thread is back at its ceiling")
         .written()
@@ -195,12 +181,13 @@ pub async fn a_threads_own_record_number_replaces_the_default(store: &LogMemory)
     for (thread, number) in [(&small, "2"), (&large, "5")] {
         capture(
             store,
-            state(NewFact {
-                fields: [(RECORD_CAPACITY.to_string(), number.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..note(thread, "how many records the thread holds")
-            }),
+            state(
+                note(thread, "how many records the thread holds").with_fields(
+                    [(RECORD_CAPACITY.to_string(), number.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ),
         )
         .await;
     }
@@ -300,13 +287,13 @@ pub async fn a_merge_cannot_bring_a_thread_over_its_record_ceiling(store: &LogMe
 
 /// A record that sets the thing's own record number.
 fn numbered(home: &EntityId, content: &str, number: &str) -> NewFact {
-    NewFact {
-        fields: [(RECORD_CAPACITY.to_string(), number.to_string())]
-            .into_iter()
-            .collect(),
-        sets: [RECORD_CAPACITY.to_string()].into_iter().collect(),
-        ..note(home, content)
-    }
+    note(home, content)
+        .with_fields(
+            [(RECORD_CAPACITY.to_string(), number.to_string())]
+                .into_iter()
+                .collect(),
+        )
+        .with_sets([RECORD_CAPACITY.to_string()].into_iter().collect())
 }
 
 /// **A merge is judged against the lower of the two numbers.** The merged thing
@@ -497,12 +484,11 @@ pub async fn the_review_mark_takes_no_slot_under_the_record_ceiling(store: &LogM
     }
     capture(
         store,
-        NewFact {
-            fields: [(REVIEW_MARK.to_string(), "true".to_string())]
+        note(&thread, "Reviewed.").with_fields(
+            [(REVIEW_MARK.to_string(), "true".to_string())]
                 .into_iter()
                 .collect(),
-            ..note(&thread, "Reviewed.")
-        },
+        ),
     )
     .await;
     assert!(matches!(
@@ -518,12 +504,13 @@ pub async fn the_review_mark_takes_no_slot_under_the_record_ceiling(store: &LogM
     assert!(matches!(
         refusal(
             store
-                .capture(NewFact {
-                    fields: [(DEFRAGGED_AT.to_string(), "2026-10-01T00:00:00Z".to_string())]
-                        .into_iter()
-                        .collect(),
-                    ..note(&thread, "tidied")
-                })
+                .capture(
+                    note(&thread, "tidied").with_fields(
+                        [(DEFRAGGED_AT.to_string(), "2026-10-01T00:00:00Z".to_string())]
+                            .into_iter()
+                            .collect()
+                    )
+                )
                 .await
         ),
         MemoryError::OverCapacity { live: 3, .. }
@@ -542,12 +529,11 @@ pub async fn an_engine_record_takes_no_slot_under_the_record_ceiling(store: &Log
     }
     capture(
         store,
-        NewFact {
-            fields: [(ENGINE_RECORD.to_string(), "restore".to_string())]
+        note(&thread, "Restored from the archive.").with_fields(
+            [(ENGINE_RECORD.to_string(), "restore".to_string())]
                 .into_iter()
                 .collect(),
-            ..note(&thread, "Restored from the archive.")
-        },
+        ),
     )
     .await;
     assert!(matches!(
@@ -579,11 +565,9 @@ pub async fn a_thread_above_the_default_reads_whole_and_accepts_edits(store: &Lo
     ensure(store, &thread).await;
     let setting = capture(
         store,
-        NewFact {
-            fields: [("record_capacity".into(), "5".into())].into(),
-            sets: ["record_capacity".into()].into(),
-            ..note(&thread, "room for five records")
-        },
+        note(&thread, "room for five records")
+            .with_fields([("record_capacity".into(), "5".into())].into())
+            .with_sets(["record_capacity".into()].into()),
     )
     .await;
     let first = capture(store, note(&thread, "alpha")).await;
@@ -593,10 +577,7 @@ pub async fn a_thread_above_the_default_reads_whole_and_accepts_edits(store: &Lo
     store
         .update_fact(
             &setting.address(),
-            FactPatch {
-                clear_fields: vec!["record_capacity".into()],
-                ..Default::default()
-            },
+            build_fact_patch().with_clear_fields(vec!["record_capacity".into()]),
             &other_caller(),
         )
         .await
@@ -612,10 +593,7 @@ pub async fn a_thread_above_the_default_reads_whole_and_accepts_edits(store: &Lo
     store
         .update_fact(
             &first.address(),
-            FactPatch {
-                content: Some("alpha rewritten".into()),
-                ..Default::default()
-            },
+            build_fact_patch().with_content(Some("alpha rewritten".into())),
             &other_caller(),
         )
         .await
@@ -631,10 +609,7 @@ pub async fn a_thread_above_the_default_reads_whole_and_accepts_edits(store: &Lo
     store
         .update_fact(
             &second.address(),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                ..Default::default()
-            },
+            build_fact_patch().with_status(Some(FactStatus::Archived)),
             &other_caller(),
         )
         .await

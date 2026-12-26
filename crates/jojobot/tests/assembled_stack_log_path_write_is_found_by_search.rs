@@ -6,12 +6,13 @@
 //! **A test binary of its own, because `boot_store` seeds a process-wide kind set and
 //! refuses a second call.**
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::search::{Hit, SearchQuery};
-use jojobot_domain::memory::{EntityId, FactPatch, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
 
 /// The handles of the things a text search finds.
 async fn found(
@@ -79,7 +80,7 @@ async fn a_write_through_the_log_path_handle_is_found_by_search() {
     // words stop answering and the new ones start.
     let sigma = EntityId("thing:sigma".into());
     let claim = writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             sigma.clone(),
             "Sigma keeps marmalade",
             jiff::civil::date(2026, 11, 25),
@@ -97,10 +98,7 @@ async fn a_write_through_the_log_path_handle_is_found_by_search() {
     writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                content: Some("Sigma keeps quince".into()),
-                ..Default::default()
-            },
+            build_fact_patch().with_content(Some("Sigma keeps quince".into())),
             &EntityId("bot:gamma".into()),
         )
         .await

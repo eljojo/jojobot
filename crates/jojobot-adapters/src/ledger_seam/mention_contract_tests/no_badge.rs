@@ -4,7 +4,8 @@
 
 use jiff::civil::date;
 use jojobot_domain::memory::mention::MARK;
-use jojobot_domain::memory::{EntityId, Fact, FactPatch, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, Fact, NewEntity, Provenance};
+use jojobot_domain::testing::*;
 
 use super::{capture, ensure, other_caller, raw, state, world};
 
@@ -38,28 +39,30 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle() {
         .expect("the page is written");
     let written = capture(
         &harness,
-        state(NewFact {
-            details: Some("first heard at @place:contract-mention-inn".into()),
-            fields: [("tabs".to_string(), "3".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
+        state(
+            build_new_fact(
                 author.clone(),
                 "was owed money by @place:contract-mention-inn",
                 date(2026, 4, 18),
             )
-        }),
+            .with_details(Some("first heard at @place:contract-mention-inn".into()))
+            .with_fields(
+                [("tabs".to_string(), "3".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     harness
         .writes
         .update_fact(
             &written.address(),
-            FactPatch {
-                content: Some("was owed nothing by @place:contract-mention-inn".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some(
+                    "was owed nothing by @place:contract-mention-inn".into(),
+                ))
+                .with_provenance(Some(Provenance::Inference)),
             &other_caller(),
         )
         .await
@@ -115,16 +118,18 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle() {
     // something else. A key holding the handle is what the first matches.
     let pointing = capture(
         &harness,
-        state(NewFact {
-            fields: [("owed_by".to_string(), author.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
+        state(
+            build_new_fact(
                 named.clone(),
                 "keeps a tab for @person:contract-mention-bookkeeper",
                 date(2026, 4, 18),
             )
-        }),
+            .with_fields(
+                [("owed_by".to_string(), author.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     let pointed = reads.referring_to(&author).expect("what points here reads");
@@ -135,14 +140,12 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle() {
     served.extend(pointed.into_iter().map(|fact| fact.content));
     let derived = capture(
         &harness,
-        NewFact {
-            derived_from: Some(pointing.address()),
-            ..NewFact::about(
-                named.clone(),
-                "so the tab at @place:contract-mention-inn is still open",
-                date(2026, 4, 19),
-            )
-        },
+        build_new_fact(
+            named.clone(),
+            "so the tab at @place:contract-mention-inn is still open",
+            date(2026, 4, 19),
+        )
+        .with_derived_from(Some(pointing.address())),
     )
     .await;
     let lineage = reads
@@ -245,7 +248,7 @@ async fn an_account_written_from_a_reason_stores_its_mentions() {
     // A retraction writes the same kind of account, so its reason is asked the same question.
     let claim = capture(
         &harness,
-        NewFact::about(survivor.clone(), "paid the subscription", date(2026, 4, 18)),
+        build_new_fact(survivor.clone(), "paid the subscription", date(2026, 4, 18)),
     )
     .await;
     let taken_back = harness

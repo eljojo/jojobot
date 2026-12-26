@@ -9,6 +9,7 @@
 //! sequential contract case refuses before the batch and passes on a store that
 //! commits in steps. This case does not.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jiff::civil::date;
@@ -66,13 +67,13 @@ async fn row_counts(pool: &MySqlPool) -> Vec<(String, i64)> {
 
 /// A first claim that sets the thing's ceiling to `ceiling`, and one companion.
 fn creation(thing: &EntityId, ceiling: &str) -> (NewEntity, NewFact) {
-    let mut first = NewFact::about(thing.clone(), "the first claim", date(2026, 10, 7));
+    let mut first = build_new_fact(thing.clone(), "the first claim", date(2026, 10, 7));
     first.provenance = Provenance::Testimony;
     first
         .fields
         .insert("record_capacity".to_string(), ceiling.to_string());
     first.sets.insert("record_capacity".to_string());
-    let mut companion = NewFact::about(thing.clone(), "the companion", date(2026, 10, 7));
+    let mut companion = build_new_fact(thing.clone(), "the companion", date(2026, 10, 7));
     companion.provenance = Provenance::Testimony;
     first.also_written.push(companion);
     (

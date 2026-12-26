@@ -8,6 +8,7 @@ use super::super::tests::{body, claim, clear, created, moment, object, record, s
 use super::super::{ClaimEvent, State};
 use crate::memory::types::{DeclaredType, Field, ValueType};
 use crate::memory::{FactStatus, capacity, review};
+use crate::testing::*;
 
 /// The moment `n` days into April, 2026.
 fn at(n: u32) -> jiff::Timestamp {
@@ -451,7 +452,7 @@ fn a_merge_puts_a_reviewed_survivor_back_in_the_queue_and_moves_its_held_version
 #[tokio::test]
 async fn a_live_merge_keeps_the_moved_childs_literal_versions_and_ages() {
     use super::histories_tests::version_snapshot;
-    use crate::memory::{EntityId, FieldAges, NewEntity, NewFact};
+    use crate::memory::{EntityId, FieldAges, NewEntity};
 
     let (writes, reads, _) = crate::memory::testing::state_log::state_log();
     for (id, name) in [
@@ -479,7 +480,7 @@ async fn a_live_merge_keeps_the_moved_childs_literal_versions_and_ages() {
         .written()
         .unwrap();
     writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             bart.clone(),
             "before the merge",
             jiff::civil::date(2026, 4, 1),
@@ -503,7 +504,7 @@ async fn a_live_merge_keeps_the_moved_childs_literal_versions_and_ages() {
         .unwrap();
     let merge_stamp = merged.record.inserted_at.expect("the merge is stamped");
     writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             homer.clone(),
             "after the merge",
             jiff::civil::date(2026, 4, 3),

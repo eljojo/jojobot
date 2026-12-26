@@ -773,6 +773,7 @@ pub fn append_after(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::*;
 
     fn rejoined(text: &str) -> String {
         join(&split(text).expect("a text that splits"))
@@ -1304,18 +1305,18 @@ mod tests {
     fn section_record(local: &str, order: &str, status: FactStatus) -> Fact {
         use crate::memory::EntityId;
         let home = EntityId("document:homer".into());
-        Fact {
-            status,
-            fields: [(ORDER.to_string(), order.to_string())]
+        build_fact(
+            FactId(local.into()),
+            home,
+            format!("# Section {local}"),
+            jiff::civil::date(2026, 10, 16),
+        )
+        .with_status(status)
+        .with_fields(
+            [(ORDER.to_string(), order.to_string())]
                 .into_iter()
                 .collect(),
-            ..Fact::about(
-                FactId(local.into()),
-                home,
-                format!("# Section {local}"),
-                jiff::civil::date(2026, 10, 16),
-            )
-        }
+        )
     }
 
     /// **Two records that carry one order key read in the order of their claim numbers**,

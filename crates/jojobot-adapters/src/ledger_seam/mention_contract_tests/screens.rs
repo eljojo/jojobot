@@ -3,9 +3,8 @@
 //! retraction and of a merge. Paired with the write that must still land.
 
 use jiff::civil::date;
-use jojobot_domain::memory::{
-    EntityId, FactPatch, FactStatus, Guarded, MemoryError, NewEntity, NewFact,
-};
+use jojobot_domain::memory::{EntityId, FactStatus, Guarded, MemoryError, NewEntity};
+use jojobot_domain::testing::*;
 
 use super::{add, capture, ensure, other_caller, raw, raw_count, world};
 
@@ -20,7 +19,7 @@ async fn retract_and_merge_screen_their_reason_and_write_nothing_on_a_miss() {
     ensure(&harness, &author).await;
     let claim = capture(
         &harness,
-        NewFact::about(author.clone(), "stands until retracted", date(2026, 4, 22)),
+        build_new_fact(author.clone(), "stands until retracted", date(2026, 4, 22)),
     )
     .await;
 
@@ -140,15 +139,14 @@ async fn a_mention_naming_nothing_is_refused_and_writes_nothing() {
     let before = raw_count(&harness, &author).await;
 
     for fact in [
-        NewFact::about(
+        build_new_fact(
             author.clone(),
             "the note named @person:contract-mention-nobody",
             date(2026, 4, 18),
         ),
-        NewFact {
-            details: Some("named @person:contract-mention-nobody underneath".into()),
-            ..NewFact::about(author.clone(), "the note said nothing", date(2026, 4, 18))
-        },
+        build_new_fact(author.clone(), "the note said nothing", date(2026, 4, 18)).with_details(
+            Some("named @person:contract-mention-nobody underneath".into()),
+        ),
     ] {
         let refused = harness
             .writes
@@ -175,18 +173,14 @@ async fn a_mention_naming_nothing_is_refused_and_writes_nothing() {
 
     let standing = capture(
         &harness,
-        NewFact::about(author.clone(), "kept the books", date(2026, 4, 18)),
+        build_new_fact(author.clone(), "kept the books", date(2026, 4, 18)),
     )
     .await;
     for patch in [
-        FactPatch {
-            content: Some("kept the books for @person:contract-mention-nobody".into()),
-            ..Default::default()
-        },
-        FactPatch {
-            details: Some("for @person:contract-mention-nobody".into()),
-            ..Default::default()
-        },
+        build_fact_patch().with_content(Some(
+            "kept the books for @person:contract-mention-nobody".into(),
+        )),
+        build_fact_patch().with_details(Some("for @person:contract-mention-nobody".into())),
     ] {
         let refused = harness
             .writes
@@ -213,7 +207,7 @@ async fn a_mention_naming_nothing_is_refused_and_writes_nothing() {
 
     let landed = capture(
         &harness,
-        NewFact::about(
+        build_new_fact(
             author.clone(),
             "the note named @person:contract-mention-typist",
             date(2026, 4, 18),

@@ -2,6 +2,7 @@
 //! follows it, and the search index over the State's reads. No memory port stands anywhere in
 //! it, so a write that search finds was told to the index by the follower and by nothing else.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -112,7 +113,7 @@ async fn the_index_is_told_once_for_each_write_and_not_for_a_read() {
     assert_eq!(told.times(), 1, "one add is one step");
 
     writes
-        .capture(jojobot_domain::memory::NewFact::about(
+        .capture(build_new_fact(
             milhouse.clone(),
             "wears glasses",
             jiff::civil::date(2026, 11, 1),

@@ -1,6 +1,7 @@
 //! **Claim histories and holder queries read the State applied from the log.**
 
 use crate::testing::log_harness::LogHarness;
+use jojobot_domain::testing::*;
 
 /// A name no other fixture wears, so a case with hundreds of things meets neither a
 /// duplicate name nor the near-miss screen.
@@ -24,7 +25,7 @@ fn spelled(n: usize) -> String {
 #[tokio::test]
 async fn the_history_of_a_claim_with_no_mention_reads_no_roster() {
     use jojobot_domain::memory::testing::contract::state;
-    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity};
 
     let harness = LogHarness::boot(&Default::default(), &[]).await;
     let handle = |n: usize| EntityId(format!("{}:{}", "person", spelled(n)));
@@ -40,7 +41,7 @@ async fn the_history_of_a_claim_with_no_mention_reads_no_roster() {
             .expect("not blocked");
     }
     let claim = |about: &EntityId, words: String| {
-        let mut fact = state(NewFact::about(
+        let mut fact = state(build_new_fact(
             about.clone(),
             words,
             jiff::civil::date(2026, 9, 2),
@@ -109,7 +110,7 @@ async fn the_history_of_a_claim_with_no_mention_reads_no_roster() {
 async fn a_holder_query_serves_every_thing_from_the_state() {
     use jojobot_domain::memory::filter::Test;
     use jojobot_domain::memory::testing::contract::state;
-    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity};
 
     let harness = LogHarness::boot(&Default::default(), &[]).await;
     let handle = |kind: &str, n: usize| EntityId(format!("{kind}:{}", spelled(n)));
@@ -129,7 +130,7 @@ async fn a_holder_query_serves_every_thing_from_the_state() {
             .expect("not blocked");
     }
     for id in [&role, &survivor, &plain] {
-        let mut fact = state(NewFact::about(
+        let mut fact = state(build_new_fact(
             id.clone(),
             "holds an agent",
             jiff::civil::date(2026, 9, 2),

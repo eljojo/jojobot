@@ -18,20 +18,14 @@ fn question_corpus() -> IndexOver {
                 fact(alpha, "f2", "spring kayak trip", date(2026, 1, 1)),
                 fact(alpha, "f3", "bakes sourdough bread", date(2026, 1, 1)),
                 fact(alpha, "f4", "bakes almond cake", date(2026, 1, 2)),
-                Fact {
-                    attributes: ClaimAttributes {
-                        happened_at: Some(date(2020, 1, 1)),
-                        ..Default::default()
-                    },
-                    ..fact(alpha, "f5", "alpha bought the bike", day)
-                },
-                Fact {
-                    attributes: ClaimAttributes {
-                        happened_at: Some(date(2026, 8, 24)),
-                        ..Default::default()
-                    },
-                    ..fact(alpha, "f6", "alpha bought the pump", day)
-                },
+                fact(alpha, "f5", "alpha bought the bike", day).with_attributes(ClaimAttributes {
+                    happened_at: Some(date(2020, 1, 1)),
+                    ..Default::default()
+                }),
+                fact(alpha, "f6", "alpha bought the pump", day).with_attributes(ClaimAttributes {
+                    happened_at: Some(date(2026, 8, 24)),
+                    ..Default::default()
+                }),
             ],
         ),
         // The long label dilutes the entity's relevance; the pin must beat the
@@ -370,19 +364,19 @@ async fn entity_hits_carry_the_edges_of_their_own_facts_only() {
             "doc-1",
             alpha.clone(),
             "",
-            vec![Fact {
-                edge: Some(shelbyville.clone()),
-                ..fact("person:alpha", "f1", "wintering", date(2026, 1, 1))
-            }],
+            vec![
+                fact("person:alpha", "f1", "wintering", date(2026, 1, 1))
+                    .with_edge(Some(shelbyville.clone())),
+            ],
         ),
         scan(
             "doc-2",
             beta.clone(),
             "",
-            vec![Fact {
-                edge: Some(guild.clone()),
-                ..fact("person:beta", "f1", "joined up", date(2026, 1, 2))
-            }],
+            vec![
+                fact("person:beta", "f1", "joined up", date(2026, 1, 2))
+                    .with_edge(Some(guild.clone())),
+            ],
         ),
     ]);
 
@@ -420,15 +414,15 @@ async fn prose_hits_carry_the_edges_of_their_docs_entity() {
         "doc-prose-edge",
         neighbor.clone(),
         "Keeps a spare key under the third flowerpot; it came up once and never got filed.",
-        vec![Fact {
-            edge: Some(shop.clone()),
-            ..fact(
+        vec![
+            fact(
                 "person:ned-flanders",
                 "f1",
                 "opens on the first Sunday",
                 date(2026, 1, 1),
             )
-        }],
+            .with_edge(Some(shop.clone())),
+        ],
     )]);
 
     let hits = index
@@ -549,19 +543,15 @@ async fn a_fact_only_filter_returns_facts_alone() {
 /// a field that is indexed and never clauses does.
 #[tokio::test]
 async fn asking_for_the_open_claims_returns_them_and_leaves_the_settled_ones_out() {
-    let hedged = Fact {
-        standing: Standing::Open,
-        ..fact(
-            "person:alpha",
-            "f1",
-            "alpha may be moving",
-            date(2026, 1, 1),
-        )
-    };
-    let settled = Fact {
-        standing: Standing::Settled,
-        ..fact("person:alpha", "f2", "alpha moved", date(2026, 1, 2))
-    };
+    let hedged = fact(
+        "person:alpha",
+        "f1",
+        "alpha may be moving",
+        date(2026, 1, 1),
+    )
+    .with_standing(Standing::Open);
+    let settled = fact("person:alpha", "f2", "alpha moved", date(2026, 1, 2))
+        .with_standing(Standing::Settled);
     let index = index_of(vec![scan(
         "doc-1",
         entity("person:alpha", "Alpha"),
@@ -641,18 +631,19 @@ async fn a_type_query_reaches_past_the_candidate_depth() {
             &format!("doc-{handle}"),
             entity(handle, "Somebody Else"),
             "",
-            vec![Fact {
-                fields: keys
-                    .into_iter()
-                    .map(|(k, v)| (k.to_string(), v.to_string()))
-                    .collect(),
-                ..fact(
+            vec![
+                fact(
                     handle,
                     "f1",
                     "an ordinary claim, with keys on it",
                     date(2026, 1, 1),
                 )
-            }],
+                .with_fields(
+                    keys.into_iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                ),
+            ],
         ));
     }
     let index = index_of(scans);
@@ -725,15 +716,15 @@ async fn a_strict_type_query_reaches_a_whole_thing_ranked_below_the_partial_ones
             &format!("doc-{handle}"),
             entity(handle, "Somebody Else"),
             "",
-            vec![Fact {
-                fields: keys.into_iter().collect(),
-                ..fact(
+            vec![
+                fact(
                     handle,
                     "f1",
                     "an ordinary claim, with keys on it",
                     date(2026, 1, 1),
                 )
-            }],
+                .with_fields(keys.into_iter().collect()),
+            ],
         )
     };
     let key = |k: &str, v: &str| (k.to_string(), v.to_string());
@@ -846,15 +837,15 @@ async fn a_strict_type_query_reaches_a_well_typed_thing_behind_a_crowd_of_mistyp
             &format!("doc-{handle}"),
             entity(handle, "Somebody Else"),
             "",
-            vec![Fact {
-                fields: keys.into_iter().collect(),
-                ..fact(
+            vec![
+                fact(
                     handle,
                     "f1",
                     "an ordinary claim, with keys on it",
                     date(2026, 1, 1),
                 )
-            }],
+                .with_fields(keys.into_iter().collect()),
+            ],
         )
     };
     let key = |k: &str, v: &str| (k.to_string(), v.to_string());
@@ -940,16 +931,17 @@ async fn a_type_filter_governs_the_pinned_hits_too() {
         ],
     );
 
-    let carrying = |home: &str, keys: &[(&str, &str)]| Fact {
-        fields: keys
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect(),
-        ..fact(
+    let carrying = |home: &str, keys: &[(&str, &str)]| {
+        fact(
             home,
             "f1",
             "an ordinary claim, with keys on it",
             date(2026, 1, 1),
+        )
+        .with_fields(
+            keys.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
         )
     };
     // Every one of them answers to "Beta", so every one of them pins.
@@ -1045,18 +1037,12 @@ async fn a_type_filter_governs_the_pinned_hits_too() {
 fn a_retraction_with_no_retracts_partner_reads_as_archived_not_retracted() {
     let day = "2026-08-10".parse().expect("a civil date");
     let standing = fact("person:milhouse", "f1", "the committee meets", day);
-    let old_shape = Fact {
-        status: FactStatus::Archived,
-        ..fact("person:milhouse", "f2", "the committee met weekly", day)
-    };
-    let partnered = Fact {
-        status: FactStatus::Archived,
-        ..fact("person:milhouse", "f3", "the committee met daily", day)
-    };
-    let partner = Fact {
-        fields: [("retracts".to_string(), "person:milhouse#f3".to_string())].into(),
-        ..fact("person:milhouse", "f4", "taken back: never true", day)
-    };
+    let old_shape = fact("person:milhouse", "f2", "the committee met weekly", day)
+        .with_status(FactStatus::Archived);
+    let partnered = fact("person:milhouse", "f3", "the committee met daily", day)
+        .with_status(FactStatus::Archived);
+    let partner = fact("person:milhouse", "f4", "taken back: never true", day)
+        .with_fields([("retracts".to_string(), "person:milhouse#f3".to_string())].into());
     let index = index_of(vec![scan(
         "doc-1",
         entity("person:milhouse", "Milhouse"),
@@ -1117,28 +1103,24 @@ fn a_retraction_with_no_retracts_partner_reads_as_archived_not_retracted() {
 #[test]
 fn a_derivation_ranks_below_the_testimony_about_the_same_subject() {
     let day = "2026-08-10".parse().expect("a civil date");
-    let spoken = Fact {
-        provenance: Provenance::Testimony,
-        standing: Standing::Settled,
-        ..fact(
-            "person:milhouse",
-            "f1",
-            "the committee meets on Tuesdays",
-            day,
-        )
-    };
-    let gloss = Fact {
-        derived_from: Some(jojobot_domain::memory::FactAddress::new(
-            EntityId("person:milhouse".into()),
-            jojobot_domain::memory::FactId("f1".into()),
-        )),
-        ..fact(
-            "person:milhouse",
-            "f2",
-            "committee committee committee — meets weekly, Tuesdays, per the note",
-            day,
-        )
-    };
+    let spoken = fact(
+        "person:milhouse",
+        "f1",
+        "the committee meets on Tuesdays",
+        day,
+    )
+    .with_provenance(Provenance::Testimony)
+    .with_standing(Standing::Settled);
+    let gloss = fact(
+        "person:milhouse",
+        "f2",
+        "committee committee committee — meets weekly, Tuesdays, per the note",
+        day,
+    )
+    .with_derived_from(Some(jojobot_domain::memory::FactAddress::new(
+        EntityId("person:milhouse".into()),
+        jojobot_domain::memory::FactId("f1".into()),
+    )));
     let index = index_of(vec![scan(
         "doc-1",
         entity("person:milhouse", "Milhouse"),
@@ -1232,35 +1214,23 @@ fn a_derivation_says_whether_the_claim_under_it_still_stands() {
         )
     };
     let stands = fact("person:milhouse", "f1", "the committee meets", day);
-    let withdrawn = Fact {
-        status: FactStatus::Archived,
-        ..fact("person:milhouse", "f2", "the committee is disbanded", day)
-    };
-    let on_solid_ground = Fact {
-        derived_from: Some(at("person:milhouse", "f1")),
-        ..fact("person:milhouse", "f3", "the committee is weekly", day)
-    };
-    let left_hanging = Fact {
-        derived_from: Some(at("person:milhouse", "f2")),
-        ..fact("person:milhouse", "f4", "the committee is over", day)
-    };
+    let withdrawn = fact("person:milhouse", "f2", "the committee is disbanded", day)
+        .with_status(FactStatus::Archived);
+    let on_solid_ground = fact("person:milhouse", "f3", "the committee is weekly", day)
+        .with_derived_from(Some(at("person:milhouse", "f1")));
+    let left_hanging = fact("person:milhouse", "f4", "the committee is over", day)
+        .with_derived_from(Some(at("person:milhouse", "f2")));
     // **A source the State does not hold**, which an imported claim can name. Nobody can
     // vouch for it.
-    let pointing_nowhere = Fact {
-        derived_from: Some(at("person:ralph", "f9")),
-        ..fact("person:milhouse", "f5", "the committee moved rooms", day)
-    };
+    let pointing_nowhere = fact("person:milhouse", "f5", "the committee moved rooms", day)
+        .with_derived_from(Some(at("person:ralph", "f9")));
     // **Archived by replacement, not by being taken back.** A later
     // claim named this one as its source, so the source did not stand —
     // reaching `Archived` the other road from `withdrawn` above.
-    let replaced = Fact {
-        status: FactStatus::Archived,
-        ..fact("person:milhouse", "f7", "the committee met monthly", day)
-    };
-    let read_off_it = Fact {
-        derived_from: Some(at("person:milhouse", "f7")),
-        ..fact("person:milhouse", "f8", "the committee is infrequent", day)
-    };
+    let replaced = fact("person:milhouse", "f7", "the committee met monthly", day)
+        .with_status(FactStatus::Archived);
+    let read_off_it = fact("person:milhouse", "f8", "the committee is infrequent", day)
+        .with_derived_from(Some(at("person:milhouse", "f7")));
     let plain = fact("person:milhouse", "f6", "the committee has a chair", day);
     let index = index_of(vec![scan(
         "doc-1",
@@ -1338,19 +1308,19 @@ fn a_derivation_says_whether_the_claim_under_it_still_stands() {
 /// against unnamed references and silently drops every named one.
 #[tokio::test]
 async fn every_payload_value_that_is_a_handle_is_walkable_and_nothing_else_is() {
-    let event = Fact {
-        fields: [
-            // Named, and it must walk exactly as the unnamed one does.
-            ("mechanic".to_string(), "person:milhouse".to_string()),
-            // Not handles: these must NOT become edges.
-            ("mood".to_string(), "delighted".to_string()),
-            ("nearly".to_string(), "person:".to_string()),
-        ]
-        .into(),
-        refs: vec![EntityId("place:daredevil-gorge".into())],
-        field_links: [("mechanic".into(), vec![EntityId("person:milhouse".into())])].into(),
-        ..fact("person:alpha", "f1", "the kiln was lit", date(2026, 1, 1))
-    };
+    let event = fact("person:alpha", "f1", "the kiln was lit", date(2026, 1, 1))
+        .with_fields(
+            [
+                // Named, and it must walk exactly as the unnamed one does.
+                ("mechanic".to_string(), "person:milhouse".to_string()),
+                // Not handles: these must NOT become edges.
+                ("mood".to_string(), "delighted".to_string()),
+                ("nearly".to_string(), "person:".to_string()),
+            ]
+            .into(),
+        )
+        .with_refs(vec![EntityId("place:daredevil-gorge".into())])
+        .with_field_links([("mechanic".into(), vec![EntityId("person:milhouse".into())])].into());
     let index = index_of(vec![scan(
         "doc-1",
         entity("person:alpha", "Alpha"),
@@ -1412,21 +1382,19 @@ async fn every_payload_value_that_is_a_handle_is_walkable_and_nothing_else_is() 
 /// why the pair is what gets indexed.
 #[tokio::test]
 async fn a_shape_filter_does_not_match_a_different_edges_object() {
-    let mixed = Fact {
+    let mixed = fact("person:alpha", "f1", "the kiln was lit", date(2026, 1, 1))
         // **`about`, deliberately.** The kind-constrained shapes cannot
         // demonstrate this: `location` + a person is refused by the query
         // guard before any matching happens, so the confusion is
         // unreachable there. `about` and `connection` both take any kind,
         // which is exactly where an uncorrelated shape and object would
         // quietly answer the wrong question.
-        edge: Some(Edge::new(
+        .with_edge(Some(Edge::new(
             EdgeShape::About,
             EntityId("topic:widgets".into()),
-        )),
-        fields: Default::default(),
-        refs: vec![EntityId("person:milhouse".into())],
-        ..fact("person:alpha", "f1", "the kiln was lit", date(2026, 1, 1))
-    };
+        )))
+        .with_fields(Default::default())
+        .with_refs(vec![EntityId("person:milhouse".into())]);
     let index = index_of(vec![scan(
         "doc-1",
         entity("person:alpha", "Alpha"),
@@ -1478,18 +1446,16 @@ async fn a_shape_filter_does_not_match_a_different_edges_object() {
 /// touches this?".
 #[tokio::test]
 async fn an_untyped_edge_is_walkable_like_any_other() {
-    let linked = Fact {
-        edge: Some(Edge::new(
-            EdgeShape::Connection,
-            EntityId("place:shelbyville".into()),
-        )),
-        ..fact(
-            "person:alpha",
-            "f1",
-            "was there when it happened",
-            date(2026, 1, 1),
-        )
-    };
+    let linked = fact(
+        "person:alpha",
+        "f1",
+        "was there when it happened",
+        date(2026, 1, 1),
+    )
+    .with_edge(Some(Edge::new(
+        EdgeShape::Connection,
+        EntityId("place:shelbyville".into()),
+    )));
     let index = index_of(vec![scan(
         "doc-1",
         entity("person:alpha", "Alpha"),
@@ -1540,18 +1506,16 @@ async fn an_untyped_edge_is_walkable_like_any_other() {
 /// the edge and not the one that merely names the object.
 #[tokio::test]
 async fn an_edge_filter_beats_a_prose_mention() {
-    let edged = Fact {
-        edge: Some(Edge::new(
-            EdgeShape::Location,
-            EntityId("place:shelbyville".into()),
-        )),
-        ..fact(
-            "person:alpha",
-            "f1",
-            "spending the winter away",
-            date(2026, 1, 1),
-        )
-    };
+    let edged = fact(
+        "person:alpha",
+        "f1",
+        "spending the winter away",
+        date(2026, 1, 1),
+    )
+    .with_edge(Some(Edge::new(
+        EdgeShape::Location,
+        EntityId("place:shelbyville".into()),
+    )));
     let index = index_of(vec![scan(
         "doc-1",
         entity("person:alpha", "Alpha"),

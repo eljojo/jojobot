@@ -11,6 +11,7 @@ use super::support::{capture, ensure, state, state_patch};
 use super::*;
 use crate::memory::capacity::RECORD_CAPACITY;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 /// **The bot that files a record setting a request key is a writer of the
 /// thread**, for each of the three kinds of request key: a spec key, a status key
@@ -31,12 +32,13 @@ pub async fn a_record_setting_a_request_key_makes_its_filer_a_writer_of_the_thre
     }
     capture(
         store,
-        state(NewFact {
-            fields: [(crate::memory::REPORTS_TO.to_string(), boss.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(filler.clone(), "reports up", date(2026, 10, 1))
-        }),
+        state(
+            build_new_fact(filler.clone(), "reports up", date(2026, 10, 1)).with_fields(
+                [(crate::memory::REPORTS_TO.to_string(), boss.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     // One thread for each key, no two sharing a word: a near name is refused at
@@ -50,27 +52,28 @@ pub async fn a_record_setting_a_request_key_makes_its_filer_a_writer_of_the_thre
         ensure(store, &thread).await;
         let room = capture(
             store,
-            NewFact::about(thread.clone(), "the thread's room", date(2026, 10, 2)),
+            build_new_fact(thread.clone(), "the thread's room", date(2026, 10, 2)),
         )
         .await;
         capture(
             store,
-            state(NewFact {
-                fields: [(key.to_string(), "1".to_string())].into_iter().collect(),
-                written_by_bot: Some(filler.clone()),
-                session: Some("no-such-run".to_string()),
-                ..NewFact::about(thread.clone(), "a record filed", date(2026, 10, 3))
-            }),
+            state(
+                build_new_fact(thread.clone(), "a record filed", date(2026, 10, 3))
+                    .with_fields([(key.to_string(), "1".to_string())].into_iter().collect())
+                    .with_written_by_bot(Some(filler.clone()))
+                    .with_session(Some("no-such-run".to_string())),
+            ),
         )
         .await;
 
         let capacity = |value: &str| {
-            state_patch(FactPatch {
-                fields: [(RECORD_CAPACITY.to_string(), value.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..Default::default()
-            })
+            state_patch(
+                build_fact_patch().with_fields(
+                    [(RECORD_CAPACITY.to_string(), value.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            )
         };
         let refused = store
             .update_fact(&room.address(), capacity("5"), &outsider)

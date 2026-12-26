@@ -1,6 +1,7 @@
 use super::super::tests::{archived, body, claim, clear, created, key, object, record, write};
-use super::super::{ClaimBody, ClaimEvent, FieldValue, ObjectBody, State};
+use super::super::{ClaimEvent, FieldValue, ObjectBody, State};
 use crate::memory::{FactId, FactStatus, Provenance, Standing, WriteClass};
+use crate::testing::*;
 
 fn thing() -> Vec<ClaimEvent> {
     vec![
@@ -43,12 +44,10 @@ fn stays(id: &str, k: &str, ordinal: u64, value: &str) -> ClaimEvent {
 /// that was taken back still happened, so it is reported, as archived.
 #[test]
 fn the_trail_of_a_key_is_every_write_that_reaches_the_thing() {
-    let noted = ClaimBody {
-        details: Some("why".to_string()),
-        provenance: Provenance::Observation,
-        standing: Standing::Open,
-        ..claim("f2", "work:alpha", "b", 3)
-    };
+    let noted = claim("f2", "work:alpha", "b", 3)
+        .with_details(Some("why".to_string()))
+        .with_provenance(Provenance::Observation)
+        .with_standing(Standing::Open);
     let events = [
         thing(),
         vec![

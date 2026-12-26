@@ -11,7 +11,8 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database, start_unhurried};
-use jojobot_domain::memory::{EntityId, FactPatch, FactStatus, Guarded, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactStatus, Guarded, NewEntity};
+use jojobot_domain::testing::*;
 use jojobot_domain::text::ANSWER_CEILING;
 use jojobot_mcp::memory::claim_room::stored_records_over_the_ceiling;
 
@@ -43,12 +44,12 @@ async fn seeded_with_one_over(memory: &jojobot_domain::log::claims::Writes) -> (
             .await;
         assert!(matches!(added, Ok(Guarded::Written(_))), "{added:?}");
     }
-    let small = NewFact::about(EntityId("thing:jukebox".to_string()), "a short note", today);
+    let small = build_new_fact(EntityId("thing:jukebox".to_string()), "a short note", today);
     assert!(matches!(
         memory.capture(small).await,
         Ok(Guarded::Written(_))
     ));
-    let mut big = NewFact::about(
+    let mut big = build_new_fact(
         EntityId("thing:teapot".to_string()),
         "written before the guard",
         today,
@@ -102,7 +103,7 @@ async fn a_store_holding_none_reports_none(
         .await;
     assert!(matches!(added, Ok(Guarded::Written(_))), "{added:?}");
     for i in 0..3 {
-        let note = NewFact::about(id.clone(), format!("a short note {i}"), today);
+        let note = build_new_fact(id.clone(), format!("a short note {i}"), today);
         assert!(matches!(
             writer.capture(note).await,
             Ok(Guarded::Written(_))
@@ -134,7 +135,7 @@ async fn the_scan_names_only_the_active_record_over_the_ceiling() {
     let (writes, memory) = (opened.harness.writes.clone(), opened.harness.reads.clone());
     let (active, thing) = seeded_with_one_over(&writes).await;
     let subject = EntityId(thing);
-    let mut old = NewFact::about(subject.clone(), "an old note", date(2026, 10, 1));
+    let mut old = build_new_fact(subject.clone(), "an old note", date(2026, 10, 1));
     old.details = Some(text(ANSWER_CEILING + 2_000));
     let Guarded::Written(old) = writes.capture(old).await.expect("the record lands") else {
         panic!("the direct store accepts the old record");
@@ -142,10 +143,7 @@ async fn the_scan_names_only_the_active_record_over_the_ceiling() {
     let archived = writes
         .update_fact(
             &old.address(),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                ..Default::default()
-            },
+            build_fact_patch().with_status(Some(FactStatus::Archived)),
             &subject,
         )
         .await
@@ -268,7 +266,7 @@ async fn a_thing_that_grew(
         .await;
     assert!(matches!(added, Ok(Guarded::Written(_))), "{added:?}");
     for i in 0..records {
-        let mut long = NewFact::about(id.clone(), format!("a long note {i}"), today);
+        let mut long = build_new_fact(id.clone(), format!("a long note {i}"), today);
         long.details = Some(text(ANSWER_CEILING * 6 / 10));
         assert!(matches!(
             memory.capture(long).await,
@@ -276,7 +274,7 @@ async fn a_thing_that_grew(
         ));
     }
     for i in 0..keys {
-        let note = NewFact::about(id.clone(), format!("sets key {i}"), today);
+        let note = build_new_fact(id.clone(), format!("sets key {i}"), today);
         let Ok(Guarded::Written(note)) = memory.capture(note).await else {
             panic!("the record that takes the key lands");
         };
@@ -284,11 +282,9 @@ async fn a_thing_that_grew(
         let set = memory
             .update_fact(
                 &note.address(),
-                FactPatch {
-                    fields: [(key.clone(), text(key_len))].into(),
-                    sets: [key].into(),
-                    ..Default::default()
-                },
+                build_fact_patch()
+                    .with_fields([(key.clone(), text(key_len))].into())
+                    .with_sets([key].into()),
                 &id,
             )
             .await;

@@ -58,6 +58,7 @@ async fn the_fold_the_writes_patched_serves_what_a_fold_replayed_from_the_log_se
 }
 
 mod driver {
+    use jojobot_domain::testing::*;
     use std::collections::BTreeSet;
 
     use jiff::civil::date;
@@ -275,14 +276,14 @@ mod driver {
             return "capture: nothing to write on".into();
         };
         let fields = some_fields(rng, model);
-        let mut fact = state(NewFact {
-            fields: fields.iter().cloned().collect(),
-            ..NewFact::about(
+        let mut fact = state(
+            build_new_fact(
                 id(&subject),
                 format!("seed {seed} step {n} on {subject}"),
                 date(2026, 9, 1),
             )
-        });
+            .with_fields(fields.iter().cloned().collect()),
+        );
         fact.session = Some("fold-agreement".into());
         let said = format!("capture on {subject} {fields:?}");
         match w.capture(fact).await {
@@ -305,12 +306,12 @@ mod driver {
             Vec::new()
         };
         let said = format!("edit {address:?} set {fields:?} clear {clear:?}");
-        let patch = state_patch(FactPatch {
-            provenance: Some(Provenance::Inference),
-            fields: fields.into_iter().collect(),
-            clear_fields: clear,
-            ..Default::default()
-        });
+        let patch = state_patch(
+            build_fact_patch()
+                .with_provenance(Some(Provenance::Inference))
+                .with_fields(fields.into_iter().collect())
+                .with_clear_fields(clear),
+        );
         match w.update_fact(&address, patch, caller).await {
             Ok(Guarded::Written(_)) => said,
             _ => format!("{said}: refused"),

@@ -9,6 +9,7 @@ use super::support::{add, capture, edit, other_caller};
 use super::*;
 use crate::memory::RELEASE_NOTES_TOLD;
 use crate::memory::capacity::{ENGINE_RECORD, RELEASE_NOTES_RECORD};
+use crate::testing::*;
 
 /// The newest moment of any write on `bot` that counts as a change of it.
 async fn newest(store: &LogMemory, bot: &EntityId) -> Option<jiff::Timestamp> {
@@ -19,16 +20,16 @@ async fn newest(store: &LogMemory, bot: &EntityId) -> Option<jiff::Timestamp> {
 async fn ledger(store: &LogMemory, bot: &EntityId, told: &str) -> Fact {
     capture(
         store,
-        NewFact {
-            fields: [
-                (ENGINE_RECORD.to_string(), RELEASE_NOTES_RECORD.to_string()),
-                (RELEASE_NOTES_TOLD.to_string(), told.to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            sets: [RELEASE_NOTES_TOLD.to_string()].into_iter().collect(),
-            ..NewFact::about(bot.clone(), "what this bot was told", date(2026, 10, 1))
-        },
+        build_new_fact(bot.clone(), "what this bot was told", date(2026, 10, 1))
+            .with_fields(
+                [
+                    (ENGINE_RECORD.to_string(), RELEASE_NOTES_RECORD.to_string()),
+                    (RELEASE_NOTES_TOLD.to_string(), told.to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            )
+            .with_sets([RELEASE_NOTES_TOLD.to_string()].into_iter().collect()),
     )
     .await
 }
@@ -50,14 +51,14 @@ pub async fn a_merged_bots_newest_write_counts_its_real_writes_and_none_of_its_l
     }
     capture(
         store,
-        NewFact::about(delta.clone(), "keeps the shelves", date(2026, 10, 1)),
+        build_new_fact(delta.clone(), "keeps the shelves", date(2026, 10, 1)),
     )
     .await;
     let delta_ledger = ledger(store, &delta, "first").await;
     let lisa_ledger = ledger(store, &lisa, "first").await;
     let lisa_real = capture(
         store,
-        NewFact::about(lisa.clone(), "runs the fryer", date(2026, 10, 2)),
+        build_new_fact(lisa.clone(), "runs the fryer", date(2026, 10, 2)),
     )
     .await;
 
@@ -85,13 +86,13 @@ pub async fn a_merged_bots_newest_write_counts_its_real_writes_and_none_of_its_l
         edit(
             store,
             &served,
-            FactPatch {
-                fields: [(RELEASE_NOTES_TOLD.to_string(), "second".to_string())]
-                    .into_iter()
-                    .collect(),
-                sets: [RELEASE_NOTES_TOLD.to_string()].into_iter().collect(),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_fields(
+                    [(RELEASE_NOTES_TOLD.to_string(), "second".to_string())]
+                        .into_iter()
+                        .collect(),
+                )
+                .with_sets([RELEASE_NOTES_TOLD.to_string()].into_iter().collect()),
         )
         .await;
         assert_eq!(
@@ -111,10 +112,7 @@ pub async fn a_merged_bots_newest_write_counts_its_real_writes_and_none_of_its_l
     edit(
         store,
         &served,
-        FactPatch {
-            details: Some("fries on Fridays".to_string()),
-            ..Default::default()
-        },
+        build_fact_patch().with_details(Some("fries on Fridays".to_string())),
     )
     .await;
     assert!(

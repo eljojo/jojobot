@@ -1,5 +1,6 @@
 //! A capture decides over the booted State and only appends to the real log.
 
+use jojobot_domain::testing::*;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -71,7 +72,7 @@ impl LogStore for AppendOnly {
 }
 
 fn setting(home: &EntityId, key: &str, value: &str) -> NewFact {
-    let mut fact = NewFact::about(home.clone(), key, jiff::civil::date(2026, 11, 1));
+    let mut fact = build_new_fact(home.clone(), key, jiff::civil::date(2026, 11, 1));
     fact.fields.insert(key.into(), value.into());
     fact.sets.insert(key.into());
     fact
@@ -164,7 +165,7 @@ async fn a_capture_after_boot_calls_only_the_real_logs_append() {
     for (index, home) in [&plain, &plain, &member, &capped].into_iter().enumerate() {
         let body = format!("alpha {index}");
         writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 home.clone(),
                 &body,
                 jiff::civil::date(2026, 11, 2),
@@ -185,7 +186,7 @@ async fn a_capture_after_boot_calls_only_the_real_logs_append() {
     }
     assert!(matches!(
         writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 capped,
                 "beta",
                 jiff::civil::date(2026, 11, 2)

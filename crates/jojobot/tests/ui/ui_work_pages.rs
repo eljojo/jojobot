@@ -3,7 +3,8 @@ use crate::support;
 use crate::support::ui_board::*;
 use crate::support::{browser, log_in, spawn_idp};
 use crate::ui_views::memory_with_a_board;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
 #[tokio::test]
 async fn a_pieces_of_work_page_leads_with_its_status_needs_owner_and_history() {
@@ -65,16 +66,18 @@ async fn a_works_status_history_comes_with_the_pages_one_answer() {
         .unwrap();
     for (word, day) in [("next", 10), ("now", 12)] {
         memory
-            .capture(set_on(NewFact {
-                fields: [("status".to_string(), word.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(
+            .capture(set_on(
+                build_new_fact(
                     work.clone(),
                     "where the work stands",
                     jiff::civil::Date::constant(2026, 3, day),
                 )
-            }))
+                .with_fields(
+                    [("status".to_string(), word.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ))
             .await
             .unwrap();
     }
@@ -117,7 +120,7 @@ async fn a_works_status_history_comes_with_the_pages_one_answer() {
 /// declaration with no session link.
 #[tokio::test]
 async fn a_work_page_names_the_run_that_declared_it() {
-    use jojobot_domain::memory::{NewEntity, NewFact};
+    use jojobot_domain::memory::NewEntity;
     let board = seeded_log_board().await;
     let memory = &board.stack.harness.writes;
     let work = EntityId("work:sigma".into());
@@ -125,7 +128,7 @@ async fn a_work_page_names_the_run_that_declared_it() {
         .add_entity(NewEntity::new(work.clone(), "Sigma", "the fixture roster"))
         .await
         .expect("the work is written");
-    let mut declared = NewFact::about(
+    let mut declared = build_new_fact(
         EntityId("bot:otto".into()),
         jojobot_domain::memory::review::WORKING_ON_RECORD,
         jiff::civil::Date::constant(2026, 3, 10),

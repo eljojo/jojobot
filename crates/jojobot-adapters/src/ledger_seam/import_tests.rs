@@ -5,6 +5,7 @@ use jojobot_domain::log::LogStore;
 use jojobot_domain::log::claims::{ClaimEvent, KindId, ObjectBody};
 use jojobot_domain::log::{Event, ObjectId, Position, RunId};
 use jojobot_domain::request::events::LedgerEvent;
+use jojobot_domain::testing::*;
 
 use super::fixtures::{at, spent};
 use super::{CLAIMS_IMPORT_PREFIX, Seam};
@@ -221,7 +222,7 @@ async fn canonical_handle_seam_refuses_retirement_of_an_unheld_spelling() {
 #[tokio::test]
 async fn a_restarted_seam_holds_the_state_the_first_one_held() {
     use jojobot_domain::log::RecordId;
-    use jojobot_domain::log::claims::{ClaimBody, FieldValue, KeyId};
+    use jojobot_domain::log::claims::{FieldValue, KeyId};
     use jojobot_domain::memory::{Provenance, Standing, WriteClass};
     let scratch = Scratch::new("seam-restart");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
@@ -244,16 +245,14 @@ async fn a_restarted_seam_holds_the_state_the_first_one_held() {
     live.push(Event {
         payload: ClaimEvent::RecordCreated {
             record: RecordId("r1".into()),
-            claim: ClaimBody {
-                provenance: Provenance::Testimony,
-                standing: Standing::Settled,
-                ..ClaimBody::about(
-                    "f1",
-                    ObjectId("k1".into()),
-                    "likes donuts",
-                    jiff::civil::date(2026, 11, 5),
-                )
-            },
+            claim: build_claim_body(
+                "f1",
+                ObjectId("k1".into()),
+                "likes donuts",
+                jiff::civil::date(2026, 11, 5),
+            )
+            .with_provenance(Provenance::Testimony)
+            .with_standing(Standing::Settled),
         },
         ..envelope.clone()
     });

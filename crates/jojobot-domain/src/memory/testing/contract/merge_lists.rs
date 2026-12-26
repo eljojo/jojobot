@@ -7,6 +7,7 @@
 use super::support::{add, capture, other_caller};
 use super::*;
 use crate::memory::{document, entries};
+use crate::testing::*;
 
 /// One list with three entries, written the way `capture` writes them: each
 /// entry a claim on the list carrying an order key the server minted, here from
@@ -23,12 +24,10 @@ async fn a_list_of(store: &LogMemory, list: &EntityId, name: &str, texts: [&str;
         written.push(
             capture(
                 store,
-                NewFact {
-                    provenance: Provenance::Testimony,
-                    fields: [(document::ORDER.to_string(), key)].into_iter().collect(),
-                    session: Some("session-list".to_string()),
-                    ..NewFact::about(list.clone(), text, date(2026, 10, 16))
-                },
+                build_new_fact(list.clone(), text, date(2026, 10, 16))
+                    .with_provenance(Provenance::Testimony)
+                    .with_fields([(document::ORDER.to_string(), key)].into_iter().collect())
+                    .with_session(Some("session-list".to_string())),
             )
             .await,
         );
@@ -40,17 +39,17 @@ async fn a_list_of(store: &LogMemory, list: &EntityId, name: &str, texts: [&str;
 async fn a_tick(store: &LogMemory, list: &EntityId, entry: &Fact) {
     capture(
         store,
-        NewFact {
-            provenance: Provenance::Testimony,
-            fields: [
-                (entries::TICK_ENTRY.to_string(), entry.id.0.clone()),
-                (entries::TICK_ACT.to_string(), "done".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            session: Some("session-tick".to_string()),
-            ..NewFact::about(list.clone(), "done it", date(2026, 10, 16))
-        },
+        build_new_fact(list.clone(), "done it", date(2026, 10, 16))
+            .with_provenance(Provenance::Testimony)
+            .with_fields(
+                [
+                    (entries::TICK_ENTRY.to_string(), entry.id.0.clone()),
+                    (entries::TICK_ACT.to_string(), "done".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            )
+            .with_session(Some("session-tick".to_string())),
     )
     .await;
 }

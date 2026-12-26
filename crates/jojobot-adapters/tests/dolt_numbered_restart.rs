@@ -1,5 +1,6 @@
 //! Numbered collections over the real store, across a restart.
 
+use jojobot_domain::testing::*;
 use std::collections::BTreeMap;
 
 use jiff::civil::date;
@@ -69,10 +70,13 @@ async fn ordinances(store: &TestStore, name: &str, handles: [&str; 5]) -> Ordina
     .await;
     capture(
         store,
-        state(NewFact {
-            fields: BTreeMap::from([("numbers_by".to_string(), "number".to_string())]),
-            ..NewFact::about(collection.clone(), "numbers its members", date(2026, 5, 1))
-        }),
+        state(
+            build_new_fact(collection.clone(), "numbers its members", date(2026, 5, 1))
+                .with_fields(BTreeMap::from([(
+                    "numbers_by".to_string(),
+                    "number".to_string(),
+                )])),
+        ),
     )
     .await;
     for (id, title, number) in [
@@ -91,17 +95,17 @@ async fn ordinances(store: &TestStore, name: &str, handles: [&str; 5]) -> Ordina
         .await;
         capture(
             store,
-            state(NewFact {
-                fields: BTreeMap::from([
-                    ("number".to_string(), number.to_string()),
-                    ("title".to_string(), title.to_string()),
-                ]),
-                ..NewFact::about(
+            state(
+                build_new_fact(
                     id.clone(),
                     format!("{title} is ordinance {number}"),
                     date(2026, 5, 2),
                 )
-            }),
+                .with_fields(BTreeMap::from([
+                    ("number".to_string(), number.to_string()),
+                    ("title".to_string(), title.to_string()),
+                ])),
+            ),
         )
         .await;
     }
@@ -151,10 +155,10 @@ async fn prepare(store: &TestStore) {
     assert_eq!(next("before").await, 5, "the fixture holds 1 to 4");
     let given = capture(
         store,
-        state(NewFact {
-            fields: number("5"),
-            ..NewFact::about(signs.clone(), "signs are ordinance five", date(2026, 6, 3))
-        }),
+        state(
+            build_new_fact(signs.clone(), "signs are ordinance five", date(2026, 6, 3))
+                .with_fields(number("5")),
+        ),
     )
     .await;
     assert_eq!(next("given").await, 6, "the positive the rest rests on");
@@ -183,10 +187,10 @@ async fn prepare(store: &TestStore) {
     let before = store.reads.fields(&banner).expect("banner reads");
     let refused = store
         .writes
-        .capture(state(NewFact {
-            fields: number("5"),
-            ..NewFact::about(banner.clone(), "banner takes five", date(2026, 6, 5))
-        }))
+        .capture(state(
+            build_new_fact(banner.clone(), "banner takes five", date(2026, 6, 5))
+                .with_fields(number("5")),
+        ))
         .await;
     assert!(
         matches!(&refused, Err(MemoryError::NumberRetired { number: 5, next: 6, key, .. })
@@ -200,10 +204,10 @@ async fn prepare(store: &TestStore) {
     );
     capture(
         store,
-        state(NewFact {
-            fields: number("6"),
-            ..NewFact::about(banner.clone(), "banner takes six", date(2026, 6, 5))
-        }),
+        state(
+            build_new_fact(banner.clone(), "banner takes six", date(2026, 6, 5))
+                .with_fields(number("6")),
+        ),
     )
     .await;
     assert_eq!(
@@ -241,10 +245,11 @@ async fn dolt_keeps_a_retracted_members_number_issued_across_a_restart() {
     assert_eq!(numbering.next_number, 7, "1 to 4, the retracted 5, and 6");
     let signs = EntityId("decision:contract-ordinance-retired-signs".into());
     let refused = writes
-        .capture(state(NewFact {
-            fields: std::collections::BTreeMap::from([("number".to_string(), "5".to_string())]),
-            ..NewFact::about(signs, "signs ask for five again", date(2026, 6, 6))
-        }))
+        .capture(state(
+            build_new_fact(signs, "signs ask for five again", date(2026, 6, 6)).with_fields(
+                std::collections::BTreeMap::from([("number".to_string(), "5".to_string())]),
+            ),
+        ))
         .await;
     assert!(
         matches!(

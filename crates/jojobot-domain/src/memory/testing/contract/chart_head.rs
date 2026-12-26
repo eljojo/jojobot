@@ -7,6 +7,7 @@
 
 use super::support::{add, capture, ensure, state, state_patch};
 use super::*;
+use crate::testing::*;
 
 /// **The head of a chart places itself, and no other bot places it.** A bot with
 /// no manager cannot name itself the manager of a chart's head, by an edit or by a
@@ -40,12 +41,7 @@ pub async fn the_head_of_a_chart_places_itself(store: &LogMemory) {
             .into_iter()
             .collect()
     };
-    let to = |manager: &EntityId| {
-        state_patch(FactPatch {
-            fields: reporting(manager),
-            ..Default::default()
-        })
-    };
+    let to = |manager: &EntityId| state_patch(build_fact_patch().with_fields(reporting(manager)));
     // The manager a fold holds, as the handle it names.
     let manager_in = |fold: &std::collections::BTreeMap<String, String>| -> Option<String> {
         fold.get(crate::memory::REPORTS_TO).map(|manager| {
@@ -65,15 +61,15 @@ pub async fn the_head_of_a_chart_places_itself(store: &LogMemory) {
     // Beta reports to alpha, and alpha reports to none: alpha heads the chart.
     capture(
         store,
-        state(NewFact {
-            fields: reporting(&alpha),
-            ..NewFact::about(beta.clone(), "beta reports to alpha", date(2026, 10, 1))
-        }),
+        state(
+            build_new_fact(beta.clone(), "beta reports to alpha", date(2026, 10, 1))
+                .with_fields(reporting(&alpha)),
+        ),
     )
     .await;
     let head = capture(
         store,
-        NewFact::about(alpha.clone(), "alpha heads the chart", date(2026, 10, 1)),
+        build_new_fact(alpha.clone(), "alpha heads the chart", date(2026, 10, 1)),
     )
     .await;
 
@@ -112,7 +108,7 @@ pub async fn the_head_of_a_chart_places_itself(store: &LogMemory) {
     // The assistant adopts a thing with no reports.
     let leaf = capture(
         store,
-        NewFact::about(gamma.clone(), "gamma has no manager", date(2026, 10, 2)),
+        build_new_fact(gamma.clone(), "gamma has no manager", date(2026, 10, 2)),
     )
     .await;
     store
@@ -133,22 +129,22 @@ pub async fn the_head_of_a_chart_places_itself(store: &LogMemory) {
     // manager. A stranger merging it in is refused, naming the head alone.
     capture(
         store,
-        state(NewFact {
-            fields: reporting(&second),
-            ..NewFact::about(
+        state(
+            build_new_fact(
                 follower.clone(),
                 "follower reports to second",
                 date(2026, 10, 3),
             )
-        }),
+            .with_fields(reporting(&second)),
+        ),
     )
     .await;
     capture(
         store,
-        state(NewFact {
-            fields: reporting(&omega),
-            ..NewFact::about(twin.clone(), "twin reports to omega", date(2026, 10, 3))
-        }),
+        state(
+            build_new_fact(twin.clone(), "twin reports to omega", date(2026, 10, 3))
+                .with_fields(reporting(&omega)),
+        ),
     )
     .await;
     let err = store

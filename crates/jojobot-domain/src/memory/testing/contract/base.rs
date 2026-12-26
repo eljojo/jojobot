@@ -1,6 +1,7 @@
 use super::support::{add, capture, edit, ensure, other_caller, state};
 use super::*;
 use crate::memory::THOUGHT_BODY_CAP;
+use crate::testing::*;
 
 /// Add an entity the guard is expected to **refuse first** — the way a
 /// caller really gets one made: read the refusal, take the token it minted,
@@ -107,7 +108,7 @@ pub async fn preserves_all_fields(store: &LogMemory) {
     // one that does not exist is refused rather than stored.
     let source = capture(
         store,
-        NewFact::about(subject.clone(), "mentioned the café", date(2026, 3, 8)),
+        build_new_fact(subject.clone(), "mentioned the café", date(2026, 3, 8)),
     )
     .await
     .address();
@@ -116,39 +117,23 @@ pub async fn preserves_all_fields(store: &LogMemory) {
         "person:contract-fields#f1",
         "the first claim on an entity is addressed f1, and that address is what a link carries"
     );
-    let new = NewFact {
-        app_stamp: None,
-        subject: subject.clone(),
-        content: "prefers a café table".into(),
-        details: Some("mentioned it twice".into()),
-        provenance: Provenance::Testimony,
-        standing: Some(Standing::Open),
-        status: FactStatus::Active,
-        recorded_at: date(2026, 3, 9),
-        attributes: ClaimAttributes {
+    let new = build_new_fact(subject.clone(), "prefers a café table", date(2026, 3, 9))
+        .with_details(Some("mentioned it twice".into()))
+        .with_provenance(Provenance::Testimony)
+        .with_standing(Some(Standing::Open))
+        .with_status(FactStatus::Active)
+        .with_attributes(ClaimAttributes {
             happened_at: Some(date(2026, 3, 7)),
             happened_through: Some(date(2026, 3, 8)),
             ..Default::default()
-        },
-        edge: None,
-        fields: [("seats".to_string(), "2".to_string())]
-            .into_iter()
-            .collect(),
-        refs: vec![subject.clone()],
-        derived_from: Some(source.clone()),
-        receipt: None,
-        drop: None,
-        drop_because: None,
-        borrow: false,
-        aged_before: None,
-        session: None,
-        written_by_bot: None,
-        sets: Default::default(),
-        derived: Default::default(),
-        verb_labels: Default::default(),
-        also_written: Vec::new(),
-        needs_override: None,
-    };
+        })
+        .with_fields(
+            [("seats".to_string(), "2".to_string())]
+                .into_iter()
+                .collect(),
+        )
+        .with_refs(vec![subject.clone()])
+        .with_derived_from(Some(source.clone()));
     let captured = capture(store, new).await;
     assert_eq!(captured.subject, subject);
     assert_eq!(captured.content, "prefers a café table");
@@ -174,12 +159,12 @@ pub async fn multiple_facts_all_recallable(store: &LogMemory) {
     let subject = EntityId::person("person:contract-multi");
     let a = capture(
         store,
-        NewFact::about(subject.clone(), "plays go", date(2026, 7, 1)),
+        build_new_fact(subject.clone(), "plays go", date(2026, 7, 1)),
     )
     .await;
     let b = capture(
         store,
-        NewFact::about(subject.clone(), "learning Rust", date(2026, 7, 2)),
+        build_new_fact(subject.clone(), "learning Rust", date(2026, 7, 2)),
     )
     .await;
     assert_ne!(a.id, b.id, "each fact must get its own id");
@@ -197,12 +182,12 @@ pub async fn subjects_are_isolated(store: &LogMemory) {
     let duet = EntityId::person("person:contract-duet");
     capture(
         store,
-        NewFact::about(solo.clone(), "solo fact", date(2026, 7, 1)),
+        build_new_fact(solo.clone(), "solo fact", date(2026, 7, 1)),
     )
     .await;
     capture(
         store,
-        NewFact::about(duet.clone(), "duet fact", date(2026, 7, 1)),
+        build_new_fact(duet.clone(), "duet fact", date(2026, 7, 1)),
     )
     .await;
 
@@ -288,7 +273,7 @@ pub async fn every_kind_holds_facts(store: &LogMemory) {
         let subject = EntityId::new(kind, format!("contract-kind-{kind}"));
         let captured = capture(
             store,
-            NewFact::about(subject.clone(), format!("a {kind} fact"), date(2026, 7, 24)),
+            build_new_fact(subject.clone(), format!("a {kind} fact"), date(2026, 7, 24)),
         )
         .await;
         assert_eq!(captured.subject.kind(), Some(kind));
@@ -458,10 +443,8 @@ pub async fn a_retraction_and_a_merge_record_the_session_that_made_them(store: &
     };
     let claimed = capture(
         store,
-        NewFact {
-            session: Some("run-first".into()),
-            ..NewFact::about(thing.clone(), "the quarry opens at dawn", date(2026, 8, 1))
-        },
+        build_new_fact(thing.clone(), "the quarry opens at dawn", date(2026, 8, 1))
+            .with_session(Some("run-first".into())),
     )
     .await;
     let control = store
@@ -508,7 +491,7 @@ pub async fn a_retraction_and_a_merge_record_the_session_that_made_them(store: &
 
     capture(
         store,
-        NewFact::about(dup.clone(), "the meadow floods in spring", date(2026, 8, 1)),
+        build_new_fact(dup.clone(), "the meadow floods in spring", date(2026, 8, 1)),
     )
     .await;
     let folded = store
@@ -534,7 +517,7 @@ pub async fn a_retraction_and_a_merge_record_the_session_that_made_them(store: &
 
     let unnamed = capture(
         store,
-        NewFact::about(thing.clone(), "the quarry closes at dusk", date(2026, 8, 4)),
+        build_new_fact(thing.clone(), "the quarry closes at dusk", date(2026, 8, 4)),
     )
     .await;
     let taken = store
@@ -575,22 +558,18 @@ pub async fn a_key_that_stays_on_its_record_is_in_the_trails_with_its_moment(sto
     };
     let claim = capture(
         store,
-        NewFact {
-            fields: pairs(&[("own_key", "o1"), ("set_key", "s1")]),
-            sets: ["set_key".to_string()].into_iter().collect(),
-            session: Some("session-record-writes".to_string()),
-            ..NewFact::about(thing.clone(), "one claim, two bags", date(2026, 9, 1))
-        },
+        build_new_fact(thing.clone(), "one claim, two bags", date(2026, 9, 1))
+            .with_fields(pairs(&[("own_key", "o1"), ("set_key", "s1")]))
+            .with_sets(["set_key".to_string()].into_iter().collect())
+            .with_session(Some("session-record-writes".to_string())),
     )
     .await;
     store
         .update_fact(
             &claim.address(),
-            FactPatch {
-                fields: pairs(&[("own_key", "o2")]),
-                session: Some("session-record-writes".to_string()),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_fields(pairs(&[("own_key", "o2")]))
+                .with_session(Some("session-record-writes".to_string())),
             &other_caller(),
         )
         .await
@@ -661,7 +640,7 @@ pub async fn an_archive_with_a_reason_keeps_the_details_and_records_the_reason(s
     .await;
     let about = subject.clone();
     let claim = |content: &str| {
-        let mut fact = NewFact::about(about.clone(), content, date(2026, 10, 1));
+        let mut fact = build_new_fact(about.clone(), content, date(2026, 10, 1));
         fact.provenance = Provenance::Inference;
         fact.details = Some("Marge said it at the fair".into());
         fact
@@ -683,11 +662,9 @@ pub async fn an_archive_with_a_reason_keeps_the_details_and_records_the_reason(s
     let archived = edit(
         store,
         &reasoned.address(),
-        FactPatch {
-            status: Some(FactStatus::Archived),
-            details: Some("replaced by #f9".into()),
-            ..FactPatch::default()
-        },
+        build_fact_patch()
+            .with_status(Some(FactStatus::Archived))
+            .with_details(Some("replaced by #f9".into())),
     )
     .await;
     for held in [archived, read(reasoned.id.clone()).await] {
@@ -703,10 +680,7 @@ pub async fn an_archive_with_a_reason_keeps_the_details_and_records_the_reason(s
     edit(
         store,
         &bare.address(),
-        FactPatch {
-            status: Some(FactStatus::Archived),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_status(Some(FactStatus::Archived)),
     )
     .await;
     let held = read(bare.id.clone()).await;
@@ -721,11 +695,9 @@ pub async fn an_archive_with_a_reason_keeps_the_details_and_records_the_reason(s
     edit(
         store,
         &resent.address(),
-        FactPatch {
-            status: Some(FactStatus::Archived),
-            details: Some("Marge said it at the fair".into()),
-            ..FactPatch::default()
-        },
+        build_fact_patch()
+            .with_status(Some(FactStatus::Archived))
+            .with_details(Some("Marge said it at the fair".into())),
     )
     .await;
     let held = read(resent.id.clone()).await;
@@ -754,19 +726,20 @@ pub async fn a_claim_is_a_thought_of_its_home_by_one_test_on_a_bot_and_on_anythi
     for home in [&person, &alpha] {
         capture(
             store,
-            state(NewFact {
-                fields: [(THOUGHT_BODY_CAP.to_string(), "5".to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(home.clone(), "cap is five", date(2026, 10, 6))
-            }),
+            state(
+                build_new_fact(home.clone(), "cap is five", date(2026, 10, 6)).with_fields(
+                    [(THOUGHT_BODY_CAP.to_string(), "5".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ),
         )
         .await;
     }
-    let claim = |home: &EntityId, writer: &EntityId, content: &str| NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-        written_by_bot: Some(writer.clone()),
-        ..NewFact::about(home.clone(), content, date(2026, 10, 7))
+    let claim = |home: &EntityId, writer: &EntityId, content: &str| {
+        build_new_fact(home.clone(), content, date(2026, 10, 7))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone())))
+            .with_written_by_bot(Some(writer.clone()))
     };
 
     // A bot writing on a home that is not a bot is held to the home's cap.
@@ -806,11 +779,11 @@ pub async fn a_claim_names_the_bot_that_wrote_it_whether_or_not_its_run_has_a_ro
     for id in [&alpha, &beta, &object] {
         ensure(store, id).await;
     }
-    let claim = |writer: &EntityId, content: &str| NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-        written_by_bot: Some(writer.clone()),
-        session: Some("no-such-run".to_string()),
-        ..NewFact::about(alpha.clone(), content, date(2026, 10, 7))
+    let claim = |writer: &EntityId, content: &str| {
+        build_new_fact(alpha.clone(), content, date(2026, 10, 7))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone())))
+            .with_written_by_bot(Some(writer.clone()))
+            .with_session(Some("no-such-run".to_string()))
     };
     let others = capture(store, claim(&beta, "the battery is flat")).await;
     let own = capture(store, claim(&alpha, "the fern needs water")).await;

@@ -1,5 +1,6 @@
 //! Supply reconciliation and operator overlays over the real log store.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jiff::{Timestamp, civil::date};
@@ -496,7 +497,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     use jojobot_adapters::search::{IndexedMemory, Retrieval};
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::job;
-    use jojobot_domain::memory::EntityPatch;
+
     use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
 
     let pool = store("claims-import-relist-supplied-name").await;
@@ -553,11 +554,9 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
                     job::test_job(&Actor::Operator),
                     writes.update_entity(
                         &view,
-                        EntityPatch {
-                            name: Some("Weekly rounds".into()),
-                            aliases: Some(vec!["rounds".into()]),
-                            ..Default::default()
-                        },
+                        build_entity_patch()
+                            .with_name(Some("Weekly rounds".into()))
+                            .with_aliases(Some(vec!["rounds".into()])),
                     ),
                 )
                 .await

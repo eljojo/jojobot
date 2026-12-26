@@ -3,6 +3,7 @@
 use super::support::{add, capture, state, state_patch};
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 use std::collections::BTreeMap;
 
 struct World {
@@ -53,10 +54,10 @@ async fn world(store: &LogMemory) -> World {
         .await;
         capture(
             store,
-            state(NewFact {
-                fields: BTreeMap::from([("numbers_by".into(), "number".into())]),
-                ..NewFact::about(collection.clone(), "numbers its members", date(2026, 5, 1))
-            }),
+            state(
+                build_new_fact(collection.clone(), "numbers its members", date(2026, 5, 1))
+                    .with_fields(BTreeMap::from([("numbers_by".into(), "number".into())])),
+            ),
         )
         .await;
         add(
@@ -69,10 +70,10 @@ async fn world(store: &LogMemory) -> World {
         .await;
         capture(
             store,
-            state(NewFact {
-                fields: BTreeMap::from([("number".into(), "2".into())]),
-                ..NewFact::about(member.clone(), "holds number two", date(2026, 5, 2))
-            }),
+            state(
+                build_new_fact(member.clone(), "holds number two", date(2026, 5, 2))
+                    .with_fields(BTreeMap::from([("number".into(), "2".into())])),
+            ),
         )
         .await;
     }
@@ -80,11 +81,11 @@ async fn world(store: &LogMemory) -> World {
 }
 
 fn visit(w: &World, object: &EntityId) -> NewFact {
-    state(NewFact {
-        edge: Some(Edge::new(EdgeShape::Location, object.clone())),
-        fields: BTreeMap::from([("narrows".into(), w.decision.to_string())]),
-        ..NewFact::about(w.holder.clone(), "visits the venue", date(2026, 6, 1))
-    })
+    state(
+        build_new_fact(w.holder.clone(), "visits the venue", date(2026, 6, 1))
+            .with_edge(Some(Edge::new(EdgeShape::Location, object.clone())))
+            .with_fields(BTreeMap::from([("narrows".into(), w.decision.to_string())])),
+    )
 }
 
 async fn location(store: &LogMemory, edit: bool, inverse: bool) {
@@ -101,10 +102,7 @@ async fn location(store: &LogMemory, edit: bool, inverse: bool) {
         store
             .update_fact(
                 &control.address(),
-                FactPatch {
-                    edge: Some(Edge::new(EdgeShape::Location, object.clone())),
-                    ..Default::default()
-                },
+                build_fact_patch().with_edge(Some(Edge::new(EdgeShape::Location, object.clone()))),
                 &w.holder,
             )
             .await
@@ -162,30 +160,27 @@ async fn reference(store: &LogMemory, edit: bool) {
     let fields = |id: &EntityId| BTreeMap::from([("narrows".into(), id.to_string())]);
     let control = capture(
         store,
-        state(NewFact {
-            fields: fields(&w.decision),
-            ..NewFact::about(
+        state(
+            build_new_fact(
                 w.holder.clone(),
                 "narrows to the parking rule",
                 date(2026, 6, 2),
             )
-        }),
+            .with_fields(fields(&w.decision)),
+        ),
     )
     .await;
     let write = |value: &EntityId| {
-        state(NewFact {
-            fields: fields(value),
-            ..NewFact::about(w.holder.clone(), "keeps a numbered rule", date(2026, 6, 3))
-        })
+        state(
+            build_new_fact(w.holder.clone(), "keeps a numbered rule", date(2026, 6, 3))
+                .with_fields(fields(value)),
+        )
     };
     let result = if edit {
         store
             .update_fact(
                 &control.address(),
-                state_patch(FactPatch {
-                    fields: fields(&w.decision_number),
-                    ..Default::default()
-                }),
+                state_patch(build_fact_patch().with_fields(fields(&w.decision_number))),
                 &w.holder,
             )
             .await
@@ -205,10 +200,7 @@ async fn reference(store: &LogMemory, edit: bool) {
         store
             .update_fact(
                 &control.address(),
-                state_patch(FactPatch {
-                    fields: fields(&w.guest_number),
-                    ..Default::default()
-                }),
+                state_patch(build_fact_patch().with_fields(fields(&w.guest_number))),
                 &w.holder,
             )
             .await
@@ -251,15 +243,15 @@ pub async fn b5_numbered_rename(store: &LogMemory) {
     let last = EntityId("person:contract-typed-renamed-again".into());
     let claim = capture(
         store,
-        state(NewFact {
-            refs: vec![w.guest.clone()],
-            fields: BTreeMap::from([("narrows".into(), w.decision.to_string())]),
-            ..NewFact::about(
+        state(
+            build_new_fact(
                 w.holder.clone(),
                 "the guest follows its number",
                 date(2026, 6, 4),
             )
-        }),
+            .with_refs(vec![w.guest.clone()])
+            .with_fields(BTreeMap::from([("narrows".into(), w.decision.to_string())])),
+        ),
     )
     .await;
     let renamed = store

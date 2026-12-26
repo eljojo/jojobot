@@ -3,6 +3,7 @@
 
 use super::support::{capture, edit, ensure};
 use super::*;
+use crate::testing::*;
 use std::collections::BTreeMap;
 
 fn mood(value: &str) -> BTreeMap<String, String> {
@@ -22,27 +23,20 @@ pub async fn a_clear_on_an_older_claim_leaves_the_value_and_one_on_the_backing_c
     ensure(store, &thing).await;
     let older = capture(
         store,
-        NewFact {
-            fields: mood("content"),
-            sets: ["mood".to_string()].into(),
-            ..NewFact::about(thing.clone(), "felt content", date(2026, 10, 1))
-        },
+        build_new_fact(thing.clone(), "felt content", date(2026, 10, 1))
+            .with_fields(mood("content"))
+            .with_sets(["mood".to_string()].into()),
     )
     .await;
     let newer = capture(
         store,
-        NewFact {
-            fields: mood("queasy"),
-            sets: ["mood".to_string()].into(),
-            ..NewFact::about(thing.clone(), "felt queasy", date(2026, 10, 2))
-        },
+        build_new_fact(thing.clone(), "felt queasy", date(2026, 10, 2))
+            .with_fields(mood("queasy"))
+            .with_sets(["mood".to_string()].into()),
     )
     .await;
 
-    let clear = || FactPatch {
-        clear_fields: vec!["mood".to_string()],
-        ..FactPatch::default()
-    };
+    let clear = || build_fact_patch().with_clear_fields(vec!["mood".to_string()]);
     let withdrawn = edit(store, &older.address(), clear()).await;
     assert!(
         !withdrawn.fields.contains_key("mood"),
@@ -59,10 +53,8 @@ pub async fn a_clear_on_an_older_claim_leaves_the_value_and_one_on_the_backing_c
     // cannot touch the newer setting even though both keys have the same name.
     let own = capture(
         store,
-        NewFact {
-            fields: mood("rested"),
-            ..NewFact::about(thing.clone(), "a label on this record", date(2026, 10, 3))
-        },
+        build_new_fact(thing.clone(), "a label on this record", date(2026, 10, 3))
+            .with_fields(mood("rested")),
     )
     .await;
     assert!(!own.reaching.contains("mood"), "the label stays: {own:?}");
@@ -75,11 +67,9 @@ pub async fn a_clear_on_an_older_claim_leaves_the_value_and_one_on_the_backing_c
     // claim's write in the fold would leave "rested" here.
     let third = capture(
         store,
-        NewFact {
-            fields: mood("rested"),
-            sets: ["mood".to_string()].into(),
-            ..NewFact::about(thing.clone(), "felt rested", date(2026, 10, 4))
-        },
+        build_new_fact(thing.clone(), "felt rested", date(2026, 10, 4))
+            .with_fields(mood("rested"))
+            .with_sets(["mood".to_string()].into()),
     )
     .await;
     assert_eq!(
@@ -90,10 +80,7 @@ pub async fn a_clear_on_an_older_claim_leaves_the_value_and_one_on_the_backing_c
     edit(
         store,
         &third.address(),
-        FactPatch {
-            status: Some(FactStatus::Archived),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_status(Some(FactStatus::Archived)),
     )
     .await;
     assert_eq!(
@@ -117,20 +104,16 @@ pub async fn a_clear_on_an_older_claim_leaves_the_value_and_one_on_the_backing_c
     ensure(store, &other).await;
     capture(
         store,
-        NewFact {
-            fields: mood("content"),
-            sets: ["mood".to_string()].into(),
-            ..NewFact::about(other.clone(), "felt content", date(2026, 10, 1))
-        },
+        build_new_fact(other.clone(), "felt content", date(2026, 10, 1))
+            .with_fields(mood("content"))
+            .with_sets(["mood".to_string()].into()),
     )
     .await;
     let holder = capture(
         store,
-        NewFact {
-            fields: mood("queasy"),
-            sets: ["mood".to_string()].into(),
-            ..NewFact::about(other.clone(), "felt queasy", date(2026, 10, 2))
-        },
+        build_new_fact(other.clone(), "felt queasy", date(2026, 10, 2))
+            .with_fields(mood("queasy"))
+            .with_sets(["mood".to_string()].into()),
     )
     .await;
     edit(store, &holder.address(), clear()).await;

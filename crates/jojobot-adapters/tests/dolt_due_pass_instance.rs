@@ -2,7 +2,8 @@
 
 use jiff::civil::date;
 use jojobot_adapters::testing::{TestStore, shared_database};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
 /// The stored fold removes a blank source; the due arithmetic belongs to MCP.
 #[tokio::test]
@@ -25,15 +26,17 @@ async fn a_blank_due_source_is_absent_from_the_stored_fold() {
         .expect("not blocked");
     memory_store
         .writes
-        .capture(NewFact {
-            fields: [
-                ("decide_by".into(), "2026-09-01".into()),
-                ("note".into(), "retained".into()),
-            ]
-            .into(),
-            sets: ["decide_by".into(), "note".into()].into(),
-            ..NewFact::about(work.clone(), "a decision has a day", date(2026, 8, 1))
-        })
+        .capture(
+            build_new_fact(work.clone(), "a decision has a day", date(2026, 8, 1))
+                .with_fields(
+                    [
+                        ("decide_by".into(), "2026-09-01".into()),
+                        ("note".into(), "retained".into()),
+                    ]
+                    .into(),
+                )
+                .with_sets(["decide_by".into(), "note".into()].into()),
+        )
         .await
         .expect("capture ok")
         .written()
@@ -44,11 +47,11 @@ async fn a_blank_due_source_is_absent_from_the_stored_fold() {
     );
     memory_store
         .writes
-        .capture(NewFact {
-            fields: [("decide_by".into(), String::new())].into(),
-            sets: ["decide_by".into()].into(),
-            ..NewFact::about(work.clone(), "the decision has no day", date(2026, 8, 2))
-        })
+        .capture(
+            build_new_fact(work.clone(), "the decision has no day", date(2026, 8, 2))
+                .with_fields([("decide_by".into(), String::new())].into())
+                .with_sets(["decide_by".into()].into()),
+        )
         .await
         .expect("capture ok")
         .written()

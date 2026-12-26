@@ -8,6 +8,7 @@ use jojobot_domain::log::sessions::{SessionEvent, Started};
 use jojobot_domain::log::{ObjectId, RunId, SessionCardId};
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::session::{EntryId, SessionError};
+use jojobot_domain::testing::*;
 
 fn at(second: i64) -> jiff::Timestamp {
     jiff::Timestamp::from_second(1_790_000_000 + second).expect("a moment")
@@ -195,7 +196,6 @@ async fn the_next_search_finds_what_a_run_says_now_and_writes_only_what_is_new()
 /// holds, and leaves the mail and the runs alone.
 #[tokio::test]
 async fn a_capture_on_a_thing_with_a_thousand_claims_writes_one_document() {
-    use jojobot_domain::memory::NewFact;
     use std::sync::atomic::Ordering;
 
     let world = a_world_with_a_bot("bot:milhouse").await;
@@ -203,7 +203,7 @@ async fn a_capture_on_a_thing_with_a_thousand_claims_writes_one_document() {
     let capture = async |content: String| {
         world
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 subject.clone(),
                 content,
                 jiff::civil::date(2026, 7, 1),

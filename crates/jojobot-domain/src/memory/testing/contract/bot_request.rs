@@ -6,6 +6,7 @@
 use super::support::{add, capture, state};
 use super::*;
 use crate::memory::bot_request::{DESIRED, GENERATION, TARGET_BOT};
+use crate::testing::*;
 
 /// **A claim taken back under the handle its request wore before a rename is
 /// stored under the handle it wears now.** The retraction resolves the address as
@@ -24,26 +25,27 @@ pub async fn a_retraction_under_a_former_handle_carries_its_generation_claim(sto
         add(store, NewEntity::new(id.clone(), name, "contract-fixture")).await;
     }
     let held = |pairs: &[(&str, &str)], about: &EntityId, day: i8| {
-        let mut fact = state(NewFact {
-            fields: pairs
-                .iter()
-                .map(|(key, value)| (key.to_string(), value.to_string()))
-                .collect(),
-            ..NewFact::about(about.clone(), "a spec", date(2026, 10, day))
-        });
+        let mut fact = state(
+            build_new_fact(about.clone(), "a spec", date(2026, 10, day)).with_fields(
+                pairs
+                    .iter()
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+                    .collect(),
+            ),
+        );
         fact.derived.insert(GENERATION.to_string());
         fact
     };
     capture(
         store,
-        state(NewFact {
-            fields: [(crate::memory::REPORTS_TO.to_string(), manager.to_string())].into(),
-            ..NewFact::about(
+        state(
+            build_new_fact(
                 target.clone(),
                 "target reports to manager",
                 date(2026, 10, 1),
             )
-        }),
+            .with_fields([(crate::memory::REPORTS_TO.to_string(), manager.to_string())].into()),
+        ),
     )
     .await;
     capture(

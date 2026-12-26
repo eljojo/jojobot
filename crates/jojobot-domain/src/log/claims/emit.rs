@@ -124,6 +124,7 @@ mod tests {
     use crate::log::claims::import::record_id;
     use crate::log::claims::{ClaimBody, FieldValue};
     use crate::memory::WriteClass;
+    use crate::testing::*;
 
     /// A key write as a merge reads it.
     #[derive(Debug, Clone, PartialEq)]
@@ -166,7 +167,7 @@ mod tests {
     }
 
     fn body() -> ClaimBody {
-        ClaimBody::about(
+        build_claim_body(
             "f1",
             ObjectId("k1".into()),
             "c",

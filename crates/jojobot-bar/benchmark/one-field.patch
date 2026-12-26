@@ -49,13 +49,13 @@ index 6230150..56f31de 100644
 --- a/crates/jojobot-adapters/src/claims_log/codec_tests.rs
 +++ b/crates/jojobot-adapters/src/claims_log/codec_tests.rs
 @@ -66,6 +66,7 @@ fn claim() -> ClaimBody {
-         attributes: ClaimAttributes {
+         .with_attributes(ClaimAttributes {
              happened_at: Some(date(2026, 11, 1)),
              happened_through: Some(date(2026, 11, 2)),
 +            kiln_label: Some("first-glaze".into()),
              stale_after: Some(date(2026, 12, 1)),
-         },
-         edge: Some(("about".into(), object("k2"))),
+         })
+         .with_edge(Some(("about".into(), object("k2"))))
 @@ -419,6 +420,7 @@ fn the_stored_payload_of_every_shape_is_pinned() {
          "content": "likes donuts", "derived_from": "r0", "details": "since the wedding",
          "edge": ["about", "k2"], "happened_at": "2026-11-01", "happened_through": "2026-11-02",

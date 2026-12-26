@@ -13,6 +13,7 @@ use super::numbered::{numbered, ordinances};
 use super::support::state;
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 use std::collections::BTreeMap;
 
 /// **The collection every case here uses, built once on a store**: numbered 1, 2,
@@ -75,10 +76,10 @@ pub async fn a_numbered_address_is_an_edge_object_and_the_member_is_what_is_stor
         object,
     };
     let landed = store
-        .capture(NewFact {
-            edge: Some(edge(numbered(&o.collection, 2))),
-            ..NewFact::about(author.clone(), "sees the parking rule", date(2026, 6, 1))
-        })
+        .capture(
+            build_new_fact(author.clone(), "sees the parking rule", date(2026, 6, 1))
+                .with_edge(Some(edge(numbered(&o.collection, 2)))),
+        )
         .await
         .expect("the capture is answered")
         .written()
@@ -96,10 +97,10 @@ pub async fn a_numbered_address_is_an_edge_object_and_the_member_is_what_is_stor
     );
 
     let blocked = store
-        .capture(NewFact {
-            edge: Some(edge(numbered(&o.collection, 9))),
-            ..NewFact::about(author, "sees a rule nobody holds", date(2026, 6, 2))
-        })
+        .capture(
+            build_new_fact(author, "sees a rule nobody holds", date(2026, 6, 2))
+                .with_edge(Some(edge(numbered(&o.collection, 9)))),
+        )
         .await
         .expect("the capture is answered");
     assert!(
@@ -112,20 +113,20 @@ pub async fn a_numbered_address_is_an_edge_object_and_the_member_is_what_is_stor
 pub async fn a_numbered_address_is_a_ref_and_the_member_is_what_is_stored(store: &LogMemory) {
     let (o, author) = world(store).await;
     let landed = store
-        .capture(NewFact {
-            refs: vec![numbered(&o.collection, 2)],
-            ..NewFact::about(author.clone(), "cites the parking rule", date(2026, 6, 1))
-        })
+        .capture(
+            build_new_fact(author.clone(), "cites the parking rule", date(2026, 6, 1))
+                .with_refs(vec![numbered(&o.collection, 2)]),
+        )
         .await
         .expect("the capture is answered")
         .written()
         .expect("a number a member holds is a ref");
     assert_eq!(landed.refs, vec![o.parking.clone()], "{landed:?}");
     let blocked = store
-        .capture(NewFact {
-            refs: vec![numbered(&o.collection, 9)],
-            ..NewFact::about(author, "cites a rule nobody holds", date(2026, 6, 2))
-        })
+        .capture(
+            build_new_fact(author, "cites a rule nobody holds", date(2026, 6, 2))
+                .with_refs(vec![numbered(&o.collection, 9)]),
+        )
         .await
         .expect("the capture is answered");
     assert!(matches!(blocked, Guarded::Blocked { .. }), "{blocked:?}");
@@ -138,14 +139,14 @@ pub async fn a_numbered_address_in_a_field_links_the_member(store: &LogMemory) {
     let parking_address = numbered(&o.collection, 2).to_string();
     let fields = |key: &str, value: &str| BTreeMap::from([(key.to_string(), value.to_string())]);
     let landed = store
-        .capture(state(NewFact {
-            fields: fields("governed_by", &parking_address),
-            ..NewFact::about(
+        .capture(state(
+            build_new_fact(
                 author.clone(),
                 "is governed by the parking rule",
                 date(2026, 6, 1),
             )
-        }))
+            .with_fields(fields("governed_by", &parking_address)),
+        ))
         .await
         .expect("the capture is answered")
         .written()
@@ -156,10 +157,11 @@ pub async fn a_numbered_address_in_a_field_links_the_member(store: &LogMemory) {
         "the field reads back as the member's handle"
     );
     let blocked = store
-        .capture(state(NewFact {
-            fields: fields("governed_by", &numbered(&o.collection, 9).to_string()),
-            ..NewFact::about(author.clone(), "is governed by nothing", date(2026, 6, 2))
-        }))
+        .capture(state(
+            build_new_fact(author.clone(), "is governed by nothing", date(2026, 6, 2)).with_fields(
+                fields("governed_by", &numbered(&o.collection, 9).to_string()),
+            ),
+        ))
         .await
         .expect("the capture is answered");
     assert!(matches!(blocked, Guarded::Blocked { .. }), "{blocked:?}");
@@ -175,10 +177,10 @@ pub async fn a_numbered_address_in_a_field_links_the_member(store: &LogMemory) {
         .await
         .expect("the type is declared");
     let declared = store
-        .capture(state(NewFact {
-            fields: fields("keeps", &parking_address),
-            ..NewFact::about(author.clone(), "keeps the parking rule", date(2026, 6, 3))
-        }))
+        .capture(state(
+            build_new_fact(author.clone(), "keeps the parking rule", date(2026, 6, 3))
+                .with_fields(fields("keeps", &parking_address)),
+        ))
         .await
         .expect("the capture is answered")
         .written()
@@ -189,10 +191,10 @@ pub async fn a_numbered_address_in_a_field_links_the_member(store: &LogMemory) {
         "the reference field reads back as the member's handle"
     );
     let blocked = store
-        .capture(state(NewFact {
-            fields: fields("keeps", &numbered(&o.collection, 9).to_string()),
-            ..NewFact::about(author, "keeps no rule", date(2026, 6, 4))
-        }))
+        .capture(state(
+            build_new_fact(author, "keeps no rule", date(2026, 6, 4))
+                .with_fields(fields("keeps", &numbered(&o.collection, 9).to_string())),
+        ))
         .await
         .expect("the capture is answered");
     assert!(matches!(blocked, Guarded::Blocked { .. }), "{blocked:?}");
@@ -206,10 +208,7 @@ pub async fn a_numbered_address_edits_and_archives_the_member(store: &LogMemory)
     let edited = store
         .update_entity(
             &numbered(&o.collection, 2),
-            EntityPatch {
-                aliases: Some(vec!["the parking rule".to_string()]),
-                ..Default::default()
-            },
+            build_entity_patch().with_aliases(Some(vec!["the parking rule".to_string()])),
         )
         .await
         .expect("the edit is answered")
@@ -223,10 +222,7 @@ pub async fn a_numbered_address_edits_and_archives_the_member(store: &LogMemory)
     let missed = store
         .update_entity(
             &numbered(&o.collection, 9),
-            EntityPatch {
-                aliases: Some(vec!["nobody".to_string()]),
-                ..Default::default()
-            },
+            build_entity_patch().with_aliases(Some(vec!["nobody".to_string()])),
         )
         .await;
     assert!(
@@ -262,13 +258,14 @@ pub async fn a_numbered_address_edits_and_archives_the_member(store: &LogMemory)
 pub async fn a_numbered_address_replaces_an_edge_and_a_field_by_an_edit(store: &LogMemory) {
     let (o, author) = world(store).await;
     let made = store
-        .capture(NewFact {
-            edge: Some(Edge {
-                shape: EdgeShape::Connection,
-                object: o.curfew.clone(),
-            }),
-            ..NewFact::about(author.clone(), "will be re-pointed", date(2026, 6, 8))
-        })
+        .capture(
+            build_new_fact(author.clone(), "will be re-pointed", date(2026, 6, 8)).with_edge(Some(
+                Edge {
+                    shape: EdgeShape::Connection,
+                    object: o.curfew.clone(),
+                },
+            )),
+        )
         .await
         .expect("the capture is answered")
         .written()
@@ -284,17 +281,22 @@ pub async fn a_numbered_address_replaces_an_edge_and_a_field_by_an_edit(store: &
             None,
         )
         .await;
-    let to = |edge: Option<u64>, keeps: Option<u64>| FactPatch {
-        edge: edge.map(|n| Edge {
-            shape: EdgeShape::Connection,
-            object: numbered(&o.collection, n),
-        }),
-        fields: keeps
-            .map(|n| {
-                BTreeMap::from([("keeps".to_string(), numbered(&o.collection, n).to_string())])
-            })
-            .unwrap_or_default(),
-        ..Default::default()
+    let to = |edge: Option<u64>, keeps: Option<u64>| {
+        build_fact_patch()
+            .with_edge(edge.map(|n| Edge {
+                shape: EdgeShape::Connection,
+                object: numbered(&o.collection, n),
+            }))
+            .with_fields(
+                keeps
+                    .map(|n| {
+                        BTreeMap::from([(
+                            "keeps".to_string(),
+                            numbered(&o.collection, n).to_string(),
+                        )])
+                    })
+                    .unwrap_or_default(),
+            )
     };
     // Each refusal leaves the claim as it was: the edge it began with, no field.
     for (what, patch) in [
@@ -522,21 +524,16 @@ pub async fn a_numbered_reference_keeps_both_existence_gates(store: &LogMemory) 
     let mut addresses = Vec::new();
     for sets in [false, true] {
         let make = |value: String| {
-            let fact = NewFact {
-                fields: BTreeMap::from([("keeps".into(), value)]),
-                ..NewFact::about(
-                    author.clone(),
-                    "keeps a numbered reference",
-                    date(2026, 6, 8),
-                )
-            };
+            let fact = build_new_fact(
+                author.clone(),
+                "keeps a numbered reference",
+                date(2026, 6, 8),
+            )
+            .with_fields(BTreeMap::from([("keeps".into(), value)]));
             if sets { state(fact) } else { fact }
         };
         let patch = |value: String| {
-            let patch = FactPatch {
-                fields: BTreeMap::from([("keeps".into(), value)]),
-                ..Default::default()
-            };
+            let patch = build_fact_patch().with_fields(BTreeMap::from([("keeps".into(), value)]));
             if sets {
                 super::support::state_patch(patch)
             } else {
@@ -607,14 +604,12 @@ pub async fn a_numbered_reference_keeps_both_existence_gates(store: &LogMemory) 
     let before = store.recall(&author).await.unwrap();
     let fields = store.fields(&author).await.unwrap();
     for (sets, address) in addresses {
-        let fact = NewFact {
-            fields: BTreeMap::from([("keeps".into(), o.parking.to_string())]),
-            ..NewFact::about(
-                author.clone(),
-                "names a former handle whole",
-                date(2026, 6, 10),
-            )
-        };
+        let fact = build_new_fact(
+            author.clone(),
+            "names a former handle whole",
+            date(2026, 6, 10),
+        )
+        .with_fields(BTreeMap::from([("keeps".into(), o.parking.to_string())]));
         let captured = store
             .capture(if sets { state(fact) } else { fact })
             .await
@@ -623,10 +618,8 @@ pub async fn a_numbered_reference_keeps_both_existence_gates(store: &LogMemory) 
             matches!(&captured, Guarded::Blocked { attempted, .. } if attempted == &o.parking),
             "a former handle as the whole reference stays refused: {captured:?}"
         );
-        let patch = FactPatch {
-            fields: BTreeMap::from([("keeps".into(), o.parking.to_string())]),
-            ..Default::default()
-        };
+        let patch = build_fact_patch()
+            .with_fields(BTreeMap::from([("keeps".into(), o.parking.to_string())]));
         let patch = if sets {
             super::support::state_patch(patch)
         } else {

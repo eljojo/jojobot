@@ -6,7 +6,8 @@
 use jojobot_domain::app::{AppEvent, AppOutcome};
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{LogStore, Position};
-use jojobot_domain::memory::{EntityId, Guarded, MemoryError, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, Guarded, MemoryError, NewEntity};
+use jojobot_domain::testing::*;
 
 use super::logstore_tests::writes_with_a_bot_and_homer;
 
@@ -26,7 +27,7 @@ fn an_event(handle: &str, name: &str, attempt: &str, digest: &str) -> AppEvent {
     let id = EntityId(handle.into());
     AppEvent {
         entity: NewEntity::new(id.clone(), name, "fixture"),
-        first: NewFact::about(id, "The app saw it.", day()),
+        first: build_new_fact(id, "The app saw it.", day()),
         app: "alpha".into(),
         attempt: attempt.into(),
         digest: digest.into(),

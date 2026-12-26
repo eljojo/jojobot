@@ -7,8 +7,9 @@ use jojobot_domain::memory::graph;
 use jojobot_domain::memory::mention::MARK;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, FactAddress, FactPatch, NewEntity, NewFact, Override, resolve_handle,
+    Edge, EdgeShape, EntityId, FactAddress, NewEntity, Override, resolve_handle,
 };
+use jojobot_domain::testing::*;
 
 use super::{capture, ensure, other_caller, raw, served, state, world};
 use crate::testing::log_harness::LogHarness;
@@ -42,7 +43,7 @@ async fn a_mention_follows_a_thing_that_is_rehandled() {
         .expect("nothing collides with it");
     let written = capture(
         &harness,
-        NewFact::about(
+        build_new_fact(
             author.clone(),
             "the survey went out on @thing:contract-mention-was",
             date(2026, 4, 18),
@@ -134,7 +135,7 @@ async fn an_edge_follows_a_thing_that_is_rehandled() {
         .written()
         .expect("nothing collides with it");
 
-    let mut fact = NewFact::about(
+    let mut fact = build_new_fact(
         subject.clone(),
         "drew an edge at the moved object",
         date(2026, 4, 20),
@@ -156,7 +157,7 @@ async fn an_edge_follows_a_thing_that_is_rehandled() {
         Some(&was),
         "a historical edge must serve the public handle: {history:?}",
     );
-    let mut copy = NewFact::about(
+    let mut copy = build_new_fact(
         subject.clone(),
         "copied a historical edge",
         date(2026, 4, 20),
@@ -232,7 +233,7 @@ async fn a_ref_follows_a_thing_that_is_rehandled() {
         .written()
         .expect("nothing collides with it");
 
-    let mut fact = NewFact::about(
+    let mut fact = build_new_fact(
         subject.clone(),
         "pointed at the referenced object",
         date(2026, 4, 21),
@@ -299,12 +300,13 @@ async fn a_reference_typed_field_value_resolves_in_thing_scope_after_a_rename() 
         .expect("nothing collides with it");
     capture(
         &harness,
-        state(NewFact {
-            fields: [("owner".to_string(), was.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(pet.clone(), "belongs to its owner", date(2026, 7, 1))
-        }),
+        state(
+            build_new_fact(pet.clone(), "belongs to its owner", date(2026, 7, 1)).with_fields(
+                [("owner".to_string(), was.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
 
@@ -387,12 +389,13 @@ async fn a_reference_listing_field_is_lowered_and_a_served_write_back_does_not_t
     // composed read produces.
     let written = capture(
         &harness,
-        state(NewFact {
-            fields: [("friends".to_string(), format!("{alpha},{beta}"))]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(pet.clone(), "made two friends", date(2026, 8, 1))
-        }),
+        state(
+            build_new_fact(pet.clone(), "made two friends", date(2026, 8, 1)).with_fields(
+                [("friends".to_string(), format!("{alpha},{beta}"))]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     let address = FactAddress::new(pet.clone(), written.id.clone());
@@ -427,12 +430,11 @@ async fn a_reference_listing_field_is_lowered_and_a_served_write_back_does_not_t
         .update_fact(
             &address,
             {
-                let mut patch = FactPatch {
-                    fields: [("friends".to_string(), served_value)]
+                let mut patch = build_fact_patch().with_fields(
+                    [("friends".to_string(), served_value)]
                         .into_iter()
                         .collect(),
-                    ..FactPatch::default()
-                };
+                );
                 patch.sets = patch.fields.keys().cloned().collect();
                 patch
             },

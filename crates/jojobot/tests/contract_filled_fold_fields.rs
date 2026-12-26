@@ -1,9 +1,10 @@
 //! Contract: numbered mention writes preserve the roles held by other runs.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jojobot_adapters::testing::log_harness::LogHarness;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -51,7 +52,7 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
         ("topic:alpha", "numbers_by", "number"),
         ("thing:beta", "number", "1"),
     ] {
-        let mut fact = NewFact::about(
+        let mut fact = build_new_fact(
             EntityId(subject.into()),
             "A numbered fixture.",
             jiff::civil::date(2026, 10, 1),

@@ -7,6 +7,7 @@ use super::support::{add, capture, state};
 use super::*;
 use crate::memory::filter::{Filter, Test};
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 use std::collections::BTreeMap;
 
 const KIND: &str = "contract-where-keys";
@@ -98,10 +99,7 @@ async fn holding(store: &LogMemory, id: &EntityId, held: &[(&str, &str)]) {
         .collect();
     capture(
         store,
-        state(NewFact {
-            fields,
-            ..NewFact::about(id.clone(), "what it holds", date(2026, 6, 1))
-        }),
+        state(build_new_fact(id.clone(), "what it holds", date(2026, 6, 1)).with_fields(fields)),
     )
     .await;
 }

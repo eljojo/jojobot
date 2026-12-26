@@ -1,15 +1,14 @@
+use crate::testing::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::date;
 
 use super::super::prepare::{CaptureRequest, ClaimSize, Door, Measures, Route, prepare};
 use super::super::tests::{archived, body, claim, created, moment, object, replay, write};
-use super::super::{ClaimBody, ClaimEvent, ObjectBody, Reads};
+use super::super::{ClaimEvent, ObjectBody, Reads};
 use crate::actor::Actor;
 use crate::log::RecordId;
-use crate::memory::{
-    EdgeShape, EntityId, NewFact, Provenance, capacity, review, rules_in_force, seats,
-};
+use crate::memory::{EdgeShape, EntityId, Provenance, capacity, review, rules_in_force, seats};
 
 fn bot() -> Vec<ClaimEvent> {
     vec![
@@ -56,10 +55,10 @@ fn labels(events: &[ClaimEvent]) -> Vec<String> {
 /// not.
 #[test]
 fn a_starred_rule_holds_a_seat_unless_it_is_something_else() {
-    let thought = ClaimBody {
-        edge: Some((EdgeShape::Connection.to_string(), object("bot:alpha"))),
-        ..claim("f4", "bot:alpha", "thought", 3)
-    };
+    let thought = claim("f4", "bot:alpha", "thought", 3).with_edge(Some((
+        EdgeShape::Connection.to_string(),
+        object("bot:alpha"),
+    )));
     let events = [
         bot(),
         starred("r1", "f1"),
@@ -109,10 +108,7 @@ fn stamped(id: &str, label: &str, at: &str) -> Vec<ClaimEvent> {
     vec![
         created(
             id,
-            ClaimBody {
-                inserted_at: Some(moment(at)),
-                ..claim(label, "bot:alpha", id, 3)
-            },
+            claim(label, "bot:alpha", id, 3).with_inserted_at(Some(moment(at))),
         ),
         write(id, "bot:alpha", "starred", 1, "true"),
     ]
@@ -122,7 +118,7 @@ fn stamped(id: &str, label: &str, at: &str) -> Vec<ClaimEvent> {
 /// `before` makes: the rule goes through [`prepare`] as a capture does, not
 /// through a helper that builds the claim by hand.
 fn prepared(before: &[ClaimEvent], record: &str, at: &str) -> Vec<ClaimEvent> {
-    let mut fact = NewFact::about(
+    let mut fact = build_new_fact(
         EntityId("bot:alpha".to_string()),
         "a rule just prepared",
         date(2026, 4, 19),
@@ -236,10 +232,7 @@ fn a_record_in_the_words_jojobot_generates_holds_no_seat() {
             (Provenance::Inference, vec!["f1"]),
             (Provenance::Testimony, vec!["f1", "f2"]),
         ] {
-            let record = ClaimBody {
-                provenance,
-                ..claim("f2", "bot:alpha", words, 3)
-            };
+            let record = claim("f2", "bot:alpha", words, 3).with_provenance(provenance);
             let events = [
                 bot(),
                 starred("r1", "f1"),

@@ -7,8 +7,9 @@ use jiff::civil::Date;
 use jojobot_adapters::testing::log_harness::LogHarness;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::mail::Mail;
-use jojobot_domain::mailbox::{MailboxName, NewMessage};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::mailbox::MailboxName;
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 use jojobot_mcp::orientation::instance_zone::unzoned_frame;
 use std::sync::Arc;
 
@@ -74,17 +75,15 @@ async fn otto_page_with_mail(n: usize) -> String {
     for i in 1..=n {
         board
             .mailboxes
-            .post_message(NewMessage {
-                mailbox: MailboxName("otto".to_string()),
-                body: format!("body {i}"),
-                subject: Some(format!("mail-{i:02}")),
-                sender: "bot:assistant".to_string(),
-                sent_at: minute(i),
-                in_reply_to: None,
-                sender_mail_waiting_at_send: None,
-                posted_by_session: None,
-                supersedes: None,
-            })
+            .post_message(
+                build_new_message(
+                    MailboxName("otto".to_string()),
+                    format!("body {i}"),
+                    "bot:assistant".to_string(),
+                    minute(i),
+                )
+                .with_subject(Some(format!("mail-{i:02}"))),
+            )
             .await
             .expect("the message is posted");
     }
@@ -340,7 +339,7 @@ async fn a_bots_page_leaves_out_the_record_of_the_release_notes_it_was_told() {
         .stack
         .harness
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             otto.clone(),
             "keeps the kiln lit",
             Date::constant(2026, 3, 4),
@@ -408,7 +407,7 @@ async fn instance(zone: Option<&str>) -> LogHarness {
         .written()
         .expect("nothing collides with it");
     if let Some(zone) = zone {
-        let mut stated = NewFact::about(
+        let mut stated = build_new_fact(
             record,
             "the zone the instance dates a day in",
             jiff::civil::date(2026, 3, 1),

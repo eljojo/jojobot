@@ -3,7 +3,8 @@
 
 use jiff::civil::date;
 use jojobot_domain::memory::mention::MARK;
-use jojobot_domain::memory::{EntityId, FactPatch, Guarded, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, Guarded, NewEntity, Provenance};
+use jojobot_domain::testing::*;
 
 use super::{capture, ensure, other_caller, raw, raw_count, served, world};
 
@@ -37,7 +38,7 @@ async fn a_mention_is_stored_as_a_badge_and_read_back_as_a_handle() {
     );
     let written = capture(
         &harness,
-        NewFact::about(author.clone(), content, date(2026, 4, 18)),
+        build_new_fact(author.clone(), content, date(2026, 4, 18)),
     )
     .await;
 
@@ -60,14 +61,12 @@ async fn a_mention_is_stored_as_a_badge_and_read_back_as_a_handle() {
         .writes
         .update_fact(
             &written.address(),
-            FactPatch {
-                content: Some(
+            build_fact_patch()
+                .with_content(Some(
                     "@person:contract-mention-rider walked @pet:contract-mention-dog home".into(),
-                ),
-                details: Some("along @place:contract-mention-yard".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+                ))
+                .with_details(Some("along @place:contract-mention-yard".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &other_caller(),
         )
         .await
@@ -122,14 +121,12 @@ async fn a_mention_inside_a_multi_line_details_is_a_link() {
                    sits beside it,\nand @pet:contract-mention-goat eats from it.";
     let written = capture(
         &harness,
-        NewFact {
-            details: Some(details.into()),
-            ..NewFact::about(
-                author.clone(),
-                "keeps the farm in paragraphs",
-                date(2026, 10, 7),
-            )
-        },
+        build_new_fact(
+            author.clone(),
+            "keeps the farm in paragraphs",
+            date(2026, 10, 7),
+        )
+        .with_details(Some(details.into())),
     )
     .await;
 
@@ -163,16 +160,16 @@ async fn a_mention_inside_a_multi_line_details_is_a_link() {
     let before = raw_count(&harness, &author).await;
     let refused = harness
         .writes
-        .capture(NewFact {
-            details: Some(
-                "first line is fine\n\nbut @person:contract-mention-nobody is not".into(),
-            ),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 author.clone(),
                 "names nobody on a later line",
                 date(2026, 10, 7),
             )
-        })
+            .with_details(Some(
+                "first line is fine\n\nbut @person:contract-mention-nobody is not".into(),
+            )),
+        )
         .await;
     assert!(
         !matches!(refused, Ok(Guarded::Written(_))),
@@ -200,10 +197,8 @@ async fn text_inside_code_is_stored_and_served_as_written() {
     let before = raw_count(&harness, &author).await;
     let written = capture(
         &harness,
-        NewFact {
-            details: Some(details.into()),
-            ..NewFact::about(author.clone(), content, date(2026, 10, 11))
-        },
+        build_new_fact(author.clone(), content, date(2026, 10, 11))
+            .with_details(Some(details.into())),
     )
     .await;
 
@@ -229,18 +224,18 @@ async fn text_inside_code_is_stored_and_served_as_written() {
 
     let outside = harness
         .writes
-        .capture(NewFact {
-            details: Some(
-                "```\n@person:contract-mention-nobody\n```\n\nbut @person:contract-mention-nobody \
-                 is not code"
-                    .into(),
-            ),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 author.clone(),
                 "names nobody beside a fence",
                 date(2026, 10, 11),
             )
-        })
+            .with_details(Some(
+                "```\n@person:contract-mention-nobody\n```\n\nbut @person:contract-mention-nobody \
+                 is not code"
+                    .into(),
+            )),
+        )
         .await
         .expect("a refusal is an answer rather than an error");
     assert!(

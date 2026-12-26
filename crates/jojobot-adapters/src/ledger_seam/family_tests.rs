@@ -1,5 +1,6 @@
 //! Mixed-family batches share admission, append, recovery and replay.
 
+use jojobot_domain::testing::*;
 use std::sync::{Arc, Mutex};
 
 use jojobot_domain::log::mail::{BoxId, MailEvent, Sender};
@@ -142,17 +143,8 @@ async fn a_mail_range_is_published_once_after_all_families_apply() {
 }
 
 fn message(to: &str, from: &str) -> jojobot_domain::mailbox::NewMessage {
-    jojobot_domain::mailbox::NewMessage {
-        mailbox: MailboxName(to.into()),
-        body: "mail for @bot:alpha".into(),
-        subject: None,
-        sender: from.into(),
-        sent_at: at(3),
-        in_reply_to: None,
-        supersedes: None,
-        sender_mail_waiting_at_send: None,
-        posted_by_session: Some("run-alpha".into()),
-    }
+    build_new_message(MailboxName(to.into()), "mail for @bot:alpha", from, at(3))
+        .with_posted_by_session(Some("run-alpha".into()))
 }
 
 #[tokio::test]

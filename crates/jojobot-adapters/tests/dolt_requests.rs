@@ -4,6 +4,7 @@
 //! row and the write land together. This does: the write is refused for a spent
 //! id, and nothing of it is stored.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 /// **A restart over a store that holds old rows and ledger events imports nothing
@@ -182,7 +183,7 @@ fn request(bot: &str, id: &str) -> Request {
 }
 
 fn claim_about(subject: &EntityId, what: &str) -> NewFact {
-    let mut fact = NewFact::about(subject.clone(), what, date(2026, 9, 1));
+    let mut fact = build_new_fact(subject.clone(), what, date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     fact
 }
@@ -321,9 +322,8 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
 // ── every covered write, in the real store ──────────────────────────────────
 
 use jiff::Timestamp;
-use jojobot_domain::mailbox::{Acting, MailboxError, MailboxName, NewMessage};
+use jojobot_domain::mailbox::{Acting, MailboxError, MailboxName};
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{EntityPatch, FactPatch};
 
 fn request_on(verb: &str, id: &str) -> Request {
     Request {
@@ -425,17 +425,11 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
         "k-update",
         memory.writes.update_entity(
             &homer,
-            EntityPatch {
-                name: Some("Homer J".into()),
-                ..Default::default()
-            }
+            build_entity_patch().with_name(Some("Homer J".into()))
         ),
         memory.writes.update_entity(
             &homer,
-            EntityPatch {
-                name: Some("Homer Jay".into()),
-                ..Default::default()
-            }
+            build_entity_patch().with_name(Some("Homer Jay".into()))
         )
     );
     covered!(
@@ -443,15 +437,12 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
         "k-update-claim",
         memory.writes.update_entity_with_claim(
             &homer,
-            EntityPatch {
-                name: Some("Homer".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Homer".into())),
             claim_about(&homer, "works at the plant")
         ),
         memory.writes.update_entity_with_claim(
             &homer,
-            EntityPatch::default(),
+            build_entity_patch(),
             claim_about(&homer, "eats donuts")
         )
     );
@@ -459,7 +450,7 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     // that wrote it.
     let address = memory
         .writes
-        .capture(NewFact::about(homer.clone(), "likes beer", day))
+        .capture(build_new_fact(homer.clone(), "likes beer", day))
         .await
         .expect("capture")
         .written()
@@ -470,20 +461,16 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
         "k-fact",
         memory.writes.update_fact(
             &address,
-            FactPatch {
-                content: Some("works at the nuclear plant".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("works at the nuclear plant".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &me
         ),
         memory.writes.update_fact(
             &address,
-            FactPatch {
-                content: Some("works elsewhere".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("works elsewhere".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &me
         )
     );
@@ -576,16 +563,13 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
         .expect("a box")
         .written()
         .expect("not blocked");
-    let note = |body: &str| NewMessage {
-        mailbox: inbox.clone(),
-        body: body.to_string(),
-        subject: None,
-        sender: "bot:omega".to_string(),
-        sent_at: Timestamp::now(),
-        in_reply_to: None,
-        sender_mail_waiting_at_send: None,
-        posted_by_session: None,
-        supersedes: None,
+    let note = |body: &str| {
+        build_new_message(
+            inbox.clone(),
+            body.to_string(),
+            "bot:omega".to_string(),
+            Timestamp::now(),
+        )
     };
     covered!(
         "post_message",
@@ -688,10 +672,7 @@ async fn a_spent_id_follows_the_bot_through_a_rename_and_is_not_inherited_by_a_n
         .writes
         .update_entity(
             &renamed,
-            EntityPatch {
-                name: Some("Omega".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Omega".into())),
         )
         .await
         .expect("relabelled")
@@ -1686,17 +1667,12 @@ async fn the_mail_a_post_took_for_its_sender_is_kept_with_the_part_that_took_it(
         .expect("not blocked");
     thing(&memory, "bot:omega", "Omega").await;
     let waiting = mail
-        .post_message(NewMessage {
-            mailbox: inbox.clone(),
-            body: "waiting".to_string(),
-            subject: None,
-            sender: "bot:omega".to_string(),
-            sent_at: Timestamp::now(),
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        })
+        .post_message(build_new_message(
+            inbox.clone(),
+            "waiting".to_string(),
+            "bot:omega".to_string(),
+            Timestamp::now(),
+        ))
         .await
         .expect("post")
         .written()
@@ -1823,16 +1799,13 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
         (memory, mail, sessions, ledger)
     };
     let inbox = MailboxName("inbox".into());
-    let note = |body: &str| NewMessage {
-        mailbox: inbox.clone(),
-        body: body.to_string(),
-        subject: None,
-        sender: "bot:omega".to_string(),
-        sent_at: Timestamp::now(),
-        in_reply_to: None,
-        sender_mail_waiting_at_send: None,
-        posted_by_session: None,
-        supersedes: None,
+    let note = |body: &str| {
+        build_new_message(
+            inbox.clone(),
+            body.to_string(),
+            "bot:omega".to_string(),
+            Timestamp::now(),
+        )
     };
     let now = Timestamp::now();
     let run;

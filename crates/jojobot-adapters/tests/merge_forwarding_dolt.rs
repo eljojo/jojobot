@@ -8,11 +8,12 @@
 //! made now writes events and no row.
 
 use jiff::civil::date;
+use jojobot_domain::testing::*;
 
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::shared_database;
 
-use jojobot_domain::memory::{EntityId, FactAddress, MemoryError, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, FactAddress, MemoryError, NewEntity, Provenance};
 
 /// **The log path over the case's own Dolt writer**: the verbs of `Writes` commit through the
 /// writer's seam in its queue, and `Reads` answer from the State the seam holds.
@@ -58,7 +59,7 @@ async fn thing(memory: &Store, handle: &str, name: &str, parent: Option<&EntityI
 }
 
 async fn say(memory: &Store, about: &EntityId, what: &str, fields: &[(&str, &str)]) -> FactAddress {
-    let mut fact = NewFact::about(about.clone(), what, date(2026, 9, 1));
+    let mut fact = build_new_fact(about.clone(), what, date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     fact.fields = fields
         .iter()
@@ -121,7 +122,7 @@ async fn the_children_of_a_fold_are_served_under_its_survivor() {
     let taken = memory
         .writes
         .capture({
-            let mut fact = NewFact::about(
+            let mut fact = build_new_fact(
                 thing(&memory, "person:apu", "Apu", Some(&survivor)).await,
                 "asks for seven",
                 date(2026, 9, 3),
@@ -147,8 +148,8 @@ async fn the_children_of_a_fold_are_served_under_its_survivor() {
 async fn an_adoption_moves_the_references_and_marks_a_write_kept_onto_the_badge() {
     use jojobot_adapters::testing::log_harness::LogHarness;
     use jojobot_adapters::testing::overlay_contract::shipped_record;
+    use jojobot_domain::memory::Override;
     use jojobot_domain::memory::owned::Provisions;
-    use jojobot_domain::memory::{FactPatch, Override};
 
     let retired = EntityId("view:loops".into());
     let caller = EntityId("bot:sigma".into());
@@ -220,7 +221,7 @@ async fn an_adoption_moves_the_references_and_marks_a_write_kept_onto_the_badge(
             "the write's marks serve the handle the thing wears now"
         );
     }
-    let _ = FactPatch::default();
+    let _ = build_fact_patch();
 }
 
 async fn add_on(
@@ -242,7 +243,7 @@ async fn say_on(
     about: &EntityId,
     what: &str,
 ) -> FactAddress {
-    let mut fact = NewFact::about(about.clone(), what, date(2026, 9, 1));
+    let mut fact = build_new_fact(about.clone(), what, date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     store
         .writes
@@ -262,7 +263,7 @@ async fn point(
     words: &str,
     caller: &EntityId,
 ) -> FactAddress {
-    let mut pointing = NewFact::about(author.clone(), words, date(2026, 9, 1));
+    let mut pointing = build_new_fact(author.clone(), words, date(2026, 9, 1));
     pointing.provenance = Provenance::Testimony;
     pointing.refs = vec![at.clone()];
     let pointing = store
@@ -277,10 +278,7 @@ async fn point(
         .writes
         .update_fact(
             &pointing,
-            jojobot_domain::memory::FactPatch {
-                stands_for: Some(vec![standing_for.clone()]),
-                ..Default::default()
-            },
+            build_fact_patch().with_stands_for(Some(vec![standing_for.clone()])),
             caller,
         )
         .await

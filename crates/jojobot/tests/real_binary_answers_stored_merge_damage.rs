@@ -8,13 +8,14 @@
 //! would have left it, starts the real binary over it, and asks each read the
 //! loop touches. **Paired**: a read the loop does not touch answers as before.
 
+use jojobot_domain::testing::*;
 use std::process::Stdio;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
 use tokio::io::AsyncBufReadExt;
 
 use jojobot_adapters::testing::Scratch;
@@ -56,7 +57,7 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
             .unwrap();
         fixture
             .writes
-            .capture(NewFact::about(id.clone(), what, date(2026, 9, 1)))
+            .capture(build_new_fact(id.clone(), what, date(2026, 9, 1)))
             .await
             .unwrap()
             .written()

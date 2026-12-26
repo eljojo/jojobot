@@ -2,6 +2,7 @@
 //! State it decides from. A manager is stored as the permanent id of the bot it
 //! names, behind the mention mark, so every row reads an id and sends a handle.
 
+use crate::testing::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::tests::{apply, archived, body, claim, clear, created, object, write};
@@ -43,11 +44,9 @@ fn chart(bots: &[&str], claims: &[(&str, &str, Option<&str>)]) -> State {
     for (slug, fact, manager) in claims {
         let home = format!("o-{slug}");
         let record = format!("r-{slug}-{fact}");
-        let inferred = ClaimBody {
-            provenance: Provenance::Inference,
-            standing: Standing::Open,
-            ..claim(fact, &home, "a claim", 1)
-        };
+        let inferred = claim(fact, &home, "a claim", 1)
+            .with_provenance(Provenance::Inference)
+            .with_standing(Standing::Open);
         apply(&mut state, &created(&record, inferred));
         if let Some(manager) = manager {
             let ordinal = ordinals.entry(slug).or_default();
@@ -81,18 +80,13 @@ fn asked(address: &str, caller: &str, patch: FactPatch, retraction: bool) -> Pat
 }
 
 fn under(manager: &str) -> FactPatch {
-    FactPatch {
-        fields: [(REPORTS_TO.to_string(), bot(manager).to_string())].into(),
-        sets: [REPORTS_TO.to_string()].into(),
-        ..FactPatch::default()
-    }
+    build_fact_patch()
+        .with_fields([(REPORTS_TO.to_string(), bot(manager).to_string())].into())
+        .with_sets([REPORTS_TO.to_string()].into())
 }
 
 fn archive() -> FactPatch {
-    FactPatch {
-        status: Some(FactStatus::Archived),
-        ..FactPatch::default()
-    }
+    build_fact_patch().with_status(Some(FactStatus::Archived))
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -297,19 +291,15 @@ fn with_request(state: &mut State, slug: &str, pairs: &[(&str, &str)]) {
 
 /// A claim an AI inferred, which a bot may rewrite as it may a chart's.
 fn inferred(label: &str, home: &str, content: &str) -> ClaimBody {
-    ClaimBody {
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        ..claim(label, home, content, 1)
-    }
+    claim(label, home, content, 1)
+        .with_provenance(Provenance::Inference)
+        .with_standing(Standing::Open)
 }
 
 fn setting(key: &str, value: &str) -> FactPatch {
-    FactPatch {
-        fields: [(key.to_string(), value.to_string())].into(),
-        sets: [key.to_string()].into(),
-        ..FactPatch::default()
-    }
+    build_fact_patch()
+        .with_fields([(key.to_string(), value.to_string())].into())
+        .with_sets([key.to_string()].into())
 }
 
 /// **A request's spec is judged by the chain above its target.** `alpha` manages
@@ -347,15 +337,15 @@ fn a_request_spec_is_judged_by_the_chain_above_its_target() {
         &mut state,
         &created("r-p1", inferred("f1", "o-scrapbook", "a note")),
     );
-    let both = FactPatch {
-        fields: [
-            (DESIRED.to_string(), "x".to_string()),
-            (OBSERVED_STATE.to_string(), "y".to_string()),
-        ]
-        .into(),
-        sets: [DESIRED.to_string(), OBSERVED_STATE.to_string()].into(),
-        ..FactPatch::default()
-    };
+    let both = build_fact_patch()
+        .with_fields(
+            [
+                (DESIRED.to_string(), "x".to_string()),
+                (OBSERVED_STATE.to_string(), "y".to_string()),
+            ]
+            .into(),
+        )
+        .with_sets([DESIRED.to_string(), OBSERVED_STATE.to_string()].into());
     for (address, caller, patch, expected) in [
         (
             "bot-request:alpha#f1",

@@ -2,7 +2,8 @@
 //! or an edit answers the same `field_links` that a later read of the claim serves, over
 //! the seam's port.
 
-use jojobot_domain::memory::{EntityId, Fact, FactPatch, Guarded, NewFact, Override};
+use jojobot_domain::memory::{EntityId, Fact, Guarded, Override};
+use jojobot_domain::testing::*;
 
 use super::logstore_tests::reads_of;
 use super::mention_step_tests::two_people;
@@ -28,15 +29,15 @@ async fn a_capture_answers_the_links_a_later_read_serves() {
     let fields = stated(&[("mixed", format!("kitchen, {marge}"))]);
     let answered = written(
         writes
-            .capture(NewFact {
-                sets: fields.keys().cloned().collect(),
-                fields,
-                ..NewFact::about(
+            .capture(
+                build_new_fact(
                     homer.clone(),
                     "capture result",
                     jiff::civil::date(2026, 8, 1),
                 )
-            })
+                .with_sets(fields.keys().cloned().collect())
+                .with_fields(fields),
+            )
             .await
             .expect("the claim commits"),
     );
@@ -65,11 +66,11 @@ async fn an_edit_answers_replaced_and_cleared_links_as_a_read_serves_them() {
     ]);
     let first = written(
         writes
-            .capture(NewFact {
-                sets: fields.keys().cloned().collect(),
-                fields,
-                ..NewFact::about(homer.clone(), "edit result", jiff::civil::date(2026, 8, 1))
-            })
+            .capture(
+                build_new_fact(homer.clone(), "edit result", jiff::civil::date(2026, 8, 1))
+                    .with_sets(fields.keys().cloned().collect())
+                    .with_fields(fields),
+            )
             .await
             .expect("the claim commits"),
     );
@@ -78,12 +79,10 @@ async fn an_edit_answers_replaced_and_cleared_links_as_a_read_serves_them() {
         writes
             .update_fact(
                 &first.address(),
-                FactPatch {
-                    sets: fields.keys().cloned().collect(),
-                    fields,
-                    clear_fields: vec!["cleared".into()],
-                    ..Default::default()
-                },
+                build_fact_patch()
+                    .with_sets(fields.keys().cloned().collect())
+                    .with_fields(fields)
+                    .with_clear_fields(vec!["cleared".into()]),
                 &EntityId("bot:homer".into()),
             )
             .await
@@ -125,15 +124,15 @@ async fn a_capture_naming_a_renamed_target_answers_the_current_handle() {
     let fields = stated(&[("mixed", format!("kitchen, {now}"))]);
     let answered = written(
         writes
-            .capture(NewFact {
-                sets: fields.keys().cloned().collect(),
-                fields,
-                ..NewFact::about(
+            .capture(
+                build_new_fact(
                     homer.clone(),
                     "renamed target",
                     jiff::civil::date(2026, 8, 3),
                 )
-            })
+                .with_sets(fields.keys().cloned().collect())
+                .with_fields(fields),
+            )
             .await
             .expect("the claim commits"),
     );
@@ -155,15 +154,15 @@ async fn a_handle_listed_twice_in_a_field_is_one_link() {
     let fields = stated(&[("mixed", format!("{marge}, {homer}, {marge}"))]);
     let answered = written(
         writes
-            .capture(NewFact {
-                sets: fields.keys().cloned().collect(),
-                fields,
-                ..NewFact::about(
+            .capture(
+                build_new_fact(
                     homer.clone(),
                     "duplicate items",
                     jiff::civil::date(2026, 8, 1),
                 )
-            })
+                .with_sets(fields.keys().cloned().collect())
+                .with_fields(fields),
+            )
             .await
             .expect("the claim commits"),
     );
@@ -209,11 +208,11 @@ async fn field_writes_hold_exactly_the_named_links_and_no_loose_text_link() {
     ] {
         let captured = written(
             writes
-                .capture(NewFact {
-                    sets: fields.keys().cloned().collect(),
-                    fields,
-                    ..NewFact::about(homer.clone(), content, jiff::civil::date(2026, 8, 1))
-                })
+                .capture(
+                    build_new_fact(homer.clone(), content, jiff::civil::date(2026, 8, 1))
+                        .with_sets(fields.keys().cloned().collect())
+                        .with_fields(fields),
+                )
                 .await
                 .expect("the claim commits"),
         );

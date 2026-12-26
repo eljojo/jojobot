@@ -6,8 +6,9 @@ use crate::search::{IndexedMemory, Retrieval};
 use crate::testing::log_harness::LogHarness;
 use jiff::civil::date;
 use jojobot_domain::log::claims::Writes;
+use jojobot_domain::memory::NewEntity;
 use jojobot_domain::memory::search::{Coverage, Search, SearchQuery};
-use jojobot_domain::memory::{NewEntity, NewFact};
+use jojobot_domain::testing::*;
 
 fn alpha() -> EntityId {
     EntityId::person("person:alpha")
@@ -46,7 +47,7 @@ async fn a_write_that_lands_and_a_refresh_that_fails_answers_landed_not_failed()
     let indexed = unavailable_index(&world).await;
     let fact = world
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             alpha(),
             "captured while the fold could not refresh",
             date(2026, 9, 14),
@@ -196,7 +197,7 @@ async fn a_write_of_the_log_path_publishes_what_it_touched() {
         .subscribe_borrowed(Arc::downgrade(&seen) as _);
     world
         .writes
-        .capture(NewFact::about(alpha(), "a claim", date(2026, 9, 14)))
+        .capture(build_new_fact(alpha(), "a claim", date(2026, 9, 14)))
         .await
         .expect("capture lands")
         .written()

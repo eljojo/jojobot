@@ -10,13 +10,14 @@
 //! given and for no other.
 
 use jojobot_adapters::served_state::ServedState;
+use jojobot_domain::testing::*;
 
 use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::shared_database;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, NewEntity, Provenance};
 use jojobot_domain::request::{Request, RequestId, Scope, armed, digest_of, within};
 
 #[derive(Clone)]
@@ -73,7 +74,7 @@ async fn a_handle_spelled_with_a_capital_does_not_read_the_thing_the_lower_case_
         .expect("add")
         .written()
         .expect("not blocked");
-    let mut fact = NewFact::about(lower.clone(), "boils water", date(2026, 9, 1));
+    let mut fact = build_new_fact(lower.clone(), "boils water", date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     memory
         .writes
@@ -158,7 +159,7 @@ async fn request_ids_that_differ_only_in_case_are_two_in_the_real_ledger() {
     };
     let upper = request("Req-A");
     let lower = request("req-a");
-    let mut fact = NewFact::about(subject, "boils water", date(2026, 9, 1));
+    let mut fact = build_new_fact(subject, "boils water", date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     let scope = Scope::new(upper.clone());
     within(Arc::clone(&scope), armed(memory.writes.capture(fact)))

@@ -12,15 +12,14 @@
 //! This draws the ones nobody did: a merge between two claims, a rename after a
 //! declaration, a record edited twice.
 
+use jojobot_domain::testing::*;
 use std::collections::BTreeSet;
 
 use jiff::civil::date;
 use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::testing::contract::{state, state_patch};
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{
-    EntityId, FactAddress, FactPatch, Guarded, NewEntity, NewFact, Override, Provenance,
-};
+use jojobot_domain::memory::{EntityId, FactAddress, Guarded, NewEntity, Override, Provenance};
 
 /// A small seeded generator (splitmix64): the same seed draws the same run on any
 /// host, with no dependency.
@@ -219,14 +218,14 @@ async fn capture(rng: &mut Rng, model: &mut Model, w: &Writes, seed: u64, n: usi
         return "capture: nothing to write on".into();
     };
     let fields = some_fields(rng, model);
-    let mut fact = state(NewFact {
-        fields: fields.iter().cloned().collect(),
-        ..NewFact::about(
+    let mut fact = state(
+        build_new_fact(
             id(&subject),
             format!("seed {seed} step {n} on {subject}"),
             date(2026, 9, 1),
         )
-    });
+        .with_fields(fields.iter().cloned().collect()),
+    );
     fact.session = Some("fold-agreement".into());
     let said = format!("capture on {subject} {fields:?}");
     match w.capture(fact).await {
@@ -249,12 +248,12 @@ async fn edit(rng: &mut Rng, model: &Model, w: &Writes, caller: &EntityId) -> St
         Vec::new()
     };
     let said = format!("edit {address:?} set {fields:?} clear {clear:?}");
-    let patch = state_patch(FactPatch {
-        provenance: Some(Provenance::Inference),
-        fields: fields.into_iter().collect(),
-        clear_fields: clear,
-        ..Default::default()
-    });
+    let patch = state_patch(
+        build_fact_patch()
+            .with_provenance(Some(Provenance::Inference))
+            .with_fields(fields.into_iter().collect())
+            .with_clear_fields(clear),
+    );
     match w.update_fact(&address, patch, caller).await {
         Ok(Guarded::Written(_)) => said,
         _ => format!("{said}: refused"),

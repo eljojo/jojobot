@@ -1,3 +1,4 @@
+use crate::testing::*;
 mod bot_request_rows;
 mod clear_fold;
 mod kind_admission;
@@ -1005,15 +1006,16 @@ fn the_ageing_setting_is_written_the_way_the_capacity_is() {
 }
 
 fn thought(id: &str, pointer: &str) -> Fact {
-    Fact {
-        edge: Some(Edge::new(EdgeShape::Connection, EntityId(pointer.into()))),
-        ..Fact::about(
-            FactId(id.into()),
-            EntityId("bot:contract-thought-capacity".into()),
-            format!("a thought pointing at {pointer}"),
-            Date::constant(2026, 1, 1),
-        )
-    }
+    build_fact(
+        FactId(id.into()),
+        EntityId("bot:contract-thought-capacity".into()),
+        format!("a thought pointing at {pointer}"),
+        Date::constant(2026, 1, 1),
+    )
+    .with_edge(Some(Edge::new(
+        EdgeShape::Connection,
+        EntityId(pointer.into()),
+    )))
 }
 
 /// 🚨 **A room is counted once, and "over" means over the ceiling, not at it.**
@@ -1702,27 +1704,23 @@ fn the_class_of_a_key_follows_its_bag_and_whether_jojobot_computed_it() {
 /// answer it as an ordinary edit.
 #[test]
 fn a_renewal_marked_as_computed_is_still_a_plain_renewal() {
-    use crate::memory::{FactPatch, is_a_plain_renewal};
+    use crate::memory::is_a_plain_renewal;
     use crate::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
     let keys = [ROLE_HOLDER, ROLE_CLAIMED_AT];
-    let renewal = FactPatch {
-        fields: keys
-            .iter()
-            .map(|key| (key.to_string(), "v".to_string()))
-            .collect(),
-        derived: keys.iter().map(|key| key.to_string()).collect(),
-        role_move: Some(RoleMove {
+    let renewal = build_fact_patch()
+        .with_fields(
+            keys.iter()
+                .map(|key| (key.to_string(), "v".to_string()))
+                .collect(),
+        )
+        .with_derived(keys.iter().map(|key| key.to_string()).collect())
+        .with_role_move(Some(RoleMove {
             kind: RoleMoveKind::Renew,
             role: "gamma".into(),
             claimant: "a1b2".into(),
-        }),
-        ..FactPatch::default()
-    };
+        }));
     assert!(is_a_plain_renewal(&renewal));
-    let edit = FactPatch {
-        content: Some("other words".into()),
-        ..renewal
-    };
+    let edit = renewal.with_content(Some("other words".into()));
     assert!(
         !is_a_plain_renewal(&edit),
         "an edit with a renewal inside is not plain"
@@ -2184,10 +2182,7 @@ fn an_alias_set_is_replaced_whole_or_left_alone() {
 
     apply_entity_patch(
         &mut entity,
-        &EntityPatch {
-            source: Some("crm-card".into()),
-            ..Default::default()
-        },
+        &build_entity_patch().with_source(Some("crm-card".into())),
     )
     .expect("patch ok");
     assert_eq!(
@@ -2198,10 +2193,7 @@ fn an_alias_set_is_replaced_whole_or_left_alone() {
 
     apply_entity_patch(
         &mut entity,
-        &EntityPatch {
-            aliases: Some(vec!["  Al  ".into(), "Alph".into()]),
-            ..Default::default()
-        },
+        &build_entity_patch().with_aliases(Some(vec!["  Al  ".into(), "Alph".into()])),
     )
     .expect("patch ok");
     assert_eq!(
@@ -2212,10 +2204,7 @@ fn an_alias_set_is_replaced_whole_or_left_alone() {
 
     apply_entity_patch(
         &mut entity,
-        &EntityPatch {
-            aliases: Some(Vec::new()),
-            ..Default::default()
-        },
+        &build_entity_patch().with_aliases(Some(Vec::new())),
     )
     .expect("patch ok");
     assert!(
@@ -2226,10 +2215,7 @@ fn an_alias_set_is_replaced_whole_or_left_alone() {
     assert!(
         apply_entity_patch(
             &mut entity,
-            &EntityPatch {
-                aliases: Some(vec!["one, two".into()]),
-                ..Default::default()
-            }
+            &build_entity_patch().with_aliases(Some(vec!["one, two".into()]))
         )
         .is_err(),
         "a malformed alias is refused before anything is mutated"
@@ -2357,20 +2343,20 @@ fn the_seat_status_counts_against_the_bots_own_seats() {
 
 /// A starred rule on `bot:sigma` with local id `f{n}`, taken in at `at`.
 fn starred_rule(n: u64, at: Option<&str>) -> Fact {
-    Fact {
-        provenance: Provenance::Testimony,
-        standing: Standing::Settled,
-        fields: [("starred".to_string(), "true".to_string())]
+    build_fact(
+        FactId(format!("f{n}")),
+        EntityId("bot:sigma".into()),
+        format!("rule {n}"),
+        jiff::civil::date(2026, 8, 1),
+    )
+    .with_provenance(Provenance::Testimony)
+    .with_standing(Standing::Settled)
+    .with_fields(
+        [("starred".to_string(), "true".to_string())]
             .into_iter()
             .collect(),
-        inserted_at: at.map(|at| at.parse().expect("a moment")),
-        ..Fact::about(
-            FactId(format!("f{n}")),
-            EntityId("bot:sigma".into()),
-            format!("rule {n}"),
-            jiff::civil::date(2026, 8, 1),
-        )
-    }
+    )
+    .with_inserted_at(at.map(|at| at.parse().expect("a moment")))
 }
 
 fn addresses_of(rules: &[&Fact]) -> Vec<String> {
@@ -2819,10 +2805,7 @@ async fn a_field_value_naming_nobody_is_blocked_by_both_writes_and_lands_nothing
     let day = jiff::civil::date(2026, 5, 1);
 
     let missing = writes
-        .capture(NewFact {
-            fields: naming(),
-            ..NewFact::about(thing.clone(), "lent it to somebody", day)
-        })
+        .capture(build_new_fact(thing.clone(), "lent it to somebody", day).with_fields(naming()))
         .await
         .expect("a miss is an answer, not a failure");
     assert!(
@@ -2832,7 +2815,7 @@ async fn a_field_value_naming_nobody_is_blocked_by_both_writes_and_lands_nothing
     assert!(reads.recall(&thing).unwrap().is_empty());
 
     let lent = writes
-        .capture(NewFact::about(thing.clone(), "out on loan", day))
+        .capture(build_new_fact(thing.clone(), "out on loan", day))
         .await
         .unwrap()
         .written()
@@ -2840,10 +2823,7 @@ async fn a_field_value_naming_nobody_is_blocked_by_both_writes_and_lands_nothing
     let edited = writes
         .update_fact(
             &lent.address(),
-            FactPatch {
-                fields: naming(),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_fields(naming()),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -2874,7 +2854,7 @@ async fn the_histories_of_a_thing_hold_each_claims_writes_and_a_ghost_is_a_miss(
     for words in ["said once", "lent to Ralph"] {
         claims.push(
             writes
-                .capture(NewFact::about(thing.clone(), words, day))
+                .capture(build_new_fact(thing.clone(), words, day))
                 .await
                 .unwrap()
                 .written()
@@ -2884,11 +2864,9 @@ async fn the_histories_of_a_thing_hold_each_claims_writes_and_a_ghost_is_a_miss(
     writes
         .update_fact(
             &claims[1].address(),
-            FactPatch {
-                content: Some("Ralph gave it back".into()),
-                provenance: Some(Provenance::Inference),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_content(Some("Ralph gave it back".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -2932,11 +2910,9 @@ async fn an_entity_history_dates_each_version_and_misses_a_ghost() {
     writes
         .update_entity(
             &thing,
-            EntityPatch {
-                name: Some("Beta".into()),
-                session: Some("s002".into()),
-                ..EntityPatch::default()
-            },
+            build_entity_patch()
+                .with_name(Some("Beta".into()))
+                .with_session(Some("s002".into())),
         )
         .await
         .unwrap()

@@ -21,11 +21,11 @@ async fn unmarked_person_alpha_links_nowhere_in_the_fake_after_rename_and_reuse(
     }
     world
         .writes
-        .capture(NewFact {
-            sets: ["labels".into()].into_iter().collect(),
-            fields: [("labels".into(), format!("kitchen, {marked}"))].into(),
-            ..NewFact::about(holder.clone(), "names two things", date(2026, 8, 1))
-        })
+        .capture(
+            build_new_fact(holder.clone(), "names two things", date(2026, 8, 1))
+                .with_sets(["labels".into()].into_iter().collect())
+                .with_fields([("labels".into(), format!("kitchen, {marked}"))].into()),
+        )
         .await
         .unwrap()
         .written()

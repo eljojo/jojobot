@@ -2,6 +2,7 @@ use crate::log::claims::{Reads, Writes};
 use crate::log::projection::{FamilyLender, FamilyView};
 use crate::memory::testing::state_log::{StateLog, state_log};
 use crate::memory::*;
+use crate::testing::*;
 use std::sync::Arc;
 
 async fn roster_for_reads(reads: &Reads, texts: &[&str]) -> Result<mention::Roster, MemoryError> {
@@ -158,7 +159,7 @@ async fn mentions_reader_keeps_a_merged_collection_row_beside_its_survivor() {
             .unwrap()
             .written()
             .unwrap();
-        let mut fact = NewFact::about(EntityId(id.into()), "states its numbering", day());
+        let mut fact = build_new_fact(EntityId(id.into()), "states its numbering", day());
         for (key, value) in keys {
             fact.sets.insert(key.into());
             fact.fields.insert(key.into(), value.into());
@@ -212,7 +213,7 @@ async fn mentions_reader_numbered_hits_misses_and_former_collections_use_state()
             )
         };
         writes.add_entity(entity).await.unwrap().written().unwrap();
-        let mut fact = NewFact::about(EntityId(id.into()), "states its numbering", day());
+        let mut fact = build_new_fact(EntityId(id.into()), "states its numbering", day());
         for (key, value) in keys {
             fact.sets.insert(key.into());
             fact.fields.insert(key.into(), value.into());

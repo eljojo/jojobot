@@ -2,11 +2,12 @@
 //! over Dolt, so a store that composed the operator's name for a read and not for its
 //! own screen would fail here (rule 234).
 
+use jojobot_domain::testing::*;
 use std::collections::BTreeMap;
 
 use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::owned::{Provision, Provisions};
-use jojobot_domain::memory::{Entity, EntityId, EntityKind, EntityPatch, Guarded, NewEntity};
+use jojobot_domain::memory::{Entity, EntityId, EntityKind, Guarded, NewEntity};
 
 /// **A record the build ships**: a view with one key.
 pub fn shipped_record(slug: &str) -> Provision {
@@ -75,11 +76,9 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
     let written = writes
         .update_entity(
             &id,
-            EntityPatch {
-                name: Some("Weekly rounds".into()),
-                aliases: Some(vec!["Rounds".into()]),
-                ..Default::default()
-            },
+            build_entity_patch()
+                .with_name(Some("Weekly rounds".into()))
+                .with_aliases(Some(vec!["Rounds".into()])),
         )
         .await
         .expect("a name and aliases on a supplied record answer");
@@ -166,10 +165,7 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
     let taken = writes
         .update_entity(
             &EntityId("view:my-week".into()),
-            EntityPatch {
-                name: Some("Rounds".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Rounds".into())),
         )
         .await
         .expect("an edit answers");
@@ -182,10 +178,7 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
     writes
         .update_entity(
             &id,
-            EntityPatch {
-                name: Some("Rounds weekly".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Rounds weekly".into())),
         )
         .await
         .expect("answers")

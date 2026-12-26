@@ -90,24 +90,19 @@ pub(super) fn entity(handle: &str, name: &str) -> Entity {
 }
 
 pub(super) fn fact(home: &str, id: &str, content: &str) -> Fact {
-    Fact {
-        provenance: Provenance::Testimony,
-        standing: Standing::Settled,
-        ..Fact::about(
-            FactId(id.to_string()),
-            EntityId(home.to_string()),
-            content,
-            civil("2026-08-10"),
-        )
-    }
+    build_fact(
+        FactId(id.to_string()),
+        EntityId(home.to_string()),
+        content,
+        civil("2026-08-10"),
+    )
+    .with_provenance(Provenance::Testimony)
+    .with_standing(Standing::Settled)
 }
 
 /// A fact drawing one edge.
 pub(super) fn edged(home: &str, id: &str, content: &str, shape: EdgeShape, object: &str) -> Fact {
-    Fact {
-        edge: Some(Edge::new(shape, EntityId(object.to_string()))),
-        ..fact(home, id, content)
-    }
+    fact(home, id, content).with_edge(Some(Edge::new(shape, EntityId(object.to_string()))))
 }
 
 /// Two people at one party held at a place, one page of prose each, and a
@@ -123,15 +118,15 @@ pub(super) fn store() -> Vec<DocScan> {
     // behind this fixture asserts anything about the set — so the set
     // arrives the way a boot delivers it, from what a store holds.
     shipped_kinds();
-    let attending = |home: &str, id: &str, content: &str, rsvp: &str| Fact {
-        fields: kv(&[("rsvp", rsvp)]),
-        ..edged(
+    let attending = |home: &str, id: &str, content: &str, rsvp: &str| {
+        edged(
             home,
             id,
             content,
             EdgeShape::Attendance,
             "event:birthday-party",
         )
+        .with_fields(kv(&[("rsvp", rsvp)]))
     };
     vec![
         doc(
@@ -276,10 +271,10 @@ pub(super) fn three_routes_to_one_target() -> Vec<DocScan> {
         doc(
             entity("person:hugo", "Hugo"),
             "",
-            vec![Fact {
-                refs: vec![EntityId("topic:all-rules".into())],
-                ..fact("person:hugo", "f1", "touches it without saying how")
-            }],
+            vec![
+                fact("person:hugo", "f1", "touches it without saying how")
+                    .with_refs(vec![EntityId("topic:all-rules".into())]),
+            ],
         ),
     ]
 }
@@ -289,9 +284,8 @@ pub(super) fn three_routes_to_one_target() -> Vec<DocScan> {
 /// that are not links: a handle nothing answers to, a handle inside a longer
 /// string, and a list with one item that is not a handle.
 pub(super) fn field_holders() -> Vec<DocScan> {
-    let holding = |home: &str, key: &str, value: &str| Fact {
-        fields: kv(&[(key, value)]),
-        ..fact(home, "f1", "holds a value")
+    let holding = |home: &str, key: &str, value: &str| {
+        fact(home, "f1", "holds a value").with_fields(kv(&[(key, value)]))
     };
     vec![
         doc(entity("topic:all-rules", "All Rules"), "", Vec::new()),
@@ -353,14 +347,13 @@ pub(super) fn pet() -> types::DeclaredType {
 /// One owner and two pets, each pet's record pointing at the owner through
 /// a key the declaration calls a reference.
 pub(super) fn kennel() -> Vec<DocScan> {
-    let pet_record = |home: &str, id: &str, content: &str, born: &str, weight: &str| Fact {
-        fields: kv(&[
+    let pet_record = |home: &str, id: &str, content: &str, born: &str, weight: &str| {
+        fact(home, id, content).with_fields(kv(&[
             ("name", home),
             ("born", born),
             ("weight", weight),
             ("owner", "person:bart"),
-        ]),
-        ..fact(home, id, content)
+        ]))
     };
     vec![
         doc(entity("person:bart", "Bart"), "Bart's page.", Vec::new()),
@@ -392,10 +385,10 @@ pub(super) fn kennel() -> Vec<DocScan> {
         doc(
             entity("thing:red-bike", "The Red Bike"),
             "The bike's page.",
-            vec![Fact {
-                fields: kv(&[("fitted", "2026-02-01"), ("owner", "person:bart")]),
-                ..fact("thing:red-bike", "f1", "needs new brake pads")
-            }],
+            vec![
+                fact("thing:red-bike", "f1", "needs new brake pads")
+                    .with_fields(kv(&[("fitted", "2026-02-01"), ("owner", "person:bart")])),
+            ],
         ),
         // …and one carrying no record at all, so "the relation reached it"
         // still means something.
@@ -412,17 +405,17 @@ pub(super) fn a_thing_pointing_at(handle: &str, name: &str, target: &str) -> Doc
     doc(
         entity(handle, name),
         "",
-        vec![Fact {
-            edge: Some(crate::memory::Edge {
-                shape: EdgeShape::Connection,
-                object: EntityId(target.into()),
-            }),
-            ..fact(
+        vec![
+            fact(
                 handle,
                 "f1",
                 "the wrench was last used on the day of the run",
             )
-        }],
+            .with_edge(Some(crate::memory::Edge {
+                shape: EdgeShape::Connection,
+                object: EntityId(target.into()),
+            })),
+        ],
     )
 }
 

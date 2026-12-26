@@ -1,6 +1,7 @@
 use super::super::tests::{body, claim, object, record, under};
-use super::super::{ClaimBody, ClaimEvent, MovedRecord, State};
+use super::super::{ClaimEvent, MovedRecord, State};
 use crate::memory::{EntityId, FactAddress, FactId};
+use crate::testing::*;
 
 fn made(id: &str, handle: &str) -> [ClaimEvent; 2] {
     [
@@ -19,10 +20,7 @@ fn made(id: &str, handle: &str) -> [ClaimEvent; 2] {
 fn created(id: &str, label: &str, home: &str, from: Option<&str>) -> ClaimEvent {
     ClaimEvent::RecordCreated {
         record: record(id),
-        claim: ClaimBody {
-            derived_from: from.map(record),
-            ..claim(label, home, "a claim", 1)
-        },
+        claim: claim(label, home, "a claim", 1).with_derived_from(from.map(record)),
     }
 }
 
@@ -119,10 +117,7 @@ fn a_revised_source_moves_the_claim_to_the_source_it_names() {
         created("k1/f3", "f3", "k1", Some("k1/f1")),
         ClaimEvent::RecordRevised {
             record: record("k1/f3"),
-            claim: ClaimBody {
-                derived_from: Some(record("k1/f2")),
-                ..claim("f3", "k1", "a claim", 1)
-            },
+            claim: claim("f3", "k1", "a claim", 1).with_derived_from(Some(record("k1/f2"))),
         },
     ]);
     let state = state_of(events);

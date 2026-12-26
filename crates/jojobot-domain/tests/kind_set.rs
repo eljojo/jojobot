@@ -10,6 +10,7 @@ use jojobot_domain::memory::kinds::{self, KindSet, NotAKind};
 use jojobot_domain::memory::mention::{self, KindsUnloaded};
 use jojobot_domain::memory::types::Origin;
 use jojobot_domain::memory::{Boot, Entity, EntityId, EntityKind, validate_subject_in};
+use jojobot_domain::testing::*;
 
 #[path = "support/claims_log.rs"]
 mod claims_log;
@@ -254,7 +255,7 @@ fn an_unloaded_set_refuses_a_reason_that_names_a_mention_rather_than_keeping_its
 #[tokio::test]
 async fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather_than_writing_it_silently()
  {
-    use jojobot_domain::memory::{FactStatus, MemoryError, NewEntity, NewFact};
+    use jojobot_domain::memory::{FactStatus, MemoryError, NewEntity};
     let world = claims_log::World::new().await;
     let subject = EntityId("person:homer".into());
     let other = EntityId("person:milhouse".into());
@@ -273,7 +274,7 @@ async fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather
     }
     let first = world
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             subject.clone(),
             "a claim to retract while loaded",
             jiff::civil::date(2026, 1, 1),
@@ -285,7 +286,7 @@ async fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather
         .address();
     let second = world
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             subject.clone(),
             "a claim to retract while unloaded",
             jiff::civil::date(2026, 1, 1),

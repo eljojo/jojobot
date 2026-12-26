@@ -130,7 +130,7 @@ fn a_stored_removal_keeps_its_flag_through_the_edit_guard() {
     let after = stood_after(
         &writes,
         &thought("f9", "thing:kettle"),
-        &FactPatch::default(),
+        &build_fact_patch(),
         &BTreeMap::new(),
         &BTreeMap::new(),
         &[],

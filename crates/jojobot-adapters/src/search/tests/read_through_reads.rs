@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::testing::log_harness::LogHarness;
+use jojobot_domain::memory::NewFact;
 
 /// A log world holding one entity, Alpha, and the index over its State, filled. A write goes
 /// through the harness's write handle, which publishes what it touches to the index.
@@ -31,7 +32,7 @@ async fn an_index_over_one_page() -> (LogHarness, Arc<IndexedMemory>) {
 
 /// One row to write onto Alpha's page.
 fn a_ferret() -> NewFact {
-    NewFact::about(
+    build_new_fact(
         EntityId::person("person:alpha"),
         "keeps a ferret",
         date(2026, 1, 1),
@@ -120,7 +121,7 @@ async fn a_boot_fill_that_never_ran_is_made_by_the_first_search_that_can() {
     }
     harness
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId::person("person:beta"),
             "restrings the harp",
             date(2026, 1, 1),

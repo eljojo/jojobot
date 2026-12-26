@@ -791,6 +791,7 @@ mod tests {
     use jojobot_adapters::testing::log_harness::LogHarness;
     use jojobot_domain::mailbox::{MailboxName, StateCounts};
     use jojobot_domain::memory::{EntityId, NewEntity};
+    use jojobot_domain::testing::*;
 
     #[test]
     fn latency_writer_queue_wait_is_exported() {
@@ -1086,7 +1087,7 @@ mod tests {
         let baseline = bytes(&metrics.scrape(&ports).await);
         let fact = memory
             .writes
-            .capture(jojobot_domain::memory::NewFact::about(
+            .capture(build_new_fact(
                 subject.clone(),
                 "first wording",
                 jiff::civil::date(2026, 1, 1),
@@ -1104,11 +1105,9 @@ mod tests {
             .writes
             .update_fact(
                 &fact.address(),
-                jojobot_domain::memory::FactPatch {
-                    content: Some("new wording".into()),
-                    details: Some("more detail".into()),
-                    ..Default::default()
-                },
+                build_fact_patch()
+                    .with_content(Some("new wording".into()))
+                    .with_details(Some("more detail".into())),
                 &EntityId("bot:alpha".into()),
             )
             .await
@@ -1152,11 +1151,7 @@ mod tests {
         };
         let before = bytes(&metrics.scrape(&ports).await);
         for (wording, value) in [("a", "x"), ("b", "y")] {
-            let mut fact = jojobot_domain::memory::NewFact::about(
-                subject.clone(),
-                wording,
-                jiff::civil::date(2026, 1, 1),
-            );
+            let mut fact = build_new_fact(subject.clone(), wording, jiff::civil::date(2026, 1, 1));
             fact.fields.insert("abc".into(), value.into());
             memory
                 .writes
@@ -1192,7 +1187,7 @@ mod tests {
             .expect("not blocked");
         memory
             .writes
-            .capture(jojobot_domain::memory::NewFact::about(
+            .capture(build_new_fact(
                 subject,
                 "plays the recorder",
                 jiff::civil::date(2026, 1, 1),

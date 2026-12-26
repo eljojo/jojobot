@@ -4,10 +4,9 @@
 use jiff::civil::date;
 use jojobot_domain::log::LogStore;
 use jojobot_domain::log::Position;
-use jojobot_domain::memory::{
-    EntityId, FactId, FactPatch, FieldBacking, NewEntity, NewFact, Provenance, Standing,
-};
+use jojobot_domain::memory::{EntityId, FactId, FieldBacking, NewEntity, Provenance, Standing};
 use jojobot_domain::request::{self, Request, RequestId, Scope};
+use jojobot_domain::testing::*;
 
 use crate::dolt::Dolt;
 use crate::dolt::lease_note::HeartbeatHome;
@@ -106,7 +105,7 @@ async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
             &writer,
             "alpha",
             Box::pin(async move {
-                let mut fact = NewFact::about(homer, "keep every reply short", date(2026, 9, 1));
+                let mut fact = build_new_fact(homer, "keep every reply short", date(2026, 9, 1));
                 fact.fields = [("starred".to_string(), "true".to_string())].into();
                 memory
                     .writes
@@ -141,10 +140,8 @@ async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
                     .writes
                     .update_fact(
                         &made,
-                        FactPatch {
-                            fields: [("starred".to_string(), "false".to_string())].into(),
-                            ..Default::default()
-                        },
+                        build_fact_patch()
+                            .with_fields([("starred".to_string(), "false".to_string())].into()),
                         &EntityId("bot:sigma".into()),
                     )
                     .await
@@ -174,7 +171,7 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
             &writer,
             "alpha",
             Box::pin(async move {
-                let mut fact = NewFact::about(homer, "eats donuts", date(2026, 9, 1));
+                let mut fact = build_new_fact(homer, "eats donuts", date(2026, 9, 1));
                 fact.provenance = Provenance::Inference;
                 memory
                     .writes
@@ -198,11 +195,9 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
                     .writes
                     .update_fact(
                         &made,
-                        FactPatch {
-                            content: Some("eats donuts daily".into()),
-                            provenance: Some(Provenance::Inference),
-                            ..Default::default()
-                        },
+                        build_fact_patch()
+                            .with_content(Some("eats donuts daily".into()))
+                            .with_provenance(Some(Provenance::Inference)),
                         &EntityId("bot:sigma".into()),
                     )
                     .await
@@ -253,7 +248,7 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
             &writer,
             "alpha",
             Box::pin(async move {
-                let mut fact = NewFact::about(homer, "eats donuts", date(2026, 9, 1));
+                let mut fact = build_new_fact(homer, "eats donuts", date(2026, 9, 1));
                 fact.provenance = Provenance::Inference;
                 fact.fields = [("mood", "happy"), ("hair", "none")]
                     .iter()
@@ -282,14 +277,14 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
                     .writes
                     .update_fact(
                         &made,
-                        FactPatch {
-                            fields: [("mood".to_string(), "grumpy".to_string())]
-                                .into_iter()
-                                .collect(),
-                            sets: ["mood".to_string()].into_iter().collect(),
-                            provenance: Some(Provenance::Inference),
-                            ..Default::default()
-                        },
+                        build_fact_patch()
+                            .with_fields(
+                                [("mood".to_string(), "grumpy".to_string())]
+                                    .into_iter()
+                                    .collect(),
+                            )
+                            .with_sets(["mood".to_string()].into_iter().collect())
+                            .with_provenance(Some(Provenance::Inference)),
                         &EntityId("bot:sigma".into()),
                     )
                     .await
@@ -450,7 +445,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
         |about: EntityId, what: &'static str, kept: &'static [(&'static str, &'static str)]| {
             let memory = memory.clone();
             Box::pin(async move {
-                let mut fact = NewFact::about(about, what, date(2026, 9, 1));
+                let mut fact = build_new_fact(about, what, date(2026, 9, 1));
                 fact.provenance = Provenance::Inference;
                 fact.fields = kept
                     .iter()
@@ -571,12 +566,10 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
                 .writes
                 .update_fact(
                     &at,
-                    FactPatch {
-                        fields: [("mood".to_string(), mood.to_string())].into(),
-                        sets: ["mood".to_string()].into(),
-                        provenance: Some(Provenance::Inference),
-                        ..Default::default()
-                    },
+                    build_fact_patch()
+                        .with_fields([("mood".to_string(), mood.to_string())].into())
+                        .with_sets(["mood".to_string()].into())
+                        .with_provenance(Some(Provenance::Inference)),
                     &EntityId("bot:sigma".into()),
                 )
                 .await
@@ -634,7 +627,7 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
             &writer,
             "alpha",
             Box::pin(async move {
-                let mut fact = NewFact::about(marge, "keeps the house", date(2026, 9, 1));
+                let mut fact = build_new_fact(marge, "keeps the house", date(2026, 9, 1));
                 fact.provenance = Provenance::Inference;
                 memory
                     .writes
@@ -686,7 +679,7 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
             &writer,
             "gamma",
             Box::pin(async move {
-                let mut fact = NewFact::about(homer, "is reminded of the house", date(2026, 9, 4));
+                let mut fact = build_new_fact(homer, "is reminded of the house", date(2026, 9, 4));
                 fact.provenance = Provenance::Inference;
                 fact.derived_from = Some(served);
                 memory
@@ -711,11 +704,9 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
                     .writes
                     .update_fact(
                         &citing,
-                        FactPatch {
-                            stands_for: Some(vec![served]),
-                            provenance: Some(Provenance::Inference),
-                            ..Default::default()
-                        },
+                        build_fact_patch()
+                            .with_stands_for(Some(vec![served]))
+                            .with_provenance(Some(Provenance::Inference)),
                         &EntityId("bot:sigma".into()),
                     )
                     .await
@@ -800,7 +791,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                         .expect("written");
                     memory
                         .writes
-                        .capture(NewFact::about(role, "a note", date(2026, 4, 20)))
+                        .capture(build_new_fact(role, "a note", date(2026, 4, 20)))
                         .await
                         .expect("capture")
                         .written()
@@ -843,7 +834,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                     match path {
                         "a batch of captures" => {
                             let mut fact =
-                                NewFact::about(role, "claims the seat", date(2026, 4, 22));
+                                build_new_fact(role, "claims the seat", date(2026, 4, 22));
                             fact.fields = claimed;
                             fact.sets = sets.clone();
                             fact.derived = sets;
@@ -860,12 +851,10 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                                 .writes
                                 .update_fact(
                                     &note,
-                                    FactPatch {
-                                        fields: claimed,
-                                        sets,
-                                        provenance: Some(Provenance::Inference),
-                                        ..Default::default()
-                                    },
+                                    build_fact_patch()
+                                        .with_fields(claimed)
+                                        .with_sets(sets)
+                                        .with_provenance(Some(Provenance::Inference)),
                                     &EntityId("bot:sigma".into()),
                                 )
                                 .await
@@ -875,7 +864,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                         }
                         _ => {
                             let mut claim =
-                                NewFact::about(role, "claims the seat", date(2026, 4, 22));
+                                build_new_fact(role, "claims the seat", date(2026, 4, 22));
                             claim.fields = claimed;
                             claim.sets = sets.clone();
                             claim.derived = sets;
@@ -883,10 +872,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                                 .writes
                                 .update_fact(
                                     &note,
-                                    FactPatch {
-                                        content: Some("a note, edited".into()),
-                                        ..Default::default()
-                                    },
+                                    build_fact_patch().with_content(Some("a note, edited".into())),
                                     &EntityId("bot:sigma".into()),
                                 )
                                 .await
@@ -958,7 +944,7 @@ async fn a_claim_of_a_seat_through_the_job_clears_the_heartbeat_home_of_the_role
     };
     assert_eq!(held().await, 1, "the control: the role holds a heartbeat");
 
-    let mut claimed = NewFact::about(role, "the seat is claimed", date(2026, 4, 22));
+    let mut claimed = build_new_fact(role, "the seat is claimed", date(2026, 4, 22));
     claimed.fields = [(
         ROLE_CLAIMED_AT.to_string(),
         "2026-04-22T10:00:00Z".to_string(),
@@ -1005,7 +991,7 @@ async fn a_clear_is_held_by_the_state_as_the_store_holds_it() {
     let said = |what: &'static str, mood: &'static str| {
         let (memory, homer) = (memory.clone(), homer.clone());
         Box::pin(async move {
-            let mut fact = NewFact::about(homer, what, date(2026, 9, 1));
+            let mut fact = build_new_fact(homer, what, date(2026, 9, 1));
             fact.provenance = Provenance::Inference;
             fact.fields = [("mood".to_string(), mood.to_string())].into();
             fact.sets = fact.fields.keys().cloned().collect();
@@ -1026,11 +1012,9 @@ async fn a_clear_is_held_by_the_state_as_the_store_holds_it() {
                 .writes
                 .update_fact(
                     &at,
-                    FactPatch {
-                        clear_fields: vec!["mood".to_string()],
-                        provenance: Some(Provenance::Inference),
-                        ..Default::default()
-                    },
+                    build_fact_patch()
+                        .with_clear_fields(vec!["mood".to_string()])
+                        .with_provenance(Some(Provenance::Inference)),
                     &EntityId("bot:sigma".into()),
                 )
                 .await
@@ -1079,7 +1063,7 @@ async fn a_retraction_is_held_by_the_state() {
             &writer,
             "alpha",
             Box::pin(async move {
-                let mut fact = NewFact::about(homer, "felt giddy", date(2026, 9, 1));
+                let mut fact = build_new_fact(homer, "felt giddy", date(2026, 9, 1));
                 fact.provenance = Provenance::Inference;
                 fact.fields = [("mood".to_string(), "giddy".to_string())].into();
                 fact.sets = fact.fields.keys().cloned().collect();
@@ -1150,7 +1134,7 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
             &writer,
             "alpha",
             Box::pin(async move {
-                let mut fact = NewFact::about(homer, "felt giddy", date(2026, 9, 1));
+                let mut fact = build_new_fact(homer, "felt giddy", date(2026, 9, 1));
                 fact.provenance = Provenance::Inference;
                 fact.written_by_bot = Some(sigma);
                 memory
@@ -1175,11 +1159,9 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
                     .writes
                     .update_fact(
                         &made,
-                        FactPatch {
-                            content: Some("felt giddy all day".into()),
-                            provenance: Some(Provenance::Inference),
-                            ..Default::default()
-                        },
+                        build_fact_patch()
+                            .with_content(Some("felt giddy all day".into()))
+                            .with_provenance(Some(Provenance::Inference)),
                         &sigma,
                     )
                     .await
@@ -1280,7 +1262,7 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
             &writer,
             id,
             Box::pin(async move {
-                let mut fact = NewFact::about(about, what, date(2026, 9, 1));
+                let mut fact = build_new_fact(about, what, date(2026, 9, 1));
                 fact.provenance = Provenance::Inference;
                 fact.written_by_bot = Some(sigma);
                 memory
@@ -1401,7 +1383,7 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
                     .expect("add")
                     .written()
                     .expect("written");
-                let mut fact = NewFact::about(role, "delta claims the role", date(2026, 9, 1));
+                let mut fact = build_new_fact(role, "delta claims the role", date(2026, 9, 1));
                 fact.derived = fields.keys().cloned().collect();
                 fact.fields = fields;
                 memory
@@ -1451,7 +1433,7 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
                     memory.writes.update_fact(&claimed, patch, &bot).await?;
                     memory
                         .writes
-                        .capture(NewFact::about(
+                        .capture(build_new_fact(
                             role,
                             "delta renews the role",
                             date(2026, 9, 1),

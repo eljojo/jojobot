@@ -7,6 +7,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
 use jojobot_domain::clock::Clock;
+use jojobot_domain::testing::*;
 
 use jojobot_adapters::testing::Scratch;
 
@@ -16,7 +17,7 @@ fn day() -> jiff::civil::Date {
 
 #[tokio::test]
 async fn a_stated_clock_continues_after_a_claim_only_the_log_holds() {
-    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity};
 
     let path = jojobot_adapters::testing::scratch_path("jojobot-log-clock");
     std::fs::create_dir_all(&path).expect("a scratch directory");
@@ -35,7 +36,7 @@ async fn a_stated_clock_continues_after_a_claim_only_the_log_holds() {
         .written()
         .expect("no collision");
     let fact = writes
-        .capture(NewFact::about(subject, "marmalade", day()))
+        .capture(build_new_fact(subject, "marmalade", day()))
         .await
         .expect("the claim")
         .written()

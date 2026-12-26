@@ -2,6 +2,7 @@ use super::base::{add_over_the_screen, read_back, read_entity, thing_fields};
 use super::support::{add, capture, edit, other_caller, state};
 use super::*;
 use crate::memory::{READ_FROM, READ_REF};
+use crate::testing::*;
 
 // --- the tree ------------------------------------------------------------
 
@@ -28,13 +29,13 @@ pub async fn a_claim_carries_when_it_was_taken_in(store: &LogMemory) {
     // True of a day long past, taken in now: the backfill.
     let backfilled = capture(
         store,
-        NewFact::about(subject.clone(), "moved here", date(2022, 3, 1)),
+        build_new_fact(subject.clone(), "moved here", date(2022, 3, 1)),
     )
     .await;
     // True of a day that has not arrived, taken in now: the booking.
     let booked = capture(
         store,
-        NewFact::about(subject.clone(), "flies out", date(2027, 6, 12)),
+        build_new_fact(subject.clone(), "flies out", date(2027, 6, 12)),
     )
     .await;
     let after = jiff::Timestamp::now();
@@ -84,11 +85,9 @@ pub async fn a_claim_carries_when_it_was_taken_in(store: &LogMemory) {
     let edited = edit(
         store,
         &backfilled.address(),
-        FactPatch {
-            content: Some("moved here in the spring".to_string()),
-            provenance: Some(Provenance::Inference),
-            ..Default::default()
-        },
+        build_fact_patch()
+            .with_content(Some("moved here in the spring".to_string()))
+            .with_provenance(Some(Provenance::Inference)),
     )
     .await;
     assert_eq!(
@@ -101,17 +100,15 @@ pub async fn a_claim_carries_when_it_was_taken_in(store: &LogMemory) {
     // stamp above, so a caller may move it and remove it.
     let watched = capture(
         store,
-        NewFact {
-            attributes: ClaimAttributes {
-                stale_after: Some(date(2026, 12, 1)),
-                ..Default::default()
-            },
-            ..NewFact::about(
-                subject.clone(),
-                "the rate is fixed for now",
-                date(2026, 8, 1),
-            )
-        },
+        build_new_fact(
+            subject.clone(),
+            "the rate is fixed for now",
+            date(2026, 8, 1),
+        )
+        .with_attributes(ClaimAttributes {
+            stale_after: Some(date(2026, 12, 1)),
+            ..Default::default()
+        }),
     )
     .await;
     assert_eq!(watched.attributes.stale_after, Some(date(2026, 12, 1)));
@@ -126,10 +123,7 @@ pub async fn a_claim_carries_when_it_was_taken_in(store: &LogMemory) {
     let cleared = edit(
         store,
         &watched.address(),
-        FactPatch {
-            clear_stale_after: true,
-            ..Default::default()
-        },
+        build_fact_patch().with_clear_stale_after(true),
     )
     .await;
     assert_eq!(
@@ -185,16 +179,16 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
 
     let read = capture(
         store,
-        NewFact {
-            provenance: Provenance::Observation,
-            fields: [
-                (READ_FROM.to_string(), "the ledger app".to_string()),
-                (READ_REF.to_string(), "invoice-4471".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(subject.clone(), "the invoice is paid", date(2026, 8, 1))
-        },
+        build_new_fact(subject.clone(), "the invoice is paid", date(2026, 8, 1))
+            .with_provenance(Provenance::Observation)
+            .with_fields(
+                [
+                    (READ_FROM.to_string(), "the ledger app".to_string()),
+                    (READ_REF.to_string(), "invoice-4471".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
     )
     .await;
     assert_eq!(read.provenance, Provenance::Observation);
@@ -207,7 +201,7 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
     // An ordinary derivation names no source and is written as it always was.
     capture(
         store,
-        NewFact::about(
+        build_new_fact(
             subject.clone(),
             "so the account is square",
             date(2026, 8, 2),
@@ -222,7 +216,7 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
     // named, and the value outranks the honest guesses beside it.
     let guessed = capture(
         store,
-        NewFact::about(
+        build_new_fact(
             subject.clone(),
             "the balance looks settled",
             date(2026, 8, 3),
@@ -232,10 +226,7 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
     let hardened = store
         .update_fact(
             &guessed.address(),
-            FactPatch {
-                provenance: Some(Provenance::Observation),
-                ..Default::default()
-            },
+            build_fact_patch().with_provenance(Some(Provenance::Observation)),
             &other_caller(),
         )
         .await
@@ -255,13 +246,13 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
     let attributed = edit(
         store,
         &guessed.address(),
-        FactPatch {
-            provenance: Some(Provenance::Observation),
-            fields: [("read_from".to_string(), "the ledger app".to_string())]
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        },
+        build_fact_patch()
+            .with_provenance(Some(Provenance::Observation))
+            .with_fields(
+                [("read_from".to_string(), "the ledger app".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
     )
     .await;
     assert_eq!(attributed.provenance, Provenance::Observation);
@@ -273,20 +264,14 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
     let softened_again = edit(
         store,
         &attributed.address(),
-        FactPatch {
-            provenance: Some(Provenance::Inference),
-            ..Default::default()
-        },
+        build_fact_patch().with_provenance(Some(Provenance::Inference)),
     )
     .await;
     assert_eq!(softened_again.provenance, Provenance::Inference);
     let re_hardened = edit(
         store,
         &attributed.address(),
-        FactPatch {
-            provenance: Some(Provenance::Observation),
-            ..Default::default()
-        },
+        build_fact_patch().with_provenance(Some(Provenance::Observation)),
     )
     .await;
     assert_eq!(
@@ -329,26 +314,25 @@ pub async fn referring_to_answers_from_the_far_end(store: &LogMemory) {
 
     let held = capture(
         store,
-        NewFact {
-            fields: [("admits".to_string(), gate.to_string())]
+        build_new_fact(holder.clone(), "holds a full pass", date(2026, 8, 1)).with_fields(
+            [("admits".to_string(), gate.to_string())]
                 .into_iter()
                 .collect(),
-            ..NewFact::about(holder.clone(), "holds a full pass", date(2026, 8, 1))
-        },
+        ),
     )
     .await;
     capture(
         store,
-        NewFact {
-            fields: [("admits".to_string(), other.to_string())]
+        build_new_fact(
+            bystander.clone(),
+            "holds a pass to the other one",
+            date(2026, 8, 1),
+        )
+        .with_fields(
+            [("admits".to_string(), other.to_string())]
                 .into_iter()
                 .collect(),
-            ..NewFact::about(
-                bystander.clone(),
-                "holds a pass to the other one",
-                date(2026, 8, 1),
-            )
-        },
+        ),
     )
     .await;
 
@@ -371,12 +355,11 @@ pub async fn referring_to_answers_from_the_far_end(store: &LogMemory) {
     edit(
         store,
         &held.address(),
-        FactPatch {
-            fields: [("admits".to_string(), other.to_string())]
+        build_fact_patch().with_fields(
+            [("admits".to_string(), other.to_string())]
                 .into_iter()
                 .collect(),
-            ..Default::default()
-        },
+        ),
     )
     .await;
     assert!(
@@ -394,12 +377,11 @@ pub async fn referring_to_answers_from_the_far_end(store: &LogMemory) {
     // what state each record is in rather than deciding for it.
     let withdrawn = capture(
         store,
-        NewFact {
-            fields: [("admits".to_string(), gate.to_string())]
+        build_new_fact(bystander.clone(), "was given a pass", date(2026, 8, 1)).with_fields(
+            [("admits".to_string(), gate.to_string())]
                 .into_iter()
                 .collect(),
-            ..NewFact::about(bystander.clone(), "was given a pass", date(2026, 8, 1))
-        },
+        ),
     )
     .await;
     store
@@ -462,10 +444,10 @@ pub async fn a_merge_cannot_fold_a_bot_into_one_that_sits_below_it(store: &LogMe
     ] {
         capture(
             store,
-            state(NewFact {
-                fields: reporting(manager),
-                ..NewFact::about(bot.clone(), what, date(2026, 10, 1))
-            }),
+            state(
+                build_new_fact(bot.clone(), what, date(2026, 10, 1))
+                    .with_fields(reporting(manager)),
+            ),
         )
         .await;
     }
@@ -523,12 +505,13 @@ pub async fn a_refused_list_of_columns_leaves_nothing_behind(store: &LogMemory) 
     )
     .await;
     let columns_on = |columns: &str| {
-        state(NewFact {
-            fields: [("columns".to_string(), columns.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(board.clone(), "the columns", date(2026, 10, 1))
-        })
+        state(
+            build_new_fact(board.clone(), "the columns", date(2026, 10, 1)).with_fields(
+                [("columns".to_string(), columns.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        )
     };
     let refused = store
         .capture(columns_on("someday, next, now, done"))
@@ -730,7 +713,7 @@ pub async fn prose_is_replaced_whole_and_reads_back(store: &LogMemory) {
     .await;
     let fact = capture(
         store,
-        NewFact::about(bot.clone(), "answers before noon", date(2026, 7, 25)),
+        build_new_fact(bot.clone(), "answers before noon", date(2026, 7, 25)),
     )
     .await;
     let page = || async {
@@ -804,11 +787,9 @@ pub async fn update_entity_edits_metadata_in_place(store: &LogMemory) {
     let updated = store
         .update_entity(
             &id,
-            EntityPatch {
-                name: Some("Red Bike (the gravel one)".into()),
-                crm: Some("card:551".into()),
-                ..Default::default()
-            },
+            build_entity_patch()
+                .with_name(Some("Red Bike (the gravel one)".into()))
+                .with_crm(Some("card:551".into())),
         )
         .await
         .expect("update_entity should succeed")
@@ -846,10 +827,7 @@ pub async fn update_entity_screens_a_colliding_rename(store: &LogMemory) {
     let outcome = store
         .update_entity(
             &second,
-            EntityPatch {
-                name: Some("Renamed Onto".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Renamed Onto".into())),
         )
         .await
         .expect("the call itself succeeds; the guard answers in the result");
@@ -885,11 +863,9 @@ pub async fn update_entity_screens_a_colliding_rename(store: &LogMemory) {
             store
                 .update_entity(
                     &second,
-                    EntityPatch {
-                        name: Some("Renamed Onto".into()),
-                        override_token: Some("0000000000000000".into()),
-                        ..Default::default()
-                    },
+                    build_entity_patch()
+                        .with_name(Some("Renamed Onto".into()))
+                        .with_override_token(Some("0000000000000000".into())),
                 )
                 .await
                 .expect("the call itself succeeds; the guard answers in the result"),
@@ -903,11 +879,9 @@ pub async fn update_entity_screens_a_colliding_rename(store: &LogMemory) {
     let forced = store
         .update_entity(
             &second,
-            EntityPatch {
-                name: Some("Renamed Onto".into()),
-                override_token: Some(token),
-                ..Default::default()
-            },
+            build_entity_patch()
+                .with_name(Some("Renamed Onto".into()))
+                .with_override_token(Some(token)),
         )
         .await
         .expect("update should succeed")

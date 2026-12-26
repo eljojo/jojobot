@@ -9,6 +9,7 @@
 use super::role_claims::folded_fields_of;
 use super::support::{add, capture, ensure, other_caller, state};
 use super::*;
+use crate::testing::*;
 
 /// **A write made after a merge is the newest of its key.** Both things wrote the
 /// key, one of them twice; the merge folds one into the other; a new write of the
@@ -26,12 +27,13 @@ pub async fn a_write_after_a_merge_is_the_newest_of_its_key(store: &LogMemory) {
         .await;
     }
     let write = |home: &EntityId, value: &str, day: i8| {
-        state(NewFact {
-            fields: [("numbers_key".to_string(), value.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(home.clone(), "a setting", date(2026, 7, day))
-        })
+        state(
+            build_new_fact(home.clone(), "a setting", date(2026, 7, day)).with_fields(
+                [("numbers_key".to_string(), value.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        )
     };
     capture(store, write(&survivor, "survivor-first", 1)).await;
     capture(store, write(&folded, "folded-first", 2)).await;

@@ -13,6 +13,7 @@
 //! say it. Each case finds the largest write that lands by asking, so the limit
 //! is whatever the served surface enforces and no number is written down here.
 
+use jojobot_domain::testing::*;
 use serde_json::{Value, json};
 
 use jojobot_domain::text::ANSWER_CEILING;
@@ -198,7 +199,7 @@ async fn capture_limit(otto: &Session) -> usize {
 /// that much and no more.
 #[tokio::test]
 async fn the_limit_for_a_claim_is_where_a_read_of_it_stops_fitting() {
-    use jojobot_domain::memory::{EntityId, EntityKind, Guarded, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, EntityKind, Guarded, NewEntity};
 
     let (story, otto) = Story::begin_with_session("bot:otto").await;
     let limit = capture_limit(&otto).await;
@@ -218,7 +219,7 @@ async fn the_limit_for_a_claim_is_where_a_read_of_it_stops_fitting() {
                 .await;
             assert!(matches!(added, Ok(Guarded::Written(_))), "{added:?}");
             let today: jiff::civil::Date = "2026-10-01".parse().expect("a day");
-            let mut fact = NewFact::about(id.clone(), "a note", today);
+            let mut fact = build_new_fact(id.clone(), "a note", today);
             fact.details = Some(text(len));
             let written = memory.capture(fact).await;
             assert!(matches!(written, Ok(Guarded::Written(_))), "{written:?}");
@@ -256,7 +257,7 @@ async fn the_limit_for_a_claim_is_where_a_read_of_it_stops_fitting() {
 /// record stays as it was, and the largest edit that lands is read back whole.**
 #[tokio::test]
 async fn an_edit_that_makes_a_claim_too_big_to_read_is_refused_and_leaves_it_as_it_was() {
-    use jojobot_domain::memory::{EntityId, Guarded, NewFact};
+    use jojobot_domain::memory::{EntityId, Guarded};
 
     let (story, otto) = Story::begin_with_session("bot:otto").await;
     let subject = fresh_thing(&otto, 20_000).await;
@@ -311,7 +312,7 @@ async fn an_edit_that_makes_a_claim_too_big_to_read_is_refused_and_leaves_it_as_
     .await;
 
     // An already oversized record remains repairable by a shrinking edit.
-    let mut previous = NewFact::about(
+    let mut previous = build_new_fact(
         EntityId(subject.clone()),
         "a previous oversized note",
         "2026-10-01".parse().expect("a day"),

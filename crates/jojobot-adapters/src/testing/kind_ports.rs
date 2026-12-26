@@ -1,6 +1,7 @@
 //! Store-local kind admission through the log handles.
 use super::log_harness::LogHarness;
 use jojobot_domain::memory::{EntityId, MemoryError, NewFact};
+use jojobot_domain::testing::*;
 
 fn id(handle: &str) -> EntityId {
     EntityId(handle.to_string())
@@ -28,7 +29,7 @@ fn refusal(answer: Result<(), MemoryError>) -> Refusal {
 }
 
 fn claim(subject: &str) -> NewFact {
-    NewFact::about(id(subject), "a claim", jiff::civil::date(2026, 8, 1))
+    build_new_fact(id(subject), "a claim", jiff::civil::date(2026, 8, 1))
 }
 
 /// Judge PORT: each_verb_family_asks_the_stores_own_kinds.

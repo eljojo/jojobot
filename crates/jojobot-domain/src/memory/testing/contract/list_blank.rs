@@ -3,6 +3,7 @@
 
 use super::support::{capture, edit, ensure};
 use super::*;
+use crate::testing::*;
 use std::collections::BTreeMap;
 
 fn both(guests: &str, venue: &str) -> BTreeMap<String, String> {
@@ -34,11 +35,9 @@ pub async fn a_blank_keeps_a_list_key_and_takes_a_single_valued_key_off(store: &
     ensure(store, &thing).await;
     let claim = capture(
         store,
-        NewFact {
-            fields: both("alpha,beta", "the rink"),
-            sets: ["guests".to_string(), "venue".to_string()].into(),
-            ..NewFact::about(thing.clone(), "the outing", date(2026, 10, 1))
-        },
+        build_new_fact(thing.clone(), "the outing", date(2026, 10, 1))
+            .with_fields(both("alpha,beta", "the rink"))
+            .with_sets(["guests".to_string(), "venue".to_string()].into()),
     )
     .await;
     let held = store.fields(&thing).await.expect("fields read");
@@ -48,11 +47,9 @@ pub async fn a_blank_keeps_a_list_key_and_takes_a_single_valued_key_off(store: &
     edit(
         store,
         &claim.address(),
-        FactPatch {
-            fields: both("", ""),
-            sets: ["guests".to_string(), "venue".to_string()].into(),
-            ..FactPatch::default()
-        },
+        build_fact_patch()
+            .with_fields(both("", ""))
+            .with_sets(["guests".to_string(), "venue".to_string()].into()),
     )
     .await;
     let held = store.fields(&thing).await.expect("fields read");

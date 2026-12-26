@@ -3,6 +3,7 @@
 //! involved: the log is the domain's in-memory one, the same that holds the shared
 //! log contract, with its fault controls.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jojobot_domain::log::claims::import::{live, reconcile_kinds};
@@ -126,7 +127,7 @@ async fn a_write_decided_over_the_state_commits_as_one_append_and_reads_back() {
     seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(1))
         .await
         .expect("the thing commits");
-    let fact = NewFact::about(
+    let fact = build_new_fact(
         homer.clone(),
         "likes donuts",
         jiff::civil::date(2026, 11, 1),
@@ -247,7 +248,7 @@ async fn a_write_is_validated_over_the_kind_set_the_state_holds() {
         .await
         .expect("the seam opens over the log");
     let fact = |subject: &str| {
-        NewFact::about(
+        build_new_fact(
             EntityId(subject.into()),
             "a claim",
             jiff::civil::date(2026, 11, 1),
@@ -625,7 +626,7 @@ async fn capture_through_the_writes_handle_commits_one_append_and_reads_back() {
     let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
 
     let written = writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             homer.clone(),
             "likes donuts",
             jiff::civil::date(2026, 11, 1),
@@ -651,27 +652,26 @@ async fn capture_through_the_writes_handle_commits_one_append_and_reads_back() {
 
 #[tokio::test]
 async fn citation_writes_preserve_links_and_refuse_without_an_append() {
-    use jojobot_domain::memory::{FactAddress, FactId, FactPatch};
+    use jojobot_domain::memory::{FactAddress, FactId};
 
     let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
     let day = jiff::civil::date(2026, 11, 1);
     let source = writes
-        .capture(NewFact::about(homer.clone(), "source", day))
+        .capture(build_new_fact(homer.clone(), "source", day))
         .await
         .unwrap()
         .written()
         .unwrap();
     let target = writes
-        .capture(NewFact::about(homer.clone(), "target", day))
+        .capture(build_new_fact(homer.clone(), "target", day))
         .await
         .unwrap()
         .written()
         .unwrap();
     let derived = writes
-        .capture(NewFact {
-            derived_from: Some(source.address()),
-            ..NewFact::about(homer.clone(), "derived", day)
-        })
+        .capture(
+            build_new_fact(homer.clone(), "derived", day).with_derived_from(Some(source.address())),
+        )
         .await
         .unwrap()
         .written()
@@ -679,10 +679,7 @@ async fn citation_writes_preserve_links_and_refuse_without_an_append() {
     let edited = writes
         .update_fact(
             &target.address(),
-            FactPatch {
-                derived_from: Some(source.address()),
-                ..Default::default()
-            },
+            build_fact_patch().with_derived_from(Some(source.address())),
             &EntityId("bot:homer".into()),
         )
         .await
@@ -707,19 +704,16 @@ async fn citation_writes_preserve_links_and_refuse_without_an_append() {
                 writes
                     .update_fact(
                         &target.address(),
-                        FactPatch {
-                            derived_from: Some(missing.clone()),
-                            ..Default::default()
-                        },
+                        build_fact_patch().with_derived_from(Some(missing.clone())),
                         &EntityId("bot:homer".into()),
                     )
                     .await
             } else {
                 writes
-                    .capture(NewFact {
-                        derived_from: Some(missing.clone()),
-                        ..NewFact::about(homer.clone(), "refused", day)
-                    })
+                    .capture(
+                        build_new_fact(homer.clone(), "refused", day)
+                            .with_derived_from(Some(missing.clone())),
+                    )
                     .await
             };
             assert!(
@@ -740,14 +734,13 @@ async fn happened_span_captures_preserve_optional_dates_and_refuse_an_orphan_end
     let end = Some(jiff::civil::date(2026, 11, 2));
     for (happened_at, happened_through) in [(None, None), (start, None), (start, end)] {
         let written = writes
-            .capture(NewFact {
-                attributes: ClaimAttributes {
+            .capture(
+                build_new_fact(homer.clone(), "held", recorded).with_attributes(ClaimAttributes {
                     happened_at,
                     happened_through,
                     ..Default::default()
-                },
-                ..NewFact::about(homer.clone(), "held", recorded)
-            })
+                }),
+            )
             .await
             .unwrap()
             .written()
@@ -772,13 +765,14 @@ async fn happened_span_captures_preserve_optional_dates_and_refuse_an_orphan_end
     let before = reads.recall(&homer).unwrap();
     let batches = log.read_from(Position(0), 32).await.unwrap();
     let refused = writes
-        .capture(NewFact {
-            attributes: ClaimAttributes {
-                happened_through: end,
-                ..Default::default()
-            },
-            ..NewFact::about(homer.clone(), "orphan end", recorded)
-        })
+        .capture(
+            build_new_fact(homer.clone(), "orphan end", recorded).with_attributes(
+                ClaimAttributes {
+                    happened_through: end,
+                    ..Default::default()
+                },
+            ),
+        )
         .await;
     assert!(
         matches!(&refused, Err(MemoryError::InvalidFact(reason)) if reason.contains("happened_at")),
@@ -790,14 +784,12 @@ async fn happened_span_captures_preserve_optional_dates_and_refuse_an_orphan_end
 
 #[tokio::test]
 async fn happened_span_edits_preserve_history_and_refuse_an_orphan_end() {
-    use jojobot_domain::memory::FactPatch;
-
     let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
     let recorded = jiff::civil::date(2026, 11, 5);
     let start = Some(jiff::civil::date(2026, 11, 1));
     let end = Some(jiff::civil::date(2026, 11, 2));
     let initial = writes
-        .capture(NewFact::about(homer.clone(), "held", recorded))
+        .capture(build_new_fact(homer.clone(), "held", recorded))
         .await
         .unwrap()
         .written()
@@ -805,20 +797,8 @@ async fn happened_span_edits_preserve_history_and_refuse_an_orphan_end() {
     let address = initial.address();
     let caller = EntityId("bot:homer".into());
     for (patch, expected_start) in [
-        (
-            FactPatch {
-                happened_at: start,
-                ..Default::default()
-            },
-            start,
-        ),
-        (
-            FactPatch {
-                clear_happened_at: true,
-                ..Default::default()
-            },
-            None,
-        ),
+        (build_fact_patch().with_happened_at(start), start),
+        (build_fact_patch().with_clear_happened_at(true), None),
     ] {
         let written = writes
             .update_fact(&address, patch, &caller)
@@ -843,14 +823,8 @@ async fn happened_span_edits_preserve_history_and_refuse_an_orphan_end() {
 
     // The end arrives after the start is already on file; the patch omits it.
     for patch in [
-        FactPatch {
-            happened_at: start,
-            ..Default::default()
-        },
-        FactPatch {
-            happened_through: end,
-            ..Default::default()
-        },
+        build_fact_patch().with_happened_at(start),
+        build_fact_patch().with_happened_through(end),
     ] {
         writes
             .update_fact(&address, patch, &caller)
@@ -872,10 +846,7 @@ async fn happened_span_edits_preserve_history_and_refuse_an_orphan_end() {
     let refused = writes
         .update_fact(
             &address,
-            FactPatch {
-                clear_happened_at: true,
-                ..Default::default()
-            },
+            build_fact_patch().with_clear_happened_at(true),
             &caller,
         )
         .await;
@@ -912,11 +883,11 @@ async fn text_bytes_captures_keep_words_details_and_provenance() {
             ),
         ] {
             let written = writes
-                .capture(NewFact {
-                    provenance,
-                    details: Some(details.into()),
-                    ..NewFact::about(homer.clone(), raw, jiff::civil::date(2026, 11, 1))
-                })
+                .capture(
+                    build_new_fact(homer.clone(), raw, jiff::civil::date(2026, 11, 1))
+                        .with_provenance(provenance)
+                        .with_details(Some(details.into())),
+                )
                 .await
                 .unwrap()
                 .written()
@@ -938,17 +909,15 @@ async fn text_bytes_captures_keep_words_details_and_provenance() {
 
 #[tokio::test]
 async fn text_bytes_details_keep_capture_edit_history_and_refuse_multiline_content() {
-    use jojobot_domain::memory::FactPatch;
-
     let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
     let day = jiff::civil::date(2026, 11, 1);
     let first =
         "Why the rule exists.\n\nWhat it forbids.\n    an indented line\n\nWhat to do instead.";
     let initial = writes
-        .capture(NewFact {
-            details: Some(first.into()),
-            ..NewFact::about(homer.clone(), "keeps its reasoning in paragraphs", day)
-        })
+        .capture(
+            build_new_fact(homer.clone(), "keeps its reasoning in paragraphs", day)
+                .with_details(Some(first.into())),
+        )
         .await
         .unwrap()
         .written()
@@ -960,12 +929,9 @@ async fn text_bytes_details_keep_capture_edit_history_and_refuse_multiline_conte
     let edited = writes
         .update_fact(
             &initial.address(),
-            FactPatch {
-                details: Some(
-                    "Edited.\r\n\r\nA windows break above, and a trailing break below.\n".into(),
-                ),
-                ..Default::default()
-            },
+            build_fact_patch().with_details(Some(
+                "Edited.\r\n\r\nA windows break above, and a trailing break below.\n".into(),
+            )),
             &EntityId("bot:homer".into()),
         )
         .await
@@ -988,7 +954,7 @@ async fn text_bytes_details_keep_capture_edit_history_and_refuse_multiline_conte
 
     let batches = log.read_from(Position(0), 32).await.unwrap();
     let refused = writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             homer.clone(),
             "a headline\nin two lines",
             day,
@@ -1009,7 +975,7 @@ async fn capture_through_the_writes_handle_refuses_an_unknown_thing_and_appends_
     let (writes, _reads, log, _homer) = writes_over_a_log_holding_homer().await;
 
     let refused = writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("person:marge".into()),
             "likes pearls",
             jiff::civil::date(2026, 11, 1),
@@ -1036,8 +1002,8 @@ async fn capture_many_through_the_writes_handle_commits_one_append_with_its_cont
         ),
         writes.capture_many(
             vec![
-                NewFact::about(homer.clone(), "a heading", day),
-                NewFact::about(homer.clone(), "a continuation", day),
+                build_new_fact(homer.clone(), "a heading", day),
+                build_new_fact(homer.clone(), "a continuation", day),
             ],
             [(1usize, 0usize)].into_iter().collect(),
         ),
@@ -1074,8 +1040,8 @@ async fn capture_many_through_the_writes_handle_commits_nothing_when_one_is_refu
         ),
         writes.capture_many(
             vec![
-                NewFact::about(homer.clone(), "a claim", day),
-                NewFact::about(EntityId("person:marge".into()), "a stranger", day),
+                build_new_fact(homer.clone(), "a claim", day),
+                build_new_fact(EntityId("person:marge".into()), "a stranger", day),
             ],
             Default::default(),
         ),
@@ -1097,7 +1063,7 @@ async fn update_fact_through_the_writes_handle_commits_one_append_and_reads_back
     let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
     let day = jiff::civil::date(2026, 11, 1);
     let claim = writes
-        .capture(NewFact::about(homer.clone(), "likes donuts", day))
+        .capture(build_new_fact(homer.clone(), "likes donuts", day))
         .await
         .expect("the capture answers")
         .written()
@@ -1106,10 +1072,7 @@ async fn update_fact_through_the_writes_handle_commits_one_append_and_reads_back
     let edited = writes
         .update_fact(
             &claim.address(),
-            jojobot_domain::memory::FactPatch {
-                content: Some("likes pearls".into()),
-                ..Default::default()
-            },
+            build_fact_patch().with_content(Some("likes pearls".into())),
             &EntityId("bot:homer".into()),
         )
         .await
@@ -1143,10 +1106,7 @@ async fn update_fact_through_the_writes_handle_refuses_an_unknown_claim_and_appe
                 homer,
                 jojobot_domain::memory::FactId("f99".into()),
             ),
-            jojobot_domain::memory::FactPatch {
-                content: Some("nothing".into()),
-                ..Default::default()
-            },
+            build_fact_patch().with_content(Some("nothing".into())),
             &EntityId("bot:homer".into()),
         )
         .await;
@@ -1177,7 +1137,7 @@ async fn update_fact_spends_the_id_of_its_call_in_the_batch_of_the_edit() {
     let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
     let homer = EntityId("person:homer".into());
     let claim = writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             homer.clone(),
             "likes donuts",
             jiff::civil::date(2026, 11, 1),
@@ -1194,10 +1154,7 @@ async fn update_fact_spends_the_id_of_its_call_in_the_batch_of_the_edit() {
             writes
                 .update_fact(
                     &claim.address(),
-                    jojobot_domain::memory::FactPatch {
-                        content: Some("likes pearls".into()),
-                        ..Default::default()
-                    },
+                    build_fact_patch().with_content(Some("likes pearls".into())),
                     &EntityId("bot:homer".into()),
                 )
                 .await
@@ -1248,7 +1205,7 @@ async fn capture_spends_the_id_of_its_call_in_the_batch_of_the_claim() {
         scope.clone(),
         request::armed(async {
             writes
-                .capture(NewFact::about(homer.clone(), "likes donuts", day))
+                .capture(build_new_fact(homer.clone(), "likes donuts", day))
                 .await
         }),
     )
@@ -1279,7 +1236,7 @@ async fn capture_spends_the_id_of_its_call_in_the_batch_of_the_claim() {
         a_call("alpha"),
         request::armed(async {
             writes
-                .capture(NewFact::about(homer.clone(), "likes pearls", day))
+                .capture(build_new_fact(homer.clone(), "likes pearls", day))
                 .await
         }),
     )
@@ -1342,8 +1299,8 @@ async fn capture_many_spends_the_id_of_its_call_in_the_batch_of_the_group() {
     let day = jiff::civil::date(2026, 11, 1);
     let group = |first: &str, second: &str| {
         vec![
-            NewFact::about(homer.clone(), first, day),
-            NewFact::about(homer.clone(), second, day),
+            build_new_fact(homer.clone(), first, day),
+            build_new_fact(homer.clone(), second, day),
         ]
     };
 
@@ -1412,7 +1369,7 @@ async fn a_capture_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
         scope.clone(),
         request::armed(async {
             writes
-                .capture(NewFact::about(homer.clone(), "likes donuts", day))
+                .capture(build_new_fact(homer.clone(), "likes donuts", day))
                 .await
         }),
     )
@@ -1428,7 +1385,7 @@ async fn a_capture_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
         a_call("alpha"),
         request::armed(async {
             writes
-                .capture(NewFact::about(homer.clone(), "likes donuts", day))
+                .capture(build_new_fact(homer.clone(), "likes donuts", day))
                 .await
         }),
     )
@@ -1454,8 +1411,8 @@ async fn a_capture_group_whose_outcome_is_unknown_answers_its_resend_as_a_repeat
     let day = jiff::civil::date(2026, 11, 1);
     let group = || {
         vec![
-            NewFact::about(homer.clone(), "a heading", day),
-            NewFact::about(homer.clone(), "a second claim", day),
+            build_new_fact(homer.clone(), "a heading", day),
+            build_new_fact(homer.clone(), "a second claim", day),
         ]
     };
 
@@ -1499,7 +1456,7 @@ async fn an_edit_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
 
     let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
     let claim = writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             homer.clone(),
             "likes donuts",
             jiff::civil::date(2026, 11, 1),
@@ -1508,10 +1465,7 @@ async fn an_edit_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
         .expect("the capture answers")
         .written()
         .expect("nothing blocks it");
-    let edit = |content: &str| jojobot_domain::memory::FactPatch {
-        content: Some(content.into()),
-        ..Default::default()
-    };
+    let edit = |content: &str| build_fact_patch().with_content(Some(content.into()));
     let caller = EntityId("bot:homer".into());
 
     log.inject(Fault::LandedWithNoFence).await;
@@ -1710,7 +1664,7 @@ fn a_claim_of_the_role(claimant: &str, moment: &str) -> NewFact {
         runs_agent: None,
     }
     .patch("alpha");
-    let mut claim = NewFact::about(
+    let mut claim = build_new_fact(
         EntityId("role:alpha".into()),
         jojobot_domain::session::role_keys::role_claim_content(claimant),
         jiff::civil::date(2026, 11, 25),
@@ -1858,7 +1812,7 @@ fn capturing(
     subject: &EntityId,
     content: &str,
 ) -> Vec<jojobot_domain::log::Event<ClaimEvent>> {
-    let fact = NewFact::about(subject.clone(), content, jiff::civil::date(2026, 11, 1));
+    let fact = build_new_fact(subject.clone(), content, jiff::civil::date(2026, 11, 1));
     seam.read_claims(|state| {
         let declared = state.declared_types();
         let job = job::test_job(&jojobot_domain::actor::Actor::Operator);
@@ -2013,7 +1967,7 @@ async fn retract_with_claim_through_the_writes_handle_commits_both_in_one_append
     let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
     let day = jiff::civil::date(2026, 11, 1);
     let first = writes
-        .capture(NewFact::about(homer.clone(), "likes donuts", day))
+        .capture(build_new_fact(homer.clone(), "likes donuts", day))
         .await
         .expect("captured")
         .written()
@@ -2026,7 +1980,7 @@ async fn retract_with_claim_through_the_writes_handle_commits_both_in_one_append
             day,
             &EntityId("bot:lisa".into()),
             None,
-            NewFact::about(homer.clone(), "likes bagels", day),
+            build_new_fact(homer.clone(), "likes bagels", day),
         )
         .await
         .expect("retracted")
@@ -2110,7 +2064,7 @@ async fn a_retraction_with_a_companion_claim_settles_the_state_before_it_reads_t
     let reads = reads_of(&seam);
     let day = jiff::civil::date(2026, 11, 1);
     let first = writes
-        .capture(NewFact::about(homer.clone(), "likes donuts", day))
+        .capture(build_new_fact(homer.clone(), "likes donuts", day))
         .await
         .expect("captured")
         .written()
@@ -2126,7 +2080,7 @@ async fn a_retraction_with_a_companion_claim_settles_the_state_before_it_reads_t
             day,
             &EntityId("bot:lisa".into()),
             None,
-            NewFact::about(homer.clone(), "likes bagels", day),
+            build_new_fact(homer.clone(), "likes bagels", day),
         )
         .await
         .expect("the retraction settles the State first and lands")
@@ -2293,10 +2247,7 @@ async fn update_entity_through_the_writes_handle_edits_the_labels_and_reads_back
         .expect("the thing commits");
     let before = batches_in(&log).await;
 
-    let patch = jojobot_domain::memory::EntityPatch {
-        name: Some("Homer J".into()),
-        ..Default::default()
-    };
+    let patch = build_entity_patch().with_name(Some("Homer J".into()));
     let edited = writes
         .update_entity(&homer, patch.clone())
         .await
@@ -2513,7 +2464,7 @@ async fn merge_into_a_bot_request_numbers_the_generation_in_its_own_batch() {
     );
     let day = jiff::civil::date(2026, 10, 4);
     let stating = |subject: &EntityId, pairs: &[(&str, &str)], words: &str| {
-        let mut fact = NewFact::about(subject.clone(), words, day);
+        let mut fact = build_new_fact(subject.clone(), words, day);
         fact.fields = pairs
             .iter()
             .map(|(key, value)| (key.to_string(), value.to_string()))
@@ -2521,7 +2472,7 @@ async fn merge_into_a_bot_request_numbers_the_generation_in_its_own_batch() {
         fact.sets = fact.fields.keys().cloned().collect();
         fact
     };
-    let mut reports = NewFact::about(EntityId("bot:marge".into()), "reports to the manager", day);
+    let mut reports = build_new_fact(EntityId("bot:marge".into()), "reports to the manager", day);
     reports.fields = [(
         jojobot_domain::memory::REPORTS_TO.to_string(),
         manager.to_string(),
@@ -2619,7 +2570,7 @@ async fn merge_of_two_lists_keeps_each_order_through_the_writes_handle() {
     ] {
         let keys = jojobot_domain::memory::order::spread(None, None, texts.len()).expect("room");
         for (text, key) in texts.into_iter().zip(keys) {
-            let mut entry = NewFact::about(list.clone(), text, day);
+            let mut entry = build_new_fact(list.clone(), text, day);
             entry.provenance = Provenance::Testimony;
             entry.fields = [(document::ORDER.to_string(), key)].into_iter().collect();
             writes
@@ -2680,10 +2631,10 @@ async fn merge_reads_the_bots_of_the_runs_behind_the_duplicate() {
     let writes = writer.writes(Clock::Real);
     let (lisa, marge) = (EntityId("bot:lisa".into()), EntityId("bot:marge".into()));
     let day = jiff::civil::date(2026, 11, 1);
-    let mut ceiling = NewFact::about(lisa.clone(), "room for none", day);
+    let mut ceiling = build_new_fact(lisa.clone(), "room for none", day);
     ceiling.fields = [("thought_capacity".to_string(), "0".to_string())].into();
     ceiling.sets = ["thought_capacity".to_string()].into();
-    let mut thought = NewFact::about(marge.clone(), "likes jazz", day);
+    let mut thought = build_new_fact(marge.clone(), "likes jazz", day);
     thought.session = Some("run-one".into());
     thought.edge = Some(Edge::new(EdgeShape::Connection, lisa.clone()));
     for claim in [ceiling, thought] {
@@ -2865,7 +2816,7 @@ async fn a_merge_numbers_the_generation_on_its_account_dated_by_the_callers_day(
     let batch_day = jiff::civil::date(2026, 10, 5);
     let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::stating(batch_day));
     let stating = |subject: &EntityId, pairs: &[(&str, &str)], words: &str| {
-        let mut fact = NewFact::about(subject.clone(), words, callers_day);
+        let mut fact = build_new_fact(subject.clone(), words, callers_day);
         fact.fields = pairs
             .iter()
             .map(|(key, value)| (key.to_string(), value.to_string()))
@@ -2873,7 +2824,7 @@ async fn a_merge_numbers_the_generation_on_its_account_dated_by_the_callers_day(
         fact.sets = fact.fields.keys().cloned().collect();
         fact
     };
-    let mut reports = NewFact::about(
+    let mut reports = build_new_fact(
         EntityId("bot:marge".into()),
         "reports to the manager",
         callers_day,
@@ -2955,7 +2906,7 @@ async fn a_retraction_of_a_role_claim_goes_through_the_log() {
         .expect("nothing blocks it");
     let day = jiff::civil::date(2026, 11, 25);
     let note = writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("role:alpha".into()),
             "was handed over by mail",
             day,
@@ -3093,7 +3044,7 @@ async fn a_verb_run_in_the_writers_queue_spends_the_id_of_its_call() {
         scope.clone(),
         request::armed(async {
             writes
-                .capture(NewFact::about(homer.clone(), "likes donuts", day))
+                .capture(build_new_fact(homer.clone(), "likes donuts", day))
                 .await
         }),
     )
@@ -3114,7 +3065,7 @@ async fn a_verb_run_in_the_writers_queue_spends_the_id_of_its_call() {
         a_call("alpha"),
         request::armed(async {
             writes
-                .capture(NewFact::about(homer.clone(), "likes pearls", day))
+                .capture(build_new_fact(homer.clone(), "likes pearls", day))
                 .await
         }),
     )
@@ -3378,7 +3329,7 @@ async fn a_handle_that_needs_the_writer_and_has_no_runner_refuses_its_first_verb
 
     let bare = Writes::over_log(port.clone(), Clock::Real);
     let refused = bare
-        .capture(NewFact::about(homer.clone(), "likes donuts", day))
+        .capture(build_new_fact(homer.clone(), "likes donuts", day))
         .await;
 
     assert!(matches!(refused, Err(MemoryError::Store(_))), "{refused:?}");
@@ -3392,7 +3343,7 @@ async fn a_handle_that_needs_the_writer_and_has_no_runner_refuses_its_first_verb
 
     let run = Writes::over_log(port.clone(), Clock::Real)
         .serialised_by(crate::writer::Writer::default().serial());
-    run.capture(NewFact::about(homer, "likes donuts", day))
+    run.capture(build_new_fact(homer, "likes donuts", day))
         .await
         .expect("the capture answers")
         .written()

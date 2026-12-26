@@ -2,10 +2,11 @@
 //! the table sends a request with the faults named and reads which one comes
 //! back first.
 
+use crate::testing::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::tests::{archived, body, claim, created, object, replay, write};
-use super::super::{ClaimBody, ClaimEvent, ObjectBody, State};
+use super::super::{ClaimEvent, ObjectBody, State};
 use super::{Door, PatchRequest, Refusal, prepare_patch};
 use crate::actor::Actor;
 use crate::memory::types::{DeclaredType, Field, ValueType};
@@ -36,11 +37,9 @@ fn world() -> State {
     events.push(archived("r2", "f2", "thing:alpha"));
     events.push(created(
         "r3",
-        ClaimBody {
-            provenance: Provenance::Inference,
-            standing: Standing::Open,
-            ..claim("f3", "thing:alpha", "third", 1)
-        },
+        claim("f3", "thing:alpha", "third", 1)
+            .with_provenance(Provenance::Inference)
+            .with_standing(Standing::Open),
     ));
     events.push(write("r3", "thing:alpha", "size", 1, "small"));
     let mut state = replay(&events);
@@ -78,10 +77,7 @@ fn an_edit_may_not_leave_a_machine_read_without_its_source() {
     for event in [
         created(
             "r4",
-            ClaimBody {
-                provenance: Provenance::Observation,
-                ..claim("f4", "thing:alpha", "fourth", 1)
-            },
+            claim("f4", "thing:alpha", "fourth", 1).with_provenance(Provenance::Observation),
         ),
         write("r4", "thing:alpha", "read_from", 1, "the ledger"),
     ] {
@@ -91,10 +87,7 @@ fn an_edit_may_not_leave_a_machine_read_without_its_source() {
     let edit = |address: &str, patch: FactPatch| {
         prepare_patch(&state, &[], &request(address, patch)).map(|_| ())
     };
-    let to = |provenance| FactPatch {
-        provenance: Some(provenance),
-        ..Default::default()
-    };
+    let to = |provenance| build_fact_patch().with_provenance(Some(provenance));
     let source = BTreeMap::from([("read_from".to_string(), "the ledger".to_string())]);
     let clear = vec!["read_from".to_string()];
 
@@ -104,28 +97,19 @@ fn an_edit_may_not_leave_a_machine_read_without_its_source() {
     ));
     edit(
         "thing:alpha#f3",
-        FactPatch {
-            fields: source,
-            ..to(Provenance::Observation)
-        },
+        to(Provenance::Observation).with_fields(source),
     )
     .expect("a move that names its source lands");
     assert!(matches!(
         edit(
             "thing:alpha#f4",
-            FactPatch {
-                clear_fields: clear.clone(),
-                ..Default::default()
-            }
+            build_fact_patch().with_clear_fields(clear.clone())
         ),
         Err(Refusal::Invalid(MemoryError::UnsourcedObservation))
     ));
     edit(
         "thing:alpha#f4",
-        FactPatch {
-            clear_fields: clear,
-            ..to(Provenance::Inference)
-        },
+        to(Provenance::Inference).with_clear_fields(clear),
     )
     .expect("a claim that is no machine read may drop its source");
 }
@@ -147,11 +131,9 @@ fn an_own_field_named_like_a_ceiling_leaves_the_fold_unchanged() {
         },
         created(
             "r1",
-            ClaimBody {
-                provenance: Provenance::Inference,
-                standing: Standing::Open,
-                ..claim("f1", "bot:alpha", "a claim about alpha", 1)
-            },
+            claim("f1", "bot:alpha", "a claim about alpha", 1)
+                .with_provenance(Provenance::Inference)
+                .with_standing(Standing::Open),
         ),
     ];
     let mut state = replay(&events);
@@ -159,10 +141,7 @@ fn an_own_field_named_like_a_ceiling_leaves_the_fold_unchanged() {
     let before = state.fields(&object("bot:alpha"), &[]);
     let mut asked = request(
         "bot:alpha#f1",
-        FactPatch {
-            fields: [("thought_capacity".to_string(), "5".to_string())].into(),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_fields([("thought_capacity".to_string(), "5".to_string())].into()),
     );
     // The bot itself may not name its own ceiling, even where the key would stay
     // on the claim.
@@ -189,11 +168,9 @@ fn an_own_field_named_like_a_ceiling_leaves_the_fold_unchanged() {
 type Row = (&'static str, PatchRequest, fn(&Refusal) -> bool);
 
 fn reworded(content: &str) -> FactPatch {
-    FactPatch {
-        content: Some(content.to_string()),
-        provenance: Some(Provenance::Inference),
-        ..FactPatch::default()
-    }
+    build_fact_patch()
+        .with_content(Some(content.to_string()))
+        .with_provenance(Some(Provenance::Inference))
 }
 
 /// **A request with two faults is told the first one the order names.** Each row
@@ -213,10 +190,7 @@ fn an_edit_with_two_faults_is_told_the_first_in_the_order() {
             "an edge to nothing, on an address that names nothing: the edge",
             request(
                 "thing:omega#f1",
-                FactPatch {
-                    edge: Some(edge_to_nowhere.clone()),
-                    ..reworded("x")
-                },
+                reworded("x").with_edge(Some(edge_to_nowhere.clone())),
             ),
             |refusal| matches!(refusal, Refusal::UnknownEdgeObject(..)),
         ),
@@ -224,10 +198,7 @@ fn an_edit_with_two_faults_is_told_the_first_in_the_order() {
             "an archived claim, on a stale revision: the archive",
             request(
                 "thing:alpha#f2",
-                FactPatch {
-                    expected_revision: Some(9),
-                    ..reworded("x")
-                },
+                reworded("x").with_expected_revision(Some(9)),
             ),
             |refusal| {
                 matches!(
@@ -240,11 +211,9 @@ fn an_edit_with_two_faults_is_told_the_first_in_the_order() {
             "a stale revision, on words sent with no provenance: the revision",
             request(
                 "thing:alpha#f1",
-                FactPatch {
-                    expected_revision: Some(9),
-                    content: Some("x".to_string()),
-                    ..FactPatch::default()
-                },
+                build_fact_patch()
+                    .with_expected_revision(Some(9))
+                    .with_content(Some("x".to_string())),
             ),
             |refusal| matches!(refusal, Refusal::Invalid(MemoryError::StaleRevision { .. })),
         ),
@@ -252,11 +221,9 @@ fn an_edit_with_two_faults_is_told_the_first_in_the_order() {
             "testimony rewritten by another run, on words with no provenance: testimony",
             request(
                 "thing:alpha#f1",
-                FactPatch {
-                    content: Some("x".to_string()),
-                    session: Some("other".to_string()),
-                    ..FactPatch::default()
-                },
+                build_fact_patch()
+                    .with_content(Some("x".to_string()))
+                    .with_session(Some("other".to_string())),
             ),
             |refusal| {
                 matches!(
@@ -301,11 +268,9 @@ fn an_edit_may_clear_a_key_that_a_declared_type_names() {
     for event in [
         created(
             "r1",
-            ClaimBody {
-                provenance: Provenance::Inference,
-                standing: Standing::Open,
-                ..claim("f1", "thing:alpha", "the annual service", 1)
-            },
+            claim("f1", "thing:alpha", "the annual service", 1)
+                .with_provenance(Provenance::Inference)
+                .with_standing(Standing::Open),
         ),
         write("r1", "thing:alpha", "cost", 1, "40"),
         write("r1", "thing:alpha", "done_on", 1, "2026-04-18"),
@@ -328,10 +293,7 @@ fn an_edit_may_clear_a_key_that_a_declared_type_names() {
         },
     );
 
-    let cleared = FactPatch {
-        clear_fields: vec!["cost".to_string()],
-        ..Default::default()
-    };
+    let cleared = build_fact_patch().with_clear_fields(vec!["cost".to_string()]);
     let declared = [vocabulary];
     let held = state.fields(&object("thing:alpha"), &declared);
     assert_eq!(held.get("cost").map(String::as_str), Some("40"));
@@ -352,11 +314,9 @@ fn an_admitted_edit_is_one_revision_and_the_writes_of_the_keys_it_names() {
     let state = world();
     let sent = request(
         "thing:alpha#f3",
-        FactPatch {
-            fields: [("size".to_string(), "large".to_string())].into(),
-            sets: ["size".to_string()].into(),
-            ..reworded("second thoughts")
-        },
+        reworded("second thoughts")
+            .with_fields([("size".to_string(), "large".to_string())].into())
+            .with_sets(["size".to_string()].into()),
     );
     let events = prepare_patch(&state, &[], &sent).expect("an own claim is edited by the operator");
     assert!(matches!(
@@ -410,10 +370,7 @@ fn the_act(state: &State, edit: FactPatch, address: &str) -> Result<Vec<ClaimEve
 #[test]
 fn a_thought_archived_by_the_edit_frees_its_seat_for_the_claim_beside_it() {
     let state = room_with_a_plain_claim(2);
-    let archive = FactPatch {
-        status: Some(crate::memory::FactStatus::Archived),
-        ..FactPatch::default()
-    };
+    let archive = build_fact_patch().with_status(Some(crate::memory::FactStatus::Archived));
     let landed = the_act(&state, archive, "bot:alpha#f2");
     assert!(
         landed.is_ok(),
@@ -426,13 +383,10 @@ fn a_thought_archived_by_the_edit_frees_its_seat_for_the_claim_beside_it() {
 #[test]
 fn a_thought_the_edit_makes_takes_a_seat_the_claim_beside_it_finds_held() {
     let state = room_with_a_plain_claim(1);
-    let make_a_thought = FactPatch {
-        edge: Some(Edge {
-            shape: EdgeShape::Connection,
-            object: EntityId("bot:alpha".to_string()),
-        }),
-        ..FactPatch::default()
-    };
+    let make_a_thought = build_fact_patch().with_edge(Some(Edge {
+        shape: EdgeShape::Connection,
+        object: EntityId("bot:alpha".to_string()),
+    }));
     let landed = the_act(&state, make_a_thought, "bot:alpha#f9");
     assert!(
         matches!(landed, Err(Refusal::RoomFull { .. })),
@@ -448,10 +402,10 @@ fn a_thought_the_edit_makes_takes_a_seat_the_claim_beside_it_finds_held() {
 fn an_edit_that_moves_a_bots_own_ceiling_is_refused_for_that_bot_alone() {
     // Both claims are inferences, so an edit meets the ceiling and not the rule
     // for testimony.
-    let inferred = |address: &str| ClaimBody {
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        ..claim(address, "bot:alpha", "a claim about alpha", 1)
+    let inferred = |address: &str| {
+        claim(address, "bot:alpha", "a claim about alpha", 1)
+            .with_provenance(Provenance::Inference)
+            .with_standing(Standing::Open)
     };
     let mut state = replay(&[
         ClaimEvent::ObjectCreated {
@@ -469,19 +423,13 @@ fn an_edit_that_moves_a_bots_own_ceiling_is_refused_for_that_bot_alone() {
         created("p1", inferred("f9")),
     ]);
     super::super::tests::declare_shipped_kinds(&mut state);
-    let set = |key: &str| FactPatch {
-        fields: [(key.to_string(), "5".to_string())].into(),
-        sets: [key.to_string()].into(),
-        ..FactPatch::default()
+    let set = |key: &str| {
+        build_fact_patch()
+            .with_fields([(key.to_string(), "5".to_string())].into())
+            .with_sets([key.to_string()].into())
     };
-    let uncapped = FactPatch {
-        clear_fields: vec!["thought_body_cap".into()],
-        ..FactPatch::default()
-    };
-    let archived = FactPatch {
-        status: Some(crate::memory::FactStatus::Archived),
-        ..FactPatch::default()
-    };
+    let uncapped = build_fact_patch().with_clear_fields(vec!["thought_body_cap".into()]);
+    let archived = build_fact_patch().with_status(Some(crate::memory::FactStatus::Archived));
     // `f9` holds no key; `f1` holds the bot's capacity and `f2` its body cap.
     for (address, patch, retraction, moved) in [
         (
@@ -534,10 +482,7 @@ fn a_ceiling_key_on_testimony_is_refused_for_the_key_before_the_words() {
     ] {
         let mut asked = request(
             "bot:alpha#f1",
-            FactPatch {
-                fields: [(key.to_string(), "9".to_string())].into(),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_fields([(key.to_string(), "9".to_string())].into()),
         );
         asked.door.actor = Actor::Bot(EntityId(bot.into()));
         let refused = prepare_patch(&state, &[], &asked);
@@ -558,13 +503,10 @@ fn a_ceiling_key_on_testimony_is_refused_for_the_key_before_the_words() {
 fn an_edit_that_makes_a_thought_is_refused_by_a_full_room() {
     for (kept, full) in [(2, true), (1, false)] {
         let state = room_with_a_plain_claim(kept);
-        let draw = FactPatch {
-            edge: Some(Edge {
-                shape: EdgeShape::Connection,
-                object: EntityId("bot:alpha".to_string()),
-            }),
-            ..FactPatch::default()
-        };
+        let draw = build_fact_patch().with_edge(Some(Edge {
+            shape: EdgeShape::Connection,
+            object: EntityId("bot:alpha".to_string()),
+        }));
         let answer = prepare_patch(&state, &[], &request("bot:alpha#f9", draw));
         assert_eq!(
             matches!(answer, Err(Refusal::RoomFull { .. })),
@@ -585,10 +527,10 @@ fn an_edit_into_a_room_is_weighed_when_a_thought_joins_or_comes_back() {
     // `quiet` thoughts last written before the cutoff, `fresh` ones after it, and
     // the plain claim `f9`. The thoughts take `f2` on, the quiet ones first.
     let room = |capacity: &str, quiet: usize, fresh: usize| {
-        let inferred = |address: &str| ClaimBody {
-            provenance: Provenance::Inference,
-            standing: Standing::Open,
-            ..claim(address, "o-alpha", "a claim", 1)
+        let inferred = |address: &str| {
+            claim(address, "o-alpha", "a claim", 1)
+                .with_provenance(Provenance::Inference)
+                .with_standing(Standing::Open)
         };
         let mut state = replay(&[
             ClaimEvent::ObjectCreated {
@@ -605,10 +547,8 @@ fn an_edit_into_a_room_is_weighed_when_a_thought_joins_or_comes_back() {
         ]);
         super::super::tests::declare_shipped_kinds(&mut state);
         for n in 0..quiet + fresh {
-            let thought = ClaimBody {
-                edge: Some((EdgeShape::Connection.to_string(), object("o-alpha"))),
-                ..inferred(&format!("f{}", n + 2))
-            };
+            let thought = inferred(&format!("f{}", n + 2))
+                .with_edge(Some((EdgeShape::Connection.to_string(), object("o-alpha"))));
             let mut event = super::super::tests::under(
                 Some(Actor::Operator),
                 None,
@@ -620,21 +560,17 @@ fn an_edit_into_a_room_is_weighed_when_a_thought_joins_or_comes_back() {
         }
         state
     };
-    let draw = || FactPatch {
-        edge: Some(Edge {
+    let draw = || {
+        build_fact_patch().with_edge(Some(Edge {
             shape: EdgeShape::Connection,
             object: EntityId("bot:alpha".to_string()),
-        }),
-        ..FactPatch::default()
+        }))
     };
-    let keep = || FactPatch {
-        session: Some("keeper".to_string()),
-        ..FactPatch::default()
-    };
-    let confirm = || FactPatch {
-        provenance: Some(Provenance::Testimony),
-        confirmed_by_user: true,
-        ..FactPatch::default()
+    let keep = || build_fact_patch().with_session(Some("keeper".to_string()));
+    let confirm = || {
+        build_fact_patch()
+            .with_provenance(Some(Provenance::Testimony))
+            .with_confirmed_by_user(true)
     };
     let aged = |address: &str, patch: FactPatch, aged_before| {
         let mut asked = request(address, patch);
@@ -699,10 +635,7 @@ fn an_edit_whose_edge_object_nobody_holds_is_blocked_and_names_it() {
             shape: EdgeShape::About,
             object: EntityId(object.to_string()),
         };
-        let patch = FactPatch {
-            edge: Some(edge),
-            ..FactPatch::default()
-        };
+        let patch = build_fact_patch().with_edge(Some(edge));
         prepare_patch(&state, &[], &request("thing:alpha#f3", patch))
     };
     let refused = drawn("thing:sigma").expect_err("nothing holds the name");
@@ -723,11 +656,9 @@ fn an_edit_whose_edge_object_nobody_holds_is_blocked_and_names_it() {
 /// refused, naming the new one.
 #[test]
 fn a_role_claimed_by_edit_is_judged_against_the_lease_it_holds() {
-    let inferred = ClaimBody {
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        ..claim("f1", "role:alpha", "a claim of the role", 1)
-    };
+    let inferred = claim("f1", "role:alpha", "a claim of the role", 1)
+        .with_provenance(Provenance::Inference)
+        .with_standing(Standing::Open);
     let mut state = replay(&[
         ClaimEvent::ObjectCreated {
             object: object("role:alpha"),
@@ -747,11 +678,9 @@ fn a_role_claimed_by_edit_is_judged_against_the_lease_it_holds() {
             ("holder".to_string(), holder.to_string()),
             ("claimed_at".to_string(), at.to_string()),
         ]);
-        let patch = FactPatch {
-            derived: fields.keys().cloned().collect(),
-            fields,
-            ..FactPatch::default()
-        };
+        let patch = build_fact_patch()
+            .with_derived(fields.keys().cloned().collect())
+            .with_fields(fields);
         // The engine writes a lease; the same edit by a caller is refused for the
         // key itself.
         let mut asked = request("role:alpha#f1", patch);
@@ -867,11 +796,9 @@ fn bookkeeping_world(kind: &str) -> State {
         },
         created(
             "r1",
-            ClaimBody {
-                provenance: Provenance::Inference,
-                standing: Standing::Open,
-                ..claim("f1", "bookkeeping-home", "engine record", 1)
-            },
+            claim("f1", "bookkeeping-home", "engine record", 1)
+                .with_provenance(Provenance::Inference)
+                .with_standing(Standing::Open),
         ),
     ];
     for (key, value) in fields {
@@ -885,11 +812,9 @@ fn bookkeeping_grant_guard(kind: &str) {
     let home = format!("{kind}:alpha");
     let mut sent = request(
         &format!("{home}#f1"),
-        FactPatch {
-            fields: [("state".into(), "void".into())].into(),
-            sets: ["state".into()].into(),
-            ..FactPatch::default()
-        },
+        build_fact_patch()
+            .with_fields([("state".into(), "void".into())].into())
+            .with_sets(["state".into()].into()),
     );
     let refused = if kind == "voucher" {
         MemoryError::VoucherIssued { subject: home }
@@ -928,11 +853,9 @@ fn bookkeeping_role_guard(patch: FactPatch, key: &str) {
 #[test]
 fn bookkeeping_patch_guards_a_role_setting() {
     bookkeeping_role_guard(
-        FactPatch {
-            fields: [("holder".into(), "beta".into())].into(),
-            sets: ["holder".into()].into(),
-            ..FactPatch::default()
-        },
+        build_fact_patch()
+            .with_fields([("holder".into(), "beta".into())].into())
+            .with_sets(["holder".into()].into()),
         "holder",
     );
 }
@@ -940,10 +863,7 @@ fn bookkeeping_patch_guards_a_role_setting() {
 #[test]
 fn bookkeeping_patch_guards_a_role_clear() {
     bookkeeping_role_guard(
-        FactPatch {
-            clear_fields: vec!["claimed_at".into()],
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_clear_fields(vec!["claimed_at".into()]),
         "claimed_at",
     );
 }
@@ -951,10 +871,7 @@ fn bookkeeping_patch_guards_a_role_clear() {
 #[test]
 fn bookkeeping_patch_guards_a_role_archive() {
     bookkeeping_role_guard(
-        FactPatch {
-            status: Some(crate::memory::FactStatus::Archived),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_status(Some(crate::memory::FactStatus::Archived)),
         "claimed_at",
     );
 }
@@ -981,19 +898,14 @@ fn bookkeeping_patch_guards_a_role_archive_through_a_former_handle() {
         },
         created(
             "r2",
-            ClaimBody {
-                provenance: Provenance::Inference,
-                standing: Standing::Open,
-                ..claim("f2", "bookkeeping-home", "an ordinary claim", 1)
-            },
+            claim("f2", "bookkeeping-home", "an ordinary claim", 1)
+                .with_provenance(Provenance::Inference)
+                .with_standing(Standing::Open),
         ),
     ] {
         apply(&mut state, &event);
     }
-    let archive = FactPatch {
-        status: Some(crate::memory::FactStatus::Archived),
-        ..FactPatch::default()
-    };
+    let archive = build_fact_patch().with_status(Some(crate::memory::FactStatus::Archived));
     for address in ["role:alpha#f1", "role:delta#f1"] {
         assert_eq!(
             prepare_patch(&state, &[], &request(address, archive.clone())),
@@ -1022,11 +934,9 @@ fn bookkeeping_patch_keeps_engine_and_ordinary_record_edits() {
             &[],
             &request(
                 "role:alpha#f1",
-                FactPatch {
-                    fields: [("agent".into(), "beta-agent".into())].into(),
-                    sets: ["agent".into()].into(),
-                    ..FactPatch::default()
-                },
+                build_fact_patch()
+                    .with_fields([("agent".into(), "beta-agent".into())].into())
+                    .with_sets(["agent".into()].into()),
             ),
         )
         .is_ok()
@@ -1037,10 +947,7 @@ fn bookkeeping_patch_keeps_engine_and_ordinary_record_edits() {
             &[],
             &request(
                 "thing:alpha#f3",
-                FactPatch {
-                    fields: [("holder".into(), "beta".into())].into(),
-                    ..FactPatch::default()
-                }
+                build_fact_patch().with_fields([("holder".into(), "beta".into())].into())
             )
         )
         .is_ok()
@@ -1064,10 +971,7 @@ fn an_edit_of_a_claim_of_a_thing_in_a_merge_loop_is_refused() {
     };
     super::super::tests::apply(&mut state, &merge("thing:alpha", "thing:beta"));
     super::super::tests::apply(&mut state, &merge("thing:beta", "thing:alpha"));
-    let edit = || FactPatch {
-        content: Some("edited".into()),
-        ..FactPatch::default()
-    };
+    let edit = || build_fact_patch().with_content(Some("edited".into()));
     let refused = prepare_patch(&state, &[], &request("thing:alpha#f3", edit()));
     assert!(
         matches!(
@@ -1110,10 +1014,7 @@ fn an_edit_of_a_moved_claim_at_the_survivors_address_revises_its_own_record() {
         &[],
         &request(
             "thing:beta#f1",
-            FactPatch {
-                content: Some("edited after the merge".into()),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_content(Some("edited after the merge".into())),
         ),
     )
     .expect("the moved claim is edited where the survivor serves it");
@@ -1136,10 +1037,10 @@ fn an_edit_of_a_moved_claim_at_the_survivors_address_revises_its_own_record() {
 /// A promise whose day an inference claim holds, and a thing whose price an inference
 /// claim holds. Both claims are the caller's own to edit.
 fn a_promise_and_a_priced_thing() -> State {
-    let own = |home: &str| ClaimBody {
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        ..claim("f1", home, "held", 1)
+    let own = |home: &str| {
+        claim("f1", home, "held", 1)
+            .with_provenance(Provenance::Inference)
+            .with_standing(Standing::Open)
     };
     let mut events = thing("thing:alpha");
     events.push(ClaimEvent::ObjectCreated {
@@ -1167,10 +1068,7 @@ fn an_edit_that_clears_a_key_its_kind_requires_is_refused_and_one_that_clears_a_
     let clearing = |address: &str, key: &str| {
         request(
             address,
-            FactPatch {
-                clear_fields: vec![key.to_string()],
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_clear_fields(vec![key.to_string()]),
         )
     };
     assert!(
@@ -1188,10 +1086,7 @@ fn an_edit_that_clears_a_key_its_kind_requires_is_refused_and_one_that_clears_a_
     // A retraction sends the claim archived. It takes back what the claim gave and
     // writes nothing new, so the kind's floor does not judge it; the same archive
     // sent as an ordinary edit is judged.
-    let archive = FactPatch {
-        status: Some(crate::memory::FactStatus::Archived),
-        ..FactPatch::default()
-    };
+    let archive = build_fact_patch().with_status(Some(crate::memory::FactStatus::Archived));
     let mut retracting = request("promise:alpha#f1", archive.clone());
     retracting.retraction = true;
     assert!(
@@ -1212,14 +1107,11 @@ fn an_edit_that_clears_a_key_its_kind_requires_is_refused_and_one_that_clears_a_
 fn an_unapplied_edit_is_refused_before_a_patch_can_be_prepared() {
     use crate::memory::text_edit::{TextEdit, TextField};
     let state = world();
-    let patch = FactPatch {
-        text_edit: Some(TextEdit {
-            field: TextField::Details,
-            find: "typo".into(),
-            replace: "fix".into(),
-        }),
-        ..FactPatch::default()
-    };
+    let patch = build_fact_patch().with_text_edit(Some(TextEdit {
+        field: TextField::Details,
+        find: "typo".into(),
+        replace: "fix".into(),
+    }));
     let refused = prepare_patch(&state, &[], &request("thing:alpha#f3", patch));
     assert!(
         matches!(refused, Err(Refusal::Invalid(MemoryError::InvalidFact(ref reason)))
@@ -1243,26 +1135,17 @@ fn an_edit_reads_the_seats_after_another_write() {
         },
         created(
             "r1",
-            ClaimBody {
-                provenance: Provenance::Inference,
-                ..claim("f1", "bot:alpha", "first", 1)
-            },
+            claim("f1", "bot:alpha", "first", 1).with_provenance(Provenance::Inference),
         ),
         created(
             "r2",
-            ClaimBody {
-                provenance: Provenance::Inference,
-                ..claim("f2", "bot:alpha", "second", 2)
-            },
+            claim("f2", "bot:alpha", "second", 2).with_provenance(Provenance::Inference),
         ),
         write("r1", "bot:alpha", "rule_seats", 1, "1"),
     ];
     let star = request(
         "bot:alpha#f2",
-        FactPatch {
-            fields: [("starred".into(), "true".into())].into(),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_fields([("starred".into(), "true".into())].into()),
     );
     let mut before = replay(&events);
     super::super::tests::declare_shipped_kinds(&mut before);
@@ -1277,10 +1160,7 @@ fn an_edit_reads_the_seats_after_another_write() {
     ));
     let own = request(
         "bot:alpha#f1",
-        FactPatch {
-            content: Some("revised".into()),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_content(Some("revised".into())),
     );
     assert!(prepare_patch(&after, &[], &own).is_ok());
 }
@@ -1339,23 +1219,14 @@ fn a_request_edit_refuses_a_callers_generation_set_or_clear() {
         },
         created(
             "r1",
-            ClaimBody {
-                provenance: Provenance::Inference,
-                ..claim("f1", "bot-request:alpha", "request", 1)
-            },
+            claim("f1", "bot-request:alpha", "request", 1).with_provenance(Provenance::Inference),
         ),
         write("r1", "bot-request:alpha", "generation", 1, "1"),
     ]);
     super::super::tests::declare_shipped_kinds(&mut state);
     for patch in [
-        FactPatch {
-            fields: [("generation".into(), "1".into())].into(),
-            ..FactPatch::default()
-        },
-        FactPatch {
-            clear_fields: vec!["generation".into()],
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_fields([("generation".into(), "1".into())].into()),
+        build_fact_patch().with_clear_fields(vec!["generation".into()]),
     ] {
         let mut asked = request("bot-request:alpha#f1", patch);
         asked.door.actor = Actor::Bot(EntityId("bot:otto".into()));
@@ -1365,10 +1236,7 @@ fn a_request_edit_refuses_a_callers_generation_set_or_clear() {
     }
     let ordinary = request(
         "bot-request:alpha#f1",
-        FactPatch {
-            content: Some("revised".into()),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_content(Some("revised".into())),
     );
     assert!(prepare_patch(&state, &[], &ordinary).is_ok());
 }
@@ -1405,11 +1273,9 @@ fn a_fill_is_written_by_the_bot_its_envelope_names_with_no_run_lookup() {
     events.push(write("r1", "bot:marge", "reports_to", 1, "bot:otto"));
     events.push(created(
         "r2",
-        ClaimBody {
-            provenance: Provenance::Inference,
-            standing: Standing::Open,
-            ..claim("f1", "thread:milhouse-moves", "how many notes", 1)
-        },
+        claim("f1", "thread:milhouse-moves", "how many notes", 1)
+            .with_provenance(Provenance::Inference)
+            .with_standing(Standing::Open),
     ));
     events.push(write(
         "r2",
@@ -1428,11 +1294,9 @@ fn a_fill_is_written_by_the_bot_its_envelope_names_with_no_run_lookup() {
     ));
     let mut raise = request(
         "thread:milhouse-moves#f1",
-        FactPatch {
-            fields: [("record_capacity".to_string(), "50".to_string())].into(),
-            sets: ["record_capacity".to_string()].into(),
-            ..FactPatch::default()
-        },
+        build_fact_patch()
+            .with_fields([("record_capacity".to_string(), "50".to_string())].into())
+            .with_sets(["record_capacity".to_string()].into()),
     );
     raise.door.actor = Actor::Bot(EntityId("bot:marge".into()));
     let refused = prepare_patch(&state, &[], &raise);
@@ -1457,15 +1321,15 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
     // both inferences, so a rewrite meets the cap and not the testimony rule.
     let own = || {
         let mut state = super::tests::roomy(0, Actor::Operator, at);
-        let inferred = |address: &str, content: &str| ClaimBody {
-            provenance: Provenance::Inference,
-            standing: Standing::Open,
-            ..claim(address, "bot:alpha", content, 1)
+        let inferred = |address: &str, content: &str| {
+            claim(address, "bot:alpha", content, 1)
+                .with_provenance(Provenance::Inference)
+                .with_standing(Standing::Open)
         };
-        let thought = ClaimBody {
-            edge: Some((EdgeShape::Connection.to_string(), object("bot:alpha"))),
-            ..inferred("f2", "a thought")
-        };
+        let thought = inferred("f2", "a thought").with_edge(Some((
+            EdgeShape::Connection.to_string(),
+            object("bot:alpha"),
+        )));
         for payload in [
             created("t0", thought),
             created("p1", inferred("f9", "a plain claim")),
@@ -1482,17 +1346,13 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
         );
         state
     };
-    let drawn = || FactPatch {
-        edge: Some(Edge {
+    let drawn = || {
+        build_fact_patch().with_edge(Some(Edge {
             shape: EdgeShape::Connection,
             object: EntityId("bot:alpha".to_string()),
-        }),
-        ..FactPatch::default()
+        }))
     };
-    let moved = FactPatch {
-        stale_after: Some(jiff::civil::date(2026, 12, 1)),
-        ..FactPatch::default()
-    };
+    let moved = build_fact_patch().with_stale_after(Some(jiff::civil::date(2026, 12, 1)));
     let try_on = |state: &State, address: &str, patch: FactPatch| {
         let asked = request(address, patch);
         prepare_patch(state, &[], &asked)
@@ -1535,19 +1395,20 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
         &mut seeded,
         &created(
             "t1",
-            ClaimBody {
-                provenance: Provenance::Inference,
-                standing: Standing::Open,
-                edge: Some((EdgeShape::Connection.to_string(), object("bot:alpha"))),
-                details: Some(held.clone()),
-                ..claim("f3", "bot:alpha", "abcde", 1)
-            },
+            claim("f3", "bot:alpha", "abcde", 1)
+                .with_provenance(Provenance::Inference)
+                .with_standing(Standing::Open)
+                .with_edge(Some((
+                    EdgeShape::Connection.to_string(),
+                    object("bot:alpha"),
+                )))
+                .with_details(Some(held.clone())),
         ),
     );
-    let detailed = |details: &str| FactPatch {
-        details: Some(details.to_string()),
-        stale_after: Some(jiff::civil::date(2026, 12, 1)),
-        ..FactPatch::default()
+    let detailed = |details: &str| {
+        build_fact_patch()
+            .with_details(Some(details.to_string()))
+            .with_stale_after(Some(jiff::civil::date(2026, 12, 1)))
     };
     assert!(try_on(&ten, "bot:alpha#f2", detailed("x")).is_ok());
     assert!(too_long(&try_on(&ten, "bot:alpha#f2", detailed("xx"))));
@@ -1573,13 +1434,10 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
 
     // A thing with neither key takes the same words and the same edge.
     let free = world();
-    let edge_to_itself = FactPatch {
-        edge: Some(Edge {
-            shape: EdgeShape::Connection,
-            object: EntityId("thing:alpha".to_string()),
-        }),
-        ..reworded(&long)
-    };
+    let edge_to_itself = reworded(&long).with_edge(Some(Edge {
+        shape: EdgeShape::Connection,
+        object: EntityId("thing:alpha".to_string()),
+    }));
     let landed = try_on(&free, "thing:alpha#f3", edge_to_itself);
     assert!(landed.is_ok(), "no cap and no capacity: {landed:?}");
 }
@@ -1589,10 +1447,7 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
 #[test]
 fn an_edit_that_clears_the_retraction_marker_is_refused() {
     let state = world();
-    let clear = |key: &str| FactPatch {
-        clear_fields: vec![key.to_string()],
-        ..FactPatch::default()
-    };
+    let clear = |key: &str| build_fact_patch().with_clear_fields(vec![key.to_string()]);
     let refused = prepare_patch(
         &state,
         &[],
@@ -1621,11 +1476,9 @@ fn clearing_an_ordinary_key_of_a_retraction_account_keeps_its_marker() {
         write: FieldValue::Set(value.to_string()),
         targets: Vec::new(),
     };
-    let account = ClaimBody {
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        ..claim("f9", "thing:alpha", "written wrong", 1)
-    };
+    let account = claim("f9", "thing:alpha", "written wrong", 1)
+        .with_provenance(Provenance::Inference)
+        .with_standing(Standing::Open);
     for event in [
         created("r9", account),
         own(crate::memory::RETRACTS, "thing:alpha#f1"),
@@ -1644,10 +1497,7 @@ fn clearing_an_ordinary_key_of_a_retraction_account_keeps_its_marker() {
     };
     assert!(held(&state).fields.contains_key("filed_by"), "the setup");
 
-    let clear = FactPatch {
-        clear_fields: vec!["filed_by".to_string()],
-        ..FactPatch::default()
-    };
+    let clear = build_fact_patch().with_clear_fields(vec!["filed_by".to_string()]);
     let events = prepare_patch(&state, &[], &request("thing:alpha#f9", clear))
         .expect("an ordinary key of an account is the caller's to clear");
     for event in &events {
@@ -1669,11 +1519,9 @@ fn an_edit_naming_a_revision_is_taken_only_at_that_revision() {
         &mut state,
         &ClaimEvent::RecordRevised {
             record: super::super::tests::record("r3"),
-            claim: ClaimBody {
-                provenance: Provenance::Inference,
-                standing: Standing::Open,
-                ..claim("f3", "thing:alpha", "third, again", 2)
-            },
+            claim: claim("f3", "thing:alpha", "third, again", 2)
+                .with_provenance(Provenance::Inference)
+                .with_standing(Standing::Open),
         },
     );
     //   (revision named, the revision refused as stale)
@@ -1684,10 +1532,7 @@ fn an_edit_naming_a_revision_is_taken_only_at_that_revision() {
         (Some(3), Some(3)),
     ];
     for (named, stale) in table {
-        let patch = FactPatch {
-            expected_revision: named,
-            ..reworded("x")
-        };
+        let patch = reworded("x").with_expected_revision(named);
         let answered = prepare_patch(&state, &[], &request("thing:alpha#f3", patch));
         match (stale, answered) {
             (None, Ok(_)) => {}
@@ -1758,11 +1603,9 @@ fn an_edit_moves_what_the_thing_holds_only_where_its_claim_reaches() {
     let mut events = thing("thing:alpha");
     for (id, label, ordinal, value) in [("r1", "f1", 1, "10"), ("r2", "f2", 2, "20")] {
         // An inference, so no rule about who wrote a testimony decides the row.
-        let sitting = ClaimBody {
-            provenance: Provenance::Inference,
-            standing: Standing::Open,
-            ..claim(label, "thing:alpha", "a sitting", 1)
-        };
+        let sitting = claim(label, "thing:alpha", "a sitting", 1)
+            .with_provenance(Provenance::Inference)
+            .with_standing(Standing::Open);
         events.push(created(id, sitting));
         events.push(write(id, "thing:alpha", "distance", ordinal, value));
     }
@@ -1770,15 +1613,10 @@ fn an_edit_moves_what_the_thing_holds_only_where_its_claim_reaches() {
     let mut before = replay(&events);
     declare_shipped_kinds(&mut before);
 
-    let rewrite = FactPatch {
-        fields: [("distance".to_string(), "30".to_string())].into(),
-        sets: ["distance".to_string()].into(),
-        ..Default::default()
-    };
-    let clear = FactPatch {
-        clear_fields: vec!["distance".to_string()],
-        ..Default::default()
-    };
+    let rewrite = build_fact_patch()
+        .with_fields([("distance".to_string(), "30".to_string())].into())
+        .with_sets(["distance".to_string()].into());
+    let clear = build_fact_patch().with_clear_fields(vec!["distance".to_string()]);
     for (what, address, patch, holds) in [
         (
             "the older claim rewritten",
@@ -1821,10 +1659,8 @@ fn an_edit_moves_what_the_thing_holds_only_where_its_claim_reaches() {
 fn an_edit_that_sets_a_handle_naming_nothing_is_refused() {
     let state = world();
     let setting = |value: &str| {
-        let patch = FactPatch {
-            fields: [("blocks".to_string(), value.to_string())].into(),
-            ..Default::default()
-        };
+        let patch =
+            build_fact_patch().with_fields([("blocks".to_string(), value.to_string())].into());
         prepare_patch(&state, &[], &request("thing:alpha#f3", patch))
     };
     assert!(matches!(
@@ -1910,11 +1746,9 @@ fn a_resent_handle_on_testimony_is_not_a_rewrite_and_another_handle_is() {
     let mut state = replay(&events);
     super::super::tests::declare_shipped_kinds(&mut state);
     let sending = |handle: &str| {
-        let patch = FactPatch {
-            fields: [("keeps_with".to_string(), handle.to_string())].into(),
-            session: Some("other".to_string()),
-            ..Default::default()
-        };
+        let patch = build_fact_patch()
+            .with_fields([("keeps_with".to_string(), handle.to_string())].into())
+            .with_session(Some("other".to_string()));
         prepare_patch(&state, &[], &request("thing:alpha#f1", patch))
     };
     sending("thing:beta").expect("a resend of the handle the field holds is not a rewrite");
@@ -1944,11 +1778,9 @@ fn an_edit_moving_only_the_basis_meets_the_stored_rule() {
     ];
     events.push(created(
         "r1",
-        ClaimBody {
-            provenance: Provenance::Inference,
-            standing: Standing::Open,
-            ..claim("f1", "rhythm:alpha", "every other leap day", 1)
-        },
+        claim("f1", "rhythm:alpha", "every other leap day", 1)
+            .with_provenance(Provenance::Inference)
+            .with_standing(Standing::Open),
     ));
     events.push(write(
         "r1",
@@ -1966,11 +1798,9 @@ fn an_edit_moving_only_the_basis_meets_the_stored_rule() {
             &[],
             &request(
                 "rhythm:alpha#f1",
-                FactPatch {
-                    fields: [("counts_from".to_string(), day.to_string())].into(),
-                    sets: ["counts_from".to_string()].into(),
-                    ..FactPatch::default()
-                },
+                build_fact_patch()
+                    .with_fields([("counts_from".to_string(), day.to_string())].into())
+                    .with_sets(["counts_from".to_string()].into()),
             ),
         )
     };
@@ -2018,15 +1848,13 @@ fn the_session_of_the_first_write_is_the_owner_of_testimony() {
         ("f12", "owns a ferret", Provenance::Testimony, None),
     ] {
         let record = format!("r{label}");
-        let body = ClaimBody {
-            provenance,
-            standing: if provenance == Provenance::Testimony {
+        let body = claim(label, "thing:alpha", content, 1)
+            .with_provenance(provenance)
+            .with_standing(if provenance == Provenance::Testimony {
                 Standing::Settled
             } else {
                 Standing::Open
-            },
-            ..claim(label, "thing:alpha", content, 1)
-        };
+            });
         state.apply(&under(None, run, created(&record, body)));
     }
     let rewrite = |state: &State,
@@ -2039,12 +1867,10 @@ fn the_session_of_the_first_write_is_the_owner_of_testimony() {
             &declared,
             &request(
                 &format!("thing:alpha#{label}"),
-                FactPatch {
-                    content: Some(words.to_string()),
-                    provenance,
-                    session: session.map(str::to_string),
-                    ..FactPatch::default()
-                },
+                build_fact_patch()
+                    .with_content(Some(words.to_string()))
+                    .with_provenance(provenance)
+                    .with_session(session.map(str::to_string)),
             ),
         )
     };
@@ -2073,11 +1899,9 @@ fn the_session_of_the_first_write_is_the_owner_of_testimony() {
         &declared,
         &request(
             "thing:alpha#f10",
-            FactPatch {
-                fields: [("label".to_string(), "a note".to_string())].into(),
-                session: Some("session-b".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_fields([("label".to_string(), "a note".to_string())].into())
+                .with_session(Some("session-b".to_string())),
         ),
     )
     .expect("a describing key is no rewrite of the operator's words");
@@ -2150,8 +1974,8 @@ fn patch_mark_admission() {
         Invalid,
         Mark(&'static [&'static str]),
     }
-    let mark = |labels: &[&str]| FactPatch {
-        stands_for: Some(
+    let mark = |labels: &[&str]| {
+        build_fact_patch().with_stands_for(Some(
             labels
                 .iter()
                 .map(|label| {
@@ -2159,8 +1983,7 @@ fn patch_mark_admission() {
                         .expect("an address")
                 })
                 .collect(),
-        ),
-        ..FactPatch::default()
+        ))
     };
     let rows = [
         ("missing", "f4", mark(&["f99"]), Expected::Missing),
@@ -2177,10 +2000,7 @@ fn patch_mark_admission() {
         (
             "clear",
             "f3",
-            FactPatch {
-                clear_stands_for: true,
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_clear_stands_for(true),
             Expected::Mark(&[]),
         ),
     ];
@@ -2259,11 +2079,9 @@ fn patch_rewrite_provenance_transitions() {
                     for event in [
                         created(
                             "r1",
-                            ClaimBody {
-                                provenance,
-                                standing,
-                                ..claim("f1", "thing:alpha", "works at the old place", 1)
-                            },
+                            claim("f1", "thing:alpha", "works at the old place", 1)
+                                .with_provenance(provenance)
+                                .with_standing(standing),
                         ),
                         source,
                     ] {
@@ -2272,13 +2090,13 @@ fn patch_rewrite_provenance_transitions() {
                     let before = state.fact(&record("r1")).expect("the original claim");
                     let sent = request(
                         "thing:alpha#f1",
-                        FactPatch {
-                            content: content.then(|| "works at the new place".to_string()),
-                            details: (!content).then(|| "a note about the old place".to_string()),
-                            provenance: explicit.then_some(provenance),
-                            session: Some(if own { "first" } else { "other" }.to_string()),
-                            ..FactPatch::default()
-                        },
+                        build_fact_patch()
+                            .with_content(content.then(|| "works at the new place".to_string()))
+                            .with_details(
+                                (!content).then(|| "a note about the old place".to_string()),
+                            )
+                            .with_provenance(explicit.then_some(provenance))
+                            .with_session(Some(if own { "first" } else { "other" }.to_string())),
                     );
                     let outcome = prepare_patch(&state, &[], &sent);
                     if provenance == Provenance::Observation && !own && content && !explicit {
@@ -2385,11 +2203,9 @@ fn patch_guarded_ceiling_licence() {
                 }
                 events.push(created(
                     "r1",
-                    ClaimBody {
-                        provenance: Provenance::Inference,
-                        standing: Standing::Open,
-                        ..claim("f1", "bot:alpha", "a claim about alpha", 1)
-                    },
+                    claim("f1", "bot:alpha", "a claim about alpha", 1)
+                        .with_provenance(Provenance::Inference)
+                        .with_standing(Standing::Open),
                 ));
                 if let Some((class, value)) = initial {
                     let mut event = write("r1", "bot:alpha", key, 1, value);
@@ -2402,19 +2218,11 @@ fn patch_guarded_ceiling_licence() {
                 declare_shipped_kinds(&mut state);
                 let value = || [(key.to_string(), "5".to_string())].into();
                 let patch = match edit {
-                    Field => FactPatch {
-                        fields: value(),
-                        ..FactPatch::default()
-                    },
-                    Set => FactPatch {
-                        fields: value(),
-                        sets: [key.to_string()].into(),
-                        ..FactPatch::default()
-                    },
-                    Clear => FactPatch {
-                        clear_fields: vec![key.to_string()],
-                        ..FactPatch::default()
-                    },
+                    Field => build_fact_patch().with_fields(value()),
+                    Set => build_fact_patch()
+                        .with_fields(value())
+                        .with_sets([key.to_string()].into()),
+                    Clear => build_fact_patch().with_clear_fields(vec![key.to_string()]),
                 };
                 let caller = if own { "bot:alpha" } else { "bot:beta" };
                 let mut asked = request("bot:alpha#f1", patch);
@@ -2473,11 +2281,9 @@ fn patch_promotion_and_settlement_transitions() {
         events.extend([
             created(
                 "r1",
-                ClaimBody {
-                    provenance,
-                    standing: Standing::Open,
-                    ..claim("f1", "thing:alpha", "prefers mornings", 1)
-                },
+                claim("f1", "thing:alpha", "prefers mornings", 1)
+                    .with_provenance(provenance)
+                    .with_standing(Standing::Open),
             ),
             source,
         ]);
@@ -2496,11 +2302,9 @@ fn patch_promotion_and_settlement_transitions() {
                 &[],
                 &request(
                     "thing:alpha#f1",
-                    FactPatch {
-                        provenance: Some(Provenance::Testimony),
-                        confirmed_by_user,
-                        ..FactPatch::default()
-                    },
+                    build_fact_patch()
+                        .with_provenance(Some(Provenance::Testimony))
+                        .with_confirmed_by_user(confirmed_by_user),
                 ),
             );
             if provenance != Provenance::Testimony && !confirmed_by_user {
@@ -2548,12 +2352,10 @@ fn patch_promotion_and_settlement_transitions() {
                 &[],
                 &request(
                     "thing:alpha#f1",
-                    FactPatch {
-                        standing: Some(Standing::Settled),
-                        confirmed_by_user,
-                        receipt: receipt.clone(),
-                        ..FactPatch::default()
-                    },
+                    build_fact_patch()
+                        .with_standing(Some(Standing::Settled))
+                        .with_confirmed_by_user(confirmed_by_user)
+                        .with_receipt(receipt.clone()),
                 ),
             );
             if receipt.is_none() {
@@ -2594,19 +2396,14 @@ fn a_new_own_field_that_stays_on_its_claim_is_not_judged_as_a_write_to_the_thing
         &mut state,
         &created(
             "r3",
-            ClaimBody {
-                provenance: Provenance::Inference,
-                standing: Standing::Open,
-                ..claim("f2", "promise:alpha", "beside", 2)
-            },
+            claim("f2", "promise:alpha", "beside", 2)
+                .with_provenance(Provenance::Inference)
+                .with_standing(Standing::Open),
         ),
     );
     let edit = request(
         "promise:alpha#f2",
-        FactPatch {
-            fields: [("promised_by".to_string(), String::new())].into(),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_fields([("promised_by".to_string(), String::new())].into()),
     );
     let admitted = prepare_patch(&state, &[], &edit);
     assert!(admitted.is_ok(), "{admitted:?}");
@@ -2662,23 +2459,18 @@ fn an_edit_is_held_to_the_numbers_its_thing_sits_under() {
             &mut state,
             &ClaimEvent::RecordRevised {
                 record: super::super::tests::record(&format!("{handle}#f1")),
-                claim: ClaimBody {
-                    provenance: Provenance::Inference,
-                    standing: Standing::Open,
-                    ..claim("f1", handle, "what it holds", 1)
-                },
+                claim: claim("f1", handle, "what it holds", 1)
+                    .with_provenance(Provenance::Inference)
+                    .with_standing(Standing::Open),
             },
         );
     }
-    let setting = |key: &str, value: &str| FactPatch {
-        fields: BTreeMap::from([(key.to_string(), value.to_string())]),
-        sets: BTreeSet::from([key.to_string()]),
-        ..FactPatch::default()
+    let setting = |key: &str, value: &str| {
+        build_fact_patch()
+            .with_fields(BTreeMap::from([(key.to_string(), value.to_string())]))
+            .with_sets(BTreeSet::from([key.to_string()]))
     };
-    let clearing = |key: &str| FactPatch {
-        clear_fields: vec![key.to_string()],
-        ..FactPatch::default()
-    };
+    let clearing = |key: &str| build_fact_patch().with_clear_fields(vec![key.to_string()]);
     // What each answer says, as one line a row can be read against.
     let said = |result: Result<_, Refusal>| match result {
         Ok(_) => "lands".to_string(),
@@ -2695,10 +2487,7 @@ fn an_edit_is_held_to_the_numbers_its_thing_sits_under() {
         Err(other) => panic!("{other:?}"),
     };
     // What a retraction sends: the claim archived, as `retract` builds it.
-    let archive = FactPatch {
-        status: Some(crate::memory::FactStatus::Archived),
-        ..FactPatch::default()
-    };
+    let archive = build_fact_patch().with_status(Some(crate::memory::FactStatus::Archived));
     type Row<'a> = (&'a str, &'a str, FactPatch, bool, &'a str);
     let rows: Vec<Row> = vec![
         (

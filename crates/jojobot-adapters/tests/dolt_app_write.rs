@@ -245,6 +245,7 @@ async fn calls_racing_on_one_attempt_land_one_event() {
 
 mod capture_done_gate {
     //! The checklist contract through the capture job used by the served verb.
+    use jojobot_domain::testing::*;
 
     use std::sync::Arc;
 
@@ -302,24 +303,23 @@ mod capture_done_gate {
             let work = EntityId("work:contract-done-gate".into());
             let list = EntityId("list:contract-done-gate-steps".into());
             let open = writes
-                .capture(NewFact {
-                    fields: [(document::ORDER.into(), "o".into())].into(),
-                    ..NewFact::about(list, "another step", date(2026, 11, 2))
-                })
+                .capture(
+                    build_new_fact(list, "another step", date(2026, 11, 2))
+                        .with_fields([(document::ORDER.into(), "o".into())].into()),
+                )
                 .await
                 .expect("the entry lands")
                 .written()
                 .expect("the entry is admitted");
-            let status = NewFact {
-                fields: [("status".into(), "done".into())].into(),
-                ..NewFact::about(work.clone(), "a claim status", date(2026, 11, 2))
-            };
+            let status = build_new_fact(work.clone(), "a claim status", date(2026, 11, 2))
+                .with_fields([("status".into(), "done".into())].into());
             writes
-                .capture(NewFact {
-                    sets: ["status".to_string()].into_iter().collect(),
-                    fields: [("status".into(), "now".into())].into(),
-                    ..status.clone()
-                })
+                .capture(
+                    status
+                        .clone()
+                        .with_sets(["status".to_string()].into_iter().collect())
+                        .with_fields([("status".into(), "now".into())].into()),
+                )
                 .await
                 .expect("leaving done is allowed")
                 .written()
@@ -334,10 +334,7 @@ mod capture_done_gate {
             assert!(own.sets.is_empty());
             assert_eq!(reads.fields(&work).expect("reads")["status"], "now");
             let refused = writes
-                .capture(NewFact {
-                    sets: ["status".to_string()].into_iter().collect(),
-                    ..status
-                })
+                .capture(status.with_sets(["status".to_string()].into_iter().collect()))
                 .await
                 .expect_err("setting done is refused with an open entry");
             let MemoryError::InvalidFact(message) = refused else {
@@ -384,39 +381,40 @@ mod capture_done_gate {
                 .written()
                 .expect("not blocked")
         };
-        let status = |thing: &EntityId, word: &str| NewFact {
-            fields: [("status".into(), word.to_string())].into(),
-            sets: ["status".to_string()].into_iter().collect(),
-            ..NewFact::about(thing.clone(), "the status", date(2026, 11, 2))
+        let status = |thing: &EntityId, word: &str| {
+            build_new_fact(thing.clone(), "the status", date(2026, 11, 2))
+                .with_fields([("status".into(), word.to_string())].into())
+                .with_sets(["status".to_string()].into_iter().collect())
         };
-        capture(NewFact {
-            fields: [("tick".into(), "sink".into())].into(),
-            sets: ["tick".to_string()].into_iter().collect(),
-            ..NewFact::about(list.clone(), "the setting", date(2026, 11, 2))
-        })
+        capture(
+            build_new_fact(list.clone(), "the setting", date(2026, 11, 2))
+                .with_fields([("tick".into(), "sink".into())].into())
+                .with_sets(["tick".to_string()].into_iter().collect()),
+        )
         .await;
         let entry = async |words: &str, order: &str| {
-            capture(NewFact {
-                fields: [(document::ORDER.into(), order.to_string())].into(),
-                ..NewFact::about(list.clone(), words, date(2026, 11, 2))
-            })
+            capture(
+                build_new_fact(list.clone(), words, date(2026, 11, 2))
+                    .with_fields([(document::ORDER.into(), order.to_string())].into()),
+            )
             .await
         };
         let tick = async |entry: &jojobot_domain::memory::Fact, act: &str| {
-            capture(NewFact {
-                fields: [
-                    (
-                        jojobot_domain::memory::entries::TICK_ENTRY.into(),
-                        entry.id.0.clone(),
-                    ),
-                    (
-                        jojobot_domain::memory::entries::TICK_ACT.into(),
-                        act.to_string(),
-                    ),
-                ]
-                .into(),
-                ..NewFact::about(list.clone(), "a tick", date(2026, 11, 2))
-            })
+            capture(
+                build_new_fact(list.clone(), "a tick", date(2026, 11, 2)).with_fields(
+                    [
+                        (
+                            jojobot_domain::memory::entries::TICK_ENTRY.into(),
+                            entry.id.0.clone(),
+                        ),
+                        (
+                            jojobot_domain::memory::entries::TICK_ACT.into(),
+                            act.to_string(),
+                        ),
+                    ]
+                    .into(),
+                ),
+            )
             .await;
         };
         let refusal_text = |refused| match refused {

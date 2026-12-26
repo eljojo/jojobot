@@ -5,6 +5,7 @@
 
 use super::tests::{body, claim, clear, created, envelope, key, object, record, write};
 use super::*;
+use crate::testing::*;
 
 /// **An event as the log carries it**: the operator's envelope with a run and a moment of its
 /// own, later for each event. A fold's ages and a thing's newest change are worked out from the
@@ -153,10 +154,7 @@ fn events() -> Vec<ClaimEvent> {
         // A claim worked out from another, and the record that carries the release notes.
         created(
             "r5",
-            ClaimBody {
-                derived_from: Some(record("r1")),
-                ..claim("f5", "alpha", "worked out", 5)
-            },
+            claim("f5", "alpha", "worked out", 5).with_derived_from(Some(record("r1"))),
         ),
         write(
             "r5",

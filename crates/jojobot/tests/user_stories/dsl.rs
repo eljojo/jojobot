@@ -7,6 +7,7 @@
 //! A write that comes back `blocked` fails the test. In a story a refused write
 //! means the use case is not reachable, which is the thing being measured.
 
+use jojobot_domain::testing::*;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -579,7 +580,7 @@ impl Story {
 
     /// Seed posting permission for stories about other mail behavior.
     pub async fn permit_operator_posts(&self, bots: &str) {
-        let mut setting = jojobot_domain::memory::NewFact::about(
+        let mut setting = build_new_fact(
             jojobot_domain::memory::EntityId("topic:instance".into()),
             "fixture posting permission",
             jiff::civil::date(2026, 1, 1),

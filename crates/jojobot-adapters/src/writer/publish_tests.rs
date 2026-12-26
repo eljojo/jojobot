@@ -2,6 +2,7 @@
 //! the State recorded them, after the commit, whatever happens to the caller, and
 //! one job at a time.
 
+use jojobot_domain::testing::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -26,17 +27,12 @@ impl Subscriber for Batches {
 }
 
 fn a_post(to: &str) -> NewMessage {
-    NewMessage {
-        mailbox: MailboxName(to.into()),
-        body: "a body".into(),
-        subject: None,
-        sender: "jojobot".into(),
-        sent_at: Timestamp::UNIX_EPOCH,
-        in_reply_to: None,
-        supersedes: None,
-        sender_mail_waiting_at_send: None,
-        posted_by_session: None,
-    }
+    build_new_message(
+        MailboxName(to.into()),
+        "a body",
+        "jojobot",
+        Timestamp::UNIX_EPOCH,
+    )
 }
 
 /// Where each batch of each delivery ends in the log.

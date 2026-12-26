@@ -8,6 +8,7 @@
 use super::support::{add, capture, other_caller};
 use super::*;
 use crate::memory::document::{self, Section};
+use crate::testing::*;
 
 /// The text of the survivor, three sections.
 const ALPHA: &str = "# Alpha one\n\nthe first body\n\n# Alpha two\n\nthe second body\n\n\
@@ -45,16 +46,14 @@ async fn put_text(store: &LogMemory, subject: &EntityId, text: &str, room: usize
             }
             let written = capture(
                 store,
-                NewFact {
-                    details: (!chunk.body.is_empty()).then(|| chunk.body.clone()),
-                    fields,
-                    session: Some("session-document".to_string()),
-                    ..NewFact::about(
-                        subject.clone(),
-                        chunk.first_line.clone(),
-                        date(2026, 10, 14),
-                    )
-                },
+                build_new_fact(
+                    subject.clone(),
+                    chunk.first_line.clone(),
+                    date(2026, 10, 14),
+                )
+                .with_details((!chunk.body.is_empty()).then(|| chunk.body.clone()))
+                .with_fields(fields)
+                .with_session(Some("session-document".to_string())),
             )
             .await;
             head.get_or_insert(written.id);
@@ -377,12 +376,12 @@ pub async fn a_merge_of_a_document_and_a_thing_is_refused_with_the_route(store: 
     put_text(store, &document, "# A heading\n\nsome body\n", 1_000).await;
     capture(
         store,
-        NewFact::about(thing.clone(), "a claim on the thing", date(2026, 10, 14)),
+        build_new_fact(thing.clone(), "a claim on the thing", date(2026, 10, 14)),
     )
     .await;
     capture(
         store,
-        NewFact::about(twin.clone(), "a claim on the twin", date(2026, 10, 14)),
+        build_new_fact(twin.clone(), "a claim on the twin", date(2026, 10, 14)),
     )
     .await;
 

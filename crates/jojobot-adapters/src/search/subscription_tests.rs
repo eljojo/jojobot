@@ -2,6 +2,7 @@
 //! index releases the writer, and a live index is still told of every write.
 
 use jojobot_domain::memory::NewEntity;
+use jojobot_domain::testing::*;
 
 use super::*;
 
@@ -106,17 +107,7 @@ async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still
     let nudge = crate::nudge::NudgeOnPost::subscribe(&store.writer(), woken.clone());
 
     let new = |to: jojobot_domain::mailbox::MailboxName, body: &str| {
-        jojobot_domain::mailbox::NewMessage {
-            mailbox: to,
-            body: body.into(),
-            subject: None,
-            sender: "jojobot".into(),
-            sent_at: jiff::Timestamp::UNIX_EPOCH,
-            in_reply_to: None,
-            supersedes: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-        }
+        build_new_message(to, body, "jojobot", jiff::Timestamp::UNIX_EPOCH)
     };
     state
         .post_message(new(bots, "the damper is still hand-cut"))

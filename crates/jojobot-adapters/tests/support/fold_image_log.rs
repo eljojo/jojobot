@@ -4,9 +4,10 @@ use jojobot_domain::log::claims::{Reads, State, Writes};
 use jojobot_domain::memory::testing::contract::{state, state_patch};
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, EntityKind, EntityPatch, FactAddress, FactId, FactPatch, Guarded,
-    MemoryError, NewEntity, NewFact, Provenance,
+    Edge, EdgeShape, EntityId, EntityKind, FactAddress, FactId, Guarded, MemoryError, NewEntity,
+    Provenance,
 };
+use jojobot_domain::testing::*;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
@@ -354,10 +355,8 @@ async fn say(
     content: &str,
     pairs: &[(&str, &str)],
 ) -> jojobot_domain::memory::Fact {
-    let mut fact = state(NewFact {
-        fields: fields(pairs),
-        ..NewFact::about(id(handle), content, date(2026, 9, 1))
-    });
+    let mut fact =
+        state(build_new_fact(id(handle), content, date(2026, 9, 1)).with_fields(fields(pairs)));
     fact.session = Some("fold-battery".into());
     store
         .capture(fact)
@@ -410,10 +409,8 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
     say(w, "person:homer", "homer likes donuts", &[("donuts", "3")]).await;
     // A key written as the record's own, which stays on the record and never
     // reaches the thing: the case `keys_kept_off_the_thing` answers.
-    let mut own = NewFact {
-        fields: fields(&[("own_note", "stays here")]),
-        ..NewFact::about(id("person:homer"), "homer keeps a note", date(2026, 9, 1))
-    };
+    let mut own = build_new_fact(id("person:homer"), "homer keeps a note", date(2026, 9, 1))
+        .with_fields(fields(&[("own_note", "stays here")]));
     own.session = Some("fold-battery".into());
     w.capture(own)
         .await
@@ -422,7 +419,7 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
         .expect("not blocked");
     p.agree("after claims are captured").await;
 
-    let mut at = NewFact::about(id("person:homer"), "homer is in town", date(2026, 9, 2));
+    let mut at = build_new_fact(id("person:homer"), "homer is in town", date(2026, 9, 2));
     at.edge = Some(Edge {
         shape: EdgeShape::Location,
         object: id("place:springfield"),
@@ -435,12 +432,12 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
         .expect("not blocked");
     p.agree("after a claim draws an edge").await;
 
-    let mut built = state(NewFact {
-        fields: fields(&[("blocks", "work:sigma")]),
-        derived_from: Some(first.address()),
-        refs: vec![id("person:bart")],
-        ..NewFact::about(id("work:gamma"), "gamma blocks sigma", date(2026, 9, 3))
-    });
+    let mut built = state(
+        build_new_fact(id("work:gamma"), "gamma blocks sigma", date(2026, 9, 3))
+            .with_fields(fields(&[("blocks", "work:sigma")]))
+            .with_derived_from(Some(first.address()))
+            .with_refs(vec![id("person:bart")]),
+    );
     built.session = Some("fold-battery".into());
     w.capture(built)
         .await
@@ -482,11 +479,11 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
     .await;
     w.update_fact(
         &cleared.address(),
-        state_patch(FactPatch {
-            provenance: Some(Provenance::Inference),
-            clear_fields: vec!["note".into()],
-            ..Default::default()
-        }),
+        state_patch(
+            build_fact_patch()
+                .with_provenance(Some(Provenance::Inference))
+                .with_clear_fields(vec!["note".into()]),
+        ),
         &caller,
     )
     .await
@@ -497,12 +494,12 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
 
     w.update_fact(
         &first.address(),
-        state_patch(FactPatch {
-            content: Some("gamma is nearly done".into()),
-            provenance: Some(Provenance::Inference),
-            fields: fields(&[("status", "next"), ("rank", "710")]),
-            ..Default::default()
-        }),
+        state_patch(
+            build_fact_patch()
+                .with_content(Some("gamma is nearly done".into()))
+                .with_provenance(Some(Provenance::Inference))
+                .with_fields(fields(&[("status", "next"), ("rank", "710")])),
+        ),
         &caller,
     )
     .await
@@ -518,11 +515,9 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
 
     w.update_entity(
         &id("work:sigma"),
-        EntityPatch {
-            name: Some("Sigma errand".into()),
-            aliases: Some(vec!["the sigma thing".into()]),
-            ..Default::default()
-        },
+        build_entity_patch()
+            .with_name(Some("Sigma errand".into()))
+            .with_aliases(Some(vec!["the sigma thing".into()])),
     )
     .await
     .expect("update_entity")
@@ -596,10 +591,10 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
     w.add_entity_with_first_claim(
         NewEntity::new(id("work:zeta"), "Zeta job", "fold-battery"),
         {
-            let mut f = state(NewFact {
-                fields: fields(&[("status", "someday")]),
-                ..NewFact::about(id("work:zeta"), "zeta, born with a claim", date(2026, 9, 6))
-            });
+            let mut f = state(
+                build_new_fact(id("work:zeta"), "zeta, born with a claim", date(2026, 9, 6))
+                    .with_fields(fields(&[("status", "someday")])),
+            );
             f.session = Some("fold-battery".into());
             f
         },
@@ -612,19 +607,16 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
 
     w.update_entity_with_claim(
         &id("work:zeta"),
-        EntityPatch {
-            name: Some("Zeta errand".into()),
-            ..Default::default()
-        },
+        build_entity_patch().with_name(Some("Zeta errand".into())),
         {
-            let mut f = state(NewFact {
-                fields: fields(&[("status", "next")]),
-                ..NewFact::about(
+            let mut f = state(
+                build_new_fact(
                     id("work:zeta"),
                     "zeta is renamed with a claim",
                     date(2026, 9, 7),
                 )
-            });
+                .with_fields(fields(&[("status", "next")])),
+            );
             f.session = Some("fold-battery".into());
             f
         },
@@ -723,7 +715,7 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
 }
 
 async fn thinks_about(store: &Writes, bot: &str, thought: &str, thread: &str) {
-    let mut fact = NewFact::about(id(bot), thought, date(2026, 9, 4));
+    let mut fact = build_new_fact(id(bot), thought, date(2026, 9, 4));
     fact.edge = Some(Edge {
         shape: EdgeShape::Connection,
         object: id(thread),
@@ -873,7 +865,7 @@ pub async fn walk_a_merge_and_a_rename_among_holders(p: &ReplayProbe<'_>) {
     .await;
     say(w, "work:kappa", "kappa is under way", &[("status", "now")]).await;
     say(w, "place:shelbyville", "shelbyville is quiet", &[]).await;
-    let mut at = NewFact::about(id("person:marge"), "marge stays at theta", date(2026, 9, 2));
+    let mut at = build_new_fact(id("person:marge"), "marge stays at theta", date(2026, 9, 2));
     at.edge = Some(Edge {
         shape: EdgeShape::Connection,
         object: id("thing:contract-moved-first"),
@@ -891,7 +883,7 @@ pub async fn walk_a_merge_and_a_rename_among_holders(p: &ReplayProbe<'_>) {
         &[("lodge", "thing:contract-moved-first")],
     )
     .await;
-    let mut refers = NewFact::about(id("person:eta"), "maggie draws on theta", date(2026, 9, 3));
+    let mut refers = build_new_fact(id("person:eta"), "maggie draws on theta", date(2026, 9, 3));
     refers.refs = vec![id("thing:contract-moved-first")];
     refers.session = Some("fold-battery".into());
     w.capture(refers)
@@ -899,14 +891,14 @@ pub async fn walk_a_merge_and_a_rename_among_holders(p: &ReplayProbe<'_>) {
         .expect("capture")
         .written()
         .expect("not blocked");
-    let mut built = state(NewFact {
-        derived_from: Some(basis.address()),
-        ..NewFact::about(
+    let mut built = state(
+        build_new_fact(
             id("work:lambda"),
             "lambda is worked out from theta",
             date(2026, 9, 3),
         )
-    });
+        .with_derived_from(Some(basis.address())),
+    );
     built.session = Some("fold-battery".into());
     w.capture(built)
         .await

@@ -4,6 +4,7 @@
 use super::support::{capture, ensure, state};
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 /// **A calendar rule no day satisfies is refused with the day the loop runs it
 /// from when the loop has one, and without any day when it has none yet.** The
@@ -26,10 +27,10 @@ pub async fn a_rule_no_day_satisfies_is_refused_with_a_day_only_when_the_loop_ha
         if let Some(day) = basis {
             fields.push(("counts_from".to_string(), day.to_string()));
         }
-        state(NewFact {
-            fields: fields.into_iter().collect(),
-            ..NewFact::about(id.clone(), "a rule", date(2026, 8, 1))
-        })
+        state(
+            build_new_fact(id.clone(), "a rule", date(2026, 8, 1))
+                .with_fields(fields.into_iter().collect()),
+        )
     };
 
     let dated = store

@@ -1,20 +1,19 @@
 use super::*;
 use crate::memory::{Fact, FactId, Provenance, Standing};
+use crate::testing::*;
 
 fn claim(edge: Option<Edge>, written_by_another: bool) -> Fact {
     let milhouse = EntityId("bot:milhouse".into());
-    Fact {
-        written_by_another,
-        provenance: Provenance::Testimony,
-        standing: Standing::Settled,
-        edge,
-        ..Fact::about(
-            FactId("f1".into()),
-            milhouse,
-            "keeps the ledger",
-            jiff::civil::date(2026, 10, 16),
-        )
-    }
+    build_fact(
+        FactId("f1".into()),
+        milhouse,
+        "keeps the ledger",
+        jiff::civil::date(2026, 10, 16),
+    )
+    .with_written_by_another(written_by_another)
+    .with_provenance(Provenance::Testimony)
+    .with_standing(Standing::Settled)
+    .with_edge(edge)
 }
 
 /// **What a claim on a bot is, by the edge it draws and who wrote it.** Every

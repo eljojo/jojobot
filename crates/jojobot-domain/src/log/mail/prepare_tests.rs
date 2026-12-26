@@ -6,6 +6,7 @@ use super::*;
 use crate::mailbox::guard::{self, MatchReason};
 use crate::mailbox::{Guarded, Mailbox, MailboxError, MailboxName, OwnerLookup};
 use crate::memory::kinds::KindSet;
+use crate::testing::*;
 fn owner(name: &str) -> Party {
     party(&format!("bot:{name}"))
 }
@@ -215,17 +216,13 @@ fn world() -> Vec<MailEvent> {
 }
 
 fn new_message(to: &str, sender: &str, second: i64) -> NewMessage {
-    NewMessage {
-        mailbox: name(to),
-        body: "a body".to_string(),
-        subject: None,
-        sender: sender.to_string(),
-        sent_at: at(second),
-        in_reply_to: None,
-        supersedes: None,
-        sender_mail_waiting_at_send: Some(0),
-        posted_by_session: None,
-    }
+    build_new_message(
+        name(to),
+        "a body".to_string(),
+        sender.to_string(),
+        at(second),
+    )
+    .with_sender_mail_waiting_at_send(Some(0))
 }
 
 /// A message already held, sent by `sender` into the box `to`.

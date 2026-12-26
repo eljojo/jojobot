@@ -4,7 +4,8 @@ use crate::support::ui_board::*;
 use crate::support::{browser, log_in, spawn_idp};
 use crate::ui_views::{memory_with_a_kitchen_thread, put_entity};
 use jiff::civil::Date;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
 #[tokio::test]
 async fn a_threads_page_puts_its_standing_decisions_first_and_then_its_own_claims() {
@@ -57,7 +58,7 @@ async fn board_with_a_dated_thread() -> LogBoard {
         ),
     ] {
         memory
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 EntityId("thread:simpson-kitchen".into()),
                 said,
                 day,
@@ -66,7 +67,7 @@ async fn board_with_a_dated_thread() -> LogBoard {
             .expect("the claim is written");
     }
     let withdrawn = memory
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("thread:simpson-kitchen".into()),
             "The supplier never answered",
             Date::constant(2026, 3, 15),
@@ -78,10 +79,7 @@ async fn board_with_a_dated_thread() -> LogBoard {
     memory
         .update_fact(
             &withdrawn.address(),
-            jojobot_domain::memory::FactPatch {
-                status: Some(jojobot_domain::memory::FactStatus::Archived),
-                ..Default::default()
-            },
+            build_fact_patch().with_status(Some(jojobot_domain::memory::FactStatus::Archived)),
             &EntityId("person:alpha".into()),
         )
         .await
@@ -114,7 +112,7 @@ async fn board_with_a_dated_thread() -> LogBoard {
         .expect("nothing on this board collides with it");
     for said in ["Oak, not maple", "Oak, for now"] {
         let wording = memory
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 EntityId("decision:cabinets-oak".into()),
                 said,
                 Date::constant(2026, 3, 1),
@@ -127,10 +125,8 @@ async fn board_with_a_dated_thread() -> LogBoard {
             memory
                 .update_fact(
                     &wording.address(),
-                    jojobot_domain::memory::FactPatch {
-                        status: Some(jojobot_domain::memory::FactStatus::Archived),
-                        ..Default::default()
-                    },
+                    build_fact_patch()
+                        .with_status(Some(jojobot_domain::memory::FactStatus::Archived)),
                     &EntityId("person:alpha".into()),
                 )
                 .await
@@ -194,7 +190,7 @@ async fn a_threads_decisions_come_with_the_pages_one_answer() {
         ))
         .await
         .unwrap();
-    let mut numbered = NewFact::about(thread.clone(), "its decisions are numbered", day);
+    let mut numbered = build_new_fact(thread.clone(), "its decisions are numbered", day);
     numbered.fields = [("numbers_by".to_string(), "number".to_string())].into();
     numbered.sets = ["numbers_by".to_string()].into();
     memory.capture(numbered).await.unwrap();
@@ -205,7 +201,7 @@ async fn a_threads_decisions_come_with_the_pages_one_answer() {
         let mut new = NewEntity::new(EntityId(handle.into()), handle, "the fixture roster");
         new.parent = Some(thread.clone());
         memory.add_entity(new).await.unwrap();
-        let mut fact = NewFact::about(EntityId(handle.into()), said, day);
+        let mut fact = build_new_fact(EntityId(handle.into()), said, day);
         fact.fields = [("number".to_string(), number.to_string())].into();
         fact.sets = ["number".to_string()].into();
         memory.capture(fact).await.unwrap();
@@ -218,7 +214,7 @@ async fn a_threads_decisions_come_with_the_pages_one_answer() {
     replaced.parent = Some(thread.clone());
     memory.add_entity(replaced).await.unwrap();
     memory
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("decision:paint-cream".into()),
             "The walls are cream",
             day,

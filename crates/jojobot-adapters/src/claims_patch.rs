@@ -7,6 +7,7 @@
 #[cfg(test)]
 mod tests {
     use jojobot_domain::log::LogStore;
+    use jojobot_domain::testing::*;
     use std::collections::BTreeMap;
 
     use jiff::Timestamp;
@@ -16,7 +17,7 @@ mod tests {
     use jojobot_domain::log::RunId;
     use jojobot_domain::log::claims::ClaimEvent;
     use jojobot_domain::log::claims::job::{self, within};
-    use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity};
     use jojobot_domain::session::role_write::RoleWrite;
 
     #[tokio::test]
@@ -76,7 +77,7 @@ mod tests {
             runs_agent: None,
         }
         .patch("alpha");
-        let mut first = NewFact::about(
+        let mut first = build_new_fact(
             role.clone(),
             jojobot_domain::session::role_keys::role_claim_content("alpha"),
             now.to_zoned(jiff::tz::TimeZone::UTC).date(),

@@ -843,6 +843,7 @@ mod edges_gate_tests;
 mod tests {
     use super::*;
     use crate::memory::{EntityId, FactId};
+    use crate::testing::*;
 
     #[test]
     fn the_keys_the_server_mints_are_one_set_and_a_callers_key_is_not_in_it() {
@@ -865,19 +866,19 @@ mod tests {
         // A handle's kind is read from the loaded set, which another case in
         // this process may have unloaded.
         let home = EntityId("list:packing".into());
-        Fact {
-            provenance: crate::memory::Provenance::Testimony,
-            status,
-            fields: [(document::ORDER.to_string(), order.to_string())]
+        build_fact(
+            FactId(local.into()),
+            home,
+            format!("entry {local}"),
+            jiff::civil::date(2026, 10, 16),
+        )
+        .with_provenance(crate::memory::Provenance::Testimony)
+        .with_status(status)
+        .with_fields(
+            [(document::ORDER.to_string(), order.to_string())]
                 .into_iter()
                 .collect(),
-            ..Fact::about(
-                FactId(local.into()),
-                home,
-                format!("entry {local}"),
-                jiff::civil::date(2026, 10, 16),
-            )
-        }
+        )
     }
 
     /// **Open entries read in key order, whatever order they were written in,
@@ -1035,12 +1036,14 @@ mod tests {
     /// first answer mean something.
     #[test]
     fn a_change_of_only_the_order_key_of_an_entry_is_not_a_rewrite_of_testimony() {
-        let patch = || crate::memory::FactPatch {
-            fields: [(document::ORDER.to_string(), "9".to_string())]
-                .into_iter()
-                .collect(),
-            session: Some("another".to_string()),
-            ..Default::default()
+        let patch = || {
+            build_fact_patch()
+                .with_fields(
+                    [(document::ORDER.to_string(), "9".to_string())]
+                        .into_iter()
+                        .collect(),
+                )
+                .with_session(Some("another".to_string()))
         };
         let on_a_list = entry("f1", "4", FactStatus::Active);
         let settled = crate::memory::settle_rewrite(

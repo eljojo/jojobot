@@ -4,9 +4,10 @@
 //! a key in the order they were taken in, the survivor last on a tie, and the log batches that
 //! held them are the batches they were.
 
-use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId};
+use jojobot_domain::log::claims::{ClaimEvent, FieldValue, KeyId};
 use jojobot_domain::log::{LogStore, ObjectId, Position, RecordId};
-use jojobot_domain::memory::{EntityId, FactAddress, FactId, FactPatch, NewEntity, WriteClass};
+use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity, WriteClass};
+use jojobot_domain::testing::*;
 
 use crate::testing::log_harness::LogHarness;
 
@@ -47,7 +48,7 @@ struct Kept {
 async fn plant(world: &LogHarness, home: &ObjectId, label: &str, content: &str, kept: Vec<Kept>) {
     let record = RecordId(format!("kept-{}-{label}", home.0));
     let at = jiff::Timestamp::from_second(1_780_000_000).expect("a moment");
-    let claim = ClaimBody::about(label, home.clone(), content, day());
+    let claim = build_claim_body(label, home.clone(), content, day());
     let live = jojobot_domain::log::claims::import::live;
     let mut events = vec![live(
         ClaimEvent::RecordCreated {
@@ -117,10 +118,7 @@ async fn retained_fold_fields_keep_clears_and_class_membership() {
         .writes
         .update_fact(
             &address,
-            FactPatch {
-                clear_fields: vec!["cleared".into(), "revived".into()],
-                ..Default::default()
-            },
+            build_fact_patch().with_clear_fields(vec!["cleared".into(), "revived".into()]),
             &caller,
         )
         .await
@@ -131,10 +129,8 @@ async fn retained_fold_fields_keep_clears_and_class_membership() {
         .writes
         .update_fact(
             &address,
-            FactPatch {
-                fields: [("revived".into(), "new".into())].into_iter().collect(),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_fields([("revived".into(), "new".into())].into_iter().collect()),
             &caller,
         )
         .await
@@ -315,15 +311,13 @@ async fn a_relation_walk_reads_older_own_fields_by_what_the_thing_holds_over_the
     for (ordinal, targets) in [(1, vec![elm, fir.clone()]), (2, vec![fir])] {
         let label = format!("f{ordinal}");
         let at = jiff::Timestamp::from_second(1_780_000_000 + ordinal as i64).expect("moment");
-        let claim = ClaimBody {
-            inserted_at: Some(at),
-            ..ClaimBody::about(
-                label.clone(),
-                home.clone(),
-                format!("legacy needs, write {ordinal}"),
-                day(),
-            )
-        };
+        let claim = build_claim_body(
+            label.clone(),
+            home.clone(),
+            format!("legacy needs, write {ordinal}"),
+            day(),
+        )
+        .with_inserted_at(Some(at));
         rows.facts.push(FactRow {
             home: home.clone(),
             local: label.clone(),

@@ -1,9 +1,10 @@
 //! **A numbered mention that names nothing is refused with the numbers the collection holds.**
 
+use jojobot_domain::testing::*;
 use std::collections::BTreeMap;
 
 use jiff::civil::date;
-use jojobot_domain::memory::{EntityId, Guarded, NewEntity, NewFact, Override, guard};
+use jojobot_domain::memory::{EntityId, Guarded, NewEntity, Override, guard};
 
 use super::{capture, numbered, ordinances, raw_count, state, world};
 
@@ -27,7 +28,7 @@ async fn a_missing_numbered_mention_offers_the_numbers_held() {
     let before = raw_count(&harness, &o.collection).await;
     let refused = harness
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             o.collection.clone(),
             format!("see @{}/999 and @{}/2", o.collection, o.collection),
             date(2026, 5, 3),
@@ -59,7 +60,7 @@ async fn a_missing_numbered_mention_offers_the_numbers_held() {
 
     let written = harness
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             o.collection.clone(),
             format!("see @{}/2", o.collection),
             date(2026, 5, 3),
@@ -91,10 +92,13 @@ async fn a_missing_numbered_mention_in_a_collection_holding_no_number_is_screene
         .expect("the collection is added");
     capture(
         &harness,
-        state(NewFact {
-            fields: BTreeMap::from([("numbers_by".to_string(), "number".to_string())]),
-            ..NewFact::about(collection.clone(), "numbers its members", date(2026, 5, 1))
-        }),
+        state(
+            build_new_fact(collection.clone(), "numbers its members", date(2026, 5, 1))
+                .with_fields(BTreeMap::from([(
+                    "numbers_by".to_string(),
+                    "number".to_string(),
+                )])),
+        ),
     )
     .await;
     // A name one character from the missing handle, so the ordinary screen has something to
@@ -121,7 +125,7 @@ async fn a_missing_numbered_mention_in_a_collection_holding_no_number_is_screene
         .expect("the near name is added");
     let refused = harness
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             collection.clone(),
             format!("see @{collection}/7"),
             date(2026, 5, 3),
@@ -187,7 +191,7 @@ async fn a_missing_numbered_mention_under_a_former_collection_handle_offers_the_
         .expect("the collection is renamed");
     let refused = harness
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             now.clone(),
             format!("see @{}/999", o.collection),
             date(2026, 5, 3),

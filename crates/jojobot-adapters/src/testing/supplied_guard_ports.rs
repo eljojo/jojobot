@@ -6,6 +6,7 @@ use crate::testing::overlay_contract::shipped_record;
 use jiff::civil::date;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::*;
+use jojobot_domain::testing::*;
 
 /// A world supplying `view:loops`, with one stored thing in it.
 async fn world() -> (LogHarness, EntityId) {
@@ -32,7 +33,7 @@ async fn a_retraction_lands_on_a_supplied_record_and_a_stored_thing() {
     for record in [EntityId("view:loops".into()), stored] {
         let written = over
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 record.clone(),
                 "before the retraction",
                 date(2026, 5, 22),

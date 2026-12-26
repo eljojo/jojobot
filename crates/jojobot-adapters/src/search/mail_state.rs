@@ -6,7 +6,8 @@ use jojobot_domain::log::mail::Mail;
 use jojobot_domain::mailbox::{
     Acting, MailboxName, Message, MessageId, MessageState, NewMessage, TakenBy,
 };
-use jojobot_domain::memory::{NewEntity, NewFact, Override};
+use jojobot_domain::memory::{NewEntity, Override};
+use jojobot_domain::testing::*;
 use std::sync::atomic::Ordering;
 
 struct Board {
@@ -94,17 +95,13 @@ async fn added(world: &LogHarness, handle: &str, name: &str) {
 }
 
 fn new_message(to: &str, body: &str, supersedes: Option<MessageId>) -> NewMessage {
-    NewMessage {
-        mailbox: MailboxName(to.into()),
-        body: body.into(),
-        subject: None,
-        sender: "jojobot".into(),
-        sent_at: jiff::Timestamp::UNIX_EPOCH,
-        in_reply_to: None,
-        supersedes,
-        sender_mail_waiting_at_send: None,
-        posted_by_session: None,
-    }
+    build_new_message(
+        MailboxName(to.into()),
+        body,
+        "jojobot",
+        jiff::Timestamp::UNIX_EPOCH,
+    )
+    .with_supersedes(supersedes)
 }
 
 fn acting() -> Acting<'static> {
@@ -477,11 +474,7 @@ async fn numbered_mail_board() -> Board {
         (&collection, "numbers_by", "number"),
         (&member, "number", "32"),
     ] {
-        let mut fact = jojobot_domain::memory::NewFact::about(
-            subject.clone(),
-            "numbered",
-            jiff::civil::date(2026, 7, 1),
-        );
+        let mut fact = build_new_fact(subject.clone(), "numbered", jiff::civil::date(2026, 7, 1));
         fact.fields = [(key.to_string(), value.to_string())].into();
         fact.sets = [key.to_string()].into();
         writes.capture(fact).await.unwrap().written().unwrap();
@@ -538,7 +531,7 @@ async fn mail_numbered_reader_keeps_a_merged_collection_spelling() {
         ("topic:epsilon", "numbers_by", "number"),
         ("thing:kettle", "number", "1"),
     ] {
-        let mut fact = jojobot_domain::memory::NewFact::about(
+        let mut fact = build_new_fact(
             EntityId(handle.into()),
             "numbered",
             jiff::civil::date(2026, 7, 1),
@@ -602,7 +595,7 @@ async fn a_recovered_rename_reaches_the_message_that_names_the_thing() {
     board
         .world
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("thing:teapot".into()),
             "carries a zeppelin",
             jiff::civil::date(2026, 7, 2),
@@ -631,7 +624,7 @@ async fn a_capture_reads_no_mail() {
     board
         .world
         .writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("person:milhouse".into()),
             "keeps a zeppelin",
             jiff::civil::date(2026, 7, 1),

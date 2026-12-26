@@ -3,6 +3,7 @@
 //! from the claims State.
 
 use jojobot_adapters::served_state::ServedState;
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jiff::civil::date;
@@ -10,7 +11,7 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{booted, shared_database};
 use jojobot_domain::memory::EntityId;
 use jojobot_domain::memory::types::{DeclaredType, Field};
-use jojobot_domain::memory::{FactPatch, MemoryError, NewEntity, NewFact};
+use jojobot_domain::memory::{MemoryError, NewEntity};
 
 #[derive(Clone)]
 struct Store {
@@ -72,7 +73,7 @@ async fn a_bare_line_name_is_refused_without_a_dangling_link() {
             .expect("created");
     }
     let line = |value: &str| {
-        let mut fact = NewFact::about(work.clone(), "assigned a line", date(2026, 9, 1));
+        let mut fact = build_new_fact(work.clone(), "assigned a line", date(2026, 9, 1));
         fact.fields.insert("line".into(), value.into());
         fact.sets.insert("line".into());
         fact
@@ -144,7 +145,7 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
             .written()
             .expect("created");
     }
-    let mut fact = NewFact::about(work.clone(), "assigned a line", date(2026, 9, 1));
+    let mut fact = build_new_fact(work.clone(), "assigned a line", date(2026, 9, 1));
     fact.fields.insert("line".into(), first.to_string());
     fact.sets.insert("line".into());
     let captured = memory
@@ -156,10 +157,10 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
         .expect("the initial handle lands");
     let before = memory.reads.recall(&work).expect("records");
     let links_before = state_links::links_from(&reads, &work, &[&first, &next]);
-    let patch = |value: &str| FactPatch {
-        fields: [("line".into(), value.into())].into_iter().collect(),
-        sets: ["line".into()].into_iter().collect(),
-        ..Default::default()
+    let patch = |value: &str| {
+        build_fact_patch()
+            .with_fields([("line".into(), value.into())].into_iter().collect())
+            .with_sets(["line".into()].into_iter().collect())
     };
     let result = memory
         .writes

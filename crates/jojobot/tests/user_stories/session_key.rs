@@ -5,7 +5,8 @@
 //! call in `sid`. A name read out of a role's holder names a run and cannot act
 //! as it.
 
-use jojobot_domain::memory::{EntityId, Guarded, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, Guarded, NewEntity};
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 use super::dsl::{Session, Story};
@@ -32,11 +33,9 @@ async fn voucher_held_by(story: &Story, slug: &str, holder: &str) -> EntityId {
                 .into_iter()
                 .map(|(key, value)| (key.to_string(), value.to_string()))
                 .collect();
-                NewFact {
-                    sets: fields.keys().cloned().collect(),
-                    fields,
-                    ..NewFact::about(voucher.clone(), "a voucher for boot-as on gamma", today)
-                }
+                build_new_fact(voucher.clone(), "a voucher for boot-as on gamma", today)
+                    .with_sets(fields.keys().cloned().collect())
+                    .with_fields(fields)
             },
         )
         .await

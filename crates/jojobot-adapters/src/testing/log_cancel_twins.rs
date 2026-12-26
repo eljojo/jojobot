@@ -4,6 +4,7 @@
 //! serve the change. Each case states what it expects of the reads and proves first that the
 //! change was not there, so a call that wrote nothing cannot pass for a dropped write.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -13,7 +14,7 @@ use jojobot_domain::log::claims::Writes;
 use jojobot_domain::log::projection::FamilyPort;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{EntityId, EntityPatch, FactPatch, NewEntity, NewFact, Override};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Override};
 
 use super::log_harness::LogHarness;
 
@@ -220,7 +221,7 @@ fn id(handle: &str) -> EntityId {
 }
 
 fn claim(handle: &str, content: &str) -> NewFact {
-    jojobot_domain::memory::testing::contract::state(NewFact::about(
+    jojobot_domain::memory::testing::contract::state(build_new_fact(
         id(handle),
         content,
         date(2026, 9, 2),
@@ -299,10 +300,9 @@ async fn every_claims_write_dropped_after_it_committed_is_served_over_the_log() 
         hanging
             .update_fact(
                 &address,
-                jojobot_domain::memory::testing::contract::state_patch(FactPatch {
-                    content: Some("gamma is nearly done".into()),
-                    ..Default::default()
-                }),
+                jojobot_domain::memory::testing::contract::state_patch(
+                    build_fact_patch().with_content(Some("gamma is nearly done".into())),
+                ),
                 &by,
             )
             .await
@@ -350,10 +350,7 @@ async fn every_claims_write_dropped_after_it_committed_is_served_over_the_log() 
         hanging
             .update_entity(
                 &id("work:gamma"),
-                EntityPatch {
-                    name: Some("Gamma errand".into()),
-                    ..Default::default()
-                },
+                build_entity_patch().with_name(Some("Gamma errand".into())),
             )
             .await
     })
@@ -370,10 +367,7 @@ async fn every_claims_write_dropped_after_it_committed_is_served_over_the_log() 
         hanging
             .update_entity_with_claim(
                 &id("work:zeta"),
-                EntityPatch {
-                    name: Some("Zeta errand".into()),
-                    ..Default::default()
-                },
+                build_entity_patch().with_name(Some("Zeta errand".into())),
                 claim("work:zeta", "zeta is renamed with a claim"),
             )
             .await

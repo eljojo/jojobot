@@ -6,6 +6,7 @@
 use jojobot_domain::log::{LogStore, Position};
 use jojobot_domain::memory::{EntityId, EntityPatch, MemoryError, NewEntity, NewFact};
 use jojobot_domain::request::{Request, RequestId, Scope, armed, digest_of, within};
+use jojobot_domain::testing::*;
 
 use crate::testing::log_harness::LogHarness;
 
@@ -42,7 +43,7 @@ async fn shown(world: &LogHarness) -> (usize, Vec<jojobot_domain::memory::Entity
 }
 
 fn first_claim_about(subject: &EntityId, what: &str) -> NewFact {
-    NewFact::about(subject.clone(), what, day())
+    build_new_fact(subject.clone(), what, day())
 }
 
 /// **A composite claim is written without the public capture check, and a public capture still
@@ -58,19 +59,14 @@ async fn a_composite_claim_bypasses_the_public_capture_checks_over_the_log() {
         let engine = jojobot_domain::actor::Actor::System("review".into());
         let world = a_world().await;
         let subject = thing(&world, "person:milhouse", "Milhouse").await;
-        let claim = NewFact {
-            fields: jojobot_domain::memory::review::settings_fields(
+        let claim = first_claim_about(&subject, "Set colour on the thing.")
+            .with_fields(jojobot_domain::memory::review::settings_fields(
                 [("colour".into(), "red".into())].into(),
-            ),
-            sets: ["colour".into()].into(),
-            ..first_claim_about(&subject, "Set colour on the thing.")
-        };
+            ))
+            .with_sets(["colour".into()].into());
         let write = world.writes.update_entity_with_claim(
             &subject,
-            EntityPatch {
-                name: Some("Milhouse".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Milhouse".into())),
             claim.clone(),
         );
         let written = if with_job {
@@ -90,7 +86,7 @@ async fn a_composite_claim_bypasses_the_public_capture_checks_over_the_log() {
             test_job(&jojobot_domain::actor::Actor::Operator),
             world
                 .writes
-                .update_entity_with_claim(&subject, EntityPatch::default(), claim.clone()),
+                .update_entity_with_claim(&subject, build_entity_patch(), claim.clone()),
         )
         .await;
         assert!(
@@ -162,9 +158,9 @@ async fn a_creation_refused_at_a_companion_record_leaves_the_log_as_it_was() {
     let world = a_world().await;
     let before = shown(&world).await;
     let milhouse = EntityId("person:milhouse".to_string());
-    let with_companion = |companion: &str| NewFact {
-        also_written: vec![first_claim_about(&milhouse, companion)],
-        ..first_claim_about(&milhouse, "wears glasses")
+    let with_companion = |companion: &str| {
+        first_claim_about(&milhouse, "wears glasses")
+            .with_also_written(vec![first_claim_about(&milhouse, companion)])
     };
     let refused = world
         .writes
@@ -212,9 +208,8 @@ async fn a_creation_refused_at_admission_of_its_companion_takes_the_first_claim_
             .insert("depends_on".to_string(), need.to_string());
         companion
     };
-    let with_companion = |need: &str| NewFact {
-        also_written: vec![companion_needing(need)],
-        ..first_claim_about(&phi, "a piece of work")
+    let with_companion = |need: &str| {
+        first_claim_about(&phi, "a piece of work").with_also_written(vec![companion_needing(need)])
     };
     let refused = world
         .writes
@@ -368,11 +363,11 @@ async fn say_with_a_field(
 ) -> jojobot_domain::memory::FactAddress {
     world
         .writes
-        .capture(NewFact {
-            fields: [("colour".into(), "red".into())].into(),
-            sets: ["colour".into()].into(),
-            ..first_claim_about(about, what)
-        })
+        .capture(
+            first_claim_about(about, what)
+                .with_fields([("colour".into(), "red".into())].into())
+                .with_sets(["colour".into()].into()),
+        )
         .await
         .expect("capture")
         .written()
@@ -399,26 +394,23 @@ async fn refused_claimed_edit(drop_thought: bool) {
     if drop_thought {
         world
             .writes
-            .capture(NewFact {
-                fields: [(THOUGHT_CAPACITY.into(), "1".into())].into(),
-                sets: [THOUGHT_CAPACITY.into()].into(),
-                ..first_claim_about(&subject, "one thought at a time")
-            })
+            .capture(
+                first_claim_about(&subject, "one thought at a time")
+                    .with_fields([(THOUGHT_CAPACITY.into(), "1".into())].into())
+                    .with_sets([THOUGHT_CAPACITY.into()].into()),
+            )
             .await
             .unwrap()
             .written()
             .unwrap();
     }
-    let claim = |colour: &str| NewFact {
-        fields: [("colour".into(), colour.into())].into(),
-        sets: ["colour".into()].into(),
-        edge: drop_thought.then(|| Edge::new(EdgeShape::Connection, target.clone())),
-        ..first_claim_about(&subject, "set with the edit")
+    let claim = |colour: &str| {
+        first_claim_about(&subject, "set with the edit")
+            .with_fields([("colour".into(), colour.into())].into())
+            .with_sets(["colour".into()].into())
+            .with_edge(drop_thought.then(|| Edge::new(EdgeShape::Connection, target.clone())))
     };
-    let patch = |name: &str| EntityPatch {
-        name: Some(name.into()),
-        ..Default::default()
-    };
+    let patch = |name: &str| build_entity_patch().with_name(Some(name.into()));
     let under_the_id = |patch: EntityPatch, claim: NewFact| {
         let (world, subject, bot) = (&world, &subject, &bot);
         async move {
@@ -542,10 +534,7 @@ async fn every_refused_composite_leaves_the_whole_log_and_the_claims_state_as_it
 
     let world = a_world().await;
     let subject = thing(&world, "person:lisa", "Lisa").await;
-    let rename = || EntityPatch {
-        name: Some("Lisa Simpson".into()),
-        ..Default::default()
-    };
+    let rename = || build_entity_patch().with_name(Some("Lisa Simpson".into()));
     let before = leaves_to_keep(&world).await;
     world
         .writes
@@ -597,11 +586,11 @@ async fn document_of_one_section(
     for (section, order) in sections.iter().zip(orders) {
         world
             .writes
-            .capture(NewFact {
-                details: (!section.body.is_empty()).then(|| section.body.clone()),
-                fields: document::record_fields(section, &order),
-                ..NewFact::about(id.clone(), section.first_line.clone(), day())
-            })
+            .capture(
+                build_new_fact(id.clone(), section.first_line.clone(), day())
+                    .with_details((!section.body.is_empty()).then(|| section.body.clone()))
+                    .with_fields(document::record_fields(section, &order)),
+            )
             .await
             .expect("capture")
             .written()
@@ -801,10 +790,10 @@ async fn an_archive_refused_at_its_companion_leaves_the_claim_active() {
     thing(&world, "work:sigma", "Sigma").await;
     let bot = EntityId("bot:sigma".into());
     let held = say_with_a_field(&world, &subject, "a piece of work").await;
-    let companion = |need: &str| NewFact {
-        fields: [("depends_on".into(), need.into())].into(),
-        sets: ["depends_on".into()].into(),
-        ..first_claim_about(&subject, "waits on its need")
+    let companion = |need: &str| {
+        first_claim_about(&subject, "waits on its need")
+            .with_fields([("depends_on".into(), need.into())].into())
+            .with_sets(["depends_on".into()].into())
     };
     let before = shown(&world).await;
     let refused = world
@@ -864,11 +853,9 @@ async fn a_first_claim_is_licensed_as_a_creation_under_the_named_manager() {
     thing(&world, "bot:bart", "Bart").await;
     let create = |by: &str| {
         let sigma = EntityId("bot:sigma".into());
-        let first = NewFact {
-            fields: [("reports_to".into(), "bot:omega".into())].into(),
-            sets: ["reports_to".into()].into(),
-            ..first_claim_about(&sigma, "Placed under omega.")
-        };
+        let first = first_claim_about(&sigma, "Placed under omega.")
+            .with_fields([("reports_to".into(), "bot:omega".into())].into())
+            .with_sets(["reports_to".into()].into());
         in_job(
             test_job(&Actor::Bot(EntityId(by.into()))),
             world

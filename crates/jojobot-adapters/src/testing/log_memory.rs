@@ -15,6 +15,8 @@ use super::log_harness::LogHarness;
 use jojobot_domain::memory as m;
 #[cfg(test)]
 use jojobot_domain::memory::EntityId;
+#[cfg(test)]
+use jojobot_domain::testing::*;
 
 impl LogWorld for LogHarness {
     fn world_writes(&self) -> Writes {
@@ -30,7 +32,7 @@ impl LogWorld for LogHarness {
 mod restored_fit_tests {
     use super::*;
     use jojobot_domain::memory::owned::Provisions;
-    use jojobot_domain::memory::{FactPatch, MemoryError, NewEntity, NewFact};
+    use jojobot_domain::memory::{MemoryError, NewEntity};
 
     #[tokio::test]
     async fn a_required_extension_of_the_shipped_trip_is_refused() {
@@ -84,7 +86,7 @@ mod restored_fit_tests {
                 .unwrap();
         }
         let fact = |home: &EntityId, key: &str, value: &str| {
-            let mut fact = NewFact::about(
+            let mut fact = build_new_fact(
                 home.clone(),
                 "the planned journey",
                 jiff::civil::date(2026, 4, 18),
@@ -115,10 +117,7 @@ mod restored_fit_tests {
             .unwrap()
             .written()
             .unwrap();
-        let clear = || FactPatch {
-            clear_fields: vec!["leaves_on".into()],
-            ..Default::default()
-        };
+        let clear = || build_fact_patch().with_clear_fields(vec!["leaves_on".into()]);
         let caller = EntityId("bot:gamma".into());
         let refused = world
             .writes
@@ -159,11 +158,9 @@ mod restored_fit_tests {
             .writes
             .update_fact(
                 &departure.address(),
-                FactPatch {
-                    fields: [("note".into(), "pack lightly".into())].into(),
-                    sets: ["note".into()].into(),
-                    ..Default::default()
-                },
+                build_fact_patch()
+                    .with_fields([("note".into(), "pack lightly".into())].into())
+                    .with_sets(["note".into()].into()),
                 &caller,
             )
             .await
@@ -406,7 +403,7 @@ mod tests {
     #[tokio::test]
     async fn an_archive_numbers_the_spec_it_leaves_in_the_act_over_the_log() {
         use jojobot_domain::memory::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
-        use jojobot_domain::memory::{FactPatch, FactStatus, Guarded, NewEntity, NewFact};
+        use jojobot_domain::memory::{FactStatus, Guarded, NewEntity};
         let shipped = jojobot_domain::memory::kinds::shipped_declarations();
         let world = LogHarness::boot(&Provisions::default(), &shipped).await;
         let store = LogMemory::of(&world);
@@ -426,7 +423,7 @@ mod tests {
                 .expect("nothing collides");
         }
         let day = |at: i8| jiff::civil::date(2026, 10, at);
-        let mut reports = NewFact::about(target.clone(), "target reports to manager", day(1));
+        let mut reports = build_new_fact(target.clone(), "target reports to manager", day(1));
         reports
             .fields
             .insert(m::REPORTS_TO.to_string(), manager.as_str().to_string());
@@ -438,7 +435,7 @@ mod tests {
             .written()
             .expect("not blocked");
         let spec = |pairs: &[(&str, &str)], at: i8| {
-            let mut fact = NewFact::about(request.clone(), "a spec", day(at));
+            let mut fact = build_new_fact(request.clone(), "a spec", day(at));
             for (key, value) in pairs {
                 fact.fields.insert(key.to_string(), value.to_string());
                 fact.sets.insert(key.to_string());
@@ -480,10 +477,7 @@ mod tests {
         let archived = store
             .update_fact(
                 &second,
-                FactPatch {
-                    status: Some(FactStatus::Archived),
-                    ..Default::default()
-                },
+                build_fact_patch().with_status(Some(FactStatus::Archived)),
                 &manager,
             )
             .await

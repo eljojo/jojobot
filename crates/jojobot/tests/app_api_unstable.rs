@@ -6,6 +6,7 @@
 //! This is the proof table of the route: a value rule is a row here, and the
 //! journey of watchbot's calls is a story.
 
+use jojobot_domain::testing::*;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +15,7 @@ use jojobot::app_api::Apps;
 use jojobot::{AppState, build_app_operating};
 use jojobot_domain::app::operations::OperationSpec;
 use jojobot_domain::app::{AppPrincipal, AppSpec, hash_token, mint_token};
-use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, Provenance};
 use jojobot_mcp::app_ops::{Answer, Entry, Registry};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -143,7 +144,7 @@ async fn serve_over(
     // app may post to.
     // The instance record is the one the startup passes seed, as on every served instance.
     let instance = EntityId("topic:instance".into());
-    let mut naming = NewFact::about(
+    let mut naming = build_new_fact(
         instance,
         "who the operator is",
         jiff::civil::Date::constant(2026, 3, 4),
@@ -500,7 +501,7 @@ async fn work_with_status(served: &Served, handle: &str, name: &str, status: &st
         .expect("add")
         .written()
         .expect("not blocked");
-    let mut fact = NewFact::about(
+    let mut fact = build_new_fact(
         EntityId(handle.into()),
         "where it stands",
         jiff::civil::Date::constant(2026, 3, 5),
@@ -682,7 +683,7 @@ async fn unstable_a_recall_never_returns_a_run_and_still_reads_a_card_beside_it(
 
 /// A key set on a work item in a claim of its own, after the status.
 async fn set_key(served: &Served, handle: &str, key: &str, value: &str) {
-    let mut fact = NewFact::about(
+    let mut fact = build_new_fact(
         EntityId(handle.into()),
         "a later write",
         jiff::civil::Date::constant(2026, 3, 6),
@@ -1293,17 +1294,16 @@ async fn leave_replacing(
 ) -> jojobot_domain::mailbox::MessageId {
     served
         .mailboxes
-        .post_message(jojobot_domain::mailbox::NewMessage {
-            mailbox: jojobot_domain::mailbox::MailboxName(bot.into()),
-            body: "A body no counts read may carry.".into(),
-            subject: Some("A subject no counts read may carry".into()),
-            sender: "jojobot".into(),
-            sent_at: sent_at.parse().expect("a moment"),
-            in_reply_to: None,
-            supersedes,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-        })
+        .post_message(
+            build_new_message(
+                jojobot_domain::mailbox::MailboxName(bot.into()),
+                "A body no counts read may carry.",
+                "jojobot",
+                sent_at.parse().expect("a moment"),
+            )
+            .with_subject(Some("A subject no counts read may carry".into()))
+            .with_supersedes(supersedes),
+        )
         .await
         .expect("the post lands")
         .written()

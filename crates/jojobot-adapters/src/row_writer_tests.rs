@@ -3,6 +3,7 @@ use crate::testing::log_harness::LogHarness;
 use crate::writer::Writer;
 use jiff::civil::date;
 use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity, NewFact};
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 struct World {
@@ -33,7 +34,7 @@ async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
         world.add(handle, name).await;
     }
     let fact = |handle: &str, value: &str| {
-        let mut fact = NewFact::about(id(handle), "a key write", date(2026, 4, 19));
+        let mut fact = build_new_fact(id(handle), "a key write", date(2026, 4, 19));
         fact.fields = [("k".to_string(), value.to_string())].into();
         fact.sets = ["k".to_string()].into();
         fact
@@ -192,7 +193,7 @@ async fn a_rewrite_unstars_a_claim_the_job_route_starred() {
     world.add("bot:lisa", "Lisa").await;
     let mut addresses = Vec::new();
     for content in ["rule one", "rule two", "rule three"] {
-        let mut rule = NewFact::about(id("bot:lisa"), content, date(2026, 4, 19));
+        let mut rule = build_new_fact(id("bot:lisa"), content, date(2026, 4, 19));
         rule.fields = [("starred".to_string(), "true".to_string())].into();
         addresses.push(world.capture(rule, true).await.address());
     }
@@ -214,10 +215,8 @@ async fn a_rewrite_unstars_a_claim_the_job_route_starred() {
             memory
                 .update_fact(
                     &first,
-                    jojobot_domain::memory::FactPatch {
-                        fields: [("starred".to_string(), "false".to_string())].into(),
-                        ..Default::default()
-                    },
+                    build_fact_patch()
+                        .with_fields([("starred".to_string(), "false".to_string())].into()),
                     &id("bot:lisa"),
                 )
                 .await
@@ -240,7 +239,7 @@ async fn a_rewrite_after_a_merge_revises_the_moved_claim_and_not_the_survivors()
     world.add("person:bart", "Bart").await;
     let folded = world
         .capture(
-            NewFact::about(
+            build_new_fact(
                 id("person:bart"),
                 "the folded thing's claim",
                 date(2026, 4, 19),
@@ -250,7 +249,7 @@ async fn a_rewrite_after_a_merge_revises_the_moved_claim_and_not_the_survivors()
         .await;
     let own = world
         .capture(
-            NewFact::about(
+            build_new_fact(
                 id("person:homer"),
                 "the survivor's own claim",
                 date(2026, 4, 19),
@@ -290,10 +289,7 @@ async fn a_rewrite_after_a_merge_revises_the_moved_claim_and_not_the_survivors()
             memory
                 .update_fact(
                     &moved,
-                    jojobot_domain::memory::FactPatch {
-                        content: Some("the moved claim, rewritten".to_string()),
-                        ..Default::default()
-                    },
+                    build_fact_patch().with_content(Some("the moved claim, rewritten".to_string())),
                     &caller,
                 )
                 .await

@@ -3,9 +3,8 @@
 //! the verbs above refuse it, is a rewrite like any other key: only the session
 //! that wrote the words rewrites them.
 
-use crate::memory::{
-    EntityId, Fact, FactId, FactPatch, MemoryError, Provenance, Standing, settle_rewrite,
-};
+use crate::memory::{EntityId, Fact, FactId, MemoryError, Provenance, Standing, settle_rewrite};
+use crate::testing::*;
 
 /// A testimony section of a document, written by session `a`: the claim the gate reads.
 fn a_testimony_section() -> Fact {
@@ -15,18 +14,16 @@ fn a_testimony_section() -> Fact {
 /// A testimony section whose edges are `edges`.
 fn a_testimony_section_with(edges: &str) -> Fact {
     let document = EntityId("document:homer".into());
-    Fact {
-        sets: ["edges".to_string()].into_iter().collect(),
-        provenance: Provenance::Testimony,
-        standing: Standing::Settled,
-        fields: [("edges".to_string(), edges.to_string())].into(),
-        ..Fact::about(
-            FactId("f1".into()),
-            document,
-            "## Opening",
-            jiff::civil::date(2026, 10, 21),
-        )
-    }
+    build_fact(
+        FactId("f1".into()),
+        document,
+        "## Opening",
+        jiff::civil::date(2026, 10, 21),
+    )
+    .with_sets(["edges".to_string()].into_iter().collect())
+    .with_provenance(Provenance::Testimony)
+    .with_standing(Standing::Settled)
+    .with_fields([("edges".to_string(), edges.to_string())].into())
 }
 
 /// **Another session's `edges` on a testimony section is a rewrite, and refused;
@@ -35,10 +32,10 @@ fn a_testimony_section_with(edges: &str) -> Fact {
 #[test]
 fn another_sessions_edges_on_a_testimony_section_are_a_rewrite() {
     let section = a_testimony_section();
-    let patch_from = |session: &str| FactPatch {
-        fields: [("edges".to_string(), ";;\\n\\n\\u{49};".to_string())].into(),
-        session: Some(session.into()),
-        ..FactPatch::default()
+    let patch_from = |session: &str| {
+        build_fact_patch()
+            .with_fields([("edges".to_string(), ";;\\n\\n\\u{49};".to_string())].into())
+            .with_session(Some(session.into()))
     };
     let refused = settle_rewrite(
         &section.address(),
@@ -73,11 +70,9 @@ fn another_sessions_blank_lead_on_a_testimony_section_is_a_seam_and_passes() {
         settle_rewrite(
             &section.address(),
             &section,
-            FactPatch {
-                fields: [("edges".to_string(), edges.to_string())].into(),
-                session: Some("b".into()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_fields([("edges".to_string(), edges.to_string())].into())
+                .with_session(Some("b".into())),
             Some("a"),
             &[],
         )
@@ -113,11 +108,9 @@ fn another_sessions_patch_over_a_lead_that_holds_a_character_is_a_rewrite() {
         settle_rewrite(
             &section.address(),
             &section,
-            FactPatch {
-                fields: [("edges".to_string(), "\\n\\n;;\\n\\n;".to_string())].into(),
-                session: Some("b".into()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_fields([("edges".to_string(), "\\n\\n;;\\n\\n;".to_string())].into())
+                .with_session(Some("b".into())),
             Some("a"),
             &[],
         )

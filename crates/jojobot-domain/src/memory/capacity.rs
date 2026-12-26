@@ -267,23 +267,22 @@ pub fn fits(limit: usize, held: usize, adding: usize, borrow: bool) -> Fits {
 mod tests {
     use super::*;
     use crate::memory::{Edge, EdgeShape, FactId, Provenance, Standing};
+    use crate::testing::*;
 
     fn handle() -> EntityId {
         EntityId("thread:milhouse-moves".into())
     }
 
     fn record(local: &str, status: FactStatus) -> Fact {
-        Fact {
-            provenance: Provenance::Testimony,
-            standing: Standing::Settled,
-            status,
-            ..Fact::about(
-                FactId(local.into()),
-                handle(),
-                format!("record {local}"),
-                jiff::civil::date(2026, 10, 16),
-            )
-        }
+        build_fact(
+            FactId(local.into()),
+            handle(),
+            format!("record {local}"),
+            jiff::civil::date(2026, 10, 16),
+        )
+        .with_provenance(Provenance::Testimony)
+        .with_standing(Standing::Settled)
+        .with_status(status)
     }
 
     fn active(count: usize) -> Vec<Fact> {

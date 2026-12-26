@@ -1,6 +1,7 @@
 use super::base::read_back;
 use super::support::{add, capture, other_caller};
 use super::*;
+use crate::testing::*;
 
 /// **A rhythm is a noun of its own, and it is refused without a parent.**
 ///
@@ -80,13 +81,15 @@ pub async fn own_fields_stay_while_settings_and_computed_keys_reach(store: &LogM
     };
     let claim = capture(
         store,
-        NewFact {
-            fields: pairs(&[("own_key", "o"), ("set_key", "s"), ("computed_key", "c")]),
-            sets: named(&["set_key"]),
-            derived: named(&["computed_key"]),
-            session: Some("session-stays".to_string()),
-            ..NewFact::about(thing.clone(), "three keys, three ways", date(2026, 9, 1))
-        },
+        build_new_fact(thing.clone(), "three keys, three ways", date(2026, 9, 1))
+            .with_fields(pairs(&[
+                ("own_key", "o"),
+                ("set_key", "s"),
+                ("computed_key", "c"),
+            ]))
+            .with_sets(named(&["set_key"]))
+            .with_derived(named(&["computed_key"]))
+            .with_session(Some("session-stays".to_string())),
     )
     .await;
     let held = store.fields(&thing).await.expect("fields read");
@@ -110,12 +113,10 @@ pub async fn own_fields_stay_while_settings_and_computed_keys_reach(store: &LogM
     store
         .update_fact(
             &claim.address(),
-            FactPatch {
-                fields: pairs(&[("own_key", "o2"), ("computed_key", "c2")]),
-                derived: named(&["computed_key"]),
-                session: Some("session-stays".to_string()),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_fields(pairs(&[("own_key", "o2"), ("computed_key", "c2")]))
+                .with_derived(named(&["computed_key"]))
+                .with_session(Some("session-stays".to_string())),
             &other_caller(),
         )
         .await
@@ -157,16 +158,14 @@ pub async fn a_document_split_into_sections_joins_back_to_the_bytes_put(store: &
     for (section, order) in sections.iter().zip(&orders) {
         capture(
             store,
-            NewFact {
-                details: (!section.body.is_empty()).then(|| section.body.clone()),
-                fields: document::record_fields(section, order),
-                session: Some("session-document".to_string()),
-                ..NewFact::about(
-                    subject.clone(),
-                    section.first_line.clone(),
-                    date(2026, 10, 11),
-                )
-            },
+            build_new_fact(
+                subject.clone(),
+                section.first_line.clone(),
+                date(2026, 10, 11),
+            )
+            .with_details((!section.body.is_empty()).then(|| section.body.clone()))
+            .with_fields(document::record_fields(section, order))
+            .with_session(Some("session-document".to_string())),
         )
         .await;
     }

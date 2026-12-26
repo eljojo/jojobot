@@ -9,6 +9,7 @@
 use super::support::{capture, ensure, state};
 use super::*;
 use crate::memory::{Edge, EdgeShape, THOUGHT_CAPACITY};
+use crate::testing::*;
 
 /// **The archive a drop writes names the run and the bot of the capture that
 /// named it.** Paired with the thought's first write, which names the run that
@@ -21,42 +22,37 @@ pub async fn a_dropped_thought_is_archived_by_the_session_that_captured(store: &
     ensure(store, &object).await;
     capture(
         store,
-        state(NewFact {
-            fields: [(THOUGHT_CAPACITY.to_string(), "2".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), "capacity is two", date(2026, 10, 8))
-        }),
+        state(
+            build_new_fact(bot.clone(), "capacity is two", date(2026, 10, 8)).with_fields(
+                [(THOUGHT_CAPACITY.to_string(), "2".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     let kept = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-            session: Some("session-wrote".to_string()),
-            written_by_bot: Some(bot.clone()),
-            ..NewFact::about(bot.clone(), "the first thought", date(2026, 10, 8))
-        },
+        build_new_fact(bot.clone(), "the first thought", date(2026, 10, 8))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone())))
+            .with_session(Some("session-wrote".to_string()))
+            .with_written_by_bot(Some(bot.clone())),
     )
     .await;
     capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-            ..NewFact::about(bot.clone(), "the second thought", date(2026, 10, 8))
-        },
+        build_new_fact(bot.clone(), "the second thought", date(2026, 10, 8))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone()))),
     )
     .await;
     capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-            drop: Some(kept.address()),
-            drop_because: Some("the third thought replaces it".into()),
-            session: Some("session-dropped".to_string()),
-            written_by_bot: Some(bot.clone()),
-            ..NewFact::about(bot.clone(), "the third thought", date(2026, 10, 9))
-        },
+        build_new_fact(bot.clone(), "the third thought", date(2026, 10, 9))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone())))
+            .with_drop(Some(kept.address()))
+            .with_drop_because(Some("the third thought replaces it".into()))
+            .with_session(Some("session-dropped".to_string()))
+            .with_written_by_bot(Some(bot.clone())),
     )
     .await;
 

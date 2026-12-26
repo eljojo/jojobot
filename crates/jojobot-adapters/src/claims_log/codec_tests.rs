@@ -1,3 +1,4 @@
+use jojobot_domain::testing::*;
 use std::collections::BTreeMap;
 
 use jiff::civil::date;
@@ -55,35 +56,30 @@ fn snapshot() -> ObjectSnapshot {
 }
 
 fn claim() -> ClaimBody {
-    ClaimBody {
-        label: "f1".into(),
-        home: object("k1"),
-        content: "likes donuts".into(),
-        details: Some("since the wedding".into()),
-        provenance: Provenance::Testimony,
-        standing: Standing::Settled,
-        status: FactStatus::Active,
-        recorded_at: date(2026, 11, 5),
-        attributes: ClaimAttributes {
+    build_claim_body("f1", object("k1"), "likes donuts", date(2026, 11, 5))
+        .with_details(Some("since the wedding".into()))
+        .with_provenance(Provenance::Testimony)
+        .with_standing(Standing::Settled)
+        .with_status(FactStatus::Active)
+        .with_attributes(ClaimAttributes {
             happened_at: Some(date(2026, 11, 1)),
             happened_through: Some(date(2026, 11, 2)),
             stale_after: Some(date(2026, 12, 1)),
-        },
-        edge: Some(("about".into(), object("k2"))),
-        derived_from: Some(record("r0")),
-        refs: vec![object("k3")],
-        stands_for: vec![record("r9")],
-        receipt: Some(Receipt::Confirmed {
+        })
+        .with_edge(Some(("about".into(), object("k2"))))
+        .with_derived_from(Some(record("r0")))
+        .with_refs(vec![object("k3")])
+        .with_stands_for(vec![record("r9")])
+        .with_receipt(Some(Receipt::Confirmed {
             on: date(2026, 11, 5),
             at: "message m1".into(),
-        }),
-        app: Some(AppStamp {
+        }))
+        .with_app(Some(AppStamp {
             app: "watchbot".into(),
             grant: "write".into(),
             received_at: "2026-11-05T01:00:00Z".into(),
-        }),
-        inserted_at: "2026-11-05T01:00:00Z".parse().ok(),
-    }
+        }))
+        .with_inserted_at("2026-11-05T01:00:00Z".parse().ok())
 }
 
 fn declaration() -> DeclaredType {
@@ -390,12 +386,10 @@ fn every_kind_of_claims_event_round_trips_with_its_envelope() {
 #[test]
 fn text_bytes_in_claim_events_keep_the_words_and_provenance() {
     for provenance in [Provenance::Testimony, Provenance::Inference] {
-        let claim = ClaimBody {
-            content: r#"a|b café ❓ and c:\dir\file with a trailing \"#.into(),
-            details: Some("First.\n\n    indented\r\nLast. \"quoted\" \\".into()),
-            provenance,
-            ..claim()
-        };
+        let claim = claim()
+            .with_content(r#"a|b café ❓ and c:\dir\file with a trailing \"#.into())
+            .with_details(Some("First.\n\n    indented\r\nLast. \"quoted\" \\".into()))
+            .with_provenance(provenance);
         for payload in [
             ClaimEvent::RecordCreated {
                 record: record("r1"),
@@ -729,7 +723,7 @@ fn every_claim_event_variant_is_a_shape_of_its_own_on_the_wire() {
 /// `recorded_at` and `edge`, each once.
 #[test]
 fn a_stored_claim_keeps_its_key_order_and_spells_an_unset_value_null() {
-    let bare = ClaimBody::about("f1", object("k1"), "likes donuts", date(2026, 11, 5));
+    let bare = build_claim_body("f1", object("k1"), "likes donuts", date(2026, 11, 5));
     let bytes = encode(&enveloped(ClaimEvent::RecordCreated {
         record: record("r1"),
         claim: bare,

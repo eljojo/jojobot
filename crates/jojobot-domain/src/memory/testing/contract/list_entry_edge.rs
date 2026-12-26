@@ -6,6 +6,7 @@
 use super::support::{capture, ensure};
 use super::*;
 use crate::memory::{document, entries};
+use crate::testing::*;
 
 /// A list and two things to name, written the way `capture` writes an entry:
 /// the claim carries an order key the server minted.
@@ -22,14 +23,14 @@ async fn a_list_and_two_things(store: &LogMemory) -> (EntityId, EntityId, Entity
 async fn an_entry(store: &LogMemory, list: &EntityId, words: &str, edge: Option<Edge>) -> Fact {
     capture(
         store,
-        NewFact {
-            provenance: Provenance::Testimony,
-            fields: [(document::ORDER.to_string(), "m".to_string())]
-                .into_iter()
-                .collect(),
-            edge,
-            ..NewFact::about(list.clone(), words, date(2026, 11, 2))
-        },
+        build_new_fact(list.clone(), words, date(2026, 11, 2))
+            .with_provenance(Provenance::Testimony)
+            .with_fields(
+                [(document::ORDER.to_string(), "m".to_string())]
+                    .into_iter()
+                    .collect(),
+            )
+            .with_edge(edge),
     )
     .await
 }
@@ -83,7 +84,7 @@ pub async fn a_claim_that_is_not_a_list_entry_draws_no_edge_from_its_words(store
     let (_, first, second) = a_list_and_two_things(store).await;
     let written = capture(
         store,
-        NewFact::about(
+        build_new_fact(
             second.clone(),
             format!("waits on @{}", first.as_str()),
             date(2026, 11, 2),

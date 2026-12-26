@@ -185,6 +185,7 @@ mod tests {
     use super::super::BootSize;
     use super::*;
     use crate::request::context::Context;
+    use crate::testing::*;
 
     fn measured(
         job: &CaptureJob,
@@ -211,7 +212,7 @@ mod tests {
     }
 
     fn fact() -> NewFact {
-        let mut fact = NewFact::about(
+        let mut fact = build_new_fact(
             crate::memory::EntityId("person:homer".into()),
             "a claim",
             jiff::civil::date(2026, 4, 19),

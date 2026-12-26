@@ -13,6 +13,7 @@
 //! The bots that lived through one are written into the store under the server,
 //! as a store an older build filled holds them.
 
+use jojobot_domain::testing::*;
 use serde_json::{Value, json};
 
 use super::box_as;
@@ -421,8 +422,8 @@ async fn told_ids(session: &Session, handle: &str) -> Vec<String> {
 /// build would hold it, and let the story see the change as a restart would. `what`
 /// names the setup in the message of the failure.
 async fn set_told_underneath(story: &Story, bot: &str, told: &[String], what: &str) {
+    use jojobot_domain::memory::EntityId;
     use jojobot_domain::memory::review::is_release_notes_record;
-    use jojobot_domain::memory::{EntityId, FactPatch};
     let handle = EntityId(bot.into());
     let memory = story.writes();
     let reads = story.reads();
@@ -435,11 +436,9 @@ async fn set_told_underneath(story: &Story, bot: &str, told: &[String], what: &s
     memory
         .update_fact(
             &ledger.address(),
-            FactPatch {
-                fields: [("release_notes_told".to_string(), told.join(", "))].into(),
-                sets: ["release_notes_told".to_string()].into(),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_fields([("release_notes_told".to_string(), told.join(", "))].into())
+                .with_sets(["release_notes_told".to_string()].into()),
             &handle,
         )
         .await

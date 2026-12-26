@@ -17,6 +17,7 @@
 use super::support::{add, capture, computed, computed_patch, ensure};
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 /// A role object for one case, and the bot it is the child of. Each case has
 /// its own pair, so no case reads another's lease.
@@ -110,22 +111,22 @@ pub async fn a_second_capture_racing_the_first_is_refused(store: &LogMemory) {
 
     capture(
         store,
-        computed(NewFact {
-            fields: role_fields("delta", now),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
+        computed(
+            build_new_fact(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+                .with_fields(role_fields("delta", now)),
+        ),
     )
     .await;
 
     let refused = store
-        .capture(computed(NewFact {
-            fields: role_fields("epsilon", now),
-            ..NewFact::about(
+        .capture(computed(
+            build_new_fact(
                 seat.role.clone(),
                 "epsilon claims the role too",
                 date(2026, 7, 1),
             )
-        }))
+            .with_fields(role_fields("epsilon", now)),
+        ))
         .await;
     assert!(
         matches!(
@@ -171,22 +172,22 @@ pub async fn two_concurrent_captures_race_and_exactly_one_wins(store: &LogMemory
     let now = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
 
     let (a, b) = tokio::join!(
-        store.capture(computed(NewFact {
-            fields: role_fields("delta", now),
-            ..NewFact::about(
+        store.capture(computed(
+            build_new_fact(
                 seat.role.clone(),
                 "delta races for the role",
                 date(2026, 7, 1)
             )
-        })),
-        store.capture(computed(NewFact {
-            fields: role_fields("epsilon", now),
-            ..NewFact::about(
+            .with_fields(role_fields("delta", now))
+        )),
+        store.capture(computed(
+            build_new_fact(
                 seat.role.clone(),
                 "epsilon races for the role",
                 date(2026, 7, 1)
             )
-        })),
+            .with_fields(role_fields("epsilon", now))
+        )),
     );
     let a_won = matches!(a, Ok(Guarded::Written(_)));
     let b_won = matches!(b, Ok(Guarded::Written(_)));
@@ -231,11 +232,11 @@ pub async fn many_renewals_leave_the_lease_moment_at_one_write(store: &LogMemory
         + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
-        computed(NewFact {
-            fields: role_fields("delta", t0),
-            session: Some("delta".into()),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
+        computed(
+            build_new_fact(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+                .with_fields(role_fields("delta", t0))
+                .with_session(Some("delta".into())),
+        ),
     )
     .await;
 
@@ -245,15 +246,15 @@ pub async fn many_renewals_leave_the_lease_moment_at_one_write(store: &LogMemory
         let renewed = store
             .update_fact(
                 &claimed.address(),
-                computed_patch(FactPatch {
-                    fields: role_fields("delta", last),
-                    role_move: Some(crate::session::RoleMove {
-                        kind: crate::session::RoleMoveKind::Renew,
-                        role: seat.name.clone(),
-                        claimant: "delta".to_string(),
-                    }),
-                    ..FactPatch::default()
-                }),
+                computed_patch(
+                    build_fact_patch()
+                        .with_fields(role_fields("delta", last))
+                        .with_role_move(Some(crate::session::RoleMove {
+                            kind: crate::session::RoleMoveKind::Renew,
+                            role: seat.name.clone(),
+                            claimant: "delta".to_string(),
+                        })),
+                ),
                 &seat.bot,
             )
             .await;
@@ -308,11 +309,11 @@ pub async fn many_renewals_leave_the_lease_moment_at_one_write(store: &LogMemory
     // The renewed moment is the lease: a rival one second past the ORIGINAL
     // lease is refused, and one second past the renewed lease is granted.
     let rival = |at| {
-        computed_patch(FactPatch {
-            fields: role_fields("epsilon", at),
-            session: Some("epsilon".into()),
-            ..FactPatch::default()
-        })
+        computed_patch(
+            build_fact_patch()
+                .with_fields(role_fields("epsilon", at))
+                .with_session(Some("epsilon".into())),
+        )
     };
     let inside = t0 + crate::session::LEASE_FRESHNESS + jiff::SignedDuration::from_secs(1);
     let refused = store
@@ -351,10 +352,10 @@ pub async fn a_renewals_moment_ages_as_the_renewal(store: &LogMemory) {
     let t0 = "2026-07-01T00:00:00Z".parse::<jiff::Timestamp>().unwrap();
     let claimed = capture(
         store,
-        computed(NewFact {
-            fields: role_fields("delta", t0),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
+        computed(
+            build_new_fact(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+                .with_fields(role_fields("delta", t0)),
+        ),
     )
     .await;
     let before = store
@@ -376,15 +377,18 @@ pub async fn a_renewals_moment_ages_as_the_renewal(store: &LogMemory) {
     let renewed = store
         .update_fact(
             &claimed.address(),
-            computed_patch(FactPatch {
-                fields: role_fields("delta", t0 + jiff::SignedDuration::from_mins(5)),
-                role_move: Some(crate::session::RoleMove {
-                    kind: crate::session::RoleMoveKind::Renew,
-                    role: seat.name.clone(),
-                    claimant: "delta".to_string(),
-                }),
-                ..FactPatch::default()
-            }),
+            computed_patch(
+                build_fact_patch()
+                    .with_fields(role_fields(
+                        "delta",
+                        t0 + jiff::SignedDuration::from_mins(5),
+                    ))
+                    .with_role_move(Some(crate::session::RoleMove {
+                        kind: crate::session::RoleMoveKind::Renew,
+                        role: seat.name.clone(),
+                        claimant: "delta".to_string(),
+                    })),
+            ),
             &seat.bot,
         )
         .await;
@@ -434,25 +438,27 @@ pub async fn only_a_renewals_moment_stays_off_the_claims_writes(store: &LogMemor
     let t0 = "2026-07-01T00:00:00Z".parse::<jiff::Timestamp>().unwrap();
     let claimed = capture(
         store,
-        computed(NewFact {
-            fields: role_fields("delta", t0),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
+        computed(
+            build_new_fact(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+                .with_fields(role_fields("delta", t0)),
+        ),
     )
     .await;
 
     for agent in ["first-agent", "second-agent"] {
         let wrote = store
-            .capture(computed(NewFact {
-                fields: [("agent".to_string(), agent.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(
+            .capture(computed(
+                build_new_fact(
                     seat.role.clone(),
                     "the line records its agent",
                     date(2026, 7, 1),
                 )
-            }))
+                .with_fields(
+                    [("agent".to_string(), agent.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ))
             .await;
         assert!(matches!(wrote, Ok(Guarded::Written(_))), "{wrote:?}");
     }
@@ -480,17 +486,19 @@ pub async fn only_a_renewals_moment_stays_off_the_claims_writes(store: &LogMemor
     let released = store
         .update_fact(
             &claimed.address(),
-            computed_patch(FactPatch {
-                fields: [(
-                    crate::session::ROLE_CLAIMED_AT.to_string(),
-                    jiff::Timestamp::UNIX_EPOCH.to_string(),
-                )]
-                .into_iter()
-                .collect(),
-                clear_fields: vec![crate::session::ROLE_HOLDER.to_string()],
-                role_move: move_of(crate::session::RoleMoveKind::Release),
-                ..FactPatch::default()
-            }),
+            computed_patch(
+                build_fact_patch()
+                    .with_fields(
+                        [(
+                            crate::session::ROLE_CLAIMED_AT.to_string(),
+                            jiff::Timestamp::UNIX_EPOCH.to_string(),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    )
+                    .with_clear_fields(vec![crate::session::ROLE_HOLDER.to_string()])
+                    .with_role_move(move_of(crate::session::RoleMoveKind::Release)),
+            ),
             &seat.bot,
         )
         .await;
@@ -498,10 +506,10 @@ pub async fn only_a_renewals_moment_stays_off_the_claims_writes(store: &LogMemor
     let taken = store
         .update_fact(
             &claimed.address(),
-            computed_patch(FactPatch {
-                fields: role_fields("epsilon", t0 + jiff::SignedDuration::from_mins(1)),
-                ..FactPatch::default()
-            }),
+            computed_patch(build_fact_patch().with_fields(role_fields(
+                "epsilon",
+                t0 + jiff::SignedDuration::from_mins(1),
+            ))),
             &seat.bot,
         )
         .await;
@@ -550,27 +558,30 @@ pub async fn a_renewal_that_carries_more_than_the_lease_is_applied_whole(store: 
         + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
-        computed(NewFact {
-            fields: role_fields("delta", t0),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
+        computed(
+            build_new_fact(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+                .with_fields(role_fields("delta", t0)),
+        ),
     )
     .await;
     let renewing = |at, extra: FactPatch| {
-        computed_patch(FactPatch {
-            fields: role_fields("delta", at)
-                .into_iter()
-                .chain(extra.fields.clone())
-                .collect(),
-            role_move: Some(crate::session::RoleMove {
-                kind: crate::session::RoleMoveKind::Renew,
-                role: seat.name.clone(),
-                claimant: "delta".to_string(),
-            }),
-            ..extra
-        })
+        computed_patch(
+            extra
+                .clone()
+                .with_fields(
+                    role_fields("delta", at)
+                        .into_iter()
+                        .chain(extra.fields.clone())
+                        .collect(),
+                )
+                .with_role_move(Some(crate::session::RoleMove {
+                    kind: crate::session::RoleMoveKind::Renew,
+                    role: seat.name.clone(),
+                    claimant: "delta".to_string(),
+                })),
+        )
     };
-    let plain = FactPatch::default();
+    let plain = build_fact_patch();
 
     // The claim's own words ride in the renewal.
     let at = t0 + jiff::SignedDuration::from_mins(5);
@@ -579,10 +590,9 @@ pub async fn a_renewal_that_carries_more_than_the_lease_is_applied_whole(store: 
             &claimed.address(),
             renewing(
                 at,
-                FactPatch {
-                    details: Some("renewed with a note".to_string()),
-                    ..plain.clone()
-                },
+                plain
+                    .clone()
+                    .with_details(Some("renewed with a note".to_string())),
             ),
             &seat.bot,
         )
@@ -609,12 +619,13 @@ pub async fn a_renewal_that_carries_more_than_the_lease_is_applied_whole(store: 
             &claimed.address(),
             renewing(
                 at,
-                computed_patch(FactPatch {
-                    fields: [("agent".to_string(), "an-agent-id".to_string())]
-                        .into_iter()
-                        .collect(),
-                    ..plain.clone()
-                }),
+                computed_patch(
+                    plain.clone().with_fields(
+                        [("agent".to_string(), "an-agent-id".to_string())]
+                            .into_iter()
+                            .collect(),
+                    ),
+                ),
             ),
             &seat.bot,
         )
@@ -693,10 +704,10 @@ pub async fn a_renewal_writes_the_lease_to_its_heartbeat_home<H: LeaseHeartbeat>
         + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
-        computed(NewFact {
-            fields: role_fields("delta", t0),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
+        computed(
+            build_new_fact(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+                .with_fields(role_fields("delta", t0)),
+        ),
     )
     .await;
     assert_eq!(
@@ -709,15 +720,15 @@ pub async fn a_renewal_writes_the_lease_to_its_heartbeat_home<H: LeaseHeartbeat>
         let renewed = store
             .update_fact(
                 &claimed.address(),
-                computed_patch(FactPatch {
-                    fields: role_fields("delta", moment),
-                    role_move: Some(crate::session::RoleMove {
-                        kind: crate::session::RoleMoveKind::Renew,
-                        role: seat.name.clone(),
-                        claimant: "delta".to_string(),
-                    }),
-                    ..FactPatch::default()
-                }),
+                computed_patch(
+                    build_fact_patch()
+                        .with_fields(role_fields("delta", moment))
+                        .with_role_move(Some(crate::session::RoleMove {
+                            kind: crate::session::RoleMoveKind::Renew,
+                            role: seat.name.clone(),
+                            claimant: "delta".to_string(),
+                        })),
+                ),
                 &seat.bot,
             )
             .await;
@@ -764,10 +775,10 @@ pub async fn the_heartbeat_home_follows_a_plain_renewal_a_release_and_a_new_clai
         + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
-        computed(NewFact {
-            fields: role_fields("delta", t0),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
+        computed(
+            build_new_fact(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+                .with_fields(role_fields("delta", t0)),
+        ),
     )
     .await;
     let move_of = |kind| {
@@ -783,11 +794,11 @@ pub async fn the_heartbeat_home_follows_a_plain_renewal_a_release_and_a_new_clai
     let plain = store
         .update_fact(
             &claimed.address(),
-            computed_patch(FactPatch {
-                fields: role_fields("delta", plain_at),
-                role_move: move_of(crate::session::RoleMoveKind::Renew),
-                ..FactPatch::default()
-            }),
+            computed_patch(
+                build_fact_patch()
+                    .with_fields(role_fields("delta", plain_at))
+                    .with_role_move(move_of(crate::session::RoleMoveKind::Renew)),
+            ),
             &seat.bot,
         )
         .await;
@@ -806,12 +817,12 @@ pub async fn the_heartbeat_home_follows_a_plain_renewal_a_release_and_a_new_clai
     let noted = store
         .update_fact(
             &claimed.address(),
-            computed_patch(FactPatch {
-                fields: role_fields("delta", noted_at),
-                details: Some("renewed with a note".to_string()),
-                role_move: move_of(crate::session::RoleMoveKind::Renew),
-                ..FactPatch::default()
-            }),
+            computed_patch(
+                build_fact_patch()
+                    .with_fields(role_fields("delta", noted_at))
+                    .with_details(Some("renewed with a note".to_string()))
+                    .with_role_move(move_of(crate::session::RoleMoveKind::Renew)),
+            ),
             &seat.bot,
         )
         .await;
@@ -911,10 +922,10 @@ pub async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was<H:
         + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
-        computed(NewFact {
-            fields: role_fields("delta", t0),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
+        computed(
+            build_new_fact(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+                .with_fields(role_fields("delta", t0)),
+        ),
     )
     .await;
     let move_of = |kind| {
@@ -928,11 +939,11 @@ pub async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was<H:
     store
         .update_fact(
             &claimed.address(),
-            computed_patch(FactPatch {
-                fields: role_fields("delta", kept_at),
-                role_move: move_of(crate::session::RoleMoveKind::Renew),
-                ..FactPatch::default()
-            }),
+            computed_patch(
+                build_fact_patch()
+                    .with_fields(role_fields("delta", kept_at))
+                    .with_role_move(move_of(crate::session::RoleMoveKind::Renew)),
+            ),
             &seat.bot,
         )
         .await
@@ -946,16 +957,21 @@ pub async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was<H:
         EntityId("thing:contract-order-no-subject".to_string()),
         FactId("f1".to_string()),
     );
-    let refused_renewal = engine_job(store.update_fact(
-        &claimed.address(),
-        computed_patch(FactPatch {
-            fields: role_fields("delta", t0 + jiff::SignedDuration::from_mins(10)),
-            derived_from: Some(nothing.clone()),
-            role_move: move_of(crate::session::RoleMoveKind::Renew),
-            ..FactPatch::default()
-        }),
-        &seat.bot,
-    ))
+    let refused_renewal = engine_job(
+        store.update_fact(
+            &claimed.address(),
+            computed_patch(
+                build_fact_patch()
+                    .with_fields(role_fields(
+                        "delta",
+                        t0 + jiff::SignedDuration::from_mins(10),
+                    ))
+                    .with_derived_from(Some(nothing.clone()))
+                    .with_role_move(move_of(crate::session::RoleMoveKind::Renew)),
+            ),
+            &seat.bot,
+        ),
+    )
     .await;
     assert!(
         matches!(&refused_renewal, Err(MemoryError::UnknownEntity { attempted, .. })
@@ -971,18 +987,20 @@ pub async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was<H:
     let refused_release = engine_job(
         store.update_fact(
             &claimed.address(),
-            computed_patch(FactPatch {
-                fields: [(
-                    crate::session::ROLE_CLAIMED_AT.to_string(),
-                    jiff::Timestamp::UNIX_EPOCH.to_string(),
-                )]
-                .into_iter()
-                .collect(),
-                clear_fields: vec![crate::session::ROLE_HOLDER.to_string()],
-                derived_from: Some(nothing),
-                role_move: move_of(crate::session::RoleMoveKind::Release),
-                ..FactPatch::default()
-            }),
+            computed_patch(
+                build_fact_patch()
+                    .with_fields(
+                        [(
+                            crate::session::ROLE_CLAIMED_AT.to_string(),
+                            jiff::Timestamp::UNIX_EPOCH.to_string(),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    )
+                    .with_clear_fields(vec![crate::session::ROLE_HOLDER.to_string()])
+                    .with_derived_from(Some(nothing))
+                    .with_role_move(move_of(crate::session::RoleMoveKind::Release)),
+            ),
             &seat.bot,
         ),
     )
@@ -1030,25 +1048,25 @@ pub async fn a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was<H: Le
         + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
-        computed(NewFact {
-            fields: role_fields("delta", t0),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
+        computed(
+            build_new_fact(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+                .with_fields(role_fields("delta", t0)),
+        ),
     )
     .await;
     let kept_at = t0 + jiff::SignedDuration::from_mins(5);
     let renewed = store
         .update_fact(
             &claimed.address(),
-            computed_patch(FactPatch {
-                fields: role_fields("delta", kept_at),
-                role_move: Some(crate::session::RoleMove {
-                    kind: crate::session::RoleMoveKind::Renew,
-                    role: seat.name.clone(),
-                    claimant: "delta".to_string(),
-                }),
-                ..FactPatch::default()
-            }),
+            computed_patch(
+                build_fact_patch()
+                    .with_fields(role_fields("delta", kept_at))
+                    .with_role_move(Some(crate::session::RoleMove {
+                        kind: crate::session::RoleMoveKind::Renew,
+                        role: seat.name.clone(),
+                        claimant: "delta".to_string(),
+                    })),
+            ),
             &seat.bot,
         )
         .await;
@@ -1061,10 +1079,7 @@ pub async fn a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was<H: Le
         Some(kept_at.to_string())
     );
     let fields_kept = folded_fields_of(store, &seat.role).await;
-    let renamed = |name: &str| EntityPatch {
-        name: Some(name.into()),
-        ..Default::default()
-    };
+    let renamed = |name: &str| build_entity_patch().with_name(Some(name.into()));
 
     // The control: the same act with a valid companion claim lands, so a refusal that
     // leaves the home and the name is a rollback and not an act that never ran.
@@ -1072,7 +1087,7 @@ pub async fn a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was<H: Le
         .update_entity_with_claim(
             &seat.role,
             renamed("First"),
-            NewFact::about(
+            build_new_fact(
                 seat.role.clone(),
                 "a note beside the edit",
                 date(2026, 7, 1),
@@ -1097,10 +1112,8 @@ pub async fn a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was<H: Le
         .update_entity_with_claim(
             &seat.role,
             renamed("Second"),
-            NewFact {
-                derived_from: Some(nothing),
-                ..NewFact::about(seat.role.clone(), "a note naming nothing", date(2026, 7, 1))
-            },
+            build_new_fact(seat.role.clone(), "a note naming nothing", date(2026, 7, 1))
+                .with_derived_from(Some(nothing)),
         )
         .await;
     assert!(
@@ -1150,25 +1163,25 @@ async fn a_renewed_seat<H: LeaseHeartbeat>(
         + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
-        computed(NewFact {
-            fields: role_fields("delta", t0),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
+        computed(
+            build_new_fact(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+                .with_fields(role_fields("delta", t0)),
+        ),
     )
     .await;
     let renewed_at = t0 + jiff::SignedDuration::from_mins(5);
     store
         .update_fact(
             &claimed.address(),
-            computed_patch(FactPatch {
-                fields: role_fields("delta", renewed_at),
-                role_move: Some(crate::session::RoleMove {
-                    kind: crate::session::RoleMoveKind::Renew,
-                    role: seat.name.clone(),
-                    claimant: "delta".to_string(),
-                }),
-                ..FactPatch::default()
-            }),
+            computed_patch(
+                build_fact_patch()
+                    .with_fields(role_fields("delta", renewed_at))
+                    .with_role_move(Some(crate::session::RoleMove {
+                        kind: crate::session::RoleMoveKind::Renew,
+                        role: seat.name.clone(),
+                        claimant: "delta".to_string(),
+                    })),
+            ),
             &seat.bot,
         )
         .await
@@ -1182,13 +1195,14 @@ async fn a_renewed_seat<H: LeaseHeartbeat>(
 
 /// The takeover of a lapsed lease by `echo`, as a claim on the role.
 fn a_takeover(seat: &Seat, after: jiff::Timestamp) -> NewFact {
-    computed(NewFact {
-        fields: role_fields(
-            "echo",
-            after + crate::session::LEASE_FRESHNESS + jiff::SignedDuration::from_mins(1),
+    computed(
+        build_new_fact(seat.role.clone(), "echo takes the role", date(2026, 7, 1)).with_fields(
+            role_fields(
+                "echo",
+                after + crate::session::LEASE_FRESHNESS + jiff::SignedDuration::from_mins(1),
+            ),
         ),
-        ..NewFact::about(seat.role.clone(), "echo takes the role", date(2026, 7, 1))
-    })
+    )
 }
 
 /// **An edit and a claim whose request id was already spent leave the heartbeat home as
@@ -1207,11 +1221,8 @@ pub async fn a_claimed_edit_refused_at_the_spend_leaves_the_heartbeat_home_as_it
         "role:contract-lease-spent-edit",
     )
     .await;
-    let patch = |name: &str| EntityPatch {
-        name: Some(name.into()),
-        ..Default::default()
-    };
-    let note = NewFact::about(
+    let patch = |name: &str| build_entity_patch().with_name(Some(name.into()));
+    let note = build_new_fact(
         seat.role.clone(),
         "a note beside the edit",
         date(2026, 7, 1),
@@ -1257,18 +1268,15 @@ pub async fn a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home
     .await;
     let note = capture(
         store,
-        NewFact::about(seat.role.clone(), "a note to retract", date(2026, 7, 1)),
+        build_new_fact(seat.role.clone(), "a note to retract", date(2026, 7, 1)),
     )
     .await;
     Box::pin(under_a_spent_id(
         &seat.bot,
         store.update_entity_with_claim(
             &seat.role,
-            EntityPatch {
-                name: Some("Spent".into()),
-                ..Default::default()
-            },
-            NewFact::about(
+            build_entity_patch().with_name(Some("Spent".into())),
+            build_new_fact(
                 seat.role.clone(),
                 "a note that spends the id",
                 date(2026, 7, 1),
@@ -1306,11 +1314,11 @@ pub async fn a_claimed_retraction_refused_at_the_spend_leaves_the_heartbeat_home
 async fn claimed_at(store: &LogMemory, seat: &Seat, at: jiff::Timestamp) -> Fact {
     capture(
         store,
-        computed(NewFact {
-            fields: role_fields("delta", at),
-            session: Some("delta".into()),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
+        computed(
+            build_new_fact(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
+                .with_fields(role_fields("delta", at))
+                .with_session(Some("delta".into())),
+        ),
     )
     .await
 }
@@ -1320,15 +1328,15 @@ async fn renewed_at(store: &LogMemory, seat: &Seat, claimed: &Fact, at: jiff::Ti
     let renewed = store
         .update_fact(
             &claimed.address(),
-            computed_patch(FactPatch {
-                fields: role_fields("delta", at),
-                role_move: Some(crate::session::RoleMove {
-                    kind: crate::session::RoleMoveKind::Renew,
-                    role: seat.name.clone(),
-                    claimant: "delta".to_string(),
-                }),
-                ..FactPatch::default()
-            }),
+            computed_patch(
+                build_fact_patch()
+                    .with_fields(role_fields("delta", at))
+                    .with_role_move(Some(crate::session::RoleMove {
+                        kind: crate::session::RoleMoveKind::Renew,
+                        role: seat.name.clone(),
+                        claimant: "delta".to_string(),
+                    })),
+            ),
             &seat.bot,
         )
         .await;
@@ -1669,14 +1677,14 @@ pub async fn p1_claim_replaces_or_clears_its_agent(store: &LogMemory) {
     .patch(&seat.name);
     let claimed = capture(
         store,
-        computed(NewFact {
-            fields: first.fields,
-            ..NewFact::about(
+        computed(
+            build_new_fact(
                 seat.role.clone(),
                 "the role and its runtime",
                 date(2026, 7, 1),
             )
-        }),
+            .with_fields(first.fields),
+        ),
     )
     .await;
     let fields = folded_fields_of(store, &seat.role).await;
@@ -1777,15 +1785,13 @@ pub async fn p1_claim_replaces_or_clears_its_agent(store: &LogMemory) {
         if expected.is_some() {
             capture(
                 store,
-                NewFact {
-                    sets: ["agent".into()].into(),
-                    fields: [("agent".into(), "delta-agent".into())].into(),
-                    ..NewFact::about(
-                        seat.role.clone(),
-                        "a legacy agent recorded separately",
-                        date(2026, 7, 1),
-                    )
-                },
+                build_new_fact(
+                    seat.role.clone(),
+                    "a legacy agent recorded separately",
+                    date(2026, 7, 1),
+                )
+                .with_sets(["agent".into()].into())
+                .with_fields([("agent".into(), "delta-agent".into())].into()),
             )
             .await;
         }
@@ -1804,27 +1810,25 @@ pub async fn p1_release_clears_its_agent(store: &LogMemory) {
     let now = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
     let claimed = capture(
         store,
-        computed(NewFact {
-            fields: role_fields("delta", now),
-            ..NewFact::about(
+        computed(
+            build_new_fact(
                 seat.role.clone(),
                 "the role and its runtime",
                 date(2026, 7, 1),
             )
-        }),
+            .with_fields(role_fields("delta", now)),
+        ),
     )
     .await;
     capture(
         store,
-        NewFact {
-            sets: ["agent".into()].into(),
-            fields: [("agent".into(), "delta-agent".into())].into(),
-            ..NewFact::about(
-                seat.role.clone(),
-                "a legacy agent recorded separately",
-                date(2026, 7, 1),
-            )
-        },
+        build_new_fact(
+            seat.role.clone(),
+            "a legacy agent recorded separately",
+            date(2026, 7, 1),
+        )
+        .with_sets(["agent".into()].into())
+        .with_fields([("agent".into(), "delta-agent".into())].into()),
     )
     .await;
     let before = store

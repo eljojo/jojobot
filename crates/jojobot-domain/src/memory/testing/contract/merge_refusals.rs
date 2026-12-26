@@ -7,6 +7,7 @@
 use super::support::{add, capture, other_caller, state};
 use super::*;
 use crate::memory::{REPORTS_TO, THOUGHT_CAPACITY};
+use crate::testing::*;
 
 /// Fold `folded` into `survivor` as a caller who owns neither.
 async fn fold(
@@ -47,7 +48,7 @@ pub async fn a_merge_judges_each_side_in_turn_so_an_already_folded_side_is_refus
         .await;
         capture(
             store,
-            NewFact::about(handle.clone(), "a claim to carry", date(2026, 10, 15)),
+            build_new_fact(handle.clone(), "a claim to carry", date(2026, 10, 15)),
         )
         .await;
     }
@@ -170,10 +171,7 @@ pub async fn a_folded_row_takes_neither_prose_nor_an_edit(store: &LogMemory) {
             if attempted == spare.as_str() && into == kept.as_str()),
         "set_prose names the survivor: {refused:?}"
     );
-    let renamed = EntityPatch {
-        name: Some("Spare Of Writes Again".into()),
-        ..EntityPatch::default()
-    };
+    let renamed = build_entity_patch().with_name(Some("Spare Of Writes Again".into()));
     let refused = store
         .update_entity(&spare, renamed.clone())
         .await
@@ -189,7 +187,7 @@ pub async fn a_folded_row_takes_neither_prose_nor_an_edit(store: &LogMemory) {
         .update_entity_with_claim(
             &spare,
             renamed.clone(),
-            NewFact::about(
+            build_new_fact(
                 spare.clone(),
                 "a claim on a forwarding row",
                 date(2026, 10, 16),
@@ -260,23 +258,26 @@ pub async fn a_fold_that_earns_two_refusals_is_refused_for_the_first_guard(store
     }
     capture(
         store,
-        state(NewFact {
-            fields: [(THOUGHT_CAPACITY.to_string(), "5".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(carrier.clone(), "capacity is five", date(2026, 10, 1))
-        }),
+        state(
+            build_new_fact(carrier.clone(), "capacity is five", date(2026, 10, 1)).with_fields(
+                [(THOUGHT_CAPACITY.to_string(), "5".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     // The survivor reports to the duplicate.
     capture(
         store,
-        state(NewFact {
-            fields: [(REPORTS_TO.to_string(), carrier.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(keeper.clone(), "reports to the carrier", date(2026, 10, 1))
-        }),
+        state(
+            build_new_fact(keeper.clone(), "reports to the carrier", date(2026, 10, 1))
+                .with_fields(
+                    [(REPORTS_TO.to_string(), carrier.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+        ),
     )
     .await;
 

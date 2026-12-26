@@ -9,6 +9,7 @@ use super::support::{capture, ensure, state};
 use super::*;
 use crate::memory::capacity::RECORD_CAPACITY;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 /// **The record a folded bot filed makes its survivor a writer of the thread.**
 /// Only a bot above a writer sets the thread's capacity, so a bot that is not
@@ -26,27 +27,26 @@ pub async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer(store: &
     for below in [&filler, &heir] {
         capture(
             store,
-            state(NewFact {
-                fields: [(crate::memory::REPORTS_TO.to_string(), boss.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(below.clone(), "reports up", date(2026, 10, 1))
-            }),
+            state(
+                build_new_fact(below.clone(), "reports up", date(2026, 10, 1)).with_fields(
+                    [(crate::memory::REPORTS_TO.to_string(), boss.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ),
         )
         .await;
     }
     let room = capture(
         store,
-        NewFact::about(thread.clone(), "the thread's room", date(2026, 10, 2)),
+        build_new_fact(thread.clone(), "the thread's room", date(2026, 10, 2)),
     )
     .await;
     capture(
         store,
-        NewFact {
-            written_by_bot: Some(filler.clone()),
-            session: Some("no-such-run".to_string()),
-            ..NewFact::about(thread.clone(), "a record filed", date(2026, 10, 3))
-        },
+        build_new_fact(thread.clone(), "a record filed", date(2026, 10, 3))
+            .with_written_by_bot(Some(filler.clone()))
+            .with_session(Some("no-such-run".to_string())),
     )
     .await;
     store
@@ -55,12 +55,13 @@ pub async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer(store: &
         .expect("the bots fold into one");
 
     let capacity = |value: &str| {
-        super::support::state_patch(FactPatch {
-            fields: [(RECORD_CAPACITY.to_string(), value.to_string())]
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        })
+        super::support::state_patch(
+            build_fact_patch().with_fields(
+                [(RECORD_CAPACITY.to_string(), value.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        )
     };
     let refused = store
         .update_fact(&room.address(), capacity("5"), &outsider)

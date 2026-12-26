@@ -7,7 +7,8 @@ use jiff::civil::date;
 use jojobot_domain::log::claims::import::{SuppliedRow, live, reconcile_supply_list};
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{LogStore, Position};
-use jojobot_domain::memory::{EntityId, EntityPatch, Guarded, NewFact};
+use jojobot_domain::memory::{EntityId, Guarded};
+use jojobot_domain::testing::*;
 
 use super::Seam;
 use super::fixtures::at;
@@ -63,10 +64,7 @@ async fn an_edit_of_a_supplied_record_writes_the_operators_name() {
     let edited = writes
         .update_entity(
             &alpha(),
-            EntityPatch {
-                name: Some("Alpha weekly".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Alpha weekly".into())),
         )
         .await
         .expect("the edit answers");
@@ -95,10 +93,7 @@ async fn an_edit_of_the_source_of_a_supplied_record_is_blocked() {
     let edited = writes
         .update_entity(
             &alpha(),
-            EntityPatch {
-                source: Some("mine".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_source(Some("mine".into())),
         )
         .await
         .expect("a block is an answer");
@@ -116,11 +111,8 @@ async fn an_edit_of_a_supplied_record_with_a_claim_writes_both_in_one_append() {
     let written = writes
         .update_entity_with_claim(
             &alpha(),
-            EntityPatch {
-                name: Some("Alpha weekly".into()),
-                ..Default::default()
-            },
-            NewFact::about(alpha(), "Runs on Mondays.", date(2026, 4, 2)),
+            build_entity_patch().with_name(Some("Alpha weekly".into())),
+            build_new_fact(alpha(), "Runs on Mondays.", date(2026, 4, 2)),
         )
         .await
         .expect("the write answers");
@@ -143,8 +135,8 @@ async fn a_claim_beside_an_edit_that_names_no_label_is_the_claim_alone() {
     let written = writes
         .update_entity_with_claim(
             &alpha(),
-            EntityPatch::default(),
-            NewFact::about(alpha(), "Runs on Mondays.", date(2026, 4, 2)),
+            build_entity_patch(),
+            build_new_fact(alpha(), "Runs on Mondays.", date(2026, 4, 2)),
         )
         .await
         .expect("the write answers");

@@ -7,7 +7,8 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{TestStore, shared_database};
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::memory::{EntityId, EntityKind, FactPatch, FactStatus, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, EntityKind, FactStatus, NewEntity};
+use jojobot_domain::testing::*;
 
 /// A store of this case's own, the served handle and the reads of its State.
 async fn a_store(label: &str) -> (Writes, Reads) {
@@ -41,7 +42,7 @@ async fn capture_many_after_a_capture_keeps_the_earlier_claim() {
     let (writes, reads) = a_store("writes-handle-capture-many").await;
     let homer = with_a_person(&writes, "person:homer", "Homer").await;
     writes
-        .capture(NewFact::about(homer.clone(), "keeps bees", day()))
+        .capture(build_new_fact(homer.clone(), "keeps bees", day()))
         .await
         .expect("capture")
         .written()
@@ -51,8 +52,8 @@ async fn capture_many_after_a_capture_keeps_the_earlier_claim() {
         jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator),
         writes.capture_many(
             vec![
-                NewFact::about(homer.clone(), "brews beer", day()),
-                NewFact::about(homer.clone(), "plays chess", day()),
+                build_new_fact(homer.clone(), "brews beer", day()),
+                build_new_fact(homer.clone(), "plays chess", day()),
             ],
             Default::default(),
         ),
@@ -75,7 +76,7 @@ async fn update_fact_and_retract_change_the_claim() {
     let (writes, reads) = a_store("writes-handle-update-retract").await;
     let homer = with_a_person(&writes, "person:homer", "Homer").await;
     let claim = writes
-        .capture(NewFact::about(homer.clone(), "keeps bees", day()))
+        .capture(build_new_fact(homer.clone(), "keeps bees", day()))
         .await
         .expect("capture")
         .written()
@@ -83,10 +84,7 @@ async fn update_fact_and_retract_change_the_claim() {
     let edited = writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                content: Some("keeps goats".into()),
-                ..Default::default()
-            },
+            build_fact_patch().with_content(Some("keeps goats".into())),
             &homer,
         )
         .await

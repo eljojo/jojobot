@@ -1,6 +1,7 @@
 //! The guard order of the entity writes, pinned at their decider: one row for
 //! each refusal, and a request with two faults is told the first.
 
+use crate::testing::*;
 use jiff::Timestamp;
 
 use super::super::tests::{
@@ -368,10 +369,7 @@ fn a_replacement_of_prose_rewrites_only_the_page() {
 }
 
 fn rename_to(name: &str) -> crate::memory::EntityPatch {
-    crate::memory::EntityPatch {
-        name: Some(name.into()),
-        ..Default::default()
-    }
+    build_entity_patch().with_name(Some(name.into()))
 }
 
 /// The refusal of each guard of an edit of labels, in the order the rule keeps:
@@ -402,11 +400,9 @@ fn an_edit_of_labels_is_refused_by_the_first_guard_it_meets() {
     // The write guard is asked before the patch is validated: a name that collides
     // with another thing's is blocked even though the same patch carries a crm
     // that is no reference.
-    let colliding_and_malformed = crate::memory::EntityPatch {
-        name: Some("Homer".into()),
-        crm: Some("a b".into()),
-        ..Default::default()
-    };
+    let colliding_and_malformed = build_entity_patch()
+        .with_name(Some("Homer".into()))
+        .with_crm(Some("a b".into()));
     assert!(matches!(
         edit("person:marge", &colliding_and_malformed),
         Err(MemoryError::Blocked { attempted, .. }) if attempted.as_str() == "person:marge"
@@ -423,11 +419,9 @@ fn an_edit_of_labels_is_refused_by_the_first_guard_it_meets() {
 #[test]
 fn an_edit_of_labels_rewrites_only_what_it_names() {
     let state = world();
-    let patch = crate::memory::EntityPatch {
-        name: Some("  Marjorie  ".into()),
-        crm: Some("card:1".into()),
-        ..Default::default()
-    };
+    let patch = build_entity_patch()
+        .with_name(Some("  Marjorie  ".into()))
+        .with_crm(Some("card:1".into()));
     let (events, entity) = prepare_update_entity(&state, "person:marge", &patch, &bot())
         .expect("the edit is admitted");
     assert_eq!(entity.name, "Marjorie");
@@ -587,11 +581,9 @@ fn a_name_alone_block_needs_its_token_and_a_reason_at_both_writes() {
         prepare_add_entity(&state, &new, &object("k-new")).map(|(events, _)| events.len())
     };
     let relabel = |token: Option<String>, reason: Option<&str>| {
-        let patch = crate::memory::EntityPatch {
-            override_token: token,
-            override_reason: reason.map(str::to_string),
-            ..rename_to("Homer")
-        };
+        let patch = rename_to("Homer")
+            .with_override_token(token)
+            .with_override_reason(reason.map(str::to_string));
         prepare_update_entity(&state, "place:leftorium", &patch, &bot())
             .map(|(events, _)| events.len())
     };
@@ -618,16 +610,10 @@ fn a_name_alone_block_needs_its_token_and_a_reason_at_both_writes() {
 fn a_colliding_label_is_lifted_by_its_own_token_alone() {
     let state = world();
     let name = rename_to("Homer");
-    let alias = crate::memory::EntityPatch {
-        aliases: Some(vec!["Homer".into()]),
-        ..Default::default()
-    };
+    let alias = build_entity_patch().with_aliases(Some(vec!["Homer".into()]));
     for patch in [name, alias] {
         let edit = |token: Option<String>| {
-            let patch = crate::memory::EntityPatch {
-                override_token: token,
-                ..patch.clone()
-            };
+            let patch = patch.clone().with_override_token(token);
             prepare_update_entity(&state, "person:marge", &patch, &bot()).map(|(_, entity)| entity)
         };
         let token = token_of(edit(None).expect_err("Homer is worn"));
@@ -646,10 +632,7 @@ fn a_colliding_label_is_lifted_by_its_own_token_alone() {
 #[test]
 fn a_source_patch_keeps_the_name_and_a_near_miss_is_named() {
     let state = world();
-    let patch = crate::memory::EntityPatch {
-        source: Some("crm-card".into()),
-        ..Default::default()
-    };
+    let patch = build_entity_patch().with_source(Some("crm-card".into()));
     let (_, entity) = prepare_update_entity(&state, "person:marge", &patch, &bot())
         .expect("a source edit is admitted");
     assert_eq!(
@@ -790,10 +773,7 @@ fn a_bound_object_is_archived_restored_edited_and_paged_by_its_app_alone() {
     let alpha = Actor::App(app("alpha"));
     let bound = bound_world(false);
     let archived = bound_world(true);
-    let patch = crate::memory::EntityPatch {
-        name: Some("Marjorie".into()),
-        ..Default::default()
-    };
+    let patch = build_entity_patch().with_name(Some("Marjorie".into()));
     for other in &others {
         let request = ArchiveRequest {
             actor: other.clone(),

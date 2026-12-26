@@ -5,7 +5,7 @@ use jojobot_adapters::testing::TestStore;
 use jojobot_domain::log::mail::MailEvent;
 use jojobot_domain::log::sessions::{Begin, Counted, SessionEvent};
 use jojobot_domain::log::{Append, Event, RunId};
-use jojobot_domain::mailbox::{Acting, MailboxName, MessageId, NewMessage};
+use jojobot_domain::mailbox::{Acting, MailboxName, MessageId};
 use jojobot_domain::usage::{CallKey, CallOutcome};
 
 /// The recorder's seed is emitted by the real writer, with no legacy claim rows.
@@ -157,7 +157,7 @@ async fn scale_to_grows_the_retained_log_population() {
 
 /// One of each thing the scaler copies, written through the real writer.
 async fn seed_a_recording(pool: &sqlx::MySqlPool) {
-    use jojobot_domain::memory::{EntityId, FactPatch, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity};
 
     let fixture = TestStore::open(pool).await;
     let home = EntityId("thing:kettle".into());
@@ -168,7 +168,7 @@ async fn seed_a_recording(pool: &sqlx::MySqlPool) {
         .expect("the seed thing lands")
         .written()
         .expect("not blocked");
-    let mut new = NewFact::about(
+    let mut new = build_new_fact(
         home,
         "Load kettle sits on shelf 1 of aisle 1",
         jiff::civil::date(2026, 7, 1),
@@ -189,10 +189,7 @@ async fn seed_a_recording(pool: &sqlx::MySqlPool) {
         .writes
         .update_fact(
             &fact.address(),
-            FactPatch {
-                content: Some("Load kettle sits on shelf 2 of aisle 1".into()),
-                ..Default::default()
-            },
+            build_fact_patch().with_content(Some("Load kettle sits on shelf 2 of aisle 1".into())),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -219,17 +216,7 @@ async fn seed_a_recording(pool: &sqlx::MySqlPool) {
     fixture
         .mail
         .post(
-            NewMessage {
-                mailbox: inbox,
-                body: "The kettle sits on shelf 1".into(),
-                subject: None,
-                sender: bot.to_string(),
-                sent_at: now,
-                in_reply_to: None,
-                supersedes: None,
-                sender_mail_waiting_at_send: None,
-                posted_by_session: None,
-            },
+            build_new_message(inbox, "The kettle sits on shelf 1", bot.to_string(), now),
             Acting {
                 session: None,
                 at: now,

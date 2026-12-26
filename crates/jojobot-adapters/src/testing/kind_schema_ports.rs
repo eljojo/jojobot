@@ -2,9 +2,9 @@
 use super::log_harness::LogHarness;
 use jojobot_domain::memory::types::{DeclaredType, Field, Kinds, Origin, ValueType};
 use jojobot_domain::memory::{
-    Boot, EntityId, EntityKind, FactPatch, MemoryError, NewEntity, NewFact, Provenance, graph,
-    kinds,
+    Boot, EntityId, EntityKind, MemoryError, NewEntity, Provenance, graph, kinds,
 };
+use jojobot_domain::testing::*;
 
 /// The retained kind identity is an import fixture, since no caller declares
 /// kinds on the log path. Its keys are changed through the current type verb.
@@ -134,14 +134,14 @@ async fn captured(
     let key = other_key.unwrap_or("pitch");
     let fact = store
         .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            provenance: Provenance::Testimony,
-            // The session a later edit in the same case is made by: testimony is
-            // rewritten in place only by the session that wrote it.
-            session: Some("kind-schema-session".to_string()),
-            fields: [(key.to_string(), value.to_string())].into_iter().collect(),
-            ..NewFact::about(id.clone(), "a record", jiff::civil::date(2026, 5, 2))
-        }))
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(id.clone(), "a record", jiff::civil::date(2026, 5, 2))
+                .with_provenance(Provenance::Testimony)
+                // The session a later edit in the same case is made by: testimony is
+                // rewritten in place only by the session that wrote it.
+                .with_session(Some("kind-schema-session".to_string()))
+                .with_fields([(key.to_string(), value.to_string())].into_iter().collect()),
+        ))
         .await
         .expect("the record is written")
         .written()
@@ -185,14 +185,16 @@ async fn a_kinds_keys_are_a_schema_and_the_two_questions_differ() {
             .expect("nothing resembles it");
         store
             .writes
-            .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-                provenance: Provenance::Testimony,
-                fields: [("pitch".to_string(), "somewhere".to_string())]
-                    .into_iter()
-                    .collect(),
-                session: Some("kind-schema-session".to_string()),
-                ..NewFact::about(id.clone(), what, jiff::civil::date(2026, 5, 2))
-            }))
+            .capture(jojobot_domain::memory::testing::contract::state(
+                build_new_fact(id.clone(), what, jiff::civil::date(2026, 5, 2))
+                    .with_provenance(Provenance::Testimony)
+                    .with_fields(
+                        [("pitch".to_string(), "somewhere".to_string())]
+                            .into_iter()
+                            .collect(),
+                    )
+                    .with_session(Some("kind-schema-session".to_string())),
+            ))
             .await
             .expect("the record is written")
             .written()
@@ -274,12 +276,10 @@ async fn a_key_added_to_a_kind_refuses_no_write_that_worked_before() {
         .writes
         .update_fact(
             &record,
-            FactPatch {
-                content: Some("the kiosk by the side door".to_string()),
-                provenance: Some(Provenance::Inference),
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_content(Some("the kiosk by the side door".to_string()))
+                .with_provenance(Some(Provenance::Inference))
+                .with_session(Some("kind-schema-session".to_string())),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -296,21 +296,23 @@ async fn a_key_added_to_a_kind_refuses_no_write_that_worked_before() {
     added(&store, &fitting, "the complete one").await;
     let whole = store
         .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            provenance: Provenance::Testimony,
-            fields: [
-                ("pitch".to_string(), "the corner".to_string()),
-                ("opens_at".to_string(), "early".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            session: Some("kind-schema-session".to_string()),
-            ..NewFact::about(
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(
                 fitting.clone(),
                 "a complete record",
                 jiff::civil::date(2026, 5, 4),
             )
-        }))
+            .with_provenance(Provenance::Testimony)
+            .with_fields(
+                [
+                    ("pitch".to_string(), "the corner".to_string()),
+                    ("opens_at".to_string(), "early".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            )
+            .with_session(Some("kind-schema-session".to_string())),
+        ))
         .await
         .expect("the record is written")
         .written()
@@ -319,11 +321,9 @@ async fn a_key_added_to_a_kind_refuses_no_write_that_worked_before() {
         .writes
         .update_fact(
             &whole.address(),
-            FactPatch {
-                clear_fields: vec!["opens_at".to_string()],
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_clear_fields(vec!["opens_at".to_string()])
+                .with_session(Some("kind-schema-session".to_string())),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -356,11 +356,9 @@ async fn the_floor_protects_a_thing_that_fits_and_leaves_one_that_does_not() {
         .writes
         .update_fact(
             &held,
-            FactPatch {
-                clear_fields: vec!["pitch".to_string()],
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_clear_fields(vec!["pitch".to_string()])
+                .with_session(Some("kind-schema-session".to_string())),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -379,11 +377,9 @@ async fn the_floor_protects_a_thing_that_fits_and_leaves_one_that_does_not() {
         .writes
         .update_fact(
             &loose,
-            FactPatch {
-                clear_fields: vec!["colour".to_string()],
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_clear_fields(vec!["colour".to_string()])
+                .with_session(Some("kind-schema-session".to_string())),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -455,17 +451,19 @@ async fn a_required_key_is_a_floor_and_an_optional_one_is_checked_but_never_dema
     added(&store, &corner, "the pitch on the corner").await;
     let record = store
         .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            provenance: Provenance::Testimony,
-            fields: [
-                ("pitch".to_string(), "the corner".to_string()),
-                ("awning".to_string(), "2026-05-02".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            session: Some("kind-schema-session".to_string()),
-            ..NewFact::about(corner.clone(), "a record", jiff::civil::date(2026, 5, 2))
-        }))
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(corner.clone(), "a record", jiff::civil::date(2026, 5, 2))
+                .with_provenance(Provenance::Testimony)
+                .with_fields(
+                    [
+                        ("pitch".to_string(), "the corner".to_string()),
+                        ("awning".to_string(), "2026-05-02".to_string()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                )
+                .with_session(Some("kind-schema-session".to_string())),
+        ))
         .await
         .expect("the record is written")
         .written()
@@ -477,11 +475,9 @@ async fn a_required_key_is_a_floor_and_an_optional_one_is_checked_but_never_dema
         .writes
         .update_fact(
             &record.address(),
-            FactPatch {
-                clear_fields: vec!["awning".to_string()],
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_clear_fields(vec!["awning".to_string()])
+                .with_session(Some("kind-schema-session".to_string())),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -494,11 +490,9 @@ async fn a_required_key_is_a_floor_and_an_optional_one_is_checked_but_never_dema
         .writes
         .update_fact(
             &record.address(),
-            FactPatch {
-                clear_fields: vec!["pitch".to_string()],
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_clear_fields(vec!["pitch".to_string()])
+                .with_session(Some("kind-schema-session".to_string())),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -517,13 +511,15 @@ async fn a_required_key_is_a_floor_and_an_optional_one_is_checked_but_never_dema
         .writes
         .update_fact(
             &record.address(),
-            jojobot_domain::memory::testing::contract::state_patch(FactPatch {
-                fields: [("awning".to_string(), "sometime in may".to_string())]
-                    .into_iter()
-                    .collect(),
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            }),
+            jojobot_domain::memory::testing::contract::state_patch(
+                build_fact_patch()
+                    .with_fields(
+                        [("awning".to_string(), "sometime in may".to_string())]
+                            .into_iter()
+                            .collect(),
+                    )
+                    .with_session(Some("kind-schema-session".to_string())),
+            ),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -572,17 +568,19 @@ async fn a_list_key_holds_none_one_or_many_and_a_span_is_one_value() {
     // apart the way two keys can.
     let record = store
         .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            provenance: Provenance::Testimony,
-            fields: [
-                ("away".to_string(), "2026-04-18/2026-04-25".to_string()),
-                ("came_with".to_string(), String::new()),
-            ]
-            .into_iter()
-            .collect(),
-            session: Some("kind-schema-session".to_string()),
-            ..NewFact::about(day.clone(), "a record", jiff::civil::date(2026, 4, 18))
-        }))
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(day.clone(), "a record", jiff::civil::date(2026, 4, 18))
+                .with_provenance(Provenance::Testimony)
+                .with_fields(
+                    [
+                        ("away".to_string(), "2026-04-18/2026-04-25".to_string()),
+                        ("came_with".to_string(), String::new()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                )
+                .with_session(Some("kind-schema-session".to_string())),
+        ))
         .await
         .expect("the record is written")
         .written()
@@ -605,13 +603,15 @@ async fn a_list_key_holds_none_one_or_many_and_a_span_is_one_value() {
             .writes
             .update_fact(
                 &record.address(),
-                jojobot_domain::memory::testing::contract::state_patch(FactPatch {
-                    fields: [("came_with".to_string(), wrote.to_string())]
-                        .into_iter()
-                        .collect(),
-                    session: Some("kind-schema-session".to_string()),
-                    ..FactPatch::default()
-                }),
+                jojobot_domain::memory::testing::contract::state_patch(
+                    build_fact_patch()
+                        .with_fields(
+                            [("came_with".to_string(), wrote.to_string())]
+                                .into_iter()
+                                .collect(),
+                        )
+                        .with_session(Some("kind-schema-session".to_string())),
+                ),
                 &EntityId("bot:sigma".into()),
             )
             .await
@@ -631,16 +631,18 @@ async fn a_list_key_holds_none_one_or_many_and_a_span_is_one_value() {
         .writes
         .update_fact(
             &record.address(),
-            jojobot_domain::memory::testing::contract::state_patch(FactPatch {
-                fields: [(
-                    "came_with".to_string(),
-                    format!("{bart}, {}", EntityId("thing:red-bike".into())),
-                )]
-                .into_iter()
-                .collect(),
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            }),
+            jojobot_domain::memory::testing::contract::state_patch(
+                build_fact_patch()
+                    .with_fields(
+                        [(
+                            "came_with".to_string(),
+                            format!("{bart}, {}", EntityId("thing:red-bike".into())),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    )
+                    .with_session(Some("kind-schema-session".to_string())),
+            ),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -655,13 +657,15 @@ async fn a_list_key_holds_none_one_or_many_and_a_span_is_one_value() {
         .writes
         .update_fact(
             &record.address(),
-            jojobot_domain::memory::testing::contract::state_patch(FactPatch {
-                fields: [("away".to_string(), "2026-04-25/2026-04-18".to_string())]
-                    .into_iter()
-                    .collect(),
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            }),
+            jojobot_domain::memory::testing::contract::state_patch(
+                build_fact_patch()
+                    .with_fields(
+                        [("away".to_string(), "2026-04-25/2026-04-18".to_string())]
+                            .into_iter()
+                            .collect(),
+                    )
+                    .with_session(Some("kind-schema-session".to_string())),
+            ),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -705,15 +709,17 @@ async fn a_write_cannot_put_a_value_the_kind_refuses() {
     let caller = EntityId("bot:sigma".into());
     let day = jiff::civil::date(2026, 4, 18);
     let said = |fields: &[(&str, &str)], words: &str, on: &EntityId| {
-        jojobot_domain::memory::testing::contract::state(NewFact {
-            provenance: Provenance::Testimony,
-            session: Some("kind-schema-session".to_string()),
-            fields: fields
-                .iter()
-                .map(|(key, value)| (key.to_string(), value.to_string()))
-                .collect(),
-            ..NewFact::about(on.clone(), words, day)
-        })
+        jojobot_domain::memory::testing::contract::state(
+            build_new_fact(on.clone(), words, day)
+                .with_provenance(Provenance::Testimony)
+                .with_session(Some("kind-schema-session".to_string()))
+                .with_fields(
+                    fields
+                        .iter()
+                        .map(|(key, value)| (key.to_string(), value.to_string()))
+                        .collect(),
+                ),
+        )
     };
 
     // A thing that fits: the venue is a place and the nights are a number.
@@ -734,13 +740,15 @@ async fn a_write_cannot_put_a_value_the_kind_refuses() {
         .writes
         .update_fact(
             &booked.address(),
-            jojobot_domain::memory::testing::contract::state_patch(FactPatch {
-                fields: [("stay_venue".to_string(), person.to_string())]
-                    .into_iter()
-                    .collect(),
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            }),
+            jojobot_domain::memory::testing::contract::state_patch(
+                build_fact_patch()
+                    .with_fields(
+                        [("stay_venue".to_string(), person.to_string())]
+                            .into_iter()
+                            .collect(),
+                    )
+                    .with_session(Some("kind-schema-session".to_string())),
+            ),
             &caller,
         )
         .await;
@@ -785,13 +793,15 @@ async fn a_write_cannot_put_a_value_the_kind_refuses() {
         .writes
         .update_fact(
             &jotted.address(),
-            jojobot_domain::memory::testing::contract::state_patch(FactPatch {
-                fields: [("stay_venue".to_string(), person.to_string())]
-                    .into_iter()
-                    .collect(),
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            }),
+            jojobot_domain::memory::testing::contract::state_patch(
+                build_fact_patch()
+                    .with_fields(
+                        [("stay_venue".to_string(), person.to_string())]
+                            .into_iter()
+                            .collect(),
+                    )
+                    .with_session(Some("kind-schema-session".to_string())),
+            ),
             &caller,
         )
         .await;
@@ -805,13 +815,15 @@ async fn a_write_cannot_put_a_value_the_kind_refuses() {
         .writes
         .update_fact(
             &booked.address(),
-            jojobot_domain::memory::testing::contract::state_patch(FactPatch {
-                fields: [("stay_mood".to_string(), "quiet".to_string())]
-                    .into_iter()
-                    .collect(),
-                session: Some("kind-schema-session".to_string()),
-                ..FactPatch::default()
-            }),
+            jojobot_domain::memory::testing::contract::state_patch(
+                build_fact_patch()
+                    .with_fields(
+                        [("stay_mood".to_string(), "quiet".to_string())]
+                            .into_iter()
+                            .collect(),
+                    )
+                    .with_session(Some("kind-schema-session".to_string())),
+            ),
             &caller,
         )
         .await
@@ -874,30 +886,34 @@ async fn a_closed_set_refuses_a_write_outside_it() {
     added(&store, &sketchbook, "the sketchbook").await;
     let caller = EntityId("bot:sigma".into());
     let setting = |value: &str| {
-        jojobot_domain::memory::testing::contract::state_patch(FactPatch {
-            fields: [("job_stage".to_string(), value.to_string())]
-                .into_iter()
-                .collect(),
-            session: Some("kind-schema-session".to_string()),
-            ..FactPatch::default()
-        })
+        jojobot_domain::memory::testing::contract::state_patch(
+            build_fact_patch()
+                .with_fields(
+                    [("job_stage".to_string(), value.to_string())]
+                        .into_iter()
+                        .collect(),
+                )
+                .with_session(Some("kind-schema-session".to_string())),
+        )
     };
 
     // ① A member of the set lands.
     let opened = store
         .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            provenance: Provenance::Testimony,
-            session: Some("kind-schema-session".to_string()),
-            fields: [("job_stage".to_string(), "draft".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(
                 sketchbook.clone(),
                 "started it",
                 jiff::civil::date(2026, 4, 18),
             )
-        }))
+            .with_provenance(Provenance::Testimony)
+            .with_session(Some("kind-schema-session".to_string()))
+            .with_fields(
+                [("job_stage".to_string(), "draft".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("the record is written")
         .written()
@@ -973,12 +989,12 @@ async fn a_supersede_that_breaks_a_fit_is_refused_and_a_retraction_is_not() {
     let said = |key: &str, value: &str, words: &str| {
         store
             .writes
-            .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-                provenance: Provenance::Testimony,
-                session: Some("kind-schema-session".to_string()),
-                fields: [(key.to_string(), value.to_string())].into_iter().collect(),
-                ..NewFact::about(held.clone(), words, day)
-            }))
+            .capture(jojobot_domain::memory::testing::contract::state(
+                build_new_fact(held.clone(), words, day)
+                    .with_provenance(Provenance::Testimony)
+                    .with_session(Some("kind-schema-session".to_string()))
+                    .with_fields([(key.to_string(), value.to_string())].into_iter().collect()),
+            ))
     };
     let seasonal = said("season", "summer", "the season it runs in")
         .await
@@ -1009,11 +1025,9 @@ async fn a_supersede_that_breaks_a_fit_is_refused_and_a_retraction_is_not() {
         .writes
         .update_fact(
             &seasonal.address(),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                session: Some("kind-schema-session".to_string()),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_status(Some(FactStatus::Archived))
+                .with_session(Some("kind-schema-session".to_string())),
             &caller,
         )
         .await;
@@ -1118,16 +1132,18 @@ async fn work_written_under_invented_keys_survives_the_kind_shipping_its_own() {
     // **The positive the negatives rest on**: the shipped key governs a write that sets it.
     let refused = store
         .writes
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: [("owner".to_string(), "mostly done".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(
                 thing.clone(),
                 "still free text",
                 jiff::civil::date(2026, 10, 2),
             )
-        }))
+            .with_fields(
+                [("owner".to_string(), "mostly done".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect_err("text that is no handle is not an owner once the kind ships the key");
     assert!(

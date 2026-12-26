@@ -7,6 +7,7 @@
 use super::support::{add, capture, state};
 use super::*;
 use crate::memory::filter::{Op, Test};
+use crate::testing::*;
 use std::collections::BTreeMap;
 
 fn handles(kind: &str, slugs: &[&str]) -> Vec<EntityId> {
@@ -31,10 +32,7 @@ async fn holding(store: &LogMemory, id: &EntityId, held: &[(&str, &str)]) {
         .collect();
     capture(
         store,
-        state(NewFact {
-            fields,
-            ..NewFact::about(id.clone(), "what it holds", date(2026, 6, 1))
-        }),
+        state(build_new_fact(id.clone(), "what it holds", date(2026, 6, 1)).with_fields(fields)),
     )
     .await;
 }
@@ -85,10 +83,11 @@ pub async fn keys_holding_finds_the_decisions_that_name_a_handle(store: &LogMemo
         .await;
         capture(
             store,
-            state(NewFact {
-                fields: BTreeMap::from([("replaces".to_string(), replaces.to_string())]),
-                ..NewFact::about(id.clone(), "what it replaces", date(2026, 6, 1))
-            }),
+            state(
+                build_new_fact(id.clone(), "what it replaces", date(2026, 6, 1)).with_fields(
+                    BTreeMap::from([("replaces".to_string(), replaces.to_string())]),
+                ),
+            ),
         )
         .await;
     }
@@ -191,14 +190,14 @@ async fn decisions(
             .collect();
         capture(
             store,
-            state(NewFact {
-                fields,
-                ..NewFact::about(
+            state(
+                build_new_fact(
                     (*id).clone(),
                     format!("the words of {}", id.slug()),
                     date(2026, 6, 1),
                 )
-            }),
+                .with_fields(fields),
+            ),
         )
         .await;
     }
@@ -245,14 +244,14 @@ pub async fn a_retired_chain_of_decisions_reads_on_to_the_one_that_stands(store:
             .collect();
         capture(
             store,
-            state(NewFact {
-                fields,
-                ..NewFact::about(
+            state(
+                build_new_fact(
                     id.clone(),
                     format!("the words of {}", id.slug()),
                     date(2026, 6, 1),
                 )
-            }),
+                .with_fields(fields),
+            ),
         )
         .await;
     }

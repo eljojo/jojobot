@@ -3,6 +3,7 @@
 use super::support::{capture, ensure};
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 const BOT: &str = "bot:smithers";
 
@@ -32,14 +33,14 @@ pub async fn rules_index_records(store: &LogMemory) -> Vec<Fact> {
         written.push(
             capture(
                 store,
-                NewFact {
-                    fields: fields
-                        .into_iter()
-                        .map(|(k, v)| (k.into(), v.into()))
-                        .collect(),
-                    sets: sets.into_iter().map(String::from).collect(),
-                    ..NewFact::about(bot.clone(), words, date(2026, 7, 1))
-                },
+                build_new_fact(bot.clone(), words, date(2026, 7, 1))
+                    .with_fields(
+                        fields
+                            .into_iter()
+                            .map(|(k, v)| (k.into(), v.into()))
+                            .collect(),
+                    )
+                    .with_sets(sets.into_iter().map(String::from).collect()),
             )
             .await,
         );

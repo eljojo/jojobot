@@ -3,6 +3,7 @@ use super::structured_edges::assert_nothing_recorded;
 use super::support::{add, capture, edit, other_caller, state};
 use super::*;
 use crate::memory::READ_FROM;
+use crate::testing::*;
 
 // --- addresses and update ------------------------------------------------
 
@@ -13,7 +14,7 @@ pub async fn facts_carry_a_usable_address(store: &LogMemory) {
     let subject = EntityId::person("person:contract-addressable");
     let captured = capture(
         store,
-        NewFact::about(subject.clone(), "address me", date(2026, 7, 24)),
+        build_new_fact(subject.clone(), "address me", date(2026, 7, 24)),
     )
     .await;
     let seen = read_back(store, &subject, &captured.id).await;
@@ -30,11 +31,9 @@ pub async fn facts_carry_a_usable_address(store: &LogMemory) {
     let updated = edit(
         store,
         &address,
-        FactPatch {
-            content: Some("addressed and edited".into()),
-            provenance: Some(Provenance::Inference),
-            ..Default::default()
-        },
+        build_fact_patch()
+            .with_content(Some("addressed and edited".into()))
+            .with_provenance(Some(Provenance::Inference)),
     )
     .await;
     assert_eq!(updated.content, "addressed and edited");
@@ -50,11 +49,9 @@ pub async fn a_content_replacement_without_provenance_is_refused(store: &LogMemo
     let subject = EntityId::person("person:contract-wordswap");
     let captured = capture(
         store,
-        NewFact {
-            provenance: Provenance::Observation,
-            fields: [(READ_FROM.to_string(), "the till".to_string())].into(),
-            ..NewFact::about(subject.clone(), "prefers tea", date(2026, 7, 1))
-        },
+        build_new_fact(subject.clone(), "prefers tea", date(2026, 7, 1))
+            .with_provenance(Provenance::Observation)
+            .with_fields([(READ_FROM.to_string(), "the till".to_string())].into()),
     )
     .await;
     assert_eq!(captured.provenance, Provenance::Observation);
@@ -62,10 +59,7 @@ pub async fn a_content_replacement_without_provenance_is_refused(store: &LogMemo
     let err = store
         .update_fact(
             &captured.address(),
-            FactPatch {
-                content: Some("prefers coffee".to_string()),
-                ..Default::default()
-            },
+            build_fact_patch().with_content(Some("prefers coffee".to_string())),
             &other_caller(),
         )
         .await
@@ -84,11 +78,9 @@ pub async fn a_content_replacement_without_provenance_is_refused(store: &LogMemo
     let edited = edit(
         store,
         &captured.address(),
-        FactPatch {
-            content: Some("prefers coffee".to_string()),
-            provenance: Some(Provenance::Observation),
-            ..Default::default()
-        },
+        build_fact_patch()
+            .with_content(Some("prefers coffee".to_string()))
+            .with_provenance(Some(Provenance::Observation)),
     )
     .await;
     assert_eq!(edited.content, "prefers coffee");
@@ -104,15 +96,13 @@ pub async fn a_hedged_claim_round_trips(store: &LogMemory) {
     let subject = EntityId::person("person:contract-hedged-word");
     let captured = capture(
         store,
-        NewFact {
-            provenance: Provenance::Testimony,
-            standing: Some(Standing::Open),
-            ..NewFact::about(
-                subject.clone(),
-                "thinks the shop shuts early",
-                date(2026, 7, 1),
-            )
-        },
+        build_new_fact(
+            subject.clone(),
+            "thinks the shop shuts early",
+            date(2026, 7, 1),
+        )
+        .with_provenance(Provenance::Testimony)
+        .with_standing(Some(Standing::Open)),
     )
     .await;
     assert_eq!(read_back(store, &subject, &captured.id).await, captured);
@@ -123,19 +113,14 @@ pub async fn a_reopened_claim_reads_back_open(store: &LogMemory) {
     let subject = EntityId::person("person:contract-reopening");
     let settled = capture(
         store,
-        NewFact {
-            provenance: Provenance::Testimony,
-            ..NewFact::about(subject.clone(), "opens at seven", date(2026, 7, 1))
-        },
+        build_new_fact(subject.clone(), "opens at seven", date(2026, 7, 1))
+            .with_provenance(Provenance::Testimony),
     )
     .await;
     edit(
         store,
         &settled.address(),
-        FactPatch {
-            standing: Some(Standing::Open),
-            ..Default::default()
-        },
+        build_fact_patch().with_standing(Some(Standing::Open)),
     )
     .await;
     assert_eq!(
@@ -160,10 +145,10 @@ pub async fn capture_requires_an_existing_edge_object(store: &LogMemory) {
 
     let stranger = EntityId("event:contract-unheard-of-fest".into());
     let outcome = store
-        .capture(NewFact {
-            edge: Some(Edge::new(EdgeShape::Attendance, stranger.clone())),
-            ..NewFact::about(subject.clone(), "should not land", date(2026, 7, 1))
-        })
+        .capture(
+            build_new_fact(subject.clone(), "should not land", date(2026, 7, 1))
+                .with_edge(Some(Edge::new(EdgeShape::Attendance, stranger.clone()))),
+        )
         .await
         .expect("the call itself succeeds; the guard answers in the result");
     let Guarded::Blocked {
@@ -196,10 +181,8 @@ pub async fn capture_requires_an_existing_edge_object(store: &LogMemory) {
     .await;
     let landed = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Attendance, stranger.clone())),
-            ..NewFact::about(subject.clone(), "went both nights", date(2026, 7, 1))
-        },
+        build_new_fact(subject.clone(), "went both nights", date(2026, 7, 1))
+            .with_edge(Some(Edge::new(EdgeShape::Attendance, stranger.clone()))),
     )
     .await;
     assert_eq!(landed.edge.map(|e| e.object), Some(stranger));
@@ -229,10 +212,7 @@ pub async fn add_entity_keeps_its_alternate_names(store: &LogMemory) {
     let renamed = store
         .update_entity(
             &id,
-            EntityPatch {
-                source: Some("crm-card".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_source(Some("crm-card".into())),
         )
         .await
         .expect("update ok")
@@ -246,10 +226,7 @@ pub async fn add_entity_keeps_its_alternate_names(store: &LogMemory) {
     let replaced = store
         .update_entity(
             &id,
-            EntityPatch {
-                aliases: Some(vec!["Only This One".into()]),
-                ..Default::default()
-            },
+            build_entity_patch().with_aliases(Some(vec!["Only This One".into()])),
         )
         .await
         .expect("update ok")
@@ -266,10 +243,7 @@ pub async fn add_entity_keeps_its_alternate_names(store: &LogMemory) {
     let err = store
         .update_entity(
             &id,
-            EntityPatch {
-                aliases: Some(vec!["one, two".into()]),
-                ..Default::default()
-            },
+            build_entity_patch().with_aliases(Some(vec!["one, two".into()])),
         )
         .await
         .expect_err("an alias with a comma in it must be refused");
@@ -310,7 +284,7 @@ pub async fn a_claim_on_a_supplied_record_is_in_its_one_document(served: &LogMem
     .await;
     let about_shipped = capture(
         served,
-        state(NewFact::about(
+        state(build_new_fact(
             shipped.clone(),
             "read at dawn, a zarbleflux habit",
             date(2026, 6, 2),
@@ -319,7 +293,7 @@ pub async fn a_claim_on_a_supplied_record_is_in_its_one_document(served: &LogMem
     .await;
     let about_person = capture(
         served,
-        state(NewFact::about(
+        state(build_new_fact(
             person.clone(),
             "keeps a quuxwort jar",
             date(2026, 6, 2),

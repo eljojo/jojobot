@@ -8,7 +8,8 @@
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{booted, shared_database, start_run};
-use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
 /// **lisa wrote a note on one duplicate and not on the other**: the merge refusal
 /// names the archive route for the second and not for the first, and a
@@ -49,28 +50,30 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
     // milhouse keeps a thought in the survivor, so milhouse is its writer and
     // lisa, who is not above milhouse, may not carry a ceiling onto it.
     memory
-        .capture(NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, survivor.clone())),
-            session: Some("sa01".into()),
-            ..NewFact::about(milhouse.clone(), "milhouse follows it", date(2026, 10, 1))
-        })
+        .capture(
+            build_new_fact(milhouse.clone(), "milhouse follows it", date(2026, 10, 1))
+                .with_edge(Some(Edge::new(EdgeShape::Connection, survivor.clone())))
+                .with_session(Some("sa01".into())),
+        )
         .await
         .expect("captured")
         .written()
         .expect("not blocked");
     for duplicate in ["thread:simpson-kitchen", "thread:krusty-telethon"] {
         memory
-            .capture(NewFact {
-                sets: ["record_capacity".to_string()].into_iter().collect(),
-                fields: [("record_capacity".to_string(), "5".to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(
+            .capture(
+                build_new_fact(
                     EntityId(duplicate.into()),
                     "how many notes it holds",
                     date(2026, 10, 1),
                 )
-            })
+                .with_sets(["record_capacity".to_string()].into_iter().collect())
+                .with_fields(
+                    [("record_capacity".to_string(), "5".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            )
             .await
             .expect("captured")
             .written()
@@ -78,14 +81,14 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
     }
     // lisa writes a plain note on the first duplicate only.
     memory
-        .capture(NewFact {
-            session: Some("sb01".into()),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 EntityId("thread:simpson-kitchen".into()),
                 "a note from lisa",
                 date(2026, 10, 1),
             )
-        })
+            .with_session(Some("sb01".into())),
+        )
         .await
         .expect("captured")
         .written()
@@ -124,31 +127,35 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
     // lisa is no writer there and may carry a ceiling onto it.
     let alpha = EntityId("thread:alpha".into());
     let setting = memory
-        .capture(NewFact {
-            sets: ["thought_capacity".to_string()].into_iter().collect(),
-            fields: [("thought_capacity".to_string(), "3".to_string())]
-                .into_iter()
-                .collect(),
-            session: Some("sb01".into()),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 alpha.clone(),
                 "how many thoughts it holds",
                 date(2026, 10, 3),
             )
-        })
+            .with_sets(["thought_capacity".to_string()].into_iter().collect())
+            .with_fields(
+                [("thought_capacity".to_string(), "3".to_string())]
+                    .into_iter()
+                    .collect(),
+            )
+            .with_session(Some("sb01".into())),
+        )
         .await
         .expect("captured")
         .written()
         .expect("not blocked");
     let beta = EntityId("thread:beta".into());
     memory
-        .capture(NewFact {
-            sets: ["record_capacity".to_string()].into_iter().collect(),
-            fields: [("record_capacity".to_string(), "5".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(beta.clone(), "how many notes it holds", date(2026, 10, 3))
-        })
+        .capture(
+            build_new_fact(beta.clone(), "how many notes it holds", date(2026, 10, 3))
+                .with_sets(["record_capacity".to_string()].into_iter().collect())
+                .with_fields(
+                    [("record_capacity".to_string(), "5".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+        )
         .await
         .expect("captured")
         .written()
@@ -158,10 +165,7 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
     writer
         .update_fact(
             &setting.address(),
-            jojobot_domain::memory::FactPatch {
-                clear_fields: vec!["thought_capacity".to_string()],
-                ..Default::default()
-            },
+            build_fact_patch().with_clear_fields(vec!["thought_capacity".to_string()]),
             &lisa,
         )
         .await

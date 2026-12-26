@@ -2,7 +2,8 @@ use crate::support;
 use crate::support::ui_board::*;
 use crate::support::{browser, log_in, spawn_idp};
 use crate::ui_views::memory_with_a_reporting_line;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
 #[tokio::test]
 async fn the_org_chart_page_folds_every_reporting_line_into_one_tree() {
@@ -83,14 +84,14 @@ async fn the_org_chart_takes_each_bots_path_from_the_graphs_ancestry() {
         memory.add_entity(new).await.unwrap();
         if let Some(boss) = boss {
             memory
-                .capture(set_on(NewFact {
-                    fields: [("reports_to".to_string(), boss.to_string())].into(),
-                    ..NewFact::about(
+                .capture(set_on(
+                    build_new_fact(
                         EntityId(handle.into()),
                         "who this bot reports to",
                         jiff::civil::Date::constant(2026, 3, 5),
                     )
-                }))
+                    .with_fields([("reports_to".to_string(), boss.to_string())].into()),
+                ))
                 .await
                 .unwrap();
         }

@@ -9,9 +9,9 @@ use jiff::civil::Date;
 use jojobot_adapters::testing::log_harness::LogHarness;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, FactId, FieldBacking, Guarded, NewEntity, NewFact, Provenance,
-    Standing,
+    Edge, EdgeShape, EntityId, FactId, FieldBacking, Guarded, NewEntity, Provenance, Standing,
 };
+use jojobot_domain::testing::*;
 use jojobot_ui::pages::testing::how_known;
 use std::collections::BTreeMap;
 
@@ -68,7 +68,7 @@ async fn a_node_page_leaves_a_review_mark_out_of_its_records() {
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
     let board = seeded_log_board().await;
     let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
-    let mut mark = NewFact::about(
+    let mut mark = build_new_fact(
         EntityId("topic:widgets".into()),
         "Perused whole by the tidier.",
         Date::constant(2026, 3, 10),
@@ -144,7 +144,7 @@ async fn a_mention_in_served_text_becomes_a_followable_link() {
         "thing:handcart was blocked rather than written: {written:?}",
     );
     memory
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("topic:widgets".into()),
             "@person:alpha rode @thing:handcart",
             Date::constant(2026, 3, 9),
@@ -392,7 +392,7 @@ async fn alpha_page_with_keys(n: usize) -> String {
     for i in 1..=n {
         let day = Date::constant(2026, 4, 1) + jiff::Span::new().days(i as i64);
         let memory = board.stack.harness.writes_at(Clock::stating(day));
-        let mut piece = NewFact::about(
+        let mut piece = build_new_fact(
             EntityId("person:alpha".into()),
             format!("wrote key {i}"),
             Date::constant(2026, 4, 1),
@@ -453,7 +453,7 @@ async fn a_node_page_shows_the_forty_newest_keys_and_counts_the_rest() {
 async fn a_record_shows_its_own_fields_and_its_settings_on_separate_lines() {
     let board = seeded_log_board().await;
     let memory = &board.stack.harness.writes;
-    let mut both = NewFact::about(
+    let mut both = build_new_fact(
         EntityId("person:alpha".into()),
         "a claim with one of each",
         Date::constant(2026, 4, 1),
@@ -484,7 +484,7 @@ async fn a_record_shows_its_own_fields_and_its_settings_on_separate_lines() {
     // A claim that set nothing has no settings line.
     let board = seeded_log_board().await;
     let memory = &board.stack.harness.writes;
-    let mut label = NewFact::about(
+    let mut label = build_new_fact(
         EntityId("person:alpha".into()),
         "a claim that only labels itself",
         Date::constant(2026, 4, 2),
@@ -664,7 +664,7 @@ async fn a_topic_holding_decisions_still_says_what_is_around_it() {
             .written()
             .unwrap_or_else(|| panic!("{handle} collides with something on this board"));
         memory
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 EntityId(handle.into()),
                 said,
                 Date::constant(2026, 3, 5),
@@ -672,7 +672,7 @@ async fn a_topic_holding_decisions_still_says_what_is_around_it() {
             .await
             .expect("the decision is said");
     }
-    let mut back = NewFact::about(
+    let mut back = build_new_fact(
         EntityId("place:shelbyville".into()),
         "the widget stall trades here",
         Date::constant(2026, 3, 6),
@@ -728,7 +728,7 @@ async fn a_date_key_keeps_its_stored_value_without_a_type_fit_verdict() {
         .expect("the market is written")
         .written()
         .expect("the market collides with nothing on this board");
-    let mut piece = NewFact::about(
+    let mut piece = build_new_fact(
         EntityId("topic:flea".into()),
         "it opens next spring, and takes fourteen pitches",
         Date::constant(2026, 3, 9),
@@ -811,18 +811,20 @@ async fn a_fence_across_content_and_details_is_not_a_link_on_the_page() {
         );
     }
     memory
-        .capture(NewFact {
-            details: Some("run @person:milhouse here\n```\nthen @person:marge".into()),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 EntityId("topic:widgets".into()),
                 "```text",
                 Date::constant(2026, 3, 9),
             )
-        })
+            .with_details(Some(
+                "run @person:milhouse here\n```\nthen @person:marge".into(),
+            )),
+        )
         .await
         .expect("the fenced claim is written");
     memory
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("topic:widgets".into()),
             "@person:alpha rode @thing:handcart",
             Date::constant(2026, 3, 9),
@@ -938,7 +940,7 @@ fn question() -> jojobot_query_api::Question {
 
 #[tokio::test]
 async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_renderer() {
-    use jojobot_domain::memory::{NewEntity, NewFact};
+    use jojobot_domain::memory::NewEntity;
     let board = seeded_log_board().await;
     let memory = &board.stack.harness.writes;
     for (handle, key, value) in [
@@ -950,7 +952,7 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
             .add_entity(NewEntity::new(id.clone(), handle, "the fixture roster"))
             .await
             .unwrap();
-        let mut fact = NewFact::about(
+        let mut fact = build_new_fact(
             id,
             "the question's fields",
             jiff::civil::Date::constant(2026, 3, 10),
@@ -1099,8 +1101,8 @@ async fn recall_body(addr: std::net::SocketAddr, view: Option<&str>) -> serde_js
 #[tokio::test]
 async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cleared_fields_absent()
 {
+    use jojobot_domain::memory::Provenance;
     use jojobot_domain::memory::types::{DeclaredType, Field};
-    use jojobot_domain::memory::{FactPatch, NewFact, Provenance};
     let board = seeded_log_board().await;
     let memory = &board.stack.harness.writes;
     let id = EntityId("topic:widgets".into());
@@ -1116,7 +1118,7 @@ async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cle
         ("5", "1", Provenance::Testimony),
         ("7", "2", Provenance::Inference),
     ] {
-        let mut claim = NewFact::about(
+        let mut claim = build_new_fact(
             id.clone(),
             "the price and donut count",
             jiff::civil::Date::constant(2026, 3, 10),
@@ -1156,12 +1158,10 @@ async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cle
     memory
         .update_fact(
             &addresses[0],
-            FactPatch {
-                fields: [("price".into(), "6".into())].into(),
-                sets: ["price".into()].into(),
-                session: Some("alpha-run".into()),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_fields([("price".into(), "6".into())].into())
+                .with_sets(["price".into()].into())
+                .with_session(Some("alpha-run".into())),
             &EntityId("person:alpha".into()),
         )
         .await
@@ -1169,11 +1169,9 @@ async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cle
     memory
         .update_fact(
             &addresses[1],
-            FactPatch {
-                clear_fields: vec!["cleared".into()],
-                session: Some("alpha-run".into()),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_clear_fields(vec!["cleared".into()])
+                .with_session(Some("alpha-run".into())),
             &EntityId("person:alpha".into()),
         )
         .await
@@ -1225,13 +1223,13 @@ async fn node_read_path_keeps_folded_fields_without_type_fit() {
 
 #[tokio::test]
 async fn node_key_history_shows_every_write_oldest_first_and_names_no_bot_verb() {
-    use jojobot_domain::memory::{NewFact, graph};
+    use jojobot_domain::memory::graph;
     let board = seeded_log_board().await;
     let memory = &board.stack.harness.writes;
     let id = EntityId("topic:widgets".into());
     let writes = graph::WRITES_SHOWN + 5;
     for n in 0..writes {
-        let mut claim = NewFact::about(
+        let mut claim = build_new_fact(
             id.clone(),
             "a gate write",
             jiff::civil::Date::constant(2026, 3, 10),
@@ -1286,11 +1284,10 @@ async fn node_key_history_shows_every_write_oldest_first_and_names_no_bot_verb()
 
 #[tokio::test]
 async fn node_key_history_shows_a_clear_as_a_clear() {
-    use jojobot_domain::memory::{FactPatch, NewFact};
     let board = seeded_log_board().await;
     let memory = &board.stack.harness.writes;
     let id = EntityId("topic:widgets".into());
-    let mut claim = NewFact::about(
+    let mut claim = build_new_fact(
         id.clone(),
         "a gate count",
         jiff::civil::Date::constant(2026, 3, 10),
@@ -1307,10 +1304,7 @@ async fn node_key_history_shows_a_clear_as_a_clear() {
     memory
         .update_fact(
             &address,
-            FactPatch {
-                clear_fields: vec!["gate_count".into()],
-                ..Default::default()
-            },
+            build_fact_patch().with_clear_fields(vec!["gate_count".into()]),
             &EntityId("person:alpha".into()),
         )
         .await
@@ -1379,7 +1373,7 @@ async fn a_key_says_how_it_is_known_only_when_the_backing_names_a_write_for_it()
         ))
         .await
         .expect("the thing is written");
-    let mut claim = NewFact::about(
+    let mut claim = build_new_fact(
         thing.clone(),
         "the price is five",
         jiff::civil::date(2026, 3, 10),

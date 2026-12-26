@@ -20,10 +20,10 @@ async fn link_rule_r2_production_mentioning_keeps_unmarked_text_after_a_rename()
     }
     memory
         .writes
-        .capture(contract::state(NewFact {
-            fields: [("marked".into(), alpha.to_string())].into_iter().collect(),
-            ..NewFact::about(holder.clone(), "R2", jiff::civil::date(2026, 8, 1))
-        }))
+        .capture(contract::state(
+            build_new_fact(holder.clone(), "R2", jiff::civil::date(2026, 8, 1))
+                .with_fields([("marked".into(), alpha.to_string())].into_iter().collect()),
+        ))
         .await
         .unwrap()
         .written()

@@ -4,9 +4,10 @@
 
 use jiff::civil::date;
 use jojobot_domain::log::LogStore;
-use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId, KindId, ObjectBody};
+use jojobot_domain::log::claims::{ClaimEvent, FieldValue, KeyId, KindId, ObjectBody};
 use jojobot_domain::log::{Event, ObjectId, Position, RecordId};
 use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};
+use jojobot_domain::testing::*;
 
 use super::Seam;
 use super::fixtures::at;
@@ -86,11 +87,9 @@ fn spec(
     vec![
         envelope(ClaimEvent::RecordCreated {
             record: RecordId(record.into()),
-            claim: ClaimBody {
-                provenance: Provenance::Testimony,
-                standing: Standing::Settled,
-                ..ClaimBody::about(label, ObjectId(home.into()), "a spec", date(2026, 4, 19))
-            },
+            claim: build_claim_body(label, ObjectId(home.into()), "a spec", date(2026, 4, 19))
+                .with_provenance(Provenance::Testimony)
+                .with_standing(Standing::Settled),
         }),
         envelope(ClaimEvent::FieldWritten {
             record: RecordId(record.into()),

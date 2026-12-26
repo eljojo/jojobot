@@ -1,6 +1,7 @@
 //! The index re-reads the claims that cite a renamed or folded thing's claim.
 
 use jojobot_domain::memory::FactAddress;
+use jojobot_domain::testing::*;
 
 use super::*;
 
@@ -21,7 +22,7 @@ async fn a_claim_citing_a_claim_of_a_pet(
             .expect("lands");
     }
     let basis = store
-        .capture(contract::state(NewFact::about(
+        .capture(contract::state(build_new_fact(
             pet.clone(),
             "the quokka eats leaves",
             date(2026, 7, 1),
@@ -31,7 +32,7 @@ async fn a_claim_citing_a_claim_of_a_pet(
         .written()
         .expect("lands");
     let citing = store
-        .capture(contract::state(NewFact::about(
+        .capture(contract::state(build_new_fact(
             holder,
             "zeppelin diet noted",
             date(2026, 7, 1),
@@ -107,10 +108,7 @@ async fn a_rename_re_reads_a_claim_citing_the_renamed_thing(
 #[tokio::test]
 async fn a_rename_re_reads_the_claim_worked_out_from_a_claim_of_the_renamed_thing() {
     a_rename_re_reads_a_claim_citing_the_renamed_thing(
-        |source| FactPatch {
-            derived_from: Some(source),
-            ..FactPatch::default()
-        },
+        |source| build_fact_patch().with_derived_from(Some(source)),
         |fact| fact.derived_from.clone(),
     )
     .await;
@@ -119,10 +117,7 @@ async fn a_rename_re_reads_the_claim_worked_out_from_a_claim_of_the_renamed_thin
 #[tokio::test]
 async fn a_rename_re_reads_the_claim_standing_for_a_claim_of_the_renamed_thing() {
     a_rename_re_reads_a_claim_citing_the_renamed_thing(
-        |source| FactPatch {
-            stands_for: Some(vec![source]),
-            ..FactPatch::default()
-        },
+        |source| build_fact_patch().with_stands_for(Some(vec![source])),
         |fact| fact.stands_for.first().cloned(),
     )
     .await;
@@ -134,9 +129,8 @@ async fn a_rename_re_reads_the_claim_standing_for_a_claim_of_the_renamed_thing()
 #[tokio::test]
 async fn a_merge_re_reads_the_claim_worked_out_from_a_claim_of_the_folded_thing() {
     let (_fake, store, retrieval) = an_index_over_the_log().await;
-    let (pet, basis) = a_claim_citing_a_claim_of_a_pet(&store, |source| FactPatch {
-        derived_from: Some(source),
-        ..FactPatch::default()
+    let (pet, basis) = a_claim_citing_a_claim_of_a_pet(&store, |source| {
+        build_fact_patch().with_derived_from(Some(source))
     })
     .await;
     let survivor = EntityId("pet:contract-wombat-renamed".into());

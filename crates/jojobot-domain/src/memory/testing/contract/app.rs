@@ -1,6 +1,7 @@
 use super::support::{capture, edit, ensure, other_caller};
 use super::*;
 use crate::app::{AppOutcome, AppStamp, AuthorizedWrite, DeployEvent};
+use crate::testing::*;
 
 fn stamp(app: &str) -> AppStamp {
     AppStamp {
@@ -25,7 +26,7 @@ async fn read_back(store: &LogMemory, subject: &EntityId, id: &FactId) -> Fact {
 /// that names the app in `read_from` carries no mark.
 pub async fn an_app_mark_is_kept_and_a_bot_naming_the_app_has_none(store: &LogMemory) {
     let subject = EntityId("thing:contract-app-mark".into());
-    let mut marked = NewFact::about(
+    let mut marked = build_new_fact(
         subject.clone(),
         "deploy event: commit abc1234",
         date(2026, 10, 1),
@@ -51,11 +52,9 @@ pub async fn an_app_mark_is_kept_and_a_bot_naming_the_app_has_none(store: &LogMe
     let archived = edit(
         store,
         &written.address(),
-        FactPatch {
-            status: Some(FactStatus::Archived),
-            details: Some("superseded by a later run".into()),
-            ..FactPatch::default()
-        },
+        build_fact_patch()
+            .with_status(Some(FactStatus::Archived))
+            .with_details(Some("superseded by a later run".into())),
     )
     .await;
     assert_eq!(archived.app_stamp, Some(stamp("springfield-ci")));
@@ -71,7 +70,7 @@ pub async fn an_app_mark_is_kept_and_a_bot_naming_the_app_has_none(store: &LogMe
         "every write of the claim carries the mark"
     );
 
-    let mut by_a_bot = NewFact::about(
+    let mut by_a_bot = build_new_fact(
         subject.clone(),
         "a bot read the deploy page",
         date(2026, 10, 2),
@@ -92,7 +91,7 @@ pub async fn an_app_mark_is_kept_and_a_bot_naming_the_app_has_none(store: &LogMe
 /// refusal names the route, and a patch that archives it lands.
 pub async fn an_app_claim_is_not_rewritten_in_place(store: &LogMemory) {
     let subject = EntityId("thing:contract-app-rewrite".into());
-    let mut marked = NewFact::about(
+    let mut marked = build_new_fact(
         subject.clone(),
         "deploy event: host host-alpha",
         date(2026, 10, 1),
@@ -106,15 +105,10 @@ pub async fn an_app_claim_is_not_rewritten_in_place(store: &LogMemory) {
     let written = capture(store, marked).await;
 
     for patch in [
-        FactPatch {
-            content: Some("deploy event: host host-beta".into()),
-            provenance: Some(Provenance::Observation),
-            ..FactPatch::default()
-        },
-        FactPatch {
-            fields: [("host".to_string(), "host-beta".to_string())].into(),
-            ..FactPatch::default()
-        },
+        build_fact_patch()
+            .with_content(Some("deploy event: host host-beta".into()))
+            .with_provenance(Some(Provenance::Observation)),
+        build_fact_patch().with_fields([("host".to_string(), "host-beta".to_string())].into()),
     ] {
         let refused = store
             .update_fact(&written.address(), patch, &other_caller())
@@ -137,7 +131,7 @@ pub async fn an_app_claim_is_not_rewritten_in_place(store: &LogMemory) {
 /// value a bot wrote beside it does not.
 pub async fn a_folded_values_backing_tells_the_app_from_a_bot(store: &LogMemory) {
     let subject = EntityId("thing:contract-app-backing".into());
-    let mut by_app = NewFact::about(
+    let mut by_app = build_new_fact(
         subject.clone(),
         "deploy event: host host-alpha",
         date(2026, 10, 1),
@@ -150,7 +144,7 @@ pub async fn a_folded_values_backing_tells_the_app_from_a_bot(store: &LogMemory)
     by_app.sets.insert("host".into());
     by_app.app_stamp = Some(stamp("springfield-ci"));
     capture(store, by_app).await;
-    let mut by_bot = NewFact::about(subject.clone(), "a bot noted the unit", date(2026, 10, 2));
+    let mut by_bot = build_new_fact(subject.clone(), "a bot noted the unit", date(2026, 10, 2));
     by_bot.fields.insert("unit".into(), "web".into());
     by_bot.sets.insert("unit".into());
     capture(store, by_bot).await;

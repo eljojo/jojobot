@@ -9,6 +9,7 @@
 
 use super::support::{capture, edit, other_caller, state, state_patch};
 use super::*;
+use crate::testing::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn setting(key: &str, value: &str) -> BTreeMap<String, String> {
@@ -24,10 +25,10 @@ pub async fn a_rewrite_of_a_claim_a_newer_claim_displaced_is_refused(store: &Log
     super::support::ensure(store, &thing).await;
     let older = capture(
         store,
-        state(NewFact {
-            fields: setting("agent", "a1"),
-            ..NewFact::about(thing.clone(), "the first claim", date(2026, 9, 1))
-        }),
+        state(
+            build_new_fact(thing.clone(), "the first claim", date(2026, 9, 1))
+                .with_fields(setting("agent", "a1")),
+        ),
     )
     .await;
     let address = older.address();
@@ -37,12 +38,12 @@ pub async fn a_rewrite_of_a_claim_a_newer_claim_displaced_is_refused(store: &Log
     edit(
         store,
         &address,
-        state_patch(FactPatch {
-            fields: setting("agent", "a2"),
-            expected_revision: Some(1),
-            must_back: must_back.clone(),
-            ..Default::default()
-        }),
+        state_patch(
+            build_fact_patch()
+                .with_fields(setting("agent", "a2"))
+                .with_expected_revision(Some(1))
+                .with_must_back(must_back.clone()),
+        ),
     )
     .await;
 
@@ -50,21 +51,21 @@ pub async fn a_rewrite_of_a_claim_a_newer_claim_displaced_is_refused(store: &Log
     // rewrite that read it there must be refused, with nothing written.
     let newer = capture(
         store,
-        state(NewFact {
-            fields: setting("agent", "a3"),
-            ..NewFact::about(thing.clone(), "the second claim", date(2026, 9, 2))
-        }),
+        state(
+            build_new_fact(thing.clone(), "the second claim", date(2026, 9, 2))
+                .with_fields(setting("agent", "a3")),
+        ),
     )
     .await;
     let refused = store
         .update_fact(
             &address,
-            state_patch(FactPatch {
-                fields: setting("agent", "a4"),
-                expected_revision: Some(2),
-                must_back,
-                ..Default::default()
-            }),
+            state_patch(
+                build_fact_patch()
+                    .with_fields(setting("agent", "a4"))
+                    .with_expected_revision(Some(2))
+                    .with_must_back(must_back),
+            ),
             &other_caller(),
         )
         .await;
@@ -108,20 +109,20 @@ pub async fn a_rewrite_naming_the_keys_it_must_back_is_refused_without_a_revisio
     }
     let only = capture(
         store,
-        state(NewFact {
-            fields: setting("agent", "a1"),
-            ..NewFact::about(alone.clone(), "the only claim", date(2026, 9, 1))
-        }),
+        state(
+            build_new_fact(alone.clone(), "the only claim", date(2026, 9, 1))
+                .with_fields(setting("agent", "a1")),
+        ),
     )
     .await;
     edit(
         store,
         &only.address(),
-        state_patch(FactPatch {
-            fields: setting("agent", "a2"),
-            must_back: BTreeSet::from(["agent".to_string()]),
-            ..Default::default()
-        }),
+        state_patch(
+            build_fact_patch()
+                .with_fields(setting("agent", "a2"))
+                .with_must_back(BTreeSet::from(["agent".to_string()])),
+        ),
     )
     .await;
     let held = store.fields(&alone).await.expect("the fields read");
@@ -133,28 +134,28 @@ pub async fn a_rewrite_naming_the_keys_it_must_back_is_refused_without_a_revisio
 
     let older = capture(
         store,
-        state(NewFact {
-            fields: setting("agent", "a1"),
-            ..NewFact::about(crowded.clone(), "the first claim", date(2026, 9, 1))
-        }),
+        state(
+            build_new_fact(crowded.clone(), "the first claim", date(2026, 9, 1))
+                .with_fields(setting("agent", "a1")),
+        ),
     )
     .await;
     capture(
         store,
-        state(NewFact {
-            fields: setting("agent", "a2"),
-            ..NewFact::about(crowded.clone(), "the second claim", date(2026, 9, 2))
-        }),
+        state(
+            build_new_fact(crowded.clone(), "the second claim", date(2026, 9, 2))
+                .with_fields(setting("agent", "a2")),
+        ),
     )
     .await;
     let refused = store
         .update_fact(
             &older.address(),
-            state_patch(FactPatch {
-                fields: setting("agent", "a3"),
-                must_back: BTreeSet::from(["agent".to_string()]),
-                ..Default::default()
-            }),
+            state_patch(
+                build_fact_patch()
+                    .with_fields(setting("agent", "a3"))
+                    .with_must_back(BTreeSet::from(["agent".to_string()])),
+            ),
             &other_caller(),
         )
         .await;

@@ -14,8 +14,9 @@ use jojobot::config::UiConfig;
 use jojobot::ui::Ui;
 use jojobot::{AppState, build_app};
 use jojobot_domain::log::mail::Mail;
-use jojobot_domain::mailbox::{MailboxName, MessageId, NewMessage};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
+use jojobot_domain::mailbox::{MailboxName, MessageId};
+use jojobot_domain::memory::{EntityId, NewEntity, Provenance};
+use jojobot_domain::testing::*;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -127,17 +128,16 @@ async fn a_replaced_message_shows_as_replaced_on_the_operators_page_and_names_it
     let mail = with_an_operators_mail_over_the_log(&board).await;
     let replacement = board
         .mailboxes
-        .post_message(NewMessage {
-            mailbox: MailboxName::named_for(&EntityId("person:lisa".into())),
-            body: "the corrected figure".to_string(),
-            subject: Some("A correction for the operator".to_string()),
-            sender: "bot:otto".to_string(),
-            sent_at: FIXED_INSTANT,
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: Some(mail.to_the_operator.clone()),
-        })
+        .post_message(
+            build_new_message(
+                MailboxName::named_for(&EntityId("person:lisa".into())),
+                "the corrected figure".to_string(),
+                "bot:otto".to_string(),
+                FIXED_INSTANT,
+            )
+            .with_subject(Some("A correction for the operator".to_string()))
+            .with_supersedes(Some(mail.to_the_operator.clone())),
+        )
         .await
         .expect("posted")
         .written()
@@ -234,17 +234,15 @@ async fn the_open_button_takes_delivery_of_one_message_only() {
     let mail = with_an_operators_mail_over_the_log(&board).await;
     let mailboxes = board.mailboxes.clone();
     let second = mailboxes
-        .post_message(NewMessage {
-            mailbox: MailboxName::named_for(&EntityId("person:lisa".into())),
-            body: "the second report is about the kiln".to_string(),
-            subject: Some("A second report".to_string()),
-            sender: "bot:assistant".to_string(),
-            sent_at: FIXED_INSTANT,
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        })
+        .post_message(
+            build_new_message(
+                MailboxName::named_for(&EntityId("person:lisa".into())),
+                "the second report is about the kiln".to_string(),
+                "bot:assistant".to_string(),
+                FIXED_INSTANT,
+            )
+            .with_subject(Some("A second report".to_string())),
+        )
         .await
         .expect("posted")
         .written()
@@ -784,7 +782,7 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
                 .await;
         }
         false => {
-            let mut naming = NewFact::about(
+            let mut naming = build_new_fact(
                 instance.clone(),
                 "who the operator is",
                 Date::constant(2026, 3, 4),
@@ -823,16 +821,14 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
         .expect("the bot's box opens")
         .written()
         .expect("the bot's box is admitted");
-    let post = |mailbox: MailboxName, subject: &str| NewMessage {
-        mailbox,
-        body: format!("{subject}, in full"),
-        subject: Some(subject.to_string()),
-        sender: "bot:gamma".to_string(),
-        sent_at: FIXED_INSTANT,
-        in_reply_to: None,
-        sender_mail_waiting_at_send: None,
-        posted_by_session: None,
-        supersedes: None,
+    let post = |mailbox: MailboxName, subject: &str| {
+        build_new_message(
+            mailbox,
+            format!("{subject}, in full"),
+            "bot:gamma".to_string(),
+            FIXED_INSTANT,
+        )
+        .with_subject(Some(subject.to_string()))
     };
     let mut posted = Vec::new();
     for (mailbox, subject) in [(homers, "For the person"), (gammas, "For the bot")] {

@@ -4,6 +4,7 @@
 //! takes and the clause that fires, never the refusal's prose.
 
 use super::*;
+use crate::testing::*;
 use jiff::civil::date;
 
 fn who(handle: &str) -> EntityId {
@@ -15,22 +16,22 @@ fn day(offset: i8) -> Date {
 }
 
 fn claim(content: &str) -> NewFact {
-    NewFact::about(who("person:milhouse"), content, day(0))
+    build_new_fact(who("person:milhouse"), content, day(0))
 }
 
 /// A stored claim to retract: the shape the stores hand `retract`.
 fn stored(id: &str, status: FactStatus, fields: &[(&str, &str)]) -> Fact {
     let milhouse = who("person:milhouse");
-    Fact {
-        provenance: Provenance::Testimony,
-        standing: Standing::Settled,
-        status,
-        fields: fields
-            .iter()
-            .map(|(key, value)| (key.to_string(), value.to_string()))
-            .collect(),
-        ..Fact::about(FactId(id.into()), milhouse, "keeps the ledger", day(0))
-    }
+    build_fact(FactId(id.into()), milhouse, "keeps the ledger", day(0))
+        .with_provenance(Provenance::Testimony)
+        .with_standing(Standing::Settled)
+        .with_status(status)
+        .with_fields(
+            fields
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+        )
 }
 
 fn spanning(start: Option<Date>, end: Option<Date>) -> Fact {
@@ -139,22 +140,10 @@ fn happened_span_admits_only_shapes_with_a_start_for_an_end() {
 fn happened_span_patches_use_the_resulting_claim_and_leave_a_refusal_untouched() {
     let start = Some(day(0));
     let end = Some(day(2));
-    let set_start = FactPatch {
-        happened_at: start,
-        ..Default::default()
-    };
-    let clear_start = FactPatch {
-        clear_happened_at: true,
-        ..Default::default()
-    };
-    let set_end = FactPatch {
-        happened_through: end,
-        ..Default::default()
-    };
-    let clear_end = FactPatch {
-        clear_happened_through: true,
-        ..Default::default()
-    };
+    let set_start = build_fact_patch().with_happened_at(start);
+    let clear_start = build_fact_patch().with_clear_happened_at(true);
+    let set_end = build_fact_patch().with_happened_through(end);
+    let clear_end = build_fact_patch().with_clear_happened_through(true);
     for (held_start, held_end, patch, expected) in [
         (None, None, set_start, Some((start, None))),
         (start, None, clear_start.clone(), Some((None, None))),
@@ -162,15 +151,13 @@ fn happened_span_patches_use_the_resulting_claim_and_leave_a_refusal_untouched()
         (None, None, set_end, None),
         (start, end, clear_start, None),
         (start, end, clear_end, Some((start, None))),
-        (start, end, FactPatch::default(), Some((start, end))),
+        (start, end, build_fact_patch(), Some((start, end))),
         (
             start,
             end,
-            FactPatch {
-                clear_happened_at: true,
-                clear_happened_through: true,
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_clear_happened_at(true)
+                .with_clear_happened_through(true),
             Some((None, None)),
         ),
     ] {
@@ -211,11 +198,9 @@ fn a_patch_moves_to_testimony_only_with_the_users_confirmation() {
                 let mut fact = stored("f1", FactStatus::Active, &[(READ_FROM, "the till")]);
                 fact.provenance = held;
                 let before = fact.clone();
-                let patch = FactPatch {
-                    provenance: Some(requested),
-                    confirmed_by_user,
-                    ..Default::default()
-                };
+                let patch = build_fact_patch()
+                    .with_provenance(Some(requested))
+                    .with_confirmed_by_user(confirmed_by_user);
                 let answer = apply_fact_patch(&mut fact, &patch);
                 let refused = held != Provenance::Testimony
                     && requested == Provenance::Testimony
@@ -250,14 +235,12 @@ fn a_patch_settles_an_open_claim_only_with_a_receipt() {
                     fact.provenance = backed;
                     fact.standing = held;
                     let before = fact.clone();
-                    let patch = FactPatch {
-                        standing: Some(requested),
-                        receipt: receipted.then(|| Receipt::Confirmed {
+                    let patch = build_fact_patch()
+                        .with_standing(Some(requested))
+                        .with_receipt(receipted.then(|| Receipt::Confirmed {
                             on: day(1),
                             at: "message m4k9xz".into(),
-                        }),
-                        ..Default::default()
-                    };
+                        }));
                     let answer = apply_fact_patch(&mut fact, &patch);
                     let case = format!("{backed:?} {held:?} to {requested:?}, {receipted}");
                     if held == Standing::Open && requested == Standing::Settled && !receipted {
@@ -421,10 +404,7 @@ fn only_the_writing_session_rewrites_what_testimony_says() {
         fact.details = Some("brews it for four minutes".into());
         fact
     };
-    let guessed = Fact {
-        provenance: Provenance::Inference,
-        ..said.clone()
-    };
+    let guessed = said.clone().with_provenance(Provenance::Inference);
     let section = {
         let mut fact = stored(
             "f2",
@@ -436,40 +416,25 @@ fn only_the_writing_session_rewrites_what_testimony_says() {
         fact
     };
     let keeps_order = stored("f3", FactStatus::Active, &[(document::ORDER, "1")]);
-    let values = |fields: &[(&str, &str)], clear: &[&str]| FactPatch {
-        fields: bag(fields),
-        clear_fields: clear.iter().map(|key| key.to_string()).collect(),
-        ..Default::default()
+    let values = |fields: &[(&str, &str)], clear: &[&str]| {
+        build_fact_patch()
+            .with_fields(bag(fields))
+            .with_clear_fields(clear.iter().map(|key| key.to_string()).collect())
     };
     let setting = {
         let mut fact = stored("f4", FactStatus::Active, &[("weight", "90")]);
         fact.sets = ["weight".to_string()].into_iter().collect();
         fact
     };
-    let reset = FactPatch {
-        sets: ["weight".to_string()].into_iter().collect(),
-        ..values(&[("weight", "95")], &[])
-    };
-    let words = |content: &str| FactPatch {
-        content: Some(content.to_string()),
-        ..Default::default()
-    };
-    let details = |details: &str| FactPatch {
-        details: Some(details.to_string()),
-        ..Default::default()
-    };
-    let stating = |provenance| FactPatch {
-        provenance: Some(provenance),
-        ..details("brews it for ten minutes")
-    };
-    let archive = FactPatch {
-        status: Some(FactStatus::Archived),
-        ..details("the operator corrected this")
-    };
-    let resend = FactPatch {
-        content: Some("keeps the ledger".into()),
-        ..values(&[("mug", "blue"), ("label", "resent")], &[])
-    };
+    let reset =
+        values(&[("weight", "95")], &[]).with_sets(["weight".to_string()].into_iter().collect());
+    let words = |content: &str| build_fact_patch().with_content(Some(content.to_string()));
+    let details = |details: &str| build_fact_patch().with_details(Some(details.to_string()));
+    let stating =
+        |provenance| details("brews it for ten minutes").with_provenance(Some(provenance));
+    let archive = details("the operator corrected this").with_status(Some(FactStatus::Archived));
+    let resend = values(&[("mug", "blue"), ("label", "resent")], &[])
+        .with_content(Some("keeps the ledger".into()));
     //   (claim, the session that wrote it, the caller, patch, refused)
     let rows = [
         (&said, Some("a"), "b", resend, false),
@@ -572,10 +537,7 @@ fn only_the_writing_session_rewrites_what_testimony_says() {
         ),
     ];
     for (fact, written_in, caller, patch, refused) in rows {
-        let patch = FactPatch {
-            session: Some(caller.to_string()),
-            ..patch
-        };
+        let patch = patch.with_session(Some(caller.to_string()));
         let case = format!("{} by {caller}: {patch:?}", fact.address());
         let outcome = settle_rewrite(&fact.address(), fact, patch, written_in, &declared);
         assert_eq!(
@@ -586,10 +548,7 @@ fn only_the_writing_session_rewrites_what_testimony_says() {
         assert!(outcome.is_ok() || refused, "{case}: {outcome:?}");
     }
     // The writer's own rewrite of the details keeps the claim testimony.
-    let own = FactPatch {
-        session: Some("a".to_string()),
-        ..details("brews it for five minutes")
-    };
+    let own = details("brews it for five minutes").with_session(Some("a".to_string()));
     let own = settle_rewrite(&said.address(), &said, own, Some("a"), &declared)
         .expect("the writing session rewrites its details");
     let mut rewritten = said.clone();
@@ -753,7 +712,7 @@ fn a_retraction_account_names_its_target_and_carries_the_reason_or_its_absence()
 fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     let mut beside = claim("keeps the ledger");
     beside.also_written = vec![claim("another")];
-    let session = NewFact::about(who("session:alpha"), "keeps the ledger", day(0));
+    let session = build_new_fact(who("session:alpha"), "keeps the ledger", day(0));
     let blank = claim("   ");
     let two_lines = claim("one\ntwo");
     let mut bad_edge = claim("keeps the ledger");
@@ -771,7 +730,7 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     blank_source.provenance = Provenance::Observation;
     blank_source.fields.insert(READ_FROM.into(), "  ".into());
     // Two faults of different variants: the earlier clause names the refusal.
-    let mut subject_then_content = NewFact::about(who("session:alpha"), "   ", day(0));
+    let mut subject_then_content = build_new_fact(who("session:alpha"), "   ", day(0));
     subject_then_content.provenance = Provenance::Observation;
     let mut content_then_edge = claim("   ");
     content_then_edge.edge = Some(Edge::new(EdgeShape::Location, who("person:homer")));
@@ -794,7 +753,7 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     // The two adjacent pairs of different variants no other row holds: records
     // written beside the claim before the subject, and bad fields before the
     // source an observation owes.
-    let mut beside_then_subject = NewFact::about(who("session:alpha"), "keeps the ledger", day(0));
+    let mut beside_then_subject = build_new_fact(who("session:alpha"), "keeps the ledger", day(0));
     beside_then_subject.also_written = vec![claim("another")];
     let mut fields_then_source = claim("keeps the ledger");
     fields_then_source
@@ -859,7 +818,7 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
         assert!(first.is_err() && second.is_err() && first != second);
         assert_eq!(validate_new_fact(&both), first, "{both:?}");
     }
-    let week = NewFact::about(who("usage:alpha"), "keeps the ledger", day(0));
+    let week = build_new_fact(who("usage:alpha"), "keeps the ledger", day(0));
     assert!(matches!(
         validate_new_fact(&week),
         Err(MemoryError::WeekOfUsageWritten(_))
@@ -1187,11 +1146,9 @@ fn a_patch_moves_only_what_it_names() {
     let mut said = guess.clone();
     said.provenance = Provenance::Testimony;
     said.standing = Standing::Settled;
-    let reworded = FactPatch {
-        content: Some("does not keep the ledger".into()),
-        provenance: Some(Provenance::Inference),
-        ..Default::default()
-    };
+    let reworded = build_fact_patch()
+        .with_content(Some("does not keep the ledger".into()))
+        .with_provenance(Some(Provenance::Inference));
     let receipt = Receipt::Check("read it off the door".into());
     let reworded_again = reworded.clone();
 
@@ -1237,39 +1194,29 @@ fn a_patch_moves_only_what_it_names() {
         (
             "new words on a new day",
             &guess,
-            FactPatch {
-                recorded_at: Some(day(5)),
-                ..reworded
-            },
+            reworded.with_recorded_at(Some(day(5))),
             redated,
         ),
         (
             "a promotion",
             &guess,
-            FactPatch {
-                provenance: Some(Provenance::Testimony),
-                confirmed_by_user: true,
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_provenance(Some(Provenance::Testimony))
+                .with_confirmed_by_user(true),
             promoted,
         ),
         (
             "a settling",
             &guess,
-            FactPatch {
-                standing: Some(Standing::Settled),
-                receipt: Some(receipt),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_standing(Some(Standing::Settled))
+                .with_receipt(Some(receipt)),
             settled,
         ),
         (
             "a demotion",
             &said,
-            FactPatch {
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch().with_provenance(Some(Provenance::Inference)),
             demoted,
         ),
         (
@@ -1281,29 +1228,21 @@ fn a_patch_moves_only_what_it_names() {
         (
             "clearing the edge with new words",
             &linked,
-            FactPatch {
-                clear_edge: true,
-                ..reworded_again
-            },
+            reworded_again.with_clear_edge(true),
             edge_cleared,
         ),
         (
             "an edge named beside its clear is the edge named",
             &older,
-            FactPatch {
-                clear_edge: true,
-                edge: Some(edge),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_clear_edge(true)
+                .with_edge(Some(edge)),
             edge_replaced,
         ),
         (
             "clearing the source",
             &linked,
-            FactPatch {
-                clear_derived_from: true,
-                ..Default::default()
-            },
+            build_fact_patch().with_clear_derived_from(true),
             source_cleared,
         ),
     ];

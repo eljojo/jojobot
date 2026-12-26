@@ -7,6 +7,7 @@ use jojobot_domain::log::{LogStore, Position};
 use jojobot_domain::memory::types::{DeclaredType, Field, Origin, ValueType};
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact};
 use jojobot_domain::request;
+use jojobot_domain::testing::*;
 
 use super::logstore_tests::{a_call, landed_under_alpha, reads_of, writes_with_a_bot_and_homer};
 
@@ -172,7 +173,7 @@ async fn a_declaration_spends_the_id_of_its_call() {
 
 /// A claim that sets `key` to `value` on `about`, as a write of the key.
 fn writing(about: &EntityId, key: &str, value: &str) -> NewFact {
-    let mut fact = NewFact::about(about.clone(), "a number", jiff::civil::date(2026, 11, 1));
+    let mut fact = build_new_fact(about.clone(), "a number", jiff::civil::date(2026, 11, 1));
     fact.fields.insert(key.into(), value.into());
     fact.sets.insert(key.into());
     fact

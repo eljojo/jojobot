@@ -23,6 +23,7 @@
 //! case asks through the served surface, so what is measured is the answer a
 //! client receives.
 
+use jojobot_domain::testing::*;
 use serde_json::{Value, json};
 
 use jojobot_domain::text::ANSWER_CEILING;
@@ -167,8 +168,8 @@ async fn aged_hostile_world() -> World {
 }
 
 async fn world(aged: bool) -> World {
-    use jojobot_domain::mailbox::{MailboxName, NewMessage};
-    use jojobot_domain::memory::{EntityId, EntityKind, NewEntity, NewFact};
+    use jojobot_domain::mailbox::MailboxName;
+    use jojobot_domain::memory::{EntityId, EntityKind, NewEntity};
 
     let (first, clock) = if aged {
         let (story, hand) = Story::begin_on_a_store_clock_that_moves("bot:otto", AUGUST).await;
@@ -203,7 +204,7 @@ async fn world(aged: bool) -> World {
     let mut pantry_addresses = Vec::new();
     for i in 0..MARKER_FACTS {
         let written = memory
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 handles[i % 40].clone(),
                 format!("pantry observation {i}: {}", filler(900, i)),
                 today,
@@ -237,7 +238,7 @@ async fn world(aged: bool) -> World {
             (8, 500)
         };
         for i in 0..facts {
-            let mut record = NewFact::about(
+            let mut record = build_new_fact(
                 id.clone(),
                 format!("long record {i}: {}", filler(length, i + p)),
                 today,
@@ -267,7 +268,7 @@ async fn world(aged: bool) -> World {
         hand.stating(OCTOBER.parse().expect("a day"));
         for id in &place_ids {
             let mut repainted =
-                NewFact::about(EntityId(id.clone()), "repainted".to_string(), today);
+                build_new_fact(EntityId(id.clone()), "repainted".to_string(), today);
             repainted.fields = [("colour".to_string(), "blue".to_string())]
                 .into_iter()
                 .collect();
@@ -284,7 +285,7 @@ async fn world(aged: bool) -> World {
         ))
         .await
         .expect("a machine lands");
-    let mut huge = NewFact::about(
+    let mut huge = build_new_fact(
         oversized.clone(),
         "written before the guard".to_string(),
         today,
@@ -303,17 +304,15 @@ async fn world(aged: bool) -> World {
         for i in 0..MESSAGES {
             let body = filler(700, seed + i);
             let posted = mail
-                .post_message(NewMessage {
-                    mailbox: MailboxName(to.into()),
-                    body: body.clone(),
-                    subject: Some(format!("report {i}")),
-                    sender: from.into(),
-                    sent_at: jiff::Timestamp::now(),
-                    in_reply_to: None,
-                    sender_mail_waiting_at_send: None,
-                    posted_by_session: None,
-                    supersedes: None,
-                })
+                .post_message(
+                    build_new_message(
+                        MailboxName(to.into()),
+                        body.clone(),
+                        from,
+                        jiff::Timestamp::now(),
+                    )
+                    .with_subject(Some(format!("report {i}"))),
+                )
                 .await
                 .expect("a message lands");
             let jojobot_domain::mailbox::Guarded::Written(message) = posted else {
@@ -1319,7 +1318,7 @@ async fn a_kind_of_places_of_different_ages_is_walked_whole_in_parts_under_the_c
 /// exactly the fact that triggers it.
 #[tokio::test]
 async fn a_fact_larger_than_the_ceiling_is_served_whole_and_the_pointer_says_so() {
-    use jojobot_domain::memory::{EntityId, EntityKind, Guarded, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, EntityKind, Guarded, NewEntity};
 
     let first = Story::begin("bot:otto").await;
     let memory = first.writes();
@@ -1340,7 +1339,7 @@ async fn a_fact_larger_than_the_ceiling_is_served_whole_and_the_pointer_says_so(
             matches!(added, Ok(Guarded::Written(_))),
             "a place lands: {added:?}"
         );
-        let mut fact = NewFact::about(id.clone(), format!("record {p}"), today);
+        let mut fact = build_new_fact(id.clone(), format!("record {p}"), today);
         fact.details = Some(filler(size, p));
         let outcome = memory.capture(fact).await;
         let Ok(Guarded::Written(fact)) = outcome else {

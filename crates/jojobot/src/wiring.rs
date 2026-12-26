@@ -829,9 +829,10 @@ fn shipped_declarations() -> Vec<jojobot_domain::memory::types::DeclaredType> {
 mod tests {
     use super::*;
     use jiff::civil::date;
+    use jojobot_domain::testing::*;
 
     use jojobot_adapters::testing::log_harness::LogHarness;
-    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity};
 
     /// **The supply list reconcile tells a refusal from a retry by the same
     /// words as the import**: a refused batch does not heal on a restart there
@@ -1097,13 +1098,11 @@ mod tests {
             .expect("not blocked");
         memory
             .writes
-            .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-                fields: std::collections::BTreeMap::from([(
-                    "timezone".to_string(),
-                    zone.to_string(),
-                )]),
-                ..NewFact::about(instance, "the operator's zone", date(2026, 9, 1))
-            }))
+            .capture(jojobot_domain::memory::testing::contract::state(
+                build_new_fact(instance, "the operator's zone", date(2026, 9, 1)).with_fields(
+                    std::collections::BTreeMap::from([("timezone".to_string(), zone.to_string())]),
+                ),
+            ))
             .await
             .expect("capture ok")
             .written()
@@ -1167,13 +1166,11 @@ mod tests {
             .expect("not blocked");
         memory
             .writes
-            .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-                fields: std::collections::BTreeMap::from([(
-                    "timezone".to_string(),
-                    zone.to_string(),
-                )]),
-                ..NewFact::about(instance, "the operator's zone", date(2026, 9, 1))
-            }))
+            .capture(jojobot_domain::memory::testing::contract::state(
+                build_new_fact(instance, "the operator's zone", date(2026, 9, 1)).with_fields(
+                    std::collections::BTreeMap::from([("timezone".to_string(), zone.to_string())]),
+                ),
+            ))
             .await
             .expect("capture ok")
             .written()
@@ -1230,7 +1227,7 @@ mod tests {
     /// Mail reads share the writer State through every handle.
     #[tokio::test]
     async fn mail_uses_the_shared_state_inside_the_assembled_stack() {
-        use jojobot_domain::mailbox::{MailboxName, NewMessage};
+        use jojobot_domain::mailbox::MailboxName;
 
         let world = LogHarness::boot(&Default::default(), &[]).await;
         let indexed = Arc::new(world.indexed().await);
@@ -1251,16 +1248,13 @@ mod tests {
                 .unwrap();
         }
 
-        let post = |body: &str| NewMessage {
-            mailbox: MailboxName("gamma".into()),
-            body: body.into(),
-            subject: None,
-            sender: "bot:delta".into(),
-            sent_at: "2026-01-01T00:00:00Z".parse().expect("a fixed instant"),
-            in_reply_to: None,
-            supersedes: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
+        let post = |body: &str| {
+            build_new_message(
+                MailboxName("gamma".into()),
+                body,
+                "bot:delta",
+                "2026-01-01T00:00:00Z".parse().expect("a fixed instant"),
+            )
         };
 
         // Through the stack: both are visible from the outermost port.

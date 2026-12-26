@@ -1,5 +1,6 @@
 //! Store failures as the metrics endpoint reports them.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -540,7 +541,7 @@ async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_stor
 /// is nothing to take. Asking for the log position is neither.
 #[tokio::test]
 async fn metrics_store_observer_counts_one_read_of_a_mailbox_once() {
-    use jojobot_domain::mailbox::{Acting, NewMessage, TakenBy};
+    use jojobot_domain::mailbox::{Acting, TakenBy};
 
     let memory =
         jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
@@ -560,17 +561,12 @@ async fn metrics_store_observer_counts_one_read_of_a_mailbox_once() {
         .unwrap();
     memory
         .mail
-        .post_message(NewMessage {
-            mailbox: name.clone(),
-            body: "the marble is back".into(),
-            subject: None,
-            sender: "bot:marge".into(),
-            sent_at: jiff::Timestamp::UNIX_EPOCH,
-            in_reply_to: None,
-            supersedes: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-        })
+        .post_message(build_new_message(
+            name.clone(),
+            "the marble is back",
+            "bot:marge",
+            jiff::Timestamp::UNIX_EPOCH,
+        ))
         .await
         .unwrap()
         .written()

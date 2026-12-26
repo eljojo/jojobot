@@ -7,7 +7,8 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{LogStore, Position};
 use jojobot_domain::memory::restore_history::RestoreHistory;
-use jojobot_domain::memory::{EntityId, EntityPatch, Guarded, NewEntity, NewFact, Override};
+use jojobot_domain::memory::{EntityId, Guarded, NewEntity, Override};
+use jojobot_domain::testing::*;
 
 use super::Seam;
 use super::logstore_tests::writes_with_a_bot_and_homer;
@@ -120,16 +121,13 @@ async fn rename_with_a_kept_reason_commits_both_as_one_append() {
 async fn update_entity_with_claim_commits_both_or_neither() {
     let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
     let before = batches(&log).await;
-    let patch = EntityPatch {
-        name: Some("Homer J".into()),
-        ..Default::default()
-    };
+    let patch = build_entity_patch().with_name(Some("Homer J".into()));
 
     let blocked = writes
         .update_entity_with_claim(
             &homer,
             patch.clone(),
-            NewFact::about(homer.clone(), "Knows @person:zeta.", day()),
+            build_new_fact(homer.clone(), "Knows @person:zeta.", day()),
         )
         .await
         .expect("a block is an answer");
@@ -141,7 +139,7 @@ async fn update_entity_with_claim_commits_both_or_neither() {
         .update_entity_with_claim(
             &homer,
             patch,
-            NewFact::about(homer.clone(), "Keeps bees.", day()),
+            build_new_fact(homer.clone(), "Keeps bees.", day()),
         )
         .await
         .expect("the write commits");
@@ -168,11 +166,8 @@ async fn an_edit_to_a_colliding_name_with_a_claim_appends_nothing() {
     let blocked = writes
         .update_entity_with_claim(
             &id("person:krusty"),
-            EntityPatch {
-                name: Some("Homer".into()),
-                ..Default::default()
-            },
-            NewFact::about(id("person:krusty"), "Keeps bees.", day()),
+            build_entity_patch().with_name(Some("Homer".into())),
+            build_new_fact(id("person:krusty"), "Keeps bees.", day()),
         )
         .await
         .expect("a block is an answer");
@@ -197,19 +192,16 @@ async fn a_claim_blocked_after_the_edit_is_staged_takes_the_edit_back() {
     let blocked = writes
         .update_entity_with_claim(
             &homer,
-            EntityPatch {
-                name: Some("Homer Second Name".into()),
-                ..Default::default()
-            },
-            NewFact {
-                fields: [(
-                    "blocks".to_string(),
-                    "work:contract-claimed-nobody".to_string(),
-                )]
-                .into(),
-                sets: ["blocks".to_string()].into(),
-                ..NewFact::about(homer.clone(), "Sets a link to nothing.", day())
-            },
+            build_entity_patch().with_name(Some("Homer Second Name".into())),
+            build_new_fact(homer.clone(), "Sets a link to nothing.", day())
+                .with_fields(
+                    [(
+                        "blocks".to_string(),
+                        "work:contract-claimed-nobody".to_string(),
+                    )]
+                    .into(),
+                )
+                .with_sets(["blocks".to_string()].into()),
         )
         .await
         .expect("a block is an answer");
@@ -235,7 +227,7 @@ async fn add_entity_with_first_claim_commits_both_or_neither() {
     let blocked = writes
         .add_entity_with_first_claim(
             NewEntity::new(marge.clone(), "Marge", "fixture"),
-            NewFact::about(marge.clone(), "Knows @person:zeta.", day()),
+            build_new_fact(marge.clone(), "Knows @person:zeta.", day()),
         )
         .await
         .expect("a block is an answer");
@@ -245,7 +237,7 @@ async fn add_entity_with_first_claim_commits_both_or_neither() {
     let written = writes
         .add_entity_with_first_claim(
             NewEntity::new(marge.clone(), "Marge", "fixture"),
-            NewFact::about(marge.clone(), "Keeps bees.", day()),
+            build_new_fact(marge.clone(), "Keeps bees.", day()),
         )
         .await
         .expect("the write commits");

@@ -6,7 +6,8 @@ use crate::ui_views::{
 };
 use jiff::civil::Date;
 use jojobot_adapters::testing::log_harness::LogHarness;
-use jojobot_domain::memory::{Entity, EntityId, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{Entity, EntityId, NewEntity, Provenance};
+use jojobot_domain::testing::*;
 use jojobot_ui::typed::project_rest;
 use jojobot_ui::typed::testing::contents;
 use std::collections::{BTreeMap, HashMap};
@@ -36,12 +37,14 @@ async fn a_projects_page_links_to_the_ready_work_of_that_project() {
             .written()
             .expect("nothing on this board collides with it");
         memory
-            .capture(set_on(NewFact {
-                fields: [("status".to_string(), "next".to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(EntityId(handle.into()), "to do", Date::constant(2026, 3, 5))
-            }))
+            .capture(set_on(
+                build_new_fact(EntityId(handle.into()), "to do", Date::constant(2026, 3, 5))
+                    .with_fields(
+                        [("status".to_string(), "next".to_string())]
+                            .into_iter()
+                            .collect(),
+                    ),
+            ))
             .await
             .expect("the status is written");
     }
@@ -173,16 +176,18 @@ async fn memory_with_a_project_of(project: &str, work: &[(&str, &str)]) -> LogBo
     let board = memory_with_views().await;
     let memory = &board.stack.harness.writes;
     memory
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: [("status_word/shipped".to_string(), "done".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(
                 EntityId("topic:instance".into()),
                 "what the operator's words mean",
                 Date::constant(2026, 3, 5),
             )
-        }))
+            .with_fields(
+                [("status_word/shipped".to_string(), "done".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("the mapping is written");
     put_entity(
@@ -202,16 +207,18 @@ async fn memory_with_a_project_of(project: &str, work: &[(&str, &str)]) -> LogBo
             .written()
             .unwrap_or_else(|| panic!("{handle} collides with something on this board"));
         memory
-            .capture(set_on(NewFact {
-                fields: [("status".to_string(), (*word).to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(
+            .capture(set_on(
+                build_new_fact(
                     EntityId((*handle).into()),
                     "where the work stands",
                     Date::constant(2026, 3, 5),
                 )
-            }))
+                .with_fields(
+                    [("status".to_string(), (*word).to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ))
             .await
             .expect("the work's state is written")
             .written()
@@ -278,7 +285,7 @@ async fn a_projects_page_carries_what_it_is_what_happened_lately_and_what_sits_i
     )
     .await;
     memory
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("project:atlas".into()),
             "Claim number 01",
             Date::constant(2026, 4, 1),
@@ -377,7 +384,7 @@ async fn put(memory: &LogHarness, handle: &str, name: &str, parent: Option<&str>
 }
 
 async fn set(memory: &LogHarness, project: &EntityId, key: &str, value: &str, how: Provenance) {
-    let mut claim = NewFact::about(project.clone(), format!("the {key}"), day(1));
+    let mut claim = build_new_fact(project.clone(), format!("the {key}"), day(1));
     claim.provenance = how;
     claim.fields = BTreeMap::from([(key.to_string(), value.to_string())]);
     claim.sets = [key.to_string()].into();
@@ -428,7 +435,7 @@ async fn rendered() -> String {
     for number in 1..=12 {
         memory
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 atlas.clone(),
                 format!("Claim number {number:02}"),
                 day(number),

@@ -1,6 +1,6 @@
 use super::*;
 use jojobot_domain::log::{LogStore, Position};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::request::{Request, RequestId, Scope, armed, armed_part, within};
 
 fn clock(days: i8) -> Clock {
@@ -45,7 +45,7 @@ async fn capture(world: &LogHarness, request: Request, days: i8) -> Arc<Scope> {
         armed(
             world
                 .writes_over(world.port(), clock(days))
-                .capture(NewFact::about(
+                .capture(build_new_fact(
                     EntityId("person:lisa".into()),
                     "the attempt wrote this",
                     jiff::civil::date(2026, 11, 5),
@@ -118,7 +118,7 @@ async fn the_ledger_handle_appends_nothing_when_a_resumed_part_expired() {
         armed_part(
             "one",
             None,
-            world.writes.capture(NewFact::about(
+            world.writes.capture(build_new_fact(
                 EntityId("person:lisa".into()),
                 "one part",
                 jiff::civil::date(2026, 11, 5),

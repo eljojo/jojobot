@@ -1,6 +1,7 @@
 use super::*;
 use crate::log::claims::tests::{Thing, state_of};
 use crate::memory::{Boot, ClaimAttributes, Edge, FactId, FactStatus, Provenance, Standing};
+use crate::testing::*;
 
 /// [`super::resolve`] against the shipped kinds, the kinds these cases declare.
 fn resolve(
@@ -40,23 +41,19 @@ use fixtures::*;
 fn a_views_own_records_become_its_filters() {
     let held: std::collections::BTreeMap<String, String> = kv(&[("selects", "rhythm")]);
     let facts = vec![
-        Fact {
-            fields: kv(&[("key", "status"), ("value", "active")]),
-            ..fact("view:contract-asked-by-view", "f1", "status is active")
-        },
-        Fact {
-            fields: kv(&[
-                ("key", "donuts_eaten"),
-                ("value", "3"),
-                ("compare", "greater"),
-                ("scope", "record"),
-            ]),
-            ..fact(
-                "view:contract-asked-by-view",
-                "f2",
-                "more than three donuts",
-            )
-        },
+        fact("view:contract-asked-by-view", "f1", "status is active")
+            .with_fields(kv(&[("key", "status"), ("value", "active")])),
+        fact(
+            "view:contract-asked-by-view",
+            "f2",
+            "more than three donuts",
+        )
+        .with_fields(kv(&[
+            ("key", "donuts_eaten"),
+            ("value", "3"),
+            ("compare", "greater"),
+            ("scope", "record"),
+        ])),
     ];
     let asked = asked_by_view(&held, &facts);
     assert_eq!(asked.selects.as_deref(), Some("rhythm"));
@@ -90,11 +87,11 @@ fn a_views_own_records_become_its_filters() {
 #[test]
 fn a_retracted_filter_record_is_not_asked() {
     let held = std::collections::BTreeMap::new();
-    let facts = vec![Fact {
-        status: FactStatus::Archived,
-        fields: kv(&[("key", "status"), ("value", "active")]),
-        ..fact("view:contract-asked-by-view", "f1", "status is active")
-    }];
+    let facts = vec![
+        fact("view:contract-asked-by-view", "f1", "status is active")
+            .with_status(FactStatus::Archived)
+            .with_fields(kv(&[("key", "status"), ("value", "active")])),
+    ];
     let asked = asked_by_view(&held, &facts);
     assert!(
         asked.filters.is_empty(),
@@ -847,9 +844,8 @@ fn a_walk_counts_the_objects_it_did_not_follow() {
 #[test]
 fn a_selection_near_a_day_keeps_the_records_in_its_window_and_drops_the_rest() {
     shipped_kinds();
-    let dated = |id: &str, day: &str, content: &str| Fact {
-        recorded_at: civil(day),
-        ..fact("person:milhouse", id, content)
+    let dated = |id: &str, day: &str, content: &str| {
+        fact("person:milhouse", id, content).with_recorded_at(civil(day))
     };
     let scanned = vec![doc(
         entity("person:milhouse", "Milhouse"),
@@ -891,13 +887,12 @@ fn a_selection_near_a_day_keeps_the_records_in_its_window_and_drops_the_rest() {
     //
     // **Both halves**: it comes back for the day it was recorded on, and
     // it does not come back for the day it happens.
-    let booking = Fact {
-        attributes: ClaimAttributes {
+    let booking = dated("f3", "2026-08-16", "booked the trip for next June").with_attributes(
+        ClaimAttributes {
             happened_at: Some(civil("2027-06-01")),
             ..Default::default()
         },
-        ..dated("f3", "2026-08-16", "booked the trip for next June")
-    };
+    );
     let with_booking = vec![doc(
         entity("person:milhouse", "Milhouse"),
         "His page.",
@@ -972,18 +967,16 @@ fn a_selection_near_a_day_keeps_the_records_in_its_window_and_drops_the_rest() {
 #[test]
 fn a_happened_at_window_reaches_the_whole_span_not_only_its_start() {
     shipped_kinds();
-    let spanning = Fact {
-        attributes: ClaimAttributes {
-            happened_at: Some(civil("2027-06-01")),
-            happened_through: Some(civil("2027-06-10")),
-            ..Default::default()
-        },
-        ..fact(
-            "person:milhouse",
-            "f1",
-            "the conference ran a stretch of June",
-        )
-    };
+    let spanning = fact(
+        "person:milhouse",
+        "f1",
+        "the conference ran a stretch of June",
+    )
+    .with_attributes(ClaimAttributes {
+        happened_at: Some(civil("2027-06-01")),
+        happened_through: Some(civil("2027-06-10")),
+        ..Default::default()
+    });
     let scanned = vec![doc(
         entity("person:milhouse", "Milhouse"),
         "His page.",
@@ -1033,13 +1026,14 @@ fn a_happened_at_window_reaches_the_whole_span_not_only_its_start() {
     let single_day = vec![doc(
         entity("person:homer", "Homer"),
         "His page.",
-        vec![Fact {
-            attributes: ClaimAttributes {
-                happened_at: Some(civil("2027-06-01")),
-                ..Default::default()
-            },
-            ..fact("person:homer", "f2", "a claim about one day, no span")
-        }],
+        vec![
+            fact("person:homer", "f2", "a claim about one day, no span").with_attributes(
+                ClaimAttributes {
+                    happened_at: Some(civil("2027-06-01")),
+                    ..Default::default()
+                },
+            ),
+        ],
     )];
     assert_eq!(
         found(&single_day, "2027-06-01"),
@@ -1129,9 +1123,9 @@ fn a_clock_that_cannot_place_a_record_counts_it_rather_than_dropping_it() {
 #[test]
 fn the_unplaceable_count_is_narrowed_the_way_the_selection_is() {
     shipped_kinds();
-    let stamped = |home: &str, id: &str, content: &str| Fact {
-        inserted_at: Some("2026-08-09T12:00:00Z".parse().expect("a timestamp")),
-        ..fact(home, id, content)
+    let stamped = |home: &str, id: &str, content: &str| {
+        fact(home, id, content)
+            .with_inserted_at(Some("2026-08-09T12:00:00Z".parse().expect("a timestamp")))
     };
     let scanned = vec![
         // Every record placeable on the taken-in clock, and near the day.
@@ -1328,14 +1322,9 @@ fn an_unmapped_claim_is_named_on_the_object_that_asked_for_its_claims() {
 /// indistinguishable from an object that only ever held the one record.
 #[test]
 fn a_record_scoped_filter_narrows_what_comes_back_and_not_the_held_count() {
-    let matching = Fact {
-        fields: kv(&[("rsvp", "yes")]),
-        ..fact("person:milhouse", "f1", "said yes")
-    };
-    let other = Fact {
-        fields: kv(&[("rsvp", "no")]),
-        ..fact("person:milhouse", "f2", "said no, a different sitting")
-    };
+    let matching = fact("person:milhouse", "f1", "said yes").with_fields(kv(&[("rsvp", "yes")]));
+    let other = fact("person:milhouse", "f2", "said no, a different sitting")
+        .with_fields(kv(&[("rsvp", "no")]));
     let scanned = vec![doc(
         entity("person:milhouse", "Milhouse"),
         "His page.",
@@ -1464,9 +1453,8 @@ fn a_key_and_its_value_select_the_objects_that_hold_it() {
 /// store nothing can be found in.
 #[test]
 fn the_scopes_part_company_when_the_fold_and_a_record_disagree() {
-    let wrote = |id: &str, content: &str, rsvp: &str| Fact {
-        fields: kv(&[("rsvp", rsvp)]),
-        ..fact("person:ralph", id, content)
+    let wrote = |id: &str, content: &str, rsvp: &str| {
+        fact("person:ralph", id, content).with_fields(kv(&[("rsvp", rsvp)]))
     };
     // Two writes of one key, and the thing holds the newer of them. The
     // fields are stated rather than folded from the rows, because that is
@@ -1596,14 +1584,9 @@ fn a_thing_answers_a_type_its_records_answer_only_together() {
     // One key each, and neither record answers the type on its own.
     let halves = |home: &str| {
         vec![
-            Fact {
-                fields: kv(&[("weight", "12")]),
-                ..fact(home, "f1", "somebody weighed it")
-            },
-            Fact {
-                fields: kv(&[("arrives", "2026-08-10")]),
-                ..fact(home, "f2", "and somebody else was told when")
-            },
+            fact(home, "f1", "somebody weighed it").with_fields(kv(&[("weight", "12")])),
+            fact(home, "f2", "and somebody else was told when")
+                .with_fields(kv(&[("arrives", "2026-08-10")])),
         ]
     };
     let scanned = vec![
@@ -1618,10 +1601,10 @@ fn a_thing_answers_a_type_its_records_answer_only_together() {
         doc(
             entity("thing:torque-wrench", "The Torque Wrench"),
             "",
-            vec![Fact {
-                fields: kv(&[("weight", "3")]),
-                ..fact("thing:torque-wrench", "f1", "a lighter thing")
-            }],
+            vec![
+                fact("thing:torque-wrench", "f1", "a lighter thing")
+                    .with_fields(kv(&[("weight", "3")])),
+            ],
         ),
     ];
 
@@ -1686,9 +1669,8 @@ fn the_type_question_reads_what_the_thing_holds() {
         "crate",
         vec![types::Field::required("weight", types::ValueType::Number)],
     );
-    let weighed = |id: &str, weight: &str| Fact {
-        fields: kv(&[("weight", weight)]),
-        ..fact("thing:bike-chain", id, "somebody weighed it")
+    let weighed = |id: &str, weight: &str| {
+        fact("thing:bike-chain", id, "somebody weighed it").with_fields(kv(&[("weight", weight)]))
     };
     let scanned = vec![doc_holding(
         entity("thing:bike-chain", "The Chain"),
@@ -1734,10 +1716,8 @@ fn the_type_question_reads_what_the_thing_holds() {
 #[test]
 fn a_fact_belongs_to_its_subject_and_to_the_page_it_sits_on() {
     let mut scanned = store();
-    let visiting = Fact {
-        subject: EntityId("person:ralph".into()),
-        ..fact("event:birthday-party", "f2", "brings the pudding")
-    };
+    let visiting = fact("event:birthday-party", "f2", "brings the pudding")
+        .with_subject(EntityId("person:ralph".into()));
     scanned[0].facts.push(visiting);
 
     let says = |handle: &str| {
@@ -2012,9 +1992,8 @@ fn an_expression_selects_what_the_tree_says_and_negation_needs_the_key() {
 #[test]
 fn an_expression_asked_of_a_record_narrows_the_page() {
     use crate::memory::filter::Filter;
-    let said = |id: &str, status: &str| Fact {
-        fields: kv(&[("status", status)]),
-        ..fact("work:gamma", id, "where it stands")
+    let said = |id: &str, status: &str| {
+        fact("work:gamma", id, "where it stands").with_fields(kv(&[("status", status)]))
     };
     let scanned = vec![doc_holding(
         entity("work:gamma", "gamma"),
@@ -2447,13 +2426,12 @@ fn a_claim_that_stands_keeps_a_link_another_claim_gave_up() {
         .find(|d| d.doc_id == "person:barney-gumble")
         .expect("the store holds Barney");
     barney.facts[0].status = FactStatus::Archived;
-    barney.facts.push(Fact {
-        edge: Some(Edge {
+    barney.facts.push(
+        fact("person:barney-gumble", "f2", "came after all").with_edge(Some(Edge {
             shape: EdgeShape::Attendance,
             object: EntityId("event:birthday-party".into()),
-        }),
-        ..fact("person:barney-gumble", "f2", "came after all")
-    });
+        })),
+    );
 
     let reached = resolved(
         &scanned,
@@ -2951,10 +2929,10 @@ fn a_list_of_references_walks_to_every_handle_in_it() {
         doc(
             entity("event:krusty-fest", "Krusty Fest"),
             "The outing's page.",
-            vec![Fact {
-                fields: kv(&[("came_along", "person:bart, person:milhouse")]),
-                ..fact("event:krusty-fest", "f1", "who came along")
-            }],
+            vec![
+                fact("event:krusty-fest", "f1", "who came along")
+                    .with_fields(kv(&[("came_along", "person:bart, person:milhouse")])),
+            ],
         ),
     ];
     let reached = |from: &str, along: Along, direction: Direction| {
@@ -3125,10 +3103,10 @@ fn two_reference_keys_of_one_type_do_not_collide() {
             types::Field::required("to", types::ValueType::Reference),
         ],
     );
-    let travelling = Fact {
-        fields: kv(&[("from", "place:springfield"), ("to", "place:shelbyville")]),
-        ..fact("person:bart", "f1", "went over for the day")
-    };
+    let travelling = fact("person:bart", "f1", "went over for the day").with_fields(kv(&[
+        ("from", "place:springfield"),
+        ("to", "place:shelbyville"),
+    ]));
     let scanned = vec![
         doc(entity("person:bart", "Bart"), "", vec![travelling]),
         doc(entity("place:springfield", "Springfield"), "", Vec::new()),
@@ -3259,10 +3237,8 @@ fn a_key_named_like_an_edge_shape_is_still_a_key() {
             types::ValueType::Reference,
         )],
     );
-    let by_key = Fact {
-        fields: kv(&[("location", "place:shelbyville")]),
-        ..fact("person:bart", "f1", "posted from over there")
-    };
+    let by_key = fact("person:bart", "f1", "posted from over there")
+        .with_fields(kv(&[("location", "place:shelbyville")]));
     let by_edge = edged(
         "person:bart",
         "f2",
@@ -3551,17 +3527,15 @@ fn a_walks_filter_is_asked_of_the_thing_or_of_one_record() {
 #[test]
 fn a_shapes_sources_are_folded_out_of_the_facts_listing() {
     let leaf = fact("person:contract-graph-fold", "f1", "the first claim");
-    let shape = Fact {
-        stands_for: vec![FactAddress::new(
-            EntityId("person:contract-graph-fold".into()),
-            FactId("f1".into()),
-        )],
-        ..fact(
-            "person:contract-graph-fold",
-            "f2",
-            "the newest claim, standing for the first",
-        )
-    };
+    let shape = fact(
+        "person:contract-graph-fold",
+        "f2",
+        "the newest claim, standing for the first",
+    )
+    .with_stands_for(vec![FactAddress::new(
+        EntityId("person:contract-graph-fold".into()),
+        FactId("f1".into()),
+    )]);
     let query = about("person:contract-graph-fold");
     fn ids(object: &Object) -> Vec<&str> {
         object.facts.iter().map(|f| f.id.as_str()).collect()
@@ -3595,13 +3569,7 @@ fn a_shapes_sources_are_folded_out_of_the_facts_listing() {
     let unmarked = vec![doc(
         entity("person:contract-graph-fold", "Fold Case"),
         "The page.",
-        vec![
-            leaf.clone(),
-            Fact {
-                stands_for: Vec::new(),
-                ..shape.clone()
-            },
-        ],
+        vec![leaf.clone(), shape.clone().with_stands_for(Vec::new())],
     )];
     let found = resolved(&unmarked, &[], &query).expect("a named subject always comes back");
     assert_eq!(
@@ -3636,18 +3604,16 @@ fn a_shapes_sources_are_folded_out_of_the_facts_listing() {
 #[test]
 fn a_shape_the_call_does_not_list_folds_nothing_out() {
     let leaf = fact("person:contract-graph-status", "f1", "the first claim");
-    let shape = Fact {
-        stands_for: vec![FactAddress::new(
-            EntityId("person:contract-graph-status".into()),
-            FactId("f1".into()),
-        )],
-        status: FactStatus::Archived,
-        ..fact(
-            "person:contract-graph-status",
-            "f2",
-            "the archived claim, standing for the first",
-        )
-    };
+    let shape = fact(
+        "person:contract-graph-status",
+        "f2",
+        "the archived claim, standing for the first",
+    )
+    .with_stands_for(vec![FactAddress::new(
+        EntityId("person:contract-graph-status".into()),
+        FactId("f1".into()),
+    )])
+    .with_status(FactStatus::Archived);
     let docs = vec![doc(
         entity("person:contract-graph-status", "Status Case"),
         "The page.",
@@ -3700,15 +3666,15 @@ fn a_status_binds_the_named_object_and_not_the_walked_one() {
         .expect("the store holds Ralph");
     let source = ralph.facts[1].id.clone();
     let source_home = ralph.facts[1].home.clone();
-    ralph.facts.push(Fact {
-        stands_for: vec![FactAddress::new(source_home, source.clone())],
-        status: FactStatus::Archived,
-        ..fact(
+    ralph.facts.push(
+        fact(
             "person:ralph",
             "f9",
             "an archived shape for the vegetarian claim",
         )
-    });
+        .with_stands_for(vec![FactAddress::new(source_home, source.clone())])
+        .with_status(FactStatus::Archived),
+    );
     let ids_of = |object: &Object| -> Vec<String> {
         object.facts.iter().map(|f| f.id.to_string()).collect()
     };
@@ -3825,7 +3791,7 @@ fn decisions_read_by_number_when_the_container_numbers_them_and_by_handle_otherw
 /// A follow reads every entity's records, but returns only the linked entities in order.
 #[tokio::test]
 async fn a_walk_reading_everyone_keeps_the_linked_entities_in_order() {
-    use crate::memory::{NewEntity, NewFact};
+    use crate::memory::NewEntity;
 
     let (writes, reads, _log) = crate::memory::testing::state_log::state_log();
     for (handle, name) in [
@@ -3843,17 +3809,17 @@ async fn a_walk_reading_everyone_keeps_the_linked_entities_in_order() {
     }
     for from in ["thing:gamma", "thing:beta"] {
         writes
-            .capture(NewFact {
-                edge: Some(Edge::new(
-                    EdgeShape::Connection,
-                    EntityId("thing:alpha".into()),
-                )),
-                ..NewFact::about(
+            .capture(
+                build_new_fact(
                     EntityId(from.into()),
                     "points at Alpha",
                     civil("2026-08-10"),
                 )
-            })
+                .with_edge(Some(Edge::new(
+                    EdgeShape::Connection,
+                    EntityId("thing:alpha".into()),
+                ))),
+            )
             .await
             .unwrap()
             .written()
@@ -3882,7 +3848,7 @@ async fn a_walk_reading_everyone_keeps_the_linked_entities_in_order() {
 /// event with no guests comes back as itself.
 #[tokio::test]
 async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
-    use crate::memory::{FactPatch, FactStatus, NewEntity, NewFact};
+    use crate::memory::{FactStatus, NewEntity};
 
     let (writes, reads, _log) = crate::memory::testing::state_log::state_log();
     let party = EntityId("event:birthday-party".into());
@@ -3908,10 +3874,10 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
         "person:ned-flanders",
     ] {
         let claim = writes
-            .capture(NewFact {
-                edge: Some(Edge::new(EdgeShape::Attendance, party.clone())),
-                ..NewFact::about(EntityId(who.into()), "was there", civil("2026-08-10"))
-            })
+            .capture(
+                build_new_fact(EntityId(who.into()), "was there", civil("2026-08-10"))
+                    .with_edge(Some(Edge::new(EdgeShape::Attendance, party.clone()))),
+            )
             .await
             .unwrap()
             .written()
@@ -3932,10 +3898,7 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
     writes
         .update_fact(
             &claims["person:ned-flanders"].address(),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_status(Some(FactStatus::Archived)),
             &caller,
         )
         .await

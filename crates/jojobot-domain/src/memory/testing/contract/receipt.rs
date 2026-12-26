@@ -2,13 +2,14 @@ use super::support::{capture, edit, other_caller};
 use super::*;
 use crate::memory::Receipt;
 use crate::memory::testing::port::LogMemory;
+use crate::testing::*;
 
 /// An open inference about a fictional bike, the claim every case below
 /// promotes.
 async fn open_guess(store: &LogMemory, handle: &str) -> Fact {
     let guess = capture(
         store,
-        NewFact::about(
+        build_new_fact(
             EntityId(handle.to_string()),
             "the bike has two locks",
             date(2026, 10, 1),
@@ -32,11 +33,9 @@ async fn read_back(store: &LogMemory, subject: &EntityId, id: &FactId) -> Fact {
 }
 
 fn settle(receipt: Option<Receipt>) -> FactPatch {
-    FactPatch {
-        standing: Some(Standing::Settled),
-        receipt,
-        ..FactPatch::default()
-    }
+    build_fact_patch()
+        .with_standing(Some(Standing::Settled))
+        .with_receipt(receipt)
 }
 
 /// **Settling an open claim without a receipt is refused, and the refusal is
@@ -51,10 +50,7 @@ pub async fn settling_an_inference_needs_a_receipt(store: &LogMemory) {
         let err = store
             .update_fact(
                 &guess.address(),
-                FactPatch {
-                    confirmed_by_user,
-                    ..settle(None)
-                },
+                settle(None).with_confirmed_by_user(confirmed_by_user),
                 &other_caller(),
             )
             .await
@@ -175,10 +171,7 @@ pub async fn reopening_takes_the_receipt_off_and_the_history_keeps_it(store: &Lo
     let reopened = edit(
         store,
         &guess.address(),
-        FactPatch {
-            standing: Some(Standing::Open),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_standing(Some(Standing::Open)),
     )
     .await;
     assert_eq!(reopened.standing, Standing::Open);
@@ -216,10 +209,7 @@ pub async fn a_receipt_survives_edits_that_do_not_name_it_and_a_capture_may_carr
     let retitled = edit(
         store,
         &guess.address(),
-        FactPatch {
-            details: Some("seen from the front".into()),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_details(Some("seen from the front".into())),
     )
     .await;
     assert_eq!(retitled.receipt, Some(check.clone()), "{retitled:?}");
@@ -231,10 +221,8 @@ pub async fn a_receipt_survives_edits_that_do_not_name_it_and_a_capture_may_carr
     let subject = EntityId("thing:contract-receipt-capture".into());
     let declared = capture(
         store,
-        NewFact {
-            standing: Some(Standing::Settled),
-            ..NewFact::about(subject.clone(), "the bike is red", date(2026, 10, 1))
-        },
+        build_new_fact(subject.clone(), "the bike is red", date(2026, 10, 1))
+            .with_standing(Some(Standing::Settled)),
     )
     .await;
     assert_eq!(declared.standing, Standing::Settled);
@@ -246,11 +234,9 @@ pub async fn a_receipt_survives_edits_that_do_not_name_it_and_a_capture_may_carr
     let carried = Receipt::Check("looked at the bike".into());
     let with = capture(
         store,
-        NewFact {
-            standing: Some(Standing::Settled),
-            receipt: Some(carried.clone()),
-            ..NewFact::about(subject.clone(), "the bike has a bell", date(2026, 10, 1))
-        },
+        build_new_fact(subject.clone(), "the bike has a bell", date(2026, 10, 1))
+            .with_standing(Some(Standing::Settled))
+            .with_receipt(Some(carried.clone())),
     )
     .await;
     assert_eq!(with.receipt, Some(carried.clone()));
@@ -275,10 +261,7 @@ pub async fn a_receipt_goes_only_with_a_claim_that_stands_settled(store: &LogMem
     let err = store
         .update_fact(
             &guess.address(),
-            FactPatch {
-                receipt: Some(check.clone()),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_receipt(Some(check.clone())),
             &other_caller(),
         )
         .await
@@ -296,11 +279,9 @@ pub async fn a_receipt_goes_only_with_a_claim_that_stands_settled(store: &LogMem
     let err = store
         .update_fact(
             &guess.address(),
-            FactPatch {
-                standing: Some(Standing::Open),
-                receipt: Some(Receipt::Check("looked again".into())),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_standing(Some(Standing::Open))
+                .with_receipt(Some(Receipt::Check("looked again".into()))),
             &other_caller(),
         )
         .await
@@ -322,10 +303,7 @@ pub async fn a_receipt_goes_only_with_a_claim_that_stands_settled(store: &LogMem
     let replaced = edit(
         store,
         &guess.address(),
-        FactPatch {
-            receipt: Some(newer.clone()),
-            ..FactPatch::default()
-        },
+        build_fact_patch().with_receipt(Some(newer.clone())),
     )
     .await;
     assert_eq!(replaced.standing, Standing::Settled);
@@ -345,11 +323,11 @@ pub async fn a_capture_that_lands_open_is_refused_a_receipt(store: &LogMemory) {
     super::support::ensure(store, &subject).await;
     for standing in [None, Some(Standing::Open)] {
         let err = store
-            .capture(NewFact {
-                standing,
-                receipt: Some(Receipt::Check("looked at the bike".into())),
-                ..NewFact::about(subject.clone(), "the bike has a basket", date(2026, 10, 1))
-            })
+            .capture(
+                build_new_fact(subject.clone(), "the bike has a basket", date(2026, 10, 1))
+                    .with_standing(standing)
+                    .with_receipt(Some(Receipt::Check("looked at the bike".into()))),
+            )
             .await
             .expect_err("a receipt on a capture that lands open must be refused");
         assert!(
@@ -361,7 +339,7 @@ pub async fn a_capture_that_lands_open_is_refused_a_receipt(store: &LogMemory) {
     // positive it rests on: a claim that carries no receipt lands and is read
     // back, so an empty read could not pass for the absence below.
     store
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             subject.clone(),
             "the bike has a bell",
             date(2026, 10, 1),
@@ -394,21 +372,18 @@ pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words
     let subject = EntityId("thing:contract-receipt-reopen".to_string());
     let guess = capture(
         store,
-        NewFact {
-            session: Some("session-a".to_string()),
-            ..NewFact::about(subject.clone(), "the bike has two locks", date(2026, 10, 1))
-        },
+        build_new_fact(subject.clone(), "the bike has two locks", date(2026, 10, 1))
+            .with_session(Some("session-a".to_string())),
     )
     .await;
-    let rewrite = |receipt: Option<Receipt>| FactPatch {
-        content: Some("the bike has three locks".to_string()),
-        receipt,
-        session: Some("session-b".to_string()),
-        ..FactPatch::default()
+    let rewrite = |receipt: Option<Receipt>| {
+        build_fact_patch()
+            .with_content(Some("the bike has three locks".to_string()))
+            .with_receipt(receipt)
+            .with_session(Some("session-b".to_string()))
     };
-    let settled = |check: &str| FactPatch {
-        session: Some("session-a".to_string()),
-        ..settle(Some(Receipt::Check(check.to_string())))
+    let settled = |check: &str| {
+        settle(Some(Receipt::Check(check.to_string()))).with_session(Some("session-a".to_string()))
     };
     store
         .update_fact(
@@ -456,10 +431,8 @@ pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words
     let kept = store
         .update_fact(
             &guess.address(),
-            FactPatch {
-                content: Some("the bike has four locks".to_string()),
-                ..rewrite(Some(brought.clone()))
-            },
+            rewrite(Some(brought.clone()))
+                .with_content(Some("the bike has four locks".to_string())),
             &other_caller(),
         )
         .await
@@ -473,11 +446,9 @@ pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words
     let named = store
         .update_fact(
             &guess.address(),
-            FactPatch {
-                content: Some("the bike has five locks".to_string()),
-                standing: Some(Standing::Settled),
-                ..rewrite(None)
-            },
+            rewrite(None)
+                .with_content(Some("the bike has five locks".to_string()))
+                .with_standing(Some(Standing::Settled)),
             &other_caller(),
         )
         .await
@@ -493,10 +464,7 @@ pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words
     store
         .update_fact(
             &guess.address(),
-            FactPatch {
-                session: Some("session-a".to_string()),
-                ..settle(Some(counted.clone()))
-            },
+            settle(Some(counted.clone())).with_session(Some("session-a".to_string())),
             &other_caller(),
         )
         .await
@@ -506,11 +474,9 @@ pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words
     let padded_resend = store
         .update_fact(
             &guess.address(),
-            FactPatch {
-                content: Some("  the bike has five locks ".to_string()),
-                session: Some("session-b".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_content(Some("  the bike has five locks ".to_string()))
+                .with_session(Some("session-b".to_string())),
             &other_caller(),
         )
         .await
@@ -528,10 +494,8 @@ pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words
     // rewrite**: the operator's word leaves it settled on its receipt.
     let said = capture(
         store,
-        NewFact {
-            session: Some("session-a".to_string()),
-            ..NewFact::about(subject.clone(), "the bike has a bell", date(2026, 10, 1))
-        },
+        build_new_fact(subject.clone(), "the bike has a bell", date(2026, 10, 1))
+            .with_session(Some("session-a".to_string())),
     )
     .await;
     store
@@ -543,13 +507,11 @@ pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words
     let promoted = store
         .update_fact(
             &said.address(),
-            FactPatch {
-                content: Some("the bike has a loud bell".to_string()),
-                provenance: Some(Provenance::Testimony),
-                confirmed_by_user: true,
-                session: Some("session-b".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_content(Some("the bike has a loud bell".to_string()))
+                .with_provenance(Some(Provenance::Testimony))
+                .with_confirmed_by_user(true)
+                .with_session(Some("session-b".to_string())),
             &other_caller(),
         )
         .await
@@ -564,10 +526,8 @@ pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words
     // comes off.
     let seen = capture(
         store,
-        NewFact {
-            session: Some("session-a".to_string()),
-            ..NewFact::about(subject.clone(), "the bike has a rack", date(2026, 10, 1))
-        },
+        build_new_fact(subject.clone(), "the bike has a rack", date(2026, 10, 1))
+            .with_session(Some("session-a".to_string())),
     )
     .await;
     store
@@ -579,13 +539,11 @@ pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words
     let read = store
         .update_fact(
             &seen.address(),
-            FactPatch {
-                content: Some("the bike has two racks".to_string()),
-                provenance: Some(Provenance::Observation),
-                fields: [("read_from".to_string(), "the bike shop".to_string())].into(),
-                session: Some("session-b".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_content(Some("the bike has two racks".to_string()))
+                .with_provenance(Some(Provenance::Observation))
+                .with_fields([("read_from".to_string(), "the bike shop".to_string())].into())
+                .with_session(Some("session-b".to_string())),
             &other_caller(),
         )
         .await
@@ -612,12 +570,10 @@ pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words
     let resent = store
         .update_fact(
             &seen.address(),
-            FactPatch {
-                content: Some("the bike has two racks".to_string()),
-                provenance: Some(Provenance::Observation),
-                session: Some("session-b".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_content(Some("the bike has two racks".to_string()))
+                .with_provenance(Some(Provenance::Observation))
+                .with_session(Some("session-b".to_string())),
             &other_caller(),
         )
         .await
@@ -629,12 +585,10 @@ pub async fn a_settled_inference_reopens_when_another_session_rewrites_its_words
     let padded = store
         .update_fact(
             &seen.address(),
-            FactPatch {
-                content: Some("  the bike has two racks ".to_string()),
-                provenance: Some(Provenance::Observation),
-                session: Some("session-b".to_string()),
-                ..FactPatch::default()
-            },
+            build_fact_patch()
+                .with_content(Some("  the bike has two racks ".to_string()))
+                .with_provenance(Some(Provenance::Observation))
+                .with_session(Some("session-b".to_string())),
             &other_caller(),
         )
         .await

@@ -2,10 +2,11 @@
 //! Judge report row 29: values, missing records, versions and archive reasons remain
 //! asserted independently of the complete replay comparisons.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jojobot_domain::log::claims::Reads;
-use jojobot_domain::memory::{EntityId, FactAddress, FactPatch, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactAddress, NewEntity};
 
 use crate::testing::log_harness::LogHarness;
 
@@ -79,21 +80,23 @@ async fn a_graph_with_mentions() -> (Store, Reads, Vec<EntityId>, FactAddress) {
     let claim = port
         .harness
         .writes
-        .capture(NewFact {
-            details: Some("checks @pet:santas-little-helper".into()),
-            fields: [
-                ("selector".into(), "owner = pet:santas-little-helper".into()),
-                ("purpose".into(), "fixture".into()),
-            ]
-            .into_iter()
-            .collect(),
-            sets: ["selector".into()].into_iter().collect(),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 homer.clone(),
                 "feeds @pet:santas-little-helper at dusk",
                 day(),
             )
-        })
+            .with_details(Some("checks @pet:santas-little-helper".into()))
+            .with_fields(
+                [
+                    ("selector".into(), "owner = pet:santas-little-helper".into()),
+                    ("purpose".into(), "fixture".into()),
+                ]
+                .into_iter()
+                .collect(),
+            )
+            .with_sets(["selector".into()].into_iter().collect()),
+        )
         .await
         .expect("captures")
         .written()
@@ -103,10 +106,7 @@ async fn a_graph_with_mentions() -> (Store, Reads, Vec<EntityId>, FactAddress) {
         .writes
         .update_fact(
             &claim.address(),
-            FactPatch {
-                content: Some("feeds @pet:santas-little-helper at dawn".into()),
-                ..FactPatch::default()
-            },
+            build_fact_patch().with_content(Some("feeds @pet:santas-little-helper at dawn".into())),
             &homer,
         )
         .await
@@ -330,7 +330,7 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
 
 async fn a_graph_with_dependents() -> (Store, Reads, Vec<EntityId>, FactAddress) {
     let (port, reads, things, source) = a_graph_with_mentions().await;
-    let mut derived = NewFact::about(things[1].clone(), "checks @pet:santas-little-helper", day());
+    let mut derived = build_new_fact(things[1].clone(), "checks @pet:santas-little-helper", day());
     derived.derived_from = Some(source.clone());
     derived.fields.insert("about".into(), things[2].to_string());
     port.harness
@@ -402,7 +402,7 @@ async fn reads_children_matches_the_port() {
 #[tokio::test]
 async fn reads_backing_matches_the_rendered_port() {
     let (port, reads, things, _) = a_graph_with_mentions().await;
-    let mut claim = NewFact::about(things[0].clone(), "keeps a rating", day());
+    let mut claim = build_new_fact(things[0].clone(), "keeps a rating", day());
     claim.fields.insert("rating".into(), "7".into());
     claim.sets.insert("rating".into());
     claim.details = Some("checks @pet:santas-little-helper".into());
@@ -438,7 +438,7 @@ async fn reads_thought_writers_matches_the_port() {
             .written()
             .expect("lands");
     }
-    let mut thought = NewFact::about(bot.clone(), "follow the thread", day());
+    let mut thought = build_new_fact(bot.clone(), "follow the thread", day());
     thought.edge = Some(Edge::new(EdgeShape::Connection, thread.clone()));
     port.harness
         .writes
@@ -464,7 +464,7 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
     let (port, reads, things, _) = a_graph_with_dependents().await;
     let root = &things[0];
     let child = EntityId("thing:alpha".into());
-    let mut founding = NewFact::about(root.clone(), "numbers the collection", day());
+    let mut founding = build_new_fact(root.clone(), "numbers the collection", day());
     founding.fields.insert("numbers_by".into(), "rank".into());
     founding.sets.insert("numbers_by".into());
     port.harness
@@ -474,7 +474,7 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
         .expect("founds")
         .written()
         .expect("lands");
-    let mut first = NewFact::about(child.clone(), "holds the first number", day());
+    let mut first = build_new_fact(child.clone(), "holds the first number", day());
     first.fields.insert("rank".into(), "7".into());
     first.sets.insert("rank".into());
     let first = port
@@ -490,7 +490,7 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
         .retract(&first.address(), None, day(), root, None)
         .await
         .expect("takes back number");
-    let mut second = NewFact::about(child.clone(), "holds another number", day());
+    let mut second = build_new_fact(child.clone(), "holds another number", day());
     second.fields.insert("rank".into(), "3".into());
     second.sets.insert("rank".into());
     port.harness
@@ -544,7 +544,7 @@ async fn reads_merge_metadata_and_moved_dependencies_match_the_port() {
         .find(|fact| fact.derived_from.is_some())
         .expect("dependent exists")
         .address();
-    let mut dependent = NewFact::about(
+    let mut dependent = build_new_fact(
         EntityId("thing:alpha".into()),
         "follows @pet:santas-little-helper",
         day(),

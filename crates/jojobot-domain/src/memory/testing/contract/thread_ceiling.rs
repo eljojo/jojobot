@@ -15,6 +15,7 @@ use super::support::{capture, ensure, state, state_patch};
 use super::*;
 use crate::memory::testing::LogMemory;
 use crate::memory::{Edge, EdgeShape, THOUGHT_AGES_AFTER_RUNS, THOUGHT_CAPACITY};
+use crate::testing::*;
 
 /// **The ceiling of a thread is set above the bots that write into it.**
 pub async fn a_threads_ceiling_is_set_only_above_the_bots_that_write_into_it(store: &LogMemory) {
@@ -70,27 +71,26 @@ async fn the_key_is_set_only_above_the_bots_that_write_into_the_thread(
     for (who, to) in [(&writer, &boss), (&boss, &head), (&outsider, &rival)] {
         capture(
             store,
-            state(NewFact {
-                fields: [(crate::memory::REPORTS_TO.to_string(), to.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(who.clone(), "reports up", date(2026, 10, 1))
-            }),
+            state(
+                build_new_fact(who.clone(), "reports up", date(2026, 10, 1)).with_fields(
+                    [(crate::memory::REPORTS_TO.to_string(), to.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ),
         )
         .await;
     }
     let ceiling = |value: &str| {
-        state_patch(FactPatch {
-            fields: [(ceiling_key.to_string(), value.to_string())]
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        })
+        state_patch(
+            build_fact_patch().with_fields(
+                [(ceiling_key.to_string(), value.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        )
     };
-    let clear = FactPatch {
-        clear_fields: vec![ceiling_key.to_string()],
-        ..Default::default()
-    };
+    let clear = build_fact_patch().with_clear_fields(vec![ceiling_key.to_string()]);
     // The bots a refusal names as the ones that may make the write.
     let refused = |err: MemoryError, what: &str| -> Vec<String> {
         match err {
@@ -108,12 +108,12 @@ async fn the_key_is_set_only_above_the_bots_that_write_into_the_thread(
     };
     let claim = capture(
         store,
-        NewFact::about(thread.clone(), "the thread's ceiling", date(2026, 10, 2)),
+        build_new_fact(thread.clone(), "the thread's ceiling", date(2026, 10, 2)),
     )
     .await;
     let unwritten = capture(
         store,
-        NewFact::about(empty.clone(), "the thread's ceiling", date(2026, 10, 2)),
+        build_new_fact(empty.clone(), "the thread's ceiling", date(2026, 10, 2)),
     )
     .await;
 
@@ -129,10 +129,8 @@ async fn the_key_is_set_only_above_the_bots_that_write_into_the_thread(
     // ── the writer's thought makes the thread its own ───────────────────────
     let thought = capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, thread.clone())),
-            ..NewFact::about(writer.clone(), "still on for the spring", date(2026, 10, 3))
-        },
+        build_new_fact(writer.clone(), "still on for the spring", date(2026, 10, 3))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, thread.clone()))),
     )
     .await;
 
@@ -208,10 +206,7 @@ async fn the_key_is_set_only_above_the_bots_that_write_into_the_thread(
     store
         .update_fact(
             &thought.address(),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                ..Default::default()
-            },
+            build_fact_patch().with_status(Some(FactStatus::Archived)),
             &writer,
         )
         .await
@@ -229,10 +224,8 @@ async fn the_key_is_set_only_above_the_bots_that_write_into_the_thread(
     // Being above a writer licenses nothing for a bot the ceiling binds.
     capture(
         store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, thread.clone())),
-            ..NewFact::about(head.clone(), "watching the spring", date(2026, 10, 4))
-        },
+        build_new_fact(head.clone(), "watching the spring", date(2026, 10, 4))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, thread.clone()))),
     )
     .await;
     let err = store
@@ -264,7 +257,7 @@ async fn the_key_is_set_only_above_the_bots_that_write_into_the_thread(
     // ── a bot's own ceiling is still any different identity's to write ──────
     let own = capture(
         store,
-        NewFact::about(writer.clone(), "the writer's room", date(2026, 10, 5)),
+        build_new_fact(writer.clone(), "the writer's room", date(2026, 10, 5)),
     )
     .await;
     store
@@ -301,9 +294,9 @@ pub async fn thought_writers_are_the_bots_whose_claims_point_at_the_thread(store
     ] {
         ensure(store, id).await;
     }
-    let pointing = |home: &EntityId, at: &EntityId, said: &str| NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, at.clone())),
-        ..NewFact::about(home.clone(), said, date(2026, 10, 6))
+    let pointing = |home: &EntityId, at: &EntityId, said: &str| {
+        build_new_fact(home.clone(), said, date(2026, 10, 6))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, at.clone())))
     };
     capture(store, pointing(&writer, &thread, "the line goes on")).await;
     let kept = capture(
@@ -321,10 +314,7 @@ pub async fn thought_writers_are_the_bots_whose_claims_point_at_the_thread(store
     store
         .update_fact(
             &kept.address(),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                ..Default::default()
-            },
+            build_fact_patch().with_status(Some(FactStatus::Archived)),
             &archivist,
         )
         .await

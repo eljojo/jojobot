@@ -6,6 +6,7 @@
 
 #![allow(dead_code)]
 
+use jojobot_domain::testing::*;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use jojobot::config::UiConfig;
 use jojobot::ui::Ui;
 use jojobot::{AppState, build_app};
 use jojobot_domain::log::mail::Mail;
-use jojobot_domain::mailbox::{MailboxName, NewMessage};
+use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact, Provenance};
@@ -114,7 +115,7 @@ pub async fn seed_over_writes(store: &jojobot_domain::log::claims::Writes) {
     // A fact held at the child, drawing a relation out of the subtree — so a
     // page can be asserted to follow a relation somewhere its own branch does
     // not reach.
-    let mut fact = NewFact::about(
+    let mut fact = build_new_fact(
         EntityId("topic:widgets".into()),
         "The widget stall runs on Thursdays",
         Date::constant(2026, 3, 4),
@@ -133,7 +134,7 @@ pub async fn seed_over_writes(store: &jojobot_domain::log::claims::Writes) {
         ("opens", "2026-03-05", "somebody wrote down when it opens"),
         ("pitch", "14", "and somebody else counted the pitches"),
     ] {
-        let mut piece = NewFact::about(
+        let mut piece = build_new_fact(
             EntityId("topic:widgets".into()),
             said,
             Date::constant(2026, 3, 6),
@@ -149,7 +150,7 @@ pub async fn seed_over_writes(store: &jojobot_domain::log::claims::Writes) {
         ("40", "the stall took forty on the first day", 7),
         ("45", "and forty-five on the second", 8),
     ] {
-        let mut takings = NewFact::about(
+        let mut takings = build_new_fact(
             EntityId("topic:widgets".into()),
             said,
             Date::constant(2026, 3, day),
@@ -179,7 +180,7 @@ pub async fn seed_over_writes(store: &jojobot_domain::log::claims::Writes) {
     // A claim and a portrait are free text too, and they land in different
     // parts of a node page — the fact table and the prose block.
     store
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             EntityId("topic:widgets".into()),
             typed("fact-content"),
             Date::constant(2026, 3, 5),
@@ -209,34 +210,30 @@ async fn seed_mail_and_runs(
         .await
         .expect("the box opens");
     mailboxes
-        .post_message(NewMessage {
-            mailbox: box_name,
-            body: "The gorge inspection needs a second pair of eyes.".to_string(),
-            subject: Some("A second pair of eyes".to_string()),
-            sender: "bot:assistant".to_string(),
-            sent_at: FIXED_INSTANT,
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        })
+        .post_message(
+            build_new_message(
+                box_name,
+                "The gorge inspection needs a second pair of eyes.".to_string(),
+                "bot:assistant".to_string(),
+                FIXED_INSTANT,
+            )
+            .with_subject(Some("A second pair of eyes".to_string())),
+        )
         .await
         .expect("the message is posted")
         .written()
         .expect("the message is admitted");
 
     mailboxes
-        .post_message(NewMessage {
-            mailbox: MailboxName("otto".to_string()),
-            body: LONG_BODY.to_string(),
-            subject: Some("The north section counts".to_string()),
-            sender: "bot:assistant".to_string(),
-            sent_at: FIXED_INSTANT,
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        })
+        .post_message(
+            build_new_message(
+                MailboxName("otto".to_string()),
+                LONG_BODY.to_string(),
+                "bot:assistant".to_string(),
+                FIXED_INSTANT,
+            )
+            .with_subject(Some("The north section counts".to_string())),
+        )
         .await
         .expect("the long message is posted")
         .written()
@@ -245,17 +242,15 @@ async fn seed_mail_and_runs(
     // Short, so the fold stays the long body's alone — this one is here for the
     // two free-text fields a message carries.
     mailboxes
-        .post_message(NewMessage {
-            mailbox: MailboxName("otto".to_string()),
-            body: typed("message-body"),
-            subject: Some(typed("message-subject")),
-            sender: "bot:assistant".to_string(),
-            sent_at: FIXED_INSTANT,
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        })
+        .post_message(
+            build_new_message(
+                MailboxName("otto".to_string()),
+                typed("message-body"),
+                "bot:assistant".to_string(),
+                FIXED_INSTANT,
+            )
+            .with_subject(Some(typed("message-subject"))),
+        )
         .await
         .expect("the markup-bearing message is posted")
         .written()
@@ -615,16 +610,14 @@ async fn operator_mail(mailboxes: &Mail, operator: &EntityId) -> OperatorMail {
         .create_mailbox(&box_name, operator, None)
         .await
         .expect("the operator's box opens");
-    let post = |mailbox: MailboxName, subject: &str, body: &str| NewMessage {
-        mailbox,
-        body: body.to_string(),
-        subject: Some(subject.to_string()),
-        sender: "bot:otto".to_string(),
-        sent_at: FIXED_INSTANT,
-        in_reply_to: None,
-        sender_mail_waiting_at_send: None,
-        posted_by_session: None,
-        supersedes: None,
+    let post = |mailbox: MailboxName, subject: &str, body: &str| {
+        build_new_message(
+            mailbox,
+            body.to_string(),
+            "bot:otto".to_string(),
+            FIXED_INSTANT,
+        )
+        .with_subject(Some(subject.to_string()))
     };
     let to_the_operator = mailboxes
         .post_message(post(box_name, OPERATOR_SUBJECT, OPERATOR_BODY))
@@ -670,7 +663,7 @@ pub async fn with_an_operators_mail_over_the_log(board: &LogBoard) -> OperatorMa
     ] {
         writes.add_entity(new).await.expect("written");
     }
-    let mut naming = NewFact::about(
+    let mut naming = build_new_fact(
         EntityId("topic:instance".into()),
         "who the operator is",
         Date::constant(2026, 3, 4),

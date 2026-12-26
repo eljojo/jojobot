@@ -17,7 +17,8 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{TestStore, shared_database};
 use jojobot_domain::memory::testing::contract::{state, state_patch};
 use jojobot_domain::memory::types::{DeclaredType, Field, Fold, ValueType};
-use jojobot_domain::memory::{EntityId, FactPatch, FactStatus, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactStatus, NewEntity};
+use jojobot_domain::testing::*;
 
 async fn store() -> jojobot_domain::memory::testing::LogMemory {
     let pool = shared_database("memory")
@@ -74,19 +75,21 @@ async fn dolt_folds_a_declared_counter_and_keeps_each_write() {
 
     for (nth, mood) in [(1, "hopeful"), (2, "content"), (3, "queasy")] {
         store
-            .capture(state(NewFact {
-                fields: [
-                    ("donuts".to_string(), "1".to_string()),
-                    ("mood".to_string(), mood.to_string()),
-                ]
-                .into_iter()
-                .collect(),
-                ..NewFact::about(
+            .capture(state(
+                build_new_fact(
                     subject.clone(),
                     format!("a donut, number {nth}"),
                     date(2026, 7, 1),
                 )
-            }))
+                .with_fields(
+                    [
+                        ("donuts".to_string(), "1".to_string()),
+                        ("mood".to_string(), mood.to_string()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+            ))
             .await
             .expect("capture succeeds")
             .written()
@@ -124,16 +127,18 @@ async fn dolt_keeps_every_one_of_a_hundred_writes_of_a_key() {
     let written = 100;
     for nth in 1..=written {
         store
-            .capture(state(NewFact {
-                fields: [("donuts_eaten".to_string(), nth.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(
+            .capture(state(
+                build_new_fact(
                     subject.clone(),
                     format!("ate one, number {nth}"),
                     date(2026, 7, 1),
                 )
-            }))
+                .with_fields(
+                    [("donuts_eaten".to_string(), nth.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ))
             .await
             .expect("capture succeeds")
             .written()
@@ -181,12 +186,13 @@ async fn dolt_keeps_the_value_an_edit_replaced() {
     let store = store().await;
     let subject = thing(&store, "person:contract-appended").await;
     let captured = store
-        .capture(state(NewFact {
-            fields: [("cost".to_string(), "40".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(subject.clone(), "the annual service", date(2026, 4, 18))
-        }))
+        .capture(state(
+            build_new_fact(subject.clone(), "the annual service", date(2026, 4, 18)).with_fields(
+                [("cost".to_string(), "40".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("capture succeeds")
         .written()
@@ -194,12 +200,13 @@ async fn dolt_keeps_the_value_an_edit_replaced() {
     store
         .update_fact(
             &captured.address(),
-            state_patch(FactPatch {
-                fields: [("cost".to_string(), "45".to_string())]
-                    .into_iter()
-                    .collect(),
-                ..Default::default()
-            }),
+            state_patch(
+                build_fact_patch().with_fields(
+                    [("cost".to_string(), "45".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -241,12 +248,13 @@ async fn dolt_keeps_the_writes_a_clear_left_behind() {
     let store = store().await;
     let subject = thing(&store, "person:contract-cleared").await;
     let captured = store
-        .capture(state(NewFact {
-            fields: [("done_on".to_string(), "2026-04-18".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(subject.clone(), "the annual service", date(2026, 4, 18))
-        }))
+        .capture(state(
+            build_new_fact(subject.clone(), "the annual service", date(2026, 4, 18)).with_fields(
+                [("done_on".to_string(), "2026-04-18".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("capture succeeds")
         .written()
@@ -254,10 +262,7 @@ async fn dolt_keeps_the_writes_a_clear_left_behind() {
     store
         .update_fact(
             &captured.address(),
-            FactPatch {
-                clear_fields: vec!["done_on".to_string()],
-                ..Default::default()
-            },
+            build_fact_patch().with_clear_fields(vec!["done_on".to_string()]),
             &EntityId("bot:sigma".into()),
         )
         .await

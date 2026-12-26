@@ -6,6 +6,7 @@
 //! writer, which runs one write at a time. This case sends the race through
 //! that mechanism, so it goes red when the writer stops serialising.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -14,7 +15,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-use jojobot_domain::memory::{EntityId, FactStatus, MemoryError, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactStatus, MemoryError, NewEntity};
 use tokio::sync::Barrier;
 use tokio::time::timeout;
 
@@ -118,20 +119,22 @@ async fn the_race() {
         .written()
         .expect("nothing collides");
     writes
-        .capture(NewFact {
-            sets: ["record_capacity".to_string()].into_iter().collect(),
-            fields: [("record_capacity".to_string(), "2".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(thread.clone(), "the thread holds two", date(2026, 10, 1))
-        })
+        .capture(
+            build_new_fact(thread.clone(), "the thread holds two", date(2026, 10, 1))
+                .with_sets(["record_capacity".to_string()].into_iter().collect())
+                .with_fields(
+                    [("record_capacity".to_string(), "2".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+        )
         .await
         .expect("the first record lands");
 
     door.armed.store(true, Ordering::SeqCst);
     let before = writer.submitted_jobs();
-    let a = writes.capture(NewFact::about(thread.clone(), "racer A", date(2026, 10, 2)));
-    let b = writes.capture(NewFact::about(thread.clone(), "racer B", date(2026, 10, 2)));
+    let a = writes.capture(build_new_fact(thread.clone(), "racer A", date(2026, 10, 2)));
+    let b = writes.capture(build_new_fact(thread.clone(), "racer B", date(2026, 10, 2)));
     let (ra, rb) = tokio::join!(a, b);
 
     assert_eq!(

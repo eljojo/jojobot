@@ -4,8 +4,9 @@
 
 use jiff::civil::date;
 use jojobot_domain::memory::{
-    EntityId, FactAddress, FactId, FactPatch, FactStatus, NewEntity, NewFact, Override, Provenance,
+    EntityId, FactAddress, FactId, FactStatus, NewEntity, Override, Provenance,
 };
+use jojobot_domain::testing::*;
 
 use super::{capture, other_caller, world};
 use crate::testing::log_harness::LogHarness;
@@ -38,16 +39,14 @@ async fn built_on_through_a_stale_address_finds_what_was_built_on_the_claim() {
         .expect("nothing collides with it");
     let source = capture(
         &harness,
-        NewFact::about(was.clone(), "the claim others stand on", date(2026, 5, 1)),
+        build_new_fact(was.clone(), "the claim others stand on", date(2026, 5, 1)),
     )
     .await;
     let stale_address = source.address();
     let built = capture(
         &harness,
-        NewFact {
-            derived_from: Some(stale_address.clone()),
-            ..NewFact::about(was.clone(), "worked out from it", date(2026, 5, 2))
-        },
+        build_new_fact(was.clone(), "worked out from it", date(2026, 5, 2))
+            .with_derived_from(Some(stale_address.clone())),
     )
     .await;
 
@@ -92,7 +91,7 @@ async fn an_edit_through_a_stale_address_reaches_the_record_it_always_named() {
         .expect("nothing collides with it");
     let written = capture(
         &harness,
-        NewFact::about(was.clone(), "before the rename", date(2026, 5, 10)),
+        build_new_fact(was.clone(), "before the rename", date(2026, 5, 10)),
     )
     .await;
     let stale_address = written.address();
@@ -103,11 +102,9 @@ async fn an_edit_through_a_stale_address_reaches_the_record_it_always_named() {
         .writes
         .update_fact(
             &stale_address,
-            FactPatch {
-                content: Some("edited through the stale address".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("edited through the stale address".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &other_caller(),
         )
         .await
@@ -136,10 +133,7 @@ async fn an_edit_through_a_stale_address_reaches_the_record_it_always_named() {
             .writes
             .update_fact(
                 &never,
-                FactPatch {
-                    content: Some("must not land".into()),
-                    ..Default::default()
-                },
+                build_fact_patch().with_content(Some("must not land".into())),
                 &other_caller(),
             )
             .await
@@ -168,7 +162,7 @@ async fn a_retraction_through_a_stale_address_reaches_the_record_it_always_named
         .expect("nothing collides with it");
     let written = capture(
         &harness,
-        NewFact::about(was.clone(), "stands until retracted", date(2026, 5, 12)),
+        build_new_fact(was.clone(), "stands until retracted", date(2026, 5, 12)),
     )
     .await;
     let stale_address = written.address();

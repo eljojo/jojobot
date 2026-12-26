@@ -4,13 +4,14 @@
 //! claim's value. How the older stored removal reads is proven where the rows are
 //! imported (`import::tests`, `upgrade_gate`).
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::shared_database;
-use jojobot_domain::memory::{EntityId, FactPatch, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
 
 #[derive(Clone)]
 struct Store {
@@ -60,7 +61,7 @@ async fn two_claims_on_one_key(
         .expect("not blocked");
     let mut older = None;
     for (words, mood) in [("felt calm", "calm"), ("felt queasy", "queasy")] {
-        let mut fact = NewFact::about(id.clone(), words, date(2026, 10, 9));
+        let mut fact = build_new_fact(id.clone(), words, date(2026, 10, 9));
         fact.fields.insert("mood".into(), mood.into());
         fact.sets.insert("mood".into());
         let written = memory
@@ -107,10 +108,7 @@ async fn a_live_clear_by_a_claim_that_does_not_hold_the_key_leaves_the_value() {
         .writes
         .update_fact(
             &older.address(),
-            FactPatch {
-                clear_fields: vec!["mood".into()],
-                ..Default::default()
-            },
+            build_fact_patch().with_clear_fields(vec!["mood".into()]),
             &EntityId("bot:beta".into()),
         )
         .await

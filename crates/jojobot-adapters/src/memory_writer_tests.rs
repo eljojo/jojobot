@@ -8,6 +8,7 @@ use jojobot_domain::memory::{
     Edge, EdgeShape, EntityId, FactAddress, FactId, FactPatch, MemoryError, NewEntity, NewFact,
     Provenance,
 };
+use jojobot_domain::testing::*;
 
 async fn add(
     store: &jojobot_domain::log::claims::Writes,
@@ -160,7 +161,7 @@ impl LoopWorld {
         }
         harness
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 survivor.clone(),
                 "keeps bees",
                 date(2026, 9, 1),
@@ -171,7 +172,7 @@ impl LoopWorld {
             .expect("allowed");
         let claim = harness
             .writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 folded.clone(),
                 "runs the store",
                 date(2026, 9, 1),
@@ -181,7 +182,7 @@ impl LoopWorld {
             .written()
             .expect("allowed")
             .address();
-        let mut pointer = NewFact::about(pointing.clone(), "knows the grocer", date(2026, 9, 1));
+        let mut pointer = build_new_fact(pointing.clone(), "knows the grocer", date(2026, 9, 1));
         pointer.edge = Some(Edge::new(EdgeShape::Connection, folded.clone()));
         pointer.refs = vec![folded.clone()];
         pointer.derived_from = Some(claim.clone());
@@ -199,10 +200,7 @@ impl LoopWorld {
             .writes
             .update_fact(
                 &address,
-                FactPatch {
-                    stands_for: Some(vec![claim]),
-                    ..Default::default()
-                },
+                build_fact_patch().with_stands_for(Some(vec![claim])),
                 &EntityId("bot:sigma".into()),
             )
             .await
@@ -282,7 +280,7 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
     for text in ["keeps bees", "keeps a car"] {
         harness
             .writes
-            .capture(NewFact::about(survivor.clone(), text, date(2026, 9, 1)))
+            .capture(build_new_fact(survivor.clone(), text, date(2026, 9, 1)))
             .await
             .expect("capture")
             .written()
@@ -293,7 +291,7 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
         claims.push(
             harness
                 .writes
-                .capture(NewFact::about(folded.clone(), text, date(2026, 9, 1)))
+                .capture(build_new_fact(folded.clone(), text, date(2026, 9, 1)))
                 .await
                 .expect("capture")
                 .written()
@@ -305,11 +303,9 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
         .writes
         .update_fact(
             &claims[1],
-            FactPatch {
-                content: Some("closes at midnight".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("closes at midnight".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &EntityId("bot:sigma".into()),
         )
         .await
@@ -570,42 +566,37 @@ async fn a_dropped_thought_is_archived_by_the_capturing_session_in_the_real_stor
     .await;
     capture(
         &writes,
-        state(NewFact {
-            fields: [(THOUGHT_CAPACITY.to_string(), "2".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), "capacity is two", date(2026, 10, 8))
-        }),
+        state(
+            build_new_fact(bot.clone(), "capacity is two", date(2026, 10, 8)).with_fields(
+                [(THOUGHT_CAPACITY.to_string(), "2".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
     let kept = capture(
         &writes,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-            session: Some("session-wrote".to_string()),
-            written_by_bot: Some(bot.clone()),
-            ..NewFact::about(bot.clone(), "the first thought", date(2026, 10, 8))
-        },
+        build_new_fact(bot.clone(), "the first thought", date(2026, 10, 8))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone())))
+            .with_session(Some("session-wrote".to_string()))
+            .with_written_by_bot(Some(bot.clone())),
     )
     .await;
     capture(
         &writes,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-            ..NewFact::about(bot.clone(), "the second thought", date(2026, 10, 8))
-        },
+        build_new_fact(bot.clone(), "the second thought", date(2026, 10, 8))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone()))),
     )
     .await;
     capture(
         &writes,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-            drop: Some(kept.address()),
-            drop_because: Some("the third thought replaces it".into()),
-            session: Some("session-dropped".to_string()),
-            written_by_bot: Some(bot.clone()),
-            ..NewFact::about(bot.clone(), "the third thought", date(2026, 10, 9))
-        },
+        build_new_fact(bot.clone(), "the third thought", date(2026, 10, 9))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone())))
+            .with_drop(Some(kept.address()))
+            .with_drop_because(Some("the third thought replaces it".into()))
+            .with_session(Some("session-dropped".to_string()))
+            .with_written_by_bot(Some(bot.clone())),
     )
     .await;
 
@@ -659,18 +650,19 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
     }
     capture(
         &writes,
-        state(NewFact {
-            fields: [(THOUGHT_BODY_CAP.to_string(), "5".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(survivor.clone(), "cap is five", date(2026, 10, 10))
-        }),
+        state(
+            build_new_fact(survivor.clone(), "cap is five", date(2026, 10, 10)).with_fields(
+                [(THOUGHT_BODY_CAP.to_string(), "5".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     )
     .await;
-    let thought = |home: &EntityId, writer: &EntityId| NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, object.clone())),
-        written_by_bot: Some(writer.clone()),
-        ..NewFact::about(home.clone(), "abcdefgh", date(2026, 10, 10))
+    let thought = |home: &EntityId, writer: &EntityId| {
+        build_new_fact(home.clone(), "abcdefgh", date(2026, 10, 10))
+            .with_edge(Some(Edge::new(EdgeShape::Connection, object.clone())))
+            .with_written_by_bot(Some(writer.clone()))
     };
     capture(&writes, thought(&author, &author)).await;
     capture(&writes, thought(&direct, &direct)).await;
@@ -763,19 +755,19 @@ async fn a_bot_folded_into_another_reads_as_the_survivor_in_the_real_stores_hist
         .await;
     }
     let by_folded = writes
-        .capture(NewFact {
-            written_by_bot: Some(folded.clone()),
-            ..NewFact::about(home.clone(), "the folded bot wrote this", date(2026, 10, 8))
-        })
+        .capture(
+            build_new_fact(home.clone(), "the folded bot wrote this", date(2026, 10, 8))
+                .with_written_by_bot(Some(folded.clone())),
+        )
         .await
         .expect("capture should succeed")
         .written()
         .expect("the guard must not block the fixture");
     let by_other = writes
-        .capture(NewFact {
-            written_by_bot: Some(other.clone()),
-            ..NewFact::about(home.clone(), "the bystander wrote this", date(2026, 10, 8))
-        })
+        .capture(
+            build_new_fact(home.clone(), "the bystander wrote this", date(2026, 10, 8))
+                .with_written_by_bot(Some(other.clone())),
+        )
         .await
         .expect("capture should succeed")
         .written()
@@ -843,30 +835,29 @@ async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer_in_the_real_
     for below in [&filler, &heir] {
         capture(
             &writes,
-            state(NewFact {
-                fields: [(
-                    jojobot_domain::memory::REPORTS_TO.to_string(),
-                    boss.to_string(),
-                )]
-                .into_iter()
-                .collect(),
-                ..NewFact::about(below.clone(), "reports up", date(2026, 10, 1))
-            }),
+            state(
+                build_new_fact(below.clone(), "reports up", date(2026, 10, 1)).with_fields(
+                    [(
+                        jojobot_domain::memory::REPORTS_TO.to_string(),
+                        boss.to_string(),
+                    )]
+                    .into_iter()
+                    .collect(),
+                ),
+            ),
         )
         .await;
     }
     let room = capture(
         &writes,
-        NewFact::about(thread.clone(), "the thread's room", date(2026, 10, 2)),
+        build_new_fact(thread.clone(), "the thread's room", date(2026, 10, 2)),
     )
     .await;
     capture(
         &writes,
-        NewFact {
-            written_by_bot: Some(filler.clone()),
-            session: Some("no-such-run".to_string()),
-            ..NewFact::about(thread.clone(), "a record filed", date(2026, 10, 3))
-        },
+        build_new_fact(thread.clone(), "a record filed", date(2026, 10, 3))
+            .with_written_by_bot(Some(filler.clone()))
+            .with_session(Some("no-such-run".to_string())),
     )
     .await;
     writes
@@ -875,12 +866,13 @@ async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer_in_the_real_
         .expect("the bots fold into one");
 
     let capacity = |value: &str| {
-        state_patch(FactPatch {
-            fields: [(RECORD_CAPACITY.to_string(), value.to_string())]
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        })
+        state_patch(
+            build_fact_patch().with_fields(
+                [(RECORD_CAPACITY.to_string(), value.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        )
     };
     let refused = writes
         .update_fact(&room.address(), capacity("5"), &outsider)
@@ -932,15 +924,16 @@ async fn a_record_setting_a_request_key_makes_its_filer_a_writer_in_the_real_sto
     }
     capture(
         &writes,
-        state(NewFact {
-            fields: [(
-                jojobot_domain::memory::REPORTS_TO.to_string(),
-                boss.to_string(),
-            )]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(filler.clone(), "reports up", date(2026, 10, 1))
-        }),
+        state(
+            build_new_fact(filler.clone(), "reports up", date(2026, 10, 1)).with_fields(
+                [(
+                    jojobot_domain::memory::REPORTS_TO.to_string(),
+                    boss.to_string(),
+                )]
+                .into_iter()
+                .collect(),
+            ),
+        ),
     )
     .await;
     // One thread for each key, no two sharing a word: a near name is refused at
@@ -958,27 +951,28 @@ async fn a_record_setting_a_request_key_makes_its_filer_a_writer_in_the_real_sto
         .await;
         let room = capture(
             &writes,
-            NewFact::about(thread.clone(), "the thread's room", date(2026, 10, 2)),
+            build_new_fact(thread.clone(), "the thread's room", date(2026, 10, 2)),
         )
         .await;
         capture(
             &writes,
-            state(NewFact {
-                fields: [(key.to_string(), "1".to_string())].into_iter().collect(),
-                written_by_bot: Some(filler.clone()),
-                session: Some("no-such-run".to_string()),
-                ..NewFact::about(thread.clone(), "a record filed", date(2026, 10, 3))
-            }),
+            state(
+                build_new_fact(thread.clone(), "a record filed", date(2026, 10, 3))
+                    .with_fields([(key.to_string(), "1".to_string())].into_iter().collect())
+                    .with_written_by_bot(Some(filler.clone()))
+                    .with_session(Some("no-such-run".to_string())),
+            ),
         )
         .await;
 
         let capacity = |value: &str| {
-            state_patch(FactPatch {
-                fields: [(RECORD_CAPACITY.to_string(), value.to_string())]
-                    .into_iter()
-                    .collect(),
-                ..Default::default()
-            })
+            state_patch(
+                build_fact_patch().with_fields(
+                    [(RECORD_CAPACITY.to_string(), value.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            )
         };
         let refused = writes
             .update_fact(&room.address(), capacity("5"), &outsider)

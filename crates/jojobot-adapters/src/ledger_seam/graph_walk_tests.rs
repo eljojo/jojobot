@@ -2,6 +2,7 @@
 //! of it a window reads.** The things are written through the seam and the walk reads
 //! them back through `Reads`, as a served view does.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
@@ -15,7 +16,7 @@ use jojobot_domain::memory::guard::override_token;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::search::DocScan;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{EntityId, EntityKind, Guarded, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, EntityKind, Guarded, NewEntity};
 use jojobot_domain::session::{EntryId, JournalEntry, SessionState};
 
 use super::Seam;
@@ -287,7 +288,7 @@ async fn a_windowed_browse_reads_what_fits_and_counts_what_it_did_not() {
     for (i, id) in names.iter().enumerate() {
         staged(&writes, id, i).await;
         writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 id.clone(),
                 "was visited",
                 jiff::civil::date(2026, 10, 1),
@@ -377,7 +378,7 @@ async fn an_ordered_window_is_the_full_order_in_its_place() {
             13 => "many".to_string(),
             _ => (i % 9).to_string(),
         };
-        let mut fact = NewFact::about(id.clone(), "was visited", jiff::civil::date(2026, 10, 1));
+        let mut fact = build_new_fact(id.clone(), "was visited", jiff::civil::date(2026, 10, 1));
         if i != 41 {
             fact.fields.insert("size".into(), size);
             fact.sets.insert("size".into());

@@ -5,9 +5,8 @@
 use jiff::civil::{Date, date};
 use jojobot_domain::memory::mention::MARK;
 use jojobot_domain::memory::text_edit::{TextEdit, TextField};
-use jojobot_domain::memory::{
-    EntityId, Fact, FactAddress, FactPatch, Guarded, MemoryError, NewFact, Override,
-};
+use jojobot_domain::memory::{EntityId, Fact, FactAddress, Guarded, MemoryError, Override};
+use jojobot_domain::testing::*;
 
 use super::{capture, ensure, other_caller, plant, raw, served, world};
 use crate::testing::log_harness::LogHarness;
@@ -56,14 +55,11 @@ async fn edit_by_find(
         .writes
         .update_fact(
             address,
-            FactPatch {
-                text_edit: Some(TextEdit {
-                    field,
-                    find: find.into(),
-                    replace: replace.into(),
-                }),
-                ..Default::default()
-            },
+            build_fact_patch().with_text_edit(Some(TextEdit {
+                field,
+                find: find.into(),
+                replace: replace.into(),
+            })),
             &other_caller(),
         )
         .await
@@ -216,10 +212,8 @@ async fn a_find_and_replace_keeps_every_byte_outside_the_span_it_names() {
     let (author, rider, _) = mentionable(&harness, "person:contract-splice-pilot").await;
     let written = capture(
         &harness,
-        NewFact {
-            details: Some(format!("see @{} now. TAIL", rider.as_str())),
-            ..NewFact::about(author.clone(), "a claim", date(2026, 10, 12))
-        },
+        build_new_fact(author.clone(), "a claim", date(2026, 10, 12))
+            .with_details(Some(format!("see @{} now. TAIL", rider.as_str()))),
     )
     .await;
     let claim = written.address();
@@ -256,10 +250,9 @@ async fn a_find_and_replace_keeps_every_byte_outside_the_span_it_names() {
     let (author, _, _) = mentionable(&harness, "person:contract-splice-rider").await;
     let written = capture(
         &harness,
-        NewFact {
-            details: Some("`@person:contract-mention-nobody` stays code. TAIL".into()),
-            ..NewFact::about(author.clone(), "a claim", date(2026, 10, 12))
-        },
+        build_new_fact(author.clone(), "a claim", date(2026, 10, 12)).with_details(Some(
+            "`@person:contract-mention-nobody` stays code. TAIL".into(),
+        )),
     )
     .await;
     let claim = written.address();
@@ -484,7 +477,7 @@ async fn a_mention_of_a_folded_thing_renders_as_its_survivor() {
     }
     let written = capture(
         &harness,
-        NewFact::about(
+        build_new_fact(
             author.clone(),
             format!("the survey went out on @{folded} and on @{bystander}"),
             date(2026, 4, 18),

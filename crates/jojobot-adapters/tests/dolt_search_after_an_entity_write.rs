@@ -11,6 +11,7 @@
 //!
 //! Run with `--nocapture` to read the counts, one line per verb.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -21,7 +22,7 @@ use jojobot_adapters::testing::{free_port, migrated_database};
 use jojobot_domain::memory::owned::{Provision, Provisions};
 use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
 use jojobot_domain::memory::testing::contract;
-use jojobot_domain::memory::{Entity, EntityId, EntityKind, EntityPatch, NewEntity, NewFact};
+use jojobot_domain::memory::{Entity, EntityId, EntityKind, NewEntity};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 
 static STATEMENTS: AtomicUsize = AtomicUsize::new(0);
@@ -128,20 +129,22 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     // field on a claim written about it, and a page of prose by a mention.
     for subject in [&holder, &view] {
         writes
-            .capture(NewFact {
-                fields: [("companion".to_string(), pet.as_str().to_string())]
-                    .into_iter()
-                    .collect(),
-                sets: ["companion".to_string()].into_iter().collect(),
-                ..NewFact::about(subject.clone(), "keeps the quokka", date(2026, 7, 1))
-            })
+            .capture(
+                build_new_fact(subject.clone(), "keeps the quokka", date(2026, 7, 1))
+                    .with_fields(
+                        [("companion".to_string(), pet.as_str().to_string())]
+                            .into_iter()
+                            .collect(),
+                    )
+                    .with_sets(["companion".to_string()].into_iter().collect()),
+            )
             .await
             .expect("capture ok")
             .written()
             .expect("lands");
     }
     writes
-        .capture(NewFact::about(
+        .capture(build_new_fact(
             view.clone(),
             "watches @pet:contract-quokka-kept sleep",
             date(2026, 7, 1),
@@ -171,10 +174,7 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     // ── an edit, an edit carrying a claim, a page of prose ───────────────────
     let (edited, write) = counted(writes.update_entity(
         &pet,
-        EntityPatch {
-            name: Some("Marmalade Quokka".into()),
-            ..Default::default()
-        },
+        build_entity_patch().with_name(Some("Marmalade Quokka".into())),
     ))
     .await;
     edited.expect("edits").written().expect("lands");
@@ -192,11 +192,8 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
 
     let (edited, write) = counted(writes.update_entity_with_claim(
         &pet,
-        EntityPatch {
-            name: Some("Pistachio Quokka".into()),
-            ..Default::default()
-        },
-        NewFact::about(pet.clone(), "naps in the pantry", date(2026, 7, 2)),
+        build_entity_patch().with_name(Some("Pistachio Quokka".into())),
+        build_new_fact(pet.clone(), "naps in the pantry", date(2026, 7, 2)),
     ))
     .await;
     edited.expect("edits").written().expect("lands");

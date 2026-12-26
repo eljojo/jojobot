@@ -7,6 +7,7 @@
 //! admitted as if the build's kinds were declared. `add_entity` and `built_on` are not
 //! here: a new thing is judged in the claims domain's prepare, and a read decodes.
 
+use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
@@ -14,7 +15,7 @@ use jojobot_domain::log::claims::Writes;
 use jojobot_domain::log::claims::import::reconcile_kinds;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::types::Origin;
-use jojobot_domain::memory::{EntityId, Guarded, MemoryError, NewFact};
+use jojobot_domain::memory::{EntityId, Guarded, MemoryError};
 
 use super::Seam;
 use super::logstore_tests::booted_declaring;
@@ -53,7 +54,7 @@ fn not_declared(what: &str, answer: Result<(), MemoryError>) {
 async fn each_write_verb_asks_the_kinds_the_state_holds() {
     let sloths = a_state_of_sloths().await;
     let claim =
-        |subject: &str| NewFact::about(id(subject), "a claim", jiff::civil::date(2026, 8, 1));
+        |subject: &str| build_new_fact(id(subject), "a claim", jiff::civil::date(2026, 8, 1));
 
     // A claim written.
     not_declared(
@@ -98,7 +99,7 @@ async fn a_state_with_no_kind_refuses_a_claim_and_an_archive_as_unseeded() {
     unseeded(
         "capture",
         writes
-            .capture(NewFact::about(
+            .capture(build_new_fact(
                 id("person:homer"),
                 "a claim",
                 jiff::civil::date(2026, 8, 1),

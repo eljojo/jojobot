@@ -9,7 +9,8 @@ use jiff::civil::Date;
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::memory::kinds::NotAKind;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 use jojobot_query_api::{Question, ViewOutcome};
 use jojobot_ui::pages::testing::answer_table;
 use std::net::SocketAddr;
@@ -311,34 +312,38 @@ async fn the_overdue_page_reads_today_in_the_instances_zone() {
             .written()
             .expect("nothing on this board collides with it");
         memory
-            .capture(set_on(NewFact {
-                fields: [
-                    ("cadence_days".to_string(), "7".to_string()),
-                    ("advances_from".to_string(), "due_date".to_string()),
-                    ("counts_from".to_string(), a_week_before(due).to_string()),
-                ]
-                .into_iter()
-                .collect(),
-                ..NewFact::about(
+            .capture(set_on(
+                build_new_fact(
                     EntityId(handle.into()),
                     "the loop was set up",
                     Date::constant(2026, 3, 5),
                 )
-            }))
+                .with_fields(
+                    [
+                        ("cadence_days".to_string(), "7".to_string()),
+                        ("advances_from".to_string(), "due_date".to_string()),
+                        ("counts_from".to_string(), a_week_before(due).to_string()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+            ))
             .await
             .expect("the schedule is written");
     }
     memory
-        .capture(set_on(NewFact {
-            fields: [("timezone".to_string(), zone.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
+        .capture(set_on(
+            build_new_fact(
                 EntityId("topic:instance".into()),
                 "where the operator lives",
                 Date::constant(2026, 3, 5),
             )
-        }))
+            .with_fields(
+                [("timezone".to_string(), zone.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("the zone is written");
 
@@ -382,33 +387,37 @@ async fn the_overdue_page_reads_the_words_the_instance_maps() {
         )
         .await;
         memory
-            .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-                fields: [
-                    ("decide_by".to_string(), "2020-01-01".to_string()),
-                    ("status".to_string(), status.to_string()),
-                ]
-                .into_iter()
-                .collect(),
-                ..NewFact::about(
+            .capture(jojobot_domain::memory::testing::contract::state(
+                build_new_fact(
                     EntityId(handle.into()),
                     "where it stands",
                     Date::constant(2026, 3, 5),
                 )
-            }))
+                .with_fields(
+                    [
+                        ("decide_by".to_string(), "2020-01-01".to_string()),
+                        ("status".to_string(), status.to_string()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+            ))
             .await
             .expect("the status is written");
     }
     memory
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: [("status_word/wrapped".to_string(), "done".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(
                 EntityId("topic:instance".into()),
                 "what the operator's words mean",
                 Date::constant(2026, 3, 5),
             )
-        }))
+            .with_fields(
+                [("status_word/wrapped".to_string(), "done".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .expect("the mapping is written");
     put_entity(
@@ -419,19 +428,21 @@ async fn the_overdue_page_reads_the_words_the_instance_maps() {
     )
     .await;
     memory
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: [
-                ("selects".to_string(), "project".to_string()),
-                ("asks".to_string(), "overdue".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(
                 EntityId("view:my-projects".into()),
                 "which projects are late",
                 Date::constant(2026, 3, 5),
             )
-        }))
+            .with_fields(
+                [
+                    ("selects".to_string(), "project".to_string()),
+                    ("asks".to_string(), "overdue".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ))
         .await
         .expect("the question is written");
 
@@ -506,12 +517,14 @@ async fn a_views_page_renders_its_inputs_as_a_form_and_answers_with_them() {
             .written()
             .expect("nothing on this board collides with it");
         memory
-            .capture(set_on(NewFact {
-                fields: [("status".to_string(), "next".to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(EntityId(handle.into()), "to do", Date::constant(2026, 3, 5))
-            }))
+            .capture(set_on(
+                build_new_fact(EntityId(handle.into()), "to do", Date::constant(2026, 3, 5))
+                    .with_fields(
+                        [("status".to_string(), "next".to_string())]
+                            .into_iter()
+                            .collect(),
+                    ),
+            ))
             .await
             .expect("the status is written");
     }
@@ -621,16 +634,18 @@ async fn a_views_page_asks_for_the_type_its_input_names() {
         .expect("the type is declared");
     for handle in ["rhythm:worming", "rhythm:abseiling"] {
         memory
-            .capture(set_on(NewFact {
-                fields: [("flagged".to_string(), "yes".to_string())]
-                    .into_iter()
-                    .collect(),
-                ..NewFact::about(
+            .capture(set_on(
+                build_new_fact(
                     EntityId(handle.into()),
                     "set aside",
                     Date::constant(2026, 3, 5),
                 )
-            }))
+                .with_fields(
+                    [("flagged".to_string(), "yes".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+            ))
             .await
             .expect("the key is written");
     }
@@ -742,19 +757,21 @@ async fn a_view_holding_an_empty_type_cannot_be_run_by_the_page_or_the_verb() {
     )
     .await;
     memory
-        .capture(set_on(NewFact {
-            fields: [
-                ("selects".to_string(), "work".to_string()),
-                ("answers_type".to_string(), String::new()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(
+        .capture(set_on(
+            build_new_fact(
                 EntityId("view:unscoped".into()),
                 "all work, with a type that was left empty",
                 Date::constant(2026, 3, 5),
             )
-        }))
+            .with_fields(
+                [
+                    ("selects".to_string(), "work".to_string()),
+                    ("answers_type".to_string(), String::new()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ))
         .await
         .expect("the question is written");
     let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
@@ -1103,7 +1120,7 @@ async fn fixture() -> (LogBoard, jojobot_query_api::QueryHandle) {
 }
 
 async fn put(memory: &Writes, handle: &str, fields: &[(&str, &str)]) {
-    let mut fact = NewFact::about(
+    let mut fact = build_new_fact(
         EntityId(handle.into()),
         "the view's values",
         jiff::civil::Date::constant(2026, 3, 10),
@@ -1294,19 +1311,21 @@ async fn a_view_with_a_blank_selects_is_refused_and_one_that_selects_a_kind_list
         .written()
         .expect("nothing on this board collides with it");
     memory
-        .capture(set_on(NewFact {
-            fields: [
-                ("selects".to_string(), String::new()),
-                ("asks".to_string(), "overdue".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(
+        .capture(set_on(
+            build_new_fact(
                 EntityId("view:bare-listing".into()),
                 "what has gone quiet, of no kind",
                 Date::constant(2026, 3, 5),
             )
-        }))
+            .with_fields(
+                [
+                    ("selects".to_string(), String::new()),
+                    ("asks".to_string(), "overdue".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ))
         .await
         .expect("the question is written");
     let idp = support::TestIdp::new();
@@ -1384,21 +1403,23 @@ async fn a_view_with_a_day_that_is_no_day_is_refused_on_its_page() {
             .written()
             .expect("nothing on this board collides with it");
         memory
-            .capture(set_on(NewFact {
-                fields: [
-                    ("selects".to_string(), "rhythm".to_string()),
-                    ("asks".to_string(), "overdue".to_string()),
-                    ("inputs".to_string(), "by: date?".to_string()),
-                    ("as_of".to_string(), "$by".to_string()),
-                ]
-                .into_iter()
-                .collect(),
-                ..NewFact::about(
+            .capture(set_on(
+                build_new_fact(
                     EntityId(handle.into()),
                     "what is owed on a day",
                     Date::constant(2026, 3, 5),
                 )
-            }))
+                .with_fields(
+                    [
+                        ("selects".to_string(), "rhythm".to_string()),
+                        ("asks".to_string(), "overdue".to_string()),
+                        ("inputs".to_string(), "by: date?".to_string()),
+                        ("as_of".to_string(), "$by".to_string()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+            ))
             .await
             .expect("the question is written");
     }

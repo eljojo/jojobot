@@ -11,7 +11,8 @@
 //! carrying them would not pass. Nothing is gated and nothing a bot does
 //! changes: this slice ships the kind and the guard only.
 
-use jojobot_domain::memory::{EntityId, Guarded, NewEntity, NewFact, guard};
+use jojobot_domain::memory::{EntityId, Guarded, NewEntity, guard};
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 use super::dsl::Story;
@@ -25,19 +26,20 @@ pub(super) async fn issue_through_the_store(story: &Story, voucher: &EntityId) -
         format!("Grant {}", voucher.slug()),
         "jojobot",
     );
-    let first = jojobot_domain::memory::testing::contract::state(NewFact {
-        fields: [
-            ("right", "boot-as"),
-            ("target", "bot:patty"),
-            ("holder", "abcd"),
-            ("issuer", "wxyz"),
-            ("state", "issued"),
-        ]
-        .into_iter()
-        .map(|(key, value)| (key.to_string(), value.to_string()))
-        .collect(),
-        ..NewFact::about(voucher.clone(), "a voucher for boot-as on patty", today)
-    });
+    let first = jojobot_domain::memory::testing::contract::state(
+        build_new_fact(voucher.clone(), "a voucher for boot-as on patty", today).with_fields(
+            [
+                ("right", "boot-as"),
+                ("target", "bot:patty"),
+                ("holder", "abcd"),
+                ("issuer", "wxyz"),
+                ("state", "issued"),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect(),
+        ),
+    );
     let memory = story.writes();
     let mut issued = memory
         .add_entity_with_first_claim(new.clone(), first.clone())

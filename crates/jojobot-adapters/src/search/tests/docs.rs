@@ -10,9 +10,9 @@ pub(super) fn scan(doc_id: &str, entity: Entity, prose: &str, facts: Vec<Fact>) 
         entity: Some(entity),
         facts: facts
             .into_iter()
-            .map(|fact| Fact {
-                sets: fact.fields.keys().cloned().collect(),
-                ..fact
+            .map(|fact| {
+                fact.clone()
+                    .with_sets(fact.fields.keys().cloned().collect())
             })
             .collect(),
         fields: Default::default(),

@@ -11,6 +11,7 @@
 //! `ended` is still listed, and the refusal that names the word still lets the
 //! clear route stand.
 
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 use super::dsl::Story;
@@ -104,7 +105,7 @@ async fn a_runs_out_thing_that_ended_is_not_owed_and_keeps_its_date() {
 /// anybody writing to it again.
 #[tokio::test]
 async fn a_thing_the_old_build_left_holding_both_runs_out_and_ended_is_not_owed() {
-    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, NewEntity};
 
     let (story, s) = Story::begin_with_session("bot:otto").await;
     let store = story.writes();
@@ -118,21 +119,23 @@ async fn a_thing_the_old_build_left_holding_both_runs_out_and_ended_is_not_owed(
     // What the old build wrote: the date, the due moment it computed from it,
     // and a word that read as nothing.
     store
-        .capture(jojobot_domain::memory::testing::contract::state(NewFact {
-            fields: [
-                ("runs_out", "2026-03-08"),
-                ("due_on", "2026-03-08"),
-                ("ended", "kept"),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect(),
-            ..NewFact::about(
+        .capture(jojobot_domain::memory::testing::contract::state(
+            build_new_fact(
                 desk,
                 "Return window runs out 8 Mar 2026.",
                 "2026-02-08".parse().expect("a day"),
             )
-        }))
+            .with_fields(
+                [
+                    ("runs_out", "2026-03-08"),
+                    ("due_on", "2026-03-08"),
+                    ("ended", "kept"),
+                ]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            ),
+        ))
         .await
         .expect("the old build's record lands")
         .written()

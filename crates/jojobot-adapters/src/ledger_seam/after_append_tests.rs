@@ -4,15 +4,14 @@
 //! whose outcome is not known, tells nothing. Each call is told once to its end, whatever came
 //! of it.
 
+use jojobot_domain::testing::*;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::watch::{End, Landed, Operation, Rail, Watch, Watched};
-use jojobot_domain::memory::{
-    EntityId, EntityPatch, Guarded, MemoryError, NewEntity, NewFact, Override,
-};
+use jojobot_domain::memory::{EntityId, Guarded, MemoryError, NewEntity, Override};
 
 use super::Seam;
 use super::logstore_tests::writes_with_a_bot_and_homer;
@@ -85,10 +84,7 @@ async fn update_and_archive_and_restore_tell_the_thing_they_changed() {
     writes
         .update_entity(
             &homer,
-            EntityPatch {
-                name: Some("Homer J".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Homer J".into())),
         )
         .await
         .expect("the edit commits");
@@ -147,7 +143,7 @@ async fn a_claim_tells_the_thing_it_is_about() {
     let (writes, recorder, ..) = watched().await;
     let homer = id("person:homer");
     let fact = writes
-        .capture(NewFact::about(homer.clone(), "likes donuts", day()))
+        .capture(build_new_fact(homer.clone(), "likes donuts", day()))
         .await
         .expect("the claim commits")
         .written()
@@ -158,10 +154,7 @@ async fn a_claim_tells_the_thing_it_is_about() {
     writes
         .update_fact(
             &fact.address(),
-            jojobot_domain::memory::FactPatch {
-                content: Some("likes pearls".into()),
-                ..Default::default()
-            },
+            build_fact_patch().with_content(Some("likes pearls".into())),
             &id("bot:homer"),
         )
         .await
@@ -182,7 +175,7 @@ async fn the_verbs_that_write_a_thing_and_a_claim_tell_once() {
     writes
         .add_entity_with_first_claim(
             NewEntity::new(marge.clone(), "Marge", "fixture"),
-            NewFact::about(marge.clone(), "Keeps bees.", day()),
+            build_new_fact(marge.clone(), "Keeps bees.", day()),
         )
         .await
         .expect("the write commits");
@@ -192,11 +185,8 @@ async fn the_verbs_that_write_a_thing_and_a_claim_tell_once() {
     writes
         .update_entity_with_claim(
             &marge,
-            EntityPatch {
-                name: Some("Marge S".into()),
-                ..Default::default()
-            },
-            NewFact::about(marge.clone(), "Likes blue.", day()),
+            build_entity_patch().with_name(Some("Marge S".into())),
+            build_new_fact(marge.clone(), "Likes blue.", day()),
         )
         .await
         .expect("the write commits");

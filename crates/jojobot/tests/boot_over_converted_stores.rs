@@ -10,8 +10,9 @@ use jojobot_adapters::testing::{Scratch, free_port, legacy};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RunId;
 use jojobot_domain::log::sessions::Begin;
-use jojobot_domain::mailbox::{MailboxName, NewMessage};
+use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
 /// A store that has its schema and nothing else, as a start that died before its
 /// first batch leaves it.
@@ -58,17 +59,12 @@ async fn use_it(booted: &Booted) {
     let at: jiff::Timestamp = "2026-06-01T10:00:00Z".parse().expect("a moment");
     booted
         .mailboxes
-        .post_message(NewMessage {
+        .post_message(build_new_message(
             mailbox,
-            body: "a word for marge".into(),
-            subject: None,
-            sender: "jojobot".into(),
-            sent_at: at,
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        })
+            "a word for marge",
+            "jojobot",
+            at,
+        ))
         .await
         .expect("the post lands")
         .written()

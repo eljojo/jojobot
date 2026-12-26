@@ -16,6 +16,7 @@
 //! to `target/bar/boot-measures.log`, with the counts of things, messages and log
 //! events, so a reader of the run knows what size was measured.
 
+use jojobot_domain::testing::*;
 use std::io::{BufRead, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::process::CommandExt;
@@ -1076,7 +1077,7 @@ async fn the_recorded_seed_grows_to_production_proportions() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn calibration_oracle_rejects_missing_ordinary_revisions() {
     use jojobot_domain::memory::owned::{Provision, Provisions};
-    use jojobot_domain::memory::{EntityId, FactPatch, Guarded, NewEntity, NewFact};
+    use jojobot_domain::memory::{EntityId, Guarded, NewEntity};
 
     let scratch = Scratch::new("calibration-oracle");
     let mut store = scaling_store(&scratch).await;
@@ -1107,7 +1108,7 @@ async fn calibration_oracle_rejects_missing_ordinary_revisions() {
         .enumerate()
         {
             let Guarded::Written(fact) = writes
-                .capture(NewFact::about(
+                .capture(build_new_fact(
                     home.clone(),
                     text,
                     jiff::civil::date(2026, 9, 1),
@@ -1121,10 +1122,7 @@ async fn calibration_oracle_rejects_missing_ordinary_revisions() {
                 writes
                     .update_fact(
                         &fact.address(),
-                        FactPatch {
-                            content: Some(format!("{text} revised")),
-                            ..Default::default()
-                        },
+                        build_fact_patch().with_content(Some(format!("{text} revised"))),
                         &home,
                     )
                     .await

@@ -5,9 +5,10 @@ use jiff::civil::date;
 use jojobot_domain::memory::graph;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, EntityKind, FactAddress, FactId, FactPatch, FactStatus, Guarded,
-    NewEntity, NewFact, Override, Provenance,
+    Edge, EdgeShape, EntityId, EntityKind, FactAddress, FactId, FactStatus, Guarded, NewEntity,
+    Override, Provenance,
 };
+use jojobot_domain::testing::*;
 
 use super::{add, capture, ensure, other_caller, raw, served, world};
 use crate::testing::log_harness::LogHarness;
@@ -75,7 +76,7 @@ async fn a_rename_moves_the_handle_and_every_reference_still_resolves() {
         .written()
         .expect("nothing collides with it");
 
-    let mut linking = NewFact::about(
+    let mut linking = build_new_fact(
         author.clone(),
         "mentioned @thing:contract-rename-was in the same breath",
         date(2026, 6, 1),
@@ -92,7 +93,7 @@ async fn a_rename_moves_the_handle_and_every_reference_still_resolves() {
     let stored_before = raw(&harness, &written.address()).content;
     let own = capture(
         &harness,
-        NewFact::about(was.clone(), "a claim on the thing itself", date(2026, 6, 1)),
+        build_new_fact(was.clone(), "a claim on the thing itself", date(2026, 6, 1)),
     )
     .await;
 
@@ -199,7 +200,7 @@ async fn an_edit_that_touches_only_the_content_still_follows_a_later_rename() {
         NewEntity::new(was.clone(), "The Pointer Edit Target", "the roster"),
     )
     .await;
-    let mut linking = NewFact::about(
+    let mut linking = build_new_fact(
         author.clone(),
         "mentions the pointer target before any edit",
         date(2026, 6, 10),
@@ -212,11 +213,9 @@ async fn an_edit_that_touches_only_the_content_still_follows_a_later_rename() {
         .writes
         .update_fact(
             &written.address(),
-            FactPatch {
-                content: Some("only the words changed".into()),
-                provenance: Some(Provenance::Inference),
-                ..Default::default()
-            },
+            build_fact_patch()
+                .with_content(Some("only the words changed".into()))
+                .with_provenance(Some(Provenance::Inference)),
             &other_caller(),
         )
         .await
@@ -253,7 +252,7 @@ async fn a_retraction_still_follows_a_later_rename() {
         NewEntity::new(was.clone(), "The Pointer Retraction Target", "the roster"),
     )
     .await;
-    let mut linking = NewFact::about(
+    let mut linking = build_new_fact(
         author.clone(),
         "mentions the pointer target before any retraction",
         date(2026, 6, 12),
@@ -442,7 +441,7 @@ async fn a_stale_address_resolves_to_the_same_claim_after_a_rename() {
     }
     let first = capture(
         &harness,
-        NewFact::about(
+        build_new_fact(
             was.clone(),
             "the first claim under the old name",
             date(2026, 5, 1),
@@ -454,7 +453,7 @@ async fn a_stale_address_resolves_to_the_same_claim_after_a_rename() {
     rename(&harness, &was, &now, date(2026, 5, 2)).await;
     capture(
         &harness,
-        NewFact::about(
+        build_new_fact(
             now.clone(),
             "a claim written after the rename",
             date(2026, 5, 3),

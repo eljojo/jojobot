@@ -60,6 +60,7 @@ pub fn above_the_writers(chains: impl IntoIterator<Item = Vec<EntityId>>) -> Vec
 mod tests {
     use super::*;
     use crate::memory::{FactId, Provenance, Standing};
+    use crate::testing::*;
     use std::collections::BTreeSet;
 
     fn handle(text: &str) -> EntityId {
@@ -67,16 +68,14 @@ mod tests {
     }
 
     fn record(on: &str, content: &str) -> Fact {
-        Fact {
-            provenance: Provenance::Testimony,
-            standing: Standing::Settled,
-            ..Fact::about(
-                FactId("f1".into()),
-                handle(on),
-                content,
-                jiff::civil::date(2026, 10, 1),
-            )
-        }
+        build_fact(
+            FactId("f1".into()),
+            handle(on),
+            content,
+            jiff::civil::date(2026, 10, 1),
+        )
+        .with_provenance(Provenance::Testimony)
+        .with_standing(Standing::Settled)
     }
 
     /// **A live record is a fill; the setting of the number, an archived record

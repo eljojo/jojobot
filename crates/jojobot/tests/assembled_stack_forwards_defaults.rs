@@ -7,12 +7,13 @@
 //! **A test binary of its own, because `boot_store` seeds a process-wide kind set and
 //! refuses a second call.**
 
+use jojobot_domain::testing::*;
 use std::collections::BTreeMap;
 
 use jiff::civil::date;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::{EntityId, EntityPatch, FactPatch, FactStatus, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactStatus, NewEntity};
 
 fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
@@ -100,17 +101,12 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         .expect("the name is available");
     let posted = booted
         .mailboxes
-        .post_message(jojobot_domain::mailbox::NewMessage {
-            mailbox: box_name.clone(),
-            body: "switchneedle".into(),
-            subject: None,
-            sender: "jojobot".into(),
-            sent_at: booted.clock.now(),
-            in_reply_to: None,
-            supersedes: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-        })
+        .post_message(build_new_message(
+            box_name.clone(),
+            "switchneedle",
+            "jojobot",
+            booted.clock.now(),
+        ))
         .await
         .expect("the production mail write lands")
         .written()
@@ -172,25 +168,25 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let kettle = created("thing:kettle", "Kettle").await;
     let tuned = booted
         .writes
-        .capture(NewFact {
-            fields: fields(&[("pitch", "low")]),
-            sets: fields(&[("pitch", "low")]).into_keys().collect(),
-            ..NewFact::about(delta.clone(), "delta tuned the piano", date(2026, 9, 4))
-        })
+        .capture(
+            build_new_fact(delta.clone(), "delta tuned the piano", date(2026, 9, 4))
+                .with_fields(fields(&[("pitch", "low")]))
+                .with_sets(fields(&[("pitch", "low")]).into_keys().collect()),
+        )
         .await
         .expect("capture ok")
         .written()
         .expect("nothing collides");
     let derived = booted
         .writes
-        .capture(NewFact {
-            derived_from: Some(tuned.address()),
-            ..NewFact::about(
+        .capture(
+            build_new_fact(
                 delta.clone(),
                 format!("delta boiled @{kettle}"),
                 date(2026, 9, 5),
             )
-        })
+            .with_derived_from(Some(tuned.address())),
+        )
         .await
         .expect("capture ok")
         .written()
@@ -208,10 +204,7 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         .writes
         .update_fact(
             &derived.address(),
-            FactPatch {
-                content: Some("delta rinsed @thing:kettle".into()),
-                ..Default::default()
-            },
+            build_fact_patch().with_content(Some("delta rinsed @thing:kettle".into())),
             &delta,
         )
         .await
@@ -290,11 +283,11 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let beta = created("person:beta", "Beta").await;
     booted
         .writes
-        .capture(NewFact {
-            fields: fields(&[("due_on", "2026-09-14")]),
-            derived: fields(&[("due_on", "2026-09-14")]).into_keys().collect(),
-            ..NewFact::about(alpha.clone(), "alpha's own due date", date(2026, 9, 1))
-        })
+        .capture(
+            build_new_fact(alpha.clone(), "alpha's own due date", date(2026, 9, 1))
+                .with_fields(fields(&[("due_on", "2026-09-14")]))
+                .with_derived(fields(&[("due_on", "2026-09-14")]).into_keys().collect()),
+        )
         .await
         .expect("capture ok")
         .written()
@@ -345,11 +338,11 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     assert_eq!(events.len(), 1, "the event the merge kept: {events:?}");
     let withdrawn = booted
         .writes
-        .capture(NewFact {
-            fields: fields(&[("pair_note", "first")]),
-            sets: fields(&[("pair_note", "first")]).into_keys().collect(),
-            ..NewFact::about(piano.clone(), "a note to take back", date(2026, 10, 1))
-        })
+        .capture(
+            build_new_fact(piano.clone(), "a note to take back", date(2026, 10, 1))
+                .with_fields(fields(&[("pair_note", "first")]))
+                .with_sets(fields(&[("pair_note", "first")]).into_keys().collect()),
+        )
         .await
         .expect("capture ok")
         .written()
@@ -362,11 +355,9 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
             date(2026, 10, 2),
             &piano,
             Some("stack-run"),
-            NewFact {
-                fields: fields(&[("pair_note", "second")]),
-                sets: fields(&[("pair_note", "second")]).into_keys().collect(),
-                ..NewFact::about(piano.clone(), "the note, said again", date(2026, 10, 2))
-            },
+            build_new_fact(piano.clone(), "the note, said again", date(2026, 10, 2))
+                .with_fields(fields(&[("pair_note", "second")]))
+                .with_sets(fields(&[("pair_note", "second")]).into_keys().collect()),
         )
         .await
         .expect("a claim is taken back and another written")
@@ -401,11 +392,9 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         .writes
         .add_entity_with_first_claim(
             NewEntity::new(cart.clone(), "Handcart", "assembled-stack"),
-            NewFact {
-                fields: fields(&[("pair_note", "empty")]),
-                sets: fields(&[("pair_note", "empty")]).into_keys().collect(),
-                ..NewFact::about(cart.clone(), "the handcart starts empty", date(2026, 10, 3))
-            },
+            build_new_fact(cart.clone(), "the handcart starts empty", date(2026, 10, 3))
+                .with_fields(fields(&[("pair_note", "empty")]))
+                .with_sets(fields(&[("pair_note", "empty")]).into_keys().collect()),
         )
         .await
         .expect("creation and its claim land")
@@ -421,15 +410,10 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         .writes
         .update_entity_with_claim(
             &cart,
-            EntityPatch {
-                name: Some("Loaded handcart".into()),
-                ..Default::default()
-            },
-            NewFact {
-                fields: fields(&[("pair_note", "loaded")]),
-                sets: fields(&[("pair_note", "loaded")]).into_keys().collect(),
-                ..NewFact::about(cart.clone(), "the handcart is loaded", date(2026, 10, 4))
-            },
+            build_entity_patch().with_name(Some("Loaded handcart".into())),
+            build_new_fact(cart.clone(), "the handcart is loaded", date(2026, 10, 4))
+                .with_fields(fields(&[("pair_note", "loaded")]))
+                .with_sets(fields(&[("pair_note", "loaded")]).into_keys().collect()),
         )
         .await
         .expect("the edit and its claim land")

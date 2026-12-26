@@ -2,6 +2,7 @@ use super::*;
 use crate::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
 use crate::memory::testing::state_log::{StateLog, state_log};
 use crate::memory::{FactStatus, review};
+use crate::testing::*;
 use std::sync::Mutex;
 
 struct Port {
@@ -91,7 +92,7 @@ async fn fixture_for(subject: &str) -> (Writes, super::super::Reads, Arc<Port>, 
 }
 
 fn claim(subject: &EntityId, content: &str) -> NewFact {
-    let mut fact = NewFact::about(subject.clone(), content, jiff::civil::date(2026, 12, 23));
+    let mut fact = build_new_fact(subject.clone(), content, jiff::civil::date(2026, 12, 23));
     fact.written_by_bot = Some(EntityId("bot:bart".into()));
     fact
 }
@@ -131,10 +132,7 @@ async fn first_review_mark_and_edit_share_one_append() {
     let answer = writes
         .update_fact_with_companions(
             &primary.address(),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                ..Default::default()
-            },
+            build_fact_patch().with_status(Some(FactStatus::Archived)),
             &EntityId("bot:bart".into()),
             Companions {
                 review_mark: Some(ReviewMark::First(mark(&subject))),
@@ -175,20 +173,16 @@ async fn standing_review_mark_is_rewritten_in_the_edits_append() {
     let answer = writes
         .update_fact_with_companions(
             &primary.address(),
-            FactPatch {
-                status: Some(FactStatus::Archived),
-                ..Default::default()
-            },
+            build_fact_patch().with_status(Some(FactStatus::Archived)),
             &EntityId("bot:bart".into()),
             Companions {
                 review_mark: Some(ReviewMark::Patch {
                     address: existing.address(),
-                    patch: FactPatch {
-                        fields: [(review::DEFRAGGED_AT.into(), "2026-12-23T13:00:00Z".into())]
-                            .into(),
-                        derived: [review::DEFRAGGED_AT.into()].into(),
-                        ..Default::default()
-                    },
+                    patch: build_fact_patch()
+                        .with_fields(
+                            [(review::DEFRAGGED_AT.into(), "2026-12-23T13:00:00Z".into())].into(),
+                        )
+                        .with_derived([review::DEFRAGGED_AT.into()].into()),
                     caller: EntityId("bot:bart".into()),
                 }),
                 ..Default::default()
@@ -275,10 +269,7 @@ async fn entity_edit_reports_absent_due_carrier_as_no_op() {
     let answer = writes
         .update_entity_with_claim_and_companions(
             &subject,
-            EntityPatch {
-                name: Some("Beta".into()),
-                ..Default::default()
-            },
+            build_entity_patch().with_name(Some("Beta".into())),
             claim(&subject, "Alpha label changed"),
             Companions {
                 clear_due: Some(ClearDue {
@@ -320,10 +311,7 @@ async fn refused_companion_leaves_primary_and_other_companions_unwritten() {
     let answer = writes
         .update_fact_with_companions(
             &primary.address(),
-            FactPatch {
-                content: Some("Beta note".into()),
-                ..Default::default()
-            },
+            build_fact_patch().with_content(Some("Beta note".into())),
             &EntityId("bot:bart".into()),
             Companions {
                 schedule: Some(claim(&subject, "Alpha schedule")),
@@ -453,11 +441,8 @@ async fn supplied_overlay_and_its_companions_share_one_append() {
     .await
     .unwrap();
     for patch in [
-        EntityPatch::default(),
-        EntityPatch {
-            name: Some("Gamma".into()),
-            ..Default::default()
-        },
+        build_entity_patch(),
+        build_entity_patch().with_name(Some("Gamma".into())),
     ] {
         let before = port.batches.lock().unwrap().len();
         let mut schedule = claim(&subject, "The schedule computed from this check-in.");
@@ -582,21 +567,17 @@ fn moving_chunks(facts: &[Fact]) -> (FactPatch, Vec<ChunkPatch>) {
     let mut edges = doc::Edges::decode(&facts[0].fields[doc::EDGES]).unwrap();
     let target_edges = doc::Edges::decode(&target.fields[doc::EDGES]).unwrap();
     edges.lead = doc::lead_behind(Some(&target_edges.tail), &edges.lead);
-    let primary = FactPatch {
-        fields: [
+    let primary = build_fact_patch().with_fields(
+        [
             (doc::ORDER.into(), orders[0].clone()),
             (doc::EDGES.into(), edges.encode()),
         ]
         .into(),
-        ..Default::default()
-    };
+    );
     let addressed = |fact: &Fact, key: &str, value: String| ChunkPatch {
         address: fact.address(),
         caller: EntityId("bot:bart".into()),
-        patch: FactPatch {
-            fields: [(key.into(), value)].into(),
-            ..Default::default()
-        },
+        patch: build_fact_patch().with_fields([(key.into(), value)].into()),
     };
     let mut chunks: Vec<_> = facts[1..facts.len() - 1]
         .iter()
@@ -675,10 +656,7 @@ async fn a_chunk_named_twice_keeps_the_order_and_the_edges_both_patches_set() {
     chunks.push(ChunkPatch {
         address: facts[1].address(),
         caller: EntityId("bot:bart".into()),
-        patch: FactPatch {
-            fields: [(doc::EDGES.into(), edges.clone())].into(),
-            ..Default::default()
-        },
+        patch: build_fact_patch().with_fields([(doc::EDGES.into(), edges.clone())].into()),
     });
     let before = port.batches.lock().unwrap().len();
     let answer = writes

@@ -3,6 +3,7 @@
 use super::support::{ensure, other_caller};
 use super::*;
 use crate::memory::testing::LogMemory;
+use crate::testing::*;
 
 async fn world(store: &LogMemory) -> [EntityId; 3] {
     let ids = ["thing:contract-links-holder", "person:alpha", "person:beta"]
@@ -17,12 +18,13 @@ async fn world(store: &LogMemory) -> [EntityId; 3] {
 pub async fn capture_has_the_persisted_links(store: &LogMemory) {
     let [holder, alpha, _] = world(store).await;
     let written = store
-        .capture(state(NewFact {
-            fields: [("mixed".into(), format!("kitchen, {alpha}"))]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(holder.clone(), "capture result", date(2026, 8, 1))
-        }))
+        .capture(state(
+            build_new_fact(holder.clone(), "capture result", date(2026, 8, 1)).with_fields(
+                [("mixed".into(), format!("kitchen, {alpha}"))]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .unwrap()
         .written()
@@ -43,16 +45,17 @@ pub async fn capture_has_the_persisted_links(store: &LogMemory) {
 pub async fn edit_replaces_and_clears_the_persisted_links(store: &LogMemory) {
     let [holder, alpha, beta] = world(store).await;
     let first = store
-        .capture(state(NewFact {
-            fields: [
-                ("mixed".into(), format!("kitchen, {alpha}")),
-                ("cleared".into(), alpha.to_string()),
-                ("unchanged".into(), alpha.to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(holder.clone(), "edit result", date(2026, 8, 1))
-        }))
+        .capture(state(
+            build_new_fact(holder.clone(), "edit result", date(2026, 8, 1)).with_fields(
+                [
+                    ("mixed".into(), format!("kitchen, {alpha}")),
+                    ("cleared".into(), alpha.to_string()),
+                    ("unchanged".into(), alpha.to_string()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ))
         .await
         .unwrap()
         .written()
@@ -60,13 +63,15 @@ pub async fn edit_replaces_and_clears_the_persisted_links(store: &LogMemory) {
     let written = store
         .update_fact(
             &first.address(),
-            state_patch(FactPatch {
-                fields: [("mixed".into(), format!("kitchen, {beta}"))]
-                    .into_iter()
-                    .collect(),
-                clear_fields: vec!["cleared".into()],
-                ..Default::default()
-            }),
+            state_patch(
+                build_fact_patch()
+                    .with_fields(
+                        [("mixed".into(), format!("kitchen, {beta}"))]
+                            .into_iter()
+                            .collect(),
+                    )
+                    .with_clear_fields(vec!["cleared".into()]),
+            ),
             &other_caller(),
         )
         .await
@@ -107,12 +112,13 @@ pub async fn capture_naming_a_renamed_target_has_the_current_handle(store: &LogM
         .written()
         .unwrap();
     let written = store
-        .capture(state(NewFact {
-            fields: [("mixed".into(), format!("kitchen, {now}"))]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(holder.clone(), "renamed target", date(2026, 8, 3))
-        }))
+        .capture(state(
+            build_new_fact(holder.clone(), "renamed target", date(2026, 8, 3)).with_fields(
+                [("mixed".into(), format!("kitchen, {now}"))]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .unwrap()
         .written()
@@ -133,12 +139,13 @@ pub async fn capture_naming_a_renamed_target_has_the_current_handle(store: &LogM
 pub async fn capture_listing_a_handle_twice_has_one_link(store: &LogMemory) {
     let [holder, alpha, beta] = world(store).await;
     let written = store
-        .capture(state(NewFact {
-            fields: [("mixed".into(), format!("{alpha}, {beta}, {alpha}"))]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(holder.clone(), "duplicate items", date(2026, 8, 1))
-        }))
+        .capture(state(
+            build_new_fact(holder.clone(), "duplicate items", date(2026, 8, 1)).with_fields(
+                [("mixed".into(), format!("{alpha}, {beta}, {alpha}"))]
+                    .into_iter()
+                    .collect(),
+            ),
+        ))
         .await
         .unwrap()
         .written()

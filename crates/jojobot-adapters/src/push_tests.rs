@@ -6,10 +6,11 @@ use jiff::Timestamp;
 use jojobot_domain::log::mail::{Mail, PushEnd};
 use jojobot_domain::log::projection::FamilyPort;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
-use jojobot_domain::mailbox::{Acting, Guarded, MailboxName, MessageId, NewMessage};
+use jojobot_domain::mailbox::{Acting, Guarded, MailboxName, MessageId};
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::push::testing::FakeNotifier;
 use jojobot_domain::push::{Drained, Notification, Notifier, Policy, Pushing, Undelivered};
+use jojobot_domain::testing::*;
 use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Duration;
@@ -130,17 +131,10 @@ async fn store() -> Boxes {
 
 async fn post(boxes: &Boxes, to: &str, subject: Option<&str>, body: &str) -> MessageId {
     let posted = boxes
-        .post_message(NewMessage {
-            mailbox: MailboxName(to.into()),
-            body: body.into(),
-            subject: subject.map(str::to_string),
-            sender: "bot:gamma".into(),
-            sent_at: at(0),
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        })
+        .post_message(
+            build_new_message(MailboxName(to.into()), body, "bot:gamma", at(0))
+                .with_subject(subject.map(str::to_string)),
+        )
         .await
         .expect("the post lands");
     match posted {
@@ -289,17 +283,16 @@ async fn a_replaced_message_is_not_pushed_when_its_retry_comes_due() {
     assert!(down.sent.is_empty(), "{down:?}");
     assert_eq!(outbox.rows()[0].push.attempts, 1, "the first try failed");
     let replacement = boxes
-        .post_message(NewMessage {
-            mailbox: MailboxName("person-ned-flanders".into()),
-            body: "the new".into(),
-            subject: Some("replacement".into()),
-            sender: "bot:gamma".into(),
-            sent_at: at(0),
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: Some(original.clone()),
-        })
+        .post_message(
+            build_new_message(
+                MailboxName("person-ned-flanders".into()),
+                "the new",
+                "bot:gamma",
+                at(0),
+            )
+            .with_subject(Some("replacement".into()))
+            .with_supersedes(Some(original.clone())),
+        )
         .await
         .expect("the replacement lands");
     let Guarded::Written(replacement) = replacement else {
@@ -545,17 +538,15 @@ async fn a_quarantined_message_is_withdrawn_without_being_pushed() {
     let id = post(&boxes, "epsilon", None, "set aside").await;
     // A person's mail can be set aside by the operator's own rail.
     let id = boxes
-        .post_message(NewMessage {
-            mailbox: MailboxName("person-ned-flanders".into()),
-            body: "set aside".into(),
-            subject: None,
-            sender: "bot:gamma".into(),
-            sent_at: at(0),
-            in_reply_to: Some(id),
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        })
+        .post_message(
+            build_new_message(
+                MailboxName("person-ned-flanders".into()),
+                "set aside",
+                "bot:gamma",
+                at(0),
+            )
+            .with_in_reply_to(Some(id)),
+        )
         .await
         .unwrap()
         .written()
