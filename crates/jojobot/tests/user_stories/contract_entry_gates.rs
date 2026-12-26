@@ -1,0 +1,253 @@
+//! **This file is a contract, not a story.** Which gate answers a call before a
+//! verb runs, and what the entry reads from the arguments every verb shares. Each
+//! case goes through the served router.
+
+use serde_json::{Value, json};
+
+use super::dsl::{Session, Story};
+
+const TOPIC: &str = "topic:widgets";
+
+async fn two_topics() -> (Story, Session) {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add(TOPIC, "Widgets").await;
+    s.add("topic:sigma", "Sigma").await;
+    (story, s)
+}
+
+fn capture(content: &str) -> Value {
+    json!({"subject": TOPIC, "content": content})
+}
+
+fn with(mut args: Value, key: &str, value: Value) -> Value {
+    args[key] = value;
+    args
+}
+
+fn unread(answer: &Value) -> bool {
+    answer["raw"]
+        .as_str()
+        .is_some_and(|said| said.starts_with("failed to deserialize parameters"))
+}
+
+async fn claim_count(s: &Session) -> usize {
+    let read = s
+        .attempt(
+            "recall",
+            json!({"subject": TOPIC, "facts": true, "reship": true}),
+        )
+        .await;
+    read["objects"][0]["facts"].as_array().map_or(0, Vec::len)
+}
+
+/// **The entry reads `sid`, `request_id` and `reship` before the parser does, and
+/// a value of the wrong type still reaches the parser.** The retry with a good
+/// value lands.
+#[tokio::test]
+async fn a_shared_argument_of_the_wrong_type_is_refused_by_the_parser() {
+    let (_story, s) = two_topics().await;
+    let mut failed = Vec::new();
+    for (tool, args) in [
+        ("capture", with(capture("one"), "sid", json!(7))),
+        ("capture", with(capture("one"), "request_id", json!(7))),
+        ("recall", json!({"subject": TOPIC, "reship": "yes"})),
+    ] {
+        let answer = s.attempt(tool, args.clone()).await;
+        if !unread(&answer) {
+            failed.push(format!("{args}: {answer}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert_eq!(claim_count(&s).await, 0);
+    let landed = s
+        .attempt("capture", with(capture("one"), "request_id", json!("r1")))
+        .await;
+    assert_eq!(landed["success"], true, "{landed}");
+}
+
+/// **A dead key does not answer first.** A live secret, an unknown argument, a
+/// missing one and a wrong type are each answered before the key is judged.
+#[tokio::test]
+async fn a_dead_key_beside_another_fault_is_answered_for_the_other_fault() {
+    let (story, s) = two_topics().await;
+    let other = story.session().await;
+    s.call("wrap_session", json!({"story": "done"})).await;
+
+    let dead = s.attempt("capture", capture("one")).await;
+    let dead_code = dead["refusal_code"].clone();
+    assert_eq!(dead["status"], "blocked", "{dead}");
+    assert!(dead_code.is_string(), "{dead}");
+
+    let mut failed = Vec::new();
+    for (why, args, code) in [
+        (
+            "a live secret",
+            capture(&format!("a key {}", other.sid())),
+            "HandleDeclined",
+        ),
+        (
+            "an unknown argument",
+            with(capture("one"), "zeta", json!(1)),
+            "UnknownArgument",
+        ),
+        (
+            "a required one left out",
+            json!({"content": "one"}),
+            "InvalidArguments",
+        ),
+    ] {
+        let answer = s.attempt("capture", args).await;
+        if answer["refusal_code"] != code {
+            failed.push(format!("{why}: {answer}"));
+        }
+    }
+    let typed = s
+        .attempt("capture", with(capture("one"), "content", json!(17)))
+        .await;
+    if !unread(&typed) {
+        failed.push(format!("a wrong type: {typed}"));
+    }
+    // The code of the dead key alone is none of the four above.
+    for code in ["UnknownArgument", "InvalidArguments"] {
+        assert_ne!(dead_code, code, "{dead}");
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert_eq!(claim_count(&other).await, 0, "nothing was written");
+}
+
+/// **A batch is checked for its form and its subject before its caller.** With no
+/// session, a bad batch is answered for the batch and a good one for the session.
+#[tokio::test]
+async fn a_batch_is_judged_on_its_shape_before_its_caller() {
+    let (_story, s) = two_topics().await;
+    s.add("list:kappa", "Kappa").await;
+    let mut failed = Vec::new();
+    for (why, args, code) in [
+        (
+            "words beside entries",
+            json!({"subject": "list:kappa", "content": "x", "entries": [{"content": "y"}]}),
+            "InvalidFact",
+        ),
+        (
+            "a subject that is no list",
+            json!({"subject": TOPIC, "entries": [{"content": "y"}]}),
+            "InvalidFact",
+        ),
+        (
+            "no entry",
+            json!({"subject": "list:kappa", "entries": []}),
+            "InvalidFact",
+        ),
+        (
+            "a good batch",
+            json!({"subject": "list:kappa", "entries": [{"content": "y"}]}),
+            "SessionUnbound",
+        ),
+    ] {
+        let answer = s.attempt("capture", with(args, "sid", Value::Null)).await;
+        if answer["refusal_code"] != code {
+            failed.push(format!("{why}: {answer}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// **A missing required argument is named in the order of the schema, and the
+/// arguments a level takes are listed sorted.**
+#[tokio::test]
+async fn the_advice_names_missing_arguments_in_schema_order_and_takes_sorted() {
+    let (_story, s) = two_topics().await;
+    let empty = s.attempt("post_message", json!({})).await;
+    assert!(
+        empty["how_to_proceed"]
+            .as_str()
+            .is_some_and(|said| said.contains("needs to, body ")),
+        "{empty}"
+    );
+
+    let unknown = s.attempt("post_message", json!({"zeta": 1})).await;
+    let said = unknown["how_to_proceed"].as_str().unwrap_or_default();
+    let takes: Vec<&str> = said
+        .split_once("it takes: ")
+        .and_then(|(_, rest)| rest.split_once('.'))
+        .map(|(list, _)| list.split(", ").collect())
+        .unwrap_or_default();
+    assert!(takes.len() > 3, "{unknown}");
+    let mut sorted = takes.clone();
+    sorted.sort_unstable();
+    assert_eq!(takes, sorted, "{unknown}");
+}
+
+/// **An unknown name inside an object is named by its path, and it wins over a
+/// missing argument at the level above.**
+#[tokio::test]
+async fn an_unknown_name_inside_an_object_wins_over_a_missing_one_outside_it() {
+    let (_story, s) = two_topics().await;
+    let mut failed = Vec::new();
+    for (path, tool, args) in [
+        (
+            "tick.zeta",
+            "capture",
+            json!({"content": "x",
+                   "tick": {"entry": "list:kappa#f1", "act": "done", "zeta": 1}}),
+        ),
+        (
+            "entries[1].zeta",
+            "capture",
+            json!({"entries": [{"content": "a"}, {"content": "b", "zeta": 1}]}),
+        ),
+        (
+            "follow.zeta",
+            "recall",
+            json!({"subject": TOPIC, "follow": {"zeta": 1}}),
+        ),
+        (
+            "follow.keeping[0].zeta",
+            "recall",
+            json!({"subject": TOPIC, "follow": {"keeping": [{"zeta": 1}]}}),
+        ),
+        (
+            "fields[1].zeta",
+            "recall",
+            json!({"fields": [{"key": "a"}, {"zeta": 1}]}),
+        ),
+    ] {
+        let answer = s.attempt(tool, args).await;
+        let said = answer["how_to_proceed"].as_str().unwrap_or_default();
+        if answer["refusal_code"] != "UnknownArgument"
+            || !said.contains(&format!("does not implement {path} "))
+        {
+            failed.push(format!("{path}: {answer}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// **The same id with a list in another order, or with a null where the first
+/// call sent nothing, is told the arguments differed.** It writes nothing.
+#[tokio::test]
+async fn a_repeat_with_another_list_order_or_an_added_null_says_the_arguments_differed() {
+    let (_story, s) = two_topics().await;
+    let refs = |order: [&str; 2]| {
+        with(
+            with(capture("two"), "refs", json!(order)),
+            "request_id",
+            json!("list"),
+        )
+    };
+    s.call("capture", refs([TOPIC, "topic:sigma"])).await;
+    let same = s.attempt("capture", refs([TOPIC, "topic:sigma"])).await;
+    assert_eq!(same["repeat"], true, "{same}");
+    assert!(same.get("arguments_differed").is_none(), "{same}");
+    let turned = s.attempt("capture", refs(["topic:sigma", TOPIC])).await;
+    assert_eq!(turned["arguments_differed"], true, "{turned}");
+
+    let one = with(capture("one"), "request_id", json!("null"));
+    s.call("capture", one.clone()).await;
+    let nulled = s
+        .attempt("capture", with(one, "details", Value::Null))
+        .await;
+    assert_eq!(nulled["repeat"], true, "{nulled}");
+    assert_eq!(nulled["arguments_differed"], true, "{nulled}");
+    assert_eq!(claim_count(&s).await, 2);
+}

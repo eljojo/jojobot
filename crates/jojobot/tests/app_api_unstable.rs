@@ -1973,3 +1973,25 @@ async fn unstable_an_argument_sent_as_null_passes_the_grant_and_a_blank_or_false
         "nothing was written"
     );
 }
+
+/// **Which answers first for an app with no grant: the grant or its input.**
+/// `recall` checks the grant before it reads its input. `capture`, `add_entity`
+/// and `post_message` read the input first, and `post_message` finds the
+/// recipient before it checks the grant.
+#[tokio::test]
+async fn unstable_an_ungranted_call_is_judged_on_the_grant_or_the_input_by_operation() {
+    let (app, token) = narrow(vec![op("mailbox_counts", &[], &[])], false);
+    let served = serve(vec![app], Registry::shipped()).await;
+    let before = held(&served).await;
+    for (name, body, expected) in [
+        ("recall", json!({"subject": 17}), 403),
+        ("capture", json!({"subject": 17, "content": "x"}), 422),
+        ("add_entity", json!({"kind": 17}), 422),
+        ("post_message", json!({"to": 17, "body": "x"}), 422),
+        ("post_message", json!({"to": "bot:theta", "body": "x"}), 409),
+    ] {
+        let (status, refused) = call(&served, &token, name, body.clone()).await;
+        assert_eq!(status, expected, "{name} {body}: {refused}");
+    }
+    assert_eq!(held(&served).await, before, "nothing was written");
+}
