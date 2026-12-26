@@ -14,6 +14,10 @@ import time
 
 # The deployed push policy takes an hour to abandon the refused notification.
 BUILD_TIMEOUT = 5400
+# The last release that keeps runs and mail in rows. The gate cases that read those rows
+# need its store beside the last deploy's, under ROWS_STORE.
+ROWS_TAG = "deploy-9.3.5"
+ROWS_STORE = "rows-store"
 # **A waiter holds out longer than the build it waits for.** The first job holds
 # the lock across its whole build, and a waiter that gave up sooner would turn red
 # on infrastructure while the recording is still running.
@@ -25,6 +29,7 @@ RECORDER_INPUTS = (
     "crates/jojobot/tests/record_upgrade_fixture.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail_behavior.rs",
+    "crates/jojobot/tests/record_upgrade_fixture/store.rs",
     "crates/jojobot-exercise/src/surface.rs",
 )
 
@@ -110,9 +115,15 @@ def main():
                "--sort=-version:refname").splitlines()
     if not tags:
         raise SystemExit("upgrade fixture refused: no deployed tag is available")
-    tag = tags[0]
-    revision = git("rev-parse", f"{tag}^{{commit}}")
     output = Path(os.environ["UPGRADE_FIXTURE_DIR"]).resolve()
+    prepare(tags[0], output)
+    # A checkout without the tag gets no second store, and its cases fail on the missing files.
+    if ROWS_TAG in git("tag", "--list", ROWS_TAG).splitlines():
+        prepare(ROWS_TAG, output / ROWS_STORE)
+
+
+def prepare(tag, output):
+    revision = git("rev-parse", f"{tag}^{{commit}}")
     cache_home = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     # The immutable tag+commit key prevents one release from borrowing another's store;
     # the recorder digest stops a changed recorder from borrowing the old recording.

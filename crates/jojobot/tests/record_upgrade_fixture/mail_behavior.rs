@@ -180,7 +180,7 @@ pub(super) async fn seed(surface: &RecordingSurface, assistant: &str) -> (Pairs,
     )
 }
 
-/// SQL supplies only message ids in the three seeded bot boxes. Every expected
+/// The store supplies only message ids in the three seeded bot boxes. Every expected
 /// behavior below is the deployed answer; other fixture bots hold no mail.
 /// The operator is deliberately excluded: no bot reads that box.
 pub(super) async fn record(
@@ -220,12 +220,7 @@ pub(super) async fn record(
         let name = counts["mailbox"]
             .as_str()
             .expect("the served box has a name");
-        let ids: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM message WHERE mailbox = ? ORDER BY ordinal, id")
-                .bind(name)
-                .fetch_all(&pool)
-                .await
-                .expect("message inventory reads");
+        let ids = super::store::message_ids(&pool, name).await;
         let mut messages = Vec::new();
         for id in ids {
             // Set-aside cards have a refusal instead of a readable message. Keep that

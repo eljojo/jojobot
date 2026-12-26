@@ -22,6 +22,8 @@ use jojobot_adapters::testing::Scratch;
 mod mail;
 #[path = "record_upgrade_fixture/mail_behavior.rs"]
 mod mail_behavior;
+#[path = "record_upgrade_fixture/store.rs"]
+mod store;
 
 // The inventory follows the seed's successful writes, including names later
 // archived, merged or reused. A listing would omit those seeds.
@@ -158,14 +160,98 @@ impl RecordingSurface {
     }
 }
 
+/// **The first sitting of the run another sitting takes over**, on a server that
+/// acts out a day two days back. A run that wrote in the last 45 minutes by the
+/// server's clock is not handed out by its name, and a day a caller states does not
+/// change that, so the run has to be old in the store itself. Returns the handles
+/// this sitting made, for the field oracle.
+async fn begin_the_run_to_be_taken(
+    binary: &str,
+    state_dir: &std::path::Path,
+    store_port: u16,
+    sink_url: &str,
+) -> std::collections::BTreeSet<String> {
+    let two_days_back = jiff::Timestamp::now()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .date()
+        .saturating_sub(jiff::Span::new().days(2));
+    let mut child = old_binary(binary, state_dir, store_port, sink_url, Some(two_days_back));
+    let serving = jojobot_adapters::testing::wait_for_serving_line(
+        &mut child,
+        jojobot_exercise::room::READY_TIMEOUT,
+        "serving http://",
+    )
+    .await
+    .unwrap_or_else(|failure| panic!("the old binary two days back {failure}"));
+    let http_port = serving.port();
+    let mut lines = serving.stdout;
+    tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+    let surface = RecordingSurface {
+        surface: Surface::connect(&format!("http://127.0.0.1:{http_port}/mcp"))
+            .await
+            .expect("connecting to the old binary"),
+        handles: Default::default(),
+    };
+    let helper = surface
+        .must("start_here", json!({"bot": "assistant", "brief": true}))
+        .await
+        .expect("a session to add the bot with");
+    let helper_sid = helper["session"]["sid"].clone();
+    add_screened(
+        &surface,
+        json!({"kind": "bot", "handle": "upgrade-fixture-taken",
+               "name": "A Recorded Taken Bot", "source": "test", "sid": helper_sid}),
+    )
+    .await
+    .expect("the bot whose run is taken over is added");
+    let first_sitting = surface
+        .must(
+            "start_here",
+            json!({"bot": "upgrade-fixture-taken", "brief": true}),
+        )
+        .await
+        .expect("the first sitting boots");
+    let first_sid = first_sitting["session"]["sid"]
+        .as_str()
+        .expect("a first boot carries a session id")
+        .to_string();
+    surface
+        .must(
+            "journal",
+            json!({"entry": "began a run another sitting takes over", "sid": first_sid}),
+        )
+        .await
+        .expect("the first sitting writes, so its run has a card");
+    // Wrapped, so no later boot of this bot is offered it instead of starting one.
+    surface
+        .must(
+            "wrap_session",
+            json!({"sid": helper_sid, "story": "added the bot whose run is taken over"}),
+        )
+        .await
+        .expect("the helper session wraps");
+    surface.surface.finish().await;
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+    // The store's lock is held until the server's process is gone.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    surface.handles.into_inner().expect("seed inventory lock")
+}
+
 /// The server of the older release, started the way the recording starts it.
 fn old_binary(
     binary: &str,
     state_dir: &std::path::Path,
     store_port: u16,
     sink_url: &str,
+    today: Option<jiff::civil::Date>,
 ) -> tokio::process::Child {
-    tokio::process::Command::new(binary)
+    let mut command = tokio::process::Command::new(binary);
+    match today {
+        Some(day) => command.env("JOJOBOT_TODAY", day.to_string()),
+        None => command.env_remove("JOJOBOT_TODAY"),
+    };
+    command
         .env("STATE_DIRECTORY", state_dir)
         .env("JOJOBOT_STORE_PORT", store_port.to_string())
         // Port 0: a port picked before the spawn can be taken before the server
@@ -200,7 +286,9 @@ async fn record_the_upgrade_fixture() {
     let store_port = free_port();
     let sink = mail::Sink::start().await;
 
-    let mut child = old_binary(&binary, &state_dir, store_port, &sink.url);
+    let taken_handles = begin_the_run_to_be_taken(&binary, &state_dir, store_port, &sink.url).await;
+
+    let mut child = old_binary(&binary, &state_dir, store_port, &sink.url, None);
 
     let serving = match jojobot_adapters::testing::wait_for_serving_line(
         &mut child,
@@ -228,7 +316,7 @@ async fn record_the_upgrade_fixture() {
 
     let surface = RecordingSurface {
         surface,
-        handles: Default::default(),
+        handles: std::sync::Mutex::new(taken_handles),
     };
     let (role_holder, recorder_sid) = seed_representative_records(&surface).await;
     let (mail_controls, mail_sessions) = mail_behavior::seed(&surface, &recorder_sid).await;
@@ -300,6 +388,13 @@ async fn record_the_keyless_sessions(
     let mut store = jojobot_adapters::dolt::Dolt::start(&state_dir.join("db"), store_port)
         .await
         .expect("the recorded store comes up with no binary over it");
+    // A release that keeps its runs in the log has no session row to copy. The gate
+    // reads this recording from the rows store alone.
+    if !store::has_table(store.pool(), "session").await {
+        eprintln!("no session table: no keyless recording is made");
+        store.stop().await;
+        return;
+    }
     for (card, sid, state, key_hash, window) in [
         ("keyless-live", "kf01", "active", None, None),
         ("keyless-void", "kf02", "active", Some("void"), None),
@@ -349,7 +444,7 @@ async fn record_the_keyless_sessions(
         .expect("an unrecorded change row is added");
     store.stop().await;
 
-    let mut child = old_binary(binary, state_dir, store_port, sink_url);
+    let mut child = old_binary(binary, state_dir, store_port, sink_url, None);
     jojobot_adapters::testing::wait_for_serving_line(
         &mut child,
         jojobot_exercise::room::READY_TIMEOUT,
@@ -383,7 +478,7 @@ async fn list_the_run(
     sink_url: &str,
     run: &str,
 ) -> Vec<serde_json::Value> {
-    let mut child = old_binary(binary, state_dir, store_port, sink_url);
+    let mut child = old_binary(binary, state_dir, store_port, sink_url, None);
     let serving = jojobot_adapters::testing::wait_for_serving_line(
         &mut child,
         jojobot_exercise::room::READY_TIMEOUT,
@@ -1217,43 +1312,13 @@ async fn seed_representative_records(surface: &RecordingSurface) -> (String, Str
     .expect("the bot created under a request id is added");
 
     // **A run another sitting takes over by its name**, which is the one act that
-    // sets the moment a pick-up happened. The run is quiet for the sweep only on a
-    // stated day, so the first boot states today and the second states a day two
-    // days on: it sweeps the run and offers it back (a swept run is offered for
-    // seven days), and the third boot picks it up by its name.
-    add_screened(
-        surface,
-        json!({"kind": "bot", "handle": "upgrade-fixture-taken",
-               "name": "A Recorded Taken Bot", "source": "test", "sid": sid}),
-    )
-    .await
-    .expect("the bot whose run is taken over is added");
-    let today = jiff::Timestamp::now()
-        .to_zoned(jiff::tz::TimeZone::UTC)
-        .date();
-    let first_sitting = surface
-        .must(
-            "start_here",
-            json!({"bot": "upgrade-fixture-taken", "brief": true, "today": today.to_string()}),
-        )
-        .await
-        .expect("the first sitting boots");
-    let first_sid = first_sitting["session"]["sid"]
-        .as_str()
-        .expect("a first boot carries a session id")
-        .to_string();
-    surface
-        .must(
-            "journal",
-            json!({"entry": "began a run another sitting takes over", "sid": first_sid}),
-        )
-        .await
-        .expect("the first sitting writes, so its run has a card");
-    let two_days_on = today.saturating_add(jiff::Span::new().days(2)).to_string();
+    // sets the moment a pick-up happened. Its first sitting ran on a server two days
+    // back (`begin_the_run_to_be_taken`), so this boot sweeps it and offers it back
+    // (a swept run is offered for seven days), and the next picks it up by its name.
     let offer = surface
         .must(
             "start_here",
-            json!({"bot": "upgrade-fixture-taken", "brief": true, "today": two_days_on}),
+            json!({"bot": "upgrade-fixture-taken", "brief": true}),
         )
         .await
         .expect("the second sitting is offered the run");
@@ -1265,11 +1330,16 @@ async fn seed_representative_records(surface: &RecordingSurface) -> (String, Str
         .as_str()
         .unwrap_or_else(|| panic!("the offer carries a code: {offer}"))
         .to_string();
+    // The pick-up states today, so the run holds a stated day for the import to carry.
+    // The day is the server's own, so the run is judged the same as with no day.
+    let today = jiff::Timestamp::now()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .date();
     let taken = surface
         .must(
             "start_here",
             json!({"bot": "upgrade-fixture-taken", "brief": true, "resume": offered_run,
-                   "offer_code": offer_code, "today": two_days_on}),
+                   "offer_code": offer_code, "today": today.to_string()}),
         )
         .await
         .expect("the second sitting picks the run up by its name");
@@ -2031,6 +2101,7 @@ async fn the_old_binary_starts_when_a_picked_port_is_taken() {
         &state.0,
         free_port(),
         "http://127.0.0.1:1",
+        None,
     );
     let serving = jojobot_adapters::testing::wait_for_serving_line(
         &mut child,

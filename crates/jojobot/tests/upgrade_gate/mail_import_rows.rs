@@ -49,7 +49,7 @@ async fn rows(pool: &sqlx::MySqlPool) -> Rows {
 /// The recorder reads bot boxes through the deployed surface. Person boxes use only SQL.
 async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State) {
     let oracle: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(std::path::Path::new(&fixture_dir()).join("mail_behavior.json"))
+        &std::fs::read(std::path::Path::new(&rows_fixture_dir()).join("mail_behavior.json"))
             .expect("the deployed behavior oracle is beside the dump"),
     )
     .expect("the deployed behavior oracle is JSON");
@@ -227,7 +227,7 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
         state_dir,
         store_port,
         ..
-    } = restore_a_fixture(&fixture_dir(), "mail-import-rows").await;
+    } = restore_a_fixture(&rows_fixture_dir(), "mail-import-rows").await;
     let mut store = open_the_store(&state_dir, store_port).await;
     let pool = store.pool();
     jojobot_adapters::dolt::migrate::run(pool)

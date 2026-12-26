@@ -278,7 +278,7 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
         state_dir,
         store_port,
         ..
-    } = restore_a_fixture(&fixture_dir(), "session-import-rows").await;
+    } = restore_a_fixture(&rows_fixture_dir(), "session-import-rows").await;
     let mut store = open_the_store(&state_dir, store_port).await;
     let pool = store.pool();
     jojobot_adapters::dolt::migrate::run(pool).await.unwrap();
@@ -554,7 +554,7 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
 /// The deployed build started over these sessions, which take writes and hold no key.
 #[tokio::test]
 async fn the_next_build_starts_over_sessions_that_hold_no_key() {
-    let recorded = std::path::PathBuf::from(fixture_dir());
+    let recorded = std::path::PathBuf::from(rows_fixture_dir());
     let keyless = Scratch::new("upgrade-keyless-recording");
     for (from, to) in [
         ("keyless_dump.sql", "doltdump.sql"),
@@ -602,8 +602,10 @@ async fn the_next_build_starts_over_sessions_that_hold_no_key() {
 
     // A change row with no kind and no moment: listed as the deployed build lists it.
     let recorded: Vec<serde_json::Value> = serde_json::from_slice(
-        &std::fs::read(std::path::Path::new(&fixture_dir()).join("unrecorded_change_listing.json"))
-            .expect("the recording holds what the deployed build listed"),
+        &std::fs::read(
+            std::path::Path::new(&rows_fixture_dir()).join("unrecorded_change_listing.json"),
+        )
+        .expect("the recording holds what the deployed build listed"),
     )
     .unwrap();
     println!("the deployed build listed: {recorded:?}");
