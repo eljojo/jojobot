@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Compare the answers this checkout's user stories get with the last deployed release's.
+
+    scripts/compare-release-answers DIR
+
+CI only. DIR receives three recordings: `release` and `again`, two runs of the
+deployed tag's own stories, and `build`, one run of this checkout's. The
+comparison in dsl/answers.rs does not compare a place where the two release
+runs differ. It does not make days equal, so the three runs are made on one UTC
+day, and made again when the day changes under them.
+
+A story that fails in any run is left out and named. It needs a card. More than
+MOST_LEFT_OUT of them fail the comparison.
+"""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parent.parent
+STORIES = "crates/jojobot/tests/user_stories"
+MOST_LEFT_OUT = 3
+COMPARISON = "dsl::answers::the_release_and_this_build_answer_alike"
+TEST = ["cargo", "test", "--locked", "-p", "jojobot", "--test", "user_stories"]
+# The tag's app route answers, as a release built before the recorder wrote them.
+ANSWERED = """        (
+            status,
+            serde_json::from_str(&text).unwrap_or(Value::String(text)),
+        )
+"""
+
+
+def refused(why):
+    raise SystemExit(f"answer comparison refused: {why}")
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
+
+
+def run(directory, command):
+    """Run `command` in the dev shell of `directory`, printing and returning its output."""
+    lines = []
+    with subprocess.Popen(["nix", "develop", "-c", *command], cwd=directory, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+        for line in child.stdout:
+            print(line, end="", flush=True)
+            lines.append(line)
+    return child.returncode, "".join(lines)
+
+
+def record(directory, into, settings=()):
+    """Run the stories of `directory` into `into`. Answers the stories that failed."""
+    code, said = run(directory, ["env", *settings, f"ANSWERS_RECORD={into}", *TEST])
+    failed = set(re.findall(r"^test (\S+) \.\.\. FAILED$", said, re.MULTILINE))
+    if "test result:" not in said or (code and not failed):
+        refused(f"the stories of {directory} did not run to their end; exit {code}")
+    if any(name.startswith("dsl::answers::") for name in failed):
+        refused("the comparison's own cases fail")
+    if not any(into.glob("*.jsonl")):
+        refused(f"the stories of {directory} recorded nothing")
+    return failed
+
+
+def wire(tree):
+    """Lay this checkout's recorder over the tag's story harness."""
+    target = tree / STORIES / "dsl/recorder.rs"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / STORIES / "dsl/recorder.rs", target)
+
+    def replace(name, changes):
+        path = tree / STORIES / name
+        source = path.read_text()
+        for old, new in changes:
+            if source.count(old) != 1:
+                refused(f"the tag's {name} does not hold {old!r} once")
+            source = source.replace(old, new)
+        path.write_text(source)
+
+    if "mod recorder;" not in (tree / STORIES / "dsl.rs").read_text():
+        replace("dsl.rs", [
+            ("type Client = RunningService<rmcp::RoleClient, ClientInfo>;\n",
+             '#[path = "dsl/recorder.rs"]\nmod recorder;\nuse recorder::Client;\n'),
+            ("use rmcp::service::RunningService;\n", ""),
+            ("""        ClientInfo::new(
+            ClientCapabilities::default(),
+            Implementation::new("user-story", "0.0.1"),
+        )
+        .serve(transport)
+        .await
+        .unwrap()
+""", """        let served = ClientInfo::new(
+            ClientCapabilities::default(),
+            Implementation::new("user-story", "0.0.1"),
+        )
+        .serve(transport)
+        .await
+        .unwrap();
+        Client::new(served)
+"""),
+        ])
+    for name, call in (
+        ("dsl.rs", 'recorder::posted("app/deploy-events", &body, (status, answered))'),
+        ("dsl/serving_apps.rs", "super::recorder::posted(operation, &body, (status, answered))"),
+    ):
+        if "recorder::posted" not in (tree / STORIES / name).read_text():
+            replace(name, [(ANSWERED, "        let answered = serde_json::from_str(&text)"
+                            f".unwrap_or(Value::String(text));\n        {call}\n")])
+
+
+def today():
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def main():
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        refused("old releases are built only in CI")
+    output = Path(sys.argv[1]).resolve()
+    tags = git("-c", "versionsort.suffix=-pre", "tag", "--list", "deploy-*",
+               "--sort=-version:refname").splitlines()
+    if not tags:
+        refused("no deployed tag is available")
+    revision = git("rev-parse", f"{tags[0]}^{{commit}}")
+    print(f"the release compared with: {tags[0]}, commit {revision}", flush=True)
+    tree = Path(tempfile.mkdtemp())
+    git("worktree", "add", "--detach", str(tree), revision)
+    try:
+        wire(tree)
+        # The tag is built with its own flake and into a target directory of its own.
+        target = (f"CARGO_TARGET_DIR={tree / 'target'}",)
+        for _ in range(2):
+            day = today()
+            shutil.rmtree(output, ignore_errors=True)
+            output.mkdir(parents=True)
+            failed = record(tree, output / "release", target)
+            failed |= record(tree, output / "again", target)
+            failed |= record(ROOT, output / "build")
+            if today() == day:
+                break
+            print("the UTC day changed during the runs: recording again", flush=True)
+        else:
+            refused("the UTC day changed during both recordings")
+    finally:
+        git("worktree", "remove", "--force", str(tree))
+    for story in sorted(failed):
+        print(f"LEFT OUT, it failed: {story}. File a card for it.", flush=True)
+    if len(failed) > MOST_LEFT_OUT:
+        refused(f"{len(failed)} stories failed; at most {MOST_LEFT_OUT} may be left out")
+    (output / "left_out").write_text("".join(f"{story}\n" for story in sorted(failed)))
+    code, said = run(ROOT, ["env", f"ANSWERS_COMPARE={output}", *TEST,
+                            "--", "--exact", COMPARISON, "--nocapture"])
+    if not code and "1 passed" not in said:
+        refused("the comparison did not run")
+    raise SystemExit(code)
+
+
+if __name__ == "__main__":
+    main()

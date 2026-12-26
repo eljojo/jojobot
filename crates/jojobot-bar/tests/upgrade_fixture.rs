@@ -91,57 +91,6 @@ echo '{"handles":["person:homer"],"field_keys":[["person:homer","alpha"]],"field
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// The deployed stories' answers travel inside the fixture, recorded once and
-/// reused, and a recording that records no story is refused.
-#[test]
-fn the_release_answers_are_recorded_once_and_a_recording_of_no_story_is_refused() {
-    let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-release-answers"));
-    fs::create_dir_all(dir.join("scripts")).unwrap();
-    support::git_init(&dir);
-    git(&dir, &["config", "user.email", "scratch@example.com"]);
-    git(&dir, &["config", "user.name", "scratch"]);
-    fs::write(dir.join("homer"), "release").unwrap();
-    git(&dir, &["add", "homer"]);
-    git(&dir, &["commit", "-qm", "scratch"]);
-    git(&dir, &["tag", "deploy-9.2.3"]);
-    let run = || {
-        support::output_fenced(
-            Command::new("python3")
-                .args([
-                    "-c",
-                    "import pathlib,runpy,sys; g=runpy.run_path(sys.argv[1]); \
-                     g['prepare_answers']('deploy-9.2.3', pathlib.Path('output/answers'))",
-                ])
-                .arg(script())
-                .current_dir(&dir)
-                .env("XDG_CACHE_HOME", dir.join("cache")),
-        )
-        .unwrap()
-    };
-    let recorder = dir.join("scripts/record-release-answers");
-    support::write_executable(&recorder, "#!/bin/sh\nmkdir -p \"$2\"\n");
-    let empty = run();
-    assert!(!empty.status.success(), "{empty:?}");
-    assert!(!dir.join("output/answers").exists());
-
-    support::write_executable(
-        &recorder,
-        "#!/bin/sh\nset -eu\necho \"$1\" >> recorded\nmkdir -p \"$2\"\necho '{}' > \"$2/alpha.beta.jsonl\"\n",
-    );
-    for expected in ["cache miss", "cache hit"] {
-        let out = run();
-        assert!(out.status.success(), "{out:?}");
-        let log = String::from_utf8(out.stdout).unwrap();
-        assert!(log.contains(expected), "{log}");
-        assert!(dir.join("output/answers/alpha.beta.jsonl").is_file());
-    }
-    assert_eq!(
-        fs::read_to_string(dir.join("recorded")).unwrap(),
-        "deploy-9.2.3\n"
-    );
-    fs::remove_dir_all(dir).unwrap();
-}
-
 fn a_cache_miss_wait_is_bounded(wait: &str) {
     let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-upgrade-wait"));
     fs::create_dir_all(dir.join("scripts")).unwrap();

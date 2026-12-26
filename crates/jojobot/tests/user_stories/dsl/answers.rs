@@ -1,23 +1,21 @@
-//! **Whether this build answers a story's calls as the last release did.**
+//! **Whether this build answers the stories' calls as the last release did.**
 //!
-//! Both runs are made equal where every run differs, and nowhere else: drawn
-//! ids, port numbers, clock times and the sizes those move. Ids are numbered in
-//! the order they are compared, so an answer that names another thing still
-//! differs.
-//! Days are not made equal: both runs are made on one day.
-//!
-//! The recording step lays this file over the last deployed release, so it may
-//! use only the standard library and `serde_json`.
+//! `scripts/compare-release-answers` records the release's stories twice and
+//! this build's stories once, on one day, and runs the comparison here. A place
+//! that differs between the release's two recordings is not compared in that
+//! call. Both sides are made equal where every run differs, and nowhere else:
+//! drawn ids, port numbers, clock times and the sizes those move. Ids are
+//! numbered in the order they are compared, so an answer that names another
+//! thing still differs. Days are not made equal.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-/// Names the directory of the release's recording, over the one the upgrade
-/// fixture holds.
-const BASELINE: &str = "ANSWERS_BASELINE";
+/// Names the directory of the three recordings: `release`, `again` and `build`,
+/// with the stories left out named one a line in `left_out`.
+const COMPARE: &str = "ANSWERS_COMPARE";
 
 /// The wanted changes, each with its reason.
 const WANTED: &str = include_str!("../wanted_answer_changes.json");
@@ -25,29 +23,39 @@ const WANTED: &str = include_str!("../wanted_answer_changes.json");
 /// How far a size may move: ids and clock times are not all one length.
 const SIZE_SLACK: u64 = 64;
 
+/// A time shown to the minute may round to the next one.
+const MINUTE_SLACK: i64 = 1;
+
 /// The alphabet a drawn handle uses.
 const DRAWN: &str = "0123456789abcdefghjkmnpqrstvwxyz";
 
-/// The keys a server-drawn id is served under.
-const ID_KEYS: &[&str] = &[
+/// The keys that serve a story's own words as often as a drawn id. A word
+/// under one is an id only when it holds a digit.
+const MIXED_KEYS: &[&str] = &[
     "answered",
     "attempted",
-    "challenge",
     "code",
-    "code_hash",
     "entry",
-    "handle",
     "holder",
+    "key",
+    "message",
+    "on",
+    "query",
+    "to",
+    "value",
+];
+
+/// The keys a server-drawn id is served under.
+const ID_KEYS: &[&str] = &[
+    "challenge",
+    "code_hash",
+    "handle",
     "id",
     "ids",
     "in_reply_to",
-    "key",
-    "message",
     "message_id",
     "offer_code",
-    "on",
     "override_token",
-    "query",
     "resume",
     "run",
     "session",
@@ -55,9 +63,7 @@ const ID_KEYS: &[&str] = &[
     "superseded_by",
     "supersedes",
     "tick_session",
-    "to",
     "took_over_from",
-    "value",
     "voucher",
     "wrap_code",
 ];
@@ -69,28 +75,35 @@ struct Equalizer {
     drawn: HashSet<String>,
     ids: HashMap<String, String>,
     times: HashMap<String, String>,
-    /// Keys whose list may come in another order.
-    any_order: Vec<String>,
+    /// The minute the call was made in, counted from 1970.
+    at: Option<i64>,
 }
 
 impl Equalizer {
     fn exchange(&mut self, exchange: &Value) -> Value {
-        let parsed = parsed(exchange);
+        let mut parsed = parsed(exchange);
+        self.at = parsed
+            .as_object_mut()
+            .and_then(|call| call.remove("at"))
+            .and_then(|at| at.as_i64())
+            .map(|seconds| seconds / 60);
         self.harvest("", &parsed);
-        self.value("", &parsed)
+        self.value(&parsed)
     }
 
     fn harvest(&mut self, key: &str, value: &Value) {
         match value {
             Value::Object(map) => map.iter().for_each(|(k, v)| self.harvest(k, v)),
             Value::Array(items) => items.iter().for_each(|v| self.harvest(key, v)),
-            Value::String(text) if ID_KEYS.contains(&key) => {
+            Value::String(text) if ID_KEYS.contains(&key) || MIXED_KEYS.contains(&key) => {
                 let bare = ["session:", "challenge:", "voucher:", "sk-", "wc-", "wh-"]
                     .iter()
                     .fold(text.as_str(), |rest, prefix| {
                         rest.strip_prefix(prefix).unwrap_or(rest)
                     });
-                if [6, 8, 12, 16, 26].iter().any(|len| drawn(bare, *len)) {
+                let own_word =
+                    MIXED_KEYS.contains(&key) && !bare.chars().any(|c| c.is_ascii_digit());
+                if !own_word && [6, 8, 12, 16, 26].iter().any(|len| drawn(bare, *len)) {
                     self.drawn.insert(bare.to_string());
                 }
             }
@@ -106,46 +119,17 @@ impl Equalizer {
             .clone()
     }
 
-    /// A list that may come in any order is sorted before its names are
-    /// numbered, so both sides number them alike.
-    fn value(&mut self, key: &str, value: &Value) -> Value {
+    fn value(&mut self, value: &Value) -> Value {
         match value {
             Value::Object(map) => Value::Object(
                 map.iter()
-                    .map(|(k, v)| (self.text(k), self.value(k, v)))
+                    .map(|(k, v)| (self.text(k), self.value(v)))
                     .collect(),
             ),
-            Value::Array(items) => {
-                let mut items: Vec<&Value> = items.iter().collect();
-                if self.any_order.iter().any(|any| any == key) {
-                    items.sort_by_cached_key(|item| self.without_names(item));
-                }
-                Value::Array(items.into_iter().map(|v| self.value(key, v)).collect())
-            }
+            Value::Array(items) => Value::Array(items.iter().map(|v| self.value(v)).collect()),
             Value::String(text) => Value::String(self.text(text)),
             other => other.clone(),
         }
-    }
-
-    /// An item as it reads with no time of day and no name that has no number
-    /// yet.
-    fn without_names(&self, item: &Value) -> String {
-        let mut blank = Equalizer {
-            ids: self
-                .drawn
-                .iter()
-                .map(|word| (word.clone(), "<id>".into()))
-                .chain(self.ids.clone())
-                .collect(),
-            ..Equalizer::default()
-        };
-        let text = blank.value("", item).to_string();
-        let mut parts = text.split("<t");
-        let mut out = parts.next().unwrap_or_default().to_string();
-        for part in parts {
-            out.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
-        }
-        out
     }
 
     fn text(&mut self, text: &str) -> String {
@@ -197,10 +181,17 @@ impl Equalizer {
                 at += "127.0.0.1:".len() + digits;
                 copied = at;
             } else if let Some(len) = clock_after_a_day(&bytes[at..]) {
-                // To the minute, two moments of one run are equal by chance.
+                // To the minute, two moments of one run are equal by chance, so
+                // it reads as its distance from the call.
                 if len == "0000-00-00T00:00".len() {
+                    let away = self.at.map(|call| minute_of(&text[at..at + len]) - call);
                     out.push_str(&text[copied..at + 11]);
-                    out.push_str("<t>");
+                    match away {
+                        Some(away) if away.abs() <= 24 * 60 => {
+                            out.push_str(&format!("<t{away:+}m>"));
+                        }
+                        _ => out.push_str("<t>"),
+                    }
                     at += len;
                     copied = at;
                     continue;
@@ -251,6 +242,18 @@ fn clock_after_a_day(bytes: &[u8]) -> Option<usize> {
         }
     }
     Some(len)
+}
+
+/// `YYYY-MM-DDThh:mm` as minutes counted from 1970.
+fn minute_of(shown: &str) -> i64 {
+    let part = |from: usize, to: usize| shown[from..to].parse::<i64>().unwrap_or_default();
+    let (month, day) = (part(5, 7), part(8, 10));
+    let year = part(0, 4) - i64::from(month <= 2);
+    let of_era = year.rem_euclid(400);
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = year.div_euclid(400) * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year
+        - 719_468;
+    days * 24 * 60 + part(11, 13) * 60 + part(14, 16)
 }
 
 fn drawn(word: &str, len: usize) -> bool {
@@ -310,8 +313,6 @@ struct Allowed {
     reworded: Vec<(String, String)>,
     /// Keys whose value is not compared.
     ignored: Vec<String>,
-    /// Keys whose list may come in another order.
-    any_order: Vec<String>,
     /// The whole story is not compared.
     skipped: bool,
 }
@@ -323,7 +324,6 @@ impl Allowed {
         let mut allowed = Allowed {
             reworded: Vec::new(),
             ignored: Vec::new(),
-            any_order: Vec::new(),
             skipped: false,
         };
         for entry in entries {
@@ -340,7 +340,6 @@ impl Allowed {
                     allowed.reworded.push((was.into(), now.into()));
                 }
                 (None, None, Some("ignored"), Some(key)) => allowed.ignored.push(key.into()),
-                (None, None, Some("any-order"), Some(key)) => allowed.any_order.push(key.into()),
                 (None, None, Some("ignored"), None) if has("story").is_some() => {
                     allowed.skipped = true;
                 }
@@ -367,34 +366,44 @@ impl Allowed {
         }
     }
 
-    /// The first difference, as where it is, what the release served and what
-    /// this build serves.
-    fn difference(&self, path: &str, key: &str, was: &Value, now: &Value) -> Option<String> {
+    /// Every difference, as where it is, what the release served and what this
+    /// build serves.
+    fn differences(&self, path: &str, key: &str, was: &Value, now: &Value, found: &mut Found) {
         if self.ignored.iter().any(|ignored| ignored == key) {
-            return None;
+            return;
         }
         match (was, now) {
             (Value::Object(a), Value::Object(b)) => a
                 .keys()
                 .chain(b.keys().filter(|k| !a.contains_key(*k)))
-                .find_map(|k| {
+                .for_each(|k| {
                     let absent = json!("<absent>");
-                    self.difference(
+                    self.differences(
                         &format!("{path}.{k}"),
                         k,
                         a.get(k).unwrap_or(&absent),
                         b.get(k).unwrap_or(&absent),
-                    )
+                        found,
+                    );
                 }),
-            (Value::Array(a), Value::Array(b)) if a.len() == b.len() => a
-                .iter()
-                .zip(b)
-                .enumerate()
-                .find_map(|(at, (a, b))| self.difference(&format!("{path}[{at}]"), key, a, b)),
-            _ if was == now || only_sizes_moved(key, was, now) => None,
-            _ => Some(said(path, was, now)),
+            (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
+                for (at, (a, b)) in a.iter().zip(b).enumerate() {
+                    self.differences(&format!("{path}[{at}]"), key, a, b, found);
+                }
+            }
+            _ if was == now || only_sizes_moved(key, was, now) => {}
+            _ => found.push((path.to_string(), said(path, was, now))),
         }
     }
+}
+
+/// Each difference's place and what to say of it.
+type Found = Vec<(String, String)>;
+
+/// Whether `path` is the unstable place or lies inside it.
+fn within(path: &str, place: &str) -> bool {
+    path.strip_prefix(place)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
 }
 
 /// The difference, cut to the stretch around where the two texts part.
@@ -443,6 +452,7 @@ fn only_sizes_moved(key: &str, was: &Value, now: &Value) -> bool {
     a.len() == b.len()
         && a.iter().zip(&b).all(|(a, b)| match (a, b) {
             (Piece::Size(a), Piece::Size(b)) => a.abs_diff(*b) <= SIZE_SLACK,
+            (Piece::Minutes(a), Piece::Minutes(b)) => (a - b).abs() <= MINUTE_SLACK,
             (a, b) => a == b,
         })
 }
@@ -451,6 +461,8 @@ fn only_sizes_moved(key: &str, was: &Value, now: &Value) -> bool {
 enum Piece {
     Text(String),
     Size(u64),
+    /// How far a shown time is from its call.
+    Minutes(i64),
 }
 
 /// A text as the words around its sizes, and the sizes.
@@ -461,6 +473,17 @@ fn pieces(text: &str) -> Vec<Piece> {
     let mut words = String::new();
     let mut at = 0;
     while at < chars.len() {
+        if chars[at..].starts_with(&['<', 't'])
+            && let Some(end) = chars[at..].iter().position(|c| *c == '>')
+        {
+            let inside: String = chars[at + 2..at + end].iter().collect();
+            if let Some(away) = inside.strip_suffix('m').and_then(|n| n.parse().ok()) {
+                out.push(Piece::Text(std::mem::take(&mut words)));
+                out.push(Piece::Minutes(away));
+                at += end + 1;
+                continue;
+            }
+        }
         let same = chars[at..].iter().take_while(|c| **c == chars[at]).count();
         if same >= 40 {
             words.push(chars[at]);
@@ -496,111 +519,167 @@ fn pieces(text: &str) -> Vec<Piece> {
     out
 }
 
-/// One story's two runs, side by side.
-struct Story {
-    release: BTreeMap<usize, Value>,
-    was: Equalizer,
-    now: Equalizer,
-    allowed: Allowed,
+/// One run of one story: its calls by number.
+type Calls = BTreeMap<usize, Value>;
+
+/// What one story's three runs say.
+#[derive(Default)]
+struct Verdict {
+    /// Differences nothing accounts for.
+    differs: Vec<String>,
+    /// Differences at a place the release's own two recordings differ at.
+    unstable: Vec<String>,
 }
 
-impl Story {
-    fn new(release: BTreeMap<usize, Value>, allowed: Allowed) -> Story {
-        let side = || Equalizer {
-            any_order: allowed.any_order.clone(),
-            ..Equalizer::default()
+fn compare_story(allowed: &Allowed, release: &Calls, again: &Calls, build: &Calls) -> Verdict {
+    let mut verdict = Verdict::default();
+    if allowed.skipped {
+        return verdict;
+    }
+    let [mut first, mut second, mut now] = [(); 3].map(|()| Equalizer::default());
+    let numbers: BTreeSet<&usize> = release.keys().chain(build.keys()).collect();
+    for number in numbers {
+        let was = release
+            .get(number)
+            .map(|call| (call, allowed.reworded(&first.exchange(call))));
+        let twin = again
+            .get(number)
+            .map(|call| allowed.reworded(&second.exchange(call)));
+        let built = build.get(number).map(|call| now.exchange(call));
+        let call = |recorded: &Value| {
+            format!(
+                "call {number} ({})",
+                recorded["tool"].as_str().unwrap_or("?")
+            )
         };
-        Story {
-            release,
-            was: side(),
-            now: side(),
-            allowed,
+        match (was, built) {
+            (Some((recorded, was)), Some(built)) => {
+                let mut unstable = Found::new();
+                match &twin {
+                    Some(twin) => {
+                        allowed.differences("call", "", &was, twin, &mut unstable);
+                    }
+                    None => unstable.push(("call".into(), String::new())),
+                }
+                let mut found = Found::new();
+                allowed.differences("call", "", &was, &built, &mut found);
+                for (path, said) in found {
+                    let line = format!("{}: {said}", call(recorded));
+                    if unstable.iter().any(|(place, _)| within(&path, place)) {
+                        verdict.unstable.push(line);
+                    } else {
+                        verdict.differs.push(line);
+                    }
+                }
+            }
+            (Some((recorded, _)), None) if twin.is_some() => verdict.differs.push(format!(
+                "{}: the release made this call and this build's story does not",
+                call(recorded)
+            )),
+            (None, Some(built)) if twin.is_none() => verdict.differs.push(format!(
+                "{}: this build's story makes a call the release's did not",
+                call(&built)
+            )),
+            _ => verdict.unstable.push(format!(
+                "call {number}: the release made it in one recording only"
+            )),
         }
     }
-
-    fn differs(&mut self, number: usize, exchange: &Value) -> Option<String> {
-        if self.allowed.skipped {
-            return None;
-        }
-        let Some(recorded) = self.release.get(&number) else {
-            return Some("the release's run of this story did not make this call".into());
-        };
-        let was = self.allowed.reworded(&self.was.exchange(recorded));
-        let now = self.now.exchange(exchange);
-        self.allowed.difference("call", "", &was, &now)
-    }
+    verdict
 }
 
-/// The stories met so far. `None` is a story the release does not have.
-static STORIES: LazyLock<Mutex<HashMap<String, Option<Story>>>> = LazyLock::new(Default::default);
-
-/// The release's recording, when this run is given one.
-fn baseline() -> Option<PathBuf> {
-    let named = std::env::var_os(BASELINE).map(PathBuf::from).or_else(|| {
-        std::env::var_os("UPGRADE_FIXTURE_DIR").map(|dir| PathBuf::from(dir).join("answers"))
-    })?;
-    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(named);
-    assert!(
-        directory.is_dir(),
-        "no recording of the release's answers at {}",
-        directory.display()
-    );
-    Some(directory)
-}
-
-fn recorded(directory: &std::path::Path, story: &str) -> Option<Story> {
-    let file = directory.join(file_of(story));
-    let Ok(lines) = std::fs::read_to_string(&file) else {
-        eprintln!("answers: the release has no story {story}: nothing to compare");
-        return None;
-    };
-    let release = lines
-        .lines()
-        .map(|line| {
-            let mut exchange: Value = serde_json::from_str(line).expect("a recorded exchange");
-            let number = exchange["n"].as_u64().expect("a call number") as usize;
-            exchange.as_object_mut().expect("an exchange").remove("n");
-            (number, exchange)
+/// The stories one recording holds, by the file each was written to.
+fn stories(directory: &Path) -> BTreeMap<String, Calls> {
+    let files = std::fs::read_dir(directory)
+        .unwrap_or_else(|error| panic!("no recording at {}: {error}", directory.display()));
+    files
+        .filter_map(|file| {
+            let path = file.expect("a recording file").path();
+            let story = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
+            let story = story.replace('.', "::");
+            let calls = std::fs::read_to_string(&path)
+                .expect("a recording reads")
+                .lines()
+                .map(|line| {
+                    let mut exchange: Value =
+                        serde_json::from_str(line).expect("a recorded exchange");
+                    let number = exchange["n"].as_u64().expect("a call number") as usize;
+                    exchange.as_object_mut().expect("an exchange").remove("n");
+                    (number, exchange)
+                })
+                .collect();
+            Some((story, calls))
         })
-        .collect();
-    Some(Story::new(release, Allowed::read(WANTED, story)))
+        .collect()
 }
 
-/// The file one story's exchanges are written to.
-pub fn file_of(story: &str) -> String {
-    format!("{}.jsonl", story.replace("::", "."))
-}
-
-/// Fail the story when this call, or its answer, is not the release's.
-pub fn check(story: &str, number: usize, tool: &str, exchange: &Value) {
-    let Some(directory) = baseline() else { return };
-    let difference = STORIES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .entry(story.to_string())
-        .or_insert_with(|| recorded(&directory, story))
-        .as_mut()
-        .and_then(|held| held.differs(number, exchange));
-    if let Some(difference) = difference {
-        panic!(
-            "story {story}, call {number} ({tool}) does not answer as the last release did. \
-             {difference}. A wanted change goes in \
-             crates/jojobot/tests/user_stories/wanted_answer_changes.json with its reason."
-        );
+/// Every story of the release and of this build, compared.
+fn compare(directory: &Path, list: &str) -> Verdict {
+    let [release, again, build] =
+        ["release", "again", "build"].map(|side| stories(&directory.join(side)));
+    let left_out = std::fs::read_to_string(directory.join("left_out")).unwrap_or_default();
+    let left_out: HashSet<&str> = left_out.lines().collect();
+    let names: BTreeSet<&String> = release.keys().chain(build.keys()).collect();
+    let mut verdict = Verdict::default();
+    let none = Calls::new();
+    for story in names {
+        if left_out.contains(story.as_str()) {
+            continue;
+        }
+        let allowed = Allowed::read(list, story);
+        let one = match (release.get(story), build.get(story)) {
+            (Some(release), Some(build)) => {
+                compare_story(&allowed, release, again.get(story).unwrap_or(&none), build)
+            }
+            _ if allowed.skipped => continue,
+            (Some(_), None) => Verdict {
+                differs: vec!["the release has this story and this build does not".into()],
+                ..Verdict::default()
+            },
+            _ => Verdict {
+                differs: vec!["this build has this story and the release does not".into()],
+                ..Verdict::default()
+            },
+        };
+        let named = |line: String| format!("story {story}, {line}");
+        verdict.differs.extend(one.differs.into_iter().map(named));
+        verdict.unstable.extend(one.unstable.into_iter().map(named));
     }
+    verdict
+}
+
+/// The comparison itself, which only `scripts/compare-release-answers` asks for.
+#[test]
+fn the_release_and_this_build_answer_alike() {
+    let Some(directory) = std::env::var_os(COMPARE).map(PathBuf::from) else {
+        return;
+    };
+    let verdict = compare(&directory, WANTED);
+    for line in &verdict.unstable {
+        println!("not compared, the release's two recordings differ here: {line}");
+    }
+    assert!(
+        verdict.differs.is_empty(),
+        "{} differences from the last release. A wanted change goes in \
+         crates/jojobot/tests/user_stories/wanted_answer_changes.json with its reason.\n{}",
+        verdict.differs.len(),
+        verdict.differs.join("\n")
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// What the comparison says about one call served by both builds.
+    /// What the comparison says about one call served by both builds, with the
+    /// release's two recordings alike.
     fn compared(list: &str, was: Value, now: Value) -> Option<String> {
-        let release = BTreeMap::from([(1, was)]);
-        let mut story = Story::new(release, Allowed::read(list, "alpha::beta"));
-        story.differs(1, &now)
+        let release = Calls::from([(1, was)]);
+        let allowed = Allowed::read(list, "alpha::beta");
+        let build = Calls::from([(1, now)]);
+        compare_story(&allowed, &release, &release, &build)
+            .differs
+            .pop()
     }
 
     /// An answer as a tool serves it: JSON inside a text block.
@@ -695,78 +774,108 @@ mod tests {
         assert!(compared(there, was, now).is_some());
     }
 
+    /// A time shown to the minute reads as its distance from the call.
     #[test]
-    fn a_list_in_any_order_still_holds_the_same_items() {
-        let list = r#"[{"reason": "r", "key": "results", "allow": "any-order"}]"#;
-        let was = served(json!({"results": ["alpha", "beta"], "other": ["alpha", "beta"]}));
-        let turned = served(json!({"results": ["beta", "alpha"], "other": ["alpha", "beta"]}));
-        let swapped = served(json!({"results": ["beta", "gamma"], "other": ["alpha", "beta"]}));
-        let other = served(json!({"results": ["alpha", "beta"], "other": ["beta", "alpha"]}));
-        assert!(compared(list, was.clone(), turned).is_none());
-        assert!(compared(list, was.clone(), swapped).is_some());
-        assert!(compared(list, was, other).is_some());
+    fn a_length_shown_to_the_minute_is_seen() {
+        // 2026-03-01T09:00:00Z, and two hours later.
+        let call = |at: i64, until: &str| json!({"at": at, "say": format!("yours until 2026-03-01 {until} UTC")});
+        let was = call(1_772_355_600, "09:45");
+        let same = call(1_772_362_800, "11:45");
+        let rounded = call(1_772_362_800, "11:46");
+        let longer = call(1_772_362_800, "12:00");
+        assert!(compared("[]", was.clone(), same).is_none());
+        assert!(compared("[]", was.clone(), rounded).is_none());
+        assert!(compared("[]", was, longer).is_some());
     }
 
-    /// The names inside a reordered list are numbered in the sorted order, so
-    /// moving an item does not move its number.
     #[test]
-    fn a_reordered_list_keeps_the_names_inside_it_equal() {
-        let list = r#"[{"reason": "r", "key": "objects", "allow": "any-order"}]"#;
-        let item = |sid: &str, at: &str, state: &str| json!({"sid": sid, "at": format!("2026-03-01T{at}Z"), "state": state});
-        let was = served(json!({"objects": [
-            item("aaaa11", "09:00:00", "active"),
-            item("cccc11", "09:00:01", "wrapped"),
-        ]}));
-        let now = served(json!({"objects": [
-            item("dddd22", "10:00:01", "wrapped"),
-            item("bbbb22", "10:00:00", "active"),
-        ]}));
-        assert!(compared(list, was.clone(), now).is_none());
-        let changed = served(json!({"objects": [
-            item("dddd22", "10:00:01", "abandoned"),
-            item("bbbb22", "10:00:00", "active"),
-        ]}));
-        assert!(compared(list, was, changed).is_some());
+    fn a_word_under_a_key_that_also_holds_ids_is_seen_when_it_changes() {
+        for key in ["value", "key", "attempted", "query", "to"] {
+            assert!(
+                differs(json!({key: "parent"}), json!({key: "rename"})),
+                "{key}"
+            );
+            assert!(
+                !differs(json!({key: "aaaa11"}), json!({key: "bbbb22"})),
+                "{key}"
+            );
+        }
     }
 
-    /// A name numbered earlier in the story keeps its number as a sort key, so
-    /// a reordered list of nothing but names is sorted alike on both sides.
     #[test]
-    fn a_reordered_list_of_known_names_is_equal() {
-        let list = r#"[{"reason": "r", "key": "ids", "allow": "any-order"}]"#;
-        let was = served(json!({
-            "box": [{"id": "aaaa11"}, {"id": "cccc11"}, {"id": "eeee11"}],
-            "ids": ["aaaa11", "cccc11"],
-        }));
-        let held = json!([{"id": "bbbb22"}, {"id": "dddd22"}, {"id": "ffff22"}]);
-        let turned = served(json!({"box": held, "ids": ["dddd22", "bbbb22"]}));
-        assert!(compared(list, was.clone(), turned).is_none());
-        let other = served(json!({"box": held, "ids": ["ffff22", "bbbb22"]}));
-        assert!(compared(list, was, other).is_some());
-    }
-
-    /// Two times given to the minute can be equal by chance in one run and not
-    /// in the other.
-    #[test]
-    fn a_time_given_to_the_minute_is_not_numbered() {
-        let was = json!({"a": "until 2026-03-01 11:00 UTC", "b": "until 2026-03-01 11:00 UTC"});
-        let now = json!({"a": "until 2026-03-01 12:00 UTC", "b": "until 2026-03-01 12:01 UTC"});
-        assert!(!differs(was.clone(), now));
+    fn a_port_is_equal_and_a_change_beside_it_is_seen() {
+        let was = json!({"say": "open http://127.0.0.1:40001/box now"});
+        assert!(!differs(
+            was.clone(),
+            json!({"say": "open http://127.0.0.1:512/box now"})
+        ));
         assert!(differs(
             was,
-            json!({"a": "until 2026-03-01 12:00 UTC", "b": "until 2026-03-02 12:00 UTC"})
+            json!({"say": "open http://127.0.0.1:512/mail now"})
         ));
+    }
+
+    #[test]
+    fn an_ignored_key_hides_that_key_only() {
+        let list = r#"[{"reason": "r", "key": "calls", "allow": "ignored"}]"#;
+        let was = served(json!({"calls": 3, "count": 3}));
+        assert!(compared(list, was.clone(), served(json!({"calls": 4, "count": 3}))).is_none());
+        assert!(compared(list, was, served(json!({"calls": 3, "count": 4}))).is_some());
+    }
+
+    #[test]
+    fn a_skipped_story_is_that_story_only() {
+        let (was, now) = (
+            served(json!({"say": "box"})),
+            served(json!({"say": "mail"})),
+        );
+        let here = r#"[{"reason": "r", "story": "alpha::beta", "allow": "ignored"}]"#;
+        let there = r#"[{"reason": "r", "story": "gamma::beta", "allow": "ignored"}]"#;
+        assert!(compared(here, was.clone(), now.clone()).is_none());
+        assert!(compared(there, was, now).is_some());
+    }
+
+    #[test]
+    fn only_the_place_the_release_differs_from_itself_at_is_not_compared() {
+        let run = |first: &str, say: &str| {
+            Calls::from([(1, served(json!({"found": [first], "say": say})))])
+        };
+        let allowed = Allowed::read("[]", "alpha::beta");
+        let (one, other) = (run("alpha", "read"), run("beta", "read"));
+        let verdict = compare_story(&allowed, &one, &other, &run("beta", "read"));
+        assert!(verdict.differs.is_empty(), "{:?}", verdict.differs);
+        assert_eq!(verdict.unstable.len(), 1);
+        let verdict = compare_story(&allowed, &one, &other, &run("beta", "skip"));
+        assert_eq!(verdict.differs.len(), 1, "{:?}", verdict.differs);
+        let verdict = compare_story(&allowed, &one, &one, &run("beta", "read"));
+        assert_eq!(verdict.differs.len(), 1, "{:?}", verdict.differs);
+    }
+
+    #[test]
+    fn a_call_or_a_story_on_one_side_only_is_a_difference() {
+        let call = json!({"tool": "search"});
+        let one = Calls::from([(1, call.clone())]);
+        let two = Calls::from([(1, call.clone()), (2, call)]);
+        let allowed = Allowed::read("[]", "alpha::beta");
+        assert_eq!(compare_story(&allowed, &two, &two, &one).differs.len(), 1);
+        assert_eq!(compare_story(&allowed, &one, &one, &two).differs.len(), 1);
+
+        let directory = std::env::temp_dir().join(format!("answers-{}", std::process::id()));
+        for (side, story) in [("release", "old"), ("again", "old"), ("build", "new")] {
+            let side = directory.join(side);
+            std::fs::create_dir_all(&side).expect("a side");
+            std::fs::write(side.join(format!("alpha.{story}.jsonl")), "{\"n\":1}\n")
+                .expect("a story");
+        }
+        assert_eq!(compare(&directory, "[]").differs.len(), 2);
+        std::fs::write(directory.join("left_out"), "alpha::old\nalpha::new\n").expect("the list");
+        assert!(compare(&directory, "[]").differs.is_empty());
+        std::fs::remove_dir_all(directory).expect("the scratch goes");
     }
 
     #[test]
     #[should_panic(expected = "states its reason")]
     fn a_wanted_change_with_no_reason_is_refused() {
         Allowed::read(r#"[{"was": "box", "now": "mail"}]"#, "alpha::beta");
-    }
-
-    #[test]
-    fn a_call_the_release_did_not_make_is_a_difference() {
-        let mut story = Story::new(BTreeMap::new(), Allowed::read("[]", "alpha::beta"));
-        assert!(story.differs(1, &json!({})).is_some());
     }
 }

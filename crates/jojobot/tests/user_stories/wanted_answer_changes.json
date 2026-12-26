@@ -5,84 +5,6 @@
     "reason": "The server picks among equal matches by a drawn id, so two runs of one build differ."
   },
   {
-    "story": "challenge::where_did_you_get_that",
-    "key": "results",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "contract_read_is_writable::whatever_a_read_serves_the_write_that_sets_it_accepts_as_served",
-    "key": "results",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "curveball::a_curveball_collides_with_the_week",
-    "key": "results",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "lean_defaults::reading_records_by_address_and_searching_follow_the_same_default",
-    "key": "results",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "party::throwing_a_birthday_party",
-    "key": "results",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "quiet_answers::a_second_full_search_leaves_the_caveats_out_and_an_empty_one_says_what_it_searched",
-    "key": "results",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "coordinating::a_coordinator_runs_the_build_and_is_asked_why",
-    "key": "claims",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "entitlements::reading_the_thing_says_who_holds_what_gets_them_in",
-    "key": "items",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "working_on::a_word_the_instance_maps_to_now_fills_working_on_and_no_other_word_does",
-    "key": "items",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "compaction::a_run_that_reports_compaction_is_taught_again_and_keeps_its_key",
-    "key": "objects",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "my_past_runs::a_run_that_stated_its_day_is_placed_on_that_day_and_one_that_stated_none_on_the_day_it_began",
-    "key": "objects",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "run_history::a_run_cannot_be_linked_to_so_no_walk_reaches_one_with_its_history",
-    "key": "objects",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "release_notes::a_quarantined_note_is_told_and_never_sent_again",
-    "key": "ids",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
     "story": "contract_answer_ceiling::a_page_of_long_pantry_notes_stays_under_the_ceiling_and_the_walk_returns_each_note_once",
     "key": "results",
     "allow": "ignored",
@@ -107,18 +29,6 @@
     "reason": "The server picks among equal matches by a drawn id, so two runs of one build differ."
   },
   {
-    "story": "views::the_colleagues_view_says_who_each_bot_reports_to_and_a_second_call_says_who_reports_to_it",
-    "key": "items",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "vocabulary::a_trips_two_ends_are_places_and_an_organisation_at_either_end_is_reported_by_name",
-    "key": "mistyped",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
     "story": "run_cost::a_run_reads_what_it_was_served_over_its_life_and_since_its_compaction",
     "key": "value",
     "allow": "ignored",
@@ -133,12 +43,6 @@
     "key": "served_lifetime",
     "allow": "ignored",
     "reason": "A read shows the session totals the counting lane last flushed, on a one second timer, so two runs of one build differ."
-  },
-  {
-    "story": "lean_defaults::reading_records_by_address_and_searching_follow_the_same_default",
-    "key": "addresses",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
   },
   {
     "story": "contract_lean_receipts::lean_receipts_keep_archived_source_warnings_on_normal_writes",
@@ -419,18 +323,6 @@
     "reason": "The trunk ships more release notes than 9.3.6, so the mail and the list of told notes differ."
   },
   {
-    "story": "bikes::keeping_track_of_bikes",
-    "key": "results",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "gigs::a_schema_that_is_not_a_kind_finds_the_gigs_among_the_events",
-    "key": "results",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
     "story": "numbered_collections::a_merge_refused_for_a_number_is_told_the_two_ways_that_work_and_each_works",
     "was": "Or, when the survivor is a member of topic:contract-ordinances-story, take back",
     "now": "Or take back",
@@ -477,17 +369,5 @@
     "key": "refused",
     "allow": "ignored",
     "reason": "A read shows the call counts the counting lane last flushed, so two runs of one build differ."
-  },
-  {
-    "story": "moving::moving_abroad",
-    "key": "results",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
-  },
-  {
-    "story": "vocabulary::a_trips_two_ends_are_places_and_an_organisation_at_either_end_is_reported_by_name",
-    "key": "results",
-    "allow": "any-order",
-    "reason": "The server orders equal entries by a drawn id, so two runs of one build differ."
   }
 ]

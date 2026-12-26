@@ -1,0 +1,35 @@
+# Whether this ref's user stories get the answers the last deployed release gave.
+# Dispatched on the exact head: POST actions/workflows/answers.yml/dispatches with
+# {"ref":"<branch-or-sha>"}. No other job needs it. A refactor card cites a green
+# run of it before it merges.
+name: answers
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: answers-${{ forgejo.ref }}
+  cancel-in-progress: true
+
+jobs:
+  answers:
+    runs-on: nix
+    # It builds the last release and this ref, and runs the stories three times.
+    timeout-minutes: 120
+    steps:
+      - name: Runner cleanup
+        run: |
+          [ -z "${JOJOBOT_PRE_JOB:-}" ] || "$JOJOBOT_PRE_JOB"
+      - uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Compare with the last release
+        run: nix develop -c python3 scripts/compare-release-answers target/answers
+      - name: Keep the recordings
+        if: ${{ !cancelled() }}
+        uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
+        with:
+          name: answers
+          path: target/answers
+          retention-days: 7
+          if-no-files-found: warn

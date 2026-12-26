@@ -89,9 +89,7 @@ impl Story {
             .expect("the unstable route answers");
         let status = answer.status().as_u16();
         let text = answer.text().await.expect("the answer is text");
-        (
-            status,
-            serde_json::from_str(&text).unwrap_or(Value::String(text)),
-        )
+        let answered = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        super::recorder::posted(operation, &body, (status, answered))
     }
 }

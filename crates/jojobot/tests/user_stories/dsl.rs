@@ -35,6 +35,8 @@ mod receipt_dates;
 #[path = "dsl/serving_apps.rs"]
 mod serving_apps;
 
+#[path = "dsl/answers.rs"]
+mod answers;
 #[path = "dsl/recorder.rs"]
 mod recorder;
 use recorder::Client;
@@ -297,10 +299,8 @@ impl Story {
             .expect("the app route answers");
         let status = answer.status().as_u16();
         let text = answer.text().await.expect("the answer is text");
-        (
-            status,
-            serde_json::from_str(&text).unwrap_or(Value::String(text)),
-        )
+        let answered = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        recorder::posted("app/deploy-events", &body, (status, answered))
     }
 
     /// **Serve a jojobot set up to push the operator's mail to a phone**, over a
