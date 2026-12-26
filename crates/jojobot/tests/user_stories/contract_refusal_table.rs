@@ -85,40 +85,46 @@ pub async fn check(rows: Vec<Row>) {
 async fn check_row(row: Row) -> Result<(), String> {
     let (story, one) = Story::begin_with_session("bot:otto").await;
     let two = story.session().await;
-    let asks_marge = row
-        .needs
-        .iter()
-        .chain([&row.call])
-        .any(|call| matches!(call.by, By::Marge));
-    let other = if asks_marge {
-        one.add("bot:marge", "Marge").await;
-        Some(story.as_bot("bot:marge").await)
-    } else {
-        None
-    };
-    let session = |by: By| -> &Session {
-        match by {
+    // `bot:marge` boots at the first call that is its own, and is added first
+    // when no earlier call of the row added it.
+    let mut other: Option<Session> = None;
+    // The id of the newest message the row posted, which `$id` stands for.
+    let mut posted = String::new();
+    let mut marge_added = false;
+    for need in row.needs {
+        let session = match need.by {
             By::First => &one,
             By::Second => &two,
-            By::Marge => other
-                .as_ref()
-                .expect("a row that asks for marge boots marge"),
-        }
-    };
-    for need in row.needs {
-        let answer = session(need.by).attempt(need.tool, need.args).await;
+            By::Marge => boot_marge(&story, &one, &mut other, marge_added).await,
+        };
+        marge_added |= need.tool == "add_entity" && need.args["handle"] == "marge";
+        let answer = session
+            .attempt(need.tool, with_id(need.args, &posted))
+            .await;
         if answer["status"] == "blocked" {
             return Err(format!(
                 "the setup call {} was refused: {answer}",
                 need.tool
             ));
         }
+        if need.tool == "post_message" {
+            posted = answer["id"]
+                .as_str()
+                .ok_or_else(|| format!("the post answered no id: {answer}"))?
+                .to_string();
+        }
     }
+    let session = match row.call.by {
+        By::First => &one,
+        By::Second => &two,
+        By::Marge => boot_marge(&story, &one, &mut other, marge_added).await,
+    };
     let before = story.log_events().await;
-    let answer = session(row.call.by)
-        .refused(row.call.tool, row.call.args)
+    let answer = session
+        .refused(row.call.tool, with_id(row.call.args, &posted))
         .await
         .json();
+    let attempted = row.attempted.map(|expected| with_id(expected, &posted));
     let after = story.log_events().await;
 
     let mut wrong = Vec::new();
@@ -128,7 +134,7 @@ async fn check_row(row: Row) -> Result<(), String> {
     if answer["fix_by"] != row.fix_by {
         wrong.push(format!("fix_by is {}", answer["fix_by"]));
     }
-    if answer.get("attempted") != row.attempted.as_ref() {
+    if answer.get("attempted") != attempted.as_ref() {
         wrong.push(format!("attempted is {:?}", answer.get("attempted")));
     }
     let candidates: Vec<&str> = answer["candidates"]
@@ -151,5 +157,34 @@ async fn check_row(row: Row) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("{} — {answer}", wrong.join("; ")))
+    }
+}
+
+async fn boot_marge<'a>(
+    story: &Story,
+    one: &Session,
+    other: &'a mut Option<Session>,
+    added: bool,
+) -> &'a Session {
+    if other.is_none() {
+        if !added {
+            one.add("bot:marge", "Marge").await;
+        }
+        *other = Some(story.as_bot("bot:marge").await);
+    }
+    other.as_ref().expect("booted above")
+}
+
+/// `value` with every string that is `$id` replaced by `id`.
+fn with_id(value: Value, id: &str) -> Value {
+    match value {
+        Value::String(text) if text == "$id" => Value::String(id.to_string()),
+        Value::Array(items) => items.into_iter().map(|item| with_id(item, id)).collect(),
+        Value::Object(fields) => fields
+            .into_iter()
+            .map(|(key, value)| (key, with_id(value, id)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        other => other,
     }
 }
