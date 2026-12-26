@@ -359,19 +359,19 @@ fn claim_rows() -> Vec<Row> {
     ]
 }
 
-/// A thing under `topic:kettle`, which numbers what it holds.
+/// A thing under `topic:zeta`, which numbers what it holds.
 fn member(handle: &str, name: &str, number: &str) -> Call {
     first(
         "add_entity",
         json!({"kind": "thing", "handle": handle, "name": name, "source": "user-named",
-               "parent": "topic:kettle", "sets": {"number": number}}),
+               "parent": "topic:zeta", "sets": {"number": number}}),
     )
 }
 
 fn numbering_topic() -> Call {
     first(
         "add_entity",
-        json!({"kind": "topic", "handle": "kettle", "name": "Kettle", "source": "user-named",
+        json!({"kind": "topic", "handle": "zeta", "name": "Zeta", "source": "user-named",
                "root": true, "sets": {"numbers_by": "number"}}),
     )
 }
@@ -416,7 +416,7 @@ fn shape_rows() -> Vec<Row> {
             vec![],
             first(
                 "add_entity",
-                json!({"kind": "project", "handle": "kettle", "name": "Kettle",
+                json!({"kind": "project", "handle": "zeta", "name": "Zeta",
                        "source": "user-named", "root": true, "sets": {"columns": "alpha"}}),
             ),
             None,
@@ -426,7 +426,7 @@ fn shape_rows() -> Vec<Row> {
             vec![],
             first(
                 "add_entity",
-                json!({"kind": "topic", "handle": "kettle", "name": "Kettle",
+                json!({"kind": "topic", "handle": "zeta", "name": "Zeta",
                        "source": "user-named", "root": true,
                        "sets": {"status_word/done": "next"}}),
             ),
@@ -502,25 +502,25 @@ fn limit_rows() -> Vec<Row> {
             vec![
                 first(
                     "add_entity",
-                    json!({"kind": "thread", "handle": "kettle", "name": "Kettle",
+                    json!({"kind": "thread", "handle": "zeta", "name": "Zeta",
                            "source": "user-named", "root": true}),
                 ),
                 first(
                     "capture",
-                    json!({"subject": "thread:kettle", "content": "it leaks"}),
+                    json!({"subject": "thread:zeta", "content": "it leaks"}),
                 ),
                 first(
                     "capture",
-                    json!({"subject": "thread:kettle", "content": "it was patched"}),
+                    json!({"subject": "thread:zeta", "content": "it was patched"}),
                 ),
                 first(
                     "capture",
-                    json!({"subject": "thread:kettle", "content": "it leaks again"}),
+                    json!({"subject": "thread:zeta", "content": "it leaks again"}),
                 ),
             ],
             first(
                 "capture",
-                json!({"subject": "thread:kettle", "content": "it was replaced"}),
+                json!({"subject": "thread:zeta", "content": "it was replaced"}),
             ),
             None,
         ),
