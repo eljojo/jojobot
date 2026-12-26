@@ -79,6 +79,12 @@ struct Equalizer {
 }
 
 impl Equalizer {
+    /// Takes in what the id keys of one call hold, without numbering it. A story may
+    /// search for a code before the call that sends it under an id key.
+    fn learn(&mut self, exchange: &Value) {
+        self.harvest("", &parsed(exchange));
+    }
+
     fn exchange(&mut self, exchange: &Value) -> Value {
         let mut parsed = parsed(exchange);
         self.at = parsed
@@ -612,6 +618,11 @@ fn compare_story(allowed: &Allowed, release: &Calls, again: &[&Calls], build: &C
     }
     let [mut first, mut now] = [(); 2].map(|()| Equalizer::default());
     let mut others: Vec<Equalizer> = again.iter().map(|_| Equalizer::default()).collect();
+    release.values().for_each(|call| first.learn(call));
+    build.values().for_each(|call| now.learn(call));
+    for (side, calls) in others.iter_mut().zip(again) {
+        calls.values().for_each(|call| side.learn(call));
+    }
     let numbers: BTreeSet<&usize> = release.keys().chain(build.keys()).collect();
     for number in numbers {
         let was = release
@@ -910,6 +921,23 @@ mod tests {
         for elsewhere in [list("alpha::gamma", "1"), list("alpha::beta", "2")] {
             assert!(compared(&elsewhere, was.clone(), turned.clone()).is_some());
         }
+    }
+
+    /// **A code of letters alone, searched before a later call sends it as a code**, is
+    /// drawn all the same, so the ids met after it number as on the other side.
+    #[test]
+    fn a_word_an_id_key_holds_later_is_drawn_where_it_is_first_searched() {
+        let story = |code: &str, run: &str| {
+            Calls::from([
+                (1, json!({"args": {"query": code}, "answer": {"run": run}})),
+                (2, json!({"args": {"code": code}, "answer": {"run": run}})),
+            ])
+        };
+        let allowed = Allowed::read("[]", "alpha::beta");
+        let release = story("qwhjzkvm", "aaaa11");
+        let build = story("x7rt9qpm", "bbbb22");
+        let found = compare_story(&allowed, &release, &[&release], &build).differs;
+        assert_eq!(found, Vec::<String>::new());
     }
 
     #[test]
