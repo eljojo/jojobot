@@ -1788,3 +1788,121 @@ async fn unstable_each_operation_runs_under_its_own_grant_and_no_other() {
         }
     }
 }
+
+/// The handles of an app's `recall` answer, in the order served.
+fn served_handles(answer: &Value) -> Vec<&str> {
+    answer["objects"]
+        .as_array()
+        .unwrap_or_else(|| panic!("objects: {answer}"))
+        .iter()
+        .filter_map(|object| object["handle"].as_str())
+        .collect()
+}
+
+/// **A handle that names nothing is refused with the attempt alone**: no near name and no
+/// advice, because either would name things the grant never judged.
+#[tokio::test]
+async fn unstable_a_recall_of_an_unknown_handle_names_no_near_handle() {
+    let (app, token) = reader();
+    let served = serve(vec![app], Registry::shipped()).await;
+    work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
+
+    let (status, refused) =
+        call(&served, &token, "recall", json!({"subject": "work:omegaa"})).await;
+    assert_eq!(status, 409, "{refused}");
+    assert_eq!(
+        refused,
+        json!({"refused": {"unknown_entity": "work:omegaa"}}),
+        "{refused}"
+    );
+}
+
+/// **An app reads fifty objects unless it names a number, at least one and at most two
+/// hundred**, and every object it did not get is counted.
+#[tokio::test]
+async fn unstable_a_recall_serves_a_page_between_one_and_two_hundred_and_counts_the_rest() {
+    let (app, token) = reader();
+    let served = serve(vec![app], Registry::shipped()).await;
+    for n in 0..201 {
+        work_with_status(
+            &served,
+            &format!("work:q-{n}"),
+            &format!("Chore {n}"),
+            "next",
+        )
+        .await;
+    }
+
+    for (limit, shown) in [
+        (None, 50),
+        (Some(0), 1),
+        (Some(7), 7),
+        (Some(200), 200),
+        (Some(500), 200),
+    ] {
+        let mut asked = json!({"kind": "work", "where": "status = next"});
+        if let Some(limit) = limit {
+            asked["limit"] = json!(limit);
+        }
+        let (status, answer) = call(&served, &token, "recall", asked).await;
+        assert_eq!(status, 200, "{limit:?}: {answer}");
+        assert_eq!(served_handles(&answer).len(), shown, "{limit:?}");
+        assert_eq!(answer["left_out"], 201 - shown, "{limit:?}");
+        assert_eq!(
+            answer
+                .as_object()
+                .expect("an object")
+                .keys()
+                .collect::<Vec<_>>(),
+            ["left_out", "objects"],
+            "{limit:?}"
+        );
+    }
+}
+
+/// **The view may be named with its `view:` prefix**, and it answers as the bare name does.
+#[tokio::test]
+async fn unstable_the_ready_view_answers_to_its_prefixed_name() {
+    let (app, token) = reader();
+    let served = serve(vec![app], Registry::shipped()).await;
+    work_with_status(&served, "work:omega", "Mow the lawn", "queued").await;
+    work_with_status(&served, "work:sigma", "Paint the fence", "queued").await;
+    set_key(&served, "work:sigma", "depends_on", "work:omega").await;
+
+    let asked = |view: &str| json!({"view": view, "where": "status = queued"});
+    let (status, bare) = call(&served, &token, "recall", asked("ready")).await;
+    assert_eq!(status, 200, "{bare}");
+    let (status, prefixed) = call(&served, &token, "recall", asked("view:ready")).await;
+    assert_eq!(status, 200, "{prefixed}");
+    assert_eq!(served_handles(&prefixed), ["work:omega"], "{prefixed}");
+    assert_eq!(prefixed, bare);
+}
+
+/// **An argument the app's `recall` does not take is refused naming it**, the ones that page,
+/// that carry a run's key and that fill a view included.
+#[tokio::test]
+async fn unstable_a_recall_takes_no_offset_no_run_key_and_no_view_inputs() {
+    let (app, token) = reader();
+    let served = serve(vec![app], Registry::shipped()).await;
+    work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
+    for (argument, value) in [
+        ("offset", json!(1)),
+        ("sid", json!("sk-alpha")),
+        ("inputs", json!({"by": "today"})),
+        ("facts", json!(true)),
+        ("near", json!({"day": "2026-03-05"})),
+    ] {
+        let (status, refused) = call(
+            &served,
+            &token,
+            "recall",
+            json!({"subject": "work:omega", argument: value}),
+        )
+        .await;
+        assert_eq!(status, 422, "{argument}: {refused}");
+        assert!(
+            refused.to_string().contains(&format!("`{argument}`")),
+            "the refusal does not name {argument}: {refused}"
+        );
+    }
+}
