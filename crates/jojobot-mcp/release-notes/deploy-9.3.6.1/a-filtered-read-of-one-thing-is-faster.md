@@ -5,7 +5,7 @@ miss: A role can keep reading every claim of a thing because the filtered read w
 
 ## What you can now do
 
-A `recall` of one `subject` with a filter on its claims (`scope: record`) reads that thing alone. Before, it read every thing in the store first. The answer is the same.
+A `recall` of one `subject` with a filter on its claims (`scope: record`) reads that thing alone. Before, it read every thing in the store first. The answer is the same except in one case: a filtered recall of a topic no longer names a replacement decision that is filed under another topic.
 
 ## Example
 
