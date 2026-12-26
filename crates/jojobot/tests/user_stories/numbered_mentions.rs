@@ -68,6 +68,31 @@ async fn a_posted_message_naming_a_members_number_links_the_member() {
         .says(&format!("{COLLECTION}/999 (no such handle)"));
 }
 
+/// **A message follows its collection through a rename, even for a number nobody holds.**
+/// No member carries that number, so no stored mark moves with the collection.
+#[tokio::test]
+async fn a_posted_number_nobody_holds_follows_its_collection_through_a_rename() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    ordinances(&s).await;
+    let renamed = "topic:contract-ordinances-new";
+
+    s.post(
+        "otto",
+        "a note to self",
+        &format!("the tickets are set by @{COLLECTION}/999 and nobody has read it"),
+    )
+    .await;
+    s.call(
+        "rename_entity",
+        json!({"handle": COLLECTION, "to": renamed}),
+    )
+    .await;
+    s.call("read_mailbox", json!({}))
+        .await
+        .says(&format!("{renamed}/999 (no such handle)"))
+        .never_says(&format!("{COLLECTION}/999"));
+}
+
 #[tokio::test]
 async fn a_journal_beat_naming_a_members_number_links_the_member() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;

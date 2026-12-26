@@ -242,6 +242,8 @@ async fn one_edited_claim_reads_from_two_editions_and_from_a_cold_replay() {
         logs_stored_words_only(&harness, before, to).await;
         reads_as(&harness.read_claims(State::clone), &address, NEW, to);
     }
+    // The last encode leaves nothing behind for the earlier edition either.
+    reads_as(&earlier, &address, OLD, "lost");
 
     let replayed = LogHarness::boot_over(harness.log().clone(), &Default::default(), &[]).await;
     let cold = replayed.read_claims(State::clone);
