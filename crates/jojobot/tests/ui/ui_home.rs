@@ -724,7 +724,7 @@ impl jojobot_query_api::Answerer for ThroughTheCountedQuestion {
 }
 
 /// **A page as the production router renders it over `queries`.**
-async fn page_through(
+pub(crate) async fn page_through(
     board: &LogBoard,
     queries: jojobot_query_api::QueryHandle,
     uri: &str,

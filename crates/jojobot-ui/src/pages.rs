@@ -567,31 +567,59 @@ async fn declarations_through(
 
     let mut read = Vec::new();
     let mut incomplete = false;
+    // **One question for every bot**, because each question lists every thing. A
+    // bot it does not answer whole is asked about alone.
+    let history = History {
+        of: Trace::Key(WORKING_ON.to_string()),
+        most: usize::MAX,
+    };
+    let every_bot = jojobot_query_api::Question::new(
+        graph::Selection {
+            kind: Some(EntityKind::BOT),
+            ..Default::default()
+        },
+        graph::Include {
+            facts: false,
+            prose: false,
+            stood_for: false,
+            counted: false,
+            status: None,
+        },
+        None,
+        Some(history.clone()),
+    );
+    let mut together: HashMap<EntityId, _> = queries
+        .ask(&jojobot_domain::actor::Actor::Operator, every_bot)
+        .await
+        .map(|mut answer| {
+            let unread = std::mem::take(&mut answer.selected.unreadable_scans);
+            let objects = answer.selected.objects.into_iter();
+            objects
+                .filter(|object| !unread.contains_key(&object.entity.id))
+                .map(|object| (object.entity.id.clone(), object))
+                .collect()
+        })
+        .unwrap_or_default();
     for bot in bots {
-        let asked = jojobot_query_api::Question::about(
-            bot.clone(),
-            None,
-            Some(History {
-                of: Trace::Key(WORKING_ON.to_string()),
-                most: usize::MAX,
-            }),
-        );
-        let answered = match queries
-            .ask(&jojobot_domain::actor::Actor::Operator, asked)
-            .await
-        {
-            Ok(answered) => answered,
-            Err(_) => {
-                incomplete = true;
-                continue;
+        let answered = match together.remove(bot) {
+            Some(object) => Some(object),
+            None => {
+                let alone =
+                    jojobot_query_api::Question::about(bot.clone(), None, Some(history.clone()));
+                match queries
+                    .ask(&jojobot_domain::actor::Actor::Operator, alone)
+                    .await
+                {
+                    Ok(answered) => (answered.selected.objects.into_iter())
+                        .find(|object| object.entity.id == *bot),
+                    Err(_) => {
+                        incomplete = true;
+                        continue;
+                    }
+                }
             }
         };
-        let Some(object) = answered
-            .selected
-            .objects
-            .into_iter()
-            .find(|object| object.entity.id == *bot)
-        else {
+        let Some(object) = answered else {
             continue;
         };
         let writes = object
