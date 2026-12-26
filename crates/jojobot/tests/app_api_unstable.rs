@@ -1937,3 +1937,39 @@ async fn unstable_a_recall_of_a_twice_prefixed_view_is_told_the_names_of_the_vie
         assert!(refused.to_string().contains(view), "{view}: {refused}");
     }
 }
+
+/// **An argument sent as null is not sent, and a blank or false one is.** The
+/// grant is judged on the arguments that carry a value.
+#[tokio::test]
+async fn unstable_an_argument_sent_as_null_passes_the_grant_and_a_blank_or_false_one_does_not() {
+    let (app, token) = watcher();
+    let served = serve(vec![app], Registry::shipped()).await;
+
+    let (status, view) = call(
+        &served,
+        &token,
+        "capture",
+        json!({"subject": "role:alpha", "content": "Seen.", "borrow": null, "check_in": null}),
+    )
+    .await;
+    assert_eq!(status, 200, "{view}");
+
+    for (name, value) in [("borrow", json!(false)), ("check_in", json!(""))] {
+        let mut body = json!({"subject": "role:alpha", "content": "Refused."});
+        body[name] = value;
+        let (status, refused) = call(&served, &token, "capture", body).await;
+        assert_eq!(status, 403, "{name}: {refused}");
+        assert!(
+            refused["error"].as_str().unwrap().contains(name),
+            "{refused}"
+        );
+    }
+    let facts = served
+        .memory
+        .recall(&EntityId("role:alpha".into()))
+        .expect("recall");
+    assert!(
+        facts.iter().all(|f| f.content != "Refused."),
+        "nothing was written"
+    );
+}
