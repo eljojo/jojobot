@@ -17,7 +17,15 @@ async fn a_read_as_of_an_earlier_moment_gives_that_text_under_todays_name_and_on
     )
     .await;
     let then = jiff::Timestamp::now().to_string();
-    put_ok(&jojobot, "document:alpha", "# One\n\nsecond\n").await;
+    let one = address_of(&jojobot, "document:alpha", "# One").await;
+    let added = json_of(
+        &put(
+            &jojobot,
+            json!({"document": "document:alpha","markdown": "# Two\n\nsecond\n","after": one,"sid": sid}),
+        )
+        .await,
+    );
+    assert_ne!(added["status"], "blocked", "{added}");
     capture_ok(
         &jojobot,
         with_args(
