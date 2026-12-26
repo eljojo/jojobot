@@ -636,3 +636,39 @@ async fn a_record_address_is_no_subject_for_the_ready_view_and_selects_nothing_b
         );
     }
 }
+
+/// **A recall by `needed_by` finds every thing that is needed.** The key is worked
+/// out from the `depends_on` of other work and no write holds it, so the choice by
+/// key has to work it out too: for the key, for one value of it and for its absence.
+#[tokio::test]
+async fn a_recall_by_needed_by_finds_every_needed_piece_of_work() {
+    let jojobot = crate::harness::handler_shipped();
+    work_with(&jojobot, "work:sigma", &[("status", "next")]).await;
+    work_with(&jojobot, "work:tau", &[("status", "next")]).await;
+    work_with(&jojobot, "work:phi", &[("depends_on", "work:sigma")]).await;
+    work_with(&jojobot, "work:omega", &[("depends_on", "work:tau")]).await;
+    let of_work = async |narrowing: serde_json::Value| {
+        let args = with_args(
+            json!({"sid": writing_as(&jojobot), "kind": "work"}),
+            narrowing,
+        );
+        listed(&recall_json(&jojobot, args).await)
+    };
+
+    assert_eq!(
+        of_work(json!({"fields": [{"key": "needed_by"}]})).await,
+        ["work:sigma", "work:tau"]
+    );
+    assert_eq!(
+        of_work(json!({"fields": [{"key": "needed_by", "value": "work:phi"}]})).await,
+        ["work:sigma"]
+    );
+    assert_eq!(
+        of_work(json!({"where": "needed_by"})).await,
+        ["work:sigma", "work:tau"]
+    );
+    assert_eq!(
+        of_work(json!({"where": "!needed_by"})).await,
+        ["work:omega", "work:phi"]
+    );
+}

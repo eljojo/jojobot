@@ -4047,11 +4047,7 @@ async fn read_doc(
         if !needing.is_empty() {
             fields.insert(
                 super::readiness::NEEDED_BY.to_string(),
-                needing
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                super::readiness::needed_by_words(&needing),
             );
         }
     }

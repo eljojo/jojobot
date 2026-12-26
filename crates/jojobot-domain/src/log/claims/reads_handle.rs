@@ -576,19 +576,10 @@ impl Reads {
     /// does not know is needed by none.
     pub fn needed_by(&self, entity: &EntityId) -> Vec<EntityId> {
         self.lent(|state| {
-            let Some(object) = state.resolve(&entity.0) else {
-                return Vec::new();
-            };
-            let mut needing: Vec<EntityId> = state
-                .links_into_key(
-                    object,
-                    &super::KeyId(memory::readiness::DEPENDS_ON.to_string()),
-                )
-                .iter()
-                .filter_map(|subject| state.handle(subject))
-                .collect();
-            needing.sort();
-            needing
+            state
+                .resolve(&entity.0)
+                .map(|object| state.needing(object))
+                .unwrap_or_default()
         })
     }
 

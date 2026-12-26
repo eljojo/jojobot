@@ -7,9 +7,10 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use super::super::{ObjectBody, State};
+use super::super::{KeyId, ObjectBody, State};
 use crate::log::ObjectId;
 use crate::memory::filter::{Filter, Leaf, Test};
+use crate::memory::readiness::{DEPENDS_ON, NEEDED_BY, needed_by_words};
 use crate::memory::{Entity, EntityId, EntityKind};
 
 impl State {
@@ -56,7 +57,10 @@ impl State {
             Filter::Leaf(Leaf {
                 key: Some(key),
                 test,
-            }) if key != crate::session::ROLE_CLAIMED_AT && !self.supplies(key) => {
+            }) if key != crate::session::ROLE_CLAIMED_AT
+                && key != NEEDED_BY
+                && !self.supplies(key) =>
+            {
                 let values = match test {
                     Test::Exists => {
                         let all = self.values_from(key, "");
@@ -109,6 +113,9 @@ impl State {
         // served the build's default.
         let supplied = match held {
             Some(_) => None,
+            // **`needed_by` is worked out where nothing holds it**, as the read
+            // of the thing works it out.
+            None if key == NEEDED_BY => return self.needed_by_value(object).map(Cow::Owned),
             None => Some(self.supplied_value(object, key)?),
         };
         // **A renewal is served over the value beneath it**, the build's default
@@ -155,6 +162,25 @@ impl State {
             .collect();
         held.sort();
         held
+    }
+
+    /// **The things whose `depends_on` holds this one now**, by handle, in handle
+    /// order.
+    pub(in crate::log::claims) fn needing(&self, object: &ObjectId) -> Vec<EntityId> {
+        let mut needing: Vec<EntityId> = self
+            .links_into_key(object, &KeyId(DEPENDS_ON.to_string()))
+            .iter()
+            .filter_map(|subject| self.handle(subject))
+            .collect();
+        needing.sort();
+        needing
+    }
+
+    /// **What a thing is served under [`NEEDED_BY`]**, or `None` when nothing
+    /// needs it: such a thing carries no key.
+    fn needed_by_value(&self, object: &ObjectId) -> Option<String> {
+        let needing = self.needing(object);
+        (!needing.is_empty()).then(|| needed_by_words(&needing))
     }
 
     /// **The things a browse offers that `tree` may keep**, in handle order, and whether

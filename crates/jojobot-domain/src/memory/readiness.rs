@@ -10,6 +10,7 @@
 //! dependency is its own record's business, so a cycle reads as blocked on both
 //! sides and no walk can loop.
 
+use super::EntityId;
 use super::completion::{Completion, completion};
 use super::filter::{Filter, Lookup, Subject};
 use super::types::list_items;
@@ -20,6 +21,15 @@ pub const DEPENDS_ON: &str = "depends_on";
 /// The key a thing is read to hold what needs it under: `depends_on` seen from
 /// the input's end. Nothing writes it before release 10.
 pub const NEEDED_BY: &str = "needed_by";
+
+/// The value [`NEEDED_BY`] is served as.
+pub(crate) fn needed_by_words(needing: &[EntityId]) -> String {
+    needing
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 /// The key a piece of work holds what it is waiting on under.
 pub const WAITING_ON: &str = "waiting_on";
