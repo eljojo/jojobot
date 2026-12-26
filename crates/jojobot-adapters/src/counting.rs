@@ -402,7 +402,7 @@ mod tests {
         let marge = EntityId("bot:marge".into());
         let now = Clock::Real.now();
         let day = jiff::civil::date(2026, 11, 1);
-        for (bot, name, run) in [(&lisa, "Lisa", "tsttst"), (&marge, "Marge", "tstsur")] {
+        for (bot, name, run) in [(&lisa, "Lisa", "tsttst"), (&marge, "Marge", "tstsvr")] {
             world
                 .writes
                 .add_entity(NewEntity::new(bot.clone(), name, "fixture"))
@@ -455,7 +455,7 @@ mod tests {
             tokio::task::yield_now().await;
         }
         counting.count_call(of(&lisa, "recall", "tsttst"), CountDay::Known(day));
-        counting.count_call(of(&marge, "search", "tstsur"), CountDay::Known(day));
+        counting.count_call(of(&marge, "search", "tstsvr"), CountDay::Known(day));
         release.notify_one();
         held.await.expect("the held write ends");
         fold.await.expect("the fold runs").expect("the fold lands");
