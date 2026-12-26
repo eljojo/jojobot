@@ -555,3 +555,68 @@ fn sessions_family_a_beat_does_not_amend_a_line_a_person_rewrote() {
         ]
     );
 }
+
+/// **An imported run's counts go on from its total and its days, and no earlier
+/// reset is taken off twice.** A replay and a saved image read the same.
+#[test]
+fn sessions_family_an_imported_total_and_its_days_count_on_through_a_reset() {
+    let (first, second) = (jiff::civil::date(2026, 9, 1), jiff::civil::date(2026, 9, 2));
+    let SessionEvent::SessionImported(mut image) = super::check_tests::imported("abc123", "alpha")
+    else {
+        unreachable!()
+    };
+    image.key = Some(ImportedKey {
+        verifier: Some(hash('a')),
+        retired: None,
+        taken_at: None,
+    });
+    image.served_total = 7;
+    image.served_days = vec![(first, 6)];
+    image.history = vec![ImportedHistory {
+        ordinal: 1,
+        kind: Some("served_reset".into()),
+        value: Some("4".into()),
+        at: Some(at(1)),
+    }];
+    let run = RunId("abc123".into());
+    let mut state = State::default();
+    let mut events = Vec::new();
+    let apply = |state: &mut State, events: &mut Vec<SessionEvent>, new: Vec<SessionEvent>| {
+        for event in new {
+            state.apply(&event).expect("the event applies");
+            events.push(event);
+        }
+    };
+    apply(
+        &mut state,
+        &mut events,
+        vec![SessionEvent::SessionImported(image)],
+    );
+    let complete = prepare_import_complete(&state).unwrap().events;
+    apply(&mut state, &mut events, complete);
+    let served = prepare_served(&state, &run, first, 3).unwrap().events;
+    apply(&mut state, &mut events, served);
+    let reset = prepare_reset_served(&state, &run, &[], at(2)).unwrap();
+    assert_eq!(reset.answer, 10);
+    apply(&mut state, &mut events, reset.events);
+    let served = prepare_served(&state, &run, second, 2).unwrap().events;
+    apply(&mut state, &mut events, served);
+
+    let days: Vec<_> = served_days(&state)
+        .into_iter()
+        .map(|held| (held.day, held.chars))
+        .collect();
+    assert_eq!(days, [(first, 9), (second, 2)]);
+    let totals = run_totals(&state).unwrap();
+    assert_eq!(totals[0].served_chars, 2);
+    let resets: Vec<u64> = totals[0].resets.iter().map(|reset| reset.total).collect();
+    assert_eq!(resets, [4, 10]);
+    assert_eq!(
+        crate::usage::lifetime_served(2, crate::usage::set_back_total(&totals[0].resets)),
+        16
+    );
+
+    assert_eq!(state, State::replay(events.iter()).unwrap());
+    let saved = serde_json::to_vec(&state).unwrap();
+    assert_eq!(state, serde_json::from_slice::<State>(&saved).unwrap());
+}

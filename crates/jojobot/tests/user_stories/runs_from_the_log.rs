@@ -383,6 +383,9 @@ async fn a_folded_bots_runs_are_in_the_survivors_weeks_and_not_in_its_list() {
         run.journal("working").await;
         marge.push(run);
     }
+    // Counts are saved after the answer, and a count still queued at the fold
+    // is refused with the ones made after it.
+    story.settle_counts().await;
     s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
     let going = &lisa[1];
@@ -467,11 +470,105 @@ async fn a_replaced_key_names_the_old_handle_after_a_rename_until_a_restart() {
     .await;
     let ask = json!({"subject": "bot:otto", "sid": first.sid()});
 
-    let live = s.refused("recall", ask.clone()).await.json();
+    let other = story.as_bot("bot:otto").await;
+    let live = other.refused("recall", ask.clone()).await.json();
     assert_eq!(live["in_flight"]["bot"], "bot:gamma", "{live}");
 
     let again = story.restarted().await;
     let probe = again.as_bot("bot:otto").await;
     let restarted = probe.refused("recall", ask).await.json();
     assert_eq!(restarted["in_flight"]["bot"], "bot:epsilon", "{restarted}");
+}
+
+/// **A report by name is about the runs that still read active.** A run gone
+/// quiet is left out though its key still opens it, and the runs that are left
+/// are named in the order of their names.
+#[tokio::test]
+async fn a_report_by_name_leaves_out_a_quiet_run_and_names_the_rest_in_order() {
+    let story = Story::begin_pretending_it_is("bot:otto", "2026-10-07").await;
+    let s = story.session().await;
+    s.add("bot:gamma", "Gamma").await;
+    let quiet = story.as_bot("bot:gamma").await;
+    quiet.journal("working").await;
+    story.settle_counts().await;
+
+    let later = story.restarted_pretending_it_is("2026-10-10").await;
+    let mut fresh = Vec::new();
+    for _ in 0..2 {
+        let run = later.as_bot("bot:gamma").await;
+        run.journal("working").await;
+        fresh.push(run);
+    }
+    fresh.sort_by(|a, b| a.run().cmp(b.run()));
+    let report = json!({"compacted": true, "bot": "gamma"});
+
+    later
+        .refused_at_the_door("start_here", report.clone())
+        .await
+        .says(&format!("{}, {}", fresh[0].run(), fresh[1].run()))
+        .never_says(quiet.run());
+
+    fresh[0]
+        .call("wrap_session", json!({"story": "done"}))
+        .await;
+    let (reported, _) = later.call("start_here", report).await;
+    assert_eq!(
+        reported.json()["session"]["run"],
+        fresh[1].run(),
+        "{}",
+        reported.raw()
+    );
+}
+
+/// **A key that was replaced is only text**, and the key that replaced it is
+/// not.
+#[tokio::test]
+async fn a_replaced_key_in_text_is_taken() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    s.add("topic:widgets", "Widgets").await;
+    let first = story.as_bot("bot:gamma").await;
+    first.journal("working").await;
+    let second = story.session_resuming("bot:gamma", &first).await;
+    let saying = |key: &str| {
+        json!({"subject": "topic:widgets", "provenance": "inference",
+               "content": format!("the notes mention {key}")})
+    };
+
+    s.refused("capture", saying(second.sid()))
+        .await
+        .says(second.run())
+        .never_says(second.sid());
+    s.call("capture", saying(first.sid()))
+        .await
+        .says("topic:widgets");
+}
+
+/// **A renamed bot keeps its runs, and a new bot under the old handle reads
+/// none of them.**
+#[tokio::test]
+async fn a_bot_that_takes_an_old_handle_reads_none_of_its_runs() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let earlier = story.as_bot("bot:gamma").await;
+    earlier.journal("a private errand").await;
+    s.call(
+        "rename_entity",
+        json!({"handle": "bot:gamma", "to": "bot:epsilon"}),
+    )
+    .await;
+    s.add_over_the_screen("bot:gamma", "Delta").await;
+
+    let renamed = story.as_bot("bot:epsilon").await;
+    let kept = renamed.call("list_runs", json!({})).await.json();
+    assert!(names(&kept).contains(&earlier.run()), "{kept}");
+
+    let taker = story.as_bot("bot:gamma").await;
+    taker.journal("working").await;
+    let listed = taker.call("list_runs", json!({})).await.json();
+    assert!(!names(&listed).contains(&earlier.run()), "{listed}");
+    taker
+        .call("recall", json!({"kind": "session", "prose": true}))
+        .await
+        .never_says("a private errand");
 }
