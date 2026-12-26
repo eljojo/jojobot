@@ -2315,3 +2315,157 @@ fn the_served_length_counts_the_characters_that_ship() {
         assert_eq!(super::served_len(&value), ships.to_string().chars().count());
     }
 }
+
+#[test]
+fn served_length_counts_escaped_characters_and_not_bytes() {
+    let value = json!({"a": "é\"\n\u{1}"});
+    // {"a":"é\"\n\u0001"}
+    assert_eq!(crate::answer::served_len(&value), 19);
+}
+
+#[test]
+fn only_null_keys_leave_an_answer() {
+    let mut body = json!({"a": "", "b": [], "c": {}, "d": false, "e": 0, "f": null});
+    crate::answer::strip_nulls(&mut body);
+    assert_eq!(body, json!({"a": "", "b": [], "c": {}, "d": false, "e": 0}));
+}
+
+#[test]
+fn a_text_edit_is_cut_before_the_character_the_limit_falls_in() {
+    use jojobot_domain::memory::text_edit::{TextEdit, TextField, apply_text_edit};
+    use jojobot_domain::memory::{EntityId, FactAddress, FactId};
+    let address = FactAddress::new(EntityId::person("person:alpha"), FactId("f1".into()));
+    // One byte and then three each: the limit of 240 falls inside a character.
+    let before = format!("a{}", "€".repeat(100));
+    let (_, edited) = apply_text_edit(
+        &address,
+        &before,
+        &TextEdit {
+            field: TextField::Details,
+            find: before.clone(),
+            replace: "b".into(),
+        },
+    )
+    .unwrap();
+    let answer = Answer::new(core(), crate::answer::text_edit_layers(&edited));
+    let served = paged_layers(answer, 0).served;
+    let removed = served["text_edit"]["removed"].as_str().unwrap();
+    assert_eq!(removed.len(), 238);
+    assert!(before.starts_with(removed));
+}
+
+fn paged_layers(answer: Answer, layers: usize) -> Composed {
+    compose(
+        &answer,
+        Budget {
+            layers,
+            ceiling: 28_000,
+        },
+        &BTreeSet::new(),
+    )
+}
+
+fn one_page(notes: Vec<ConditionalNote>, extra: Vec<Layer>) -> Answer {
+    let mut layers = vec![page_layer(vec![PageItem::new(json!("alpha"))], 0, 1, 1)];
+    layers.extend(extra);
+    Answer::new(core(), layers).with_notes(notes)
+}
+
+#[test]
+fn conditional_notes_compete_by_tier_and_then_by_cost() {
+    for (first, second, served) in [
+        (
+            (Tier::Medium, "cheap".to_string()),
+            (Tier::High, "dear ".repeat(20)),
+            "dear ".repeat(20),
+        ),
+        (
+            (Tier::High, "dear ".repeat(20)),
+            (Tier::High, "cheap".to_string()),
+            "cheap".to_string(),
+        ),
+    ] {
+        let first = teaching_note("first_note", first.0, &first.1);
+        let second = teaching_note("second_note", second.0, &second.1);
+        let room = first.cost.max(second.cost);
+        let notes = vec![first.when_page(|_| true), second.when_page(|_| true)];
+        let composed = paged_layers(one_page(notes, Vec::new()), room);
+        assert_eq!(composed.served["teaching"], json!([served]));
+    }
+}
+
+#[test]
+fn a_detail_beside_the_page_is_charged_against_a_conditional_note() {
+    let detail = || sized("held", Kind::Detail, Tier::High, 60);
+    let note = || teaching_note("claims_note", Tier::Medium, "alpha");
+    let both = detail().cost + note().cost;
+    for (room, taught) in [(both, true), (both - 1, false)] {
+        let answer = one_page(vec![note().when_page(|_| true)], vec![detail()]);
+        let composed = paged_layers(answer, room);
+        assert!(composed.served["held"].is_string(), "{}", composed.served);
+        assert_eq!(
+            composed.served.get("teaching").is_some(),
+            taught,
+            "room {room}"
+        );
+    }
+}
+
+#[test]
+fn a_layer_sharing_a_domain_with_a_conditional_note_is_not_served() {
+    let note = teaching_note("claims_note", Tier::Medium, "when paged")
+        .taught_once("alpha")
+        .when_page(|_| false);
+    let beside = teaching_note("always_note", Tier::High, "always").taught_once("alpha");
+    let composed = paged_layers(one_page(vec![note], vec![beside]), 28_000);
+    assert!(
+        composed.served.get("teaching").is_none(),
+        "{}",
+        composed.served
+    );
+}
+
+#[test]
+fn when_no_first_form_fits_alone_the_earlier_item_is_enriched_first() {
+    let whole = |id: &str| json!({"id": id, "body": "x".repeat(20)});
+    let small = |id: &str| json!({"id": id});
+    let items = ["alpha", "beta"]
+        .into_iter()
+        .map(|id| PageItem::new(whole(id)).degrade(small(id)))
+        .collect();
+    let expected = [whole("alpha"), small("beta")];
+    let ceiling = crate::answer::served_len(&json!({"id": "thing:kettle", "entities": expected}));
+    let composed = paged(page_layer(items, 0, 2, 2), ceiling);
+    assert_eq!(composed.served["entities"], json!(expected));
+}
+
+#[test]
+fn a_page_stops_at_the_first_item_that_fits_in_no_form() {
+    let items = [("alpha", 10), ("beta", 1000), ("gamma", 10)]
+        .into_iter()
+        .map(|(id, size)| PageItem::new(json!({"id": id, "body": "x".repeat(size)})))
+        .collect();
+    let composed = paged(page_layer(items, 0, 3, 3), 300);
+    assert_eq!(
+        composed.served["entities"],
+        json!([{"id": "alpha", "body": "x".repeat(10)}])
+    );
+}
+
+#[test]
+fn a_whole_page_that_fits_is_not_cut_for_the_pointer_it_would_not_carry() {
+    let items = || {
+        vec![
+            PageItem::new(json!({"id": "alpha", "body": "x".repeat(400)}))
+                .degrade(json!({"id": "alpha"})),
+            PageItem::new(json!({"id": "beta"})),
+        ]
+    };
+    let expected = [
+        json!({"id": "alpha", "body": "x".repeat(400)}),
+        json!({"id": "beta"}),
+    ];
+    let ceiling = crate::answer::served_len(&json!({"id": "thing:kettle", "entities": expected}));
+    let composed = paged(page_layer(items(), 0, 2, 2), ceiling);
+    assert_eq!(composed.served["entities"], json!(expected));
+}

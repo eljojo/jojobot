@@ -1025,3 +1025,124 @@ async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
         "the served teaching was not spent: {next}"
     );
 }
+
+/// One search read as the session is handed it, under `ceiling` when one is given.
+async fn handed(
+    jojobot: &Jojobot,
+    args: serde_json::Value,
+    ceiling: Option<usize>,
+) -> serde_json::Value {
+    let sid = args["sid"].as_str().map(str::to_string);
+    let normal = crate::answer::compose::Budget::of_setting(false);
+    let budget = crate::answer::compose::Budget {
+        ceiling: ceiling.unwrap_or(normal.ceiling),
+        ..normal
+    };
+    crate::settings::CALL_BUDGET
+        .scope(crate::settings::TokenSaving::with_budget(budget), async {
+            let answer = jojobot.call("search", args).await.expect("search answers");
+            crate::harness::delivered(jojobot, answer, sid.as_deref(), "search").await
+        })
+        .await
+}
+
+/// **The counts of a search describe the hits that stayed**: a hit the ceiling
+/// cut adds nothing to the fallback count or to the details left out.
+#[tokio::test]
+async fn search_counts_describe_only_the_hits_that_stay() {
+    let mut second = fact("damper stays shut", Some("second reason".into()));
+    second.id = FactId("f2".into());
+    let jojobot = handler_with(Arc::new(SpySearch::answering(vec![
+        hit(fact("damper stays open", Some("first reason".into()))),
+        hit(second),
+    ])));
+    let args = with_args(
+        search_args(),
+        json!({"query": "damper", "clock": "happened_at"}),
+    );
+
+    let whole = handed(&jojobot, args.clone(), None).await;
+    assert_eq!(whole["rank_fallbacks"], 2, "{whole}");
+    assert_eq!(whole["details_left_out"]["count"], 2, "{whole}");
+
+    let cut = handed(&jojobot, args, Some(1)).await;
+    assert_eq!(cut["results"].as_array().unwrap().len(), 1, "{cut}");
+    assert_eq!(cut["rank_fallbacks"], 1, "{cut}");
+    assert_eq!(cut["details_left_out"]["count"], 1, "{cut}");
+}
+
+/// **The note that points at a document follows a document hit that stayed.**
+#[tokio::test]
+async fn a_cut_document_hit_takes_its_document_note_with_it() {
+    let mut section = fact("damper section", None);
+    section.id = FactId("f2".into());
+    section.home = EntityId("document:alpha".into());
+    section.fields.insert("order".into(), "V".into());
+    section.fields.insert("level".into(), "2".into());
+    section.fields.insert("edges".into(), ";;".into());
+    let mut long = hit(section);
+    if let Hit::Fact { home, .. } = &mut long {
+        home.id = EntityId("document:alpha".into());
+        home.kind = Some(EntityKind::DOCUMENT);
+        home.name = Some("A".repeat(8_000));
+    }
+    let jojobot = handler_with(Arc::new(SpySearch::answering(vec![
+        hit(fact("damper stays open", None)),
+        long,
+    ])));
+    let sid = writing_as(&jojobot);
+    let args = with_args(search_args(), json!({"query": "damper", "sid": sid}));
+
+    let cut = handed(&jojobot, args, Some(12_000)).await;
+    assert_eq!(cut["results"].as_array().unwrap().len(), 1, "{cut}");
+    // Neither served nor named as left out: the note was not a candidate.
+    assert!(!cut.to_string().contains("read_the_document"), "{cut}");
+
+    let next = handed(
+        &jojobot,
+        with_args(
+            search_args(),
+            json!({"query": "damper", "sid": sid, "offset": 1}),
+        ),
+        None,
+    )
+    .await;
+    assert!(next["read_the_document"].is_string(), "{next}");
+}
+
+/// **An archived claim hit earns no teaching about claims**, and leaves it for
+/// the first active claim the session is handed.
+#[tokio::test]
+async fn an_archived_claim_hit_does_not_spend_the_teaching_about_claims() {
+    let mut archived = fact("damper stayed open", None);
+    archived.status = jojobot_domain::memory::FactStatus::Archived;
+    let jojobot = handler_with(Arc::new(SpySearch::answering(vec![hit(archived)])));
+    let sid = writing_as(&jojobot);
+    let caller = jojobot.caller(Some(&sid)).unwrap().unwrap();
+
+    let answer = handed(
+        &jojobot,
+        with_args(
+            search_args(),
+            json!({"query": "damper", "status": "archived", "sid": sid}),
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(answer["results"][0]["status"], "archived", "{answer}");
+    assert!(
+        !answer
+            .to_string()
+            .contains(&serde_json::json!(crate::teaching::CLAIMS_TEACHING).to_string()),
+        "{answer}"
+    );
+    assert!(!answer.to_string().contains("claims_note"), "{answer}");
+    assert!(
+        !jojobot
+            .teachings
+            .has_contact(&caller.sid, crate::teaching::CLAIMS_DOMAIN)
+            .await
+            .unwrap(),
+        "{answer}"
+    );
+}
