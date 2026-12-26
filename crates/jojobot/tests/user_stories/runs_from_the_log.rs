@@ -455,7 +455,9 @@ async fn a_run_of_a_folded_bot_keeps_the_folded_name_until_a_restart() {
 }
 
 /// **The wanted difference, second half: a replaced key names the old handle
-/// after a rename, until a restart.** Card 9 names the present one at once.
+/// after a rename, until a restart.** The old handle names no bot, so the
+/// refusal lists no runs in flight either. Card 9 names the present handle at
+/// once.
 #[tokio::test]
 async fn a_replaced_key_names_the_old_handle_after_a_rename_until_a_restart() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
@@ -471,13 +473,16 @@ async fn a_replaced_key_names_the_old_handle_after_a_rename_until_a_restart() {
     let ask = json!({"subject": "bot:otto", "sid": first.sid()});
 
     let other = story.as_bot("bot:otto").await;
-    let live = other.refused("recall", ask.clone()).await.json();
-    assert_eq!(live["in_flight"]["bot"], "bot:gamma", "{live}");
+    let live = other.refused("recall", ask.clone()).await;
+    live.says("as bot:gamma");
+    assert!(live.json()["in_flight"].is_null(), "{}", live.raw());
 
     let again = story.restarted().await;
     let probe = again.as_bot("bot:otto").await;
-    let restarted = probe.refused("recall", ask).await.json();
-    assert_eq!(restarted["in_flight"]["bot"], "bot:epsilon", "{restarted}");
+    let restarted = probe.refused("recall", ask).await;
+    restarted.says("as bot:epsilon");
+    let listed = restarted.json();
+    assert_eq!(listed["in_flight"]["bot"], "bot:epsilon", "{listed}");
 }
 
 /// **A report by name is about the runs that still read active.** A run gone
