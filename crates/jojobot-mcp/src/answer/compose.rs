@@ -1029,18 +1029,31 @@ impl Page {
                 if kept.is_empty() {
                     // A forced prefix can be larger than the complete degraded page.
                     // A shorter prefix can also fit when its Core news is smaller.
-                    let mut prefix: Vec<_> = candidates.iter().map(PageItem::smallest).collect();
-                    let mut prefix_cost = prefix.iter().map(|item| super::served_len(item)).sum();
-                    let prefix_fits = loop {
-                        if fits(served, &prefix, prefix_cost) {
-                            break true;
-                        }
-                        if prefix.len() == 1 {
-                            break false;
-                        }
-                        prefix_cost -= super::served_len(prefix.pop().unwrap());
+                    let all: Vec<_> = candidates.iter().map(PageItem::smallest).collect();
+                    let cost_of = |count: usize| -> usize {
+                        all[..count]
+                            .iter()
+                            .map(|item| super::served_len(item))
+                            .sum()
                     };
-                    if prefix_fits {
+                    // The complete prefix carries no continuation, so it is tried
+                    // by itself. Short of it each item adds more than it takes from
+                    // the continuation, so halving finds the longest that fits.
+                    let (mut low, mut high) = (0, all.len() - 1);
+                    if fits(served, &all, cost_of(all.len())) {
+                        low = all.len();
+                    }
+                    while low < high {
+                        let middle = high - (high - low) / 2;
+                        if fits(served, &all[..middle], cost_of(middle)) {
+                            low = middle;
+                        } else {
+                            high = middle - 1;
+                        }
+                    }
+                    if low > 0 {
+                        let mut prefix = all[..low].to_vec();
+                        let mut prefix_cost = cost_of(low);
                         for (index, item) in candidates.iter().take(prefix.len()).enumerate() {
                             let richer_cost =
                                 prefix_cost - super::served_len(prefix[index]) + item.cost;
