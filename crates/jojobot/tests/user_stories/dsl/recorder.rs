@@ -13,6 +13,9 @@ use rmcp::model::{CallToolRequestParams, CallToolResult, ClientInfo, ListToolsRe
 use rmcp::service::{RunningService, ServiceError};
 use serde_json::{Value, json};
 
+#[path = "answers.rs"]
+mod answers;
+
 /// Names the directory a run writes its exchanges to.
 const RECORD: &str = "ANSWERS_RECORD";
 
@@ -76,7 +79,9 @@ impl Client {
     }
 
     fn end(&self, number: usize, tool: &str, args: Value, answer: Value) {
+        let exchange = json!({"tool": tool, "args": args, "answer": answer});
         let Some(directory) = std::env::var_os(RECORD).map(PathBuf::from) else {
+            answers::check(&self.story, number, tool, &exchange);
             return;
         };
         assert!(
@@ -84,14 +89,15 @@ impl Client {
             "a recording needs one test thread for each story, and this call is on {:?}",
             self.story
         );
-        let mut line =
-            json!({"n": number, "tool": tool, "args": args, "answer": answer}).to_string();
+        let mut line = exchange;
+        line["n"] = json!(number);
+        let mut line = line.to_string();
         line.push('\n');
         std::fs::create_dir_all(&directory).expect("the recording directory");
         std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(directory.join(format!("{}.jsonl", self.story.replace("::", "."))))
+            .open(directory.join(answers::file_of(&self.story)))
             .and_then(|mut file| file.write_all(line.as_bytes()))
             .expect("the recording writes");
     }
