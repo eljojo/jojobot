@@ -1976,13 +1976,10 @@ impl Session {
             .to_string()
     }
 
-    /// **The tripwire for a write jojobot refuses today.**
-    ///
-    /// Returns the refusal so a story can say what it named. Unlike every
-    /// other write here, a `blocked` answer is the expected one — this is the
-    /// one place a story asserts a use case is NOT reachable, and it fails on
-    /// the day the write starts landing.
-    pub async fn refused(&self, tool: &str, mut args: Value) -> Answer {
+    /// **What a refused call answered, in whichever shape it refused**: a
+    /// `blocked` body, the data of a protocol error, or, for a value the schema
+    /// cannot read, the structured content beside the plain text.
+    pub async fn refusal_body(&self, tool: &str, mut args: Value) -> Value {
         self.riding(&mut args);
         // **Both refusal shapes count, and they are different answers.** A
         // `blocked` body with a way forward is the answer jojobot writes
@@ -1992,7 +1989,7 @@ impl Session {
         // an unknown `kind`, an unknown `shape` — still fails in the client and
         // never reaches the domain. A tripwire that accepted only one would
         // pass the day a refusal moved from one shape to the other.
-        let body = match within_a_deadline(
+        match within_a_deadline(
             tool,
             self.client.call_tool(
                 CallToolRequestParams::new(tool.to_string())
@@ -2022,9 +2019,27 @@ impl Session {
                     .and_then(|b| b.as_text())
                     .map(|t| t.text.clone())
                     .unwrap_or_default();
-                serde_json::from_str(&text).unwrap_or_else(|_| json!({ "raw": text }))
+                serde_json::from_str(&text).unwrap_or_else(|_| {
+                    let mut body = json!({ "raw": text });
+                    if let Some(Value::Object(fields)) = result.structured_content {
+                        for (key, value) in fields {
+                            body[key] = value;
+                        }
+                    }
+                    body
+                })
             }
-        };
+        }
+    }
+
+    /// **The tripwire for a write jojobot refuses today.**
+    ///
+    /// Returns the refusal so a story can say what it named. Unlike every
+    /// other write here, a `blocked` answer is the expected one — this is the
+    /// one place a story asserts a use case is NOT reachable, and it fails on
+    /// the day the write starts landing.
+    pub async fn refused(&self, tool: &str, args: Value) -> Answer {
+        let body = self.refusal_body(tool, args).await;
         assert_eq!(
             body["status"], "blocked",
             "{tool} was accepted — the gap is closed, so flip this assertion: {body}"

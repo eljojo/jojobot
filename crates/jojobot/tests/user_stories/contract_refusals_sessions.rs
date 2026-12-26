@@ -39,7 +39,10 @@ fn session_rows() -> Vec<Row> {
         row(
             "SessionUnbound",
             vec![],
-            first("journal", json!({"entry": "the kiln is cold", "sid": null})),
+            first(
+                "capture",
+                json!({"subject": "thing:gamma", "content": "it is cold", "sid": null}),
+            ),
             None,
         ),
         row(

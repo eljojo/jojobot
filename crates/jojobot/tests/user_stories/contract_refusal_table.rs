@@ -56,7 +56,7 @@ pub struct Row {
     pub needs: Vec<Call>,
     /// The call that is refused.
     pub call: Call,
-    /// `retry`, `change` or `person`.
+    /// `retry`, `change` or `person`; empty where the answer names nobody.
     pub fix_by: &'static str,
     /// What the answer says was attempted; `None` where it says nothing.
     pub attempted: Option<Value>,
@@ -121,9 +121,8 @@ async fn check_row(row: Row) -> Result<(), String> {
     };
     let before = story.log_events().await;
     let answer = session
-        .refused(row.call.tool, with_id(row.call.args, &posted))
-        .await
-        .json();
+        .refusal_body(row.call.tool, with_id(row.call.args, &posted))
+        .await;
     let attempted = row.attempted.map(|expected| with_id(expected, &posted));
     let after = story.log_events().await;
 
@@ -131,7 +130,7 @@ async fn check_row(row: Row) -> Result<(), String> {
     if answer["refusal_code"] != row.code {
         wrong.push(format!("the code is {}", answer["refusal_code"]));
     }
-    if answer["fix_by"] != row.fix_by {
+    if answer["fix_by"].as_str().unwrap_or_default() != row.fix_by {
         wrong.push(format!("fix_by is {}", answer["fix_by"]));
     }
     if answer.get("attempted") != attempted.as_ref() {

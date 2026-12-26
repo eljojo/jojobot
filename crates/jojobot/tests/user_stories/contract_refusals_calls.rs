@@ -33,12 +33,16 @@ fn call_rows() -> Vec<Row> {
             first("search", json!({"query": "kiln", "colour": "red"})),
             None,
         ),
-        row(
-            "InvalidArguments",
-            vec![],
-            first("recall", json!({"subject": 7})),
-            None,
-        ),
+        // The schema refuses the value before the verb runs, and names nobody.
+        Row {
+            fix_by: "",
+            ..row(
+                "InvalidArguments",
+                vec![],
+                first("recall", json!({"subject": 7})),
+                None,
+            )
+        },
         row(
             "NoSuchView",
             vec![],
