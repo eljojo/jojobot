@@ -341,14 +341,15 @@ fn in_one_order(value: &mut Value, tied: &[String]) {
     match value {
         Value::Object(map) => {
             if let Some(Value::Array(hits)) = map.get_mut("results") {
-                let named = |hit: &Value| {
-                    hit["address"]
-                        .as_str()
-                        .is_some_and(|address| tied.iter().any(|one| one == address))
+                // A claim's hit is named by its address, and a thing's by its handle.
+                let name = |hit: &Value| {
+                    let name = hit["address"].as_str().or(hit["id"].as_str());
+                    name.unwrap_or_default().to_string()
                 };
+                let named = |hit: &Value| tied.contains(&name(hit));
                 let places: Vec<usize> = (0..hits.len()).filter(|&at| named(&hits[at])).collect();
                 let mut held: Vec<Value> = places.iter().map(|&at| hits[at].clone()).collect();
-                held.sort_by_key(|hit| hit["address"].to_string());
+                held.sort_by_key(name);
                 for (at, hit) in places.into_iter().zip(held) {
                     hits[at] = hit;
                 }
@@ -370,7 +371,7 @@ struct Allowed {
     skipped: bool,
     /// Calls of the story whose answer is not compared.
     unanswered: Vec<usize>,
-    /// A call of the story, and the addresses of search hits in it that tie.
+    /// A call of the story, and the names of search hits in it that tie.
     tied: Vec<(usize, Vec<String>)>,
 }
 
@@ -938,6 +939,25 @@ mod tests {
         let build = story("x7rt9qpm", "bbbb22");
         let found = compare_story(&allowed, &release, &[&release], &build).differs;
         assert_eq!(found, Vec::<String>::new());
+    }
+
+    /// A hit on a thing carries its handle as `id`, and is named by it in a tie.
+    #[test]
+    fn tied_hits_on_things_are_named_by_their_handle() {
+        let list = json!([{
+            "story": "alpha::beta",
+            "call": "1",
+            "tied": "thing:alpha, thing:beta",
+            "reason": "they tie",
+        }])
+        .to_string();
+        let hits = |order: [&str; 2]| {
+            served(json!({"results": order.map(|name| json!({"id": format!("thing:{name}")}))}))
+        };
+        assert_eq!(
+            compared(&list, hits(["alpha", "beta"]), hits(["beta", "alpha"])),
+            None
+        );
     }
 
     #[test]
