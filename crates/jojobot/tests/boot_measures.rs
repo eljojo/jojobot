@@ -1351,7 +1351,7 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
     }
 
     let held = |table: &str| format!("(SELECT COUNT(*) FROM {table})");
-    let (mut things, messages, mut claims, mut fact_writes, mut field_writes, sessions) = (
+    let (mut things, mut messages, mut claims, mut fact_writes, mut field_writes, sessions) = (
         count_of(pool, &held("entity")).await,
         legacy_count_of(pool, "message", &held("message")).await,
         count_of(pool, &held("fact")).await,
@@ -1360,20 +1360,33 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
         legacy_count_of(pool, "session", &held("session")).await,
     );
     if let Some(counts) = log_counts {
-        [things, claims, fact_writes, field_writes] = counts;
+        [things, claims, fact_writes, field_writes] = counts[..4].try_into().unwrap();
     }
-    let tool_calls = legacy_count_of(
+    let mut tool_calls = legacy_count_of(
         pool,
         "tool_call_count",
         "(SELECT COALESCE(SUM(calls), 0) FROM tool_call_count)",
     )
     .await;
-    let run_calls = legacy_count_of(
+    let mut run_calls = legacy_count_of(
         pool,
         "run_call_count",
         "(SELECT COALESCE(SUM(calls), 0) FROM run_call_count)",
     )
     .await;
+    // **A family the recorder keeps in its log alone is grown and counted there.**
+    if let Some(counts) = log_counts {
+        for (what, held, grown) in [
+            ("messages", &mut messages, counts[4]),
+            ("tool calls", &mut tool_calls, counts[5]),
+            ("run calls", &mut run_calls, counts[6]),
+        ] {
+            if unseeded.contains(&what) {
+                *held = grown;
+                unseeded.retain(|left| *left != what);
+            }
+        }
+    }
     // A tenth under the instance's count is a store that was not scaled.
     for (what, have, want) in [
         ("entities", things, target.things),
@@ -2246,27 +2259,15 @@ async fn prepare(state: &Scratch, plan: Plan, events: u64) -> Size {
             .await
             .expect("the validity changes");
     }
-    let count = |table: &'static str| {
-        let pool = pool.clone();
-        async move {
-            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
-                "SELECT COUNT(*) FROM {table}"
-            )))
-            .fetch_one(&pool)
-            .await
-            .expect("a count")
-        }
-    };
     // **The things are the objects the log holds**: the last deployed build writes no
     // entity row, so the table holds none and the log is where a thing is recorded.
-    let things = things_in_the_log(
-        &log.read_from(Position(0), 1_000_000)
-            .await
-            .expect("the log reads"),
-    );
+    let held = log
+        .read_from(Position(0), 1_000_000)
+        .await
+        .expect("the log reads");
     let size = Size {
-        things,
-        messages: count("message").await,
+        things: things_in_the_log(&held),
+        messages: population::messages_in_the_log(&held),
         events: head.0,
     };
     assert!(
