@@ -424,3 +424,74 @@ async fn a_merge_refusal_names_the_archive_route_only_to_a_caller_who_may_make_i
         .await
         .says(THREAD);
 }
+
+/// **Marge makes a thread with a setting and writes nothing else**, so the run is
+/// all that says Marge wrote it: a creation keeps its writer on the run alone.
+async fn marge_makes_a_thread(marge: &Session) -> String {
+    marge
+        .call(
+            "add_entity",
+            json!({
+                "kind": "thread", "handle": "milhouse-moves", "name": "Milhouse moves",
+                "source": "the movers", "sets": {"colour": "blue"},
+            }),
+        )
+        .await;
+    the_record_setting(marge, THREAD, "colour").await
+}
+
+/// What the thread holds under `key`, read whole each time: an unchanged thing
+/// read again in one session comes back as its handle alone.
+async fn holds(s: &Session, key: &str) -> Option<String> {
+    let read = s
+        .call("recall", json!({"subject": THREAD, "reship": true}))
+        .await
+        .json();
+    read["objects"][0]["fields"][key]
+        .as_str()
+        .map(str::to_string)
+}
+
+/// **A writer known only through its run does not set a thread's ceilings**, by a
+/// new claim as by an edit. Otto, above Marge, does.
+#[tokio::test]
+async fn a_bot_known_only_by_its_run_does_not_set_the_ceilings_of_the_thread_it_made() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    marge_reports_to_otto(&story).await;
+    let marge = story.as_bot("bot:marge").await;
+    let made = marge_makes_a_thread(&marge).await;
+
+    for key in [
+        "thought_capacity",
+        "thought_ages_after_runs",
+        "record_capacity",
+    ] {
+        let sets = json!({key: "50"});
+        for (tool, args) in [
+            (
+                "capture",
+                json!({"subject": THREAD, "content": "marge sets the room", "sets": sets}),
+            ),
+            ("update_fact", json!({"address": made, "sets": sets})),
+        ] {
+            marge.refused(tool, args).await.says(key).says("bot:otto");
+        }
+        assert_eq!(holds(&s, key).await, None);
+    }
+    s.call("recall", json!({"subject": THREAD, "facts": true}))
+        .await
+        .never_says("marge sets the room");
+
+    s.call(
+        "capture",
+        json!({
+            "subject": THREAD, "content": "otto allows more",
+            "sets": {"thought_capacity": "50", "thought_ages_after_runs": "50"},
+        }),
+    )
+    .await;
+    for key in ["thought_capacity", "thought_ages_after_runs"] {
+        assert_eq!(holds(&s, key).await.as_deref(), Some("50"));
+    }
+}
