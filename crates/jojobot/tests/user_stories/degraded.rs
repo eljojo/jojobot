@@ -22,9 +22,9 @@ use super::dsl::Story;
 /// found; once the State is level with the log it says nothing. `recall` of a person is the State's and
 /// still answers, and it may miss the same write, so the note does not call it complete.
 /// The `unscanned` half is gone: a boot cannot complete without the store, so no production
-/// server starts with its corpus unread. **Staging, not production**: the story marks the
-/// State as the append does after a commit of unknown outcome, because a refused write cannot
-/// be staged through the served surface.
+/// server starts with its corpus unread. **Staging, not production**: the story holds the
+/// coverage condition of a commit with an unknown outcome until it clears it. A normal
+/// writer turn can settle the real seam and must not erase this fixture.
 #[tokio::test]
 async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missing() {
     let story = Story::begin("bot:otto").await;
@@ -51,6 +51,7 @@ async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missi
     // The index holds what it read and the State answers, but the last commit may have
     // written what neither holds: the answer says it is behind.
     story.writer.set_behind(true);
+    story.writer.run_as_a_job(async {}).await;
     let unsettled = s.find("shellfish").await;
     unsettled.says("\"searched\":true");
     unsettled.says("\"behind\":\"unsettled\"");

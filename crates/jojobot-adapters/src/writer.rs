@@ -60,6 +60,8 @@ struct Driver {
     /// What the job now running still has to do once its caller has the answer.
     after_answer: Mutex<Vec<Pin<Box<dyn Future<Output = ()> + Send>>>>,
     subscriber_panics: AtomicU64,
+    #[cfg(any(test, feature = "testing"))]
+    coverage_behind: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     contended: tokio::sync::Notify,
     #[cfg(any(test, feature = "testing"))]
@@ -84,6 +86,8 @@ impl Default for Writer {
             publication: publish::Publication::default(),
             after_answer: Mutex::new(Vec::new()),
             subscriber_panics: AtomicU64::new(0),
+            #[cfg(any(test, feature = "testing"))]
+            coverage_behind: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             contended: tokio::sync::Notify::new(),
             #[cfg(any(test, feature = "testing"))]
@@ -119,6 +123,10 @@ impl Writer {
     /// **Whether a commit of unknown outcome may have left the State behind the log.** A read
     /// then answers from before that commit, until the writer's own job settles it.
     pub(crate) fn behind(&self) -> bool {
+        #[cfg(any(test, feature = "testing"))]
+        if self.0.coverage_behind.load(Ordering::SeqCst) {
+            return true;
+        }
         self.seam().is_some_and(|seam| seam.behind())
     }
 

@@ -3,11 +3,13 @@
 use super::*;
 
 impl Writer {
-    /// Put the State in that condition, or out of it, for a case that reads in between.
+    /// Stage the unknown outcome and hold its coverage until the case clears it.
+    /// A queued job may settle the real seam before the case reads the answer.
     pub fn set_behind(&self, behind: bool) {
         self.seam()
             .expect("the ledgers are open")
             .set_behind(behind);
+        self.0.coverage_behind.store(behind, Ordering::SeqCst);
     }
 
     /// A writer whose ledgers are `seam`, for a case that opens the seam itself.
