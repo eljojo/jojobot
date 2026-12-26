@@ -161,6 +161,7 @@ test-real_store_scratch
 test-record_baseline_schema
 test-record_upgrade_fixture
 test-refusal_count_read
+test-release_answers
 test-release_notes_over_dolt
 test-repair_room
 test-replay_room
