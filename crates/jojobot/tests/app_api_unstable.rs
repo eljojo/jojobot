@@ -1807,12 +1807,17 @@ async fn unstable_a_recall_of_an_unknown_handle_names_no_near_handle() {
     let served = serve(vec![app], Registry::shipped()).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
 
-    let (status, refused) =
-        call(&served, &token, "recall", json!({"subject": "work:omegaa"})).await;
+    let (status, refused) = call(
+        &served,
+        &token,
+        "recall",
+        json!({"subject": "work:omega-kappa"}),
+    )
+    .await;
     assert_eq!(status, 409, "{refused}");
     assert_eq!(
         refused,
-        json!({"refused": {"unknown_entity": "work:omegaa"}}),
+        json!({"refused": {"unknown_entity": "work:omega-kappa"}}),
         "{refused}"
     );
 }

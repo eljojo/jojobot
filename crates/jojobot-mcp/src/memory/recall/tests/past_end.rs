@@ -100,7 +100,7 @@ async fn a_ticks_offset_past_the_last_tick_serves_an_empty_page_and_the_total() 
 async fn an_offset_past_a_selection_of_several_things_says_how_many_it_selected() {
     let jojobot = handler();
     ensure(&jojobot, "thing:kettle").await;
-    ensure(&jojobot, "thing:ladder").await;
+    ensure(&jojobot, "thing:beta").await;
 
     let past = read(
         &jojobot,
@@ -118,11 +118,11 @@ async fn an_offset_past_a_selection_of_several_things_says_how_many_it_selected(
 async fn an_offset_past_a_threads_claims_answers_about_the_thread_alone() {
     let jojobot = handler();
     ensure(&jojobot, "thread:simpson-kitchen").await;
-    ensure(&jojobot, "decision:paint-it-yellow").await;
+    ensure(&jojobot, "decision:alpha").await;
     let filed = jojobot
         .call(
             "update_entity",
-            json!({"handle": "decision:paint-it-yellow","parent": "thread:simpson-kitchen",
+            json!({"handle": "decision:alpha","parent": "thread:simpson-kitchen",
                    "sid": writing_as(&jojobot)}),
         )
         .await
