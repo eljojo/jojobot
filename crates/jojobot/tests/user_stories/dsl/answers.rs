@@ -801,11 +801,11 @@ mod tests {
     /// A drawn id can be letters alone, and the two sides must number it alike.
     #[test]
     fn an_id_of_letters_alone_is_equal() {
-        let was = json!({"code": "rynsmbcy", "attempted": "challenge:rynsmbcy", "id": "aaaa11"});
-        let now = json!({"code": "q41hmc1j", "attempted": "challenge:q41hmc1j", "id": "bbbb22"});
+        let was = json!({"code": "rynsmbcy", "attempted": "wc-rynsmbcy", "id": "aaaa11"});
+        let now = json!({"code": "q41hmc1j", "attempted": "wc-q41hmc1j", "id": "bbbb22"});
         assert!(!differs(was, now));
-        let was = json!({"attempted": "challenge:rynsmbcy"});
-        let now = json!({"attempted": "challenge:q41hmc1j"});
+        let was = json!({"attempted": "wc-rynsmbcy"});
+        let now = json!({"attempted": "wc-q41hmc1j"});
         assert!(!differs(was, now));
     }
 
