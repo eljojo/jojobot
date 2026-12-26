@@ -52,6 +52,19 @@ impl Drop for ScoreNoise {
     }
 }
 
+/// **The order of two hits of one rank**, the same however the index was written: the
+/// class, then the handle or address. Mail and beats go oldest first, and at one instant
+/// in the order the index took them in.
+fn inside_a_tie(a: &RankedMatch, b: &RankedMatch) -> std::cmp::Ordering {
+    match (&a.2, &b.2) {
+        (Payload::Message { at, .. }, Payload::Message { at: other, .. })
+        | (Payload::Beat { at, .. }, Payload::Beat { at: other, .. }) => {
+            at.cmp(other).then_with(|| a.1.cmp(&b.1))
+        }
+        (found, other) => found.cmp(other),
+    }
+}
+
 impl FullTextIndex {
     /// Rank and count in the same index walk; only the bounded winners load payloads.
     pub(super) fn collect(
@@ -216,13 +229,13 @@ impl FullTextIndex {
         }
 
         let terms = query.terms().map(|t| self.terms_of(t)).unwrap_or_default();
-        // Match TopDocs' ascending DocAddress tie so a larger continuation page
-        // extends the same ranking. The reader reloads only when the index changes.
-        scored.sort_by(|a, b| relevance::compare(&b.0, &a.0).then_with(|| a.1.cmp(&b.1)));
+        // **The order of what the walk cut, not of the cut itself:** TopDocs parts equal
+        // ranks by place in the index, so a tie larger than the depth still can.
+        scored.sort_by(|a, b| relevance::compare(&b.0, &a.0).then_with(|| inside_a_tie(a, b)));
         // **Scores within the tolerance of each other are served by the day.** The key
         // holds the raw score, which the collector cuts the page by; the tie is
         // settled here on the page that was cut.
-        relevance::settle_ties(&mut scored, |hit| &hit.0, |a, b| a.1.cmp(&b.1));
+        relevance::settle_ties(&mut scored, |hit| &hit.0, inside_a_tie);
 
         // **Pinned first, and filtered like anything else.** An exact naming still leads
         // the answer when it survives the question. A pin is selected by the text alone,

@@ -74,9 +74,13 @@ enum Payload {
     Entity(EntityId),
     Fact(FactAddress),
     Prose(EntityId),
-    Message(jojobot_domain::mailbox::MessageId),
+    Message {
+        at: jiff::Timestamp,
+        id: jojobot_domain::mailbox::MessageId,
+    },
     /// One beat of a run's chronology.
     Beat {
+        at: jiff::Timestamp,
         run: jojobot_domain::log::RunId,
         entry: jojobot_domain::session::EntryId,
     },
@@ -1475,8 +1479,8 @@ impl FullTextIndex {
                 doc_id: page.doc_id,
                 title: page.title,
             }),
-            Payload::Message(id) => self.message_hit(view, &id, terms),
-            Payload::Beat { run, entry } => self.beat_hit(view, &run, &entry, terms),
+            Payload::Message { id, .. } => self.message_hit(view, &id, terms),
+            Payload::Beat { run, entry, .. } => self.beat_hit(view, &run, &entry, terms),
         })
     }
 }

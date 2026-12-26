@@ -192,7 +192,10 @@ impl FullTextIndex {
                     f.message_id => message.id.as_str(),
                     f.mail_box => message.mailbox.as_str(),
                     f.mail_sender => message.sender.as_str(),
-                    f.payload => payload_json(&Payload::Message(message.id))?,
+                    f.payload => payload_json(&Payload::Message {
+                        at: message.sent_at,
+                        id: message.id,
+                    })?,
                 ))
             })
             .collect()
@@ -237,6 +240,7 @@ impl FullTextIndex {
                     f.session_id => run.run.0.as_str(),
                     f.owner => bot.0.as_str(),
                     f.payload => payload_json(&Payload::Beat {
+                        at: entry.at,
                         run: run.run.clone(),
                         entry: entry.id.clone(),
                     })?,

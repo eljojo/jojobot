@@ -1890,3 +1890,55 @@ fn related_after_rewrites_offers_what_a_fresh_index_offers() {
     assert_eq!(fresh, ["person:alpha"]);
     assert_eq!(offered(&index), fresh);
 }
+
+/// **Hits of one rank are served in the order of what was found**, so a question gets the
+/// same page however the index was written.
+#[test]
+fn equal_hits_of_a_search_are_served_in_the_order_of_what_was_found() {
+    let names = [
+        "alpha", "beta", "chi", "delta", "epsilon", "eta", "gamma", "iota", "kappa", "lambda",
+        "mu", "nu", "omega", "omicron", "phi", "pi", "psi", "rho", "sigma", "tau",
+    ];
+    let scans: Vec<_> = names
+        .iter()
+        .map(|name| {
+            let id = format!("person:{name}");
+            scan(
+                name,
+                entity(&id, "Guest"),
+                "",
+                vec![fact(&id, "f1", "kettle", date(2026, 6, 1))],
+            )
+        })
+        .collect();
+    let mut without_claims = scans.clone();
+    for held in &mut without_claims {
+        held.facts.clear();
+    }
+    let index = index_of(without_claims);
+    // The first in name order is written last, so the index holds it behind the others.
+    for held in scans.iter().rev() {
+        let written = held.entity.as_ref().expect("a thing").id.0.clone();
+        index.write(&scans, &written).expect("a write");
+    }
+    let expected: Vec<String> = names
+        .iter()
+        .map(|name| format!("person:{name}#f1"))
+        .collect();
+    // Both walks take every one of the twenty, so the page is cut from the ordered hits.
+    for limit in [5, 20] {
+        let found: Vec<String> = index
+            .search(&SearchQuery {
+                limit,
+                ..SearchQuery::text("kettle")
+            })
+            .expect("search ok")
+            .iter()
+            .filter_map(|hit| match hit {
+                Hit::Fact { fact, .. } => Some(fact.address().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(found, expected[..limit], "a page of {limit}");
+    }
+}

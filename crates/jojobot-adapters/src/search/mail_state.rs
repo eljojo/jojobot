@@ -142,6 +142,44 @@ async fn mail_search_sorts_only_candidates_that_can_enter_the_page() {
     );
 }
 
+/// **Among messages of one rank the older leads**, by the instant its sender declared,
+/// whichever was filed first.
+#[tokio::test]
+async fn tied_mail_is_served_oldest_first_by_its_instant() {
+    let board = Board::new().await;
+    let body = "gizmo report built owed";
+    let query = SearchQuery {
+        asked_by: Some(EntityId("bot:alpha".into())),
+        ..mail_fixtures::asking_everywhere(body)
+    };
+    let mut posted = Vec::new();
+    for second in [200, 100] {
+        let message = build_new_message(
+            MailboxName("alpha".into()),
+            body,
+            "jojobot",
+            jiff::Timestamp::from_second(second).expect("an instant"),
+        );
+        let posting = board.mail.post_message(message).await.unwrap();
+        posted.push(posting.written().unwrap().id);
+        // Indexed as it arrives, so the index holds the newer message first.
+        board.search.search_page(&query).await.unwrap();
+    }
+    let found: Vec<_> = board
+        .search
+        .search_page(&query)
+        .await
+        .unwrap()
+        .hits
+        .iter()
+        .filter_map(|hit| match hit {
+            Hit::Message { message, .. } => Some(message.id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(found, [posted[1].clone(), posted[0].clone()]);
+}
+
 /// **A post writes no document, the next search writes one, and a search after it none.** A
 /// delivery and a retirement write none either: the hit carries the state the State holds.
 #[tokio::test]
