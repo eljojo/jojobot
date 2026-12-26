@@ -9,12 +9,13 @@ use serde_json::Value;
 
 use super::dsl::{Session, Story};
 
-/// Which session of the bot makes a call: the one that was there first, or a
-/// second run of the same bot.
+/// Which session makes a call: the first run of `bot:otto`, a second run of the
+/// same bot, or `bot:marge`, another bot.
 #[derive(Clone, Copy)]
 pub enum By {
     First,
     Second,
+    Marge,
 }
 
 /// One call of the store a row needs, or the call that is refused.
@@ -27,6 +28,14 @@ pub struct Call {
 pub fn first(tool: &'static str, args: Value) -> Call {
     Call {
         by: By::First,
+        tool,
+        args,
+    }
+}
+
+pub fn marge(tool: &'static str, args: Value) -> Call {
+    Call {
+        by: By::Marge,
         tool,
         args,
     }
@@ -76,10 +85,24 @@ pub async fn check(rows: Vec<Row>) {
 async fn check_row(row: Row) -> Result<(), String> {
     let (story, one) = Story::begin_with_session("bot:otto").await;
     let two = story.session().await;
+    let asks_marge = row
+        .needs
+        .iter()
+        .chain([&row.call])
+        .any(|call| matches!(call.by, By::Marge));
+    let other = if asks_marge {
+        one.add("bot:marge", "Marge").await;
+        Some(story.as_bot("bot:marge").await)
+    } else {
+        None
+    };
     let session = |by: By| -> &Session {
         match by {
             By::First => &one,
             By::Second => &two,
+            By::Marge => other
+                .as_ref()
+                .expect("a row that asks for marge boots marge"),
         }
     };
     for need in row.needs {

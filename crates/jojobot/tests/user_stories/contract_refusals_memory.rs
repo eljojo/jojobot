@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::contract_refusal_table::{Call, Row, check, first, second};
+use super::contract_refusal_table::{Call, Row, check, first, marge, second};
 
 fn thing(handle: &str, name: &str) -> Call {
     first(
@@ -144,15 +144,15 @@ fn entity_rows() -> Vec<Row> {
                 gamma(),
                 first(
                     "add_entity",
-                    json!({"kind": "document", "handle": "kettle", "name": "Kettle",
+                    json!({"kind": "document", "handle": "theta", "name": "Theta",
                            "source": "user-named", "root": true}),
                 ),
             ],
             first(
                 "merge_entities",
-                json!({"duplicate": "document:kettle", "survivor": "thing:gamma"}),
+                json!({"duplicate": "document:theta", "survivor": "thing:gamma"}),
             ),
-            Some(json!("document:kettle")),
+            Some(json!("document:theta")),
         ),
         row(
             "SuppliedHandle",
@@ -357,6 +357,194 @@ fn claim_rows() -> Vec<Row> {
             None,
         ),
     ]
+}
+
+/// A thing under `topic:kettle`, which numbers what it holds.
+fn member(handle: &str, name: &str, number: &str) -> Call {
+    first(
+        "add_entity",
+        json!({"kind": "thing", "handle": handle, "name": name, "source": "user-named",
+               "parent": "topic:kettle", "sets": {"number": number}}),
+    )
+}
+
+fn numbering_topic() -> Call {
+    first(
+        "add_entity",
+        json!({"kind": "topic", "handle": "kettle", "name": "Kettle", "source": "user-named",
+               "root": true, "sets": {"numbers_by": "number"}}),
+    )
+}
+
+/// A thought of `bot:otto` about `thing:gamma`.
+fn a_thought(content: &str) -> Call {
+    first(
+        "capture",
+        json!({"subject": "bot:otto", "content": content,
+               "shape": "connection", "object": "thing:gamma"}),
+    )
+}
+
+/// `bot:marge` sets one key on `bot:otto`, which `bot:otto` may not set itself.
+fn marge_sets(key: &str, value: &str) -> Call {
+    marge(
+        "capture",
+        json!({"subject": "bot:otto", "content": "the limit", "sets": {key: value}}),
+    )
+}
+
+fn shape_rows() -> Vec<Row> {
+    vec![
+        row("InvalidQuery", vec![], first("search", json!({})), None),
+        row(
+            "InvalidType",
+            vec![],
+            first("declare_type", json!({"name": "gadget", "fields": []})),
+            None,
+        ),
+        row(
+            "ShippedType",
+            vec![],
+            first(
+                "declare_type",
+                json!({"name": "rhythm", "fields": [{"key": "colour"}]}),
+            ),
+            None,
+        ),
+        row(
+            "BreaksType",
+            vec![],
+            first(
+                "add_entity",
+                json!({"kind": "project", "handle": "kettle", "name": "Kettle",
+                       "source": "user-named", "root": true, "sets": {"columns": "alpha"}}),
+            ),
+            None,
+        ),
+        row(
+            "RemapsShippedWord",
+            vec![],
+            first(
+                "add_entity",
+                json!({"kind": "topic", "handle": "kettle", "name": "Kettle",
+                       "source": "user-named", "root": true,
+                       "sets": {"status_word/done": "next"}}),
+            ),
+            None,
+        ),
+        row(
+            "NotANumber",
+            vec![numbering_topic()],
+            member("gamma", "Gamma", "alpha"),
+            None,
+        ),
+        row(
+            "NumberTaken",
+            vec![numbering_topic(), member("gamma", "Gamma", "1")],
+            member("theta", "Theta", "1"),
+            None,
+        ),
+    ]
+}
+
+fn limit_rows() -> Vec<Row> {
+    let long = "kiln ".repeat(60);
+    vec![
+        row(
+            "KeyNotYours",
+            vec![],
+            first(
+                "capture",
+                json!({"subject": "bot:otto", "content": "the limit",
+                       "sets": {"thought_capacity": "9"}}),
+            ),
+            None,
+        ),
+        row(
+            "ThoughtTooLong",
+            vec![gamma(), marge_sets("thought_capacity", "3")],
+            first(
+                "capture",
+                json!({"subject": "bot:otto", "content": long,
+                       "shape": "connection", "object": "thing:gamma"}),
+            ),
+            None,
+        ),
+        row(
+            "RoomFull",
+            vec![
+                gamma(),
+                marge_sets("thought_capacity", "1"),
+                a_thought("the rigging holds"),
+            ],
+            a_thought("the sail is torn"),
+            None,
+        ),
+        row(
+            "SeatsFull",
+            vec![
+                marge_sets("rule_seats", "1"),
+                first(
+                    "capture",
+                    json!({"subject": "bot:otto", "content": "check the rigging",
+                           "fields": {"starred": "true"}}),
+                ),
+            ],
+            first(
+                "capture",
+                json!({"subject": "bot:otto", "content": "check the sail",
+                       "fields": {"starred": "true"}}),
+            ),
+            None,
+        ),
+        row(
+            "OverCapacity",
+            vec![
+                first(
+                    "add_entity",
+                    json!({"kind": "thread", "handle": "kettle", "name": "Kettle",
+                           "source": "user-named", "root": true}),
+                ),
+                first(
+                    "capture",
+                    json!({"subject": "thread:kettle", "content": "it leaks"}),
+                ),
+                first(
+                    "capture",
+                    json!({"subject": "thread:kettle", "content": "it was patched"}),
+                ),
+                first(
+                    "capture",
+                    json!({"subject": "thread:kettle", "content": "it leaks again"}),
+                ),
+            ],
+            first(
+                "capture",
+                json!({"subject": "thread:kettle", "content": "it was replaced"}),
+            ),
+            None,
+        ),
+        row(
+            "ClaimTooLarge",
+            vec![gamma()],
+            first(
+                "capture",
+                json!({"subject": "thing:gamma", "content": "the rigging holds",
+                       "details": "kiln ".repeat(8000)}),
+            ),
+            None,
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn every_refusal_about_a_shape_answers_from_outside() {
+    check(shape_rows()).await;
+}
+
+#[tokio::test]
+async fn every_refusal_about_a_limit_answers_from_outside() {
+    check(limit_rows()).await;
 }
 
 #[tokio::test]
