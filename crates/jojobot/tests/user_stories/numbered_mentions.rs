@@ -140,7 +140,7 @@ async fn a_journal_number_a_member_takes_later_reads_without_a_warning() {
 
     let again = story.restarted().await;
     again
-        .session()
+        .session_in("UTC", Some("new"))
         .await
         .call("recall", json!({"kind": "session", "prose": true}))
         .await

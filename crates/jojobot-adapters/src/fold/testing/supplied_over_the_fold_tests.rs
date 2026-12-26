@@ -303,7 +303,7 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         // number, with no synthetic member.
         assert_eq!(
             served(&provisioned.reads, text),
-            rendered(&shipped_kinds, text, &whole),
+            rendered(&shipped_kinds, text, whole.as_slice()),
             "a render of {text:?}"
         );
         let reference = roster_for_whole(&provisioned.reads, &[text.as_str()])
@@ -323,7 +323,7 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         let text = format!("saw @{address} again");
         assert_eq!(
             served(&provisioned.reads, &text),
-            rendered(&shipped_kinds, &text, &whole),
+            rendered(&shipped_kinds, &text, whole.as_slice()),
             "{text}"
         );
         let reference = roster_for_whole(&provisioned.reads, &[&text])
@@ -364,7 +364,7 @@ async fn the_names_read_under_an_archived_collection_renders_as_the_whole_roster
     let text = format!("@{collection}/99");
     let whole = render_roster(&provisioned.reads).await.unwrap();
     let kinds = jojobot_domain::memory::kinds::KindSet::shipped();
-    assert_eq!(rendered(&kinds, &text, &whole), text);
+    assert_eq!(rendered(&kinds, &text, whole.as_slice()), text);
     assert_eq!(served(&provisioned.reads, &text), text);
 }
 
@@ -401,7 +401,7 @@ async fn a_mark_followed_through_a_long_chain_of_merges_reaches_the_survivor() {
     let kinds = jojobot_domain::memory::kinds::KindSet::shipped();
     assert_eq!(
         served(&provisioned.reads, &text),
-        rendered(&kinds, &text, &whole)
+        rendered(&kinds, &text, whole.as_slice())
     );
 }
 
