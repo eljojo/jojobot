@@ -136,17 +136,7 @@ async fn check_row(row: Row) -> Result<(), String> {
     if answer.get("attempted") != attempted.as_ref() {
         wrong.push(format!("attempted is {:?}", answer.get("attempted")));
     }
-    let candidates: Vec<&str> = answer["candidates"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|c| {
-            c.as_str()
-                .or_else(|| c["id"].as_str())
-                .or_else(|| c["handle"].as_str())
-        })
-        .collect();
-    if candidates != row.candidates {
+    if candidates_of(&answer) != row.candidates {
         wrong.push(format!("candidates are {}", answer["candidates"]));
     }
     // A protocol error carries no body and so no `wrote`; the log says it.
@@ -161,6 +151,26 @@ async fn check_row(row: Row) -> Result<(), String> {
     } else {
         Err(format!("{} — {answer}", wrong.join("; ")))
     }
+}
+
+fn candidates_of(answer: &Value) -> Vec<&str> {
+    answer["candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            c.as_str()
+                .or_else(|| c["id"].as_str())
+                .or_else(|| c["handle"].as_str())
+        })
+        .collect()
+}
+
+/// **What a refusal says was attempted, and what it offers instead**, for a case
+/// that is no row of a table.
+pub fn carries(answer: &Value, attempted: Option<Value>, candidates: &[&str]) {
+    assert_eq!(answer.get("attempted"), attempted.as_ref(), "{answer}");
+    assert_eq!(candidates_of(answer), candidates, "{answer}");
 }
 
 async fn boot_marge<'a>(

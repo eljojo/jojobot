@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::contract_refusal_table::{Call, Row, check, first, marge, refuses};
+use super::contract_refusal_table::{Call, Row, carries, check, first, marge, refuses};
 use super::dsl::{Session, Story};
 
 /// `bot:marge` exists, and so has a box.
@@ -225,7 +225,7 @@ async fn a_post_that_would_open_a_taken_box_name_is_blocked() {
                "source": "user-named"}),
     )
     .await;
-    refuses(
+    let answer = refuses(
         &story,
         &one,
         ("post_message", to_the_operator()),
@@ -233,6 +233,7 @@ async fn a_post_that_would_open_a_taken_box_name_is_blocked() {
         "change",
     )
     .await;
+    carries(&answer, Some(json!(AS_A_PERSONS_BOX)), &[]);
 }
 
 /// **A rename that moved the thing and not its box leaves the box to the next
@@ -251,6 +252,7 @@ async fn a_boot_that_cannot_finish_a_box_rename_says_the_name_is_taken() {
     )
     .await;
     one.call("post_message", to_the_operator()).await;
+    let before = story.log_events().await;
     let booted = one
         .attempt(
             "start_here",
@@ -261,4 +263,10 @@ async fn a_boot_that_cannot_finish_a_box_rename_says_the_name_is_taken() {
     assert_eq!(held["refusal_code"], "NameTaken", "{booted}");
     assert_eq!(held["healed"], false, "{booted}");
     assert_eq!(held["fix_by"], "change", "{booted}");
+    carries(held, None, &[]);
+    // The boot issues its key and writes nothing of the box.
+    assert_eq!(
+        story.log_events().await[before.len()..],
+        ["SessionsSessionKeyIssued"]
+    );
 }

@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::contract_refusal_table::{Call, Row, check, first};
+use super::contract_refusal_table::{Call, Row, carries, check, first};
 use super::dsl::Story;
 
 fn row(code: &'static str, needs: Vec<Call>, call: Call, attempted: Option<Value>) -> Row {
@@ -195,6 +195,7 @@ async fn a_loop_in_the_chart_is_refused() {
         )
         .await;
     assert_eq!(answer["refusal_code"], "ChartCycle", "{answer}");
+    carries(&answer, Some(json!("bot:theta")), &[]);
     assert_eq!(answer["fix_by"], "change", "{answer}");
     assert_eq!(answer["wrote"], false, "{answer}");
     assert_eq!(before, story.log_events().await, "{answer}");

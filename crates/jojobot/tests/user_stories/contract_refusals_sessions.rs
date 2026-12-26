@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use super::contract_refusal_table::{Call, Row, check, first, second};
+use super::contract_refusal_table::{Call, Row, carries, check, first, second};
 use super::dsl::Story;
 
 fn row(code: &'static str, needs: Vec<Call>, call: Call, attempted: Option<Value>) -> Row {
@@ -117,6 +117,7 @@ async fn a_key_of_a_run_that_went_quiet_is_closed() {
         )
         .await;
     assert_eq!(answer["refusal_code"], "Closed", "{answer}");
+    carries(&answer, Some(json!(one.run())), &[]);
     assert_eq!(answer["fix_by"], "change", "{answer}");
     assert_eq!(answer["wrote"], false, "{answer}");
     assert_eq!(before, later.log_events().await, "{answer}");
@@ -169,5 +170,5 @@ async fn a_wrong_code_is_counted_and_refused() {
     assert_eq!(answer["refusal_code"], "VerifyCode", "{answer}");
     assert_eq!(answer["fix_by"], "change", "{answer}");
     assert_eq!(answer["wrote"], true, "{answer}");
-    assert_eq!(answer["attempted"], challenge, "{answer}");
+    carries(&answer, Some(challenge), &[]);
 }

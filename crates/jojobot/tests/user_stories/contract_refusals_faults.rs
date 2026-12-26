@@ -40,7 +40,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::contract_refusal_table::refuses;
+use super::contract_refusal_table::{carries, refuses};
 use super::dsl::{Stopped, Story};
 
 async fn a_thing() -> (Story, super::dsl::Session) {
@@ -63,7 +63,8 @@ async fn a_commit_that_fails_is_refused_by_how_it_failed() {
     ] {
         let (story, one) = a_thing().await;
         story.stops_the_log(how);
-        refuses(&story, &one, ("capture", a_capture()), code, fix_by).await;
+        let answer = refuses(&story, &one, ("capture", a_capture()), code, fix_by).await;
+        carries(&answer, None, &[]);
     }
 }
 
@@ -72,7 +73,7 @@ async fn a_write_to_a_thing_in_a_merge_loop_is_stored_damage() {
     let (story, one) = a_thing().await;
     one.add("thing:theta", "Theta").await;
     story.merge_loop("thing:gamma", "thing:theta").await;
-    refuses(
+    let answer = refuses(
         &story,
         &one,
         ("capture", a_capture()),
@@ -80,6 +81,7 @@ async fn a_write_to_a_thing_in_a_merge_loop_is_stored_damage() {
         "person",
     )
     .await;
+    carries(&answer, None, &[]);
 }
 
 #[tokio::test]
@@ -89,7 +91,7 @@ async fn a_run_whose_counts_do_not_add_up_is_unreadable_and_so_is_the_list_of_ru
     one.call("journal", json!({"entry": "the kiln is cold"}))
         .await;
     story.damage_the_counts_of_the_run_of("bot:otto").await;
-    refuses(
+    let answer = refuses(
         &story,
         &two,
         ("start_here", json!({"bot": "otto", "sid": null})),
@@ -97,7 +99,8 @@ async fn a_run_whose_counts_do_not_add_up_is_unreadable_and_so_is_the_list_of_ru
         "person",
     )
     .await;
-    refuses(
+    carries(&answer, Some(json!("bot:otto")), &[]);
+    let answer = refuses(
         &story,
         &one,
         ("journal", json!({"entry": "the kiln is hot"})),
@@ -105,6 +108,7 @@ async fn a_run_whose_counts_do_not_add_up_is_unreadable_and_so_is_the_list_of_ru
         "person",
     )
     .await;
+    carries(&answer, Some(json!(one.run())), &[]);
 }
 
 #[tokio::test]
@@ -120,7 +124,7 @@ async fn an_app_claim_is_not_rewritten() {
         )
         .await;
     assert_eq!(status, 201, "{landed}");
-    refuses(
+    let answer = refuses(
         &story,
         &s,
         (
@@ -131,6 +135,7 @@ async fn an_app_claim_is_not_rewritten() {
         "change",
     )
     .await;
+    carries(&answer, Some(landed["address"].clone()), &[]);
 }
 
 #[tokio::test]
@@ -144,7 +149,7 @@ async fn a_message_that_was_replaced_is_not_quarantined() {
         .await;
     one.attempt("post_message", post("the kiln is hot", &first["id"]))
         .await;
-    refuses(
+    let answer = refuses(
         &story,
         &marge,
         (
@@ -155,6 +160,7 @@ async fn a_message_that_was_replaced_is_not_quarantined() {
         "change",
     )
     .await;
+    carries(&answer, Some(first["id"].clone()), &[]);
 }
 
 #[tokio::test]
@@ -165,7 +171,7 @@ async fn a_message_the_store_cannot_read_is_quarantined() {
     one.attempt("post_message", json!({"to": "marge", "body": "the box"}))
         .await;
     story.mail_is_unreadable_in("marge", "4213").await;
-    refuses(
+    let answer = refuses(
         &story,
         &marge,
         ("read_message", json!({"message_id": "4213"})),
@@ -173,6 +179,7 @@ async fn a_message_the_store_cannot_read_is_quarantined() {
         "person",
     )
     .await;
+    carries(&answer, Some(json!("4213")), &[]);
 }
 
 #[tokio::test]
@@ -211,9 +218,22 @@ async fn a_wrap_that_cannot_void_its_vouchers_is_refused() {
         .await;
     let vouched = vouched.expect("the right code starts a session");
     story.stops_the_log(Stopped::Claims);
+    let before = story.log_events().await;
     let answer = vouched
         .refusal_body("wrap_session", json!({"story": "done"}))
         .await;
+    // This refusal writes: the story is recorded before the vouchers are voided.
+    assert_eq!(answer["wrote"], true, "{answer}");
+    assert!(answer["recorded"]["story_entry"].is_string(), "{answer}");
+    assert_eq!(
+        story.log_events().await[before.len()..],
+        [
+            "SessionsSessionStarted",
+            "SessionsSessionChanged",
+            "SessionsJournalEntryWritten",
+        ]
+    );
+    carries(&answer, Some(json!(vouched.run())), &[]);
     assert_eq!(answer["refusal_code"], "WrapSession", "{answer}");
     assert_eq!(answer["fix_by"], "retry", "{answer}");
 }
@@ -230,7 +250,7 @@ async fn a_charter_that_repeats_the_shipped_one_is_refused() {
             json!({"subject": "bot:assistant", "charter": true}),
         )
         .await;
-    refuses(
+    let answer = refuses(
         &story,
         &assistant,
         (
@@ -241,6 +261,7 @@ async fn a_charter_that_repeats_the_shipped_one_is_refused() {
         "change",
     )
     .await;
+    carries(&answer, Some(json!("")), &[]);
 }
 
 /// **An edit of part of a text is made over the text it read.** A write of the
@@ -263,6 +284,7 @@ async fn an_edit_of_a_text_that_changed_under_it_is_refused() {
     let claim = captured["address"].clone();
 
     let gate = store.holds_the_next_write();
+    let before = story.log_events().await;
     let busy = held.call(
         "capture",
         json!({"subject": "thing:theta", "content": "the kiln is cold"}),
@@ -297,6 +319,20 @@ async fn an_edit_of_a_text_that_changed_under_it_is_refused() {
     );
     assert_eq!(answer["fix_by"], "retry", "{answer}");
     assert_eq!(answer["wrote"], false, "{answer}");
+    carries(&answer, Some(claim), &[]);
+    // What the log gained is the two writes that landed, and nothing of the
+    // refused edit.
+    assert_eq!(
+        story.log_events().await[before.len()..],
+        [
+            "ClaimsRecordCreated",
+            "ClaimsRecordRevised",
+            "SessionsJournalEntryRevised",
+            "SessionsSessionStarted",
+            "SessionsSessionChanged",
+            "SessionsJournalEntryWritten",
+        ]
+    );
 }
 
 /// **A wrap window the clock has run out is ended by the next write.** A store
@@ -321,7 +357,7 @@ async fn a_write_that_cannot_end_a_run_out_window_is_unjudged() {
         .await;
     let probe = later.as_bot("bot:marge").await;
     later.stops_the_log(Stopped::Store);
-    refuses(
+    let answer = refuses(
         &later,
         &probe,
         (
@@ -332,4 +368,5 @@ async fn a_write_that_cannot_end_a_run_out_window_is_unjudged() {
         "retry",
     )
     .await;
+    carries(&answer, Some(json!(reopened.run())), &[]);
 }

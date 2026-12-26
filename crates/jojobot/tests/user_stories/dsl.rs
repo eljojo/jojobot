@@ -555,12 +555,12 @@ impl Story {
         self.faults.assert_failed_mail_commits(kinds);
     }
 
-    /// A failed whole-call commit leaves every row in its transaction unchanged.
     /// Every commit from now on fails as `how`, with or without a request id.
     pub fn stops_the_log(&self, how: Stopped) {
         self.faults.stop(how);
     }
 
+    /// A failed whole-call commit leaves every row in its transaction unchanged.
     pub fn fails_the_next_whole_commit(&self) {
         self.faults.fail_the_next_whole_commit();
     }

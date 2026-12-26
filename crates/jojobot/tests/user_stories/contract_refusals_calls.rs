@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use super::contract_refusal_table::{Call, Row, check, first};
+use super::dsl::Story;
 
 fn row(code: &'static str, needs: Vec<Call>, call: Call, attempted: Option<Value>) -> Row {
     Row {
