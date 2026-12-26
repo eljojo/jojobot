@@ -370,3 +370,23 @@ fn the_states_by_id_are_those_of_the_messages_by_id() {
     assert_eq!(states[0].1, MessageState::Superseded);
     assert_eq!(states_by_id(&state, &asked), states);
 }
+
+#[test]
+fn a_sender_listing_is_the_senders_messages_as_ids_and_boxes() {
+    let state = state_after(&[
+        created("alpha"),
+        post("m1", "alpha", 30),
+        post("m2", "alpha", 10),
+        post("m3", "alpha", 10),
+        moved("m2", MessageState::New, To::Quarantined, 40),
+    ]);
+    let built: Vec<_> = sent_by(&state, &TestHandles, &["bot:beta"])
+        .into_iter()
+        .map(|found| (found.id, found.mailbox))
+        .collect();
+    assert_eq!(built.len(), 2);
+    assert_eq!(
+        sent_listing(&state, &TestHandles, "bot:beta"),
+        ("bot:beta".to_string(), built)
+    );
+}

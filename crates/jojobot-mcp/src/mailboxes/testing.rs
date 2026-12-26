@@ -486,6 +486,42 @@ pub(crate) fn superseding_handler() -> (Jojobot, Arc<Replacing>) {
     )
 }
 
+pub(crate) struct Quarantining {
+    faults: Arc<MailFaults>,
+    mail: Arc<jojobot_domain::log::mail::Mail>,
+}
+impl Quarantining {
+    /// Set `id` aside, as the owner of `mailbox`, after the `reads`th mail read from now.
+    pub(crate) fn arm(&self, reads: usize, id: &str, mailbox: &str) {
+        let (id, mailbox, mail) = (
+            MessageId(id.into()),
+            jojobot_domain::mailbox::MailboxName(mailbox.into()),
+            self.mail.clone(),
+        );
+        self.faults.after_reads(reads, move || {
+            crate::harness::on_a_runtime(async move {
+                let acting = jojobot_domain::mailbox::Acting::unnamed(jiff::Timestamp::now());
+                mail.quarantine(&id, &mailbox, "set aside", acting)
+                    .await
+                    .expect("the quarantine commits");
+            });
+        });
+    }
+}
+
+pub(crate) fn quarantining_handler() -> (Jojobot, Arc<Quarantining>) {
+    let served = Served::bare();
+    let faults = MailFaults::over(&served);
+    let hook = Arc::new(Quarantining {
+        faults: faults.clone(),
+        mail: served.mail.clone(),
+    });
+    (
+        handler_over_mail(&served, mail_with_faults(&served, faults)),
+        hook,
+    )
+}
+
 /// Write a bot straight to Memory, with no box — the damage the heal exists
 /// to repair. The surface cannot produce this state, which is the point.
 pub(crate) async fn broken_bot(jojobot: &Jojobot, slug: &str) {

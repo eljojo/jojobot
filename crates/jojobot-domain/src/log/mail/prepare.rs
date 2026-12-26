@@ -649,6 +649,28 @@ fn post_effects(
 
 // ── reading, closing, setting aside ───────────────────────────────────────────────
 
+/// The name a message's sender is served under. A bot keeps the handle it holds itself:
+/// a fold leaves its mail under its own name.
+pub(super) fn sender_name(handles: &dyn Handles, sender: &Sender) -> String {
+    match sender {
+        Sender::Object(id) => handles
+            .own_handle_of(id)
+            .map_or_else(|| id.0.clone(), |handle| handle.to_string()),
+        Sender::App(id) => format!("app/{id}"),
+        Sender::Jojobot => "jojobot".into(),
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
+    thread_local! { pub(super) static MESSAGES_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    /// Take the count of messages built for a reader on this thread since the last take.
+    pub fn take_messages_built() -> usize {
+        MESSAGES_BUILT.with(|built| built.replace(0))
+    }
+}
+
 /// **A message as the port reads it**, from the State: its state is the one it is served
 /// in (`superseded` while its replacement stands), and the message that replaced it is
 /// named. `None` for a message the State does not hold or one that was set aside.
@@ -656,19 +678,14 @@ pub fn message_view(state: &State, handles: &dyn Handles, id: &MessageId) -> Opt
     let posted = state.posted(id)?;
     let served = state.served_state(id)?;
     let (name, _) = state.box_of(&posted.box_id)?;
+    #[cfg(any(test, feature = "testing"))]
+    testing::MESSAGES_BUILT.with(|built| built.set(built.get() + 1));
     Some(Message {
         id: id.clone(),
         mailbox: name.clone(),
         body: posted.body.clone(),
         subject: posted.subject.clone(),
-        sender: match &posted.sender {
-            // The handle the sender holds itself: a fold leaves its mail under its own name.
-            Sender::Object(id) => handles
-                .own_handle_of(id)
-                .map_or_else(|| id.0.clone(), |handle| handle.to_string()),
-            Sender::App(id) => format!("app/{id}"),
-            Sender::Jojobot => "jojobot".into(),
-        },
+        sender: sender_name(handles, &posted.sender),
         sent_at: posted.sent_at,
         state: served,
         notes: state.notes(id).map(str::to_string),

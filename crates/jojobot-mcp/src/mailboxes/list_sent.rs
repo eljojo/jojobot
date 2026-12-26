@@ -167,28 +167,20 @@ impl Jojobot {
         let only = only.as_deref();
         let bodies = args.include_bodies.unwrap_or(false);
 
-        // Built on `sent_by`, a read that moves nothing and asks the store for
-        // this sender's mail alone: its "nothing moves" is pinned by the shared
-        // contract on every tier.
-        // **The tie breaks on the scan's own order, reversed.** The board read
-        // hands messages back oldest first, with the store's ordinal breaking a
-        // tie inside one instant, so its position IS the total order every
-        // other tier reads — and newest-first here is that order backwards.
-        //
-        // Never on the id: an id is drawn, so it sorts as nothing at all, and a
-        // tie-break that read one would be a caller-facing order resting on a
-        // shape the store is free to change.
-        let mut sent: Vec<(usize, Message)> = self
+        // Read as ids and boxes, so only the page is ever built: narrowing and
+        // counting cost little however much this sender wrote. **Newest first
+        // is board order backwards**, which holds the tie inside one instant
+        // too; an id is drawn, so it sorts as nothing at all.
+        let (author, listed) = self
             .mailboxes
-            .sent_by(&[sender])
+            .sent_listing(sender)
             .await
-            .map_err(crate::answer::lane_error)?
+            .map_err(crate::answer::lane_error)?;
+        let mut sent: Vec<_> = listed
             .into_iter()
-            .enumerate()
-            .filter(|(_, m)| only.is_none_or(|name| m.mailbox.as_str() == name))
+            .rev()
+            .filter(|(_, mailbox)| only.is_none_or(|name| mailbox.as_str() == name))
             .collect();
-        sent.sort_by(|(a_at, a), (b_at, b)| b.sent_at.cmp(&a.sent_at).then_with(|| b_at.cmp(a_at)));
-        let mut sent: Vec<Message> = sent.into_iter().map(|(_, m)| m).collect();
         if operator_unopened {
             sent.clear();
         }
@@ -210,8 +202,8 @@ impl Jojobot {
             .mail_visibility_on(caller.as_ref().map(|caller| &caller.bot), &board)
             .await?;
         let before = sent.len();
-        sent.retain(|message| {
-            visible.message(&message.mailbox, Some(&message.sender)) != MessageVisibility::Withheld
+        sent.retain(|(_, mailbox)| {
+            visible.message(mailbox, Some(&author)) != MessageVisibility::Withheld
         });
         let withheld = before - sent.len();
         // **The boxes whose mail this listing shows no text of.** Read from the
@@ -260,10 +252,35 @@ impl Jojobot {
         // over first. `limit` is the size of a page and `offset` is how many
         // messages the caller has already read, so a page is a window of the
         // ordered list and the ceiling can make it shorter.
-        let held = sent.len();
         let limit = args.limit.map_or(DEFAULT_LIMIT, |l| l as usize);
         let offset = args.offset.map_or(0, |o| o as usize);
-        let page: Vec<Message> = sent.into_iter().skip(offset).take(limit).collect();
+        let mut page = loop {
+            let listed_as: std::collections::BTreeMap<_, _> =
+                sent.iter().skip(offset).take(limit).cloned().collect();
+            let ids: Vec<_> = listed_as.keys().cloned().collect();
+            let mut page = self
+                .mailboxes
+                .messages_by_id(&ids)
+                .await
+                .map_err(crate::answer::lane_error)?;
+            if page.len() == listed_as.len() {
+                // **Each keeps the box name read before the board.** A box
+                // renamed since is then one the board does not list, and its
+                // text stays out.
+                for message in &mut page {
+                    if let Some(mailbox) = listed_as.get(&message.id) {
+                        message.mailbox = mailbox.clone();
+                    }
+                }
+                break page;
+            }
+            // **Set aside since it was listed**: it leaves the list and the
+            // total with it, and the page is cut again.
+            let found: std::collections::BTreeSet<_> = page.iter().map(|m| &m.id).collect();
+            sent.retain(|(id, _)| !listed_as.contains_key(id) || found.contains(id));
+        };
+        page.reverse();
+        let held = sent.len();
 
         // **Rendered first, so the page can be filled against the ceiling.** A
         // message with its body that cannot fit under the ceiling even alone is
@@ -405,6 +422,7 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
+    use jojobot_domain::log::mail::testing::take_messages_built;
 
     /// **A listing counts the block it adds when it cuts, at every size of
     /// message.** Cutting adds `not_shown` to the answer after the messages are
@@ -454,6 +472,73 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// **A page builds the messages it shows and no others**, so its cost does not
+    /// follow how much the sender ever sent.
+    #[tokio::test]
+    async fn a_page_of_sent_mail_builds_only_the_messages_it_shows() {
+        let jojobot = mailbox_handler();
+        make_box(&jojobot, "pm").await;
+        for n in 0..10 {
+            send(&jojobot, "pm", "otto", &format!("report {n}")).await;
+        }
+        let sid = Some(as_bot(&jojobot, "otto"));
+        take_messages_built();
+        let body = json_of(
+            &jojobot
+                .list_sent(Parameters(ListSentArgs {
+                    limit: Some(2),
+                    offset: Some(5),
+                    sender: None,
+                    to: None,
+                    include_bodies: Some(true),
+                    sid,
+                }))
+                .await
+                .expect("list_sent ok"),
+        );
+        assert_eq!(take_messages_built(), 2, "{body}");
+        assert_eq!(body["sent_total"], 10, "{body}");
+        let served: Vec<_> = body["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .map(|message| message["body"].as_str().expect("a body"))
+            .collect();
+        assert_eq!(served, ["report 4", "report 3"], "{body}");
+    }
+
+    /// **A message set aside while the list is built leaves the total with it.**
+    /// The page fills from the messages that are left, so the answer never counts
+    /// a message it cannot serve and never names an offset it did not pass.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_message_set_aside_while_mail_is_listed_leaves_the_total_with_it() {
+        let (jojobot, store) = quarantining_handler();
+        let writer = owning(&jojobot, "epsilon").await;
+        make_box(&jojobot, "pm").await;
+        send(&jojobot, "pm", "epsilon", "the older report").await;
+        let newer = send(&jojobot, "pm", "epsilon", "the newer report").await;
+
+        // The verb reads the ids, then the board, then the page.
+        store.arm(2, newer["id"].as_str().expect("an id"), "pm");
+        let body = json_of(
+            &jojobot
+                .list_sent(Parameters(ListSentArgs {
+                    limit: Some(1),
+                    offset: None,
+                    sender: None,
+                    to: None,
+                    include_bodies: Some(true),
+                    sid: Some(writer),
+                }))
+                .await
+                .expect("list_sent ok"),
+        );
+        assert_eq!(body["sent_total"], 1, "{body}");
+        assert_eq!(body["count"], 1, "{body}");
+        assert_eq!(body["messages"][0]["body"], "the older report", "{body}");
+        assert!(body["not_shown"].is_null(), "{body}");
     }
 
     /// **A page of sent mail is cut by the call's own budget**, as every pager

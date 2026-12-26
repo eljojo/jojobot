@@ -27,9 +27,12 @@ pub use prepare::{
 };
 pub use reads::{
     list_mailboxes, message_by_id, message_history, messages_by_id, scan_messages, sent_by,
-    states_by_id,
+    sent_listing, states_by_id,
 };
 pub use state::{ApplyError, Counts, PushRow, SetAside, State, Step};
+
+#[cfg(any(test, feature = "testing"))]
+pub use prepare::testing;
 
 #[cfg(test)]
 mod admission_tests;

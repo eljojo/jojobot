@@ -166,6 +166,13 @@ impl Mail {
         })
     }
 
+    pub async fn sent_listing(
+        &self,
+        sender: &str,
+    ) -> Result<(String, Vec<(MessageId, MailboxName)>), MailboxError> {
+        self.read(|view| Ok(super::sent_listing(view.mail, view.claims, sender)))
+    }
+
     pub async fn message_history(&self, id: &MessageId) -> Result<Vec<MessageEvent>, MailboxError> {
         self.read(|view| {
             let mut history = super::message_history(view.mail, id)?;

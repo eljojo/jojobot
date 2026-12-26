@@ -3,7 +3,7 @@
 //! counted apart and reported by its box, never listed with the mail that is.
 
 use super::Handles;
-use super::prepare::{mailbox_view, message_view};
+use super::prepare::{mailbox_view, message_view, sender_name};
 use super::{Sender, State, To};
 use crate::mailbox::{
     Mailbox, MailboxError, MailboxName, Message, MessageEvent, MessageEventKind, MessageId,
@@ -54,21 +54,44 @@ pub fn states_by_id(state: &State, ids: &[MessageId]) -> Vec<(MessageId, Message
 pub fn sent_by(state: &State, handles: &dyn Handles, senders: &[&str]) -> Vec<Message> {
     let wanted = senders
         .iter()
-        .filter_map(|handle| {
-            handles
-                .id_of(handle.trim())
-                .map(Sender::Object)
-                .or_else(|| {
-                    handle
-                        .trim()
-                        .strip_prefix("app/")
-                        .and_then(|name| crate::app::AppId::parse(name).ok())
-                        .map(Sender::App)
-                })
-                .or_else(|| (handle.trim() == "jojobot").then_some(Sender::Jojobot))
-        })
+        .filter_map(|handle| sender_of(handles, handle))
         .flat_map(|sender| state.sent_by(&sender).collect::<Vec<_>>());
     rendered(state, handles, state.in_filed_order(wanted))
+}
+
+/// **One sender's mail as ids and boxes**, in board order, with the name its messages
+/// are served under: enough to narrow and count it without building any message.
+pub fn sent_listing(
+    state: &State,
+    handles: &dyn Handles,
+    sender: &str,
+) -> (String, Vec<(MessageId, MailboxName)>) {
+    let Some(found) = sender_of(handles, sender) else {
+        return (sender.to_string(), Vec::new());
+    };
+    let listed = state
+        .in_filed_order(state.sent_by(&found))
+        .into_iter()
+        .filter_map(|id| {
+            let (name, _) = state.box_of(&state.posted(id)?.box_id)?;
+            Some((id.clone(), name.clone()))
+        })
+        .collect();
+    (sender_name(handles, &found), listed)
+}
+
+fn sender_of(handles: &dyn Handles, handle: &str) -> Option<Sender> {
+    let handle = handle.trim();
+    handles
+        .id_of(handle)
+        .map(Sender::Object)
+        .or_else(|| {
+            handle
+                .strip_prefix("app/")
+                .and_then(|name| crate::app::AppId::parse(name).ok())
+                .map(Sender::App)
+        })
+        .or_else(|| (handle == "jojobot").then_some(Sender::Jojobot))
 }
 
 fn event_of(step: &super::Step) -> MessageEvent {
