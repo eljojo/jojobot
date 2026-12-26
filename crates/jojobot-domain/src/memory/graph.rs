@@ -3295,7 +3295,7 @@ fn unknown_entity(
     })
 }
 
-/// **The decisions a read of one decision needs, to say what replaced it**: the
+/// **The decisions a read needs, to say what replaced each of `decisions`**: the
 /// decision that stands and names it under `replaces`, or, when only a retired
 /// decision does, that one and then the next, up to
 /// [`REPLACEMENT_CHAIN_BOUND`] steps. A standing replacer is found by the key in
@@ -3304,8 +3304,11 @@ fn unknown_entity(
 async fn replacement_chain(
     store: &Reads,
     entities: &[Entity],
-    decision: &Entity,
+    decisions: &[&Entity],
 ) -> Result<Vec<EntityId>, MemoryError> {
+    if decisions.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut replaces_of: BTreeMap<EntityId, Vec<&Entity>> = BTreeMap::new();
     for retired in entities
         .iter()
@@ -3319,26 +3322,28 @@ async fn replacement_chain(
         }
     }
     let mut chain = Vec::new();
-    let mut at = decision.id.clone();
-    for _ in 0..REPLACEMENT_CHAIN_BOUND {
-        let standing = store.keys_holding(
-            "replaces",
-            &super::filter::Test::Equals(at.to_string()),
-            Some(super::EntityKind::DECISION),
-        )?;
-        let ends_here = !standing.is_empty();
-        chain.extend(standing);
-        if ends_here {
-            break;
+    for decision in decisions {
+        let mut at = decision.id.clone();
+        for _ in 0..REPLACEMENT_CHAIN_BOUND {
+            let standing = store.keys_holding(
+                "replaces",
+                &super::filter::Test::Equals(at.to_string()),
+                Some(super::EntityKind::DECISION),
+            )?;
+            let ends_here = !standing.is_empty();
+            chain.extend(standing);
+            if ends_here {
+                break;
+            }
+            let Some(next) = replaces_of
+                .get(&at)
+                .and_then(|retired| retired.iter().min_by_key(|e| &e.id))
+            else {
+                break;
+            };
+            chain.push(next.id.clone());
+            at = next.id.clone();
         }
-        let Some(next) = replaces_of
-            .get(&at)
-            .and_then(|retired| retired.iter().min_by_key(|e| &e.id))
-        else {
-            break;
-        };
-        chain.push(next.id.clone());
-        at = next.id.clone();
     }
     Ok(chain)
 }
@@ -3677,17 +3682,27 @@ async fn walk_past(
         let everyones =
             query.follow.is_some() || (select.filters_facts() && resolved_subject.is_none());
         // **A decision read by itself needs the keys and words of the decision that
-        // replaced it**, because the read says what replaced it. `replaces` accepts any
+        // replaced it**, and a thread or topic needs them for each archived decision
+        // under it, because the read says what replaced it. `replaces` accepts any
         // decision, so the replacement need not sit beside it: it is found by the key
         // that names the subject, wherever it lives, in one lookup.
-        let replacers: Vec<EntityId> = match resolved_subject
+        let replaced: Vec<&Entity> = resolved_subject
             .as_ref()
             .and_then(|subject| entities.iter().find(|e| &e.id == subject))
-            .filter(|e| e.kind == super::EntityKind::DECISION)
-        {
-            Some(decision) => replacement_chain(store, &entities, decision).await?,
-            None => Vec::new(),
-        };
+            .map(|subject| match subject.kind {
+                super::EntityKind::DECISION => vec![subject],
+                super::EntityKind::THREAD | super::EntityKind::TOPIC => entities
+                    .iter()
+                    .filter(|e| {
+                        e.kind == super::EntityKind::DECISION
+                            && e.archived.is_some()
+                            && e.parent.as_ref() == Some(&subject.id)
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .unwrap_or_default();
+        let replacers = replacement_chain(store, &entities, &replaced).await?;
         // **A walk into one thing reads what can link to it and nothing else.** Every
         // other thing stands as its shell.
         let into = match (&resolved_subject, &query.follow) {

@@ -111,6 +111,44 @@ async fn a_topic_leads_with_its_standing_decisions_numbered_and_counts_the_repla
     assert_eq!(read["decisions_archived"]["replaced"]["count"], 1, "{read}");
 }
 
+/// **A decision can be replaced from another topic.** The topic that held the
+/// old one still says what replaced it.
+#[tokio::test]
+async fn a_topic_names_a_replacement_filed_under_another_topic() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    rules_of_springfield(
+        &s,
+        &[(
+            "springfield-13",
+            "13",
+            "Nine o'clock",
+            "Fireworks end at nine",
+        )],
+    )
+    .await;
+    s.add("topic:omega", "Omega").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "decision", "handle": "springfield-14", "name": "Ten o'clock",
+               "source": "user-named", "parent": "topic:omega",
+               "sets": {"replaces": "decision:springfield-13"}}),
+    )
+    .await;
+    s.call(
+        "archive_entity",
+        json!({"handle": "decision:springfield-13", "reason": "replaced by 14"}),
+    )
+    .await;
+
+    let read = s.call("recall", json!({"subject": RULES})).await.json();
+
+    assert_eq!(
+        read["decisions_archived"]["replaced"]["by"]["decision:springfield-13"],
+        "decision:springfield-14",
+        "{read}"
+    );
+}
+
 #[tokio::test]
 async fn a_replaced_decision_read_by_its_number_says_what_replaced_it_with_the_new_words() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
