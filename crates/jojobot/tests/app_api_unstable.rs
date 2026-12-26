@@ -1906,3 +1906,24 @@ async fn unstable_a_recall_takes_no_offset_no_run_key_and_no_view_inputs() {
         );
     }
 }
+
+/// **A view named with its prefix twice passes the app's check and is refused by the verb,
+/// which names every view.** Release 1 keeps this;
+/// `work:q-ready-follows-a-fold-and-apps-hear-one-view` mends it.
+#[tokio::test]
+async fn unstable_a_recall_of_a_twice_prefixed_view_is_told_the_names_of_the_views() {
+    let (app, token) = reader();
+    let served = serve(vec![app], Registry::shipped()).await;
+
+    let (status, refused) = call(
+        &served,
+        &token,
+        "recall",
+        json!({"view": "view:view:ready"}),
+    )
+    .await;
+    assert_eq!(status, 409, "{refused}");
+    for view in ["colleagues", "loops", "board"] {
+        assert!(refused.to_string().contains(view), "{view}: {refused}");
+    }
+}
