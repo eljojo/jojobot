@@ -2436,17 +2436,28 @@ impl Jojobot {
         } else {
             0
         };
+        let marks = args.review_marks.unwrap_or(false);
+        let listed =
+            |fact: &jojobot_domain::memory::Fact| view_run::visible_fact(fact, marks, marks);
         let floor = |object: &graph::Object| -> usize {
-            crate::answer::served_len(&object_json(
-                object,
+            // **A floor, so it measures what the page serves**: without the marks
+            // the listing leaves out and the notes the page says once.
+            let unmarked = (!object.facts.iter().all(listed)).then(|| {
+                let mut object = object.clone();
+                object.facts.retain(listed);
+                object
+            });
+            let mut served = serde_json::json!({ "objects": [object_json(
+                unmarked.as_ref().unwrap_or(object),
                 include,
                 today,
                 narrowing,
                 day_frame,
                 details_asked,
                 record_keys,
-            )) + 1
-                + held_floor
+            )] });
+            let _ = wire::detail_layers(&mut served);
+            crate::answer::served_len(&served["objects"][0]) + 1 + held_floor
         };
         let board_requested = view_named
             .as_deref()

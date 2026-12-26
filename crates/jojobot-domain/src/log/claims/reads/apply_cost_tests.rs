@@ -493,4 +493,29 @@ async fn fields_from_apply_restricted_recall_visits_ten_and_sorts_the_head() {
             }
         }
     }
+    // **A window over a selection that is read whole serves the window**, in
+    // handle order, and counts the rest: no order asks for the head.
+    let mut whole = query.clone();
+    whole.select.order = None;
+    whole.follow = Some(graph::Follow::hop());
+    let reference = graph::walk(&reads, &[], &whole).await.unwrap();
+    let answer = graph::walk_in_window(
+        &reads,
+        &[],
+        &whole,
+        Some(graph::Window {
+            offset: 2,
+            budget: 2,
+            size_of: &|_| 1,
+        }),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.objects.len(), 3);
+    assert_eq!((answer.skipped, answer.left_over), (2, 5));
+    assert!(
+        format!("{:?}", answer.objects) == format!("{:?}", &reference.objects[2..5]),
+        "the window differs from the whole read"
+    );
 }
