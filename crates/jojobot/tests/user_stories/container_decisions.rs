@@ -129,14 +129,14 @@ async fn a_topic_names_a_replacement_filed_under_another_topic() {
     s.add("topic:omega", "Omega").await;
     s.call(
         "add_entity",
-        json!({"kind": "decision", "handle": "springfield-14", "name": "Ten o'clock",
+        json!({"kind": "decision", "handle": "omega-ruling", "name": "Midnight",
                "source": "user-named", "parent": "topic:omega",
                "sets": {"replaces": "decision:springfield-13"}}),
     )
     .await;
     s.call(
         "archive_entity",
-        json!({"handle": "decision:springfield-13", "reason": "replaced by 14"}),
+        json!({"handle": "decision:springfield-13", "reason": "replaced from another topic"}),
     )
     .await;
 
@@ -144,7 +144,7 @@ async fn a_topic_names_a_replacement_filed_under_another_topic() {
 
     assert_eq!(
         read["decisions_archived"]["replaced"]["by"]["decision:springfield-13"],
-        "decision:springfield-14",
+        "decision:omega-ruling",
         "{read}"
     );
 }
