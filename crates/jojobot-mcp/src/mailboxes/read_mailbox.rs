@@ -1219,6 +1219,47 @@ mod tests {
         );
     }
 
+    /// A sender's run that has wrapped is named as ended on the message it posted.
+    #[tokio::test]
+    async fn a_message_from_a_run_that_has_wrapped_says_the_run_ended() {
+        let jojobot = mailbox_handler();
+        make_bot(&jojobot, "dev").await;
+        let run_a = as_bot(&jojobot, "dev");
+        jojobot
+            .call(
+                "journal",
+                json!({"entry": "starting work","sid": run_a.clone()}),
+            )
+            .await
+            .expect("journal ok");
+        jojobot
+            .call(
+                "post_message",
+                json!({"to": "dev","sid": run_a.clone(),"body": "leaving myself a note"}),
+            )
+            .await
+            .expect("post ok");
+        let wrapped = json_of(
+            &jojobot
+                .call(
+                    "wrap_session",
+                    json!({"story": "the work is done","sid": run_a}),
+                )
+                .await
+                .expect("wrap ok"),
+        );
+        assert_ne!(wrapped["status"], "blocked", "{wrapped}");
+
+        let read = json_of(
+            &jojobot
+                .call("read_mailbox", json!({"sid": as_bot(&jojobot, "dev")}))
+                .await
+                .expect("read ok"),
+        );
+        let marked = &read["messages"][0]["written_by_other_run"];
+        assert_eq!(marked["ended"], true, "{read}");
+    }
+
     /// **Upgrade case: a message with no stamp at all reads as unknown,
     /// never as the reader's own run.** A row written before this column
     /// existed — or one the edge could not resolve — carries

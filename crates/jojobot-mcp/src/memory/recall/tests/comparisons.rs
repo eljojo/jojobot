@@ -209,3 +209,60 @@ async fn the_review_pass_drops_a_reviewed_thing_and_counts_nothing() {
     assert_eq!(added, Vec::<String>::new(), "{queue}");
     assert_eq!(queue["withheld"], 0, "{queue}");
 }
+
+#[tokio::test]
+async fn a_history_of_no_changes_is_refused_only_when_a_run_is_in_the_answer() {
+    let jojobot = handler();
+    capture_ok(&jojobot, capture_args("person:alpha", "is painted green")).await;
+
+    let thing = recall_json(
+        &jojobot,
+        with_args(
+            recall_args("person:alpha"),
+            json!({"history": "colour","history_most": 0}),
+        ),
+    )
+    .await;
+    assert_ne!(thing["status"], "blocked", "{thing}");
+    assert_eq!(thing["count"], 1, "{thing}");
+}
+
+#[tokio::test]
+async fn a_chart_that_cannot_be_read_declines_the_usage_question() {
+    let (jojobot, served) = staged_shipped();
+    ensure(&jojobot, "bot:alpha").await;
+    ensure(&jojobot, "bot:sigma").await;
+    capture_ok(
+        &jojobot,
+        with_args(
+            capture_args("bot:sigma", "answers to alpha"),
+            json!({"sets": {"reports_to": "bot:alpha"}}),
+        ),
+    )
+    .await;
+    wrote_a_run(&jojobot, "bot:sigma").await;
+    let ask = || {
+        with_args(
+            recall_args("unused"),
+            json!({"view": "usage","subject": null,"facts": null,"sid": writing_as_bot(&jojobot, "bot:alpha")}),
+        )
+    };
+    let whole = answered(&jojobot, ask()).await;
+    assert!(
+        whole.as_ref().is_some_and(|a| a["objects"].is_array()),
+        "{whole:?}"
+    );
+
+    served.damage_the_merge_chain_of("bot:sigma");
+    assert_declined(&answered(&jojobot, ask()).await);
+}
+
+async fn wrote_a_run(jojobot: &Jojobot, bot: &str) {
+    jojobot
+        .call(
+            "journal",
+            json!({"entry": "starting work","sid": writing_as_bot(jojobot, bot)}),
+        )
+        .await
+        .expect("journal ok");
+}
