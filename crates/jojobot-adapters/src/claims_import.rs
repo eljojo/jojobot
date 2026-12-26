@@ -456,4 +456,63 @@ mod tests {
             "another writer's position is gone on the next start"
         );
     }
+
+    /// **The commit of the import whose answer does not come back** fails the import and
+    /// leaves the State behind until the log is read: the log then says whether it holds
+    /// the import, and only an import it does not hold can be staged again.
+    #[tokio::test]
+    async fn an_import_commit_of_unknown_outcome_is_settled_from_the_log() {
+        use crate::dolt_log::tests::{lost_commit_reply_proxy_when, unsent_commit_proxy_when};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        for lands in [true, false] {
+            let pool = crate::testing::shared_database(&format!("import_commit_{lands}"))
+                .await
+                .unwrap();
+            let armed = Arc::new(AtomicBool::new(false));
+            let upstream = pool.connect_options().get_port();
+            let (port, dropped, proxy) = if lands {
+                lost_commit_reply_proxy_when(upstream, armed.clone()).await
+            } else {
+                unsent_commit_proxy_when(upstream, armed.clone()).await
+            };
+            let through = sql::Pool::from(
+                sqlx::mysql::MySqlPoolOptions::new()
+                    .connect_lazy_with((*pool.connect_options()).clone().port(port)),
+            );
+            let writer = Writer::default();
+            let (owner, job_pool, arm) = (writer.clone(), through.clone(), armed.clone());
+            let (failed, behind, seam) = writer
+                .run(async move {
+                    let seam = owner.ensure_seam(&job_pool).await.expect("the seam opens");
+                    arm.store(true, Ordering::SeqCst);
+                    let failed =
+                        stage_the_import(&owner, &job_pool, Vec::new(), jiff::Timestamp::now())
+                            .await;
+                    let behind = seam.behind();
+                    (failed, behind, seam)
+                })
+                .await;
+            dropped.notified().await;
+
+            assert!(
+                matches!(failed, Err(ClaimsImportError::Indeterminate)),
+                "lands {lands}: {failed:?}"
+            );
+            assert!(
+                behind,
+                "lands {lands}: the failed job left the State current"
+            );
+            let (owner, job_pool) = (writer.clone(), through.clone());
+            let again = writer
+                .run(async move {
+                    stage_the_import(&owner, &job_pool, Vec::new(), jiff::Timestamp::now()).await
+                })
+                .await;
+            assert_eq!(again.is_ok(), !lands, "lands {lands}: {again:?}");
+            assert!(!seam.behind(), "lands {lands}");
+            proxy.abort();
+        }
+    }
 }

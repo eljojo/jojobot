@@ -224,6 +224,59 @@ async fn a_store_with_no_snapshot_table_opens_the_seam_by_replay() {
     server.stop().await;
 }
 
+/// **A store with no snapshot table is written to and restarted twice**: each boot replays the
+/// log and holds what was written, a take reports success although there is nowhere to store it,
+/// and no boot puts the table back.
+#[tokio::test]
+async fn a_store_with_no_snapshot_table_keeps_what_was_written_across_two_restarts() {
+    let scratch = Scratch::new("seam-no-snapshot-table-restarts");
+    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
+    sqlx::query("DROP TABLE log_snapshot")
+        .execute(&store)
+        .await
+        .expect("the snapshot table goes");
+
+    for restart in 0..3 {
+        let writer = Writer::default();
+        let pool = crate::writer::sql::Pool::from(store.clone());
+        let (opener, job_pool) = (writer.clone(), pool.clone());
+        let seam = writer
+            .run(async move { opener.ensure_seam(&job_pool).await })
+            .await
+            .expect("the seam opens");
+        assert!(!seam.boot_report().from_snapshot, "restart {restart}");
+        if restart == 0 {
+            let written = seam.clone();
+            writer
+                .run(async move {
+                    written
+                        .submit_members(None, super::Seam::members(vec![], claims_events()), at(1))
+                        .await
+                })
+                .await
+                .expect("the write lands");
+        }
+        assert_eq!(
+            seam.read_claims(|state| state.resolve("person:homer").cloned()),
+            Some(homer()),
+            "restart {restart}"
+        );
+        writer.drain().await;
+    }
+
+    let writer = Writer::default();
+    let log = DoltLog::open(store.clone(), writer.clone()).await.unwrap();
+    crate::log_snapshot::take_snapshot(&log, jiff::Timestamp::now())
+        .await
+        .expect("the take reports success");
+    assert_eq!(log.load_snapshot().await.expect("the load answers"), None);
+    drop(log);
+    writer.drain().await;
+    server.stop().await;
+}
+
 /// **A warm boot loads the claims from the snapshot and replays only the batches after it.**
 /// The log holds a batch of claims events, a snapshot that covers it, and one batch after the
 /// snapshot. A second writer's seam, as a restarted process opens it, restores the claims from
