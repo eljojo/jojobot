@@ -719,3 +719,53 @@ async fn explicit_list_plan_keeps_due_overdue_and_ready_work() {
     }
     assert!(plans.windows(2).all(|pair| pair[0] == pair[1]), "{plans:?}");
 }
+
+/// **A named thing with a filter on its records reads that thing alone**: its
+/// claims are on its own page, so no other thing's document can change the
+/// answer.
+#[tokio::test]
+async fn a_record_filter_on_a_named_thing_reads_no_other_document() {
+    let memory = Served::plain();
+    let mut jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let sid = writing_as(&jojobot);
+    let world = seed(&memory, 128).await;
+    let day = "2026-11-02".parse().expect("a day");
+    let mut fact = NewFact::about(EntityId(world.subject.clone()), "Gizmo hand-off note", day);
+    fact.fields.insert("purpose".into(), "hand-off".into());
+    let wrote = memory.writes.capture(fact).await;
+    assert!(matches!(wrote, Ok(Guarded::Written(_))), "{wrote:?}");
+    let other = numbered("work", "gamma", 50);
+    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (counted, asked) = (read.clone(), other.clone());
+    jojobot.reads = jojobot
+        .reads
+        .clone()
+        .with_subject_fault(move |name, subject| {
+            if name == "recall" && subject == asked {
+                counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Ok(())
+        });
+
+    let body = json_of(
+        &jojobot
+            .recall(Parameters(RecallArgs {
+                subject: Some(world.subject.clone()),
+                fields: Some(vec![KeyFilterArgs {
+                    key: Some("purpose".into()),
+                    value: Some("hand-off".into()),
+                    compare: None,
+                    scope: Some("record".into()),
+                }]),
+                facts: Some(true),
+                sid: Some(sid),
+                reship: Some(true),
+                ..RecallArgs::default()
+            }))
+            .await
+            .expect("the filtered read answers"),
+    );
+
+    assert!(body.to_string().contains("Gizmo hand-off note"), "{body}");
+    assert_eq!(read.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
