@@ -20,14 +20,12 @@
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-use tantivy::query::{BooleanQuery, MoreLikeThisQuery, Occur, Query, TermQuery};
-use tantivy::schema::{
-    FAST, Field, INDEXED, IndexRecordOption, OwnedValue, STORED, STRING, Schema, Value,
-};
+use tantivy::query::{BooleanQuery, BoostQuery, Occur, Query, TermQuery};
+use tantivy::schema::{FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, Value};
 use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument, Term, doc};
 
 use jojobot_domain::mailbox::visibility::MailScope;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use jojobot_domain::log::claims::{Reads, State};
 use jojobot_domain::log::projection::FamilyView;
@@ -70,7 +68,7 @@ pub(crate) type Taken = (DocScan, FactHistoryTerms);
 /// What the index stores per document. **An entity, a claim and a page are stored as the
 /// handle or address they answer to, and nothing of what they say**: a hit is filled from
 /// the State when a search answers ([`FullTextIndex::hit`]).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 enum Payload {
     Entity(EntityId),
     Fact(FactAddress),
@@ -275,6 +273,9 @@ pub fn is_the_benign_merge_race(metadata: &tracing::Metadata<'_>) -> bool {
 /// How many documents hold a word that is rare enough to relate two things.
 const RARE_WORD_HOLDERS: std::ops::RangeInclusive<u64> = 2..=3;
 
+/// How many of its rare words a thing asks with, the highest count times rarity first.
+const RELATED_WORDS: usize = 9;
+
 /// **What the instance wrote on a page that also carries shipped text**, or `None` for a page
 /// with none. The shipped half is the software's text, not a record of the thing.
 fn written_half(state: &State, id: &EntityId) -> Option<String> {
@@ -318,10 +319,15 @@ pub struct FullTextIndex {
 impl FullTextIndex {
     /// The words of a text as the index holds them.
     fn words_of(&self, text: &str) -> HashSet<String> {
-        let mut words = HashSet::new();
+        self.word_counts(text).into_keys().collect()
+    }
+
+    /// The indexed words of a text and how often each occurs, in word order.
+    fn word_counts(&self, text: &str) -> BTreeMap<String, usize> {
+        let mut words = BTreeMap::new();
         if let Some(mut analyzer) = self.index.tokenizers().get(ANALYZER) {
             analyzer.token_stream(text).process(&mut |token| {
-                words.insert(token.text.clone());
+                *words.entry(token.text.clone()).or_default() += 1;
             });
         }
         words
@@ -385,25 +391,41 @@ impl FullTextIndex {
         excluded.extend(scan.field_links.values().flatten().cloned());
         let words = words.join(" ");
         let searcher = self.reader.searcher();
+        let documents = searcher.num_docs() as f32;
         let mut rare = HashSet::new();
-        for word in self.words_of(&words) {
-            let holders = searcher
-                .doc_freq(&Term::from_field_text(self.fields.text, &word))
-                .map_err(store_err)?;
+        let mut weighed = Vec::new();
+        // **The library's own more-like-this query picks among equal scores by the order
+        // of a hash map**, so this one is built here: count times rarity, then the word.
+        for (word, count) in self.word_counts(&words) {
+            let term = Term::from_field_text(self.fields.text, &word);
+            let holders = searcher.doc_freq(&term).map_err(store_err)?;
             if (RARE_WORD_HOLDERS).contains(&holders) {
+                let holders = holders as f32;
+                let rarity = (1.0 + (documents - holders + 0.5) / (holders + 0.5)).ln();
+                weighed.push((count as f32 * rarity, term));
                 rare.insert(word);
             }
         }
-        let values = vec![OwnedValue::Str(words)];
-        let query = MoreLikeThisQuery::builder()
-            .with_min_doc_frequency(*RARE_WORD_HOLDERS.start())
-            .with_max_doc_frequency(*RARE_WORD_HOLDERS.end())
-            .with_min_term_frequency(1)
-            .with_max_query_terms(8)
-            .with_document_fields(vec![(self.fields.text, values)]);
-        let limit = (self.reader.searcher().num_docs() as usize).max(1);
+        // The sort is stable, so equal scores keep the word order they came in.
+        weighed.sort_by(|a, b| b.0.total_cmp(&a.0));
+        weighed.truncate(RELATED_WORDS);
+        let best = weighed.first().map_or(1.0, |(score, _)| *score);
+        let terms: Vec<_> = weighed
+            .into_iter()
+            .map(|(score, term)| {
+                let term = TermQuery::new(term, IndexRecordOption::Basic);
+                let boosted = BoostQuery::new(Box::new(term), score / best);
+                (Occur::Should, Box::new(boosted) as Box<dyn Query>)
+            })
+            .collect();
+        let query = BooleanQuery::new(terms);
+        let limit = (searcher.num_docs() as usize).max(1);
         let clauses = vec![(Occur::Must, Box::new(query) as Box<dyn Query>)];
-        let (hits, _) = self.collect(clauses, limit, &SearchQuery::default(), false)?;
+        let (mut hits, _) = self.collect(clauses, limit, &SearchQuery::default(), false)?;
+        // Equal ranks are served in the order of what was found, which a boot does not change.
+        hits.sort_by(|a, b| relevance::compare(&b.0, &a.0).then_with(|| a.2.cmp(&b.2)));
+        // Scores a float's rounding apart are one score, as on a search page.
+        relevance::settle_ties(&mut hits, |hit| &hit.0, |a, b| a.2.cmp(&b.2));
         self.reads
             .over(|view| -> Result<Vec<EntityRef>, MemoryError> {
                 let state = view.claims;
@@ -1570,3 +1592,33 @@ pub(crate) mod gated;
 
 #[cfg(test)]
 pub(crate) mod test_only;
+
+#[cfg(test)]
+mod payload_order_tests {
+    use super::*;
+    use jojobot_domain::memory::FactId;
+
+    /// **Hits of equal rank are served thing, claim, page**, whatever their
+    /// handles, and two claims of one thing by their labels as text.
+    #[test]
+    fn what_was_found_orders_as_thing_claim_page() {
+        let handle = |id: &str| EntityId(id.into());
+        let claim = |home: &str, label: &str| {
+            Payload::Fact(FactAddress {
+                home: handle(home),
+                local: FactId(label.into()),
+            })
+        };
+        let served = [
+            Payload::Entity(handle("thing:omega")),
+            claim("thing:alpha", "f10"),
+            claim("thing:alpha", "f2"),
+            claim("thing:omega", "f1"),
+            Payload::Prose(handle("thing:alpha")),
+        ];
+        let mut sorted = served.clone();
+        sorted.reverse();
+        sorted.sort();
+        assert_eq!(sorted, served);
+    }
+}

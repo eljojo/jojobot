@@ -818,7 +818,7 @@ impl FactStatus {
 /// every cross-doc reference is doc-qualified and can never collide. `recall`
 /// returns one with every fact; `update_fact` targets one — that pairing is what
 /// makes day-to-day editing possible at all.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct FactAddress {
     /// The entity whose doc holds the row.
     pub home: EntityId,

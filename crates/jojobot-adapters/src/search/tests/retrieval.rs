@@ -1639,3 +1639,213 @@ fn related_skips_what_is_joined_from_the_other_end() {
     }
     assert!(wrong.is_empty(), "rows that went wrong: {wrong:?}");
 }
+
+/// **The same question of the same index answers the same things every time**, when
+/// there are more equally rare words than the lookup asks for and each is shared
+/// with another thing.
+#[test]
+fn related_answers_the_same_things_for_equally_rare_words() {
+    let fair = "event:wagstaff-fair";
+    let shared = [
+        ("person:alpha", "kettle"),
+        ("person:beta", "lantern"),
+        ("person:gamma", "walrus"),
+        ("person:delta", "ukulele"),
+        ("person:epsilon", "trombone"),
+        ("person:zeta", "igloo"),
+        ("person:eta", "pelican"),
+        ("person:theta", "cactus"),
+        ("person:iota", "magnet"),
+        ("person:kappa", "harpoon"),
+        ("person:lambda", "bagpipe"),
+        ("person:omega", "volcano"),
+    ];
+    let words: Vec<_> = shared.iter().map(|(_, word)| *word).collect();
+    let mut scans = vec![scan(
+        "fair",
+        entity(fair, "Wagstaff Fair"),
+        "",
+        vec![fact(fair, "f1", &words.join(" "), date(2026, 4, 1))],
+    )];
+    for (n, (id, word)) in shared.iter().enumerate() {
+        scans.push(scan(
+            &format!("doc-{n}"),
+            entity(id, "Alpha"),
+            "",
+            vec![fact(id, "f1", word, date(2026, 6, 1))],
+        ));
+    }
+    let index = index_of(scans);
+    let ask = || {
+        let named = index.related(&EntityId(fair.into())).unwrap();
+        named.into_iter().map(|hit| hit.id.0).collect::<Vec<_>>()
+    };
+    let first = ask();
+    assert_eq!(first.len(), 3, "{first:?}");
+    for _ in 0..50 {
+        assert_eq!(ask(), first);
+    }
+}
+
+/// **A thing asks with its nine heaviest rare words**, the count of each one first:
+/// what the ninth finds is served, and what only the tenth finds is not.
+#[test]
+fn related_asks_with_nine_words_the_heaviest_first() {
+    let fair = "event:wagstaff-fair";
+    let words = [
+        "kettle", "lantern", "walrus", "ukulele", "trombone", "igloo", "pelican", "cactus",
+        "magnet", "harpoon",
+    ];
+    let said: Vec<_> = words
+        .iter()
+        .zip((1..=words.len()).rev())
+        .flat_map(|(word, times)| std::iter::repeat_n(*word, times))
+        .collect();
+    let mut scans = vec![scan(
+        "fair",
+        entity(fair, "Wagstaff Fair"),
+        "",
+        vec![fact(fair, "f1", &said.join(" "), date(2026, 4, 1))],
+    )];
+    let holders = [
+        ("person:alpha", words[..8].join(" ")),
+        ("person:beta", words[8].to_string()),
+        ("person:gamma", words[9].to_string()),
+    ];
+    for (n, (id, held)) in holders.iter().enumerate() {
+        scans.push(scan(
+            &format!("doc-{n}"),
+            entity(id, "Alpha"),
+            "",
+            vec![fact(id, "f1", held, date(2026, 6, 1))],
+        ));
+    }
+    let named = index_of(scans).related(&EntityId(fair.into())).unwrap();
+    let mut named: Vec<_> = named.into_iter().map(|hit| hit.id.0).collect();
+    named.sort();
+    assert_eq!(named, ["person:alpha", "person:beta"]);
+}
+
+/// **Two hits of equal rank are served in the order of what was found**, not of
+/// where the index holds them.
+#[test]
+fn related_serves_equal_hits_in_the_order_of_what_was_found() {
+    let fair = "event:wagstaff-fair";
+    let mut scans = vec![scan(
+        "fair",
+        entity(fair, "Wagstaff Fair"),
+        "",
+        vec![fact(fair, "f1", "kettle lantern", date(2026, 4, 1))],
+    )];
+    for (n, (id, word)) in [("person:beta", "kettle"), ("person:alpha", "lantern")]
+        .iter()
+        .enumerate()
+    {
+        scans.push(scan(
+            &format!("doc-{n}"),
+            entity(id, "Alpha"),
+            "",
+            vec![fact(id, "f1", word, date(2026, 6, 1))],
+        ));
+    }
+    // Each thing's claim in turn is written after the index is built, so it lands
+    // behind the other one.
+    for late in [1, 2] {
+        let mut before = scans.clone();
+        let written = before[late].entity.as_ref().unwrap().id.0.clone();
+        before[late].facts.clear();
+        let index = index_of(before);
+        index.write(&scans, &written).unwrap();
+        let named = index.related(&EntityId(fair.into())).unwrap();
+        let named: Vec<_> = named.into_iter().map(|hit| hit.id.0).collect();
+        assert_eq!(
+            named,
+            ["person:alpha", "person:beta"],
+            "{written} written late"
+        );
+    }
+}
+
+/// What `related` offers for a subject saying `words`, beside things that each
+/// hold what `holders` says.
+fn offered(words: &str, holders: &[(&str, &str)]) -> Vec<String> {
+    let fair = "event:wagstaff-fair";
+    let mut scans = vec![scan(
+        "fair",
+        entity(fair, "Wagstaff Fair"),
+        "",
+        vec![fact(fair, "f1", words, date(2026, 4, 1))],
+    )];
+    for (n, (id, held)) in holders.iter().enumerate() {
+        scans.push(scan(
+            &format!("doc-{n}"),
+            entity(id, "Alpha"),
+            "",
+            vec![fact(id, "f1", held, date(2026, 6, 1))],
+        ));
+    }
+    let named = index_of(scans).related(&EntityId(fair.into())).unwrap();
+    let mut named: Vec<_> = named.into_iter().map(|hit| hit.id.0).collect();
+    named.sort();
+    named
+}
+
+/// **Rarity weighs a word, not only its count**: said once each, the word three
+/// things hold gives way to nine words that two hold, though it sorts before them.
+#[test]
+fn related_asks_with_the_rarer_word_first() {
+    let nine = "cactus igloo kettle lantern magnet pelican trombone ukulele walrus";
+    let holders = [
+        ("person:alpha", nine),
+        ("person:gamma", "bagpipe"),
+        ("person:delta", "bagpipe"),
+    ];
+    assert_eq!(
+        offered(&format!("bagpipe {nine}"), &holders),
+        ["person:alpha"]
+    );
+}
+
+/// **Among words of one weight the first in word order is asked**: the tenth of
+/// ten is the one left out.
+#[test]
+fn related_takes_words_of_one_weight_in_word_order() {
+    let nine = "cactus igloo kettle lantern magnet pelican trombone ukulele walrus";
+    let holders = [("person:alpha", nine), ("person:beta", "zeppelin")];
+    assert_eq!(
+        offered(&format!("zeppelin {nine}"), &holders),
+        ["person:alpha"]
+    );
+}
+
+/// **Scores a float's rounding apart are one score**, so the newer day leads,
+/// whichever way the rounding fell.
+#[test]
+fn related_serves_nearly_equal_scores_by_the_day() {
+    let fair = "event:wagstaff-fair";
+    let mut scans = vec![scan(
+        "fair",
+        entity(fair, "Wagstaff Fair"),
+        "",
+        vec![fact(fair, "f1", "kettle lantern", date(2026, 4, 1))],
+    )];
+    for (id, word, day) in [("person:alpha", "kettle", 2), ("person:beta", "lantern", 1)] {
+        scans.push(scan(
+            id,
+            entity(id, "Alpha"),
+            "",
+            vec![fact(id, "f1", word, date(2026, 6, day))],
+        ));
+    }
+    // The days are encoded in calendar order: 2026-06-02 is 120_260_602.
+    let _noise = crate::search::ranked::ScoreNoise::apply(|score, day| {
+        if day < 120_260_602 {
+            score * 1.000_001
+        } else {
+            score
+        }
+    });
+    let named = index_of(scans).related(&EntityId(fair.into())).unwrap();
+    let named: Vec<_> = named.into_iter().map(|hit| hit.id.0).collect();
+    assert_eq!(named, ["person:alpha", "person:beta"]);
+}
