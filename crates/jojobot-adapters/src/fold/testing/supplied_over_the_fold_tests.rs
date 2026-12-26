@@ -311,7 +311,7 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
             .expect("the whole roster");
         assert_eq!(
             stored(&provisioned.reads, text),
-            resolved(&shipped_kinds, text, &reference).expect("kinds are loaded"),
+            resolved(&shipped_kinds, text, reference.as_slice()).expect("kinds are loaded"),
             "a write of {text:?}"
         );
     }
@@ -331,7 +331,7 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
             .unwrap();
         assert_eq!(
             stored(&provisioned.reads, &text),
-            resolved(&shipped_kinds, &text, &reference).expect("kinds are loaded")
+            resolved(&shipped_kinds, &text, reference.as_slice()).expect("kinds are loaded")
         );
     }
     for (address, member) in [

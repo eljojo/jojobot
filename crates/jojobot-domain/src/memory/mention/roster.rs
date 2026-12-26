@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::{Attempt, handle_at, named};
-use crate::memory::{Entity, EntityId};
+use crate::memory::EntityId;
 
 #[cfg(test)]
 mod address_tests;

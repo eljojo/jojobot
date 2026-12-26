@@ -1,6 +1,7 @@
 //! Independent row-read oracle for the existing differential cases. Never served.
 
 use super::*;
+use crate::memory::Entity;
 
 /// The list of every thing the store holds, with the numbering markers and the numbered
 /// addresses these texts write: the answer the lookup by key is held to.
@@ -114,4 +115,9 @@ pub(super) fn numbered_addresses(
         }
     }
     found
+}
+
+/// Whether an id is a numbering marker or a numbered address this list added.
+fn is_synthetic(id: &EntityId) -> bool {
+    id.as_str().ends_with("/#") || crate::memory::numbered::numbered_handle(id).is_some()
 }

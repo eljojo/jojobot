@@ -1051,7 +1051,7 @@ impl Writes {
         self.run(async move {
             me.settled().await?;
             memory::validate_write_subject_in(&me.kinds()?, &id)?;
-            let (reason, _) =
+            let reason =
                 me.read(|state| mention::prepared_reason(state, Some(&reason), false))??;
             let at = me.clock().now();
             let request = ArchiveRequest {
@@ -1246,7 +1246,7 @@ impl Writes {
             let at = me.clock().now();
             let events = stamped(events, at, session.as_deref());
             me.commit(&events, at, handle_landed(&handle), None).await?;
-            me.read(|state| mention::rendered(&state.kind_set(), &stored, &Written(state)))
+            me.read(|state| mention::rendered(&state.kind_set(), &stored, &super::Written(state)))
         })
         .await
     }

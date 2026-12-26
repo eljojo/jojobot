@@ -530,7 +530,7 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
             if before.mail_mentions_settled {
                 text.to_owned()
             } else {
-                jojobot_domain::memory::mention::resolved(&kinds, text, &known)
+                jojobot_domain::memory::mention::resolved(&kinds, text, known.as_slice())
                     .expect("the legacy mention kinds are loaded")
             }
         };
@@ -1026,7 +1026,7 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
         assert_eq!(new.agent, old.agent);
         assert_eq!(
             new.focus,
-            mention::resolved(&kinds, old.focus.trim(), &known).unwrap()
+            mention::resolved(&kinds, old.focus.trim(), known.as_slice()).unwrap()
         );
         assert_eq!(new.started_at, old.started_at);
         assert_eq!(new.timezone, old.timezone);
@@ -1037,7 +1037,7 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
         assert_eq!(family::public_name(&state, &new.run), old.sid.as_deref());
         let mut expected = old.entries.clone();
         for entry in &mut expected {
-            entry.text = mention::resolved(&kinds, &entry.text, &known).unwrap();
+            entry.text = mention::resolved(&kinds, &entry.text, known.as_slice()).unwrap();
         }
         assert_eq!(new.entries, expected, "{}", old.card);
         if let Some(hash) = &old.key_hash {

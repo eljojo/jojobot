@@ -179,7 +179,7 @@ fn an_empty_store_set_turns_a_mention_into_a_refusal_rather_than_leaving_it_as_w
         mention::resolved(
             &kinds::KindSet::shipped(),
             "ask @person:milhouse about it",
-            &known
+            known.as_slice()
         ),
         Ok("ask @#k7h2mn about it".to_string()),
         "on a seeded set the mention resolves — the control",
@@ -189,7 +189,7 @@ fn an_empty_store_set_turns_a_mention_into_a_refusal_rather_than_leaving_it_as_w
         mention::resolved(
             &kinds::KindSet::new(Vec::new()),
             "ask @person:milhouse about it",
-            &known
+            known.as_slice()
         ),
         Err(KindsUnloaded),
         "on a set never seeded the same text is a refusal, not a silent no-op",
@@ -232,17 +232,15 @@ fn an_unloaded_set_refuses_a_reason_that_names_a_mention_rather_than_keeping_its
         })
         .expect("over a loaded set a reason that names nothing known is kept as written");
     assert_eq!(
-        loaded.0.as_deref(),
+        loaded.as_deref(),
         Some(reason),
         "the control: a handle the State does not hold stays the words typed"
     );
 
-    let refused = runtime
-        .block_on(async {
-            reads_over(State::default())
-                .at(|state| mention::prepared_reason(state, Some(reason), false))?
-        })
-        .map(|(stored, _)| stored);
+    let refused = runtime.block_on(async {
+        reads_over(State::default())
+            .at(|state| mention::prepared_reason(state, Some(reason), false))?
+    });
     assert!(
         matches!(
             refused,

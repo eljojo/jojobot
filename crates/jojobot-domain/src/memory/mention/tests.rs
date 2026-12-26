@@ -343,7 +343,7 @@ fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
             &kinds::KindSet::shipped(),
             "saw @person:milhouse",
             None,
-            &known
+            known.as_slice()
         )
         .is_none()
     );
@@ -352,7 +352,7 @@ fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
             &kinds::KindSet::shipped(),
             "`@person:ralph` in code",
             None,
-            &known
+            known.as_slice()
         )
         .is_none()
     );
@@ -361,7 +361,7 @@ fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
             &kinds::KindSet::shipped(),
             "plain",
             Some("saw @person:ralph"),
-            &known
+            known.as_slice()
         )
         .map(|e| match e {
             super::super::MemoryError::UnknownEntity { attempted, .. } => attempted,
@@ -370,10 +370,21 @@ fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
         Some("person:ralph".to_string()),
     );
     assert!(
-        refusal_for_words(&kinds::KindSet::shipped(), "copied @#k7h2mn", None, &known).is_none()
+        refusal_for_words(
+            &kinds::KindSet::shipped(),
+            "copied @#k7h2mn",
+            None,
+            known.as_slice()
+        )
+        .is_none()
     );
     assert!(matches!(
-        refusal_for_words(&kinds::KindSet::shipped(), "forged @#dead1", None, &known),
+        refusal_for_words(
+            &kinds::KindSet::shipped(),
+            "forged @#dead1",
+            None,
+            known.as_slice()
+        ),
         Some(super::super::MemoryError::InvalidFact(_))
     ));
 }
@@ -444,7 +455,7 @@ fn a_handle_in_a_saved_expression_follows_the_thing_it_names() {
     let known = Vec::from([thing("person:milhouse", Some("k7h2mn"))]);
     let saved = bound_expression(
         r#"owner = person:milhouse && status in (now, "person:milhouse") && due < 2026-11-01"#,
-        &known,
+        known.as_slice(),
     )
     .expect("a handle that exists binds");
     assert_eq!(
@@ -452,7 +463,7 @@ fn a_handle_in_a_saved_expression_follows_the_thing_it_names() {
         r#"owner = @#k7h2mn && status in (now, "@#k7h2mn") && due < 2026-11-01"#,
     );
     assert_eq!(
-        unbound_expression(&saved, &known),
+        unbound_expression(&saved, known.as_slice()),
         r#"owner = person:milhouse && status in (now, "person:milhouse") && due < 2026-11-01"#,
     );
     assert_eq!(
@@ -479,17 +490,20 @@ fn a_saved_expression_binds_only_what_exists() {
         "owner = milhouse",
         "done",
     ] {
-        assert_eq!(bound_expression(kept, &known).expect("it binds"), kept);
+        assert_eq!(
+            bound_expression(kept, known.as_slice()).expect("it binds"),
+            kept
+        );
     }
     assert!(
         matches!(
-            bound_expression("owner = person:ralph", &known),
+            bound_expression("owner = person:ralph", known.as_slice()),
             Err(MemoryError::UnknownEntity { attempted, .. }) if attempted == "person:ralph"
         ),
         "a handle that names nothing is refused with candidates"
     );
     assert!(matches!(
-        bound_expression("owner = ", &known),
+        bound_expression("owner = ", known.as_slice()),
         Err(MemoryError::InvalidQuery(_))
     ));
 }

@@ -15,7 +15,6 @@ use crate::mailbox::{
     Acting, Delivered, Delivery, Guarded, Mailbox, MailboxError, MailboxName, Message,
     MessageEvent, MessageId, MessageState, NewMessage, OwnerLookup, Quarantined, TakenBy,
 };
-use crate::memory::mention::Named as _;
 use crate::memory::{EntityId, mention};
 use crate::request::json_text;
 

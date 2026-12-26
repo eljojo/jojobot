@@ -863,30 +863,6 @@ pub(crate) fn holds_an_expression(key: &str, declared: &[super::types::DeclaredT
         .any(|f| f.holds == super::types::ValueType::Expression)
 }
 
-/// **The strings of a fact a reader is served rendered**: its words, the reason an
-/// archive records, and the value of each key declared to hold an expression.
-pub(crate) fn fact_texts<'a>(
-    fact: &'a super::Fact,
-    declared: &[super::types::DeclaredType],
-) -> Vec<&'a str> {
-    let mut texts = vec![fact.content.as_str()];
-    texts.extend(fact.details.as_deref());
-    texts.extend(field_texts(&fact.fields, declared));
-    texts
-}
-
-/// The values of the fields a render reads: the archive reason, and each expression.
-pub(crate) fn field_texts<'a>(
-    fields: &'a std::collections::BTreeMap<String, String>,
-    declared: &[super::types::DeclaredType],
-) -> Vec<&'a str> {
-    fields
-        .iter()
-        .filter(|(key, _)| *key == super::ARCHIVE_REASON || holds_an_expression(key, declared))
-        .map(|(_, value)| value.as_str())
-        .collect()
-}
-
 /// **A claim's text as a reader is served it**: its words rendered, and its fields.
 /// The one rendering, shared by the layer over a store and by the claims State's
 /// reads, so the two cannot serve a claim differently.
