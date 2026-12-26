@@ -50,7 +50,7 @@ pub use limits::{
     BootFloor, BootSize, ClaimSize, Measures, PURPOSE_FILING_MAX, refuses_boot, widest_stamp,
 };
 pub use merge::{MergePlan, MergeRequest, merge_staged_events, prepare_merge};
-pub use patch::{PatchRequest, prepare_after_edit, prepare_patch, prepare_patch_sized};
+pub use patch::{PatchRequest, prepare_patch, prepare_patch_sized};
 pub use rename::{RenameInputs, RenameRequest, prepare_rename};
 pub use withdraw::{prepare_account_after_edit, retraction_account};
 

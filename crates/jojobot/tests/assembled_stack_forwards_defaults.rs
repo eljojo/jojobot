@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use jiff::civil::date;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::{EntityId, FactStatus, NewEntity};
+use jojobot_domain::memory::{EntityId, NewEntity};
 
 fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs

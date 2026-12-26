@@ -355,26 +355,6 @@ async fn two_merges_under_one_request_id_leave_one_event_over_the_log() {
     assert_eq!(world.reads.merge_events(Some(&survivor)).len(), 2);
 }
 
-/// A claim that carries a field, so a rollback has a retained field and a version to put back.
-async fn say_with_a_field(
-    world: &LogHarness,
-    about: &EntityId,
-    what: &str,
-) -> jojobot_domain::memory::FactAddress {
-    world
-        .writes
-        .capture(
-            first_claim_about(about, what)
-                .with_fields([("colour".into(), "red".into())].into())
-                .with_sets(["colour".into()].into()),
-        )
-        .await
-        .expect("capture")
-        .written()
-        .expect("not blocked")
-        .address()
-}
-
 /// **An edit with a claim whose request id was spent leaves no claim, and no drop of a
 /// thought.** The first edit lands under the id; the second, under the same id, is a conflict
 /// that leaves the roster, the claims, the fields and every history as they were; a fresh
@@ -499,14 +479,13 @@ async fn leaves_to_keep(
 }
 
 /// **A composite refused at its companion claim leaves the claims State as it was**, in each
-/// act the log offers with a companion: a creation with its first claim, an entity edit and a
-/// retraction. The companion is refused for a line break. **Paired**: the same act with a clean
+/// act the log offers with a companion: a creation with its first claim and an entity edit.
+/// The companion is refused for a line break. **Paired**: the same act with a clean
 /// companion lands and moves the State, so the equality is a refusal and not an act that never
 /// ran. The log has no edit of a claim with a companion claim, so that act of the fake has no
 /// form here.
 #[tokio::test]
 async fn every_refused_composite_leaves_the_whole_log_and_the_claims_state_as_it_was() {
-    let bot = EntityId("bot:sigma".to_string());
     let bad = |subject: &EntityId| first_claim_about(subject, "noted\nover two lines");
     let good = |subject: &EntityId| first_claim_about(subject, "noted in one line");
 

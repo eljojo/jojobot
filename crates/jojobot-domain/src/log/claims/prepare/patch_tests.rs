@@ -361,7 +361,7 @@ fn the_act(state: &State, edit: FactPatch, address: &str) -> Result<Vec<ClaimEve
     let edited = prepare_patch(state, &[], &request(address, edit))?;
     let mut thought = super::tests::request("bot:alpha");
     thought.edge = Some((EdgeShape::Connection, "bot:alpha".into()));
-    super::prepare_after_edit(state, &[], &edited, &Actor::Operator, None, at, &thought)
+    super::patch::prepare_after_edit(state, &[], &edited, &Actor::Operator, None, at, &thought)
 }
 
 /// **A thought archived by the edit frees its seat for the thought beside it.**

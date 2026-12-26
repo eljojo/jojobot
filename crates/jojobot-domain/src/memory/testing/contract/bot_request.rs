@@ -97,5 +97,6 @@ pub async fn a_retraction_under_a_former_handle_carries_its_generation_claim(sto
     );
     let fold = store.fields(&renamed).await.expect("readable");
     assert_eq!(fold.get(DESIRED).map(String::as_str), Some("running"));
-    assert_eq!(fold.get(GENERATION).map(String::as_str), Some("1"));
+    // The spec changed back, so jojobot issues the next number and never an earlier one.
+    assert_eq!(fold.get(GENERATION).map(String::as_str), Some("3"));
 }
