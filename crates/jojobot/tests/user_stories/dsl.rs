@@ -545,6 +545,13 @@ impl Story {
             .expect("the story serves the log ledger")
     }
 
+    /// **The log this story's server writes**, for what no verb can put there: a batch
+    /// another build wrote.
+    pub fn log(&self) -> jojobot_domain::log::testing::InMemoryLog {
+        let World::Log(log) = self.world.clone();
+        log
+    }
+
     /// **The next commit of the part called `part` fails once and stores
     /// nothing**, as a store that stops between two parts of one write. The part
     /// before it stands.

@@ -533,3 +533,39 @@ async fn a_repeat_replays_no_beat_and_no_accounting() {
     );
     assert_ne!(after_fresh, still, "a new write moves the beat's count");
 }
+
+/// **A spent id is not replayed once the log holds a claim this server cannot read**: the
+/// repeat is turned back and writes nothing.
+#[tokio::test]
+async fn a_spent_id_is_not_replayed_once_a_claim_cannot_be_read() {
+    use jojobot_domain::log::{BatchId, LogStore, Position, SealedBatch};
+
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("person:milhouse", "Milhouse").await;
+    s.call("capture", capture("wears glasses", "r1")).await;
+
+    let log = story.log();
+    let head = log
+        .read_from(Position(0), 4096)
+        .await
+        .expect("the log reads")
+        .last()
+        .expect("the story wrote")
+        .range()
+        .last;
+    let newer = SealedBatch::seal(
+        BatchId("a-newer-writer".into()),
+        head,
+        jiff::Timestamp::now(),
+        1,
+        vec![br#"{"event_kind":"ClaimsSomethingNew"}"#.to_vec()],
+    )
+    .expect("a batch");
+    log.append(head, &newer).await.expect("the batch appends");
+    // The server learns of the batch at its next write, which the moved head turns back.
+    s.refused("capture", capture("owns a radio", "r2")).await;
+
+    let repeat = s.refused("capture", capture("wears glasses", "r1")).await;
+    assert!(repeat.json().get("repeat").is_none(), "{}", repeat.raw());
+    repeat.says("request ids");
+}

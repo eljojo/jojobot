@@ -1070,3 +1070,31 @@ async fn an_entity_edit_that_ends_what_is_owed_is_written_whole_by_sending_it_ag
     assert_eq!(third["repeat"], true, "{third}");
     assert!(third.get("parts_already_written").is_none(), "{third}");
 }
+
+/// **An id belongs to the bot that sent it, also while its call is half written**: another
+/// bot's call under the same id is a first call, and the first bot still finishes its own.
+#[tokio::test]
+async fn another_bot_reusing_an_id_leaves_a_half_written_call_to_its_owner() {
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
+    gamma.add("bot:delta", "Delta").await;
+    let delta = story.as_bot("bot:delta").await;
+    gamma.journal("opened the run").await;
+    delta.journal("opened the run").await;
+    let args = |entry: &str| json!({ "entry": entry, "focus": entry, "request_id": "shared-1" });
+
+    story.fails_the_next_commit_of("focus");
+    gamma.refused("journal", args("found the cause")).await;
+
+    let other = delta.call("journal", args("wrote the fix")).await.json();
+    assert!(other.get("repeat").is_none(), "{other}");
+    assert!(other.get("parts_already_written").is_none(), "{other}");
+    assert_eq!(other["focus"], "wrote the fix", "{other}");
+
+    let finished = gamma.call("journal", args("found the cause")).await.json();
+    assert_eq!(
+        finished["parts_already_written"],
+        json!(["entry"]),
+        "{finished}"
+    );
+    assert_eq!(finished["focus"], "found the cause", "{finished}");
+}
