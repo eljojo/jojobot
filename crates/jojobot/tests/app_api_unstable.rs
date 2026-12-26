@@ -1817,10 +1817,10 @@ async fn unstable_a_recall_of_an_unknown_handle_names_no_near_handle() {
     );
 }
 
-/// **An app reads fifty objects unless it names a number, at least one and at most two
-/// hundred**, and every object it did not get is counted.
+/// **An app reads fifty objects unless it names a number, and at most two hundred**, and every
+/// object it did not get is counted. A page of zero is refused.
 #[tokio::test]
-async fn unstable_a_recall_serves_a_page_between_one_and_two_hundred_and_counts_the_rest() {
+async fn unstable_a_recall_serves_at_most_two_hundred_objects_counts_the_rest_and_refuses_zero() {
     let (app, token) = reader();
     let served = serve(vec![app], Registry::shipped()).await;
     for n in 0..201 {
@@ -1833,13 +1833,7 @@ async fn unstable_a_recall_serves_a_page_between_one_and_two_hundred_and_counts_
         .await;
     }
 
-    for (limit, shown) in [
-        (None, 50),
-        (Some(0), 1),
-        (Some(7), 7),
-        (Some(200), 200),
-        (Some(500), 200),
-    ] {
+    for (limit, shown) in [(None, 50), (Some(7), 7), (Some(200), 200), (Some(500), 200)] {
         let mut asked = json!({"kind": "work", "where": "status = next"});
         if let Some(limit) = limit {
             asked["limit"] = json!(limit);
@@ -1858,6 +1852,17 @@ async fn unstable_a_recall_serves_a_page_between_one_and_two_hundred_and_counts_
             "{limit:?}"
         );
     }
+
+    let (status, refused) = call(
+        &served,
+        &token,
+        "recall",
+        json!({"kind": "work", "where": "status = next", "limit": 0}),
+    )
+    .await;
+    assert_eq!(status, 409, "{refused}");
+    assert_eq!(refused["refused"]["status"], "blocked", "{refused}");
+    assert!(refused.to_string().contains("limit"), "{refused}");
 }
 
 /// **The view may be named with its `view:` prefix**, and it answers as the bare name does.
