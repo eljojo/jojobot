@@ -111,6 +111,40 @@ fn acting() -> Acting<'static> {
     Acting::anyone_anytime()
 }
 
+#[tokio::test]
+async fn mail_search_sorts_only_candidates_that_can_enter_the_page() {
+    let board = Board::new().await;
+    let mut posted = Vec::new();
+    for _ in 0..160 {
+        posted.push(board.post("gizmo report built owed").await.id);
+    }
+    let query = SearchQuery {
+        asked_by: Some(EntityId("bot:alpha".into())),
+        limit: 2,
+        ..mail_fixtures::asking_everywhere("gizmo report built owed")
+    };
+    // Fill the index before observing the collector's work.
+    board.search.search_page(&query).await.unwrap();
+    distinct::SORTED.with(|count| count.set(0));
+    let page = board.search.search_page(&query).await.unwrap();
+    let sorted = distinct::SORTED.with(std::cell::Cell::get);
+    let ids: Vec<_> = page
+        .hits
+        .iter()
+        .filter_map(|hit| match hit {
+            Hit::Message { message, .. } => Some(message.id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, posted[..2]);
+    assert_eq!(page.total, 160);
+    assert!(sorted > 0, "the collector was measured");
+    assert!(
+        sorted <= candidate_depth(2) * 2,
+        "sorted {sorted} candidates"
+    );
+}
+
 /// **A post writes no document, the next search writes one, and a search after it none.** A
 /// delivery and a retirement write none either: the hit carries the state the State holds.
 #[tokio::test]

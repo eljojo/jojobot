@@ -8,6 +8,11 @@ use tantivy::{DocAddress, DocId, SegmentReader, TantivyError};
 type Rank = relevance::Rank;
 type Winner = (Rank, DocAddress, Option<String>);
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static SORTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) struct Page<F> {
     pub limit: usize,
     pub score: F,
@@ -22,6 +27,14 @@ pub(super) struct State {
 
 impl State {
     fn keep(&mut self, winner: Winner, limit: usize) {
+        if self.winners.len() >= limit
+            && self
+                .winners
+                .last()
+                .is_some_and(|last| order(last, &winner).is_le())
+        {
+            return;
+        }
         if let Some(key) = &winner.2
             && let Some(at) = self
                 .winners
@@ -34,6 +47,8 @@ impl State {
             self.winners.remove(at);
         }
         self.winners.push(winner);
+        #[cfg(test)]
+        SORTED.with(|count| count.set(count.get() + 1));
         self.winners.sort_unstable_by(order);
         self.winners.truncate(limit);
     }
