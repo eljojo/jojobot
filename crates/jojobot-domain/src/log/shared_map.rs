@@ -5,7 +5,8 @@
 //! only the nodes on the path to it.
 
 use std::collections::BTreeMap;
-use std::ops::{Deref, DerefMut};
+use std::ops::{Deref, DerefMut, Index, IndexMut};
+use std::sync::Arc;
 
 use imbl::OrdMap;
 
@@ -227,28 +228,42 @@ impl<T: Ord + Clone + schemars::JsonSchema> schemars::JsonSchema for SharedSet<T
 }
 
 /// A history whose copies share chunks and keep the stored sequence shape.
+///
+/// Each element sits behind its own pointer. The library reserves a whole chunk for a list
+/// of large elements, and keeps a few pointers inside the list itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SharedList<T: Clone>(imbl::Vector<T>);
+pub struct SharedList<T: Clone>(imbl::Vector<Arc<T>>);
 
 impl<T: Clone> Default for SharedList<T> {
     fn default() -> Self {
         Self(imbl::Vector::new())
     }
 }
-impl<T: Clone> Deref for SharedList<T> {
-    type Target = imbl::Vector<T>;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-impl<T: Clone> DerefMut for SharedList<T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
 impl<T: Clone> SharedList<T> {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn get(&self, at: usize) -> Option<&T> {
+        self.0.get(at).map(|value| &**value)
+    }
+    pub fn first(&self) -> Option<&T> {
+        self.get(0)
+    }
+    pub fn last(&self) -> Option<&T> {
+        self.0.last().map(|value| &**value)
+    }
+    pub fn iter(&self) -> <&Self as IntoIterator>::IntoIter {
+        self.into_iter()
+    }
+    /// Copies each element it hands out that another copy of the list still holds.
+    pub fn iter_mut(&mut self) -> <&mut Self as IntoIterator>::IntoIter {
+        self.into_iter()
+    }
     pub(crate) fn push(&mut self, value: T) {
-        self.0.push_back(value);
+        self.0.push_back(Arc::new(value));
     }
     pub(crate) fn sort_by_key<K: Ord>(&mut self, mut key: impl FnMut(&T) -> K) {
         // A merge keeps the survivor first when two writes have the same ordinal.
@@ -267,30 +282,48 @@ impl<T: Clone> SharedList<T> {
         }
     }
 }
+impl<T: Clone> Index<usize> for SharedList<T> {
+    type Output = T;
+    fn index(&self, at: usize) -> &T {
+        &self.0[at]
+    }
+}
+impl<T: Clone> IndexMut<usize> for SharedList<T> {
+    fn index_mut(&mut self, at: usize) -> &mut T {
+        Arc::make_mut(&mut self.0[at])
+    }
+}
 impl<T: Clone> FromIterator<T> for SharedList<T> {
     fn from_iter<I: IntoIterator<Item = T>>(entries: I) -> Self {
-        Self(entries.into_iter().collect())
+        Self(entries.into_iter().map(Arc::new).collect())
     }
 }
 impl<T: Clone> IntoIterator for SharedList<T> {
     type Item = T;
-    type IntoIter = <imbl::Vector<T> as IntoIterator>::IntoIter;
+    type IntoIter =
+        std::iter::Map<<imbl::Vector<Arc<T>> as IntoIterator>::IntoIter, fn(Arc<T>) -> T>;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
+        self.0.into_iter().map(Arc::unwrap_or_clone)
     }
 }
 impl<'a, T: Clone> IntoIterator for &'a SharedList<T> {
     type Item = &'a T;
-    type IntoIter = <&'a imbl::Vector<T> as IntoIterator>::IntoIter;
+    type IntoIter = std::iter::Map<
+        <&'a imbl::Vector<Arc<T>> as IntoIterator>::IntoIter,
+        fn(&'a Arc<T>) -> &'a T,
+    >;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
+        self.0.iter().map(|value| &**value)
     }
 }
 impl<'a, T: Clone> IntoIterator for &'a mut SharedList<T> {
     type Item = &'a mut T;
-    type IntoIter = <&'a mut imbl::Vector<T> as IntoIterator>::IntoIter;
+    type IntoIter = std::iter::Map<
+        <&'a mut imbl::Vector<Arc<T>> as IntoIterator>::IntoIter,
+        fn(&'a mut Arc<T>) -> &'a mut T,
+    >;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter_mut()
+        self.0.iter_mut().map(Arc::make_mut)
     }
 }
 impl<T: Clone + serde::Serialize> serde::Serialize for SharedList<T> {
@@ -382,9 +415,9 @@ mod list_tests {
         COPIES.store(0, Ordering::Relaxed);
         let mut changed = original.clone();
         changed.push(Counted(4096));
+        assert_eq!(COPIES.load(Ordering::Relaxed), 0, "adding copies no record");
         changed[0] = Counted(4097);
-        let copied = COPIES.load(Ordering::Relaxed);
-        assert!(copied < 512, "copied {copied} entries for two changes");
+        assert_eq!(COPIES.load(Ordering::Relaxed), 1, "a change copies its own");
         assert_eq!(original.len(), 4096);
         assert_eq!(original[0], Counted(0));
         assert_eq!(changed.len(), 4097);
