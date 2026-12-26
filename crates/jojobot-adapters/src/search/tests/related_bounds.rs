@@ -38,7 +38,7 @@ async fn booted() -> crate::testing::log_harness::LogHarness {
 /// word that two others hold. The other things holding the rarest words refer
 /// to the subject, so they are joined already and are not offered.
 fn ask_with(rarest: usize) -> Vec<String> {
-    const WORDS: [&str; 8] = [
+    const WORDS: [&str; 9] = [
         "axolotl",
         "bassoon",
         "crumpet",
@@ -47,6 +47,7 @@ fn ask_with(rarest: usize) -> Vec<String> {
         "fjord",
         "gazebo",
         "haddock",
+        "iguana",
     ];
     let words = &WORDS[..rarest];
     let said = format!("{} zeppelin", words.join(" "));
@@ -69,17 +70,17 @@ fn ask_with(rarest: usize) -> Vec<String> {
     offered(scans)
 }
 
-/// **The subject's eight rarest words are asked for.** A ninth word, less rare
-/// than the other eight, finds nothing. With one rarer word fewer it is asked
+/// **The subject's nine rarest words are asked for.** A tenth word, less rare
+/// than the other nine, finds nothing. With one rarer word fewer it is asked
 /// for and both things that hold it are offered.
 #[tokio::test]
-async fn a_ninth_rare_word_is_not_asked_for() {
+async fn a_tenth_rare_word_is_not_asked_for() {
     let _booted = booted().await;
 
-    assert_eq!(ask_with(8), Vec::<String>::new());
-    let mut with_seven = ask_with(7);
-    with_seven.sort();
-    assert_eq!(with_seven, ["person:beta", "person:gamma"]);
+    assert_eq!(ask_with(9), Vec::<String>::new());
+    let mut with_eight = ask_with(8);
+    with_eight.sort();
+    assert_eq!(with_eight, ["person:beta", "person:gamma"]);
 }
 
 /// **Three things are offered, each once.** Four things share rare words with
@@ -117,17 +118,17 @@ async fn three_different_things_are_offered() {
 }
 
 /// **A link the subject's own claim draws already joins the two**: an edge, a
-/// handle mentioned in its words. The same pair with no link is offered.
+/// ref. The same pair with no link is offered.
 #[tokio::test]
 async fn a_thing_the_subject_links_is_not_offered() {
     let _booted = booted().await;
     let mut wrong = Vec::new();
-    for (how, expected) in [("unlinked", 1), ("edge", 0), ("mention", 0)] {
+    for (how, expected) in [("unlinked", 1), ("edge", 0), ("ref", 0)] {
         let other = EntityId("person:alpha".into());
         let mut own = fact(FAIR, "f1", "certificate", date(2026, 4, 1));
         match how {
             "edge" => own.edge = Some(Edge::new(EdgeShape::About, other.clone())),
-            "mention" => own.content = "certificate for @person:alpha".into(),
+            "ref" => own.refs = vec![other.clone()],
             _ => {}
         }
         let offered = offered(vec![

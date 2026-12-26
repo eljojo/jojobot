@@ -1275,6 +1275,7 @@ fn finds(index: &FullTextIndex, bot: &str, needle: &str) -> bool {
         .any(|h| matches!(h, Hit::Session { .. }))
 }
 
+mod current_words;
 mod derivation_after_rename;
 mod edge_target;
 mod ranked_cut;

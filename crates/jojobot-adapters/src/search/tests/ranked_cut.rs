@@ -71,30 +71,25 @@ async fn a_near_tie_is_settled_by_the_day_only_inside_the_candidate_cut() {
     assert_ne!(one_hit_over(13).0, "newest");
 }
 
-/// **Runs that say the same thing are one candidate**, so twenty copies of a
-/// passage do not push a different one out of a page of two, whose cut is
-/// sixteen candidates. The total counts the two passages.
+/// **The lines of one run that say the same thing are one candidate**, so
+/// twenty copies of a line do not push a different one out of a page of two,
+/// whose cut is sixteen candidates. The total counts the two passages.
 #[tokio::test]
 async fn repeated_run_passages_count_once_before_the_cut() {
     let _booted = booted().await;
     let index = index_of(Vec::new());
-    let mut worked: Vec<Told> = (0..20)
-        .map(|at| {
-            run(
-                &format!("s-{at:02}"),
-                "bot:gamma",
-                "the kiln slice",
-                "the damper is hand-cut",
-            )
-        })
+    let ids: Vec<String> = (0..20).map(|at| format!("e{at:02}")).collect();
+    let mut beats: Vec<(&str, &str)> = ids
+        .iter()
+        .map(|id| (id.as_str(), "the damper is hand-cut"))
         .collect();
-    worked.push(run(
-        "s-spare",
-        "bot:gamma",
-        "the kiln slice",
+    beats.push((
+        "spare",
         "a spare damper arrived last spring, after a long argument about the flue",
     ));
-    index.runs(&worked).expect("the runs are taken in");
+    index
+        .runs(&[run_of("s-gamma", "bot:gamma", &beats)])
+        .expect("the run is taken in");
 
     let page = index
         .search_page(&SearchQuery {

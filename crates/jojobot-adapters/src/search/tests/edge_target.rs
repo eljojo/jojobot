@@ -2,6 +2,7 @@
 //! a fold of that thing. The claim sits on another thing and names the target in
 //! no word and no field.
 
+use jojobot_domain::memory::NewFact;
 use jojobot_domain::testing::*;
 
 use super::*;
@@ -97,7 +98,7 @@ async fn assert_found_only_under(
             }
         }
         assert_eq!(
-            about(retrieval, text, Some(EdgeShape::Location), current).await,
+            about(retrieval, text, Some(EdgeShape::Connection), current).await,
             none,
             "the wrong shape, {text:?} {current:?}"
         );
