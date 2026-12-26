@@ -3666,14 +3666,16 @@ async fn walk_past(
     } else {
         // **Whose records are needed.** A walk cannot know where it will go, and a
         // filter over records cannot choose objects without reading theirs — both
-        // need all of them. Everything else needs only what it named.
+        // need all of them. Everything else needs only what it named, and so does a
+        // filter beside a named thing, whose claims are all on its own page.
         //
         // **`candidates`, when the caller already resolved one, is the whole of
         // this answer** — it does not merely add to `everyones`, it replaces the
         // question. A caller handing in a candidate set already paid the cost
         // `everyones` exists to avoid asking again; reopening the full list here
         // would spend it a second time.
-        let everyones = query.follow.is_some() || select.filters_facts();
+        let everyones =
+            query.follow.is_some() || (select.filters_facts() && resolved_subject.is_none());
         // **A decision read by itself needs the keys and words of the decision that
         // replaced it**, because the read says what replaced it. `replaces` accepts any
         // decision, so the replacement need not sit beside it: it is found by the key
