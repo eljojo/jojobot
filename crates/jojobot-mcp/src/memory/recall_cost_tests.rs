@@ -677,12 +677,10 @@ async fn a_list_plan_reads_no_document_of_a_thing_that_owes_nothing() {
 
     let body = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                subject: Some(numbered("list", "epsilon", 0)),
-                sid: Some(sid),
-                reship: Some(true),
-                ..RecallArgs::default()
-            }))
+            .call(
+                "recall",
+                json!({"subject": numbered("list", "epsilon", 0), "sid": sid, "reship": true}),
+            )
             .await
             .expect("the plan answers"),
     );
@@ -720,23 +718,78 @@ async fn a_record_filter_on_a_named_thing_reads_no_other_document() {
 
     let body = json_of(
         &jojobot
-            .recall(Parameters(RecallArgs {
-                subject: Some(world.subject.clone()),
-                fields: Some(vec![KeyFilterArgs {
-                    key: Some("purpose".into()),
-                    value: Some("hand-off".into()),
-                    compare: None,
-                    scope: Some("record".into()),
-                }]),
-                facts: Some(true),
-                sid: Some(sid),
-                reship: Some(true),
-                ..RecallArgs::default()
-            }))
+            .call(
+                "recall",
+                json!({
+                    "subject": world.subject.clone(),
+                    "fields": [{"key": "purpose", "value": "hand-off", "scope": "record"}],
+                    "facts": true,
+                    "sid": sid,
+                    "reship": true,
+                }),
+            )
             .await
             .expect("the filtered read answers"),
     );
 
     assert!(body.to_string().contains("Gizmo hand-off note"), "{body}");
     assert_eq!(read.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+/// A walk over every piece of work, which reads the whole selection.
+fn walk_of_the_work(sid: &str, offset: Option<u32>) -> serde_json::Value {
+    json!({
+        "kind": "work",
+        // No work draws a location edge, so no object carries anything
+        // reached, which would be served whole whatever the session holds.
+        "follow": {"shape": "location"},
+        "offset": offset,
+        "sid": sid,
+    })
+}
+
+/// **A page past the last object is not an empty selection**: it says it is past
+/// the end, and does not say what it looked through.
+#[tokio::test]
+async fn a_walk_read_past_its_end_is_not_answered_as_an_empty_selection() {
+    let memory = Served::plain();
+    let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let sid = writing_as(&jojobot);
+    seed(&memory, 8).await;
+
+    let body = json_of(
+        &jojobot
+            .call("recall", walk_of_the_work(&sid, Some(10_000)))
+            .await
+            .expect("the walk answers"),
+    );
+
+    assert!(body["past_the_end"].is_string(), "{body}");
+    assert!(body.get("searched").is_none(), "{body}");
+}
+
+/// **A page holds more of what the session already holds**, which is served as
+/// its handle alone.
+#[tokio::test]
+async fn a_walk_read_again_serves_more_things_to_a_page() {
+    let memory = Served::plain();
+    let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let sid = writing_as(&jojobot);
+    seed(&memory, 512).await;
+    let page = async || {
+        let answer = jojobot
+            .call("recall", walk_of_the_work(&sid, None))
+            .await
+            .expect("the walk answers");
+        // Delivered as the surface delivers it, which is what records it as held.
+        let body = crate::harness::delivered(&jojobot, answer, Some(&sid), "recall").await;
+        body["objects"].as_array().expect("objects").len()
+    };
+
+    let first = page().await;
+    let again = page().await;
+
+    // By a quarter: a window read for whole things holds only the one or two
+    // past its page.
+    assert!(again > first + first / 4, "{first} then {again}");
 }

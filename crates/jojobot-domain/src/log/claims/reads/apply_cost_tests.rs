@@ -518,4 +518,12 @@ async fn fields_from_apply_restricted_recall_visits_ten_and_sorts_the_head() {
         format!("{:?}", answer.objects) == format!("{:?}", &reference.objects[2..5]),
         "the window differs from the whole read"
     );
+    let rest = [&reference.objects[..2], &reference.objects[5..]].concat();
+    let handles = |objects: &[graph::Object]| -> Vec<_> {
+        objects
+            .iter()
+            .map(|object| object.entity.id.clone())
+            .collect()
+    };
+    assert_eq!(handles(&answer.uncut), handles(&rest));
 }

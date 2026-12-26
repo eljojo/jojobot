@@ -1897,6 +1897,10 @@ pub struct Selected {
     /// were not read, because the window's room was spent before them. Zero
     /// unless [`walk_in_window`] read a window.
     pub left_over: usize,
+    /// **The selected objects a window left out of a read that had read them**,
+    /// for what an answer says of the whole selection. Empty where the window
+    /// cut the read itself, under an order or an index-decided selection.
+    pub uncut: Vec<Object>,
 }
 
 impl Selected {
@@ -2004,6 +2008,7 @@ fn resolve_keys(
         skipped: 0,
         subject_children: None,
         left_over: 0,
+        uncut: Vec::new(),
     })
 }
 
@@ -3834,7 +3839,7 @@ async fn walk_past(
     for object in found
         .objects
         .iter_mut()
-        .filter(|object| window.is_none() && !dropped_ids.contains(&object.entity.id))
+        .filter(|object| !shells_only && !dropped_ids.contains(&object.entity.id))
     {
         fill_revision_counts(store, object).await;
         fill_ages(store, object).await;
@@ -3868,7 +3873,7 @@ async fn walk_past(
             passed += 1;
             let mut object = if shells_only {
                 let doc = read_doc(store, &candidates[at].entity, query, &mut reading).await?;
-                let Some(object) = resolve_keys(
+                let Some(mut object) = resolve_keys(
                     kinds,
                     std::slice::from_ref(&doc),
                     &declarations,
@@ -3880,12 +3885,12 @@ async fn walk_past(
                 .pop() else {
                     continue;
                 };
+                fill_revision_counts(store, &mut object).await;
+                fill_ages(store, &mut object).await;
                 object
             } else {
                 candidates[at].clone()
             };
-            fill_revision_counts(store, &mut object).await;
-            fill_ages(store, &mut object).await;
             reading.fill(&mut object);
             let last = room.takes((window.size_of)(&object));
             found.objects.push(object);
@@ -3898,6 +3903,10 @@ async fn walk_past(
         }
         found.skipped = skipped;
         found.left_over = total - passed;
+        if !shells_only && query.select.order.is_none() {
+            found.uncut = candidates;
+            found.uncut.drain(skipped..passed);
+        }
     }
     found.subject_children = fill_children(
         store,

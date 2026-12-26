@@ -1206,6 +1206,14 @@ struct Held {
     any_field: bool,
 }
 
+/// Whether the session holds `object`, a claim of it or anything walked from it.
+fn holds_any(object: &graph::Object, received: &std::collections::HashSet<String>) -> bool {
+    !received.is_empty()
+        && (received.contains(&object.entity.id.to_string())
+            || (object.facts.iter()).any(|fact| received.contains(&fact.address().to_string()))
+            || (object.connected.iter()).any(|reached| holds_any(reached, received)))
+}
+
 /// Read [`Held`] off `objects` and what was walked from them.
 fn held_by(objects: &[graph::Object], narrowing: KeyNarrowing<'_>, into: &mut Held) {
     for object in objects {
@@ -2439,7 +2447,23 @@ impl Jojobot {
         let marks = args.review_marks.unwrap_or(false);
         let listed =
             |fact: &jojobot_domain::memory::Fact| view_run::visible_fact(fact, marks, marks);
+        // What the session holds is served as its handle, so it costs a page that
+        // much at least.
+        let received: std::collections::HashSet<String> = caller
+            .as_ref()
+            .filter(|_| args.reship != Some(true))
+            .map(|caller| self.registry.held_by(caller.sid.as_str()))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(what, _)| match what {
+                crate::seen::Held::Entity(name) | crate::seen::Held::Claim(name) => Some(name),
+                crate::seen::Held::Message(_) => None,
+            })
+            .collect();
         let floor = |object: &graph::Object| -> usize {
+            if holds_any(object, &received) {
+                return object.entity.id.to_string().len();
+            }
             // **A floor, so it measures what the page serves**: without the marks
             // the listing leaves out and the notes the page says once.
             let unmarked = (!object.facts.iter().all(listed)).then(|| {
@@ -2518,6 +2542,7 @@ impl Jojobot {
             skipped: walked_past,
             subject_children,
             left_over: walked_left,
+            mut uncut,
         } = match view_run::select(
             &self.reads,
             &projected_docs,
@@ -2549,6 +2574,16 @@ impl Jojobot {
             &found,
             &query,
         ));
+        // Damage in what the window left out is named too.
+        unreadable.extend(graph::take_unreadable(&mut uncut, &unreadable_scans));
+        unreadable.extend(graph::unreadable_left_over(
+            &unreadable_scans,
+            &unreadable_parents,
+            &unreadable,
+            &uncut,
+            &query,
+        ));
+        let nothing_selected = found.is_empty() && uncut.is_empty();
         // The runs the walk was not shown, counted with the ones it withheld, on a
         // browse of runs and never when a subject is named.
         let withheld = if browses_runs {
@@ -2564,7 +2599,7 @@ impl Jojobot {
         // every run the walk would have shown it without the filter.
         let own_runs_excluded = match caller.as_ref() {
             Some(caller)
-                if wants_sessions && query.select.subject.is_none() && found.is_empty() =>
+                if wants_sessions && query.select.subject.is_none() && nothing_selected =>
             {
                 session_docs
                     .iter()
@@ -2701,7 +2736,8 @@ impl Jojobot {
         // **The context a reader did not ask for, and the whole point of the
         // card.** A session that pulls a thing is told who holds what that
         // gets them in, ranked, without knowing there was anything to ask.
-        let hidden_working_on = super::working_on::stale_in(&found, &stale_working_on);
+        let mut hidden_working_on = super::working_on::stale_in(&found, &stale_working_on);
+        hidden_working_on.extend(super::working_on::stale_in(&uncut, &stale_working_on));
         let mut backing = Vec::new();
         if args.backing.unwrap_or(false) {
             let mut values = view_run::backing_of(&self.reads, &found, &query.masked).await;
@@ -3624,6 +3660,7 @@ impl Jojobot {
         {
             let mut held = Held::default();
             held_by(&found, narrowing, &mut held);
+            held_by(&uncut, narrowing, &mut held);
             // **A list's blocks are narrowed by the same keys**, so the note names
             // the ones this read left out beside the fields it left out.
             let ticks_asked = args.ticks == Some(true);
@@ -3642,7 +3679,7 @@ impl Jojobot {
                 "narrowed",
                 narrowed_note(
                     narrowing.keys,
-                    if found.is_empty() {
+                    if nothing_selected {
                         &[]
                     } else {
                         &identity_left_out
@@ -3659,7 +3696,7 @@ impl Jojobot {
         // and a caller acts on "nothing among these" as if it were "nothing".
         // Added only to an answer that returned nothing; one that holds
         // something carries no extra bytes.
-        if found.is_empty() {
+        if nothing_selected {
             let mut looked: Vec<String> = Vec::new();
             if let Some(view) = args.view.as_deref() {
                 looked.push(format!("the view {view}"));
@@ -3739,7 +3776,7 @@ impl Jojobot {
         // thing, so the default scope cannot find it, and the empty answer read as
         // the data being absent. Told only to an empty answer that carried a
         // key filter asked of the thing.
-        if found.is_empty()
+        if nothing_selected
             && args
                 .fields
                 .iter()
@@ -3762,7 +3799,7 @@ impl Jojobot {
         // missing; only an empty answer carried the way to them above. Added
         // only when a count is above zero, so an answer that left nothing out
         // carries no extra bytes.
-        if !found.is_empty() && (archived_excluded > 0 || merged_excluded > 0) {
+        if !nothing_selected && (archived_excluded > 0 || merged_excluded > 0) {
             let mut routes: Vec<String> = Vec::new();
             if archived_excluded > 0 {
                 routes.push(format!(
@@ -3864,8 +3901,10 @@ impl Jojobot {
         // `answers_type` selects the objects, so it is asked when none came
         // back. `fits_type` narrows what a walk reaches, so it is asked when
         // the walk reached nothing.
-        let nothing_selected = found.is_empty();
-        let nothing_reached = found.iter().all(|object| object.connected.is_empty());
+        let nothing_reached = found
+            .iter()
+            .chain(&uncut)
+            .all(|object| object.connected.is_empty());
         let described: Vec<&DeclaredType> = asked_answers
             .iter()
             .filter(|_| nothing_selected)
@@ -3975,6 +4014,9 @@ impl Jojobot {
             );
         }
         primary.extend(empty_type_layers);
+        backing_unserved |= !args.backing.unwrap_or(false)
+            && !names_keys(narrowing)
+            && uncut.iter().any(|object| !object.fields.is_empty());
         if backing_unserved {
             primary.push(
                 Layer::new(
