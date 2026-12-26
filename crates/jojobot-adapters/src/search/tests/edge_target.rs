@@ -179,3 +179,51 @@ async fn a_folded_edge_target_finds_the_claim_by_the_survivor_alone() {
     assert_found_only_under(&retrieval, &claim, &spare, &[&target]).await;
     assert_found_after_a_cold_fill(&world, &claim, &spare, &[&target]).await;
 }
+
+/// The claims that hold a link to `object` in a field and say "dirigible", by each way of
+/// asking: no shape, the shape a field link has, and another shape.
+async fn linked_by_a_field(retrieval: &Retrieval, object: &EntityId) -> [usize; 3] {
+    let mut found = [0; 3];
+    for (at, shape) in [None, Some(EdgeShape::Connection), Some(EdgeShape::About)]
+        .into_iter()
+        .enumerate()
+    {
+        found[at] = about(retrieval, Some("dirigible"), shape, object).await.1;
+    }
+    found
+}
+
+/// A link held in a field is the control for the explicit edge: it is found under the handle
+/// the target has now, after a rename and after a fold.
+#[tokio::test]
+async fn a_field_link_is_found_under_the_present_handle_of_its_target() {
+    let (world, store, retrieval) = an_index_over_the_log().await;
+    let (target, spare, _) = a_claim_about_a_pet(&store).await;
+    let mut linking = build_new_fact(
+        EntityId::person("person:contract-bellringer"),
+        "dirigible walks noted",
+        date(2026, 7, 1),
+    );
+    linking
+        .fields
+        .insert("walks".to_string(), target.to_string());
+    store
+        .capture(linking)
+        .await
+        .expect("captures")
+        .written()
+        .expect("lands");
+    let renamed = pet("contract-wombat-renamed");
+    assert_eq!(linked_by_a_field(&retrieval, &target).await, [1, 1, 0]);
+
+    rename(&store, &target, &renamed).await;
+    assert_eq!(linked_by_a_field(&retrieval, &renamed).await, [1, 1, 0]);
+    assert_eq!(linked_by_a_field(&retrieval, &target).await, [0, 0, 0]);
+
+    fold(&store, &renamed, &spare).await;
+    let cold = Retrieval::new(world.harness.indexed().await.index(), vec![]);
+    for index in [&retrieval, &cold] {
+        assert_eq!(linked_by_a_field(index, &spare).await, [1, 1, 0]);
+        assert_eq!(linked_by_a_field(index, &renamed).await, [0, 0, 0]);
+    }
+}
