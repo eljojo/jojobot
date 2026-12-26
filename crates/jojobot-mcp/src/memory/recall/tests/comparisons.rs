@@ -1,0 +1,172 @@
+//! What a narrowed read still counts from the whole record, what a question refuses when a
+//! record it needs cannot be read, and what the review pass drops without a count.
+
+use super::*;
+use crate::harness::{with_args, writing_as_bot};
+use serde_json::json;
+
+/// The answer of one call, or `None` when the call itself failed.
+async fn answered(jojobot: &Jojobot, args: serde_json::Value) -> Option<serde_json::Value> {
+    jojobot
+        .call("recall", args)
+        .await
+        .ok()
+        .map(|result| json_of(&result))
+}
+
+/// The question was not answered: the call failed, or it came back blocked with no objects.
+fn assert_declined(answer: &Option<serde_json::Value>) {
+    if let Some(answer) = answer {
+        assert_eq!(answer["status"], "blocked", "{answer}");
+        assert!(answer.get("objects").is_none(), "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_status_filter_narrows_the_claims_and_the_room_still_counts_them() {
+    let jojobot = handler();
+    let bot = "bot:sigma";
+    ensure(&jojobot, bot).await;
+    ensure(&jojobot, "thing:the-couch").await;
+    capture_ok(
+        &jojobot,
+        with_args(
+            capture_args(bot, "capacity is one"),
+            json!({"sets": {"thought_capacity": "1","thought_ages_after_runs": "2"}}),
+        ),
+    )
+    .await;
+    capture_ok(
+        &jojobot,
+        with_args(
+            capture_args(bot, "the couch needs a leg fixed"),
+            json!({"sid": writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:the-couch"}),
+        ),
+    )
+    .await;
+    for run in ["rr00", "rr01"] {
+        crate::session::testing::seed_run(
+            &jojobot,
+            "sigma",
+            run,
+            "working",
+            jiff::Timestamp::now(),
+        )
+        .await;
+    }
+
+    let read = recall_json(
+        &jojobot,
+        with_args(recall_args(bot), json!({"status": "archived"})),
+    )
+    .await;
+    let object = &read["objects"][0];
+    assert_eq!(object["facts"], json!([]), "{read}");
+    assert_eq!(object["room"]["aged_out"], 1, "{read}");
+}
+
+#[tokio::test]
+async fn a_status_filter_leaves_a_lists_entries_as_they_are() {
+    let jojobot = handler();
+    ensure(&jojobot, "list:homer-chores").await;
+    for step in ["sweep the shed", "oil the gate"] {
+        capture_ok(&jojobot, capture_args("list:homer-chores", step)).await;
+    }
+
+    let read = recall_json(
+        &jojobot,
+        with_args(
+            recall_args("list:homer-chores"),
+            json!({"status": "archived"}),
+        ),
+    )
+    .await;
+    let object = &read["objects"][0];
+    assert_eq!(object["facts"], json!([]), "{read}");
+    assert_eq!(
+        object["entries"].as_array().map(Vec::len),
+        Some(2),
+        "{read}"
+    );
+}
+
+/// `work:sigma` waits on `work:omega`.
+async fn waiting_work(jojobot: &Jojobot) {
+    work_with(jojobot, "work:omega", &[("status", "next")]).await;
+    work_with(
+        jojobot,
+        "work:sigma",
+        &[("status", "next"), ("depends_on", "work:omega")],
+    )
+    .await;
+}
+
+fn ready_ask(jojobot: &Jojobot) -> serde_json::Value {
+    with_args(
+        recall_args("unused"),
+        json!({"view": "ready","subject": null,"facts": null,"sid": writing_as(jojobot)}),
+    )
+}
+
+#[tokio::test]
+async fn a_dependency_that_cannot_be_read_declines_the_whole_ready_question() {
+    let (jojobot, served) = crate::harness::handler_staged();
+    waiting_work(&jojobot).await;
+    let whole = answered(&jojobot, ready_ask(&jojobot)).await;
+    assert!(
+        whole.as_ref().is_some_and(|a| a["objects"].is_array()),
+        "{whole:?}"
+    );
+
+    served.damage_the_merge_chain_of("work:omega");
+    assert_declined(&answered(&jojobot, ready_ask(&jojobot)).await);
+}
+
+#[tokio::test]
+async fn an_instance_record_that_cannot_be_read_declines_the_ready_question() {
+    let (jojobot, served) = crate::harness::handler_staged();
+    ensure(&jojobot, "topic:instance").await;
+    waiting_work(&jojobot).await;
+    let whole = answered(&jojobot, ready_ask(&jojobot)).await;
+    assert!(
+        whole.as_ref().is_some_and(|a| a["objects"].is_array()),
+        "{whole:?}"
+    );
+
+    served.damage_the_merge_chain_of("topic:instance");
+    assert_declined(&answered(&jojobot, ready_ask(&jojobot)).await);
+}
+
+#[tokio::test]
+async fn the_review_pass_drops_a_reviewed_thing_and_counts_nothing() {
+    let jojobot = crate::harness::handler_shipped();
+    for slug in ["zeta", "epsilon"] {
+        ensure(&jojobot, &format!("thing:{slug}")).await;
+        capture_ok(
+            &jojobot,
+            capture_args(&format!("thing:{slug}"), "is painted green"),
+        )
+        .await;
+    }
+    capture_ok(
+        &jojobot,
+        with_args(
+            capture_args("thing:zeta", "was looked over"),
+            json!({"sid": writing_as_bot(&jojobot, "bot:defrag")}),
+        ),
+    )
+    .await;
+
+    let ask = |unreviewed: Option<bool>| {
+        with_args(
+            recall_args("unused"),
+            json!({"subject": null,"kind": "thing","unreviewed": unreviewed,"sid": writing_as(&jojobot)}),
+        )
+    };
+    let all = recall_json(&jojobot, ask(None)).await;
+    assert_eq!(all["count"], 2, "{all}");
+    let queue = recall_json(&jojobot, ask(Some(true))).await;
+    assert_eq!(queue["count"], 1, "{queue}");
+    assert_eq!(queue["objects"][0]["id"], "thing:epsilon", "{queue}");
+    assert!(!queue.to_string().contains("left_out"), "{queue}");
+}
