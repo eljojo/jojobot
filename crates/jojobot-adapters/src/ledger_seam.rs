@@ -552,7 +552,9 @@ impl Seam {
                     "no snapshot is taken while a claims member is unreadable: {why}"
                 ));
             }
-            (held.projection.clone(), held.applied)
+            // A copy and not the pointer: a role's renewal writes into the served State
+            // without a batch, and the snapshot is the State of one position.
+            (Projection::clone(&held.projection), held.applied)
         };
         #[cfg(test)]
         if let Some(during) = self.while_encoding.get() {
@@ -862,26 +864,37 @@ impl Seam {
         (!held.behind).then(|| read(&held.projection.teaching))
     }
 
+    /// **The lock is held only to take the State's pointer**, so no write and no other read
+    /// waits for the read that is lent it. A role's renewal writes into the State it is
+    /// lent; it and every applied batch are jobs of the writer, so it lands on the State
+    /// that is served.
+    ///
     /// **Lend the State to a served read, at its last applied batch**, while the seam is
     /// behind as well: a commit whose outcome was not known may have left the State without
     /// the write, and a read then answers with the document from before it rather than
     /// crossing the rail into the store. `false` runs nothing: not before the import is in
     /// the log, and not while a claims member cannot be read, which leaves the State short.
     pub(crate) fn lend_families(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        let (held, _hold) = self.lock("served_read");
-        if !Self::answers(&held) {
-            return false;
-        }
-        read(held.projection.family_view(held.applied));
+        let (state, applied) = {
+            let (held, _hold) = self.lock("served_read");
+            if !Self::answers(&held) {
+                return false;
+            }
+            (held.projection.clone(), held.applied)
+        };
+        read(state.family_view(applied));
         true
     }
 
     /// **Lend the State as it stands**, whatever the rail says. A call passed
     /// [`Seam::answers_now`] at its entry; a state that fell behind since then is read
-    /// as it is, which the seam lock keeps consistent.
+    /// as it is, which is one position.
     pub(crate) fn lend_now(&self, read: &mut dyn FnMut(FamilyView<'_>)) {
-        let (held, _hold) = self.lock("served_read");
-        read(held.projection.family_view(held.applied));
+        let (state, applied) = {
+            let (held, _hold) = self.lock("served_read");
+            (held.projection.clone(), held.applied)
+        };
+        read(state.family_view(applied));
     }
 
     /// **Whether the State can answer now**: the import is in the log, no write of

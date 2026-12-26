@@ -67,7 +67,7 @@ pub async fn stored_state(pool: &sqlx::MySqlPool) -> Result<State, String> {
         let batch = StoredBatch::read(&batch).map_err(|e| e.to_string())?;
         replica.apply_claims(&batch)?;
     }
-    Ok(replica.projection.claims)
+    Ok(std::sync::Arc::unwrap_or_clone(replica.projection).claims)
 }
 
 #[cfg(test)]

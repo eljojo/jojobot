@@ -455,7 +455,7 @@ async fn an_edition_taken_before_a_role_renewal_keeps_the_moment_it_held() {
         .written()
         .expect("nothing blocks it");
     let end = head(&log).await;
-    let edition = seam.lock("test").0.projection.clone();
+    let edition = jojobot_domain::log::projection::State::clone(&seam.lock("test").0.projection);
     let moment = |state: &jojobot_domain::log::claims::State| {
         state
             .fields(&ObjectId("badge-r".into()), &state.declared_types())
@@ -492,5 +492,57 @@ async fn an_edition_taken_before_a_role_renewal_keeps_the_moment_it_held() {
     assert!(
         crate::log_snapshot::encode(&served).expect("the State encodes") == stored,
         "the renewal reached the snapshot"
+    );
+}
+
+/// **A read that is lent the State holds back no write.** `std`'s lock admits no new reader
+/// while a writer waits, so a read that kept the lock would hold back the next write and,
+/// behind it, every other read, for as long as it runs. It still reads one position.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_read_holds_back_no_write() {
+    let seam = booted(&InMemoryLog::default()).await;
+    let bart = creating(&seam, "person:bart", "badge-9");
+
+    let (reading, is_reading) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let reader = seam.clone();
+    let long = std::thread::spawn(move || {
+        let mut saw_the_write = None;
+        reader.lend_families(&mut |view| {
+            reading.send(()).expect("the case waits");
+            // Held until the case lets go.
+            let _ = released.recv();
+            saw_the_write = Some(view.claims.resolve("person:bart").is_some());
+        });
+        saw_the_write
+    });
+    is_reading.recv().expect("the long read is lent");
+
+    let (landed, has_landed) = std::sync::mpsc::channel();
+    let (writer, runtime) = (seam.clone(), tokio::runtime::Handle::current());
+    let write = std::thread::spawn(move || {
+        let wrote = runtime.block_on(writer.submit(vec![], bart, at(1)));
+        landed.send(wrote.is_ok()).expect("the case waits");
+    });
+    let while_reading = has_landed.recv_timeout(std::time::Duration::from_secs(10));
+    let served_meanwhile = while_reading.is_ok().then(|| holds_bart(&seam));
+    drop(release);
+    let saw_the_write = long.join().expect("the long read returns");
+    write.join().expect("the write returns");
+
+    assert_eq!(
+        while_reading,
+        Ok(true),
+        "the write waited for a read that was lent the State"
+    );
+    assert_eq!(
+        served_meanwhile,
+        Some(true),
+        "the next read holds the write"
+    );
+    assert_eq!(
+        saw_the_write,
+        Some(false),
+        "the long read moved under its reader"
     );
 }

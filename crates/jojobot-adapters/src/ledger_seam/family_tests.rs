@@ -1234,8 +1234,10 @@ async fn a_mail_commit_apply_failure_withholds_the_image_until_replay() {
     {
         let (mut held, _hold) = seam.lock_mut("repair");
         held.applied = before;
-        held.projection.mail = Default::default();
-        held.projection.apply(&members[0], range.first).unwrap();
+        std::sync::Arc::make_mut(&mut held.projection).mail = Default::default();
+        std::sync::Arc::make_mut(&mut held.projection)
+            .apply(&members[0], range.first)
+            .unwrap();
     }
     seam.applied_commit(StoredBatch::committed(range, members, false));
     assert_eq!(seam.lock("repair").0.applied, before);

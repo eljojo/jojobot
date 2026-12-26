@@ -9,50 +9,34 @@ use super::logstore_tests::booted;
 use crate::served_state::ServedState;
 use crate::writer::Writer;
 
-/// A served reader can pass another reader; a committed apply still waits for it.
+/// A served reader passes another reader, and each take of the lock is counted.
 #[tokio::test]
-async fn seam_readers_overlap_while_apply_waits() {
+async fn seam_readers_overlap() {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     let seam = booted(&InMemoryLog::default()).await;
-    let claims = super::logstore_tests::creating(&seam, "person:alpha", "alpha");
-    let runtime = tokio::runtime::Handle::current();
     let waits = seam_histogram(0, "served_read", "count");
     let (started, start) = mpsc::channel();
     let (finished, finish) = mpsc::channel();
-    let (applied, apply_done) = mpsc::channel();
     let a = seam.clone();
     let reader_a = std::thread::spawn(move || {
         a.lend_families(&mut |_| {
-            started.send(Instant::now()).unwrap();
+            started.send(()).unwrap();
             std::thread::sleep(Duration::from_millis(200));
         })
     });
-    let start = start.recv().unwrap();
-    std::thread::sleep(Duration::from_millis(10));
+    start.recv().unwrap();
     let b = seam.clone();
     let reader_b = std::thread::spawn(move || {
         let began = Instant::now();
         b.lend_families(&mut |_| finished.send(began.elapsed()).unwrap())
     });
-    // Queue apply only after B has had its chance: Linux blocks new readers behind a writer.
     let elapsed = finish.recv_timeout(Duration::from_millis(50));
-    let writer = std::thread::spawn(move || {
-        runtime
-            .block_on(seam.submit(vec![], claims, super::fixtures::at(1)))
-            .expect("the writer commits");
-        applied.send(Instant::now()).unwrap();
-    });
-    let early_apply = apply_done.recv_timeout(Duration::from_millis(50));
     assert!(reader_a.join().unwrap());
     assert!(reader_b.join().unwrap());
-    writer.join().unwrap();
     assert!(elapsed.is_ok(), "B waited for A: {elapsed:?}");
-    assert!(elapsed.unwrap() < Duration::from_millis(50));
     assert!(seam_histogram(0, "served_read", "count") > waits);
-    assert!(early_apply.is_err(), "apply passed a held reader");
-    assert!(apply_done.recv().unwrap().duration_since(start) >= Duration::from_millis(200));
 }
 
 fn seam_histogram(index: usize, site: &'static str, suffix: &str) -> f64 {
@@ -158,14 +142,16 @@ fn acquisitions(source: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
+/// **A served read's hold ends before the read runs**, so the hold sample is the time
+/// the lock was held and not the time the answer took.
 #[tokio::test]
-async fn seam_hold_histogram_measures_the_callback() {
+async fn seam_hold_histogram_does_not_measure_the_read() {
     let seam = booted(&InMemoryLog::default()).await;
     let before = seam_histogram(1, "served_read", "sum");
     assert!(seam.lend_families(&mut |_| {
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(std::time::Duration::from_millis(200));
     }));
-    assert!(seam_histogram(1, "served_read", "sum") - before >= 0.020);
+    assert!(seam_histogram(1, "served_read", "sum") - before < 0.200);
 }
 
 /// **The apply hold ends with the guard.** A publish kept waiting after the State
@@ -446,8 +432,8 @@ async fn refused_replay_page(settle: bool) {
 /// fails.
 #[cfg(debug_assertions)]
 #[tokio::test]
-#[should_panic(expected = "served_read")]
+#[should_panic(expected = "import_plan")]
 async fn a_thread_that_holds_the_state_is_refused_when_it_asks_again() {
     let seam = booted(&InMemoryLog::default()).await;
-    seam.lend_families(&mut |_| seam.lend_now(&mut |_| {}));
+    seam.read_claims(|_| seam.read_claims(|_| {}));
 }

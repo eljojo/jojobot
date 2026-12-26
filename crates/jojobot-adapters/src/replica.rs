@@ -2,6 +2,8 @@
 //! replay, the seam's catch-up and a write's own commit all apply a [`StoredBatch`] here, so
 //! a State replayed from the log is the State the writes built.
 
+use std::sync::Arc;
+
 use jojobot_domain::log::projection::{ApplyError, Member, State};
 use jojobot_domain::log::{Position, Range, SealedBatch};
 
@@ -69,8 +71,9 @@ impl StoredBatch {
 /// **The State, and how far into the log it has applied.**
 pub struct Replica {
     /// Every family's State. One replay of the log fills them all, because a batch may carry
-    /// members of several.
-    pub projection: State,
+    /// members of several. A read takes this pointer and drops the lock, so a change goes
+    /// through [`Arc::make_mut`]: it copies the State only while a read still holds it.
+    pub projection: Arc<State>,
     #[cfg(test)]
     pub(crate) writer_refreshes: usize,
     /// The position of the last batch applied.
@@ -101,7 +104,7 @@ impl Replica {
             claims_import: projection.claims.import_completed(),
             #[cfg(test)]
             writer_refreshes: 0,
-            projection,
+            projection: Arc::new(projection),
             applied: position,
             claims_applied: position,
             claims_unreadable: None,
@@ -121,7 +124,7 @@ impl Replica {
         {
             self.writer_refreshes += 1;
         }
-        self.projection.refresh_working_on_writers();
+        Arc::make_mut(&mut self.projection).refresh_working_on_writers();
     }
 
     /// **Apply one batch.** A member its family refuses is an error that leaves the batch
@@ -129,7 +132,7 @@ impl Replica {
     pub(crate) fn apply(&mut self, batch: &StoredBatch) -> Result<(), ApplyError> {
         for (position, member) in &batch.members {
             if !matches!(member, Member::Claims(_)) {
-                self.projection.apply(member, *position)?;
+                Arc::make_mut(&mut self.projection).apply(member, *position)?;
             }
         }
         // While the claims State is behind the log nothing more is applied to it, so it never
@@ -150,7 +153,7 @@ impl Replica {
         }
         for (position, member) in &batch.members {
             if matches!(member, Member::Claims(_)) {
-                crate::claims_log::apply(&mut self.projection, member, *position)
+                crate::claims_log::apply(Arc::make_mut(&mut self.projection), member, *position)
                     .map_err(|error| error.to_string())?;
             }
         }
