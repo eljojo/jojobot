@@ -297,3 +297,37 @@ async fn the_due_view_does_not_read_documents_it_will_drop() {
         );
     }
 }
+
+/// **A read the overdue question empties is an empty selection**: it drops what
+/// the selection found, and the answer says what it looked through.
+#[tokio::test]
+async fn a_read_emptied_by_the_overdue_question_says_what_it_searched() {
+    let jojobot = crate::harness::handler_shipped();
+    work_with(&jojobot, "work:sigma", &[("decide_by", "2027-06-01")]).await;
+    let owed = recall_json(
+        &jojobot,
+        json!({
+            "sid": writing_as(&jojobot),
+            "kind": "work",
+            "overdue": {"as_of": "2026-10-01"},
+        }),
+    )
+    .await;
+    assert!(listed(&owed).is_empty(), "{owed}");
+    assert!(owed["searched"].is_string(), "{owed}");
+}
+
+/// **A read the ready view empties is an empty selection** in the same way.
+#[tokio::test]
+async fn a_read_emptied_by_the_ready_view_says_what_it_searched() {
+    let jojobot = crate::harness::handler_shipped();
+    work_with(&jojobot, "work:tau", &[("status", "next")]).await;
+    work_with(&jojobot, "work:phi", &[("depends_on", "work:tau")]).await;
+    let ready = recall_json(
+        &jojobot,
+        json!({"sid": writing_as(&jojobot), "view": "ready", "where": "depends_on"}),
+    )
+    .await;
+    assert!(listed(&ready).is_empty(), "{ready}");
+    assert!(ready["searched"].is_string(), "{ready}");
+}

@@ -2583,7 +2583,6 @@ impl Jojobot {
             &uncut,
             &query,
         ));
-        let nothing_selected = found.is_empty() && uncut.is_empty();
         // The runs the walk was not shown, counted with the ones it withheld, on a
         // browse of runs and never when a subject is named.
         let withheld = if browses_runs {
@@ -2599,7 +2598,10 @@ impl Jojobot {
         // every run the walk would have shown it without the filter.
         let own_runs_excluded = match caller.as_ref() {
             Some(caller)
-                if wants_sessions && query.select.subject.is_none() && nothing_selected =>
+                if wants_sessions
+                    && query.select.subject.is_none()
+                    && found.is_empty()
+                    && uncut.is_empty() =>
             {
                 session_docs
                     .iter()
@@ -2733,6 +2735,9 @@ impl Jojobot {
             }
             None => (walked_past, walked_left),
         };
+        // **Asked after every pass that drops what the selection found.** What a
+        // window left out of the walk is still selected.
+        let nothing_selected = found.is_empty() && uncut.is_empty();
         // **The context a reader did not ask for, and the whole point of the
         // card.** A session that pulls a thing is told who holds what that
         // gets them in, ranked, without knowing there was anything to ask.
