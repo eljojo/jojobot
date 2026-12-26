@@ -664,6 +664,26 @@ impl Story {
         self.mail.clone()
     }
 
+    /// **The kind of every event the log holds**, in order, without the counts of
+    /// calls, which a refused call adds too.
+    pub async fn log_events(&self) -> Vec<String> {
+        use jojobot_domain::log::{LogStore, Position};
+        let World::Log(log) = &self.world;
+        log.read_from(Position(0), usize::MAX)
+            .await
+            .expect("the log is read")
+            .iter()
+            .flat_map(|batch| batch.members())
+            .map(|member| {
+                serde_json::from_slice::<Value>(member).expect("an event is JSON")["event_kind"]
+                    .as_str()
+                    .expect("an event names its kind")
+                    .to_string()
+            })
+            .filter(|kind| !kind.contains("Counted"))
+            .collect()
+    }
+
     /// **A second server over the same stores on the real clock**, whose index
     /// is built from what the stores now hold. The handles of the first server
     /// address nothing here.
