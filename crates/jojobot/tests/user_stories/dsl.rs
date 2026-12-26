@@ -15,7 +15,6 @@ use jojobot::AppState;
 use jojobot_domain::log::mail::Mail;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientInfo, Implementation};
-use rmcp::service::RunningService;
 use rmcp::transport::StreamableHttpClientTransport;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -36,7 +35,9 @@ mod receipt_dates;
 #[path = "dsl/serving_apps.rs"]
 mod serving_apps;
 
-type Client = RunningService<rmcp::RoleClient, ClientInfo>;
+#[path = "dsl/recorder.rs"]
+mod recorder;
+use recorder::Client;
 
 pub struct Story {
     addr: SocketAddr,
@@ -1078,13 +1079,14 @@ impl Story {
     async fn connect(&self) -> Client {
         let transport =
             StreamableHttpClientTransport::from_uri(format!("http://{}/mcp", self.addr));
-        ClientInfo::new(
+        let served = ClientInfo::new(
             ClientCapabilities::default(),
             Implementation::new("user-story", "0.0.1"),
         )
         .serve(transport)
         .await
-        .unwrap()
+        .unwrap();
+        Client::new(served)
     }
 
     /// **What the mail store holds in every box a handle owns**, counted from
