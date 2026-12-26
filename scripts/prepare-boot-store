@@ -39,6 +39,7 @@ GROWER_INPUTS = (
     "crates/jojobot/tests/boot_measures/**/*",
     "crates/jojobot/tests/record_upgrade_fixture.rs",
     "crates/jojobot/tests/record_upgrade_fixture/**/*",
+    "crates/jojobot/tests/upgrade_sweep/**/*",
     "crates/jojobot-exercise/src/surface.rs",
     "Cargo.toml",
     "Cargo.lock",

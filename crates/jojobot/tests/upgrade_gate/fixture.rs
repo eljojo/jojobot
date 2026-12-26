@@ -1,6 +1,8 @@
 //! The cases that read the store the last deployed release recorded. `UPGRADE_FIXTURE_DIR`
 //! names it, so the bar finds every case that needs it by this module's prefix.
 use super::*;
+#[path = "everything.rs"]
+mod everything;
 #[path = "recorded_answers.rs"]
 mod recorded_answers;
 #[path = "rewritten_claim.rs"]

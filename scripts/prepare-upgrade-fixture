@@ -28,10 +28,12 @@ RECORDER_INPUTS = (
     "scripts/refresh-upgrade-fixture",
     "crates/jojobot/tests/record_upgrade_fixture.rs",
     "crates/jojobot/tests/record_upgrade_fixture/claim_behavior.rs",
+    "crates/jojobot/tests/record_upgrade_fixture/everything.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail_behavior.rs",
     "crates/jojobot/tests/record_upgrade_fixture/run_behavior.rs",
     "crates/jojobot/tests/record_upgrade_fixture/store.rs",
+    "crates/jojobot/tests/upgrade_sweep/mod.rs",
     "crates/jojobot-exercise/src/surface.rs",
 )
 
@@ -158,7 +160,12 @@ def prepare(tag, output):
             shutil.copyfile(cache / name, output / name)
         # A second store the recorder writes, and what the old build listed over it.
         # Their gate case fails when they are absent.
-        for name in ("keyless_dump.sql", "unrecorded_change_listing.json"):
+        for name in (
+            "keyless_dump.sql",
+            "unrecorded_change_listing.json",
+            "everything_dump.sql",
+            "everything.json",
+        ):
             if (cache / name).is_file():
                 shutil.copyfile(cache / name, output / name)
     print(f"upgrade fixture: ready at {output}; tag {tag}; commit {revision}", flush=True)

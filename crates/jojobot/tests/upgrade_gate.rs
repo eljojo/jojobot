@@ -21,7 +21,10 @@ mod old_rows;
 mod oracle;
 #[path = "upgrade_gate/recorded_r1.rs"]
 mod recorded_r1;
+#[path = "upgrade_gate/same_everything.rs"]
+mod same_everything;
 mod support;
+mod upgrade_sweep;
 
 fn fixture_dir() -> String {
     let path = std::env::var("UPGRADE_FIXTURE_DIR").expect(

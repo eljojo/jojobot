@@ -202,14 +202,16 @@ fn upgrade_fixture_lock_wait_outlasts_the_build_it_waits_for() {
     );
 }
 
-const RECORDER_INPUTS: [&str; 8] = [
+const RECORDER_INPUTS: [&str; 10] = [
     "scripts/refresh-upgrade-fixture",
     "crates/jojobot/tests/record_upgrade_fixture.rs",
     "crates/jojobot/tests/record_upgrade_fixture/claim_behavior.rs",
+    "crates/jojobot/tests/record_upgrade_fixture/everything.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail_behavior.rs",
     "crates/jojobot/tests/record_upgrade_fixture/run_behavior.rs",
     "crates/jojobot/tests/record_upgrade_fixture/store.rs",
+    "crates/jojobot/tests/upgrade_sweep/mod.rs",
     "crates/jojobot-exercise/src/surface.rs",
 ];
 

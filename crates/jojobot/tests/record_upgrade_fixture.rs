@@ -20,6 +20,8 @@ use jojobot_adapters::testing::Scratch;
 
 #[path = "record_upgrade_fixture/claim_behavior.rs"]
 mod claim_behavior;
+#[path = "record_upgrade_fixture/everything.rs"]
+mod everything;
 #[path = "record_upgrade_fixture/mail.rs"]
 mod mail;
 #[path = "record_upgrade_fixture/mail_behavior.rs"]
@@ -385,6 +387,7 @@ async fn record_the_upgrade_fixture() {
     .expect("the role holder is recorded beside the dump");
 
     record_the_keyless_sessions(&binary, &state_dir, &sink.url, fixture_dir, &role_holder).await;
+    everything::record(&binary, fixture_dir, &sink.url).await;
 
     eprintln!(
         "recorded the upgrade fixture from {git_ref} into {}",

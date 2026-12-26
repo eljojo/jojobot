@@ -1,0 +1,306 @@
+//! **What may differ between what the last deployed build served and what this build serves.**
+//! Every other difference fails. Each allowance names what a release does on purpose.
+use serde_json::{Value, json};
+
+use super::upgrade_sweep::Answers;
+
+/// The forms the store must hold, each with the key prefix it is filed under. A recording
+/// without one proves nothing about it.
+pub(super) const FORMS: [&str; 9] = [
+    "thing/",
+    "claim/",
+    "claim-history/",
+    "thing-history/",
+    "document/",
+    "message/",
+    "message-history/",
+    "run/",
+    "run-chronology/",
+];
+
+/// The sender of a release note. **A release posts its own notes**, so this build adds
+/// messages under this sender that the old build never posted.
+const RELEASE_NOTES_SENDER: &str = "jojobot";
+
+/// **The release-note pass records what it told a bot**, as a claim and a key on the bot.
+const RELEASE_NOTES_KEY: &str = "release_notes_told";
+
+fn is_a_release_note(value: &Value) -> bool {
+    value["sender"] == RELEASE_NOTES_SENDER
+}
+
+/// The note ids that a ledger value lists.
+fn ids(value: &Value) -> Option<std::collections::BTreeSet<&str>> {
+    Some(value.as_str()?.split(',').map(str::trim).collect())
+}
+
+/// Whether `now` lists every note `was` listed and one more.
+fn gained_one_note(was: &Value, now: &Value) -> bool {
+    ids(was)
+        .zip(ids(now))
+        .is_some_and(|(was, now)| now.is_superset(&was) && now.len() == was.len() + 1)
+}
+
+/// The bot that a claim key is filed on.
+fn bot_of_claim(key: &str) -> Option<&str> {
+    let (bot, _) = key.strip_prefix("claim/")?.split_once('#')?;
+    bot.starts_with("bot:").then_some(bot)
+}
+
+/// **The release-note records a store holds**, by claim key. A record is a claim on a bot
+/// that sets the ledger.
+fn records(held: &Answers) -> impl Iterator<Item = &String> {
+    held.iter()
+        .filter(|(key, claim)| {
+            bot_of_claim(key).is_some() && !claim["sets"][RELEASE_NOTES_KEY].is_null()
+        })
+        .map(|(key, _)| key)
+}
+
+/// **What this release may add.** It posts one note to a box, and a bot that had no record
+/// gets one, with one write.
+struct Added {
+    notes: std::collections::BTreeSet<String>,
+    records: std::collections::BTreeSet<String>,
+}
+
+fn added(old: &Answers, new: &Answers) -> Added {
+    let mut boxes = std::collections::BTreeSet::new();
+    let notes = new
+        .iter()
+        .filter(|(key, value)| !old.contains_key(*key) && is_a_release_note(value))
+        .filter_map(|(key, value)| Some((key.strip_prefix("message/")?, value)))
+        .filter(|(_, value)| boxes.insert(value["mailbox"].to_string()))
+        .map(|(id, _)| id.to_string())
+        .collect();
+    let mut bots: std::collections::BTreeSet<&str> =
+        records(old).filter_map(|key| bot_of_claim(key)).collect();
+    let records = records(new)
+        .filter(|key| !old.contains_key(*key))
+        .filter(|key| bot_of_claim(key).is_some_and(|bot| bots.insert(bot)))
+        .map(|key| key.trim_start_matches("claim/").to_string())
+        .collect();
+    Added { notes, records }
+}
+
+/// The bytes that the notice to the asker takes in an answer: its name, its value and the
+/// comma that parts it from the next.
+fn notice_size(answer: &Value) -> u64 {
+    answer
+        .get("status_bar")
+        .map_or(0, |bar| "\"status_bar\":,".len() + bar.to_string().len()) as u64
+}
+
+/// **The notice to the asker may count the one new release note, and do nothing else.** The
+/// size of an answer past the ceiling may then grow by what the notice grew, exactly.
+/// What holds to this is taken off both sides; what does not stays, and reads as a change.
+fn without_the_new_mail(before: &mut Value, after: &mut Value, a_note_was_posted: bool) {
+    let count = |answer: &Value| answer["status_bar"]["mail_waiting"].as_u64().unwrap_or(0);
+    let rest = |answer: &Value| {
+        let mut bar = answer["status_bar"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        bar.remove("mail_waiting");
+        bar
+    };
+    if !a_note_was_posted || count(after) != count(before) + 1 || rest(after) != rest(before) {
+        return;
+    }
+    let grown = notice_size(after).checked_sub(notice_size(before));
+    let over = before["over_budget"]
+        .as_u64()
+        .zip(after["over_budget"].as_u64());
+    let by_the_notice = over.is_some_and(|(was, now)| now.checked_sub(was) == grown);
+    for answer in [before, after] {
+        if let Some(map) = answer.as_object_mut() {
+            map.remove("status_bar");
+            if by_the_notice {
+                map.remove("over_budget");
+            }
+        }
+    }
+}
+
+/// What two writes of one record may differ in: its place, its moment and its writer.
+const OF_THE_WRITE: [&str; 4] = ["nth", "written_at", "run", "recorded_at"];
+
+/// **The history of the release-note record may gain one write with the same words.** That
+/// write is taken off. Anything else stays, and reads as a change.
+fn without_the_new_write(before: &Value, after: &mut Value) {
+    let was = &before["objects"][0]["record_history"];
+    let Some(held) = was["writes"].as_array() else {
+        return;
+    };
+    let Some(last) = held.last() else {
+        return;
+    };
+    let words = |write: &Value| {
+        let mut write = write.clone();
+        if let Some(map) = write.as_object_mut() {
+            for key in OF_THE_WRITE {
+                map.remove(key);
+            }
+        }
+        write
+    };
+    let history = &mut after["objects"][0]["record_history"];
+    let Some(writes) = history["writes"].as_array_mut() else {
+        return;
+    };
+    if writes.len() != held.len() + 1 || words(&writes[held.len()]) != words(last) {
+        return;
+    }
+    writes.truncate(held.len());
+    for count in ["count", "shown"] {
+        if history[count].as_u64() == was[count].as_u64().map(|n| n + 1) {
+            history[count] = was[count].clone();
+        }
+    }
+}
+
+/// The writes that a claim history holds.
+fn writes(answer: Option<&Value>) -> usize {
+    answer
+        .and_then(|a| a["objects"][0]["record_history"]["writes"].as_array())
+        .map_or(0, Vec::len)
+}
+
+/// **The record claim may list one more note**, and then reads as written once more.
+/// What holds to this is made equal; anything else stays, and reads as a change.
+fn without_the_new_note(before: &Value, after: &mut Value) {
+    let was = &before["sets"][RELEASE_NOTES_KEY];
+    if !gained_one_note(was, &after["sets"][RELEASE_NOTES_KEY]) {
+        return;
+    }
+    after["sets"][RELEASE_NOTES_KEY] = was.clone();
+    let revisions = before["revision_count"].as_u64().unwrap_or(1);
+    if after["revision_count"].as_u64() == Some(revisions + 1)
+        && let Some(map) = after.as_object_mut()
+    {
+        for key in ["revised", "revision_count"] {
+            match before.get(key) {
+                Some(value) => map.insert(key.into(), value.clone()),
+                None => map.remove(key),
+            };
+        }
+    }
+}
+
+/// **The day of a bot's newest write moves when this build wrote its record.** No read of a
+/// bot serves the ledger itself, so a ledger there is a change.
+fn without_the_write_day(before: &mut Value, after: &mut Value) {
+    for value in [before, after] {
+        if let Some(map) = value.as_object_mut() {
+            map.remove("as_of");
+        }
+    }
+}
+
+/// Every difference, one line each. Empty means the two sides hold the same.
+pub(super) fn differences(old: &Answers, new: &Answers) -> Vec<String> {
+    let added = added(old, new);
+    let mut found = Vec::new();
+    for (key, before) in old {
+        match new.get(key) {
+            None => found.push(format!("lost: {key}")),
+            Some(after) => {
+                let (mut before, mut after) = (before.clone(), after.clone());
+                without_the_new_mail(&mut before, &mut after, !added.notes.is_empty());
+                if records(old).any(|record| record == key) {
+                    without_the_new_note(&before, &mut after);
+                }
+                if let Some(address) = key.strip_prefix("claim-history/")
+                    && records(old).any(|record| record.strip_prefix("claim/") == Some(address))
+                {
+                    without_the_new_write(&before, &mut after);
+                }
+                if let Some(bot) = key.strip_prefix("thing/")
+                    && bot.starts_with("bot:")
+                {
+                    let recorded = added
+                        .records
+                        .iter()
+                        .any(|address| address.split('#').next() == Some(bot));
+                    let written = recorded
+                        || records(old)
+                            .filter(|record| bot_of_claim(record) == Some(bot))
+                            .any(|record| {
+                                let history = record.replacen("claim/", "claim-history/", 1);
+                                writes(new.get(&history)) > writes(old.get(&history))
+                            });
+                    if written {
+                        without_the_write_day(&mut before, &mut after);
+                    }
+                }
+                if before != after {
+                    found.push(format!("changed: {key}\n  was {before}\n  now {after}"));
+                }
+            }
+        }
+    }
+    for (key, value) in new {
+        if old.contains_key(key) {
+            continue;
+        }
+        let allowed = key
+            .strip_prefix("message/")
+            .or_else(|| key.strip_prefix("message-history/"))
+            .is_some_and(|id| added.notes.contains(id))
+            || key
+                .strip_prefix("claim/")
+                .is_some_and(|address| added.records.contains(address))
+            || key
+                .strip_prefix("claim-history/")
+                .is_some_and(|address| added.records.contains(address) && writes(Some(value)) <= 1);
+        if !allowed {
+            found.push(format!("added: {key}: {value}"));
+        }
+    }
+    found
+}
+
+fn held() -> Answers {
+    Answers::from([
+        ("claim/thing:alpha#f1".into(), json!({"content": "beta"})),
+        (
+            "thing/thing:alpha".into(),
+            json!({"fields": {"gamma": "1"}}),
+        ),
+        ("message/delta".into(), json!({"sender": "bot:alpha"})),
+    ])
+}
+
+#[test]
+fn a_dropped_claim_a_changed_field_and_a_lost_message_are_each_a_difference() {
+    assert!(differences(&held(), &held()).is_empty());
+    for (key, change) in [
+        ("claim/thing:alpha#f1", None),
+        ("message/delta", None),
+        ("thing/thing:alpha", Some(json!({"fields": {"gamma": "2"}}))),
+    ] {
+        let mut after = held();
+        match change {
+            None => after.remove(key),
+            Some(value) => after.insert(key.into(), value),
+        };
+        let found = differences(&held(), &after);
+        assert_eq!(found.len(), 1, "{key}: {found:?}");
+        assert!(found[0].contains(key), "{found:?}");
+    }
+}
+
+#[test]
+fn only_a_release_note_and_its_record_may_be_added() {
+    let mut after = held();
+    after.insert("message/epsilon".into(), json!({"sender": "jojobot"}));
+    after.insert("message-history/epsilon".into(), json!({}));
+    after.insert(
+        "claim/bot:alpha#f1".into(),
+        json!({"sets": {"release_notes_told": "1"}}),
+    );
+    assert!(differences(&held(), &after).is_empty());
+    after.insert("message/zeta".into(), json!({"sender": "bot:alpha"}));
+    after.insert("claim/thing:alpha#f2".into(), json!({"content": "eta"}));
+    assert_eq!(differences(&held(), &after).len(), 2);
+}
