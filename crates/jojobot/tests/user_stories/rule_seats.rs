@@ -143,9 +143,11 @@ async fn a_floor_the_boot_cannot_carry_is_refused_when_it_is_written() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:epsilon", "Epsilon").await;
 
-    // Four rules, each two thousand characters: the floor fits and one seat
-    // stays free, so only the boot ceiling can refuse the next star.
-    let rule = "w ".repeat(1000);
+    // Four rules of 2400 characters each: the floor fits and one seat stays
+    // free, so only the boot ceiling can refuse the next star. The next star is
+    // well inside the room for one claim: that room falls with each release
+    // note the build ships, because a new bot lists them all.
+    let rule = "w ".repeat(1200);
     starred_beneath(
         &story,
         "bot:epsilon",
@@ -158,7 +160,7 @@ async fn a_floor_the_boot_cannot_carry_is_refused_when_it_is_written() {
         "capture",
         json!({
             "subject": "bot:epsilon",
-            "content": "heavyrule ".repeat(2000),
+            "content": "heavyrule ".repeat(1700),
             "fields": {"starred": "true"},
         }),
     )
@@ -719,8 +721,9 @@ async fn a_refusal_at_the_floor_names_the_summary_that_keeps_its_sources_and_fol
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:epsilon", "Epsilon").await;
 
-    // Four rules of two thousand characters each: the floor fits, with one seat free.
-    let rule = "w ".repeat(1000);
+    // Four rules of 2400 characters each: the floor fits, with one seat free.
+    // The sizes are those of the case above, for the same reason.
+    let rule = "w ".repeat(1200);
     let sources = starred_beneath(
         &story,
         "bot:epsilon",
@@ -733,7 +736,7 @@ async fn a_refusal_at_the_floor_names_the_summary_that_keeps_its_sources_and_fol
         "capture",
         json!({
             "subject": "bot:epsilon",
-            "content": "heavyrule ".repeat(2000),
+            "content": "heavyrule ".repeat(1700),
             "fields": {"starred": "true"},
         }),
     )
