@@ -324,6 +324,21 @@ async fn a_kitchen_answer(
     findings: usize,
     finding_words: usize,
 ) -> serde_json::Value {
+    let (jojobot, sid) = a_kitchen(decisions, decision_words, findings, finding_words).await;
+    recall_json(
+        &jojobot,
+        with_args(recall_args("thread:simpson-kitchen"), json!({"sid": sid})),
+    )
+    .await
+}
+
+/// The thread those answers read, and the session that wrote it.
+async fn a_kitchen(
+    decisions: usize,
+    decision_words: usize,
+    findings: usize,
+    finding_words: usize,
+) -> (crate::Jojobot, String) {
     let jojobot = crate::harness::handler_shipped();
     let sid = writing_as(&jojobot);
     ensure(&jojobot, "thread:simpson-kitchen").await;
@@ -384,14 +399,7 @@ async fn a_kitchen_answer(
         )
         .await;
     }
-    recall_json(
-        &jojobot,
-        with_args(
-            recall_args("thread:simpson-kitchen"),
-            json!({"sid": sid.clone()}),
-        ),
-    )
-    .await
+    (jojobot, sid)
 }
 
 /// **A thread cut in its standing decisions AND in its own records keeps room
@@ -488,4 +496,106 @@ async fn a_thread_with_only_decisions_keeps_room_for_the_block_naming_the_rest()
             jojobot_domain::text::ANSWER_CEILING
         );
     }
+}
+
+/// **A thread read on with `offset` serves its records and no decision**, so
+/// the offset counts records whether or not decisions lead the first part.
+#[tokio::test]
+async fn a_thread_read_on_with_offset_counts_records_and_leads_with_no_decision() {
+    let (jojobot, sid) = a_kitchen(2, 20, 5, 20).await;
+    let on = recall_json(
+        &jojobot,
+        with_args(
+            recall_args("thread:simpson-kitchen"),
+            json!({"sid": sid, "offset": 2}),
+        ),
+    )
+    .await;
+    assert_eq!(on["count"], 1, "{on}");
+    assert_eq!(on["objects"][0]["id"], "thread:simpson-kitchen", "{on}");
+    assert_eq!(
+        on["objects"][0]["facts"].as_array().map(Vec::len),
+        Some(3),
+        "{on}"
+    );
+}
+
+/// **The first object of a browse that cannot fit whole says how many of its
+/// facts were cut**, and the call that reads them.
+#[tokio::test]
+async fn a_browse_cuts_the_facts_of_a_first_object_and_counts_the_rest() {
+    let jojobot = handler();
+    for handle in ["person:bart", "person:lisa"] {
+        ensure(&jojobot, handle).await;
+    }
+    let filler = "a long note ".repeat(100);
+    for n in 0..60 {
+        capture_ok(
+            &jojobot,
+            capture_args("person:bart", &format!("finding {n}: {filler}")),
+        )
+        .await;
+    }
+    let browse = recall_json(
+        &jojobot,
+        with_args(
+            recall_args("alpha"),
+            json!({"subject": null, "kind": "person", "facts": true}),
+        ),
+    )
+    .await;
+    let leading = &browse["objects"][0];
+    assert_eq!(leading["id"], "person:bart", "{browse}");
+    let shown = leading["facts"].as_array().map_or(0, Vec::len);
+    assert!(shown > 0 && shown < 60, "some facts, not all: {shown}");
+    let left = &leading["facts_not_shown"];
+    assert_eq!(left["count"], (60 - shown) as u64, "{left}");
+    assert!(
+        left["how_to_proceed"]
+            .as_str()
+            .is_some_and(|how| how.contains("person:bart")),
+        "{left}"
+    );
+}
+
+/// **A list whose entries are cut still counts its ticks over every entry.**
+#[tokio::test]
+async fn a_cut_list_counts_its_ticks_over_every_entry() {
+    let jojobot = handler();
+    ensure(&jojobot, "list:homer-chores").await;
+    let filler = "with a note on where it lives in the shed ".repeat(3);
+    for first in (0..400).step_by(50) {
+        capture_ok(
+            &jojobot,
+            with_args(
+                capture_args("list:homer-chores", ""),
+                json!({"provenance": "testimony", "entries": (first..first + 50)
+                        .map(|n| format!("item {n:03} {filler}"))
+                        .collect::<Vec<_>>()}),
+            ),
+        )
+        .await;
+    }
+    let read = recall_json(&jojobot, recall_args("list:homer-chores")).await;
+    let entry = read["objects"][0]["entries"][0]["address"]
+        .as_str()
+        .expect("an entry address")
+        .to_string();
+    capture_ok(
+        &jojobot,
+        with_args(
+            capture_args("list:homer-chores", "swept"),
+            json!({"tick": {"entry": entry, "act": "done"}}),
+        ),
+    )
+    .await;
+
+    let after = recall_json(&jojobot, recall_args("list:homer-chores")).await;
+    assert!(
+        after["not_shown"].is_object(),
+        "the case needs a cut: {after}"
+    );
+    let ticked = &after["objects"][0]["ticked"];
+    assert_eq!(ticked["of"], 400, "{ticked}");
+    assert_eq!(ticked["done"], 1, "{ticked}");
 }
