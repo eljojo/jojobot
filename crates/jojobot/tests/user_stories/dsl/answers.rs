@@ -577,14 +577,18 @@ fn compare_story(allowed: &Allowed, release: &Calls, again: &[&Calls], build: &C
                     }
                 }
             }
-            (Some((recorded, _)), None) if twins.iter().all(Option::is_some) => verdict.differs.push(format!(
-                "{}: the release made this call and this build's story does not",
-                call(recorded)
-            )),
-            (None, Some(built)) if twins.iter().all(Option::is_none) => verdict.differs.push(format!(
-                "{}: this build's story makes a call the release's did not",
-                call(&built)
-            )),
+            (Some((recorded, _)), None) if twins.iter().all(Option::is_some) => {
+                verdict.differs.push(format!(
+                    "{}: the release made this call and this build's story does not",
+                    call(recorded)
+                ))
+            }
+            (None, Some(built)) if twins.iter().all(Option::is_none) => {
+                verdict.differs.push(format!(
+                    "{}: this build's story makes a call the release's did not",
+                    call(&built)
+                ))
+            }
             _ => verdict.unstable.push(format!(
                 "call {number}: the release made it in some recordings only"
             )),
@@ -888,8 +892,14 @@ mod tests {
         let one = Calls::from([(1, call.clone())]);
         let two = Calls::from([(1, call.clone()), (2, call)]);
         let allowed = Allowed::read("[]", "alpha::beta");
-        assert_eq!(compare_story(&allowed, &two, &[&two], &one).differs.len(), 1);
-        assert_eq!(compare_story(&allowed, &one, &[&one], &two).differs.len(), 1);
+        assert_eq!(
+            compare_story(&allowed, &two, &[&two], &one).differs.len(),
+            1
+        );
+        assert_eq!(
+            compare_story(&allowed, &one, &[&one], &two).differs.len(),
+            1
+        );
 
         let directory = std::env::temp_dir().join(format!("answers-{}", std::process::id()));
         for (side, story) in [("release", "old"), ("again", "old"), ("build", "new")] {
