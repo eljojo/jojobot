@@ -571,6 +571,29 @@ impl Reads {
         })
     }
 
+    /// **Which of these things hold a claim recorded on a day `holds` accepts**,
+    /// from one lend and with no claim built. `None` when one of them cannot be
+    /// served from the State, so the caller reads them all and names it.
+    pub(crate) fn recorded_among(
+        &self,
+        entities: &[&Entity],
+        holds: impl Fn(jiff::civil::Date) -> bool,
+    ) -> Option<HashSet<EntityId>> {
+        self.lent(|state| {
+            if !state.merge_damage.is_empty() {
+                return None;
+            }
+            let mut found = HashSet::new();
+            for entity in entities {
+                let object = state.resolved_object(&entity.id)?;
+                if state.holds_a_claim_recorded(object, &holds) {
+                    found.insert(entity.id.clone());
+                }
+            }
+            Some(found)
+        })
+    }
+
     /// **The things that need this one**: those whose `depends_on` holds it now,
     /// by handle, in handle order. Read from the State's links, so the cost follows
     /// the pointers to the thing and not the size of the State. A thing the State

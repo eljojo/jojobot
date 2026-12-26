@@ -3563,7 +3563,31 @@ async fn walk_past(
 
     let mut reading = Reading::default();
 
-    let shells_only = window.is_some() && can_use_shells(select);
+    // **A neighbourhood by the day claims were recorded is decided without
+    // building one.** Nothing else may narrow the selection, and every claim
+    // carries that day, so none is unplaced.
+    let near = select.near.filter(|near| {
+        near.clock == Clock::RecordedOn
+            && window.is_some()
+            && sessions.is_empty()
+            && select.subject.is_none()
+            && select.candidates.is_none()
+            && select.fields.is_empty()
+            && select.answers_type.is_none()
+            && select.order.is_none()
+            && !select.roots
+            && !select.owed
+            && !select.ready
+            && !select.unreviewed
+            && !select.kind.is_some_and(super::EntityKind::is_projected)
+            && query.follow.is_none()
+            && query.history.is_none()
+    });
+    let recorded_near = near.and_then(|near| {
+        let standing: Vec<&Entity> = entities.iter().filter(|e| e.browsable()).collect();
+        store.recorded_among(&standing, |day| near.holds_day(day))
+    });
+    let shells_only = window.is_some() && (recorded_near.is_some() || can_use_shells(select));
     let mut selection_question = query.clone();
     if window.is_some() {
         selection_question.select.order = None;
@@ -3578,8 +3602,10 @@ async fn walk_past(
         // the values they ask about. Every object read afterwards is asked the
         // whole question again.
         let decided = query.select.decided_by_candidates();
-        let mut chosen: Option<HashSet<&EntityId>> =
-            decided.then(|| query.select.candidates.iter().flatten().collect());
+        let mut chosen: Option<HashSet<&EntityId>> = match &recorded_near {
+            Some(found) => Some(found.iter().collect()),
+            None => decided.then(|| query.select.candidates.iter().flatten().collect()),
+        };
         // **A candidate whose key the read leaves out is decided by reading
         // it.** The index holds the value a key was stored with, and a key the
         // caller will not serve (`masked`) is read as not held, so the index
@@ -3634,6 +3660,9 @@ async fn walk_past(
             .collect();
         let mut shell_question = query.clone();
         shell_question.select.order = None;
+        if recorded_near.is_some() {
+            shell_question.select.near = None;
+        }
         if decided {
             // **The filters the index decided are still the caller's to have
             // licensed**: the shells below are asked none of them, so the
@@ -3657,7 +3686,7 @@ async fn walk_past(
         // are the things the index found, and it finds none that is archived or
         // folded; the ones the selection would have counted are read in full and
         // asked the whole question, as the read of everyone asks it.
-        if decided {
+        if decided || recorded_near.is_some() {
             let mut left_out: Vec<DocScan> = Vec::new();
             for entity in entities
                 .iter()

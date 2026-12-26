@@ -2725,7 +2725,10 @@ impl Jojobot {
         };
         // **Asked after every pass that drops what the selection found, and before
         // the window cuts.** What a window leaves out is still selected.
-        let nothing_selected = found.is_empty() && uncut.is_empty();
+        // A neighbourhood read counts what stands outside its page and keeps none of it.
+        let nothing_selected = found.is_empty()
+            && uncut.is_empty()
+            && !(near.is_some() && walked_past + walked_left > 0);
         let (skipped, left_over) = match &deferred_window {
             Some(window) => {
                 // A board or review queue has no readiness vector to align with its window.

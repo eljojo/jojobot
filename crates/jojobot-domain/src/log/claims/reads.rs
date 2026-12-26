@@ -583,6 +583,20 @@ impl State {
         })
     }
 
+    /// **Whether a claim the thing serves as its own was recorded on a day `holds`
+    /// accepts.** It reads the claim bodies and builds no claim.
+    pub(super) fn holds_a_claim_recorded(
+        &self,
+        subject: &ObjectId,
+        holds: impl Fn(jiff::civil::Date) -> bool,
+    ) -> bool {
+        let subject = self.survivor(subject);
+        self.records_homed_on(subject)
+            .into_iter()
+            .filter_map(|id| self.records.get(id))
+            .any(|held| held.claim.home == *subject && holds(held.claim.recorded_at))
+    }
+
     fn ordered_claims<'a>(
         &'a self,
         records: impl IntoIterator<Item = &'a RecordId>,
