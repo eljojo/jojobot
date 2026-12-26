@@ -34,11 +34,31 @@ fn ids(value: &Value) -> Option<std::collections::BTreeSet<&str>> {
     Some(value.as_str()?.split(',').map(str::trim).collect())
 }
 
-/// Whether `now` lists every note `was` listed and one more.
-fn gained_one_note(was: &Value, now: &Value) -> bool {
-    ids(was)
-        .zip(ids(now))
-        .is_some_and(|(was, now)| now.is_superset(&was) && now.len() == was.len() + 1)
+/// The ids of the notes this build ships: the names of the files in its release folders.
+pub(super) fn shipped_notes() -> std::collections::BTreeSet<String> {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../jojobot-mcp/release-notes");
+    let entries = |folder: &std::path::Path| {
+        std::fs::read_dir(folder)
+            .unwrap_or_else(|e| panic!("reading {}: {e}", folder.display()))
+            .map(|entry| entry.expect("a directory entry reads").path())
+    };
+    entries(&root)
+        .flat_map(|release| entries(&release).collect::<Vec<_>>())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+        .filter_map(|path| Some(path.file_stem()?.to_str()?.to_string()))
+        .collect()
+}
+
+/// Whether `now` lists every note `was` listed, and more, each of them a note this build
+/// ships. A release ships any number of notes.
+fn gained_notes(was: &Value, now: &Value) -> bool {
+    let shipped = shipped_notes();
+    ids(was).zip(ids(now)).is_some_and(|(was, now)| {
+        now.is_superset(&was)
+            && now.len() > was.len()
+            && now.difference(&was).all(|id| shipped.contains(*id))
+    })
 }
 
 /// The bot that a claim key is filed on.
@@ -166,11 +186,11 @@ fn writes(answer: Option<&Value>) -> usize {
         .map_or(0, Vec::len)
 }
 
-/// **The record claim may list one more note**, and then reads as written once more.
+/// **The record claim may list the new notes**, and then reads as written once more.
 /// What holds to this is made equal; anything else stays, and reads as a change.
 fn without_the_new_note(before: &Value, after: &mut Value) {
     let was = &before["sets"][RELEASE_NOTES_KEY];
-    if !gained_one_note(was, &after["sets"][RELEASE_NOTES_KEY]) {
+    if !gained_notes(was, &after["sets"][RELEASE_NOTES_KEY]) {
         return;
     }
     after["sets"][RELEASE_NOTES_KEY] = was.clone();
@@ -303,4 +323,27 @@ fn only_a_release_note_and_its_record_may_be_added() {
     after.insert("message/zeta".into(), json!({"sender": "bot:alpha"}));
     after.insert("claim/thing:alpha#f2".into(), json!({"content": "eta"}));
     assert_eq!(differences(&held(), &after).len(), 2);
+}
+
+/// **A release may ship any number of notes**, and a record then lists each of them.
+/// A listed id that is gone, or an id that no note of this build has, is a difference.
+#[test]
+fn a_record_may_list_each_new_note_that_this_build_ships() {
+    let record = |told: &str| {
+        Answers::from([(
+            "claim/bot:alpha#f1".into(),
+            json!({"sets": {"release_notes_told": told}}),
+        )])
+    };
+    let was = record("release-notes");
+    let member = "a-member-whose-number-was-taken-back-can-leave-its-collection";
+    let start = "a-start-needs-a-store-that-release-9-3-6-has-started-over";
+    let more = record(&format!("release-notes, {member}, {start}"));
+    assert_eq!(differences(&was, &more), Vec::<String>::new());
+    for told in [
+        format!("{member}, {start}"),
+        format!("release-notes, {member}, no-note-has-this-id"),
+    ] {
+        assert_eq!(differences(&was, &record(&told)).len(), 1, "{told}");
+    }
 }

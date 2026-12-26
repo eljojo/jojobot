@@ -61,7 +61,7 @@ fn a_loss_in_the_recorded_answers_is_a_difference() {
 fn each_allowance_on_the_recorded_answers_has_a_limit() {
     use serde_json::{Value, json};
 
-    let (_, old) = recorded();
+    let (_, mut old) = recorded();
     // A record claim, its history and its bot.
     let (claim, told) = old
         .iter()
@@ -74,7 +74,22 @@ fn each_allowance_on_the_recorded_answers_has_a_limit() {
     let record = claim.replacen("claim/", "claim-history/", 1);
     let bot = claim.replacen("claim/", "thing/", 1);
     let bot = bot.split('#').next().expect("a bot").to_string();
-    let told_more = format!("{told}, the-new-note");
+    // The record as the old build held it, without one note that this build ships.
+    let shipped = same_everything::shipped_notes();
+    let listed: Vec<_> = told.split(',').map(str::trim).collect();
+    let new_note = *listed
+        .iter()
+        .find(|id| shipped.contains(**id))
+        .expect("the record lists a note that this build ships");
+    let told_before = listed
+        .iter()
+        .copied()
+        .filter(|id| *id != new_note)
+        .collect::<Vec<_>>()
+        .join(", ");
+    old.get_mut(&claim).expect("the record claim")["sets"]["release_notes_told"] =
+        told_before.clone().into();
+    let told_more = format!("{told_before}, {new_note}");
     let large = old
         .iter()
         .find(|(_, answer)| answer["over_budget"].is_u64())
