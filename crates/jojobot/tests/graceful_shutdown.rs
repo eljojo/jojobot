@@ -81,8 +81,40 @@ fn start(name: &str) -> Running {
 /// Start the real binary over the state directory `scratch` holds, which may
 /// already hold a store an earlier run filled.
 fn start_over(scratch: Scratch) -> Running {
+    start_on(scratch, free_port)
+}
+
+/// How many store ports a start tries before it reports the last refusal.
+const PORT_ATTEMPTS: usize = 8;
+
+/// [`start_over`] with the store's ports from `port`. **A claimed port is not
+/// bound until the store binds it**, so another process on a busy host can take
+/// it in between, and the server rightly refuses to start: the start is made
+/// again on the next port.
+fn start_on(mut scratch: Scratch, mut port: impl FnMut() -> u16) -> Running {
+    for attempt in 1.. {
+        let mut running = spawned(scratch, port());
+        match running.line_or_why("serving http://", jojobot_exercise::room::READY_TIMEOUT) {
+            Ok(()) => {
+                running.http_port = running
+                    .seen
+                    .last()
+                    .and_then(|line| jojobot_adapters::testing::served_port(line))
+                    .expect("the serving line names a port");
+                return running;
+            }
+            Err(why) if attempt < PORT_ATTEMPTS && why.contains("could not take port") => {
+                scratch = running.take_state();
+            }
+            Err(why) => panic!("{why}"),
+        }
+    }
+    unreachable!("the last attempt returns or panics")
+}
+
+/// Spawn the real binary over `scratch` with its store on `store_port`.
+fn spawned(scratch: Scratch, store_port: u16) -> Running {
     let state_dir = scratch.0.clone();
-    let store_port = free_port();
     let stderr_path = state_dir.join("server.stderr");
     let child = Command::new(env!("CARGO_BIN_EXE_jojobot"))
         .env_clear()
@@ -104,14 +136,7 @@ fn start_over(scratch: Scratch) -> Running {
         .stderr(std::fs::File::create(&stderr_path).expect("a file for the server's stderr"))
         .spawn()
         .expect("the binary runs");
-    let mut running = watch(child, 0, stderr_path, scratch);
-    running.wait_for_line("serving http://", jojobot_exercise::room::READY_TIMEOUT);
-    running.http_port = running
-        .seen
-        .last()
-        .and_then(|line| jojobot_adapters::testing::served_port(line))
-        .expect("the serving line names a port");
-    running
+    watch(child, 0, stderr_path, scratch)
 }
 
 /// Watch a spawned server's log from a thread of its own.
@@ -174,6 +199,13 @@ impl Running {
 
     /// Wait for a line of the server's log that holds `needle`.
     fn wait_for_line(&mut self, needle: &str, patience: Duration) {
+        if let Err(why) = self.line_or_why(needle, patience) {
+            panic!("{why}");
+        }
+    }
+
+    /// [`wait_for_line`](Self::wait_for_line), answering why the line did not come.
+    fn line_or_why(&mut self, needle: &str, patience: Duration) -> Result<(), String> {
         let began = Instant::now();
         loop {
             match self.lines.recv_timeout(patience) {
@@ -181,20 +213,25 @@ impl Running {
                     let hit = line.contains(needle);
                     self.seen.push(line);
                     if hit {
-                        return;
+                        return Ok(());
                     }
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => panic!(
-                    "the server said nothing for {patience:?} and never said {needle:?}; it had \
-                     been {:?} since the wait began. What it said:\n{}",
-                    began.elapsed(),
-                    self.seen.join("\n")
-                ),
-                Err(mpsc::RecvTimeoutError::Disconnected) => panic!(
-                    "the server closed its log before it said {needle:?}. {}\nWhat it said:\n{}",
-                    self.how_it_ended(EXIT_GRACE),
-                    self.seen.join("\n")
-                ),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(format!(
+                        "the server said nothing for {patience:?} and never said {needle:?}; it \
+                         had been {:?} since the wait began. What it said:\n{}",
+                        began.elapsed(),
+                        self.seen.join("\n")
+                    ));
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(format!(
+                        "the server closed its log before it said {needle:?}. {}\nWhat it \
+                         said:\n{}",
+                        self.how_it_ended(EXIT_GRACE),
+                        self.seen.join("\n")
+                    ));
+                }
             }
         }
     }
@@ -762,4 +799,17 @@ fn a_start_after_an_orderly_stop_loads_the_snapshot_the_stop_published() {
         "the start warned that the snapshot was not used:\n{}",
         second.seen.join("\n")
     );
+}
+
+/// **A store port another process took does not fail a start**: the server is
+/// started again on the next one.
+#[test]
+fn a_start_whose_store_port_is_taken_is_made_on_the_next_port() {
+    let holder = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port to hold");
+    let taken = holder.local_addr().expect("its address").port();
+    let state_dir = jojobot_adapters::testing::scratch_path("jojobot-port-taken");
+    std::fs::create_dir_all(&state_dir).expect("a scratch directory");
+    let mut ports = [taken, free_port()].into_iter();
+
+    start_on(Scratch(state_dir), move || ports.next().expect("two ports")).stopped();
 }
