@@ -164,7 +164,6 @@ impl State {
         let direct = self.children_filed_under(object);
         let own_sources = self.held_sources(object);
         let mut sources = own_sources.clone();
-        sources.extend(below.iter().filter_map(|id| self.handle_of(id)));
         for value in fields_in(self, object, &declared)?.values() {
             sources.extend(memory::handles_in_value(&kinds, value));
         }
@@ -200,15 +199,16 @@ impl State {
             sources.extend(linked);
         }
         sources.remove(handle);
+        // What is below is already known by id, so it is not named and looked up
+        // again. A date needs no field ages: those also date every held key.
         let around = sources
-            .into_iter()
-            .filter_map(|source| {
-                let id = self.resolve(source.as_str())?;
-                self.field_ages_of(id, &declared).newest
-            })
+            .iter()
+            .filter_map(|source| self.resolve(source.as_str()))
+            .chain(&below)
+            .filter_map(|id| self.newest_change(id))
             .max();
         Ok(EntityHeld {
-            own: self.field_ages_of(object, &declared).newest,
+            own: self.newest_change(object),
             around,
             children: self.child_counts(&entity.id, &HashMap::new()),
             all_descendants: below.len(),
@@ -268,6 +268,52 @@ mod tests {
         let reads = Reads::new(held.clone(), Arc::new(|| Ok(())));
         let address = FactAddress::parse("thing:delta#f1").unwrap();
         (held, reads, address)
+    }
+
+    /// `entity_held` dates a thing by `newest_change` alone.
+    #[test]
+    fn newest_change_is_the_newest_of_the_field_ages() {
+        let (held, _, _) = fixture();
+        let state = held.lock().unwrap();
+        let declared = state.declared_types_shared();
+        let things = state
+            .objects
+            .keys()
+            .filter(|object| !state.redirects.contains_key(*object));
+        for object in things {
+            assert_eq!(
+                state.newest_change(object),
+                state.field_ages_of(object, &declared).newest,
+                "{object:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_change_two_levels_below_dates_what_is_around_a_thing() {
+        let (held, reads, _) = fixture();
+        {
+            let mut state = held.lock().unwrap();
+            for (name, parent, day) in [("epsilon", "alpha", 5), ("zeta", "epsilon", 6)] {
+                let mut below = body("thing", name);
+                below.parent = Some(ObjectId(parent.into()));
+                for event in [
+                    ClaimEvent::ObjectCreated {
+                        object: ObjectId(name.into()),
+                        body: below,
+                    },
+                    ClaimEvent::AddressBound {
+                        object: ObjectId(name.into()),
+                        address: format!("thing:{name}"),
+                    },
+                ] {
+                    state.apply(&stamped(Some(at(day)), None, event));
+                }
+            }
+        }
+        let alpha = reads.entity_held(&EntityId("thing:alpha".into())).unwrap();
+        assert_eq!(alpha.around, Some(at(6)));
+        assert_eq!(alpha.all_descendants, 2);
     }
 
     #[tokio::test]
