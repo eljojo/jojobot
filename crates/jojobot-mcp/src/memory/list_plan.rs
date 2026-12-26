@@ -18,11 +18,14 @@ use super::*;
 /// out is counted, and the due view reads all of it.
 const SECTION_ROOM: usize = 25;
 
+/// The work read, and the things the read could not take whole.
+type PlanRead = (Vec<graph::Object>, Vec<(EntityId, MemoryError)>);
+
 /// **The work that owes, read once for all the plans of one answer**: everything
 /// owed by `by`, the last day any of them covers. Each plan keeps its own part.
 pub(crate) struct OwedWork {
     by: Date,
-    read: Option<(Vec<graph::Object>, Vec<(EntityId, MemoryError)>)>,
+    read: Option<PlanRead>,
 }
 
 impl OwedWork {
