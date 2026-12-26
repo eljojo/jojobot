@@ -652,3 +652,41 @@ async fn explicit_list_plan_keeps_due_overdue_and_ready_work() {
     }
     assert!(plans.windows(2).all(|pair| pair[0] == pair[1]), "{plans:?}");
 }
+
+/// **A plan reads whole only what can be in it**: a thing that owes nothing by
+/// the last day of the period is dropped on its kind and fields, and its
+/// document is never read.
+#[tokio::test]
+async fn a_list_plan_reads_no_document_of_a_thing_that_owes_nothing() {
+    let memory = Served::plain();
+    let mut jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let sid = writing_as(&jojobot);
+    seed(&memory, 128).await;
+    let owes_nothing = numbered("work", "gamma", 50);
+    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (counted, asked) = (read.clone(), owes_nothing.clone());
+    jojobot.reads = jojobot
+        .reads
+        .clone()
+        .with_subject_fault(move |name, subject| {
+            if name == "recall" && subject == asked {
+                counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Ok(())
+        });
+
+    let body = json_of(
+        &jojobot
+            .recall(Parameters(RecallArgs {
+                subject: Some(numbered("list", "epsilon", 0)),
+                sid: Some(sid),
+                reship: Some(true),
+                ..RecallArgs::default()
+            }))
+            .await
+            .expect("the plan answers"),
+    );
+
+    assert!(body["objects"][0]["plan"].is_object(), "{body}");
+    assert_eq!(read.load(std::sync::atomic::Ordering::Relaxed), 0);
+}

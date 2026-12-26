@@ -43,14 +43,20 @@ impl Jojobot {
             None,
             None,
         );
-        let mut selected = view_run::select(&self.reads, &[], &question.query, None, None).await?;
+        let instance = self.instance_fields().await?;
+        let carriers = self.carriers();
+        // What owes nothing by the last day is dropped before it is read whole.
+        let context = view_run::Context {
+            carriers: &carriers,
+            instance: &instance,
+        };
+        let due = Some((to, &context));
+        let mut selected = view_run::select(&self.reads, &[], &question.query, None, due).await?;
         // The walk keeps an unreadable scan or history beside its answer. A thing
         // that cannot be read cannot be planned: it is named beside the plan, as
         // a recall names it, and every readable thing is planned (rule 130).
         let unreadable = graph::take_unreadable(&mut selected.objects, &selected.unreadable_scans);
         let mut found = selected.objects;
-        let instance = self.instance_fields().await?;
-        let carriers = self.carriers();
         // Owed by the last day of the period, measured from the first: a thing
         // that fell due before the period began is that many days late at its
         // start.
