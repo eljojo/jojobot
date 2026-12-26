@@ -1,16 +1,21 @@
-use crate::log::claims::{Reads, Writes};
+use crate::log::claims::{Reads, Writes, Written};
 use crate::log::projection::{FamilyLender, FamilyView};
+use crate::memory::mention::Named;
 use crate::memory::testing::state_log::{StateLog, state_log};
 use crate::memory::*;
 use crate::testing::*;
 use std::sync::Arc;
 
-async fn roster_for_reads(reads: &Reads, texts: &[&str]) -> Result<mention::Roster, MemoryError> {
-    reads.at(|state| mention::roster_from(state, texts, Wanted::default()))
+/// What a write of `text` stores, over the State the reads lend.
+async fn stored_by(reads: &Reads, text: &str) -> Result<String, MemoryError> {
+    reads.at(|state| {
+        mention::resolved(&state.kind_set(), text, &Written(state)).expect("kinds are loaded")
+    })
 }
 
-async fn known_among_reads(reads: &Reads, texts: &[&str]) -> Result<Vec<Entity>, MemoryError> {
-    reads.at(|state| mention::known_from(state, texts))
+/// What a read of `text` serves.
+async fn served_by(reads: &Reads, text: &str) -> Result<String, MemoryError> {
+    reads.at(|state| mention::rendered(&state.kind_set(), text, state))
 }
 
 fn day() -> jiff::civil::Date {
@@ -70,10 +75,9 @@ impl FamilyLender for Withheld {
 #[tokio::test]
 async fn mentions_reader_resolves_from_state_without_listing_rows() {
     let (_, reads, _, entity) = fixture().await;
-    let roster = roster_for_reads(&reads, &["see @thing:alpha"])
+    let stored = stored_by(&reads, "see @thing:alpha")
         .await
         .expect("the State resolves the mention without old rows");
-    let stored = mention::resolved(&roster.kinds, "see @thing:alpha", &roster.known).unwrap();
     assert_eq!(
         stored,
         format!("see {}{}", mention::MARK, entity.badge.unwrap())
@@ -123,19 +127,11 @@ async fn mentions_reader_memory_keeps_the_id_and_reads_the_current_name() {
 
 #[tokio::test]
 async fn mentions_reader_a_declined_state_never_falls_back_to_rows() {
-    // The handle has one source of names, the State: a State that cannot be read leaves a roster
-    // and a read of known names with an error and nothing to consult instead.
+    // The handle has one source of names, the State: a State that cannot be read leaves a write
+    // and a read with an error and nothing to consult instead.
     let withheld = Reads::new(Arc::new(Withheld), Arc::new(|| Ok(())));
-    assert!(
-        roster_for_reads(&withheld, &["see @thing:alpha"])
-            .await
-            .is_err()
-    );
-    assert!(
-        known_among_reads(&withheld, &["see @thing:alpha"])
-            .await
-            .is_err()
-    );
+    assert!(stored_by(&withheld, "see @thing:alpha").await.is_err());
+    assert!(served_by(&withheld, "see @thing:alpha").await.is_err());
 }
 
 #[tokio::test]
@@ -178,23 +174,14 @@ async fn mentions_reader_keeps_a_merged_collection_row_beside_its_survivor() {
         .await
         .unwrap();
     let text = "@topic:gamma/1";
-    let known = known_among_reads(&reads, &[text]).await.unwrap();
-    assert!(known.iter().any(|row| row.id.0 == "topic:gamma"));
-    let kinds = kinds::KindSet::shipped();
-    assert_eq!(mention::rendered(&kinds, text, &known), text);
-    let roster = roster_for_reads(&reads, &[text]).await.unwrap();
-    let stored = mention::resolved(&kinds, text, &roster.known).unwrap();
-    let known = known_among_reads(&reads, &[&stored]).await.unwrap();
-    // **A number through a merged collection stays the text that was typed**, as the whole
-    // roster serves it: it is not turned into the mark of the member.
+    assert_eq!(served_by(&reads, text).await.unwrap(), text);
+    // **A number through a merged collection stays the text that was typed**: it is not
+    // turned into the mark of the member.
+    let stored = stored_by(&reads, text).await.unwrap();
     assert_eq!(stored, text);
-    assert_eq!(mention::rendered(&kinds, &stored, &known), text);
+    assert_eq!(served_by(&reads, &stored).await.unwrap(), text);
     let missing_text = "@topic:gamma/99";
-    let known = known_among_reads(&reads, &[missing_text]).await.unwrap();
-    assert_eq!(
-        mention::rendered(&kinds, missing_text, &known),
-        missing_text
-    );
+    assert_eq!(served_by(&reads, missing_text).await.unwrap(), missing_text);
 }
 
 #[tokio::test]
@@ -220,28 +207,33 @@ async fn mentions_reader_numbered_hits_misses_and_former_collections_use_state()
         }
         writes.capture(fact).await.unwrap().written().unwrap();
     }
-    let found = roster_for_reads(&reads, &["see @topic:gamma/2"])
-        .await
-        .unwrap();
-    let stored = mention::resolved(&found.kinds, "see @topic:gamma/2", &found.known).unwrap();
-    let read = known_among_reads(&reads, &[&stored]).await.unwrap();
-    assert_eq!(
-        mention::rendered(&found.kinds, &stored, &read),
-        "see @work:delta"
-    );
+    let stored = stored_by(&reads, "see @topic:gamma/2").await.unwrap();
+    assert_eq!(served_by(&reads, &stored).await.unwrap(), "see @work:delta");
     rename(&writes, "topic:gamma", "topic:epsilon").await;
-    let read = known_among_reads(&reads, &["see @topic:gamma/99"])
-        .await
+    let marker = |id: &str| EntityId(format!("{id}/#"));
+    let (old_reads, new_reads, old_writes) = reads
+        .at(|state| {
+            (
+                state.holds(&marker("topic:gamma")),
+                state.holds(&marker("topic:epsilon")),
+                Written(state).holds(&marker("topic:gamma")),
+            )
+        })
         .unwrap();
-    assert!(!read.iter().any(|e| e.id.0 == "topic:gamma/#"));
-    assert!(read.iter().any(|e| e.id.0 == "topic:epsilon/#"));
-    let missing = roster_for_reads(&reads, &["see @topic:gamma/99"])
-        .await
+    assert!(!old_reads);
+    assert!(new_reads);
+    assert!(old_writes);
+    let refused = reads
+        .at(|state| {
+            mention::refusal_for_words(
+                &state.kind_set(),
+                "see @topic:gamma/99",
+                None,
+                &Written(state),
+            )
+        })
         .unwrap();
-    assert!(missing.known.iter().any(|e| e.id.0 == "topic:gamma/#"));
-    let MemoryError::UnknownEntity { attempted, nearest } =
-        mention::refusal_for_words("see @topic:gamma/99", None, &missing).unwrap()
-    else {
+    let Some(MemoryError::UnknownEntity { attempted, nearest }) = refused else {
         panic!("the whole numbered address is refused")
     };
     assert_eq!(attempted, "topic:gamma/99");

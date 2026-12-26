@@ -74,7 +74,7 @@ impl State {
         let kinds = self.kind_set();
         let mut targets = BTreeSet::new();
         let body = &self.objects[object];
-        let mut wanted = mention::wanted_by(
+        let (mut badges, mut handles) = mention::named_in_texts(
             &kinds,
             &body
                 .metadata
@@ -95,12 +95,12 @@ impl State {
             };
             targets.extend(held.claim.refs.iter().cloned());
             targets.extend(held.claim.edge.iter().map(|(_, target)| target.clone()));
-            wanted.extend(mention::wanted_by(
-                &kinds,
-                &std::iter::once(held.claim.content.as_str())
-                    .chain(held.claim.details.as_deref())
-                    .collect::<Vec<_>>(),
-            ));
+            let words = std::iter::once(held.claim.content.as_str())
+                .chain(held.claim.details.as_deref())
+                .collect::<Vec<_>>();
+            let (more_badges, more_handles) = mention::named_in_texts(&kinds, &words);
+            badges.extend(more_badges);
+            handles.extend(more_handles);
             if list {
                 targets.extend(
                     self.records_built_on(record)
@@ -120,18 +120,19 @@ impl State {
             {
                 targets.extend(write.targets.iter().cloned());
                 if let crate::log::claims::FieldValue::Set(value) = &write.write {
-                    wanted.extend(mention::wanted_by(&kinds, &[value]));
+                    let (more_badges, more_handles) = mention::named_in_texts(&kinds, &[value]);
+                    badges.extend(more_badges);
+                    handles.extend(more_handles);
                 }
             }
         }
-        targets.extend(wanted.badges.into_iter().map(ObjectId));
+        targets.extend(badges.into_iter().map(ObjectId));
         let mut sources: BTreeSet<_> = targets
             .iter()
             .filter_map(|target| self.handle_of(target))
             .collect();
         sources.extend(
-            wanted
-                .handles
+            handles
                 .iter()
                 .filter_map(|handle| self.resolved_entity(handle).map(|row| row.id)),
         );
@@ -249,11 +250,12 @@ mod tests {
                 state.apply(&stamped(Some(at(day)), None, event));
             }
         }
-        let known = state.names_read(&memory::Wanted {
-            handles: [EntityId("role:beta".into())].into(),
-            ..Default::default()
-        });
-        let content = mention::resolved(&state.kind_set(), "see @role:beta", &known.known).unwrap();
+        let content = mention::resolved(
+            &state.kind_set(),
+            "see @role:beta",
+            &crate::log::claims::Written(&state),
+        )
+        .unwrap();
         let mut fact = claim("f1", "delta", &content, 3);
         fact.refs = vec![ObjectId("alpha".into())];
         state.apply(&stamped(

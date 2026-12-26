@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::memory::{
     self as memory, ClaimWrite, Entity, EntityId, EntityVersion, Fact, FactAddress, FactId,
-    FieldAges, FieldWrite, FormerHandle, KeyTrails, MemoryError, Names, mention, search::DocScan,
+    FieldAges, FieldWrite, FormerHandle, KeyTrails, MemoryError, mention, search::DocScan,
     types::DeclaredType,
 };
 
@@ -726,12 +726,6 @@ impl Reads {
     /// **The declarations in force, as the State's one shared list.**
     pub fn declared_types_shared(&self) -> Arc<Vec<DeclaredType>> {
         self.lent(|state| state.declared_types_shared())
-    }
-
-    /// **The names these texts and handles wear**, or `None` when the State cannot
-    /// say (a numbered address through a merged or archived collection).
-    pub fn names(&self, wanted: &crate::memory::Wanted) -> Option<Names> {
-        self.lent(|state| Some(state.names_read(wanted)))
     }
 
     /// **The handles things wore once, and the handles their numbers make.** A number

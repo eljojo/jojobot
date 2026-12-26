@@ -7,7 +7,7 @@ use jiff::Timestamp;
 
 use crate::clock::Clock;
 use crate::log::LogError;
-use crate::log::claims::{Serial, State as Claims};
+use crate::log::claims::{Serial, State as Claims, Written};
 use crate::log::command::Log;
 use crate::log::projection::{FamilyPort, FamilyView, Member};
 use crate::log::sessions::Sessions;
@@ -333,12 +333,11 @@ impl Mail {
                 .chain(message.subject.as_deref())
                 .collect();
             refuse_forged(&texts)?;
-            let roster = write_names(view.claims, &texts);
-            message.body = resolved(&message.body, &roster)?;
+            message.body = resolved(view.claims, &message.body)?;
             message.subject = message
                 .subject
                 .as_deref()
-                .map(|text| resolved(text, &roster))
+                .map(|text| resolved(view.claims, text))
                 .transpose()?;
             let mut prepared = super::prepare_post(
                 view.mail,
@@ -533,7 +532,7 @@ impl Mail {
                 .as_deref()
                 .map(|text| {
                     refuse_forged(&[text])?;
-                    resolved(text, &write_names(view.claims, &[text]))
+                    resolved(view.claims, text)
                 })
                 .transpose()?;
             let mut prepared =
@@ -588,12 +587,14 @@ impl Mail {
         let at = acting.at;
         self.execute(acting.session.map(str::to_string), at, move |view| {
             refuse_forged(&[&reason])?;
-            let roster = write_names(view.claims, &[&reason]);
-            let stored = resolved(&reason, &roster)?;
+            let stored = resolved(view.claims, &reason)?;
             let mut prepared =
                 super::prepare_quarantine(view.mail, view.claims, &id, &by, &stored, at)?;
-            prepared.answer.reason =
-                mention::rendered(&roster.kinds, &prepared.answer.reason, &roster);
+            prepared.answer.reason = mention::rendered(
+                &view.claims.kind_set(),
+                &prepared.answer.reason,
+                &Written(view.claims),
+            );
             Ok(with_landed(
                 prepared,
                 format!("{{\"quarantined\":{}}}", json_text(id.as_str())),
@@ -764,7 +765,10 @@ impl mention::Named for MailNames<'_> {
             || handle
                 .as_str()
                 .strip_suffix("/#")
-                .is_some_and(|spelling| self.0.numbered_through(&EntityId(spelling.into())))
+                .map(|spelling| EntityId(spelling.into()))
+                .is_some_and(|spelling| {
+                    !self.0.is_folded_handle(&spelling) && self.0.numbers_at(&spelling)
+                })
     }
 }
 
@@ -842,20 +846,8 @@ fn sender(claims: &Claims, spelling: &str) -> Result<Sender, MailboxError> {
     )))
 }
 
-fn write_names(claims: &Claims, texts: &[&str]) -> mention::Roster {
-    let kinds = claims.kind_set();
-    let names = claims.names_read(&mention::wanted_by(&kinds, texts));
-    let mut known = names.known;
-    known.extend(names.members);
-    mention::Roster {
-        known,
-        offers: names.offers,
-        kinds,
-    }
-}
-
-fn resolved(text: &str, roster: &mention::Roster) -> Result<String, MailboxError> {
-    mention::resolved(&roster.kinds, text, &roster.known)
+fn resolved(claims: &Claims, text: &str) -> Result<String, MailboxError> {
+    mention::resolved(&claims.kind_set(), text, &Written(claims))
         .map_err(|_| MailboxError::KindsNeverLoaded)
 }
 

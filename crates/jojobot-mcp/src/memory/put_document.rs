@@ -355,24 +355,18 @@ impl Jojobot {
         // **Every section's words are screened before the first is written**, the
         // way a capture screens them: a handle that names nothing, or the stored
         // mark, refuses the whole put with nothing landed.
-        let words: Vec<&str> = facts
-            .iter()
-            .flat_map(|new| [new.content.as_str(), new.details.as_deref().unwrap_or("")])
-            .collect();
-        let known = match self.reads.at(|state| {
-            jojobot_domain::memory::mention::roster_from(state, &words, Default::default())
+        match self.reads.at(|state| {
+            facts.iter().find_map(|new| {
+                jojobot_domain::memory::mention::refusal_for_words(
+                    &state.kind_set(),
+                    &new.content,
+                    new.details.as_deref(),
+                    &jojobot_domain::log::claims::Written(state),
+                )
+            })
         }) {
-            Ok(known) => known,
-            Err(e) => return memory_declined("put_document", e),
-        };
-        for new in facts.iter() {
-            if let Some(refused) = jojobot_domain::memory::mention::refusal_for_words(
-                &new.content,
-                new.details.as_deref(),
-                &known,
-            ) {
-                return memory_declined("put_document", refused);
-            }
+            Ok(Some(refused)) | Err(refused) => return memory_declined("put_document", refused),
+            Ok(None) => {}
         }
         // **A put behind a section is joined to both neighbours by the one seam
         // function** ([`document::lead_behind`], [`document::tail_before`]): its

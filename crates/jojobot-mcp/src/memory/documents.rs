@@ -489,31 +489,19 @@ impl Jojobot {
                 testimony.join(", ")
             ));
         }
-        let words: Vec<&str> = plan
-            .steps
-            .iter()
-            .filter_map(|step| match step {
-                Step::Recreate { new, .. } => Some(new),
-                _ => None,
-            })
-            .flat_map(|new| [new.content.as_str(), new.details.as_deref().unwrap_or("")])
-            .collect();
-        let known = match self.reads.at(|state| {
-            jojobot_domain::memory::mention::roster_from(state, &words, Default::default())
-        }) {
-            Ok(known) => known,
-            Err(e) => return memory_declined("put_document", e),
-        };
-        for step in &plan.steps {
-            if let Step::Recreate { new, .. } = step
-                && let Some(refused) = jojobot_domain::memory::mention::refusal_for_words(
+        match self.reads.at(|state| {
+            plan.steps.iter().find_map(|step| match step {
+                Step::Recreate { new, .. } => jojobot_domain::memory::mention::refusal_for_words(
+                    &state.kind_set(),
                     &new.content,
                     new.details.as_deref(),
-                    &known,
-                )
-            {
-                return memory_declined("put_document", refused);
-            }
+                    &jojobot_domain::log::claims::Written(state),
+                ),
+                _ => None,
+            })
+        }) {
+            Ok(Some(refused)) | Err(refused) => return memory_declined("put_document", refused),
+            Ok(None) => {}
         }
 
         let before = self.as_it_stands(subject).await;

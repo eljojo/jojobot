@@ -337,19 +337,43 @@ fn thing(handle: &str, badge: Option<&str>) -> Entity {
 /// is not a mention at all.
 #[test]
 fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
-    let known = Roster::from([thing("person:milhouse", Some("k7h2mn"))]);
-    assert!(refusal_for_words("saw @person:milhouse", None, &known).is_none());
-    assert!(refusal_for_words("`@person:ralph` in code", None, &known).is_none());
+    let known = Vec::from([thing("person:milhouse", Some("k7h2mn"))]);
+    assert!(
+        refusal_for_words(
+            &kinds::KindSet::shipped(),
+            "saw @person:milhouse",
+            None,
+            &known
+        )
+        .is_none()
+    );
+    assert!(
+        refusal_for_words(
+            &kinds::KindSet::shipped(),
+            "`@person:ralph` in code",
+            None,
+            &known
+        )
+        .is_none()
+    );
     assert_eq!(
-        refusal_for_words("plain", Some("saw @person:ralph"), &known).map(|e| match e {
+        refusal_for_words(
+            &kinds::KindSet::shipped(),
+            "plain",
+            Some("saw @person:ralph"),
+            &known
+        )
+        .map(|e| match e {
             super::super::MemoryError::UnknownEntity { attempted, .. } => attempted,
             other => panic!("{other:?}"),
         }),
         Some("person:ralph".to_string()),
     );
-    assert!(refusal_for_words("copied @#k7h2mn", None, &known).is_none());
+    assert!(
+        refusal_for_words(&kinds::KindSet::shipped(), "copied @#k7h2mn", None, &known).is_none()
+    );
     assert!(matches!(
-        refusal_for_words("forged @#dead1", None, &known),
+        refusal_for_words(&kinds::KindSet::shipped(), "forged @#dead1", None, &known),
         Some(super::super::MemoryError::InvalidFact(_))
     ));
 }
@@ -417,7 +441,7 @@ fn a_mention_of_something_wearing_no_badge_is_kept_as_written() {
 /// rename changes what the saved expression says and nothing is rewritten.
 #[test]
 fn a_handle_in_a_saved_expression_follows_the_thing_it_names() {
-    let known = Roster::from([thing("person:milhouse", Some("k7h2mn"))]);
+    let known = Vec::from([thing("person:milhouse", Some("k7h2mn"))]);
     let saved = bound_expression(
         r#"owner = person:milhouse && status in (now, "person:milhouse") && due < 2026-11-01"#,
         &known,
@@ -445,7 +469,7 @@ fn a_handle_in_a_saved_expression_follows_the_thing_it_names() {
 #[test]
 fn a_saved_expression_binds_only_what_exists() {
     use super::super::MemoryError;
-    let known = Roster::from([
+    let known = Vec::from([
         thing("person:milhouse", Some("k7h2mn")),
         thing("view:loops", None),
     ]);

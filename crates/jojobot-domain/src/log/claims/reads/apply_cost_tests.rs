@@ -2,7 +2,7 @@
 
 use super::super::tests::{body, claim, created, object, record, replay, write};
 use super::super::{ClaimEvent, Reads, State};
-use crate::memory::{EntityId, Wanted, WriteClass};
+use crate::memory::{EntityId, WriteClass};
 
 thread_local! {
     static WORK: std::cell::Cell<[usize; 4]> = const { std::cell::Cell::new([0; 4]) };
@@ -267,45 +267,27 @@ async fn fields_from_apply_empty_damage_does_not_add_a_browse() {
 }
 
 #[test]
-fn fields_from_apply_misses_build_one_inventory() {
+fn fields_from_apply_a_hit_lists_nothing_and_a_miss_offers_from_one_inventory() {
+    use crate::log::claims::Written;
+    use crate::memory::mention::{Binds, Named};
+
     let state = many_claims();
-    let wanted = Wanted {
-        handles: (0..20)
-            .map(|n| EntityId(format!("work:alpha{n}")))
-            .collect(),
-        ..Default::default()
-    };
-    let inventory = serde_json::to_vec(&state.listing()).unwrap();
-    let expected: Vec<_> = wanted
-        .handles
-        .iter()
-        .map(|asked| {
-            let crate::memory::MemoryError::UnknownEntity { nearest, .. } =
-                state.unknown_entity(asked)
-            else {
-                unreachable!()
-            };
-            (asked.clone(), nearest)
-        })
-        .collect();
-    assert!(
-        expected
-            .iter()
-            .all(|(_, offers)| offers.iter().any(|offer| offer.handle.0 == "work:alpha"))
-    );
     reset();
-    let names = state.names_read(&wanted);
-    assert_eq!(names.missed.len(), 20);
-    assert_eq!(serde_json::to_vec(&names.known).unwrap(), inventory);
+    assert!(state.holds(&EntityId("work:alpha".into())));
+    assert_eq!(State::listings_examined(), 0, "a held handle lists nothing");
+    let asked = EntityId("work:alpha0".into());
+    let crate::memory::MemoryError::UnknownEntity { nearest, .. } = state.unknown_entity(&asked)
+    else {
+        unreachable!()
+    };
+    assert!(nearest.iter().any(|offer| offer.handle.0 == "work:alpha"));
+    reset();
+    let offered = Written(&state).near(&asked);
     assert_eq!(
-        serde_json::to_vec(&names.offers).unwrap(),
-        serde_json::to_vec(&expected).unwrap()
+        serde_json::to_vec(&offered).unwrap(),
+        serde_json::to_vec(&nearest).unwrap()
     );
-    assert_eq!(
-        State::listings_examined(),
-        1,
-        "one inventory per resolution"
-    );
+    assert_eq!(State::listings_examined(), 1, "one inventory per miss");
 }
 
 #[test]

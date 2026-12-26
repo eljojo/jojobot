@@ -1,7 +1,8 @@
-//! **The roster a text-taking write resolves against.**
+//! **What a text holds, and where a mention in it ends.**
+
+use std::collections::BTreeSet;
 
 use super::{Attempt, handle_at, named};
-use crate::log::claims::State;
 use crate::memory::{Entity, EntityId};
 
 #[cfg(test)]
@@ -40,134 +41,6 @@ pub(super) fn number_chain(text: &str, after: usize) -> (String, usize) {
     (numbers, end)
 }
 
-/// **The member addresses a saved expression names as values**, each written as
-/// a mention, for [`roster_from`] to enter in the roster: the one function that
-/// builds it reads `@` mentions, and a `where` writes its handles bare. An
-/// expression that does not read names none; the parser says why where it is
-/// parsed.
-pub fn expression_member_mentions(text: &str) -> Vec<String> {
-    let Ok(values) = crate::memory::filter::expression::saved_value_words(text) else {
-        return Vec::new();
-    };
-    values
-        .iter()
-        .map(|value| value.text.trim())
-        .filter(|word| {
-            crate::memory::numbered::numbered_handle(&EntityId(word.to_string())).is_some()
-        })
-        .map(|word| format!("@{word}"))
-        .collect()
-}
-
-/// **[`bind_expression_fields`](super::bind_expression_fields) over a roster
-/// that holds the member addresses the expressions name**, so a saved `where`
-/// binds a member by its number as it binds a thing by its handle.
-pub(super) fn bind_where_in(
-    state: &State,
-    fields: &mut std::collections::BTreeMap<String, String>,
-    known: &[Entity],
-    owner: &EntityId,
-) -> Result<(), crate::memory::MemoryError> {
-    let declared = state.declared_types_shared();
-    let mentions: Vec<String> = fields
-        .iter()
-        .filter(|(key, _)| super::holds_an_expression(key, &declared))
-        .flat_map(|(_, value)| expression_member_mentions(value))
-        .collect();
-    let mut roster = Roster {
-        known: known.to_vec(),
-        offers: Offers::new(),
-        kinds: state.kind_set(),
-    };
-    // **The handles a saved expression writes bare**, which no text names: the roster
-    // a write started from holds what its words name, so the expressions' own are
-    // asked for here.
-    let mut wanted = crate::memory::Wanted::default();
-    for (key, value) in fields.iter() {
-        if super::holds_an_expression(key, &declared) {
-            wanted.extend(wanted_in_expression(&roster.kinds, value));
-        }
-    }
-    if !wanted.is_empty() {
-        for entity in state.names_read(&wanted).known {
-            if !roster.known.iter().any(|held| held.id == entity.id) {
-                roster.known.push(entity);
-            }
-        }
-    }
-    if !mentions.is_empty() {
-        let texts: Vec<&str> = mentions.iter().map(String::as_str).collect();
-        let named = roster_from(state, &texts, crate::memory::Wanted::default());
-        roster.known.extend(named.known);
-        roster.offers = named.offers;
-    }
-    super::bind_expression_fields(fields, &declared, &roster, owner)
-}
-
-/// **A saved expression with each member's address in a value written as the
-/// handle of the member**, for a reader that compares a value with what a field
-/// serves, which is the handle. An address the roster does not hold is left as
-/// written, and compares with nothing.
-pub fn members_named(text: &str, known: &[Entity]) -> String {
-    let Ok(values) = crate::memory::filter::expression::saved_value_words(text) else {
-        return text.to_string();
-    };
-    let chars: Vec<char> = text.chars().collect();
-    let (mut out, mut cut) = (String::new(), 0);
-    for value in values {
-        let address = EntityId(value.text.trim().to_string());
-        let member = known
-            .iter()
-            .find(|e| e.id == address)
-            .and_then(|held| held.badge.as_deref())
-            .and_then(|badge| {
-                known
-                    .iter()
-                    .find(|e| !is_synthetic(&e.id) && e.badge.as_deref() == Some(badge))
-            });
-        let Some(member) = member else { continue };
-        out.extend(&chars[cut..value.start]);
-        out.push_str(member.id.as_str());
-        cut = value.end;
-    }
-    out.extend(&chars[cut..]);
-    out
-}
-
-/// **The roster of a text, read from the claims State**: the one read a write's
-/// roster is made by.
-pub fn roster_from(state: &State, texts: &[&str], extra: crate::memory::Wanted) -> Roster {
-    let kinds = state.kind_set();
-    let mut wanted = wanted_by(&kinds, texts);
-    wanted.extend(extra);
-    if wanted.is_empty() {
-        return Roster {
-            kinds,
-            ..Roster::default()
-        };
-    }
-    let names = state.names_read(&wanted);
-    let mut known = names.known;
-    known.extend(names.members);
-    Roster {
-        known,
-        offers: names.offers,
-        kinds,
-    }
-}
-
-/// **What these texts name, read from the claims State.** No synthetic member rides
-/// along: a render reads a collection's numbering from its marker, which `known` holds,
-/// and a typed address in stored text is marked as the whole listing marks it, whether
-/// or not a member holds the number.
-pub fn known_from(state: &State, texts: &[&str]) -> Vec<Entity> {
-    let wanted = wanted_by(&state.kind_set(), texts);
-    if wanted.is_empty() {
-        return Vec::new();
-    }
-    state.names_read(&wanted).known
-}
-
 /// **Each adjacent pair of texts, joined the way a claim's content and details are.**
 /// A claim's words are read as one text, so what is code, and a handle outside it, can
 /// differ from either read alone. Every walk that gathers names from texts reads these
@@ -180,89 +53,39 @@ fn joined_pairs(texts: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// The badges and the handles some texts name.
+pub type NamedIn = (BTreeSet<String>, BTreeSet<EntityId>);
+
 /// **What a set of texts holds**: the badge of every stored mark, read wherever it sits
 /// (the mark is jojobot's own), and every handle written outside code, typed after an
 /// at sign, a numbered address included.
-pub fn wanted_by(kinds: &crate::memory::kinds::KindSet, texts: &[&str]) -> crate::memory::Wanted {
-    let mut wanted = crate::memory::Wanted::default();
+pub fn named_in_texts(kinds: &crate::memory::kinds::KindSet, texts: &[&str]) -> NamedIn {
+    let (mut badges, mut handles) = NamedIn::default();
     let joined = joined_pairs(texts);
     for text in texts
         .iter()
         .copied()
         .chain(joined.iter().map(String::as_str))
     {
-        for (at, _) in text.match_indices('@') {
-            if text[at..].starts_with(super::MARK) {
-                let badge = super::run_of(text, at + super::MARK.len(), super::is_badge_byte);
-                if !badge.is_empty() {
-                    wanted.badges.insert(badge.to_string());
-                }
+        for (at, _) in text.match_indices(super::MARK) {
+            let badge = super::run_of(text, at + super::MARK.len(), super::is_badge_byte);
+            if !badge.is_empty() {
+                badges.insert(badge.to_string());
             }
         }
         for handle in named(kinds, text) {
             // A slash and digits that are no whole number (a leading zero, a number too
             // long to count) end the mention at the slash, so the render reads the
-            // collection before it: that is asked for too.
+            // collection before it: that is named too.
             if crate::memory::numbered::numbered_handle(&handle).is_none()
                 && let Some((collection, _)) = handle.as_str().rsplit_once('/')
             {
-                wanted.handles.insert(EntityId(collection.to_string()));
+                handles.insert(EntityId(collection.to_string()));
             }
-            wanted.handles.insert(handle);
+            handles.insert(handle);
         }
     }
-    wanted
-}
-
-/// **What a saved expression's value holds**: its stored marks, and each value word a
-/// handle shape, written bare. A write binds the second, and a read unbinds the first.
-pub fn wanted_in_expression(
-    kinds: &crate::memory::kinds::KindSet,
-    text: &str,
-) -> crate::memory::Wanted {
-    let mut wanted = wanted_by(kinds, &[text]);
-    if let Ok(values) = crate::memory::filter::expression::saved_value_words(text) {
-        for value in values {
-            let word = EntityId(value.text.trim().to_string());
-            if word.kind().is_some() {
-                wanted.handles.insert(word);
-            }
-        }
-    }
-    wanted
-}
-
-/// **The suggestions of each missed numbered address**, as the matches the
-/// domain's one answer ([`crate::memory::numbered::nearest_numbers`]) gives.
-pub type Offers = Vec<(EntityId, Vec<crate::memory::guard::EntityMatch>)>;
-
-/// **What exists, and what a miss offers.** It reads as the list of entities.
-#[derive(Debug, Default)]
-pub struct Roster {
-    pub known: Vec<Entity>,
-    pub offers: Offers,
-    /// **The kinds of the store the roster was read from**: what an `@kind:slug`
-    /// is read against, so a mention of a kind that store lacks is words.
-    pub kinds: crate::memory::kinds::KindSet,
-}
-
-impl std::ops::Deref for Roster {
-    type Target = Vec<Entity>;
-    fn deref(&self) -> &Vec<Entity> {
-        &self.known
-    }
-}
-
-impl std::ops::DerefMut for Roster {
-    fn deref_mut(&mut self) -> &mut Vec<Entity> {
-        &mut self.known
-    }
-}
-
-/// Whether an id is one this module entered in the roster beside the real
-/// things: a collection's numbering marker or a member's numbered address.
-fn is_synthetic(id: &EntityId) -> bool {
-    id.as_str().ends_with("/#") || crate::memory::numbered::numbered_handle(id).is_some()
+    (badges, handles)
 }
 
 /// The id a collection that numbers its members enters the roster under, beside
@@ -333,217 +156,4 @@ pub fn served_names(
     details: Option<&str>,
 ) -> Vec<EntityId> {
     super::named_words(kinds, content, details, &|_| false)
-}
-
-/// **The near-miss candidates of a handle that names nothing.** A missing
-/// numbered member offers held member addresses; a marker is never offered.
-pub(super) fn screened(
-    handle: &EntityId,
-    known: &[Entity],
-    offers: &[(EntityId, Vec<crate::memory::guard::EntityMatch>)],
-) -> Vec<crate::memory::guard::EntityMatch> {
-    // **A collection that holds no number offers none**, and the ordinary
-    // screen answers, as the store's own miss does.
-    if let Some((_, offered)) = offers.iter().find(|(address, _)| address == handle) {
-        return offered.clone();
-    }
-    let real: Vec<Entity> = known
-        .iter()
-        .filter(|e| !e.id.as_str().ends_with("/#"))
-        .cloned()
-        .collect();
-    crate::memory::guard::screen(handle, &[], &real)
-}
-
-/// A reason a write carries (`drop_because`), resolved as its content is.
-pub(super) fn resolved_reason(
-    reason: Option<&str>,
-    known: &Roster,
-) -> Result<Option<String>, crate::memory::MemoryError> {
-    reason
-        .map(|reason| super::resolved(&known.kinds, reason, known))
-        .transpose()
-        .map_err(super::unloaded)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::memory::Boot;
-    use crate::testing::*;
-
-    fn thing(handle: &str, badge: Option<&str>) -> Entity {
-        Entity {
-            folded_names: Vec::new(),
-            id: EntityId(handle.into()),
-            kind: EntityId(handle.into()).kind().expect("a test handle"),
-            name: handle.into(),
-            aliases: Vec::new(),
-            source: "the roster".into(),
-            crm: None,
-            parent: None,
-            boot: Boot::OnDemand,
-            merged_into: None,
-            badge: badge.map(str::to_string),
-            archived: None,
-        }
-    }
-
-    /// **A number nobody holds renders as unresolved only where the roster says
-    /// its collection numbers**, and the same words after a collection the roster
-    /// does not say numbers read as the collection with `/N` as words. Both sides,
-    /// so a read over the plain list cannot pass for the one that knows.
-    #[test]
-    fn an_unheld_number_renders_unresolved_only_after_a_collection_that_numbers() {
-        let collection = thing("topic:contract-ordinances-story", Some("k7h2mn"));
-        let plain = vec![collection.clone()];
-        let mut numbering = plain.clone();
-        numbering.push(Entity {
-            id: numbering_marker(&collection.id),
-            badge: None,
-            ..collection
-        });
-        let kinds = crate::memory::kinds::KindSet::shipped();
-        let typed = "see @topic:contract-ordinances-story/999 now";
-        assert_eq!(
-            crate::memory::mention::rendered(&kinds, typed, &numbering),
-            "see @topic:contract-ordinances-story/999 (no such handle) now"
-        );
-        assert_eq!(
-            crate::memory::mention::rendered(&kinds, typed, &plain),
-            typed
-        );
-        // Old stored prose, a badge followed by words that read as a number, serves
-        // the same over either roster and is followed to the collection.
-        let stored = "see @#k7h2mn/2 now";
-        for known in [&plain, &numbering] {
-            assert_eq!(
-                crate::memory::mention::rendered(&kinds, stored, known),
-                "see @topic:contract-ordinances-story/2 now"
-            );
-        }
-    }
-
-    async fn nested_numbering() -> (
-        crate::log::claims::Reads,
-        std::sync::Arc<crate::memory::testing::state_log::StateLog>,
-    ) {
-        use crate::memory::NewEntity;
-        let (memory, reads, log) = crate::memory::testing::state_log::state_log();
-        let put = |handle: &str, name: &str, parent: Option<&str>, keys: &[(&str, &str)]| {
-            let id = EntityId(handle.into());
-            let new = NewEntity {
-                parent: parent.map(|p| EntityId(p.into())),
-                ..NewEntity::new(id.clone(), name, "contract-fixture")
-            };
-            let fact = build_new_fact(id, "sets its numbering", jiff::civil::date(2026, 10, 23))
-                .with_sets(keys.iter().map(|(key, _)| key.to_string()).collect())
-                .with_fields(
-                    keys.iter()
-                        .map(|(key, value)| (key.to_string(), value.to_string()))
-                        .collect(),
-                );
-            (new, fact, keys.is_empty())
-        };
-        for (new, fact, bare) in [
-            put(
-                "topic:contract-ordinances-story",
-                "Town ordinances",
-                None,
-                &[("numbers_by", "number")],
-            ),
-            put(
-                "topic:contract-ordinances-guard",
-                "Guard ordinances",
-                Some("topic:contract-ordinances-story"),
-                &[("numbers_by", "subnumber")],
-            ),
-            put(
-                "work:zeta",
-                "Zeta",
-                Some("topic:contract-ordinances-guard"),
-                &[("number", "2"), ("subnumber", "1")],
-            ),
-        ] {
-            memory
-                .add_entity(new)
-                .await
-                .expect("the fixture is added")
-                .written()
-                .expect("nothing collides with it");
-            if !bare {
-                memory
-                    .capture(fact)
-                    .await
-                    .expect("the fixture is written")
-                    .written()
-                    .expect("nothing collides with it");
-            }
-        }
-        (reads, log)
-    }
-
-    /// **A numbering marker is no member, so it never stands between a number and
-    /// the thing that holds it.** The town's collection numbers, and a guard
-    /// collection under it numbers on its own: the guard's marker is a child of
-    /// the town's collection in the roster, and sorts before a `work` member below
-    /// it. The member is found, and a number nobody holds leaves the roster
-    /// without an address entry instead of failing on the marker.
-    #[tokio::test]
-    async fn a_numbering_marker_is_not_read_for_a_number() {
-        let (reads, _log) = nested_numbering().await;
-        let found = reads
-            .at(|state| {
-                roster_from(
-                    state,
-                    &["see @topic:contract-ordinances-story/2"],
-                    crate::memory::Wanted::default(),
-                )
-            })
-            .expect("the number is found below the guard collection");
-        let held = found
-            .iter()
-            .find(|e| e.id.as_str() == "topic:contract-ordinances-story/2")
-            .expect("the address names a member");
-        assert_eq!(held.name, "Zeta");
-        let missing = reads
-            .at(|state| {
-                roster_from(
-                    state,
-                    &["see @topic:contract-ordinances-story/9"],
-                    crate::memory::Wanted::default(),
-                )
-            })
-            .expect("a number nobody holds is a miss and not a failure");
-        assert!(
-            missing
-                .iter()
-                .all(|e| e.id.as_str() != "topic:contract-ordinances-story/9"),
-            "no member holds 9"
-        );
-    }
-
-    /// **A miss enters no stand-in for the numbers it offers in the roster.** The
-    /// offers come back beside the roster as the matches the domain's one answer
-    /// gives, so nothing converts a stand-in into a match afterwards.
-    #[tokio::test]
-    async fn a_missed_number_adds_no_stand_in_member_to_the_roster() {
-        let (reads, _log) = nested_numbering().await;
-        let missing = reads
-            .at(|state| {
-                roster_from(
-                    state,
-                    &["see @topic:contract-ordinances-story/9"],
-                    crate::memory::Wanted::default(),
-                )
-            })
-            .expect("a number nobody holds is a miss and not a failure");
-        assert!(
-            missing
-                .iter()
-                .all(|e| crate::memory::numbered::numbered_handle(&e.id).is_none()),
-            "the roster holds a stand-in for a held number: {:?}",
-            missing.iter().map(|e| e.id.to_string()).collect::<Vec<_>>()
-        );
-    }
 }

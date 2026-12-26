@@ -2048,6 +2048,7 @@ mod prepare;
 mod reads;
 mod reads_handle;
 mod writes_handle;
+pub use reads::Written;
 pub(crate) use reads_handle::stored_chain_in;
 pub use reads_handle::{ClaimHeld, EntityHeld, ReadGate, Reads};
 pub use writes_handle::{

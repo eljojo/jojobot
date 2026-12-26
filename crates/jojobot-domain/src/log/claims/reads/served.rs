@@ -179,13 +179,13 @@ impl State {
                 #[cfg(test)]
                 Self::note_words();
                 let words = std::iter::once(claim.content.as_str()).chain(claim.details.as_deref());
-                mention::wanted_by(&kinds, &words.collect::<Vec<_>>())
+                mention::named_in_texts(&kinds, &words.collect::<Vec<_>>())
             } else {
                 Default::default()
             };
-            let marked: Vec<ObjectId> = named.badges.into_iter().map(ObjectId).collect();
+            let marked: Vec<ObjectId> = named.0.into_iter().map(ObjectId).collect();
             // A walk reads `/N` after a handle as words, so the handle before it is named too.
-            let typed = named.handles.iter().flat_map(|handle| {
+            let typed = named.1.iter().flat_map(|handle| {
                 let before = handle.0.split_once('/').map(|(thing, _)| thing);
                 std::iter::once(handle.0.as_str()).chain(before)
             });

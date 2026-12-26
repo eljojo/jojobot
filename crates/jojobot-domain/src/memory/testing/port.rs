@@ -322,10 +322,6 @@ impl LogMemory {
         self.reads.scan_entity(entity)
     }
 
-    pub fn names(&self, wanted: &m::Wanted) -> Option<m::Names> {
-        self.reads.names(wanted)
-    }
-
     pub fn claims_lender(&self) -> Option<std::sync::Arc<dyn FamilyLender>> {
         self.reads.claims_lender()
     }

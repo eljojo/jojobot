@@ -942,6 +942,7 @@ mod history_cost_tests;
 #[cfg(test)]
 mod merge_events_tests;
 mod names;
+pub use names::Written;
 #[cfg(test)]
 mod newest_change_tests;
 #[cfg(test)]

@@ -5,7 +5,6 @@
 
 use jiff::civil::Date;
 use jojobot_domain::memory::filter;
-use jojobot_domain::memory::mention::roster::{expression_member_mentions, members_named};
 
 use super::*;
 
@@ -17,14 +16,7 @@ impl Jojobot {
         text: &str,
         today: Date,
     ) -> Result<filter::Filter, MemoryError> {
-        let mentions = expression_member_mentions(text);
-        if mentions.is_empty() {
-            return filter::expression::parse(text, today);
-        }
-        let texts: Vec<&str> = mentions.iter().map(String::as_str).collect();
-        let known = self.reads.at(|state| {
-            jojobot_domain::memory::mention::roster_from(state, &texts, Default::default())
-        })?;
-        filter::expression::parse(&members_named(text, &known), today)
+        let named = self.reads.at(|state| state.members_named(text))?;
+        filter::expression::parse(&named, today)
     }
 }

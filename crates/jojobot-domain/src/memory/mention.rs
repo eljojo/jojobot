@@ -80,6 +80,15 @@ pub trait Named {
     fn holds(&self, handle: &EntityId) -> bool;
 }
 
+/// **What a write asks beside a read**: what a typed handle is stored as, and what
+/// sits near one that is not here.
+pub trait Binds: Named {
+    /// The badge a handle is stored as. `None` when it is not here, or wears none.
+    fn badge_of(&self, handle: &EntityId) -> Option<String>;
+    /// The candidates near a handle that is not here.
+    fn near(&self, handle: &EntityId) -> Vec<super::guard::EntityMatch>;
+}
+
 impl Named for [Entity] {
     fn wearer(&self, badge: &str) -> Option<EntityId> {
         wearing(self, badge).map(|e| e.id.clone())
@@ -90,23 +99,19 @@ impl Named for [Entity] {
     }
 }
 
-impl Named for Vec<Entity> {
-    fn wearer(&self, badge: &str) -> Option<EntityId> {
-        self.as_slice().wearer(badge)
+impl Binds for [Entity] {
+    fn badge_of(&self, handle: &EntityId) -> Option<String> {
+        let badge = self.iter().find(|e| e.id == *handle)?.badge.clone();
+        badge.filter(|badge| !badge.is_empty())
     }
 
-    fn holds(&self, handle: &EntityId) -> bool {
-        self.as_slice().holds(handle)
-    }
-}
-
-impl Named for Roster {
-    fn wearer(&self, badge: &str) -> Option<EntityId> {
-        self.known.wearer(badge)
-    }
-
-    fn holds(&self, handle: &EntityId) -> bool {
-        self.known.holds(handle)
+    fn near(&self, handle: &EntityId) -> Vec<super::guard::EntityMatch> {
+        let real: Vec<Entity> = self
+            .iter()
+            .filter(|e| !e.id.as_str().ends_with("/#"))
+            .cloned()
+            .collect();
+        super::guard::screen(handle, &[], &real)
     }
 }
 
@@ -143,10 +148,10 @@ pub fn named(kinds: &kinds::KindSet, text: &str) -> Vec<EntityId> {
 /// unloaded set cannot tell `@person:milhouse` from an ordinary word, and
 /// guessing "not a mention" would store the author's link as the words they
 /// typed — silently, and for good, since nothing rewrites stored text later.
-pub fn resolved(
+pub fn resolved<N: Binds + ?Sized>(
     kinds: &kinds::KindSet,
     text: &str,
-    known: &[Entity],
+    known: &N,
 ) -> Result<String, KindsUnloaded> {
     if any_unknowable(kinds, &[text]) {
         return Err(KindsUnloaded);
@@ -158,13 +163,7 @@ pub fn resolved(
         let Attempt::Mention(handle, end) = mention_at(kinds, text, at, known) else {
             return None;
         };
-        let badge = known
-            .iter()
-            .find(|e| e.id == handle)?
-            .badge
-            .as_deref()
-            .filter(|badge| !badge.is_empty())?;
-        Some((format!("{MARK}{badge}"), end))
+        Some((format!("{MARK}{}", known.badge_of(&handle)?), end))
     }))
 }
 
@@ -310,13 +309,13 @@ pub fn rendered_mapped_beside<N: Named + ?Sized>(
 ///
 /// `Err(handle)` inside the answer is a handle in the replacement that names
 /// nothing, which the caller answers as blocked with candidates.
-pub fn edited_stored(
+pub fn edited_stored<N: Binds + ?Sized>(
     kinds: &kinds::KindSet,
     address: &super::FactAddress,
     stored: &str,
     beside: Beside<'_>,
     edit: &TextEdit,
-    known: &[Entity],
+    known: &N,
 ) -> Result<Result<String, EntityId>, super::MemoryError> {
     refuse_forged(&[&edit.replace], known)?;
     if any_unknowable(kinds, &[&edit.replace]) {
@@ -367,12 +366,12 @@ pub fn edited_stored(
                 handle.as_str()
             )));
         }
-        let Some(entity) = known.iter().find(|e| e.id == handle) else {
+        if !known.holds(&handle) {
             return Ok(Err(handle));
-        };
+        }
         // A thing wearing no badge is the record the build supplies: its handle
         // is as permanent as anything here, so it is kept as written.
-        let Some(badge) = entity.badge.as_deref().filter(|badge| !badge.is_empty()) else {
+        let Some(badge) = known.badge_of(&handle) else {
             continue;
         };
         resolved.push_str(&after[cut..at]);
@@ -569,10 +568,9 @@ fn handle_at(kinds: &kinds::KindSet, text: &str, at: usize) -> Attempt {
 }
 
 pub mod roster;
+use crate::log::claims::Written;
 use roster::mention_at;
-pub use roster::{
-    Offers, Roster, known_from, roster_from, served_names, wanted_by, wanted_in_expression,
-};
+pub use roster::{named_in_texts, served_names};
 #[cfg(any(test, feature = "testing"))]
 pub use roster::{render_roster, roster_for_whole};
 
@@ -610,11 +608,11 @@ fn unloaded(_: KindsUnloaded) -> super::MemoryError {
 /// **A copied stored link is checked against the same roster as a handle.**
 /// The mark is not authority: an unknown badge is refused, including in code,
 /// where a stored link still renders. Known badges already are resolved links.
-fn refuse_forged(text: &[&str], known: &[Entity]) -> Result<(), super::MemoryError> {
+fn refuse_forged<N: Named + ?Sized>(text: &[&str], known: &N) -> Result<(), super::MemoryError> {
     for part in text {
         for (at, _) in part.match_indices(MARK) {
             let badge = run_of(part, at + MARK.len(), is_badge_byte);
-            if !badge.is_empty() && !known.iter().any(|e| e.badge.as_deref() == Some(badge)) {
+            if !badge.is_empty() && known.wearer(badge).is_none() {
                 return Err(super::MemoryError::InvalidFact(format!(
                     "the stored link '{MARK}{badge}' names no thing jojobot knows. \
                      Write @kind:slug to link an existing thing, or leave the '{MARK}' off."
@@ -687,11 +685,11 @@ pub fn named_words(
 
 /// [`resolved`] for a claim's words: what the store keeps of the content and of
 /// the details, with what is code decided over both as one text.
-pub fn resolved_words(
+pub fn resolved_words<N: Binds + ?Sized>(
     kinds: &kinds::KindSet,
     content: &str,
     details: Option<&str>,
-    known: &[Entity],
+    known: &N,
 ) -> Result<(String, Option<String>), KindsUnloaded> {
     match words_joined(content, details) {
         Some(text) => Ok(words_split(resolved(kinds, &text, known)?)),
@@ -724,16 +722,17 @@ pub fn rendered_words<N: Named + ?Sized>(
 /// is refused with candidates: the two refusals a capture gets, for a caller that
 /// has many claims to write and must know none is refused before it writes the
 /// first. What is code is decided over content and details as one text.
-pub fn refusal_for_words(
+pub fn refusal_for_words<N: Binds + ?Sized>(
+    kinds: &kinds::KindSet,
     content: &str,
     details: Option<&str>,
-    known: &Roster,
+    known: &N,
 ) -> Option<super::MemoryError> {
     let parts: Vec<&str> = std::iter::once(content).chain(details).collect();
     refuse_forged(&parts, known).err().or_else(|| {
         let texts = words_text(content, details);
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-        screen_or_unknown(&texts, known)
+        screen_or_unknown(kinds, &texts, known)
     })
 }
 
@@ -779,7 +778,10 @@ fn is_badge_byte(b: u8) -> bool {
 /// written, and so is a handle of a record the build supplies, which wears no
 /// badge. An expression that does not parse is refused with the words the
 /// parser gives.
-pub fn bound_expression(text: &str, known: &Roster) -> Result<String, super::MemoryError> {
+pub fn bound_expression<N: Binds + ?Sized>(
+    text: &str,
+    known: &N,
+) -> Result<String, super::MemoryError> {
     let values = super::filter::expression::saved_value_words(text)?;
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -791,14 +793,13 @@ pub fn bound_expression(text: &str, known: &Roster) -> Result<String, super::Mem
         if handle.kind().is_none() {
             continue;
         }
-        let Some(entity) = known.iter().find(|e| e.id == handle) else {
-            let nearest = roster::screened(&handle, known, &known.offers);
+        if !known.holds(&handle) {
             return Err(super::MemoryError::UnknownEntity {
                 attempted: handle.to_string(),
-                nearest,
+                nearest: known.near(&handle),
             });
-        };
-        let Some(badge) = entity.badge.as_deref().filter(|badge| !badge.is_empty()) else {
+        }
+        let Some(badge) = known.badge_of(&handle) else {
             continue;
         };
         out.extend(&chars[cut..value.start]);
@@ -833,10 +834,10 @@ pub fn unbound_expression<N: Named + ?Sized>(text: &str, known: &N) -> String {
 /// in. The one place a field value is bound as text: a field that names a thing
 /// as a whole value is bound by the store, and one that holds a saved expression
 /// is bound here, so a view's `where` follows a rename.
-fn bind_expression_fields(
+fn bind_expression_fields<N: Binds + ?Sized>(
     fields: &mut std::collections::BTreeMap<String, String>,
     declared: &[super::types::DeclaredType],
-    known: &Roster,
+    known: &N,
     owner: &EntityId,
 ) -> Result<(), super::MemoryError> {
     for (key, value) in fields.iter_mut() {
@@ -1043,8 +1044,12 @@ pub(crate) fn render_scan_for_reader<N: Named + ?Sized>(
 /// belongs to [`resolved`], which every caller of this also calls on the
 /// same text right after: one property, checked once, rather than a copy
 /// here that would only ever agree with it.
-fn screen<T>(text: &[&str], known: &Roster) -> Option<super::Guarded<T>> {
-    first_unresolved(text, known).map(|(attempted, candidates)| super::Guarded::Blocked {
+fn screen<T, N: Binds + ?Sized>(
+    kinds: &kinds::KindSet,
+    text: &[&str],
+    known: &N,
+) -> Option<super::Guarded<T>> {
+    first_unresolved(kinds, text, known).map(|(attempted, candidates)| super::Guarded::Blocked {
         attempted,
         candidates,
     })
@@ -1052,14 +1057,15 @@ fn screen<T>(text: &[&str], known: &Roster) -> Option<super::Guarded<T>> {
 
 /// **[`screen`] for a claim's words**, over content and details as one
 /// text, so a handle inside a fence that opens on the content line is code.
-fn screen_words<T>(
+fn screen_words<T, N: Binds + ?Sized>(
+    kinds: &kinds::KindSet,
     content: &str,
     details: Option<&str>,
-    known: &Roster,
+    known: &N,
 ) -> Option<super::Guarded<T>> {
     let texts = words_text(content, details);
     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-    screen(&texts, known)
+    screen(kinds, &texts, known)
 }
 
 /// **The same rule, answered as an error.**
@@ -1070,10 +1076,16 @@ fn screen_words<T>(
 /// any OTHER absent handle on these two verbs (an unknown address, an
 /// unknown duplicate or survivor): [`super::MemoryError::UnknownEntity`],
 /// which the surface already renders as blocked-with-candidates.
-fn screen_or_unknown(text: &[&str], known: &Roster) -> Option<super::MemoryError> {
-    first_unresolved(text, known).map(|(attempted, nearest)| super::MemoryError::UnknownEntity {
-        attempted: attempted.to_string(),
-        nearest,
+fn screen_or_unknown<N: Binds + ?Sized>(
+    kinds: &kinds::KindSet,
+    text: &[&str],
+    known: &N,
+) -> Option<super::MemoryError> {
+    first_unresolved(kinds, text, known).map(|(attempted, nearest)| {
+        super::MemoryError::UnknownEntity {
+            attempted: attempted.to_string(),
+            nearest,
+        }
     })
 }
 
@@ -1081,19 +1093,20 @@ fn screen_or_unknown(text: &[&str], known: &Roster) -> Option<super::MemoryError
 /// text that nothing answers to, and what the guard found nearby.
 /// [`screen`] and [`screen_or_unknown`] each wrap this in
 /// the shape their own caller's return type can carry.
-fn first_unresolved(
+fn first_unresolved<N: Binds + ?Sized>(
+    kinds: &kinds::KindSet,
     text: &[&str],
-    known: &Roster,
+    known: &N,
 ) -> Option<(EntityId, Vec<super::guard::EntityMatch>)> {
     for part in text {
         for at in outside_code(part) {
-            let Attempt::Mention(handle, _) = mention_at(&known.kinds, part, at, known) else {
+            let Attempt::Mention(handle, _) = mention_at(kinds, part, at, known) else {
                 continue;
             };
-            if known.iter().any(|e| e.id == handle) {
+            if known.holds(&handle) {
                 continue;
             }
-            let candidates = roster::screened(&handle, known, &known.offers);
+            let candidates = known.near(&handle);
             return Some((handle, candidates));
         }
     }
@@ -1102,71 +1115,75 @@ fn first_unresolved(
 
 /// **A claim's words resolved for writing, once, over the claims State.** Every
 /// handle an author wrote becomes the badge its row wears; a stored mark that names
-/// nothing is refused; a mention that names nothing blocks the write. The roster
-/// comes back so the claim the write hands back is rendered with it.
+/// nothing is refused; a mention that names nothing blocks the write.
 pub fn prepare_fact(
     state: &crate::log::claims::State,
     fact: super::NewFact,
-) -> Result<super::Guarded<(super::NewFact, Roster)>, super::MemoryError> {
+) -> Result<super::Guarded<super::NewFact>, super::MemoryError> {
+    let (kinds, known) = (state.kind_set(), Written(state));
     let said = [
         fact.content.as_str(),
         fact.details.as_deref().unwrap_or(""),
         fact.drop_because.as_deref().unwrap_or(""),
     ];
-    let known = roster::roster_from(state, &said, super::Wanted::default());
     refuse_forged(&said, &known)?;
-    if let Some(blocked) = screen_words(&fact.content, fact.details.as_deref(), &known) {
+    if let Some(blocked) = screen_words(&kinds, &fact.content, fact.details.as_deref(), &known) {
         return Ok(blocked);
     }
     let mut fields = fact.fields.clone();
-    roster::bind_where_in(state, &mut fields, &known, &fact.subject)?;
+    bind_expression_fields(
+        &mut fields,
+        &state.declared_types_shared(),
+        &known,
+        &fact.subject,
+    )?;
     let (content, details) =
-        resolved_words(&known.kinds, &fact.content, fact.details.as_deref(), &known)
-            .map_err(unloaded)?;
+        resolved_words(&kinds, &fact.content, fact.details.as_deref(), &known).map_err(unloaded)?;
     // **A new list entry that names one thing is about it**: the edge is drawn
     // from the words the author wrote, and an object the caller sent wins.
     let edge = match (&fact.edge, super::entries::is_new_entry(&fact)) {
-        (None, true) => {
-            match super::entries::named_in(&known.kinds, &fact.content, &fact.subject) {
-                super::entries::Named::One(object) => {
-                    Some(super::Edge::new(super::EdgeShape::Connection, object))
-                }
-                _ => None,
+        (None, true) => match super::entries::named_in(&kinds, &fact.content, &fact.subject) {
+            super::entries::Named::One(object) => {
+                Some(super::Edge::new(super::EdgeShape::Connection, object))
             }
-        }
+            _ => None,
+        },
         _ => fact.edge.clone(),
     };
-    let fact = super::NewFact {
+    let drop_because = fact
+        .drop_because
+        .as_deref()
+        .map(|reason| resolved(&kinds, reason, &known))
+        .transpose()
+        .map_err(unloaded)?;
+    Ok(super::Guarded::Written(super::NewFact {
         fields,
         content,
         details,
         edge,
-        drop_because: roster::resolved_reason(fact.drop_because.as_deref(), &known)?,
+        drop_because,
         ..fact
-    };
-    Ok(super::Guarded::Written((fact, known)))
+    }))
 }
 
-/// **A reason resolved for writing, once, over the claims State**: the text to store
-/// and the roster its answer is rendered with. A stored mark that names nothing is
-/// refused. With `screened`, a handle that names nothing is refused too, as an unknown
-/// thing with the candidates the guard found.
+/// **A reason resolved for writing, once, over the claims State**: the text to store.
+/// A stored mark that names nothing is refused. With `screened`, a handle that names
+/// nothing is refused too, as an unknown thing with the candidates the guard found.
 pub fn prepared_reason(
     state: &crate::log::claims::State,
     reason: Option<&str>,
     screened: bool,
-) -> Result<(Option<String>, Roster), super::MemoryError> {
+) -> Result<Option<String>, super::MemoryError> {
+    let (kinds, known) = (state.kind_set(), Written(state));
     let said = [reason.unwrap_or("")];
-    let known = roster::roster_from(state, &said, super::Wanted::default());
     refuse_forged(&said, &known)?;
-    if screened && let Some(err) = screen_or_unknown(&said, &known) {
+    if screened && let Some(err) = screen_or_unknown(&kinds, &said, &known) {
         return Err(err);
     }
-    let stored = reason
-        .map(|reason| resolved(&known.kinds, reason, &known))
+    reason
+        .map(|reason| resolved(&kinds, reason, &known))
         .transpose()
-        .map_err(unloaded)?;
-    Ok((stored, known))
+        .map_err(unloaded)
 }
 
 /// **A reason an answer carries, rendered as a reader is served it.** Reads the roster
@@ -1200,19 +1217,14 @@ pub fn rendered_facts_in(
 }
 
 /// **One claim a write hands back, rendered with the names the State holds now.** A write
-/// that renames what its words mention (a merge folds the thing its reason names) cannot
-/// render with the roster it made before it landed: that roster still wears the old
-/// handle. The roster is read again here, after the write.
+/// that renames what its words mention (a merge folds the thing its reason names) renders
+/// after it lands, so the new handle is the one served.
 pub fn rendered_fact_after(
     state: &crate::log::claims::State,
     fact: &mut super::Fact,
 ) -> Result<(), super::MemoryError> {
     let declared = state.declared_types_shared();
-    let known = {
-        let texts = fact_texts(fact, &declared);
-        roster::roster_from(state, &texts, super::Wanted::default())
-    };
-    render_fact_for_reader(&known.kinds, fact, &known.known, &declared);
+    render_fact_for_reader(&state.kind_set(), fact, &Written(state), &declared);
     Ok(())
 }
 
@@ -1220,13 +1232,14 @@ pub fn rendered_fact_after(
 /// The words that replace a find, and the words sent whole, resolve as a capture's do; a
 /// find and replace is made over the words a reader is served and written back with the
 /// marks the claim holds. A mention that names nothing blocks the edit. The patch comes
-/// back with its text decided, and the roster its answer is rendered with.
+/// back with its text decided.
 pub fn prepare_edit(
     state: &crate::log::claims::State,
     address: &super::FactAddress,
     patch: super::FactPatch,
-) -> Result<super::Guarded<(super::FactPatch, Roster)>, super::MemoryError> {
+) -> Result<super::Guarded<super::FactPatch>, super::MemoryError> {
     use super::text_edit::TextField;
+    let (kinds, known) = (state.kind_set(), Written(state));
     // **A find and replace names the text it changes, so that text is not
     // also sent.** The two together would say the same place twice.
     let editing = patch.text_edit.as_ref().map(|edit| edit.field);
@@ -1285,38 +1298,21 @@ pub fn prepare_edit(
         )),
         (None, None) => None,
     };
-    // **Names are gathered over the words as they are read**: the sent text beside
-    // the stored one it pairs with.
-    let paired = words.as_ref().map(|(c, d)| words_text(c, d.as_deref()));
-    let paired: Vec<&str> = paired.iter().flatten().map(String::as_str).collect();
-    let mut known = roster::roster_from(
-        state,
-        &[
-            &[
-                screened[0],
-                screened[1],
-                patch
-                    .text_edit
-                    .as_ref()
-                    .map_or("", |edit| edit.replace.as_str()),
-            ][..],
-            &paired[..],
-        ]
-        .concat(),
-        super::Wanted::default(),
-    );
     refuse_forged(&screened, &known)?;
     if let Some((c, d)) = &words
-        && let Some(blocked) = screen_words(c, d.as_deref(), &known)
+        && let Some(blocked) = screen_words(&kinds, c, d.as_deref(), &known)
     {
         return Ok(blocked);
     }
     let mut fields = patch.fields.clone();
-    roster::bind_where_in(state, &mut fields, &known, &address.home)?;
+    bind_expression_fields(
+        &mut fields,
+        &state.declared_types_shared(),
+        &known,
+        &address.home,
+    )?;
     let resolved_in_words = match &words {
-        Some((c, d)) => {
-            Some(resolved_words(&known.kinds, c, d.as_deref(), &known).map_err(unloaded)?)
-        }
+        Some((c, d)) => Some(resolved_words(&kinds, c, d.as_deref(), &known).map_err(unloaded)?),
         None => None,
     };
     let mut content = sent_content
@@ -1343,17 +1339,6 @@ pub fn prepare_edit(
                 attempted: address.to_string(),
                 nearest: Vec::new(),
             })?;
-        // **The text under the edit is matched as a reader is served it**, so the
-        // marks it holds are named too.
-        let stored_words = [
-            newest.content.as_str(),
-            newest.details.as_deref().unwrap_or(""),
-        ];
-        for entity in roster::known_from(state, &stored_words) {
-            if !known.iter().any(|held| held.id == entity.id) {
-                known.push(entity);
-            }
-        }
         let (current, beside) = match edit.field {
             TextField::Content => (
                 newest.content.as_str(),
@@ -1367,26 +1352,10 @@ pub fn prepare_edit(
                 Beside::Before(newest.content.as_str()),
             ),
         };
-        // **The replacement is read where it will sit**, in the served text after the
-        // edit and beside the other field as stored, so a handle outside code only
-        // there is named too. A refusal of the edit itself is raised below.
-        let (served, _) = rendered_mapped_beside(&known.kinds, current, beside, &known);
-        if let Ok((after, _)) = super::text_edit::apply_text_edit(address, &served, edit) {
-            let after_words = match edit.field {
-                TextField::Content => words_text(&after, newest.details.as_deref()),
-                TextField::Details => words_text(newest.content.as_str(), Some(&after)),
-            };
-            let after_words: Vec<&str> = after_words.iter().map(String::as_str).collect();
-            for entity in roster::known_from(state, &after_words) {
-                if !known.iter().any(|held| held.id == entity.id) {
-                    known.push(entity);
-                }
-            }
-        }
-        let text = match edited_stored(&known.kinds, address, current, beside, edit, &known)? {
+        let text = match edited_stored(&kinds, address, current, beside, edit, &known)? {
             Ok(text) => text,
             Err(handle) => {
-                let candidates = roster::screened(&handle, &known, &known.offers);
+                let candidates = known.near(&handle);
                 return Ok(super::Guarded::Blocked {
                     attempted: handle,
                     candidates,
@@ -1407,19 +1376,17 @@ pub fn prepare_edit(
         expected_revision,
         ..patch
     };
-    Ok(super::Guarded::Written((patch, known)))
+    Ok(super::Guarded::Written(patch))
 }
 
-/// **A page resolved for writing, once, over the claims State**: the text to store,
-/// and the roster the answer is rendered with.
+/// **A page resolved for writing, once, over the claims State**: the text to store.
 pub fn resolved_page(
     state: &crate::log::claims::State,
     prose: &str,
-) -> Result<(String, Roster), super::MemoryError> {
-    let known = roster::roster_from(state, &[prose], super::Wanted::default());
+) -> Result<String, super::MemoryError> {
+    let known = Written(state);
     refuse_forged(&[prose], &known)?;
-    let stored = resolved(&known.kinds, prose, &known).map_err(unloaded)?;
-    Ok((stored, known))
+    resolved(&state.kind_set(), prose, &known).map_err(unloaded)
 }
 
 #[cfg(test)]

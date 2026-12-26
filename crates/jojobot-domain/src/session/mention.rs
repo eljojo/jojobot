@@ -13,6 +13,7 @@
 //! A mention here is never screened, the same treatment a thing's own prose
 //! already gets: a journal entry is not a claim about the thing it names.
 
+use crate::log::claims::Written;
 use crate::memory::mention;
 
 use super::SessionError;
@@ -33,10 +34,10 @@ pub fn as_read(reads: &crate::log::claims::Reads, text: &str) -> Result<String, 
     let store = |e: crate::memory::MemoryError| SessionError::Store(e.to_string());
     reads
         .at(|claims| {
-            let for_write = mention::roster_from(claims, &[text], Default::default());
-            let stored = mention::resolved(&for_write.kinds, text, &for_write.known)
+            let kinds = claims.kind_set();
+            let stored = mention::resolved(&kinds, text, &Written(claims))
                 .map_err(|_| SessionError::KindsNeverLoaded)?;
-            Ok(mention::rendered(&for_write.kinds, &stored, claims))
+            Ok(mention::rendered(&kinds, &stored, claims))
         })
         .map_err(store)?
 }
@@ -44,8 +45,7 @@ pub fn as_read(reads: &crate::log::claims::Reads, text: &str) -> Result<String, 
 /// **The text as it is stored**: each mention resolved to the badge its row wears.
 pub fn stored_in(claims: &crate::log::claims::State, text: &str) -> Result<String, SessionError> {
     refuse_forged(&[text])?;
-    let roster = mention::roster_from(claims, &[text], Default::default());
-    mention::resolved(&roster.kinds, text, &roster.known)
+    mention::resolved(&claims.kind_set(), text, &Written(claims))
         .map_err(|_| SessionError::KindsNeverLoaded)
 }
 

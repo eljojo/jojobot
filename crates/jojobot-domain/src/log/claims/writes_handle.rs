@@ -560,8 +560,7 @@ impl Writes {
         caller: &EntityId,
         at: jiff::Timestamp,
     ) -> Result<(patch_write::Patched, Option<String>), MemoryError> {
-        let (patch, _) =
-            unblocked(view.view(|state| mention::prepare_edit(state, address, patch))??)?;
+        let patch = unblocked(view.view(|state| mention::prepare_edit(state, address, patch))??)?;
         let renewal = renewal_moment(&patch);
         let runs = view.families(|view| {
             let mut runs = view.claims.first_runs_on(address.home.as_str());
@@ -654,7 +653,7 @@ impl Writes {
         at: jiff::Timestamp,
     ) -> Result<Admission, MemoryError> {
         memory::validate_new_fact_in(kinds, &fact)?;
-        let (fact, _) = unblocked(view.view(|state| mention::prepare_fact(state, fact))??)?;
+        let fact = unblocked(view.view(|state| mention::prepare_fact(state, fact))??)?;
         let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&fact)));
         let admitted = Box::pin(admit_fact(view, &fact, &job, at)).await?;
         if let Some(home) = &self.lease_home {
@@ -847,7 +846,7 @@ impl Writes {
                 memory::validate_new_fact_in(&kinds, record)?;
             }
             memory::validate_new_fact_in(&kinds, &first)?;
-            let (first, _) = unblocked(me.read(|state| mention::prepare_fact(state, first))??)?;
+            let first = unblocked(me.read(|state| mention::prepare_fact(state, first))??)?;
             let key = me.free_key()?;
             let (events, entity) = me.read(|state| prepare_add_entity(state, &new, &key))??;
             let at = me.clock().now();
@@ -944,7 +943,7 @@ impl Writes {
                     companions,
                 });
             }
-            let (claim, _) = unblocked(me.read(|state| mention::prepare_fact(state, claim))??)?;
+            let claim = unblocked(me.read(|state| mention::prepare_fact(state, claim))??)?;
             let (events, entity) = me.read(|state| match patch == EntityPatch::default() {
                 // A call that names no change to the thing writes nothing of its own:
                 // the claim is the whole of it.
@@ -1157,7 +1156,7 @@ impl Writes {
             // The reason is text a reader meets: a mention in it is stored as a mark and one
             // that names nothing is refused before anything is written, as a claim's words are.
             let reason = reason.as_deref();
-            let (reason, _) = me.read(|state| mention::prepared_reason(state, reason, true))??;
+            let reason = me.read(|state| mention::prepared_reason(state, reason, true))??;
             // The runs behind the duplicate's claims, so a thought another bot's run wrote
             // takes no seat in the survivor's room.
             let runs = me.run_bots(folded.as_str(), None)?;
@@ -1234,7 +1233,7 @@ impl Writes {
         self.run(async move {
             me.settled().await?;
             memory::validate_write_subject_in(&me.kinds()?, &entity)?;
-            let (text, known) = me.read(|state| mention::resolved_page(state, &prose))??;
+            let text = me.read(|state| mention::resolved_page(state, &prose))??;
             let request = ProseRequest {
                 handle: entity.to_string(),
                 prose: text,
@@ -1247,7 +1246,7 @@ impl Writes {
             let at = me.clock().now();
             let events = stamped(events, at, session.as_deref());
             me.commit(&events, at, handle_landed(&handle), None).await?;
-            Ok(mention::rendered(&known.kinds, &stored, &known))
+            me.read(|state| mention::rendered(&state.kind_set(), &stored, &Written(state)))
         })
         .await
     }
@@ -1501,7 +1500,7 @@ impl Writes {
         // mark of what it names and one that names nothing is refused, as the words of a
         // claim are, before anything is written.
         let reason = reason.as_deref();
-        let (reason, _) = self.read(|state| mention::prepared_reason(state, reason, true))??;
+        let reason = self.read(|state| mention::prepared_reason(state, reason, true))??;
         let job = job::current()
             .unwrap_or_else(|| jobless_job(&crate::actor::Actor::System("retract".into())));
         let runs = self.run_bots(address.home.as_str(), archive.session.as_deref())?;

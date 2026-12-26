@@ -261,21 +261,6 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         Err(jojobot_domain::memory::MemoryError::UnknownFact { .. })
     ));
 
-    let mut wanted = jojobot_domain::memory::Wanted::default();
-    wanted.handles.insert(things[0].clone());
-    wanted.badges.insert("no-such-badge".to_string());
-    let by_port = cold.names(&wanted).expect("the port names things");
-    let by_reads = reads.names(&wanted).expect("the handle names things");
-    assert_eq!(
-        format!("{by_reads:?}"),
-        format!("{by_port:?}"),
-        "names of what is wanted"
-    );
-    assert!(
-        by_reads.known.iter().any(|e| e.id == things[0]),
-        "the wanted thing is known: {by_reads:?}"
-    );
-
     let mut by_port = cold.claim_history(&claim).expect("the port reads a chain");
     let mut by_reads = reads
         .claim_history(&claim)

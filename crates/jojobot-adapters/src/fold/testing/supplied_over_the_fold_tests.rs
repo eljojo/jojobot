@@ -1,7 +1,8 @@
 //! Scoped mention names and admission over the event log.
 use crate::testing::log_harness::{LogHarness, ObservedLog};
 use crate::testing::log_memory::LogMemory;
-use jojobot_domain::log::claims::{Reads, Writes};
+use jojobot_domain::log::claims::{Reads, Writes, Written};
+use jojobot_domain::memory::mention::{rendered, resolved};
 use jojobot_domain::memory::owned::{Provision, Provisions};
 use jojobot_domain::memory::{Entity, EntityId, EntityKind, NewEntity};
 use jojobot_domain::testing::*;
@@ -139,25 +140,24 @@ async fn numbered_collection(layer: &Store, collection: &EntityId, members: &[(&
     numbered_under(layer, collection, members).await;
 }
 
-/// The roster of these texts, read from the State the reads lend.
-async fn roster_for(
-    reads: &Reads,
-    texts: &[&str],
-) -> Result<jojobot_domain::memory::mention::Roster, jojobot_domain::memory::MemoryError> {
-    reads.at(|state| jojobot_domain::memory::mention::roster_from(state, texts, Default::default()))
+/// What a read of this text serves, from the State the reads lend.
+fn served(reads: &Reads, text: &str) -> String {
+    reads
+        .at(|state| rendered(&state.kind_set(), text, state))
+        .expect("the State answers")
 }
 
-/// What these texts name, read from the State the reads lend.
-async fn known_among(
-    reads: &Reads,
-    texts: &[&str],
-) -> Result<Vec<Entity>, jojobot_domain::memory::MemoryError> {
-    reads.at(|state| jojobot_domain::memory::mention::known_from(state, texts))
+/// What a write of this text stores, from the State the reads lend.
+fn stored(reads: &Reads, text: &str) -> String {
+    reads
+        .at(|state| resolved(&state.kind_set(), text, &Written(state)))
+        .expect("the State answers")
+        .expect("kinds are loaded")
 }
 
 #[tokio::test]
 async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
-    use jojobot_domain::memory::mention::{render_roster, rendered, resolved, roster_for_whole};
+    use jojobot_domain::memory::mention::{render_roster, roster_for_whole};
 
     let (layer, _, provisioned) = the_mention_stack().await;
     let make = |n: usize| EntityId(format!("{}:{}", "person", spelled_slug(n)));
@@ -262,96 +262,56 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
             .and_then(|entity| entity.badge.clone())
             .unwrap_or_else(|| panic!("{id:?} wears a badge"))
     };
-    // Each text, and whether the names read answers every name it holds. A name that
-    // is no thing is a miss, and a write of it takes the whole roster for the offers a
-    // refusal carries; every other text is answered by the scoped read alone.
-    let mut texts: Vec<(String, bool)> = Vec::new();
-    for (handle, answered) in [
-        (new_name.0.clone(), true),
-        (renamed.0.clone(), true),
-        (merged_a.0.clone(), true),
-        (merged_b.0.clone(), true),
-        (merged_c.0.clone(), true),
-        (archived.0.clone(), true),
-        (plain.0.clone(), true),
-        (format!("{}/2", collection.0), true),
-        (format!("{}/9", collection.0), false),
+    let mut texts: Vec<String> = Vec::new();
+    for handle in [
+        new_name.0.clone(),
+        renamed.0.clone(),
+        merged_a.0.clone(),
+        merged_b.0.clone(),
+        merged_c.0.clone(),
+        archived.0.clone(),
+        plain.0.clone(),
+        format!("{}/2", collection.0),
+        format!("{}/9", collection.0),
         // A slash and digits that are no number: the mention ends at the slash, and
         // the collection it ends at is what the text names.
-        (format!("{}/01", collection.0), false),
-        (format!("{}/0", collection.0), false),
-        (format!("{}/99999999999999999999999", collection.0), false),
-        (format!("{}/01", plain.0), false),
-        (format!("{}/1/3", collection.0), true),
-        (format!("{}/1/4", collection.0), false),
-        (format!("{}/1", before.0), true),
-        (format!("{}/9", before.0), false),
-        (format!("{}/1", after.0), true),
-        ("view:loops".to_string(), true),
-        (format!("{}:{}", "person", spelled_slug(99)), false),
+        format!("{}/01", collection.0),
+        format!("{}/0", collection.0),
+        format!("{}/99999999999999999999999", collection.0),
+        format!("{}/01", plain.0),
+        format!("{}/1/3", collection.0),
+        format!("{}/1/4", collection.0),
+        format!("{}/1", before.0),
+        format!("{}/9", before.0),
+        format!("{}/1", after.0),
+        "view:loops".to_string(),
+        format!("{}:{}", "person", spelled_slug(99)),
     ] {
-        texts.push((format!("saw @{handle} again"), answered));
+        texts.push(format!("saw @{handle} again"));
     }
     for id in [
         &new_name, &merged_a, &merged_b, &merged_c, &archived, &plain,
     ] {
-        texts.push((format!("kept @#{} here", badge_of(id)), true));
+        texts.push(format!("kept @#{} here", badge_of(id)));
     }
-    texts.push(("a mark nothing wears @#zzzzzz here".to_string(), true));
-    texts.push((
-        format!("both @{} and @#{}", plain.0, badge_of(&merged_a)),
-        true,
-    ));
+    texts.push("a mark nothing wears @#zzzzzz here".to_string());
+    texts.push(format!("both @{} and @#{}", plain.0, badge_of(&merged_a)));
 
-    for (text, answered) in &texts {
-        let names = provisioned
-            .reads
-            .names(&jojobot_domain::memory::mention::wanted_by(
-                &jojobot_domain::memory::kinds::KindSet::shipped(),
-                &[text.as_str()],
-            ))
-            .expect("the stack answers a names read");
+    let shipped_kinds = jojobot_domain::memory::kinds::KindSet::shipped();
+    for text in &texts {
+        // A render is held to the listing and the markers of the collections that
+        // number, with no synthetic member.
         assert_eq!(
-            names.missed.is_empty(),
-            *answered,
-            "the names read answers every name of {text:?}: {:?}",
-            names.missed
-        );
-        let scoped = known_among(&provisioned.reads, &[text.as_str()])
-            .await
-            .expect("names");
-        // A render is held to what a store with no names read serves: the listing and
-        // the markers of the collections that number, and no synthetic member.
-        assert_eq!(
-            rendered(
-                &jojobot_domain::memory::kinds::KindSet::shipped(),
-                text,
-                &scoped
-            ),
-            rendered(
-                &jojobot_domain::memory::kinds::KindSet::shipped(),
-                text,
-                &whole
-            ),
+            served(&provisioned.reads, text),
+            rendered(&shipped_kinds, text, &whole),
             "a render of {text:?}"
         );
-        let scoped = roster_for(&provisioned.reads, &[text.as_str()])
-            .await
-            .expect("a scoped roster");
         let reference = roster_for_whole(&provisioned.reads, &[text.as_str()])
             .await
             .expect("the whole roster");
         assert_eq!(
-            resolved(
-                &jojobot_domain::memory::kinds::KindSet::shipped(),
-                text,
-                &scoped.known
-            ),
-            resolved(
-                &jojobot_domain::memory::kinds::KindSet::shipped(),
-                text,
-                &reference.known
-            ),
+            stored(&provisioned.reads, text),
+            resolved(&shipped_kinds, text, &reference).expect("kinds are loaded"),
             "a write of {text:?}"
         );
     }
@@ -361,35 +321,17 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         format!("{surviving_collection}/1"),
     ] {
         let text = format!("saw @{address} again");
-        let scoped = known_among(&provisioned.reads, &[&text]).await.unwrap();
         assert_eq!(
-            rendered(
-                &jojobot_domain::memory::kinds::KindSet::shipped(),
-                &text,
-                &scoped
-            ),
-            rendered(
-                &jojobot_domain::memory::kinds::KindSet::shipped(),
-                &text,
-                &whole
-            ),
+            served(&provisioned.reads, &text),
+            rendered(&shipped_kinds, &text, &whole),
             "{text}"
         );
-        let scoped = roster_for(&provisioned.reads, &[&text]).await.unwrap();
         let reference = roster_for_whole(&provisioned.reads, &[&text])
             .await
             .unwrap();
         assert_eq!(
-            resolved(
-                &jojobot_domain::memory::kinds::KindSet::shipped(),
-                &text,
-                &scoped.known
-            ),
-            resolved(
-                &jojobot_domain::memory::kinds::KindSet::shipped(),
-                &text,
-                &reference.known
-            )
+            stored(&provisioned.reads, &text),
+            resolved(&shipped_kinds, &text, &reference).expect("kinds are loaded")
         );
     }
     for (address, member) in [
@@ -398,25 +340,18 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         (format!("{before}/1"), &kept),
         (format!("{after}/1"), &kept),
     ] {
-        let text = format!("@{address}");
         let expression = format!("ruled_by = {address}");
-        let scoped = roster_for(&provisioned.reads, &[&text]).await.unwrap();
-        let reference = roster_for_whole(&provisioned.reads, &[&text])
-            .await
-            .unwrap();
-        let named =
-            jojobot_domain::memory::mention::roster::members_named(&expression, &scoped.known);
+        let named = provisioned
+            .reads
+            .at(|state| state.members_named(&expression))
+            .expect("the State answers");
         assert_eq!(named, format!("ruled_by = {member}"));
-        assert_eq!(
-            named,
-            jojobot_domain::memory::mention::roster::members_named(&expression, &reference.known)
-        );
     }
 }
 
 #[tokio::test]
 async fn the_names_read_under_an_archived_collection_renders_as_the_whole_roster() {
-    use jojobot_domain::memory::mention::{render_roster, rendered};
+    use jojobot_domain::memory::mention::render_roster;
 
     let (layer, _, provisioned) = the_mention_stack().await;
     let collection = EntityId(format!("topic:{}", spelled_slug(18)));
@@ -428,32 +363,14 @@ async fn the_names_read_under_an_archived_collection_renders_as_the_whole_roster
         .unwrap();
     let text = format!("@{collection}/99");
     let whole = render_roster(&provisioned.reads).await.unwrap();
-    let scoped = known_among(&provisioned.reads, &[&text]).await.unwrap();
-    assert_eq!(
-        rendered(
-            &jojobot_domain::memory::kinds::KindSet::shipped(),
-            &text,
-            &whole
-        ),
-        text
-    );
-    assert_eq!(
-        rendered(
-            &jojobot_domain::memory::kinds::KindSet::shipped(),
-            &text,
-            &scoped
-        ),
-        rendered(
-            &jojobot_domain::memory::kinds::KindSet::shipped(),
-            &text,
-            &whole
-        )
-    );
+    let kinds = jojobot_domain::memory::kinds::KindSet::shipped();
+    assert_eq!(rendered(&kinds, &text, &whole), text);
+    assert_eq!(served(&provisioned.reads, &text), text);
 }
 
 #[tokio::test]
 async fn a_mark_followed_through_a_long_chain_of_merges_reaches_the_survivor() {
-    use jojobot_domain::memory::mention::{render_roster, rendered};
+    use jojobot_domain::memory::mention::render_roster;
 
     let (layer, _, provisioned) = the_mention_stack().await;
     let chain: Vec<EntityId> = (1..=70)
@@ -481,56 +398,38 @@ async fn a_mark_followed_through_a_long_chain_of_merges_reaches_the_survivor() {
         .and_then(|entity| entity.badge.clone())
         .expect("the first of the chain wears a badge");
     let text = format!("kept @#{badge} here");
-    let scoped = known_among(&provisioned.reads, &[text.as_str()])
-        .await
-        .expect("names");
+    let kinds = jojobot_domain::memory::kinds::KindSet::shipped();
     assert_eq!(
-        rendered(
-            &jojobot_domain::memory::kinds::KindSet::shipped(),
-            &text,
-            &scoped
-        ),
-        rendered(
-            &jojobot_domain::memory::kinds::KindSet::shipped(),
-            &text,
-            &whole
-        )
+        served(&provisioned.reads, &text),
+        rendered(&kinds, &text, &whole)
     );
 }
 
-#[tokio::test]
-async fn a_names_read_of_a_supplied_record_lists_nothing() {
+/// Whether the State holds each handle and the badge a write would store it as,
+/// with a count of the listings the two asks built.
+fn asked(reads: &Reads, handle: &EntityId) -> (bool, bool) {
     use jojobot_domain::log::claims::State;
-    use jojobot_domain::memory::Wanted;
+    use jojobot_domain::memory::mention::{Binds, Named};
 
+    State::reset_listings_examined();
+    let answer = reads
+        .at(|state| {
+            (
+                state.holds(handle),
+                Written(state).badge_of(handle).is_some(),
+            )
+        })
+        .expect("the State answers");
+    assert_eq!(State::listings_examined(), 0, "a held handle lists nothing");
+    answer
+}
+
+#[tokio::test]
+async fn a_supplied_record_is_held_without_a_listing() {
     let harness = LogHarness::boot(&shipped(), &[]).await;
     let stack = Store::of(&harness);
-    let mut missing = Wanted::default();
-    missing.handles.insert(EntityId("view:alpha".into()));
-    State::reset_listings_examined();
-    let missed = stack.reads.names(&missing).expect("the State answers");
-    assert!(
-        !missed.missed.is_empty(),
-        "the control names a missing handle"
-    );
-    assert!(
-        State::listings_examined() > 0,
-        "a miss lists suggestions, so the counter observes the names path"
-    );
-    let mut wanted = Wanted::default();
-    wanted.handles.insert(loops());
-    State::reset_listings_examined();
-    let names = stack
-        .reads
-        .names(&wanted)
-        .expect("the stack answers a names read");
-    assert_eq!(named(&names.known, &loops()), ["The shipped board"]);
-    assert!(names.missed.is_empty(), "{:?}", names.missed);
-    assert_eq!(
-        State::listings_examined(),
-        0,
-        "the names read builds no listing"
-    );
+    // The record the build supplies is here, and wears no badge.
+    assert_eq!(asked(&stack.reads, &loops()), (true, false));
 
     stack
         .writes
@@ -542,17 +441,7 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
         .expect("the operator names the record")
         .written()
         .expect("not blocked");
-    State::reset_listings_examined();
-    let names = stack
-        .reads
-        .names(&wanted)
-        .expect("the stack answers a names read");
-    assert_eq!(named(&names.known, &loops()), ["The operator's board"]);
-    assert_eq!(
-        State::listings_examined(),
-        0,
-        "the names read builds no listing"
-    );
+    assert_eq!(asked(&stack.reads, &loops()), (true, false));
 
     // A row the store holds at the handle is the answer, and the shipped record is not.
     let historical = LogHarness::boot(&Provisions::default(), &[]).await;
@@ -565,21 +454,10 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
         .expect("not blocked");
     let supplied = LogHarness::boot_over(historical.log().clone(), &shipped(), &[]).await;
     let stack = Store::of(&supplied);
-    State::reset_listings_examined();
-    let names = stack
-        .reads
-        .names(&wanted)
-        .expect("the stack answers a names read");
-    assert_eq!(named(&names.known, &loops()), ["My rounds"]);
-    assert_eq!(
-        State::listings_examined(),
-        0,
-        "the names read builds no listing"
-    );
+    assert_eq!(asked(&stack.reads, &loops()), (true, true));
 
-    // **A row renamed away leaves the handle to the build.** The handle is a retired
-    // address of the renamed row, so the fold answers it with that row and reports no
-    // miss; the record the build supplies there is still what the listing serves.
+    // **A row renamed away leaves the handle to the build**, which wears no badge,
+    // and the renamed row is held under its new handle.
     let renamed = EntityId("view:alpha".into());
     stack
         .writes
@@ -593,18 +471,8 @@ async fn a_names_read_of_a_supplied_record_lists_nothing() {
         )
         .await
         .expect("renamed");
-    State::reset_listings_examined();
-    let names = stack
-        .reads
-        .names(&wanted)
-        .expect("the stack answers a names read");
-    assert_eq!(named(&names.known, &renamed), ["My rounds"]);
-    assert_eq!(named(&names.known, &loops()), ["The shipped board"]);
-    assert_eq!(
-        State::listings_examined(),
-        0,
-        "the names read builds no listing"
-    );
+    assert_eq!(asked(&stack.reads, &renamed), (true, true));
+    assert_eq!(asked(&stack.reads, &loops()), (true, false));
 }
 
 #[tokio::test]
