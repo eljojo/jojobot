@@ -55,7 +55,7 @@ fn write_rows() -> Vec<Row> {
         row(
             "RenameWouldUnseatTheOperator",
             a_person_who_is_the_operator(),
-            rename("person:milhouse", "thing:milhouse"),
+            rename("person:milhouse", "thing:gamma"),
             None,
         ),
         row(
@@ -66,8 +66,8 @@ fn write_rows() -> Vec<Row> {
         ),
         row(
             "MailboxRenameWouldCollide",
-            vec![add("bot", "marge", "Marge")],
-            rename("bot:marge", "thing:otto"),
+            vec![add("bot", "gamma", "Gamma"), add("bot", "theta", "Theta")],
+            rename("bot:gamma", "thing:theta"),
             None,
         ),
         row(
