@@ -3660,8 +3660,11 @@ async fn walk_past(
             .collect();
         let mut shell_question = query.clone();
         shell_question.select.order = None;
-        if recorded_near.is_some() {
+        // The State answered the day, and no shell holds a claim to answer it with.
+        // The things it chose stand as the narrowing a query has to name.
+        if let Some(found) = &recorded_near {
             shell_question.select.near = None;
+            shell_question.select.candidates = Some(found.iter().cloned().collect());
         }
         if decided {
             // **The filters the index decided are still the caller's to have
