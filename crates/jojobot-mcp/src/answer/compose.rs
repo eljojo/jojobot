@@ -982,8 +982,10 @@ impl Page {
         // early prefix for a pointer that the complete page would not carry.
         let whole: Vec<_> = candidates.iter().map(|item| &item.body).collect();
         // Items that pass the ceiling by their own size do not fit, and a trial
-        // of them costs as much as the whole page.
-        let kept: Vec<&Value> = if whole_cost <= ceiling && fits(served, &whole, whole_cost) {
+        // of them costs as much as the whole page. That holds for a page that
+        // continues by id: it is mail, and no finisher shrinks a message.
+        let too_large = |cost: usize| self.by_id.is_some() && cost > ceiling;
+        let kept: Vec<&Value> = if !too_large(whole_cost) && fits(served, &whole, whole_cost) {
             whole
         } else {
             cut.set(true);
@@ -1042,7 +1044,7 @@ impl Page {
                     // by itself. Short of it each item adds more than it takes from
                     // the continuation, so halving finds the longest that fits.
                     let (mut low, mut high) = (0, all.len() - 1);
-                    if cost_of(all.len()) <= ceiling && fits(served, &all, cost_of(all.len())) {
+                    if !too_large(cost_of(all.len())) && fits(served, &all, cost_of(all.len())) {
                         low = all.len();
                     } else if high > 0 && !fits(served, &all[..1], cost_of(1)) {
                         high = 0;
