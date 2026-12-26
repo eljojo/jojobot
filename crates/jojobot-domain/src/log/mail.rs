@@ -27,6 +27,7 @@ pub use prepare::{
 };
 pub use reads::{
     list_mailboxes, message_by_id, message_history, messages_by_id, scan_messages, sent_by,
+    states_by_id,
 };
 pub use state::{ApplyError, Counts, PushRow, SetAside, State, Step};
 

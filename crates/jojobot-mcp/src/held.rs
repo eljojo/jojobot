@@ -31,7 +31,7 @@ mod room_harness;
 
 use crate::seen::{Held, Version};
 use jiff::Timestamp;
-use jojobot_domain::mailbox::{Message, MessageEvent, MessageEventKind, MessageId};
+use jojobot_domain::mailbox::{MessageEvent, MessageEventKind, MessageId, MessageState};
 use jojobot_domain::memory::FactAddress;
 use serde_json::{Map, Value};
 
@@ -254,11 +254,11 @@ pub(crate) fn without_notice(result: &mut CallToolResult) {
     }
 }
 
-/// **The messages one answer's check reads**, by id, asked of the store once
-/// ([`Jojobot::held_messages`]). Every version and every notice of a message in
-/// that answer is taken from here, so no message is read twice.
+/// **The states of the messages one answer's check reads**, by id, asked of the
+/// store once ([`Jojobot::held_messages`]). Every version of a message in that
+/// answer is taken from here.
 #[derive(Default)]
-pub(crate) struct HeldMessages(std::collections::HashMap<String, Message>);
+pub(crate) struct HeldMessages(std::collections::HashMap<String, MessageState>);
 
 type SearchClaims = std::collections::HashMap<Held, Vec<Held>>;
 
@@ -459,13 +459,8 @@ impl Jojobot {
         if ids.is_empty() {
             return HeldMessages::default();
         }
-        match self.mailboxes.messages_by_id(&ids).await {
-            Ok(found) => HeldMessages(
-                found
-                    .into_iter()
-                    .map(|message| (message.id.0.clone(), message))
-                    .collect(),
-            ),
+        match self.mailboxes.states_by_id(&ids).await {
+            Ok(found) => HeldMessages(found.into_iter().map(|(id, state)| (id.0, state)).collect()),
             Err(e) => {
                 tracing::warn!(error = %e, "held messages could not be read; their held versions stay");
                 HeldMessages::default()
@@ -516,10 +511,8 @@ impl Jojobot {
                     around: version.around,
                 }),
             Held::Message(id) => {
-                let message = messages.0.get(id)?;
-                Some(Version::Message(
-                    format!("{:?}", message.state).to_lowercase(),
-                ))
+                let state = messages.0.get(id)?;
+                Some(Version::Message(format!("{state:?}").to_lowercase()))
             }
         }
     }

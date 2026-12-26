@@ -349,3 +349,24 @@ fn the_same_ids_in_any_order_read_as_the_board_narrowed_to_them() {
         assert_eq!(ids(&messages_by_id(&state, &TestHandles, &asked)), narrowed);
     }
 }
+
+#[test]
+fn the_states_by_id_are_those_of_the_messages_by_id() {
+    let mut replacement = super::tests::posted("m3", "alpha", 30);
+    replacement.supersedes = Some(message("m1"));
+    let state = state_after(&[
+        created("alpha"),
+        post("m1", "alpha", 10),
+        post("m2", "alpha", 20),
+        MailEvent::MessagePosted(Box::new(replacement)),
+        moved("m2", MessageState::New, To::Quarantined, 40),
+    ]);
+    let asked = ["m1", "m2", "m3", "zz9"].map(message);
+    let states: Vec<_> = messages_by_id(&state, &TestHandles, &asked)
+        .into_iter()
+        .map(|found| (found.id, found.state))
+        .collect();
+    assert_eq!(states.len(), 2);
+    assert_eq!(states[0].1, MessageState::Superseded);
+    assert_eq!(states_by_id(&state, &asked), states);
+}

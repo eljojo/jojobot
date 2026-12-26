@@ -34,7 +34,7 @@ impl Jojobot {
         }
         let messages = HeldMessages(
             mail.into_iter()
-                .map(|message| (message.id.0.clone(), message))
+                .map(|message| (message.id.0, message.state))
                 .collect(),
         );
         let mut current = Vec::with_capacity(wanted.len());

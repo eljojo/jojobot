@@ -42,6 +42,14 @@ pub fn messages_by_id(state: &State, handles: &dyn Handles, ids: &[MessageId]) -
     rendered(state, handles, state.in_filed_order(ids))
 }
 
+/// The served state of each of these ids that has one: no message is built for it. A
+/// message set aside has none, as it is on no board.
+pub fn states_by_id(state: &State, ids: &[MessageId]) -> Vec<(MessageId, MessageState)> {
+    ids.iter()
+        .filter_map(|id| Some((id.clone(), state.served_state(id)?)))
+        .collect()
+}
+
 /// **What these senders sent**, in board order. Nobody asked for is nobody found.
 pub fn sent_by(state: &State, handles: &dyn Handles, senders: &[&str]) -> Vec<Message> {
     let wanted = senders

@@ -13,7 +13,7 @@ use crate::log::projection::{FamilyPort, FamilyView, Member};
 use crate::log::sessions::Sessions;
 use crate::mailbox::{
     Acting, Delivered, Delivery, Guarded, Mailbox, MailboxError, MailboxName, Message,
-    MessageEvent, MessageId, NewMessage, OwnerLookup, Quarantined, TakenBy,
+    MessageEvent, MessageId, MessageState, NewMessage, OwnerLookup, Quarantined, TakenBy,
 };
 use crate::memory::{EntityId, mention};
 use crate::request::json_text;
@@ -149,6 +149,13 @@ impl Mail {
             render_messages(view.claims, messages.iter_mut());
             Ok(messages)
         })
+    }
+
+    pub async fn states_by_id(
+        &self,
+        ids: &[MessageId],
+    ) -> Result<Vec<(MessageId, MessageState)>, MailboxError> {
+        self.read(|view| Ok(super::states_by_id(view.mail, ids)))
     }
 
     pub async fn sent_by(&self, senders: &[&str]) -> Result<Vec<Message>, MailboxError> {
