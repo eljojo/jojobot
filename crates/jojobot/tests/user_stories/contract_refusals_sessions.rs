@@ -122,6 +122,18 @@ async fn a_key_of_a_run_that_went_quiet_is_closed() {
     assert_eq!(before, later.log_events().await, "{answer}");
 }
 
+/// **Defect, pinned as it is today: a refused blank entry still writes.** On a
+/// run with no record, `journal` starts the record and then refuses the entry,
+/// and the answer says nothing about that write.
+#[tokio::test]
+async fn a_refused_blank_entry_still_starts_the_record() {
+    let (story, one) = Story::begin_with_session("bot:otto").await;
+    let before = story.log_events().await;
+    let answer = one.refusal_body("journal", json!({"entry": "  "})).await;
+    assert_eq!(answer["refusal_code"], "InvalidEntry", "{answer}");
+    assert_ne!(before, story.log_events().await, "{answer}");
+}
+
 /// **A wrong code is counted**, so this refusal writes and is no row of the
 /// table: the table holds that the log gains nothing.
 #[tokio::test]

@@ -123,3 +123,29 @@ fn call_rows() -> Vec<Row> {
 async fn every_refusal_about_a_call_answers_from_outside() {
     check(call_rows()).await;
 }
+
+/// **Defect, pinned as it is today: a hand-written review stamp is dropped, not
+/// refused.** The write lands without the key and does not say so.
+#[tokio::test]
+async fn a_hand_written_review_stamp_is_dropped_without_a_word() {
+    let (_story, one) = Story::begin_with_session("bot:otto").await;
+    one.add("thing:gamma", "Gamma").await;
+    let answer = one
+        .attempt(
+            "capture",
+            json!({"subject": "thing:gamma", "content": "looked at",
+                   "sets": {"defragged_at": "2026-01-01T00:00:00Z", "colour": "green"}}),
+        )
+        .await;
+    assert_ne!(answer["status"], "blocked", "{answer}");
+    let held = one
+        .call(
+            "recall",
+            json!({"subject": "thing:gamma", "keys": ["colour", "defragged_at"]}),
+        )
+        .await
+        .json();
+    let fields = &held["objects"][0]["fields"];
+    assert_eq!(fields["colour"], "green", "{held}");
+    assert!(fields.get("defragged_at").is_none(), "{held}");
+}
