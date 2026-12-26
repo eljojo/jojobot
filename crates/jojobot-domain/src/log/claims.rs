@@ -2087,6 +2087,9 @@ pub use rules::HeldRecord;
 mod restore_tests;
 
 #[cfg(test)]
+mod fact_body_tests;
+
+#[cfg(test)]
 pub(crate) mod tests;
 
 #[cfg(test)]

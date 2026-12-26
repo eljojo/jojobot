@@ -406,6 +406,47 @@ fn text_bytes_in_claim_events_keep_the_words_and_provenance() {
     }
 }
 
+/// **A stored claim that leaves an optional key out reads as one that stores it as null.**
+/// A stored claim that leaves a list out does not read: the error says the build does
+/// not know the event.
+#[test]
+fn a_stored_claim_may_leave_an_optional_key_out_and_may_not_leave_a_list_out() {
+    let event = enveloped(ClaimEvent::RecordCreated {
+        record: record("r1"),
+        claim: ClaimBody::about("f1", object("k1"), "likes donuts", date(2026, 11, 5)),
+    });
+    let stored: serde_json::Value = serde_json::from_slice(&encode(&event)).expect("json");
+    let without = |key: &str| {
+        let mut omitted = stored.clone();
+        omitted["payload"]["claim"]
+            .as_object_mut()
+            .expect("a claim")
+            .remove(key)
+            .expect("the key was stored");
+        decode(&serde_json::to_vec(&omitted).expect("json"))
+    };
+    for key in [
+        "app",
+        "derived_from",
+        "details",
+        "edge",
+        "happened_at",
+        "happened_through",
+        "inserted_at",
+        "receipt",
+        "stale_after",
+    ] {
+        let read = without(key).unwrap_or_else(|why| panic!("{key} left out: {why:?}"));
+        assert_eq!(read.payload, event.payload, "{key} left out");
+    }
+    for key in ["refs", "stands_for"] {
+        assert!(
+            matches!(without(key), Err(DecodeError::Unknown(_, 1))),
+            "{key} left out"
+        );
+    }
+}
+
 /// **Each kind has a name of its own.** Two kinds that shared one could not be
 /// told apart by a reader that looks only at the envelope.
 #[test]
@@ -483,6 +524,20 @@ fn a_stored_token_that_names_nothing_is_unreadable_and_named() {
                 targets: vec![],
             },
             "\"class\":\"stays\"",
+            "\"class\":\"nonsense\"",
+            "nonsense",
+        ),
+        (
+            ClaimEvent::FieldWritten {
+                record: record("r1"),
+                subject: object("k1"),
+                key: KeyId("visits".into()),
+                ordinal: 5,
+                class: WriteClass::Sets,
+                write: FieldValue::Set("3".into()),
+                targets: vec![],
+            },
+            "\"class\":\"sets\"",
             "\"class\":\"nonsense\"",
             "nonsense",
         ),

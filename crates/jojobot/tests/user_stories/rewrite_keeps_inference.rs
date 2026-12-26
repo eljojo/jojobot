@@ -66,3 +66,67 @@ async fn a_later_runs_rewrite_reopens_a_settled_inference_unless_it_brings_a_rec
     assert_eq!(reopened["provenance"], "inference", "{reopened}");
     assert_eq!(reopened["standing"], "open", "{reopened}");
 }
+
+/// **A `null` in an edit is the same as a field left out, and an empty string is not.**
+/// An edit that sends `details: null` keeps the details. An edit that sends `""` clears
+/// them.
+#[tokio::test]
+async fn a_null_in_an_edit_keeps_what_an_empty_string_clears() {
+    let (_story, run) = Story::begin_with_session("bot:gamma").await;
+    run.add("thing:handcart", "The Handcart").await;
+    let note = run
+        .call(
+            "capture",
+            json!({
+                "subject": "thing:handcart", "content": "the wheel squeaks",
+                "details": "heard on the ramp",
+            }),
+        )
+        .await
+        .json()["address"]
+        .as_str()
+        .expect("an address")
+        .to_string();
+
+    run.call(
+        "update_fact",
+        json!({"address": note, "content": "the wheel squeaks when loaded", "details": null}),
+    )
+    .await;
+    run.call(
+        "recall",
+        json!({"subject": "thing:handcart", "facts": true, "details": true, "reship": true}),
+    )
+    .await
+    .claim(&note)
+    .says("heard on the ramp");
+
+    run.call("update_fact", json!({"address": note, "details": ""}))
+        .await;
+    run.call(
+        "recall",
+        json!({"subject": "thing:handcart", "facts": true, "details": true, "reship": true}),
+    )
+    .await
+    .claim(&note)
+    .says("the wheel squeaks when loaded")
+    .never_says("heard on the ramp");
+}
+
+/// **The moment a claim came in is the server's alone.** A capture that sends it is
+/// refused whole, and the claim it carried is not written.
+#[tokio::test]
+async fn a_capture_that_sends_the_moment_it_came_in_is_refused_and_writes_nothing() {
+    let (_story, run) = Story::begin_with_session("bot:gamma").await;
+    run.add("thing:handcart", "The Handcart").await;
+    run.refused(
+        "capture",
+        json!({
+            "subject": "thing:handcart", "content": "painted vermilion",
+            "inserted_at": "2020-01-01T00:00:00Z",
+        }),
+    )
+    .await
+    .says("inserted_at");
+    run.recall("thing:handcart").await.never_says("vermilion");
+}
