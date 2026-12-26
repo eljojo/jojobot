@@ -1,5 +1,29 @@
 [
   {
+    "story": "party::throwing_a_birthday_party",
+    "call": "33",
+    "tied": "person:apu#f1, person:barney-gumble#f1, person:ned-flanders#f1",
+    "reason": "These hits tie and the server serves them in any order. Card 11 fixes the order of a tie and removes this."
+  },
+  {
+    "story": "party::throwing_a_birthday_party",
+    "call": "33",
+    "tied": "person:apu#f3, person:barney-gumble#f3",
+    "reason": "These hits tie and the server serves them in any order. Card 11 fixes the order of a tie and removes this."
+  },
+  {
+    "story": "party::throwing_a_birthday_party",
+    "call": "41",
+    "tied": "person:apu#f1, person:barney-gumble#f1, person:ned-flanders#f1",
+    "reason": "These hits tie and the server serves them in any order. Card 11 fixes the order of a tie and removes this."
+  },
+  {
+    "story": "party::throwing_a_birthday_party",
+    "call": "41",
+    "tied": "person:apu#f3, person:barney-gumble#f3",
+    "reason": "These hits tie and the server serves them in any order. Card 11 fixes the order of a tie and removes this."
+  },
+  {
     "key": "related",
     "allow": "ignored",
     "reason": "The server picks among equal matches by a drawn id, so two runs of one build differ."

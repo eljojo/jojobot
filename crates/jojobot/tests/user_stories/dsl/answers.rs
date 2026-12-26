@@ -329,6 +329,31 @@ fn parsed(value: &Value) -> Value {
     }
 }
 
+/// Puts the search hits that `tied` names in the order of their addresses, in the places
+/// those hits hold. Every other hit stays where it is.
+fn in_one_order(value: &mut Value, tied: &[String]) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Array(hits)) = map.get_mut("results") {
+                let named = |hit: &Value| {
+                    hit["address"]
+                        .as_str()
+                        .is_some_and(|address| tied.iter().any(|one| one == address))
+                };
+                let places: Vec<usize> = (0..hits.len()).filter(|&at| named(&hits[at])).collect();
+                let mut held: Vec<Value> = places.iter().map(|&at| hits[at].clone()).collect();
+                held.sort_by_key(|hit| hit["address"].to_string());
+                for (at, hit) in places.into_iter().zip(held) {
+                    hits[at] = hit;
+                }
+            }
+            map.values_mut().for_each(|value| in_one_order(value, tied));
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| in_one_order(item, tied)),
+        _ => {}
+    }
+}
+
 /// The wanted changes that hold for one story.
 struct Allowed {
     /// Text the release served, and what it now serves.
@@ -339,6 +364,8 @@ struct Allowed {
     skipped: bool,
     /// Calls of the story whose answer is not compared.
     unanswered: Vec<usize>,
+    /// A call of the story, and the addresses of search hits in it that tie.
+    tied: Vec<(usize, Vec<String>)>,
 }
 
 impl Allowed {
@@ -350,6 +377,7 @@ impl Allowed {
             ignored: Vec::new(),
             skipped: false,
             unanswered: Vec::new(),
+            tied: Vec::new(),
         };
         for entry in entries {
             let has = |key: &str| entry.get(key).map(String::as_str);
@@ -358,6 +386,15 @@ impl Allowed {
                 "a wanted change states its reason: {entry:?}"
             );
             if has("story").is_some_and(|named| named != story) {
+                continue;
+            }
+            if let Some(tied) = has("tied") {
+                assert!(has("story").is_some(), "a tie names its story: {entry:?}");
+                let call = has("call").expect("a tie names its call");
+                allowed.tied.push((
+                    call.parse().expect("a call's number"),
+                    tied.split(", ").map(String::from).collect(),
+                ));
                 continue;
             }
             match (has("was"), has("now"), has("allow"), has("key")) {
@@ -590,7 +627,10 @@ fn compare_story(allowed: &Allowed, release: &Calls, again: &[&Calls], build: &C
             .collect();
         let built = build.get(number).map(|call| now.exchange(call));
         // Each side is made equal whole first, so the ids after it number alike.
-        let unanswered = |mut call: Value| {
+        let allowed_for_the_call = |mut call: Value| {
+            for (_, tied) in allowed.tied.iter().filter(|(of, _)| of == number) {
+                in_one_order(&mut call, tied);
+            }
             if allowed.unanswered.contains(number)
                 && let Some(call) = call.as_object_mut()
             {
@@ -598,10 +638,12 @@ fn compare_story(allowed: &Allowed, release: &Calls, again: &[&Calls], build: &C
             }
             call
         };
-        let was = was.map(|(recorded, was)| (recorded, unanswered(was)));
-        let twins: Vec<Option<Value>> =
-            twins.into_iter().map(|twin| twin.map(unanswered)).collect();
-        let built = built.map(unanswered);
+        let was = was.map(|(recorded, was)| (recorded, allowed_for_the_call(was)));
+        let twins: Vec<Option<Value>> = twins
+            .into_iter()
+            .map(|twin| twin.map(allowed_for_the_call))
+            .collect();
+        let built = built.map(allowed_for_the_call);
         let call = |recorded: &Value| {
             format!(
                 "call {number} ({})",
@@ -831,6 +873,43 @@ mod tests {
             ),
             "the order of any other list of ids"
         );
+    }
+
+    /// **Named hits that tie are compared in one order**, in the call named. Another hit
+    /// in their places, other words and any other order stay differences.
+    #[test]
+    fn named_tied_hits_are_equal_in_any_order_and_nothing_else_is() {
+        let list = |story: &str, call: &str| {
+            json!([{
+                "story": story,
+                "call": call,
+                "tied": "thing:alpha#f1, thing:beta#f1, thing:gamma#f1",
+                "reason": "they tie",
+            }])
+            .to_string()
+        };
+        let hits = |order: [&str; 4]| {
+            served(json!({
+                "results": order.map(|name| json!({"address": format!("thing:{name}#f1")})),
+                "total": 4,
+            }))
+        };
+        let was = hits(["alpha", "beta", "gamma", "delta"]);
+        let turned = hits(["gamma", "alpha", "beta", "delta"]);
+        let named = list("alpha::beta", "1");
+        assert_eq!(compared(&named, was.clone(), turned.clone()), None);
+        for (now, why) in [
+            (
+                hits(["gamma", "alpha", "delta", "beta"]),
+                "a hit that does not tie",
+            ),
+            (hits(["gamma", "alpha", "omega", "delta"]), "another hit"),
+        ] {
+            assert!(compared(&named, was.clone(), now).is_some(), "{why}");
+        }
+        for elsewhere in [list("alpha::gamma", "1"), list("alpha::beta", "2")] {
+            assert!(compared(&elsewhere, was.clone(), turned.clone()).is_some());
+        }
     }
 
     #[test]
