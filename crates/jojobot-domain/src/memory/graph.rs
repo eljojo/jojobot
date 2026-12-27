@@ -3314,6 +3314,15 @@ async fn replacement_chain(
     if decisions.is_empty() {
         return Ok(Vec::new());
     }
+    replacement_chain_among(store, &retired_replacers(store, entities)?, decisions)
+}
+
+/// **The archived decisions that name another under `replaces`**, by the one
+/// they name.
+fn retired_replacers<'a>(
+    store: &Reads,
+    entities: &'a [Entity],
+) -> Result<BTreeMap<EntityId, Vec<&'a Entity>>, MemoryError> {
     let mut replaces_of: BTreeMap<EntityId, Vec<&Entity>> = BTreeMap::new();
     for retired in entities
         .iter()
@@ -3326,6 +3335,15 @@ async fn replacement_chain(
                 .push(retired);
         }
     }
+    Ok(replaces_of)
+}
+
+/// [`replacement_chain`] over retired replacers already read.
+fn replacement_chain_among(
+    store: &Reads,
+    replaces_of: &BTreeMap<EntityId, Vec<&Entity>>,
+    decisions: &[&Entity],
+) -> Result<Vec<EntityId>, MemoryError> {
     let mut chain = Vec::new();
     for decision in decisions {
         let mut at = decision.id.clone();
@@ -3900,20 +3918,33 @@ async fn walk_past(
         }
         let mut room = Room::new(window.budget);
         let mut passed = skipped;
+        let mut retired = None;
         while let Some((_, at)) = head.pop() {
             passed += 1;
             let mut object = if shells_only {
-                let doc = read_doc(store, &candidates[at].entity, query, &mut reading).await?;
-                let Some(mut object) = resolve_keys(
-                    kinds,
-                    std::slice::from_ref(&doc),
-                    &declarations,
-                    query,
-                    keys_here,
-                    standing,
-                )?
-                .objects
-                .pop() else {
+                let wanted = &candidates[at].entity;
+                let mut docs = vec![read_doc(store, wanted, query, &mut reading).await?];
+                // **What replaced a decision is read with it**, as a read of one
+                // decision does: the page holds no other thing.
+                if wanted.kind == super::EntityKind::DECISION {
+                    let retired = match &mut retired {
+                        Some(read) => read,
+                        none => none.insert(retired_replacers(store, &entities)?),
+                    };
+                    let asked: Vec<&Entity> =
+                        entities.iter().filter(|e| e.id == wanted.id).collect();
+                    for id in replacement_chain_among(store, retired, &asked)? {
+                        if let Some(replacer) = entities.iter().find(|e| e.id == id) {
+                            docs.push(read_doc(store, replacer, query, &mut reading).await?);
+                        }
+                    }
+                }
+                let Some(mut object) =
+                    resolve_keys(kinds, &docs, &declarations, query, keys_here, standing)?
+                        .objects
+                        .into_iter()
+                        .find(|object| object.entity.id == wanted.id)
+                else {
                     continue;
                 };
                 fill_revision_counts(store, &mut object).await;

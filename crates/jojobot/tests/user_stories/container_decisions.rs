@@ -341,3 +341,71 @@ async fn a_replaced_decision_in_a_chain_points_at_the_one_standing_now() {
         "{thread}"
     );
 }
+
+/// **A list of decisions says what replaced each one**, whichever way the list is
+/// asked for. A page of it is read one thing at a time, and the replacement need
+/// not be on the page.
+#[tokio::test]
+async fn a_replaced_decision_in_a_list_says_what_replaced_it() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    rules_of_springfield(
+        &s,
+        &[
+            ("springfield-12", "12", "Leads", "Fireworks end at nine"),
+            (
+                "springfield-13",
+                "13",
+                "Nine o'clock",
+                "Fireworks end at ten",
+            ),
+            (
+                "springfield-14",
+                "14",
+                "Ten o'clock",
+                "Fireworks end at twelve",
+            ),
+        ],
+    )
+    .await;
+    s.call(
+        "update_entity",
+        json!({"handle": "decision:springfield-13",
+               "sets": {"replaces": "decision:springfield-12"}}),
+    )
+    .await;
+    s.call(
+        "update_entity",
+        json!({"handle": "decision:springfield-14",
+               "sets": {"replaces": "decision:springfield-13"}}),
+    )
+    .await;
+    s.call(
+        "archive_entity",
+        json!({"handle": "decision:springfield-13", "reason": "replaced by 14"}),
+    )
+    .await;
+
+    for asked in [
+        json!({"near": {}, "reship": true}),
+        json!({"near": {}, "kind": "decision", "reship": true}),
+        json!({"kind": "decision", "reship": true}),
+    ] {
+        let read = s.call("recall", asked.clone()).await.json();
+        let twelve = read["objects"]
+            .as_array()
+            .and_then(|objects| {
+                objects
+                    .iter()
+                    .find(|object| object["id"] == "decision:springfield-12")
+            })
+            .unwrap_or_else(|| panic!("{asked} serves the decision: {read}"));
+        assert_eq!(
+            twelve["replaced_by"]["handle"], "decision:springfield-13",
+            "{asked}: {twelve}"
+        );
+        assert_eq!(
+            twelve["standing_replacement"]["handle"], "decision:springfield-14",
+            "{asked}: {twelve}"
+        );
+    }
+}
