@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use super::contract_refusal_table::{Call, Row, check, first, marge};
+use super::dsl::{Session, Story};
 
 /// `bot:marge` exists, and so has a box.
 fn a_colleague() -> Call {
@@ -241,4 +242,79 @@ async fn every_refusal_about_a_post_answers_from_outside() {
 #[tokio::test]
 async fn every_refusal_about_the_operators_mail_answers_from_outside() {
     check(operator_rows()).await;
+}
+
+/// A bot whose handle spells the box name of `person:milhouse`.
+const AS_A_PERSONS_BOX: &str = "person-milhouse";
+
+/// `person:milhouse` is the operator, and `bot:otto` may post to them.
+async fn an_operator(story: &Story, one: &Session) {
+    one.call(
+        "add_entity",
+        json!({"kind": "person", "handle": "milhouse", "name": "Milhouse",
+               "source": "user-named", "root": true}),
+    )
+    .await;
+    one.call(
+        "capture",
+        json!({"subject": "topic:instance", "content": "who the operator is",
+               "sets": {"operator": "person:milhouse"}}),
+    )
+    .await;
+    story.permit_operator_posts("bot:otto").await;
+}
+
+fn to_the_operator() -> Value {
+    json!({"to": "person:milhouse", "body": "the kiln is cold"})
+}
+
+/// **No bot reads the operator's box, whatever its handle spells.** A rename
+/// gives this bot the handle that spells the name of the operator's box. The bot
+/// reaches its own mail and none of the operator's.
+#[tokio::test]
+async fn a_bot_whose_handle_spells_the_operators_box_name_reads_none_of_it() {
+    let (story, one) = Story::begin_with_session("bot:otto").await;
+    an_operator(&story, &one).await;
+    one.add("bot:marge", "Marge").await;
+    let own = one
+        .attempt("post_message", json!({"to": "marge", "body": "the teapot is full"}))
+        .await;
+    story
+        .writes()
+        .rename_entity(
+            &jojobot_domain::memory::EntityId("bot:marge".into()),
+            &jojobot_domain::memory::EntityId(format!("bot:{AS_A_PERSONS_BOX}")),
+            None,
+            jiff::civil::date(2026, 6, 6),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("the rename is admitted")
+        .written()
+        .expect("the rename lands");
+    let operators = one.attempt("post_message", to_the_operator()).await;
+    let own = own["id"].as_str().expect("an id").to_string();
+    let operators = operators["id"].as_str().expect("an id").to_string();
+
+    let bot = story.as_bot(&format!("bot:{AS_A_PERSONS_BOX}")).await;
+    let read = bot.attempt("read_mailbox", json!({})).await.to_string();
+    assert!(read.contains(&own), "its own mail: {read}");
+    assert!(!read.contains(&operators), "{read}");
+    for (tool, args) in [
+        ("read_mailbox", json!({"new_only": false})),
+        ("search", json!({"query": "kiln", "include_mail": true})),
+        ("list_sent", json!({})),
+        ("read_message", json!({"message_id": operators})),
+        ("mark_processed", json!({"message_id": operators})),
+    ] {
+        let answer = bot.attempt(tool, args).await.to_string();
+        assert!(!answer.contains("cold"), "{tool}: {answer}");
+        if tool == "search" {
+            assert!(!answer.contains(&operators), "{tool}: {answer}");
+        }
+        if matches!(tool, "read_message" | "mark_processed") {
+            assert!(answer.contains("blocked"), "{tool}: {answer}");
+        }
+    }
 }
