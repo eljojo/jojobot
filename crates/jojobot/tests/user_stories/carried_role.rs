@@ -7,7 +7,7 @@
 
 use serde_json::json;
 
-use super::dsl::Story;
+use super::dsl::{Stopped, Story};
 
 #[tokio::test]
 async fn a_bot_that_carries_a_role_claims_it_at_every_boot() {
@@ -208,4 +208,29 @@ async fn a_carried_role_is_claimed_on_the_call_that_answers_the_offer() {
         .await
         .wrap("claimed on the answer")
         .await;
+}
+
+/// **A boot that names no claim still answers for the carried one when its save fails.** The claim
+/// block says the claim is unavailable, that the same call can be sent again, and which role.
+#[tokio::test]
+async fn a_carried_role_whose_boot_cannot_be_saved_is_said_to_be_unavailable() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    s.event_with(
+        "bot:gamma",
+        "gamma runs the dispatch",
+        json!({"claims_role": "dispatch"}),
+        &[],
+    )
+    .await;
+    story.stops_the_log(Stopped::Store);
+    let (booted, _) = story
+        .call("start_here", json!({"bot": "gamma", "brief": true}))
+        .await;
+    let booted = booted.json();
+    let claim = &booted["session"]["claim"];
+    assert_eq!(claim["status"], "unavailable", "{booted}");
+    assert_eq!(claim["fix_by"], "retry", "{booted}");
+    let how = claim["how_to_proceed"].as_str().unwrap_or_default();
+    assert!(how.contains("dispatch"), "{booted}");
 }

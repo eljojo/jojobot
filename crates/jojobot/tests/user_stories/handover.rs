@@ -326,3 +326,36 @@ async fn an_offer_code_answered_after_a_restart_gets_the_whole_boot_less_the_cha
     assert!(late.get("left_out").is_none(), "{late}");
     assert_eq!(late["identity"]["charter_elided"], true, "{late}");
 }
+
+/// "I wrapped, then sent the same story again. Is it told twice?" A story that names a handle
+/// nothing answers to reads back marked, so it is not the text that was sent. It is still told once.
+#[tokio::test]
+async fn a_wrap_sent_again_over_a_name_nothing_wears_tells_the_story_once() {
+    let (story, first) = Story::begin_with_session("bot:otto").await;
+    first
+        .call("journal", json!({"entry": "read the notes"}))
+        .await;
+    let told = json!({"story": "looked at @thing:omega and found nothing"});
+    let wrapped = first.call("wrap_session", told.clone()).await;
+    let (_, again) = story
+        .call_either(
+            "start_here",
+            json!({"bot": "otto", "resume": wrapped.field("wrap_code")}),
+        )
+        .await;
+    let again = again.expect("the wrap code reopens the run");
+    again.call("wrap_session", told).await;
+
+    let next = story.session().await;
+    let listed = next
+        .call("recall", json!({"kind": "session", "prose": true}))
+        .await
+        .json();
+    let run = format!("session:{}", first.run());
+    let prose = listed["objects"]
+        .as_array()
+        .and_then(|objects| objects.iter().find(|object| object["id"] == run.as_str()))
+        .and_then(|object| object["prose"].as_str())
+        .unwrap_or_else(|| panic!("the wrapped run is listed with its prose: {listed}"));
+    assert_eq!(prose.matches("found nothing").count(), 1, "{prose}");
+}
