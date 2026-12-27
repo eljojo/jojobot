@@ -80,7 +80,10 @@ async fn a_report_with_an_answer_to_the_offer_beside_it_keeps_the_same_run() {
     s.journal("opened the flue").await;
 
     let report = s
-        .call("start_here", json!({"compacted": true, "resume": "new"}))
+        .call(
+            "start_here",
+            json!({"compacted": true, "bot": "otto", "resume": "new"}),
+        )
         .await
         .json();
     assert_eq!(report["session"]["run"], s.run(), "{report}");
@@ -109,8 +112,8 @@ async fn a_report_by_bot_name_reaches_the_live_run_and_never_a_wrapped_one() {
 
 #[tokio::test]
 async fn a_role_is_refused_while_its_lease_runs_and_taken_after_it_ran_out() {
-    let lease = Duration::from_secs(4);
-    let story = Story::begin_on_a_lease_of("bot:otto", lease).await;
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    let story = Story::begin_on_the_real_lease("bot:otto").await;
     let s = story.session().await;
     s.add("bot:gamma", "Gamma").await;
     let claim = || json!({"bot": "gamma", "brief": true, "claim": "carpool", "resume": "new"});
@@ -129,11 +132,16 @@ async fn a_role_is_refused_while_its_lease_runs_and_taken_after_it_ran_out() {
     assert_eq!(claimed(&early)["status"], "refused", "{}", early.raw());
     assert_eq!(claimed(&early)["holder"], holder.run(), "{}", early.raw());
 
-    tokio::time::sleep(lease + Duration::from_secs(1)).await;
-    let (late, taker) = story.call("start_here", claim()).await;
+    // The same stores, read by a clock past the 45 minutes a lease lasts.
+    let later = story
+        .restarted_on_a_lease_of_a_clock_ahead_by(minutes(45), minutes(46))
+        .await;
+    let (late, taker) = later.call("start_here", claim()).await;
     assert_eq!(claimed(&late)["status"], "taken", "{}", late.raw());
     let taker = taker.expect("the late boot hands back a run");
-    let role = s.call("recall", json!({"subject": "role:carpool"})).await;
+    let role = taker
+        .call("recall", json!({"subject": "role:carpool"}))
+        .await;
     let role = role.json();
     assert_eq!(
         role["objects"][0]["fields"]["holder"],
