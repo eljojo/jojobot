@@ -108,3 +108,24 @@ async fn a_bot_does_not_send_its_own_ceiling_even_unchanged() {
         assert_eq!(held(&delta, "bot:delta").await, before, "{key}");
     }
 }
+
+/// Two marks made one at a time, then both in one call under one request id.
+#[tokio::test]
+async fn a_bulk_review_under_a_request_id_marks_every_thing() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("topic:alpha", "Alpha").await;
+    s.add("topic:beta", "Beta").await;
+    written(&s, "topic:alpha", "a note", json!({})).await;
+    written(&s, "topic:beta", "a note", json!({})).await;
+    let defrag = story.as_bot("bot:defrag").await;
+    for handle in ["topic:alpha", "topic:beta"] {
+        defrag
+            .call("update_entity", json!({"handle": handle, "reviewed": true}))
+            .await;
+    }
+    let both = json!({"handle": "topic:alpha,topic:beta", "reviewed": true,
+                      "request_id": "review-both"});
+    let first = defrag.call("update_entity", both.clone()).await.json();
+    assert_eq!(first["reviewed"]["count"], 2, "{first}");
+    assert!(!first.to_string().contains("blocked"), "{first}");
+}
