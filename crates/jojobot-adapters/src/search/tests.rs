@@ -1298,7 +1298,11 @@ pub(super) fn message(
 ) -> Message {
     build_message(
         MessageId(id.into()),
-        MailboxName(mailbox.into()),
+        // A bare name is a bot's: mail is addressed by its owner's handle.
+        EntityId(match mailbox.contains(':') {
+            true => mailbox.into(),
+            false => format!("bot:{mailbox}"),
+        }),
         body,
         sender,
         jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),

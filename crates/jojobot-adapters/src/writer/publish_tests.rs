@@ -28,7 +28,7 @@ impl Subscriber for Batches {
 
 fn a_post(to: &str) -> NewMessage {
     build_new_message(
-        MailboxName(to.into()),
+        EntityId(to.into()),
         "a body",
         "jojobot",
         Timestamp::UNIX_EPOCH,
@@ -80,7 +80,7 @@ async fn a_mail_write_is_delivered_once_as_its_applied_range() {
     let seen = Arc::new(Batches::default());
     writer.subscribe_borrowed(Arc::downgrade(&seen) as _);
     for body in ["first", "second"] {
-        let mut message = a_post("epsilon");
+        let mut message = a_post("bot:epsilon");
         message.body = body.into();
         world.mail.leave(message).await;
     }

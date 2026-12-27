@@ -3,9 +3,8 @@
 use super::*;
 use crate::testing::log_harness::LogHarness;
 use jojobot_domain::log::mail::testing::Mail;
-use jojobot_domain::mailbox::{
-    Acting, MailboxName, Message, MessageId, MessageState, NewMessage, TakenBy,
-};
+use jojobot_domain::mailbox::visibility::MailReader;
+use jojobot_domain::mailbox::{Message, MessageId, MessageState, NewMessage};
 use jojobot_domain::memory::{NewEntity, Override};
 use jojobot_domain::testing::*;
 use std::sync::atomic::Ordering;
@@ -28,7 +27,6 @@ impl Board {
             added(&world, handle, name).await;
         }
         let mail = world.mail.clone();
-        for name in ["alpha", "beta"] {}
         let memory = Arc::new(
             IndexedMemory::over_reads_that_can_go_blind(world.reads.clone(), world.writer())
                 .expect("the index opens"),
@@ -43,7 +41,7 @@ impl Board {
         }
     }
     async fn post(&self, body: &str) -> Message {
-        self.post_to("alpha", body).await
+        self.post_to("bot:alpha", body).await
     }
     async fn post_to(&self, to: &str, body: &str) -> Message {
         self.mail.leave(new_message(to, body, None)).await
@@ -81,16 +79,12 @@ async fn added(world: &LogHarness, handle: &str, name: &str) {
 
 fn new_message(to: &str, body: &str, supersedes: Option<MessageId>) -> NewMessage {
     build_new_message(
-        MailboxName(to.into()),
+        EntityId(to.into()),
         body,
         "jojobot",
         jiff::Timestamp::UNIX_EPOCH,
     )
     .with_supersedes(supersedes)
-}
-
-fn acting() -> Acting<'static> {
-    Acting::anyone_anytime()
 }
 
 #[tokio::test]
@@ -145,8 +139,7 @@ async fn tied_mail_is_served_oldest_first_by_its_instant() {
             "jojobot",
             jiff::Timestamp::from_second(second).expect("an instant"),
         );
-        let posting = board.mail.leave(message).await;
-        posted.push(posting.written().unwrap().id);
+        posted.push(board.mail.leave(message).await.id);
         // Indexed as it arrives, so the index holds the newer message first.
         board.search.search_page(&query).await.unwrap();
     }
@@ -179,19 +172,9 @@ async fn the_next_search_reads_a_post_once_and_a_hit_follows_the_state_of_its_me
     assert_eq!(board.hits("damper").await[0].state, MessageState::New);
     assert_eq!(board.written() - before, 1);
 
-    board
-        .mail
-        .read_mailbox(&posted.mailbox, TakenBy::Reading, acting())
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    board.mail.read(&posted.id).await;
     assert_eq!(board.hits("damper").await[0].state, MessageState::Read);
-    board
-        .mail
-        .mark_processed(&posted.id, &posted.mailbox, Some("filed"), acting())
-        .await
-        .unwrap();
+    board.mail.finish(&posted.id, Some("filed")).await;
     assert_eq!(board.hits("damper").await[0].state, MessageState::Processed);
     assert_eq!(board.written() - before, 1);
     assert_eq!(board.world.log().reads(), reads, "no search reads the log");
@@ -229,7 +212,7 @@ async fn a_post_does_not_wait_for_a_search_that_reads_the_mail() {
 
     let mail = board.mail.clone();
     let post = tokio::spawn(async move {
-        mail.post_message(new_message("alpha", "the damper is hand-cut", None))
+        mail.leave(new_message("bot:alpha", "the damper is hand-cut", None))
             .await
     });
     let answered = tokio::time::timeout(std::time::Duration::from_secs(5), post).await;
@@ -271,14 +254,7 @@ async fn a_search_refuses_while_the_state_cannot_answer_for_a_post() {
     let posted = board.post("the damper is hand-cut").await;
     board.memory.blind_reads(true);
     assert!(board.asked("damper").await.is_err());
-    assert!(
-        board
-            .mail
-            .message_by_id(&posted.id)
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(board.mail.by_id(&posted.id).is_some());
     board.memory.blind_reads(false);
     assert_eq!(board.hits("damper").await.len(), 1);
 }
@@ -291,7 +267,7 @@ async fn a_replacement_shows_on_the_original_and_setting_it_aside_restores_the_o
     let replacement = board
         .mail
         .leave(new_message(
-            "alpha",
+            "bot:alpha",
             "the chimney is pressed",
             Some(original.id.clone()),
         ))
@@ -301,11 +277,7 @@ async fn a_replacement_shows_on_the_original_and_setting_it_aside_restores_the_o
         Some(replacement.id.clone())
     );
     assert_eq!(board.hits("pressed").await.len(), 1);
-    board
-        .mail
-        .quarantine(&replacement.id, &replacement.mailbox, "set aside", acting())
-        .await
-        .unwrap();
+    board.mail.set_aside(&replacement.id, "set aside").await;
     assert!(board.hits("pressed").await.is_empty());
     assert_eq!(
         board.memory.index().reader.searcher().num_docs(),
@@ -318,30 +290,17 @@ async fn a_replacement_shows_on_the_original_and_setting_it_aside_restores_the_o
     assert!(restored[0].superseded_by.is_none());
 }
 
-/// **No text of a person's box is in the index**, posted there or moved there with its box.
-/// Paired with a bot's mail, which the same searches find.
+/// **No text of a person's mail is in the index.** Paired with a bot's mail, which the same
+/// searches find.
 #[tokio::test]
-async fn mail_in_a_persons_box_never_enters_the_index() {
+async fn mail_for_a_person_never_enters_the_index() {
     let board = Board::new().await;
-    let (person, bot) = (
-        EntityId("person:milhouse".into()),
-        EntityId("bot:alpha".into()),
-    );
-    board.post_to("beta", "the kiln is relined").await;
-    board.post("the zebra is hidden").await;
-    assert_eq!(board.hits("zebra").await.len(), 1);
-
-    board.mail.repoint_owner(&bot, &person).await.unwrap();
+    board.post_to("bot:beta", "the kiln is relined").await;
     board
-        .post_to("person-milhouse", "the giraffe is hidden")
+        .post_to("person:milhouse", "the giraffe is hidden")
         .await;
-    for word in ["zebra", "giraffe"] {
-        assert!(board.hits(word).await.is_empty(), "{word}");
-    }
-    assert_eq!(board.hits("kiln").await.len(), 1);
-
-    board.mail.repoint_owner(&person, &bot).await.unwrap();
-    assert_eq!(board.hits("zebra").await.len(), 1);
+    assert_eq!(board.mail.of("person:milhouse").len(), 1);
+    assert!(board.hits("giraffe").await.is_empty());
     assert_eq!(board.hits("kiln").await.len(), 1);
 }
 
@@ -350,9 +309,9 @@ async fn a_search_leaves_every_message_state_as_it_found_it() {
     let board = Board::new().await;
     board.post("the kiln is relined").await;
     board.post("the damper is hand-cut").await;
-    let before = board.mail.list_mailboxes().await.unwrap();
+    let before = board.mail.all();
     assert_eq!(board.hits("kiln").await.len(), 1);
-    assert_eq!(board.mail.list_mailboxes().await.unwrap(), before);
+    assert_eq!(board.mail.all(), before);
 }
 
 /// **A refused post is in no index**, beside one that landed.
@@ -360,14 +319,11 @@ async fn a_search_leaves_every_message_state_as_it_found_it() {
 async fn a_blocked_post_indexes_nothing() {
     let board = Board::new().await;
     board.post("the one that started").await;
-    let blocked = board
+    let refused = board
         .mail
-        .leave(new_message("delta", "blockedneedle", None))
+        .try_leave(new_message("bot:delta", "blockedneedle", None))
         .await;
-    assert!(matches!(
-        blocked,
-        jojobot_domain::mailbox::Guarded::Blocked { .. }
-    ));
+    assert!(refused.is_err(), "no bot delta is there to leave mail for");
     assert!(board.hits("blockedneedle").await.is_empty());
     assert_eq!(board.hits("started").await.len(), 1);
 }
@@ -488,7 +444,7 @@ async fn a_message_that_named_a_missing_thing_keeps_its_unknown_words_in_the_ind
     assert_eq!(found[0].body, "the kiln is for @thing:teapot");
     assert_eq!(board.hits("teapot").await.len(), 2);
     let unreadable = SearchQuery {
-        mail_visibility: Default::default(),
+        mail_reader: MailReader::Nobody,
         ..mail_fixtures::asking_everywhere("handle")
     };
     let hidden = board.search.search(&unreadable).await.unwrap();

@@ -169,13 +169,6 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
     impl jojobot_domain::push::Nudge for Quiet {
         fn nudge(&self) {}
     }
-    let mail = Arc::new(
-        jojobot_domain::log::mail::Mail::over_log(
-            first.family_port(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .serialised_by(first.serial()),
-    );
     let nudge = crate::nudge::NudgeOnPost::subscribe(&first, Arc::new(Quiet));
     let writes = jojobot_domain::log::claims::Writes::over_log(
         first.family_port(),
@@ -193,7 +186,7 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
         "the first writer took the fence"
     );
     // The handle over the first writer's port holds that writer too, so it goes with the rest.
-    drop((indexed, nudge, mail, writes));
+    drop((indexed, nudge, writes));
     drop(first);
 
     let second = crate::writer::Writer::default();

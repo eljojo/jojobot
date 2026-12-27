@@ -52,7 +52,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use jiff::Timestamp;
-    use jojobot_domain::mailbox::{Guarded, MailboxName, NewMessage};
+    use jojobot_domain::mailbox::NewMessage;
     use jojobot_domain::memory::EntityId;
     use jojobot_domain::memory::NewEntity;
 
@@ -70,7 +70,7 @@ mod tests {
 
     fn new(to: &str) -> NewMessage {
         build_new_message(
-            MailboxName(to.into()),
+            EntityId(to.into()),
             "a body",
             "jojobot",
             Timestamp::UNIX_EPOCH,
@@ -84,10 +84,10 @@ mod tests {
     #[tokio::test]
     async fn only_a_post_that_lands_in_a_persons_box_nudges_the_push() {
         let world = LogHarness::boot(&Default::default(), &[]).await;
-        let boxes = Arc::new((*world.mail).clone().pushing());
+        let boxes = world.mail.clone();
         for (name, owner) in [
-            ("person-ned-flanders", "person:ned-flanders"),
-            ("epsilon", "bot:epsilon"),
+            ("Ned Flanders", "person:ned-flanders"),
+            ("Epsilon", "bot:epsilon"),
         ] {
             world
                 .writes
@@ -102,8 +102,7 @@ mod tests {
         let _nudge = NudgeOnPost::subscribe(&writer, nudges.clone());
 
         let reads = world.log().reads();
-        let landed = boxes.leave(new("person-ned-flanders")).await;
-        assert!(matches!(landed, Guarded::Written(_)), "{landed:?}");
+        boxes.leave(new("person:ned-flanders")).await;
         assert_eq!(
             nudges.0.load(Ordering::SeqCst),
             1,
@@ -115,18 +114,18 @@ mod tests {
             "the push wakes from what the writer published, not from the store"
         );
 
-        let to_a_bot = boxes.leave(new("epsilon")).await;
-        assert!(matches!(to_a_bot, Guarded::Written(_)), "{to_a_bot:?}");
+        boxes.leave(new("bot:epsilon")).await;
         assert_eq!(
             nudges.0.load(Ordering::SeqCst),
             1,
             "a bot's box nudges nothing"
         );
 
-        let to_nobody = boxes.post_message(new("nobody-here")).await;
+        let to_nobody = boxes.try_leave(new("bot:nobody-here")).await;
         assert!(
-            !matches!(to_nobody, Ok(Guarded::Written(_))),
-            "{to_nobody:?}"
+            to_nobody.is_err(),
+            "{:?}",
+            to_nobody.map(|posting| posting.posted)
         );
         assert_eq!(
             nudges.0.load(Ordering::SeqCst),

@@ -5,7 +5,7 @@
 
 use jojobot_domain::log::{LogStore, Position};
 use jojobot_domain::memory::{EntityId, EntityPatch, MemoryError, NewEntity, NewFact};
-use jojobot_domain::request::{Request, RequestId, Scope, armed, digest_of, within};
+use jojobot_domain::request::{Request, RequestId, Scope, digest_of, within};
 use jojobot_domain::testing::*;
 
 use crate::testing::log_harness::LogHarness;

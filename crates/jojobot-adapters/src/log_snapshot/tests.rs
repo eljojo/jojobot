@@ -76,18 +76,24 @@ async fn an_unknown_mail_meaning_refuses_boot() {
     );
 }
 
-/// The snapshot must keep mail's completion marker and the same box that replay builds.
+/// The snapshot must keep mail's completion marker and whose each old box was.
 #[tokio::test]
 async fn mail_survives_full_replay_and_snapshot_boot() {
-    use jojobot_domain::log::mail::{BoxId, MailEvent};
+    use jojobot_domain::log::mail::{MailEvent, Unreadable};
+    use jojobot_domain::mailbox::MessageId;
     let log = InMemoryLog::default();
     let mut members = Vec::new();
     for payload in [
         MailEvent::MailboxCreated {
-            box_id: BoxId("alpha".into()),
-            name: EntityId("bot:homer".into()),
+            box_id: "alpha".into(),
             owner: ObjectId("beta".into()),
         },
+        MailEvent::UnreadableImported(Box::new(Unreadable {
+            card: MessageId("u1".into()),
+            box_id: Some("alpha".into()),
+            raw: Vec::new(),
+            why: "no body".into(),
+        })),
         MailEvent::MailImportCompleted,
     ] {
         members.push(
@@ -118,8 +124,8 @@ async fn mail_survives_full_replay_and_snapshot_boot() {
     .unwrap();
     assert!(mail.import_completed());
     assert_eq!(
-        mail.box_of(&BoxId("alpha".into())),
-        Some((&EntityId("bot:homer".into()), &ObjectId("beta".into())))
+        mail.left_for(&MessageId("u1".into())),
+        Some(&ObjectId("beta".into()))
     );
 
     take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)

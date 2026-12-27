@@ -187,7 +187,7 @@ async fn a_capture_over_the_real_store_spends_its_id_and_reads_back() {
     .written()
     .expect("not blocked");
 
-    assert!(scope.was_spent(), "the call's id is spent");
+    assert!(scope.spent().is_some(), "the call's id is spent");
     assert_eq!(
         world.landed_of("alpha").as_deref(),
         Some(format!(r#"{{"address":"{}"}}"#, fact.address()).as_str()),
@@ -231,7 +231,7 @@ async fn a_capture_group_over_the_real_store_spends_its_id_once_and_reads_back()
     .expect("not blocked");
 
     assert_eq!(written.len(), 2);
-    assert!(scope.was_spent(), "the call's id is spent");
+    assert!(scope.spent().is_some(), "the call's id is spent");
     let addresses: Vec<String> = written
         .iter()
         .map(|fact| format!("\"{}\"", fact.address()))
@@ -283,7 +283,7 @@ async fn an_edit_over_the_real_store_spends_its_id_and_reads_back() {
     .expect("not blocked");
 
     assert_eq!(edited.content, "likes jam");
-    assert!(scope.was_spent(), "the call's id is spent");
+    assert!(scope.spent().is_some(), "the call's id is spent");
     assert!(
         world.landed_of("beta").is_some(),
         "the ledger holds the id the edit spent"

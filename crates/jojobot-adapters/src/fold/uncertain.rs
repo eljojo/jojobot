@@ -55,8 +55,7 @@ mod tests {
         match class {
             "memory" => format!("{:?}", MemoryError::store_native(why)),
             "mailbox" => format!("{:?}", MailboxError::store_native(why)),
-            "session" => format!("{:?}", SessionError::store_native(why)),
-            _ => format!("{:?}", RequestError::store_native(why)),
+            _ => format!("{:?}", SessionError::store_native(why)),
         }
     }
 
@@ -68,7 +67,7 @@ mod tests {
         let wrapped = format!(
             "encountered unexpected or invalid data: the ledger could not reach the log: {LOCK_HELD}"
         );
-        for class in ["memory", "mailbox", "session", "request"] {
+        for class in ["memory", "mailbox", "session"] {
             for held in [LOCK_HELD.to_string(), wrapped.clone()] {
                 let said = said(class, &held);
                 assert!(said.contains(LOCK_HELD), "{class}: {said}");

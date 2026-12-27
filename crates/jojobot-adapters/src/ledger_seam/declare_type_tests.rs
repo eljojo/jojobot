@@ -163,7 +163,7 @@ async fn a_declaration_spends_the_id_of_its_call() {
     .await
     .expect("the declaration commits");
 
-    assert!(scope.was_spent(), "the call's id is spent");
+    assert!(scope.spent().is_some(), "the call's id is spent");
     let landed = landed_under_alpha(&seam).expect("the ledger holds the id");
     assert!(landed.contains("tally"), "{landed}");
 }

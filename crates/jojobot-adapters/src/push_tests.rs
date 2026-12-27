@@ -1,12 +1,13 @@
-//! Push policy over the concrete Mail handle and the real in-memory log.
+//! Push policy over the mail of the real writer and an in-memory log.
 
 use crate::testing::log_harness::LogHarness;
 use async_trait::async_trait;
 use jiff::Timestamp;
-use jojobot_domain::log::mail::{Mail, PushEnd};
+use jojobot_domain::log::mail::PushEnd;
+use jojobot_domain::log::mail::testing::Mail;
 use jojobot_domain::log::projection::FamilyPort;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
-use jojobot_domain::mailbox::{Acting, Guarded, MailboxName, MessageId};
+use jojobot_domain::mailbox::MessageId;
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::push::testing::FakeNotifier;
 use jojobot_domain::push::{Drained, Notification, Notifier, Policy, Pushing, Undelivered};
@@ -54,12 +55,11 @@ impl Pushes {
     fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         assert!(self.0.lend(&mut |view| {
-            for message in jojobot_domain::log::mail::scan_messages(view.mail, &Names(view.claims))
-            {
-                if let Some(push) = view.mail.push_of(&message.id) {
+            for letter in view.mail.all() {
+                if let Some(push) = &letter.push {
                     rows.push(Row {
                         push: HeldPush {
-                            message: message.id,
+                            message: letter.posted.message.clone(),
                             enqueued_at: push.first_due,
                             attempts: push.attempts,
                             next_attempt_at: push.due.unwrap_or(push.first_due),
@@ -76,19 +76,6 @@ impl Pushes {
         rows
     }
 }
-struct Names<'a>(&'a jojobot_domain::log::claims::State);
-impl jojobot_domain::log::mail::Handles for Names<'_> {
-    fn handle_of(&self, id: &jojobot_domain::log::ObjectId) -> Option<EntityId> {
-        self.0.handle(id)
-    }
-    fn own_handle_of(&self, id: &jojobot_domain::log::ObjectId) -> Option<EntityId> {
-        self.0.own_handle(id)
-    }
-    fn id_of(&self, handle: &str) -> Option<jojobot_domain::log::ObjectId> {
-        self.0.resolve(handle).cloned()
-    }
-}
-
 const SHORT: Policy = Policy {
     first_delay: Duration::from_secs(10),
     longest_delay: Duration::from_secs(40),
@@ -99,10 +86,13 @@ fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(1_800_000_000 + seconds).expect("a moment")
 }
 
-/// A store that pushes, holding the one box a person owns and one a bot owns.
+/// A store that holds two bots and the person the mail is for.
 async fn store() -> Boxes {
     let world = LogHarness::boot(&Default::default(), &[]).await;
-    let mail = (*world.mail).clone().pushing();
+    let mail = Mail {
+        reads: world.reads.clone(),
+        writes: world.writes.clone().pushing(),
+    };
     for (handle, name) in [
         ("bot:gamma", "gamma"),
         ("bot:epsilon", "epsilon"),
@@ -116,29 +106,23 @@ async fn store() -> Boxes {
             .written()
             .unwrap();
     }
-    for (name, owner) in [
-        ("person-ned-flanders", "person:ned-flanders"),
-        ("epsilon", "bot:epsilon"),
-    ] {}
     Boxes { world, mail }
 }
 
 async fn post(boxes: &Boxes, to: &str, subject: Option<&str>, body: &str) -> MessageId {
-    let posted = boxes
+    boxes
         .leave(
-            build_new_message(MailboxName(to.into()), body, "bot:gamma", at(0))
+            build_new_message(EntityId(to.into()), body, "bot:gamma", at(0))
                 .with_subject(subject.map(str::to_string)),
         )
-        .await;
-    match posted {
-        Guarded::Written(message) => message.id,
-        other => panic!("the post did not land: {other:?}"),
-    }
+        .await
+        .id
 }
 
 fn pushing<'a>(_: &Pushes, boxes: &'a Boxes, notifier: &'a FakeNotifier) -> Pushing<'a> {
     Pushing {
-        mail: boxes,
+        reads: &boxes.mail.reads,
+        writes: &boxes.mail.writes,
         notifier,
         policy: SHORT,
     }
@@ -167,15 +151,16 @@ impl Notifier for LostRecord {
 async fn a_push_the_outbox_could_not_mark_sent_does_not_starve_the_ones_behind_it() {
     let boxes = store().await;
     let rows = boxes.pushes();
-    let first = post(&boxes, "person-ned-flanders", Some("first"), "one").await;
-    let second = post(&boxes, "person-ned-flanders", Some("second"), "two").await;
+    let first = post(&boxes, "person:ned-flanders", Some("first"), "one").await;
+    let second = post(&boxes, "person:ned-flanders", Some("second"), "two").await;
     let notifier = LostRecord {
         log: boxes.world.log().clone(),
         fired: Default::default(),
     };
     let now = rows.rows()[1].push.enqueued_at;
     let pushing = Pushing {
-        mail: &boxes,
+        reads: &boxes.mail.reads,
+        writes: &boxes.mail.writes,
         notifier: &notifier,
         policy: SHORT,
     };
@@ -210,7 +195,7 @@ async fn a_post_to_a_persons_box_is_delivered_once_with_subject_sender_and_body(
     let notifier = FakeNotifier::new();
     let id = post(
         &boxes,
-        "person-ned-flanders",
+        "person:ned-flanders",
         Some("the lease"),
         "it is signed",
     )
@@ -246,7 +231,7 @@ async fn a_post_to_a_bots_box_is_never_pushed() {
     let boxes = store().await;
     let outbox = boxes.pushes();
     let notifier = FakeNotifier::new();
-    post(&boxes, "epsilon", Some("a note"), "for a colleague").await;
+    post(&boxes, "bot:epsilon", Some("a note"), "for a colleague").await;
     assert!(outbox.rows().is_empty(), "a bot's box writes no intent");
     let drained = pushing(&outbox, &boxes, &notifier)
         .drain(at(0))
@@ -267,7 +252,7 @@ async fn a_replaced_message_is_not_pushed_when_its_retry_comes_due() {
     let outbox = boxes.pushes();
     let notifier = FakeNotifier::new();
     notifier.go_down();
-    let original = post(&boxes, "person-ned-flanders", Some("original"), "the old").await;
+    let original = post(&boxes, "person:ned-flanders", Some("original"), "the old").await;
     let start = outbox.rows()[0].push.enqueued_at;
     let down = pushing(&outbox, &boxes, &notifier)
         .drain(start)
@@ -287,9 +272,6 @@ async fn a_replaced_message_is_not_pushed_when_its_retry_comes_due() {
             .with_supersedes(Some(original.clone())),
         )
         .await;
-    let Guarded::Written(replacement) = replacement else {
-        panic!("the replacement did not land: {replacement:?}");
-    };
     notifier.come_up();
 
     let due = outbox.rows()[1]
@@ -331,22 +313,14 @@ async fn a_processed_message_is_not_pushed_when_its_retry_comes_due() {
     let outbox = boxes.pushes();
     let notifier = FakeNotifier::new();
     notifier.go_down();
-    let finished = post(&boxes, "person-ned-flanders", Some("finished"), "done").await;
-    let waiting = post(&boxes, "person-ned-flanders", Some("waiting"), "open").await;
+    let finished = post(&boxes, "person:ned-flanders", Some("finished"), "done").await;
+    let waiting = post(&boxes, "person:ned-flanders", Some("waiting"), "open").await;
     let start = outbox.rows()[1].push.enqueued_at;
     pushing(&outbox, &boxes, &notifier)
         .drain(start)
         .await
         .unwrap();
-    boxes
-        .mark_processed(
-            &finished,
-            &EntityId("person:ned-flanders".into()),
-            None,
-            Acting::anyone_anytime(),
-        )
-        .await
-        .expect("the operator finishes it");
+    boxes.finish(&finished, None).await;
     notifier.come_up();
 
     let up = pushing(&outbox, &boxes, &notifier)
@@ -370,7 +344,7 @@ async fn a_message_with_no_subject_is_titled_with_its_sender() {
     let boxes = store().await;
     let outbox = boxes.pushes();
     let notifier = FakeNotifier::new();
-    post(&boxes, "person-ned-flanders", None, "no title on this one").await;
+    post(&boxes, "person:ned-flanders", None, "no title on this one").await;
     let now = outbox.rows()[0].push.enqueued_at;
     pushing(&outbox, &boxes, &notifier)
         .drain(now)
@@ -390,7 +364,7 @@ async fn the_endpoint_down_and_then_up_delivers_once() {
     notifier.go_down();
     post(
         &boxes,
-        "person-ned-flanders",
+        "person:ned-flanders",
         Some("the lease"),
         "it is signed",
     )
@@ -447,7 +421,7 @@ async fn a_push_past_its_window_is_abandoned_and_named() {
     notifier.go_down();
     let id = post(
         &boxes,
-        "person-ned-flanders",
+        "person:ned-flanders",
         Some("the lease"),
         "it is signed",
     )
@@ -476,7 +450,7 @@ async fn a_push_past_its_window_is_abandoned_and_named() {
     assert_eq!(outbox.rows()[0].standing, Standing::Abandoned);
     assert!(notifier.delivered().is_empty());
     assert!(
-        boxes.message_by_id(&id).await.unwrap().is_some(),
+        boxes.by_id(&id).is_some(),
         "the message is still in the box"
     );
     assert_eq!(last.next_due, None, "nothing is left to wake for");
@@ -490,7 +464,7 @@ async fn a_row_found_past_its_window_is_abandoned_without_a_last_try_going_out()
     let outbox = boxes.pushes();
     let notifier = FakeNotifier::new();
     notifier.go_down();
-    post(&boxes, "person-ned-flanders", None, "left for a while").await;
+    post(&boxes, "person:ned-flanders", None, "left for a while").await;
     let start = outbox.rows()[0].push.enqueued_at;
     let drained = pushing(&outbox, &boxes, &notifier)
         .drain(start.checked_add(Duration::from_secs(10_000)).unwrap())
@@ -508,7 +482,7 @@ async fn a_row_found_past_its_window_is_not_delivered_late_when_the_server_is_up
     let boxes = store().await;
     let outbox = boxes.pushes();
     let notifier = FakeNotifier::new();
-    post(&boxes, "person-ned-flanders", None, "left for a while").await;
+    post(&boxes, "person:ned-flanders", None, "left for a while").await;
     let start = outbox.rows()[0].push.enqueued_at;
     let drained = pushing(&outbox, &boxes, &notifier)
         .drain(start.checked_add(Duration::from_secs(10_000)).unwrap())
@@ -527,7 +501,7 @@ async fn a_row_found_past_its_window_is_not_delivered_late_when_the_server_is_up
 async fn a_quarantined_message_is_withdrawn_without_being_pushed() {
     let boxes = store().await;
     let notifier = FakeNotifier::new();
-    let id = post(&boxes, "epsilon", None, "set aside").await;
+    let id = post(&boxes, "bot:epsilon", None, "set aside").await;
     // A person's mail can be set aside by the operator's own rail.
     let id = boxes
         .leave(
@@ -541,17 +515,10 @@ async fn a_quarantined_message_is_withdrawn_without_being_pushed() {
         )
         .await
         .id;
-    boxes
-        .quarantine(
-            &id,
-            &EntityId("person:ned-flanders".into()),
-            "unreadable",
-            Acting::anyone_anytime(),
-        )
-        .await
-        .unwrap();
+    boxes.set_aside(&id, "unreadable").await;
     let drained = Pushing {
-        mail: &boxes,
+        reads: &boxes.mail.reads,
+        writes: &boxes.mail.writes,
         notifier: &notifier,
         policy: SHORT,
     }

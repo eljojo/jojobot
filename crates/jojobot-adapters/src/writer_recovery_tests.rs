@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use async_trait::async_trait;
 use jiff::Timestamp;
 use jojobot_domain::memory::EntityId;
-use jojobot_domain::request::{self, Request, RequestId, Scope};
 use jojobot_domain::session::Sid;
 use jojobot_domain::teaching::Teachings;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
@@ -37,9 +36,6 @@ impl LogStore for AfterCommit {
     async fn append(&self, head: Position, batch: &SealedBatch) -> Result<Append, LogError> {
         let appended = self.log.append(head, batch).await?;
         if self.armed.load(Ordering::SeqCst) {
-            if let Some(reservation) = request::take() {
-                reservation.spent_with("the teaching landed".into());
-            }
             self.committed.notify_one();
             self.release.notified().await;
         }
@@ -80,26 +76,13 @@ async fn writer_recovery_a_cancelled_caller_cannot_cut_publication_after_commit(
     store.reads.store(0, Ordering::SeqCst);
     let sid = Sid("alphaq".into());
     let control = Sid("betaqq".into());
-    let scope = Scope::new(Request {
-        bot: EntityId("bot:alpha".into()),
-        id: RequestId::parse("cancel-after-commit").expect("valid request"),
-        verb: "writer-recovery".into(),
-        digest: "same arguments".into(),
-    });
     let caller = {
         let folded = folded.clone();
         let sid = sid.clone();
-        let scope = scope.clone();
         tokio::spawn(async move {
-            request::within(
-                scope,
-                request::armed_part("teaching", Some("frozen plan".into()), async {
-                    folded
-                        .first_contact(&sid, "claims", Timestamp::UNIX_EPOCH)
-                        .await
-                }),
-            )
-            .await
+            folded
+                .first_contact(&sid, "claims", Timestamp::UNIX_EPOCH)
+                .await
         })
     };
     store.committed.notified().await;
@@ -125,11 +108,6 @@ async fn writer_recovery_a_cancelled_caller_cannot_cut_publication_after_commit(
         0,
         "neither the contact nor the write after it reads the tail"
     );
-    let recorded = scope
-        .recorded("teaching")
-        .expect("writer kept request part");
-    assert_eq!(recorded.landed, "the teaching landed");
-    assert_eq!(recorded.note.as_deref(), Some("frozen plan"));
 }
 
 /// A contact already in the ledger is a read. It must keep answering while an
@@ -300,7 +278,8 @@ async fn writer_recovery_a_known_teaching_read_passes_a_pending_write_on_the_ser
 /// fast path while a different rail's write is still awaiting its commit reply.
 #[tokio::test]
 async fn writer_recovery_a_known_mailbox_read_passes_a_pending_write() {
-    use jojobot_domain::mailbox::{Acting, Guarded, MailboxName, TakenBy};
+    use jojobot_domain::actor::Actor;
+    use jojobot_domain::mailbox::TakenBy;
     use jojobot_domain::memory::NewEntity;
     let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     let owner = EntityId("bot:alpha".into());
@@ -311,7 +290,6 @@ async fn writer_recovery_a_known_mailbox_read_passes_a_pending_write() {
         .unwrap()
         .written()
         .unwrap();
-    let box_name = EntityId("bot:alpha".into());
     let writer = world.writer();
     let mail = world.mail.clone();
     let reloads = writer.submitted_jobs();
@@ -325,10 +303,17 @@ async fn writer_recovery_a_known_mailbox_read_passes_a_pending_write() {
             .await
     });
     store.committed.notified().await;
-    let read = mail.read_mailbox(&box_name, TakenBy::Reading, Acting::anyone_anytime());
+    let read = mail
+        .writes
+        .mail(Actor::System("jojobot".into()), None, move |post, at| {
+            post.read_all(&owner, TakenBy::Reading, at)
+        });
     tokio::pin!(read);
     std::future::poll_fn(|cx| {
-        assert!(matches!(read.as_mut().poll(cx), std::task::Poll::Ready(Ok(Guarded::Written(delivery))) if delivery.messages.is_empty()), "a held mailbox read queued behind an unrelated write");
+        assert!(
+            matches!(read.as_mut().poll(cx), std::task::Poll::Ready(Ok(delivery)) if delivery.messages.is_empty()),
+            "a held mailbox read queued behind an unrelated write"
+        );
         std::task::Poll::Ready(())
     }).await;
     assert_eq!(
@@ -428,30 +413,6 @@ async fn writer_recovery_rail_mail_waits_for_teaching_publication() {
         .written()
         .unwrap();
     behind_teaching_on(world.writer(), move |_| async move {}).await;
-}
-
-// A closed pool makes an unowned native operation finish immediately. These
-// cases assert queue acceptance before any I/O, without starting a store.
-
-#[tokio::test]
-async fn writer_recovery_native_request_receipt_uses_the_process_writer() {
-    behind_teaching(move |writer| async move {
-        let requests = writer.requests(jojobot_domain::clock::Clock::Real);
-        let request = Request {
-            bot: EntityId("bot:alpha".into()),
-            id: RequestId::parse("closed-pool").unwrap(),
-            verb: "capture".into(),
-            digest: "same arguments".into(),
-        };
-        assert!(
-            requests
-                .fill(&Scope::new(request).receipt(), "{}")
-                .await
-                .is_err(),
-            "the pool is closed"
-        );
-    })
-    .await;
 }
 
 /// A write that panics fails its own caller and no other. The queue lives in one

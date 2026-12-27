@@ -1168,7 +1168,7 @@ mod tests {
         })
         .await
         .expect("the page commits");
-        assert!(scope.was_spent(), "the write spent its id");
+        assert!(scope.spent().is_some(), "the write spent its id");
 
         let stored = ledger
             .lookup(&homer_bot, &id)

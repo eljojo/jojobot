@@ -491,7 +491,7 @@ async fn set_prose_spends_the_id_of_its_call_in_the_batch_of_the_write() {
     .await
     .expect("the page commits");
 
-    assert!(scope.was_spent(), "the call's id is spent");
+    assert!(scope.spent().is_some(), "the call's id is spent");
     let held = seam.read(|ledger| {
         ledger
             .lookup(
@@ -551,7 +551,10 @@ async fn a_write_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     })
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(!scope.was_spent(), "the id stays unspent for this call");
+    assert!(
+        !scope.spent().is_some(),
+        "the id stays unspent for this call"
+    );
     assert!(
         !seam.behind(),
         "the writer settled the unknown outcome in its own job"
@@ -1078,7 +1081,7 @@ async fn update_fact_spends_the_id_of_its_call_in_the_batch_of_the_edit() {
     .await
     .expect("the edit answers");
 
-    assert!(scope.was_spent(), "the call's id is spent");
+    assert!(scope.spent().is_some(), "the call's id is spent");
     let held = seam.read(|ledger| {
         ledger
             .lookup(
@@ -1126,7 +1129,7 @@ async fn capture_spends_the_id_of_its_call_in_the_batch_of_the_claim() {
     .written()
     .expect("nothing blocks it");
 
-    assert!(scope.was_spent(), "the call's id is spent");
+    assert!(scope.spent().is_some(), "the call's id is spent");
     let held = seam.read(|ledger| {
         ledger
             .lookup(
@@ -1227,7 +1230,7 @@ async fn capture_many_spends_the_id_of_its_call_in_the_batch_of_the_group() {
     .written()
     .expect("nothing blocks it");
 
-    assert!(scope.was_spent(), "the call's id is spent");
+    assert!(scope.spent().is_some(), "the call's id is spent");
     let landed = landed_under_alpha(&seam).expect("the ledger holds the id");
     for fact in &written {
         assert!(
@@ -1275,7 +1278,10 @@ async fn a_capture_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     })
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(!scope.was_spent(), "the id stays unspent for this call");
+    assert!(
+        !scope.spent().is_some(),
+        "the id stays unspent for this call"
+    );
     assert!(
         !seam.behind(),
         "the writer settled the unknown outcome in its own job"
@@ -1323,7 +1329,10 @@ async fn a_capture_group_whose_outcome_is_unknown_answers_its_resend_as_a_repeat
     ))
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(!scope.was_spent(), "the id stays unspent for this call");
+    assert!(
+        !scope.spent().is_some(),
+        "the id stays unspent for this call"
+    );
 
     let resent = Box::pin(job::within(
         a_job(),
@@ -1372,7 +1381,10 @@ async fn an_edit_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     }))
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(!scope.was_spent(), "the id stays unspent for this call");
+    assert!(
+        !scope.spent().is_some(),
+        "the id stays unspent for this call"
+    );
 
     let resent = Box::pin(request::within(a_call("alpha"), async {
         writes
@@ -1790,7 +1802,7 @@ async fn merge_spends_the_id_of_its_call_in_the_batch_of_the_write() {
     .await
     .expect("the merge commits");
 
-    assert!(scope.was_spent(), "the call's id is spent");
+    assert!(scope.spent().is_some(), "the call's id is spent");
     let held = seam.read(|ledger| {
         ledger
             .lookup(
@@ -2819,7 +2831,7 @@ async fn a_verb_run_in_the_writers_queue_spends_the_id_of_its_call() {
     .expect("nothing blocks it");
 
     assert!(
-        scope.was_spent(),
+        scope.spent().is_some(),
         "the call's id is spent through the queue"
     );
     assert!(

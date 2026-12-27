@@ -59,7 +59,7 @@ async fn spends<'a>(
     request::within(scope.clone(), first)
         .await
         .expect("the write commits");
-    assert!(scope.was_spent(), "the call's id is spent");
+    assert!(scope.spent().is_some(), "the call's id is spent");
     let landed = landed_under_alpha(seam).expect("the ledger holds the id");
     assert!(
         landed.contains(handle),
@@ -91,7 +91,10 @@ async fn resent<'a>(
     let scope = a_call("alpha");
     let lost = request::within(scope.clone(), first).await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(!scope.was_spent(), "the id stays unspent for this call");
+    assert!(
+        !scope.spent().is_some(),
+        "the id stays unspent for this call"
+    );
     assert!(
         !seam.behind(),
         "the writer settled the unknown outcome in its own job"
@@ -122,7 +125,10 @@ async fn lost_once<'a>(
     let scope = a_call("alpha");
     let lost = request::within(scope.clone(), first).await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(!scope.was_spent(), "the id stays unspent for this call");
+    assert!(
+        !scope.spent().is_some(),
+        "the id stays unspent for this call"
+    );
     assert!(
         !seam.behind(),
         "the writer settled the unknown outcome in its own job"

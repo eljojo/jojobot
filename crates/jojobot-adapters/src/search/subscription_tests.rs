@@ -72,7 +72,7 @@ async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still
     )
     .await;
     let store = world.indexed().await;
-    let state = Arc::new((*world.mail).clone().pushing());
+    let state = world.mail.clone();
     for (handle, name) in [
         ("person:ned-flanders", "Ned Flanders"),
         ("bot:alpha", "Alpha"),
@@ -90,7 +90,7 @@ async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still
     let woken = Arc::new(Woken::default());
     let nudge = crate::nudge::NudgeOnPost::subscribe(&store.writer(), woken.clone());
 
-    let new = |to: jojobot_domain::mailbox::MailboxName, body: &str| {
+    let new = |to: EntityId, body: &str| {
         build_new_message(to, body, "jojobot", jiff::Timestamp::UNIX_EPOCH)
     };
     state.leave(new(bots, "the damper is still hand-cut")).await;
