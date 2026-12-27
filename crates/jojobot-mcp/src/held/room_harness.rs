@@ -42,7 +42,6 @@ impl Jojobot {
         for what in wanted {
             let now = self
                 .version_of(&what, &messages)
-                .await
                 .ok_or_else(|| format!("the observed version of {what:?} could not be read"))?;
             match previous.iter().find(|(held, _)| held == &what) {
                 Some((_, was)) if was != &now => {

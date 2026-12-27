@@ -1309,7 +1309,10 @@ impl Jojobot {
         };
         let select = &query.select;
         let named = select.subject.as_ref().map(|name| now.thing(name));
+        let reader = caller.as_ref().filter(|_| args.reship != Some(true));
+        let handed = self.handed_len(reader.map(|caller| caller.sid.as_str()));
         let show = show::Show {
+            handed: &handed,
             now: &now,
             args: &args,
             asker: asked_by.as_ref(),
@@ -1353,19 +1356,11 @@ impl Jojobot {
         if known.is_ok() && of_runs.is_some_and(EntityKind::is_projected) {
             return self.recall_runs(&show, displaced, caller.as_ref());
         }
-        let held = caller.as_ref().filter(|_| args.reship != Some(true));
-        let held = held
-            .map(|caller| self.registry.held_by(caller.sid.as_str()))
-            .unwrap_or_default();
-        let holds = held.into_iter().filter_map(|(what, _)| match what {
-            crate::seen::Held::Entity(name) | crate::seen::Held::Claim(name) => Some(name),
-            crate::seen::Held::Message(_) => None,
-        });
         let picked = known.and_then(|()| match &select.subject {
             Some(name) => Ok(now.just(&now.thing(name)?)),
             None => now.pick(select),
         });
-        match picked.and_then(|picked| show.kept(picked, &holds.collect())) {
+        match picked.and_then(|picked| show.kept(picked)) {
             Ok(mut parts) => {
                 if show.named.is_some() && !parts.shown.is_empty() {
                     self.put_related(&mut parts).await;

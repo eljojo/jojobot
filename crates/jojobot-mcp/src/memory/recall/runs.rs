@@ -202,7 +202,6 @@ impl Show<'_> {
         }
         let mut parts = self.many(
             &picked,
-            &Default::default(),
             &Source {
                 row: &|at| {
                     let row = &docs[at].entity.as_ref().expect("a projected row").id;

@@ -345,6 +345,13 @@ pub(super) fn project(
     result
 }
 
+/// A thing as the session is handed it, in an answer that leaves out what it holds.
+pub(super) fn handed(thing: &Value, unchanged: &[Held], received: &HashMap<Held, Shape>) -> Value {
+    let mut thing = thing.clone();
+    Coverage::default().visit(&mut thing, unchanged, received, !unchanged.is_empty());
+    thing
+}
+
 fn carries_a_part_no_version_follows(fields: &Map<String, Value>) -> bool {
     NEVER_WITHHELD
         .iter()

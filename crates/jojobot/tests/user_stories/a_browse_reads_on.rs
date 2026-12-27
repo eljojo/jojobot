@@ -172,6 +172,35 @@ async fn a_name_the_session_holds_does_not_push_its_book_past_the_ceiling() {
     assert_eq!(left["count"].as_u64(), Some(40 - shown as u64), "{left}");
 }
 
+/// **A book the session has read without its details is new to it when it asks for them**, so it
+/// comes in parts again.
+#[tokio::test]
+async fn a_book_read_without_its_details_comes_in_parts_when_they_are_asked_for() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("project:alpha", "The shed").await;
+    s.add("project:beta", "The kitchen").await;
+    for n in 0..40 {
+        let details = "it is cut and painted ".repeat(45);
+        s.call(
+            "capture",
+            json!({"subject": "project:alpha", "content": format!("plank {n}"),
+            "details": details.trim(), "provenance": "testimony"}),
+        )
+        .await;
+    }
+    s.call("recall", json!({"kind": "project", "facts": true}))
+        .await;
+
+    let args = json!({"kind": "project", "facts": true, "details": true});
+    let (first, size) = s.answer_and_size("recall", args).await;
+    assert!(size <= ANSWER_CEILING, "{size} characters");
+    let facts = &first["objects"][0]["facts"];
+    let shown = facts.as_array().expect("facts").len();
+    assert!(shown > 0 && shown < 40, "a part of the book: {shown}");
+    let left = &first["objects"][0]["facts_not_shown"];
+    assert_eq!(left["count"].as_u64(), Some(40 - shown as u64), "{left}");
+}
+
 /// **The call a browse names for older writes reads older writes**, on a list whose entries a
 /// read of it alone counts first.
 #[tokio::test]

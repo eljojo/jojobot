@@ -519,7 +519,7 @@ impl Jojobot {
     /// **How a held thing stands now**, or `None` when it cannot be read (a
     /// thing that is gone, a store that cannot answer): a version nobody can read
     /// is no change. A message stands as `messages` read it.
-    pub(crate) async fn version_of(&self, what: &Held, messages: &HeldMessages) -> Option<Version> {
+    pub(crate) fn version_of(&self, what: &Held, messages: &HeldMessages) -> Option<Version> {
         match what {
             Held::Entity(handle) => self
                 .reads
@@ -542,6 +542,28 @@ impl Jojobot {
                 let state = messages.0.get(id)?;
                 Some(Version::Message(format!("{state:?}").to_lowercase()))
             }
+        }
+    }
+
+    /// **How long a thing is once the session of `sid` is handed it**: what that session holds
+    /// unchanged comes as its handle, by the rule the finished answer goes by.
+    pub(crate) fn handed_len(&self, sid: Option<&str>) -> impl Fn(&Value) -> usize {
+        let held = sid
+            .map(|sid| self.registry.held_by(sid))
+            .unwrap_or_default();
+        let held: std::collections::HashMap<_, _> = held.into_iter().collect();
+        let shapes = sid
+            .map(|sid| self.registry.shapes_by(sid))
+            .unwrap_or_default();
+        move |thing| {
+            let mut unchanged = served_in(thing);
+            unchanged.retain(|what| {
+                let now = held
+                    .get(what)
+                    .and_then(|_| self.version_of(what, &HeldMessages::default()));
+                now.is_some() && now.as_ref() == held.get(what)
+            });
+            crate::answer::served_len(&collapse::handed(thing, &unchanged, &shapes))
         }
     }
 
@@ -593,7 +615,7 @@ impl Jojobot {
                         .inspect_err(|error| unread(what, error))
                         .ok()
                         .map(|version| version.map_or(Version::EntityStale, entity_version)),
-                    _ => self.version_of(what, &messages).await,
+                    _ => self.version_of(what, &messages),
                 };
                 current.insert(what.clone(), version);
             }
@@ -2115,10 +2137,7 @@ mod tests {
 
     /// The moment of the newest write about a thing, as a version holds it.
     async fn newest(jojobot: &Jojobot, handle: &str) -> Option<Timestamp> {
-        match jojobot
-            .version_of(&Held::Entity(handle.into()), &HeldMessages::default())
-            .await
-        {
+        match jojobot.version_of(&Held::Entity(handle.into()), &HeldMessages::default()) {
             Some(Version::Entity { own, .. }) => own,
             other => panic!("an entity has an entity version: {other:?}"),
         }
@@ -2170,7 +2189,6 @@ mod tests {
     async fn version(jojobot: &Jojobot, handle: &str) -> Version {
         jojobot
             .version_of(&Held::Entity(handle.into()), &HeldMessages::default())
-            .await
             .expect("a written thing has a version")
     }
 
@@ -2347,7 +2365,6 @@ mod tests {
         let version = || async {
             jojobot
                 .version_of(&held, &HeldMessages::default())
-                .await
                 .expect("a written claim has a version")
         };
         let before = version().await;
@@ -2386,7 +2403,6 @@ mod tests {
         let version = || async {
             jojobot
                 .version_of(&held, &HeldMessages::default())
-                .await
                 .expect("a written project has a version")
         };
         let before = version().await;
@@ -2589,7 +2605,6 @@ mod tests {
                 let before = State::listings_examined();
                 jojobot
                     .version_of(&Held::Entity(handle.into()), &HeldMessages::default())
-                    .await
                     .expect("a version");
                 State::listings_examined() - before
             }
@@ -2606,7 +2621,6 @@ mod tests {
             let before = State::listings_examined();
             jojobot
                 .version_of(&Held::Entity(handle.into()), &carrier)
-                .await
                 .expect("a version");
             cost.push(State::listings_examined() - before);
         }

@@ -47,6 +47,18 @@ async fn a_named_thing_says_the_value_it_holds_under_a_key() {
     );
 }
 
+/// The decisions in front of a thread are in the answer, so what they hold is in use too.
+#[tokio::test]
+async fn a_named_thread_says_the_values_its_decisions_hold() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    made(&s, "topic:flea", None, json!({"color": "red"})).await;
+    let wood = json!({"color": "blue"});
+    made(&s, "decision:cabinets-oak", Some("topic:flea"), wood).await;
+
+    let found = asked(&s, json!({"subject": "topic:flea", "values": "color"})).await;
+    assert_eq!(found["values"]["distinct"], 2, "{found}");
+}
+
 /// A board asked of one piece of work still carries its words and its done count.
 #[tokio::test]
 async fn a_board_of_one_named_work_is_a_board() {

@@ -27,6 +27,8 @@ pub(super) struct Show<'a> {
     pub select: &'a graph::Selection,
     pub include: graph::Include,
     pub keys: Option<KeyNarrowing<'a>>,
+    /// How long a thing is once the asker is handed it: what it holds already comes as a handle.
+    pub handed: &'a (dyn Fn(&Value) -> usize + Sync),
     /// The thing the call named, which says more of itself than one it only met.
     pub named: Option<&'a ObjectId>,
     pub follow: Option<&'a graph::Follow>,

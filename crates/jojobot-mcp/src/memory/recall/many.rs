@@ -1,7 +1,7 @@
 //! **The things a question keeps**, shown in order until the answer is full, with what was
 //! left out and why.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use jojobot_domain::log::claims::{Dropped, Picked};
 use jojobot_domain::memory::Damaged;
@@ -30,11 +30,7 @@ impl Show<'_> {
     /// The things a question keeps, after the questions that need more of a thing than its
     /// values: what is owed, what can be started, what waits for a review. The one the call
     /// names is served as that thing, and as an empty answer when a question drops it.
-    pub(super) fn kept(
-        &self,
-        mut picked: Picked,
-        holds: &HashSet<String>,
-    ) -> Result<Parts, MemoryError> {
+    pub(super) fn kept(&self, mut picked: Picked) -> Result<Parts, MemoryError> {
         let passes = self.passes;
         let dropped = self.now.pass(&mut picked, passes, self.named)?;
         let row = |at: usize| match self.now.one_of(&picked.things[at]) {
@@ -45,7 +41,6 @@ impl Show<'_> {
             Some(name) if !picked.things.is_empty() => self.one(name)?,
             _ => self.many(
                 &picked,
-                holds,
                 &Source {
                     row: &row,
                     also_left_out: Vec::new(),
@@ -53,9 +48,14 @@ impl Show<'_> {
             )?,
         };
         parts.core.extend(self.values_in_use(&|key| {
-            let held = picked
-                .things
+            // The decisions in front of a thread are in the answer too.
+            let shown = parts
+                .shown
                 .iter()
+                .filter_map(|id| self.now.resolve(id.as_str()));
+            let things: BTreeSet<_> = picked.things.iter().chain(shown).collect();
+            let held = things
+                .into_iter()
                 .filter_map(|thing| self.now.shown_value(thing, key));
             held.map(|value| value.into_owned()).collect()
         }));
@@ -118,17 +118,12 @@ impl Show<'_> {
 
     /// **A page of the things picked.** What the session already holds is served as its handle,
     /// so it costs the page no more than that. One thing alone is read in parts, by its records.
-    pub(super) fn many(
-        &self,
-        picked: &Picked,
-        holds: &HashSet<String>,
-        source: &Source<'_>,
-    ) -> Result<Parts, MemoryError> {
+    pub(super) fn many(&self, picked: &Picked, source: &Source<'_>) -> Result<Parts, MemoryError> {
         let offset = self.args.offset.map_or(0, |offset| offset as usize);
         let limit = self.args.limit.map_or(usize::MAX, |limit| limit as usize);
         let (mut rows, mut lefts, mut shown) = (Vec::new(), Vec::new(), Vec::new());
-        // Whether the first thing is new to the session, and its writes, newest first.
-        let mut first = (false, Vec::new());
+        // The length of the first thing, and its writes, newest first.
+        let mut first = (0, Vec::new());
         let mut unreadable = picked.unreadable.clone();
         let mut lineage = Left::default();
         let built_on = self.built_on(&mut lineage)?;
@@ -189,25 +184,11 @@ impl Show<'_> {
                 }
             };
             let writes = self.newest_writes(&id, &mut row);
-            // A thing the session holds comes as its handle only when it holds the records too.
-            let records = super::one::RECORDS
-                .iter()
-                .filter_map(|key| row.out.get(*key)?.as_array());
-            let known = records.flatten().all(|record| {
-                record["address"]
-                    .as_str()
-                    .is_some_and(|address| holds.contains(address))
-            });
-            let held = known && writes.is_empty() && holds.contains(id.as_str());
             let (row, left) = (Value::Object(row.out), row.left);
+            let size = (self.handed)(&row);
             if rows.is_empty() {
-                first = (!held, writes);
+                first = (size, writes);
             }
-            let size = if held {
-                id.0.len()
-            } else {
-                crate::answer::served_len(&row)
-            };
             rows.push(row);
             lefts.push(left);
             shown.push(id);
@@ -244,9 +225,7 @@ impl Show<'_> {
             );
         }
         let total = picked.things.len();
-        let too_large =
-            |row: &Value| crate::answer::served_len(row) + BESIDE_ONE > text::ANSWER_CEILING;
-        if rows.first().is_some_and(|row| too_large(row) && first.0) {
+        if first.0 + BESIDE_ONE > text::ANSWER_CEILING {
             let after = (offset + 1 < total)
                 .then(|| crate::answer::not_shown(total - offset - 1, offset + 1, "objects"));
             let left = lineage.and(&lefts.swap_remove(0));
