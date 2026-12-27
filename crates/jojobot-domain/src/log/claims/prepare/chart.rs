@@ -162,8 +162,14 @@ impl<'a> Chart<'a> {
                 // have written is its own.
                 let by_itself =
                     !super::limits::record_by_another(self.state, &claim.home, record, self.runs);
+                // **An archived bot writes nothing**, so its thought makes no writer.
+                let stands = self
+                    .state
+                    .object(&self.state.survivor(&claim.home))
+                    .is_some_and(|body| !body.archived);
                 if points_at_it
                     && by_itself
+                    && stands
                     && bot.kind() == Some(EntityKind::BOT)
                     && !thoughts.contains(&bot)
                 {
