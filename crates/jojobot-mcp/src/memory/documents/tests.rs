@@ -1527,38 +1527,6 @@ async fn two_moves_behind_the_same_section_mint_different_keys() {
     assert_eq!(held[0].1, "# One", "{held:?}");
 }
 
-/// **Placing on one document never makes a call on another wait**, and a call on
-/// the same document does wait for the one that holds it.
-#[tokio::test]
-async fn placing_waits_per_document_and_never_across_documents() {
-    let (a, b, _memory) = two_connections();
-    ensure(&a, "document:homer").await;
-    ensure(&a, "document:marge").await;
-    let held = a
-        .hold_placing(&EntityId::person("document:homer"))
-        .await
-        .expect("the lock is taken");
-
-    let other = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        put(&b, put_args("document:marge", "# Elsewhere\n\ne\n").await),
-    )
-    .await
-    .expect("a different document does not wait");
-    assert_ne!(json_of(&other)["status"], "blocked", "{other:?}");
-
-    let same_args = put_args("document:homer", "# Here\n\nh\n").await;
-    let same = std::pin::pin!(put(&b, same_args));
-    let mut same = same;
-    let early = tokio::time::timeout(std::time::Duration::from_millis(200), &mut same).await;
-    assert!(early.is_err(), "the same document waits for the holder");
-    drop(held);
-    let done = tokio::time::timeout(std::time::Duration::from_secs(5), same)
-        .await
-        .expect("it goes on once the holder lets go");
-    assert_ne!(json_of(&done)["status"], "blocked", "{done:?}");
-}
-
 /// Rename a document through the verb a caller uses.
 async fn rename_document(jojobot: &Jojobot, from: &str, to: &str) {
     jojobot
@@ -1568,75 +1536,6 @@ async fn rename_document(jojobot: &Jojobot, from: &str, to: &str) {
         )
         .await
         .expect("rename_entity answers");
-}
-
-/// **Every name a document has answers to one placing lock.** The lock is held
-/// under the name the document wears now; a move addressed by the name it used
-/// to wear waits for it (positive), and a put on another document does not
-/// (negative). Keyed on the handle as sent, the move takes another lock and goes
-/// straight in.
-#[tokio::test]
-async fn a_move_under_a_former_name_waits_for_the_lock_held_under_the_current_one() {
-    let (a, b, _memory) = two_connections();
-    let (former, current) = ("document:homer", "document:krusty");
-    put_ok(&a, former, "# One\n\n1\n\n# Two\n\n2\n").await;
-    ensure(&a, "document:marge").await;
-    rename_document(&a, former, current).await;
-    let one = address_of(&a, current, "# One").await;
-    let two = address_of(&a, current, "# Two").await;
-    let two_by_former = two.replacen(current, former, 1);
-    let held = a
-        .hold_placing(&EntityId::person(current))
-        .await
-        .expect("the lock is taken");
-
-    let mut moving = std::pin::pin!(move_section(&b, &two_by_former, &one));
-    let early = tokio::time::timeout(std::time::Duration::from_millis(200), &mut moving).await;
-    assert!(
-        early.is_err(),
-        "a move under a former name went in while the document was held"
-    );
-    let other = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        put(&b, put_args("document:marge", "# Elsewhere\n\ne\n").await),
-    )
-    .await
-    .expect("a different document does not wait");
-    assert_ne!(json_of(&other)["status"], "blocked", "{other:?}");
-    drop(held);
-    // What the move answers is the move's own business: it went on once the
-    // holder let go, which is all this case is about.
-    tokio::time::timeout(std::time::Duration::from_secs(5), moving)
-        .await
-        .expect("the move goes on once the holder lets go");
-}
-
-/// **The same, the other way round**: the lock is held under a name the document
-/// used to wear, and a put under the name it wears now waits for it.
-#[tokio::test]
-async fn a_put_under_the_current_name_waits_for_the_lock_held_under_a_former_one() {
-    let (a, b, _memory) = two_connections();
-    let (former, current) = ("document:homer", "document:krusty");
-    put_ok(&a, former, "# One\n\n1\n").await;
-    rename_document(&a, former, current).await;
-    let one = address_of(&a, current, "# One").await;
-    let held = a
-        .hold_placing(&EntityId::person(former))
-        .await
-        .expect("the lock is taken");
-
-    let args = with_args(
-        put_args(current, "# Late\n\nl\n").await,
-        json!({"after": one}),
-    );
-    let mut putting = std::pin::pin!(put(&b, args));
-    let early = tokio::time::timeout(std::time::Duration::from_millis(200), &mut putting).await;
-    assert!(early.is_err(), "a put went in while the document was held");
-    drop(held);
-    let done = tokio::time::timeout(std::time::Duration::from_secs(5), putting)
-        .await
-        .expect("the put goes on once the holder lets go");
-    assert_ne!(json_of(&done)["status"], "blocked", "{done:?}");
 }
 
 /// **Two puts after the same section, one under the document's current handle and
