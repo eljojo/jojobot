@@ -442,3 +442,208 @@ async fn a_list_delta_and_a_bots_working_on_resolve_names_without_listing() {
     assert_ne!(working, WorkingOn::Unset);
     assert_eq!(State::listings_examined(), 0, "the bot adds no listing");
 }
+
+mod write_scope {
+    use super::*;
+    use jojobot_domain::mailbox::{Acting, MailboxName};
+    use jojobot_domain::memory::{
+        EntityId, MemoryError, mention,
+        text_edit::{TextEdit, TextField},
+    };
+    use jojobot_domain::testing::{build_fact_patch, build_new_fact, build_new_message};
+
+    const PREFIX: &str = "@topic:gamma/2";
+    const NESTED: &str = "@topic:gamma/2/3";
+
+    async fn numbered() -> Jojobot {
+        let bot = handler();
+        ensure(&bot, "topic:gamma").await;
+        set(&bot, "topic:gamma", "numbers_by", "number").await;
+        member(&bot, "topic:gamma", "work:delta", "2").await;
+        ensure(&bot, "bot:bart").await;
+        bot
+    }
+
+    #[tokio::test]
+    async fn both_mail_fields_keep_the_badge_through_a_rename() {
+        let bot = numbered().await;
+        let owner = EntityId("bot:bart".into());
+        let mailbox = match bot
+            .mailboxes
+            .list_mailboxes()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|b| b.owner == owner)
+        {
+            Some(b) => b,
+            None => bot
+                .mailboxes
+                .create_mailbox(&MailboxName("bart".into()), &owner, None)
+                .await
+                .unwrap()
+                .written()
+                .unwrap(),
+        };
+        let id = EntityId("work:delta".into());
+        let badge = bot
+            .reads
+            .at(|s| s.entity(&id).unwrap().badge.unwrap())
+            .unwrap();
+        let mark = format!("{}{badge}", mention::MARK);
+        let mut checked = Vec::new();
+        for (body, subject) in [
+            (NESTED, None),
+            ("`@topic:gamma/2`", Some(NESTED)),
+            (NESTED, Some(PREFIX)),
+            (PREFIX, Some(NESTED)),
+        ] {
+            let now = bot.clock().now();
+            let mut msg = build_new_message(mailbox.name.clone(), body, "jojobot", now);
+            msg.subject = subject.map(str::to_owned);
+            let post = bot
+                .mailboxes
+                .post(msg, Acting::unnamed(now))
+                .await
+                .unwrap()
+                .written()
+                .unwrap()
+                .posted;
+            let raw = bot
+                .reads
+                .over(|view| view.mail.posted(&post.id).unwrap().clone())
+                .unwrap();
+            let linked = subject == Some(PREFIX) || body == PREFIX;
+            let expected = |s: &str| {
+                if linked {
+                    s.replace(PREFIX, &mark)
+                } else {
+                    s.to_owned()
+                }
+            };
+            assert_eq!(raw.body, expected(body));
+            assert_eq!(raw.subject, subject.map(expected));
+            checked.push((post.id, raw));
+        }
+        rename(&bot, "work:delta", "work:epsilon").await;
+        for (id, raw) in checked {
+            let read = bot.mailboxes.message_by_id(&id).await.unwrap().unwrap();
+            let served = |s: &str| s.replace(&mark, "@work:epsilon");
+            if raw.body.contains(&mark) {
+                assert_eq!(read.body, served(&raw.body));
+            }
+            if let Some(line) = raw.subject.filter(|s| s.contains(&mark)) {
+                assert_eq!(read.subject, Some(served(&line)));
+            }
+        }
+    }
+
+    async fn edit(field: TextField, replace: &str, whole: &str) {
+        let bot = numbered().await;
+        let mut new = build_new_fact(
+            EntityId("topic:gamma".into()),
+            "edit here",
+            jiff::civil::date(2026, 11, 1),
+        );
+        new.details = Some("edit here too".into());
+        let fact = bot.writes.capture(new).await.unwrap().written().unwrap();
+        let mut patch = build_fact_patch();
+        patch.text_edit = Some(TextEdit {
+            field,
+            find: "edit here".into(),
+            replace: replace.into(),
+        });
+        match field {
+            TextField::Content => patch.details = Some(whole.into()),
+            TextField::Details => patch.content = Some(whole.into()),
+        }
+        let result = bot
+            .writes
+            .update_fact(&fact.address(), patch, &EntityId("bot:bart".into()))
+            .await
+            .unwrap();
+        let edited = result
+            .written()
+            .expect("the independent prefix must license the shorter link");
+        let (content, details) = match field {
+            TextField::Content => (replace, whole.to_string()),
+            TextField::Details => (whole, format!("{replace} too")),
+        };
+        assert_eq!(edited.content, content.replace(PREFIX, "@work:delta"));
+        assert_eq!(edited.details, Some(details.replace(PREFIX, "@work:delta")));
+    }
+
+    #[tokio::test]
+    async fn content_replacement_uses_the_whole_details() {
+        edit(TextField::Content, NESTED, PREFIX).await;
+    }
+    #[tokio::test]
+    async fn details_replacement_uses_the_whole_content() {
+        edit(TextField::Details, NESTED, PREFIX).await;
+    }
+    #[tokio::test]
+    async fn whole_details_use_the_replacement() {
+        edit(TextField::Content, PREFIX, NESTED).await;
+    }
+    #[tokio::test]
+    async fn whole_content_uses_the_replacement() {
+        edit(TextField::Details, PREFIX, NESTED).await;
+    }
+
+    async fn folded() -> Jojobot {
+        let bot = handler();
+        ensure(&bot, "thing:alpha").await;
+        rename(&bot, "thing:alpha", "thing:omega").await;
+        ensure(&bot, "thing:zeta").await;
+        let reply = json_of(
+            &bot.call(
+                "merge_entities",
+                args(
+                    &bot,
+                    json!({"duplicate":"thing:omega","survivor":"thing:zeta"}),
+                ),
+            )
+            .await
+            .unwrap(),
+        );
+        assert_eq!(reply["merged"], "thing:omega", "{reply}");
+        bot
+    }
+
+    #[tokio::test]
+    async fn another_saved_field_can_widen_the_offers() {
+        use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
+        let bot = folded().await;
+        bot.writes
+            .declare_type(
+                DeclaredType::new("saved", vec![Field::new("line", ValueType::Expression)]),
+                None,
+            )
+            .await
+            .unwrap();
+        let view = EntityId("view:lantern".into());
+        ensure(&bot, view.as_str()).await;
+        let before = bot.reads.recall(&view).unwrap();
+        let mut new = build_new_fact(view.clone(), "a filter", jiff::civil::date(2026, 11, 1));
+        for (key, value) in [
+            ("line", "owner = thing:alpha"),
+            ("where", "owner = thing:delta"),
+        ] {
+            new.fields.insert(key.into(), value.into());
+            new.sets.insert(key.into());
+        }
+        let outcome = bot.writes.capture(new).await;
+        assert_eq!(bot.reads.recall(&view).unwrap(), before);
+        let Err(MemoryError::UnknownEntity { attempted, nearest }) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(attempted, "thing:alpha");
+        assert_eq!(
+            nearest
+                .iter()
+                .map(|c| c.handle.as_str())
+                .collect::<Vec<_>>(),
+            ["thing:omega", "thing:zeta"]
+        );
+    }
+}
