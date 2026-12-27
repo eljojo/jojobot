@@ -315,7 +315,7 @@ fn blocked_advice(
         // an entity of the wrong kind.
         Blocked::MustExist(verb) if attempted.kind() == Some(EntityKind::SESSION) => format!(
             "{}. '{attempted}' is not a run jojobot knows, and the handle of a run is not its \
-             sid. {}To find a run by the sid you hold, call {verb} with kind: session and \
+             sid. {}To find a run by the sid you hold, call recall with kind: session and \
              fields: [{{\"key\": \"sid\", \"value\": \"<the sid>\"}}]; a run is made by \
              booting, never by hand.",
             nothing_for(verb),
@@ -3642,6 +3642,27 @@ pub(crate) mod tests {
         for (label, answered) in rows {
             assert_fix_by(label, &answered, "change");
         }
+    }
+
+    /// **A run is found by a read.** A write that names a run by its sid is
+    /// refused, and the refusal names `recall`, not the verb that was refused.
+    #[tokio::test]
+    async fn a_refused_session_handle_sends_the_caller_to_recall() {
+        let jojobot = handler_shipped();
+        let sid = writing_as(&jojobot);
+
+        let refused = jojobot
+            .call(
+                "capture",
+                json!({"subject": "session:alpha","content": "a claim","provenance": "testimony","sid": sid}),
+            )
+            .await
+            .expect("an unknown run is an answer");
+        let told = json_of(&refused)["how_to_proceed"]
+            .as_str()
+            .expect("a way forward")
+            .to_string();
+        assert!(told.contains("call recall with kind: session"), "{told}");
     }
 
     /// **A refusal for a record the build supplies points at the write that
