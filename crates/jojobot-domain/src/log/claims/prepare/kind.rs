@@ -12,9 +12,10 @@ use crate::memory::{
 };
 
 /// **The refusal a change of a thing's fields meets from its kind**, judged on the
-/// fold before the write and the fold after it. `said` is the fold after with the
-/// values that stay on the claim laid over it: the kind says what each may hold, in
-/// either bag, and only what the thing holds finishes it or is a need of it.
+/// fold before the write and the fold after it. `said` is the fold after with every
+/// value the write sent laid over it, and it is asked only what each key may hold, in
+/// either bag. What the thing keeps, loses or finishes is judged on `after` alone: a
+/// sent value the saved thing does not hold cannot stand in for one it loses.
 pub(in crate::log::claims) fn refuses_a_kind_change(
     state: &State,
     declared: &[DeclaredType],
@@ -55,7 +56,11 @@ pub(in crate::log::claims) fn refuses_a_kind_change(
     // A reference to a numbered handle is judged by the kind of the thing it
     // names, so the handle it resolves to is handed to the guard.
     let mut resolved: BTreeMap<EntityId, EntityId> = BTreeMap::new();
-    for (_, items) in memory::reference_field_values(said, declared) {
+    let held = [after, said];
+    for (_, items) in held
+        .into_iter()
+        .flat_map(|fields| memory::reference_field_values(fields, declared))
+    {
         for item in items {
             let id = EntityId(item);
             if memory::numbered::numbered_handle(&id).is_some()
@@ -94,8 +99,12 @@ pub(in crate::log::claims) fn refuses_a_kind_change(
         .map(|(fields, facts)| memory::done_gate::HungList { fields, facts })
         .collect();
     let open = memory::done_gate::open_entries_of(&lists);
-    if let Some(refused) =
-        memory::guard_fit_resolved(&kind, before, said, &governs, &resolved, &open).err()
+    let fits = |from, to, open: &[String]| {
+        memory::guard_fit_resolved(&kind, from, to, &governs, &resolved, open)
+    };
+    if let Some(refused) = fits(before, after, &open)
+        .and_then(|()| fits(after, said, &[]))
+        .err()
     {
         return Some(refused);
     }
