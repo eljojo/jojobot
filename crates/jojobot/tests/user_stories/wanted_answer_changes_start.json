@@ -101,5 +101,10 @@
     "call": "46",
     "tied": "project:jojobot-server#f3, thing:commit-omicron#f2",
     "reason": "The earlier build serves claims of two things in an order it draws per instance. This build serves them oldest first."
+  },
+  {
+    "story": "built_on_order::claims_built_on_one_claim_are_served_oldest_first",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]
