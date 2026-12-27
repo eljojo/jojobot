@@ -19,6 +19,8 @@ pub(crate) mod faults;
 pub mod journal;
 pub mod list_runs;
 #[cfg(test)]
+mod operator_code_tests;
+#[cfg(test)]
 pub(crate) mod probes;
 pub(crate) mod renewals;
 pub mod role_write;
