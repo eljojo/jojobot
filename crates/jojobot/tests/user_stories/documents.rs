@@ -634,6 +634,51 @@ async fn a_restore_puts_the_document_back_as_a_day_read_it_and_keeps_every_versi
     );
 }
 
+/// **A restore that is refused at one of its writes leaves none of the others.**
+/// The document is capped at the claims it holds, so the edited opening could be
+/// put back and the closing could not come back as a new record. The log does
+/// not grow and the page reads as it did before the call.
+#[tokio::test]
+async fn a_restore_refused_at_a_later_write_writes_nothing() {
+    let (story, _clock, session, _opening, _closing) = manual_changed_in_october().await;
+    // Only a bot above the writers may set the cap.
+    story
+        .as_bot("assistant")
+        .await
+        .call(
+            "capture",
+            json!({
+                "subject": "document:homer", "content": "Keep this manual short",
+                "sets": {"record_capacity": "4"},
+            }),
+        )
+        .await;
+    let today = session
+        .call("read_document", json!({"document": "document:homer"}))
+        .await
+        .json();
+    let events = story.log_events().await;
+
+    let refused = session
+        .refused(
+            "put_document",
+            json!({"document": "document:homer", "restore_to": SEPTEMBER}),
+        )
+        .await
+        .json();
+
+    assert!(
+        refused.to_string().contains("record_capacity"),
+        "the cap is what refuses it: {refused}"
+    );
+    assert_eq!(story.log_events().await, events, "{refused}");
+    let after = session
+        .call("read_document", json!({"document": "document:homer"}))
+        .await
+        .json();
+    assert_eq!(after["markdown"], today["markdown"], "{after}");
+}
+
 /// **A restore that would change a section whose wording is testimony is refused
 /// whole unless the call carries `confirmed_by_user`**, naming the sections and
 /// the flag, and nothing is written. With the flag the testimony section comes
