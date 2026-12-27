@@ -104,6 +104,14 @@ pub(crate) const SEAT_COUNT: &str = "seat_count";
 /// board that governs the thing could not be read.
 pub(crate) const BOARD_WORD_NOTE: &str = "status_word_note";
 
+/// **The note on a name the claim holds that may be its subject**: not made, since
+/// the listing could not be read.
+pub(crate) const POSSIBLE_SUBJECT_NOTE: &str = "possible_subject_note";
+/// **The emergency-reserve note of a thought**: left off, since the room could not be read.
+pub(crate) const RESERVE_NOTE: &str = "reserve_note";
+/// **The emergency-reserve note of a record**: left off, since the claims or fields of the
+/// thing could not be read.
+pub(crate) const RECORD_RESERVE_NOTE: &str = "record_reserve_note";
 /// **The boot floor a write was held to**: not measured, since the bot's fields,
 /// claims or boot could not be read.
 pub(crate) const BOOT_FLOOR: &str = "boot_floor";

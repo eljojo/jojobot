@@ -85,6 +85,13 @@ impl Jojobot {
             Vec::new()
         };
 
+        // **A survivor whose records cannot be read refuses the merge** (rule 130): nothing says
+        // the account it writes can be read beside them.
+        if let Err(unread) = self.reads.recall(&survivor)
+            && super::claim_room::refuses_on(&unread)
+        {
+            return Err(call.declined(unread));
+        }
         // **A merge into the caller's own bot carries the duplicate's ceiling
         // onto it, and the store decides that in the same act as the merge.**
         // A check made here, before the merge, left a gap a second session of

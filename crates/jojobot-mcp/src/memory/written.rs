@@ -72,6 +72,9 @@ impl Written {
 pub(super) enum Refused {
     By(MemoryError),
     Said(Answer),
+    /// A guard's answer that names what stopped the call. The count of writes tells it as an
+    /// answer and not as a refusal ([`End`]).
+    Blocked(Answer),
 }
 
 impl From<MemoryError> for Refused {
@@ -85,6 +88,7 @@ impl claims::Refuses for Refused {
         match self {
             Self::By(refused) => claims::Refuses::end(refused),
             Self::Said(_) => End::Refused,
+            Self::Blocked(_) => End::Ok,
         }
     }
 }
@@ -93,7 +97,7 @@ impl Refused {
     /// The answer of a refused `verb`.
     pub(super) fn halt(self, verb: &'static str, slot: &TokenSlot) -> Halt {
         match self {
-            Self::Said(answer) => answer.into(),
+            Self::Said(answer) | Self::Blocked(answer) => answer.into(),
             Self::By(MemoryError::Blocked {
                 attempted,
                 candidates,
@@ -547,11 +551,17 @@ impl Jojobot {
         self.add_depends_on_read(fact, &call.caller, &mut body, &mut layers)
             .await;
         let possible = match done.new || sent.contains_key("content") {
-            true => self
-                .possible_subject_candidate(fact, &call.caller)
-                .await
-                .ok()
-                .flatten(),
+            true => match self.possible_subject_candidate(fact, &call.caller).await {
+                Ok(possible) => possible,
+                Err(error) => {
+                    call.reads.left(
+                        super::reads_left::POSSIBLE_SUBJECT_NOTE,
+                        "list_entities",
+                        &error,
+                    );
+                    None
+                }
+            },
             false => None,
         };
         call.reads.note(&mut body);
@@ -693,18 +703,30 @@ impl Jojobot {
     /// records of a thing.
     async fn full_rooms(&self, fact: &Fact, call: &Writing<'_>) -> Option<Value> {
         let (thing, writer) = (&fact.subject, &call.caller.bot);
-        let now = self.reads.moment(self.clock().now(), None).ok()?;
-        let held = now.thing(thing).ok()?;
-        let (fields, facts) = (held.fields().ok()?, held.claims().ok()?);
+        let a_thought = authorship::is_connection(fact.edge.as_ref())
+            && !authorship::another_bots_claim(thing, Some(writer), |_| false);
+        // **A note whose read fails is named, never left off in silence** (rule 130).
+        let left = |error: &MemoryError| {
+            if a_thought {
+                call.reads
+                    .left(super::reads_left::RESERVE_NOTE, thing, error);
+            }
+            call.reads
+                .left(super::reads_left::RECORD_RESERVE_NOTE, thing, error);
+        };
+        let now = self.reads.moment(self.clock().now(), None);
+        let now = now.map_err(|error| left(&error)).ok()?;
+        let held = now.thing(thing).map_err(|error| left(&error)).ok()?;
+        let fields = held.fields().map_err(|error| left(&error)).ok();
+        let facts = held.claims().map_err(|error| left(&error)).ok();
+        let (fields, facts) = (fields?, facts?);
         let mut rooms = Vec::new();
-        if authorship::is_connection(fact.edge.as_ref())
-            && !authorship::another_bots_claim(thing, Some(writer), |_| false)
-            && let Some(view) = super::room::room_of(&now, thing, &facts, &fields)
-        {
+        if a_thought && let Some(view) = super::room::room_of(&now, thing, &facts, &fields) {
             rooms.push((view.count.live.len(), view.count.capacity, THOUGHTS));
         }
         if let Some(ceiling) = capacity::ceiling_of(thing.kind(), &fields) {
-            rooms.push((capacity::live_records(&facts).len(), ceiling.limit, RECORDS));
+            let live = capacity::live_records(&facts).len();
+            rooms.push((live, ceiling.limit, RECORDS));
         }
         let told = rooms.into_iter().filter(|(live, room, _)| live >= room);
         let told =

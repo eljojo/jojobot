@@ -76,6 +76,29 @@ impl Turn<'_> {
         written_about(&self.now, handle, &self.by)
     }
 
+    /// The first claim of a thing this change made.
+    pub fn first_of_the_made(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
+        self.made_here(&fact.subject)?;
+        self.first(fact)
+    }
+
+    /// The engine's own record on a thing this change made.
+    pub fn note_on_the_made(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
+        self.made_here(&fact.subject)?;
+        self.note(fact)
+    }
+
+    /// The writes above judge less than a capture does, so they reach only a thing that was not
+    /// there before this change.
+    fn made_here(&self, thing: &EntityId) -> Result<(), MemoryError> {
+        match self.before.claims.resolve(thing.as_str()) {
+            None => Ok(()),
+            Some(_) => Err(MemoryError::InvalidFact(format!(
+                "{thing} was there before this write, so the claim is captured like any other"
+            ))),
+        }
+    }
+
     /// **The box a bot has**, named for it: the bot and its box are one save.
     pub fn open_box(&mut self, bot: &EntityId) -> Result<MailboxName, MemoryError> {
         let refused = |why: &dyn std::fmt::Display| {

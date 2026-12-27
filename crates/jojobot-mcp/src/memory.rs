@@ -90,6 +90,8 @@ mod rotation_tests;
 mod say;
 pub mod search;
 #[cfg(test)]
+mod second_path_tests;
+#[cfg(test)]
 mod server_written_keys_tests;
 pub mod set_charter;
 mod span_in_words;

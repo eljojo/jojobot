@@ -346,14 +346,18 @@ async fn ensure_identity(
     let new = NewEntity::new(id.clone(), name, "jojobot");
     let day = clock.today_in(&jiff::tz::TimeZone::UTC);
     let made = writes.decide(Actor::System("jojobot".into()), None, move |turn| {
-        if turn.make(&new).is_err() {
-            turn.insist(&new, SHIPPED_REASON)?;
-            let told = guard::TOLD_APART_BY.to_string();
-            turn.first(NewFact {
-                sets: [told.clone()].into(),
-                fields: [(told, SHIPPED_REASON.to_string())].into(),
-                ..NewFact::about(new.id.clone(), new.name.clone(), day)
-            })?;
+        match turn.make(&new) {
+            Ok(_) => {}
+            Err(MemoryError::Blocked { .. }) => {
+                turn.insist(&new, SHIPPED_REASON)?;
+                let told = guard::TOLD_APART_BY.to_string();
+                turn.first_of_the_made(NewFact {
+                    sets: [told.clone()].into(),
+                    fields: [(told, SHIPPED_REASON.to_string())].into(),
+                    ..NewFact::about(new.id.clone(), new.name.clone(), day)
+                })?;
+            }
+            Err(refused) => return Err(refused),
         }
         turn.open_box(&new.id)?;
         Ok::<_, MemoryError>(((), String::new()))
@@ -773,6 +777,85 @@ mod tests {
                 .is_some_and(|why| !why.trim().is_empty())),
             "the reason the seed insisted is kept on the bot: {facts:?}"
         );
+    }
+
+    /// **Only a name near a shipped one is a reason to make the bot anyway.** A creation
+    /// refused for anything else is reported, and no bot is written.
+    #[tokio::test]
+    async fn c12_a_creation_refused_for_another_reason_is_not_tried_again() {
+        let (memory, mail) = ports();
+        memory
+            .writes
+            .add_entity(NewEntity::new(
+                EntityId("topic:rules-springfield".into()),
+                "Rules",
+                "test",
+            ))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("an empty store blocks nothing");
+        let taken = memory
+            .reads
+            .at(|state| {
+                state
+                    .resolve("topic:rules-springfield")
+                    .map(|key| key.0.clone())
+            })
+            .expect("the State")
+            .expect("the thing has a key");
+        let drawn = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let writes = writes_for(&memory).drawing(Arc::new(move || {
+            match drawn.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                ..64 => taken.clone(),
+                _ => "freshk".to_string(),
+            }
+        }));
+
+        let seeded = ensure_identity(
+            &writes,
+            &reads_for(&memory),
+            &mail,
+            &Clock::default(),
+            DEFRAG_BOT,
+            "Defrag",
+        )
+        .await;
+
+        assert!(matches!(seeded, Seeded::Unreachable(_)), "{seeded:?}");
+    }
+
+    /// **The first claim of a turn and its note are only for a thing the turn made.** A thing
+    /// that was there before the turn takes neither.
+    #[tokio::test]
+    async fn the_first_claim_of_a_turn_is_refused_on_a_thing_the_turn_did_not_make() {
+        let (memory, _mail) = ports();
+        memory
+            .writes
+            .add_entity(NewEntity::new(
+                EntityId("bot:gamma".into()),
+                "Gamma",
+                "test",
+            ))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("an empty store blocks nothing");
+        let day = Clock::default().today_in(&jiff::tz::TimeZone::UTC);
+        for note in [false, true] {
+            let claim = NewFact::about(EntityId("bot:gamma".into()), "Gamma", day);
+            let written = writes_for(&memory)
+                .decide(Actor::System("jojobot".into()), None, move |turn| {
+                    if note {
+                        turn.note_on_the_made(claim)?;
+                    } else {
+                        turn.first_of_the_made(claim)?;
+                    }
+                    Ok::<_, MemoryError>(((), String::new()))
+                })
+                .await;
+            assert!(written.is_err(), "note: {note}");
+        }
     }
 
     /// **A bot that exists, over a box listing that fails, is reported as

@@ -35,10 +35,15 @@ pub(crate) fn point(
         .into_iter()
         .collect();
     let sets = fields.keys().cloned().collect();
-    let held = Reads::recall_from(&turn.now, bot)
-        .unwrap_or_default()
-        .into_iter();
-    let mut held = held.filter(|fact| fact.content == RECORD && fact.status == FactStatus::Active);
+    // A record that cannot be read is not a record that is not there.
+    let held = match Reads::recall_from(&turn.now, bot) {
+        Ok(held) => held,
+        Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
+        Err(unread) => return Err(unread),
+    };
+    let mut held = held
+        .into_iter()
+        .filter(|fact| fact.content == RECORD && fact.status == FactStatus::Active);
     if let Some(record) = held.next() {
         let clear_fields = Vec::from_iter(what.is_none().then_some(key));
         let patch = FactPatch {

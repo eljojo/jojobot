@@ -393,8 +393,8 @@ async fn a_full_room(from: usize) -> (Jojobot, Jojobot, serde_json::Value) {
 
 /// **A borrowed thought whose claims cannot be read for the receipt is not
 /// receipted as one that used nothing.** The write lands, and a read after it
-/// fails: the write is not refused (rule 130), and the receipt names the account
-/// count and the reserve note it could not work out. The State fails every read
+/// fails: the write is not refused (rule 130), and the receipt names the reserve
+/// notes it could not work out. The State fails every read
 /// from the Nth on, and the first N at which the write lands is the one where only
 /// the receipt's own reads fail. Paired with the same write over a State that
 /// reads, which carries the reserve note and no such block.
@@ -410,7 +410,7 @@ async fn a_borrow_whose_receipt_cannot_read_the_claims_names_what_it_left_off() 
     }
     let (from, told) = landed.expect("a count of reads at which only the receipt fails");
     let left = left_unworked(&told);
-    for what in ["account_count", "reserve_note", "record_reserve_note"] {
+    for what in ["reserve_note", "record_reserve_note"] {
         assert!(
             left.contains(&what.to_string()),
             "reads from {from} failed and {what} is not named: {told}"
@@ -762,4 +762,22 @@ async fn the_boot_blocks_have_layers_twins_that_keep_their_fields() {
         "{body}"
     );
     assert!(body.get("over_budget").is_some(), "{body}");
+}
+
+/// **A batch whose receipt cannot list the things says so.** The claims land, and the note on a
+/// name that may be a claim's subject is named as not worked out (rule 130).
+#[tokio::test]
+async fn a_batch_whose_receipt_cannot_list_things_names_the_subject_note() {
+    let told = receipt_naming("possible_subject_note", |healthy, blind| async move {
+        make_bot(&healthy, "gamma").await;
+        ensure(&healthy, "thing:jukebox").await;
+        let batch = serde_json::json!({
+            "sid": writing_as_bot(&healthy, "bot:gamma"),
+            "entries": [{"subject": "bot:gamma", "content": "the jukebox needs a needle"}],
+        });
+        let answered = blind.call("capture", batch).await.ok()?;
+        Some(json_of(&answered))
+    })
+    .await;
+    assert_eq!(told["reads_left"]["not_worked_out"][0]["read"], "list_entities", "{told}");
 }

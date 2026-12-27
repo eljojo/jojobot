@@ -387,7 +387,7 @@ impl<'a> Turn<'a> {
 
     /// The first claim of a thing this change makes, judged as part of making it. Its writer is
     /// told by its run alone, so a thing jojobot makes for a bot is not that bot's for good.
-    pub fn first(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
+    pub(super) fn first(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
         memory::owned::refuse_overlay_keys(fact.fields.keys())?;
         let filed = self.filed.clone();
         if self.run.is_some() {
@@ -399,7 +399,7 @@ impl<'a> Turn<'a> {
     }
 
     /// The engine's own record of an act.
-    pub fn note(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
+    pub(super) fn note(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
         self.numbered(|turn| turn.write(fact, true, false))
     }
 

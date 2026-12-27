@@ -159,6 +159,14 @@ impl Jojobot {
             )
             .into());
         }
+        // **The former writer stored a bot and its box as two parts.** One it left after the
+        // first gets its box from the same call, and nothing is made twice.
+        if args.kind.trim() == EntityKind::BOT.as_token()
+            && jojobot_domain::request::skip("entity").is_some()
+        {
+            let bot = entity_id(&self.reads.kind_set(), &args.kind, &args.handle)?;
+            return self.finish_a_bot(bot, &call).await;
+        }
         let (at_the_root, insists) = (args.root == Some(true), args.override_token.is_some());
         let mut asked = Asked::made(&self.reads.kind_set(), &mut args, call.day(None).await?)?;
         let mut floors = None;
@@ -178,7 +186,7 @@ impl Jojobot {
         let left = self
             .in_a_turn(&call, move |turn| me.changed_thing(turn, asked))
             .await;
-        let mut left = left.map_err(|refused| refused.halt(call.verb, &slot))?;
+        let mut left = left.map_err(|refused| halted(refused, call.verb, &slot))?;
         call.beat(left.entity.id.as_str()).await;
         if let Some(floors) = floors {
             left.body.extend(self.pushes_over(floors, &call).await);
@@ -186,6 +194,35 @@ impl Jojobot {
         let mut layers = self.taught_of_a_new_thing(&left, insists, &call).await;
         layers.extend(self.beside_what_was_shown(&left.entity, &call));
         Ok(self.receipt_of_a_thing(left, layers, &call, &sent).await)
+    }
+
+    /// **A stored bot gets the box it lacks**, under the id the former writer began with.
+    async fn finish_a_bot(&self, bot: EntityId, call: &Writing<'_>) -> Result<Answer, Halt> {
+        let held =
+            self.mailboxes.list_mailboxes().await.map_err(|unread| {
+                Halt::declined(call.verb, MemoryError::Store(unread.to_string()))
+            })?;
+        let held = held.into_iter().find(|held| held.owner == bot);
+        let held = held.map(|held| held.name.0);
+        let (id, run) = (bot.clone(), Some(call.caller.sid.as_str().to_string()));
+        let actor = Actor::Bot(call.caller.bot.clone());
+        let decide = move |turn: &mut Turn<'_>| {
+            let entity = turn.thing(&id)?;
+            let name = match held {
+                Some(name) => name,
+                None => turn.open_box(&entity.id)?.0,
+            };
+            let landed = json!({ "handle": entity.id.as_str() }).to_string();
+            Ok(((entity.id, name), landed))
+        };
+        let done = self
+            .in_a_turn_by(actor, run, call.reads.clone(), decide)
+            .await;
+        let (id, name) = done.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        jojobot_domain::request::finished();
+        call.beat(id.as_str()).await;
+        let body = json!({ "success": true, "id": id.as_str(), "mailbox": name });
+        Ok(call.receipt(body, crate::request::resumed_layers()))
     }
 
     pub(crate) async fn rename_or_set(
@@ -218,7 +255,7 @@ impl Jojobot {
         let left = self
             .in_a_turn(&call, move |turn| me.changed_thing(turn, asked))
             .await;
-        let left = left.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        let left = left.map_err(|refused| halted(refused, call.verb, &TokenSlot::default()))?;
         call.beat(left.entity.id.as_str()).await;
         Ok(self
             .receipt_of_a_thing(left, Vec::new(), &call, &sent)
@@ -248,7 +285,7 @@ impl Jojobot {
         let made = self
             .in_a_turn_by(by.actor.clone(), None, reads, decide)
             .await;
-        made.map_err(|refused| refused.halt("add_entity", &TokenSlot::default()))
+        made.map_err(|refused| halted(refused, "add_entity", &TokenSlot::default()))
     }
 
     /// **The whole decision**, over one State.
@@ -270,6 +307,10 @@ impl Jojobot {
             return Err(refused.into());
         }
         let bot = turn.bot().cloned();
+        // A failed read says nothing about the calling bot, so it refuses the creation.
+        if let (Act::Make { .. }, Some(maker)) = (&act, &bot) {
+            scan(&was, maker)?;
+        }
         let dropped = Self::drop_read_keys(&was, &thing, None, [&mut sets], &mut Vec::new())?;
         self.refuses_a_key_of_ours(&thing, &was, &sets, &[])?;
         // A key the caller copied from a read is no setting, so each is judged without it.
@@ -279,6 +320,11 @@ impl Jojobot {
                 "add_entity",
                 AN_APP_SETS_A_KEY,
             )));
+        }
+        // Judged before the name screen: a claim that can never land is refused,
+        // not answered with look-alike names.
+        if matches!(act, Act::Make { .. }) {
+            jojobot_domain::memory::validate_fields(&sets)?;
         }
         let before = scan(&was, &thing)?;
         let (mut placed, mut app) = (false, None);
@@ -326,7 +372,7 @@ impl Jojobot {
                         candidates,
                     } => {
                         let near = told_apart(&was, candidates);
-                        Refused::Said(blocked_result(
+                        Refused::Blocked(blocked_result(
                             &attempted,
                             &near,
                             Blocked::Relabelling(slot),
@@ -367,14 +413,15 @@ impl Jojobot {
                     MemoryError::Blocked {
                         attempted,
                         candidates,
-                    } if making => Refused::Said(names_nothing(&thing, &attempted, &candidates)),
+                    } if making => Refused::Blocked(names_nothing(&thing, &attempted, &candidates)),
                     refused => refused.into(),
                 })?)
             }
         };
         if making && thing.kind() == Some(EntityKind::BOT) {
             let told = crate::release_notes::shipped_ids();
-            turn.note(crate::release_notes::ledger_record(&thing, &told, today))?;
+            let ledger = crate::release_notes::ledger_record(&thing, &told, today);
+            turn.note_on_the_made(ledger)?;
             body.insert("mailbox".into(), turn.open_box(&thing)?.as_str().into());
         }
         let fact = record
@@ -464,7 +511,7 @@ impl Jojobot {
             claim.derived.extend(derived);
             claim.fields.extend(due);
             if making {
-                turn.first(claim)
+                turn.first_of_the_made(claim)
             } else {
                 turn.capture(claim)
             }
@@ -497,15 +544,15 @@ impl Jojobot {
             ));
         };
         let insists = args.override_token.is_some() || args.override_reason.is_some();
-        let asked = Asked::edited(&mut args, today);
-        if insists || !asked.reviewed || !asked.sets.is_empty() {
+        if insists || args.sets.is_some() || !Asked::edited(&mut args, today).reviewed {
             return Err(refuse(
                 "A list of handles takes `reviewed` and nothing else, because every other edit \
                  is made to one thing. Send the other edit with one handle."
                     .into(),
             ));
         }
-        let mut handles: Vec<EntityId> = Vec::new();
+        // Each name counts as it was sent, and each is answered as it was sent.
+        let mut handles: Vec<String> = Vec::new();
         for item in listed.as_str().split(',').map(str::trim) {
             if item.is_empty() {
                 return Err(refuse(
@@ -514,9 +561,8 @@ impl Jojobot {
                         .into(),
                 ));
             }
-            let item = EntityId::person(item);
-            if !handles.contains(&item) {
-                handles.push(item);
+            if !handles.iter().any(|held| held == item) {
+                handles.push(item.to_string());
             }
         }
         if handles.len() > super::capture::BATCH_CAP {
@@ -527,9 +573,17 @@ impl Jojobot {
                 super::capture::BATCH_CAP
             )));
         }
+        // **The former writer marked a list one part at a time.** The same call marks the rest.
+        let unmarked: Vec<EntityId> = handles
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| jojobot_domain::request::skip(&format!("mark-{at}")).is_none())
+            .map(|(_, handle)| EntityId::person(handle))
+            .collect();
+        let already = handles.len() - unmarked.len();
         let decide = move |turn: &mut Turn<'_>| {
             let mut changed = Changed::default();
-            for handle in &handles {
+            for handle in &unmarked {
                 if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(handle) {
                     return Err(refused.into());
                 }
@@ -539,15 +593,28 @@ impl Jojobot {
                 let after = scan(&turn.now, &thing)?;
                 changed = changed.and(Changed::of_thing(before.as_ref(), after.as_ref()));
             }
-            let landed = json!({ "reviewed": handles }).to_string();
-            Ok(((handles, changed), landed))
+            let marked: Vec<&str> = unmarked.iter().map(EntityId::as_str).collect();
+            let landed = json!({ "reviewed": marked }).to_string();
+            Ok((changed, landed))
         };
-        let done = self.in_a_turn(call, decide).await;
-        let (handles, changed) =
-            done.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
-        call.beat(handles[0].as_str()).await;
+        let done = match already {
+            0 => self.in_a_turn(call, decide).await,
+            _ => {
+                let actor = Actor::Bot(call.caller.bot.clone());
+                let run = Some(call.caller.sid.as_str().to_string());
+                self.in_a_turn_by(actor, run, call.reads.clone(), decide)
+                    .await
+            }
+        };
+        let changed = done.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        jojobot_domain::request::finished();
+        call.beat(EntityId::person(&handles[0]).as_str()).await;
         let count = handles.len();
-        let body = json!({ "reviewed": { "count": count, "handles": handles } });
+        let mut body = json!({ "reviewed": { "count": count, "handles": handles } });
+        if already > 0 {
+            body["finished_a_cut_list"] =
+                json!({ "already_marked": already, "marked_now": count - already });
+        }
         let mut layers = changed.layers();
         layers.extend(crate::answer::postcondition_layers(format!(
             "{count} things are marked reviewed, each with its own review mark."
@@ -596,6 +663,13 @@ impl Jojobot {
             derived.insert("handle".into(), entity.id.as_str().into());
         }
         derived.extend(fact.iter().flat_map(|fact| self.names_in(fact)));
+        // A claim written over says again which values are the build's own defaults.
+        if let Some(fact) = fact.as_ref().filter(|_| revised.is_some()) {
+            let mut named = fact.fields.clone();
+            named.retain(|key, _| sent.get("sets").is_some_and(|sets| sets.get(key).is_some()));
+            let echoed = self.reads.echoed_defaults(&fact.subject, &named);
+            layers.extend(crate::answer::echoes_defaults_layers(&echoed));
+        }
         let address = fact.as_ref().map(|fact| fact.address().to_string());
         let changed = changed.receipt();
         let mut body = opens(&entity.id, address, &changed, derived, body, &dropped, sent);
@@ -711,6 +785,14 @@ impl Jojobot {
     }
 }
 
+/// Neither verb takes the override of unmet needs, so the refusal names the verbs that do.
+fn halted(refused: Refused, verb: &'static str, slot: &TokenSlot) -> Halt {
+    match refused {
+        Refused::By(needs @ MemoryError::UnmetNeeds { .. }) => Halt::declined(verb, needs),
+        refused => refused.halt(verb, slot),
+    }
+}
+
 const PUSHES_OVER: &str = "this bot is created and stays. Each bot named carries more than a boot \
     may now, so its next write that grows its charter, a starred rule or its seats is refused \
     until its text is cut. Nothing was trimmed.";
@@ -773,9 +855,9 @@ fn not_made(state: &State, refused: MemoryError, making: &EntityId, slot: TokenS
         )
     } else {
         let near = told_apart(state, candidates);
-        return Refused::Said(blocked_result(&attempted, &near, Blocked::Creating(slot)));
+        return Refused::Blocked(blocked_result(&attempted, &near, Blocked::Creating(slot)));
     };
-    Refused::Said(blocked_body("AddEntity", &attempted, &candidates, why))
+    Refused::Blocked(blocked_body("AddEntity", &attempted, &candidates, why))
 }
 
 /// A key of the first claim holds a handle nothing wears.
