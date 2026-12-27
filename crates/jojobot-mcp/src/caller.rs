@@ -761,6 +761,7 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::through_the_router;
     use crate::harness::with_args;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
@@ -783,35 +784,6 @@ mod tests {
             assert!(refused.is_some(), "{verb} on a State that cannot answer");
         }
         assert!(blind.unready_refusal("ping").is_none());
-    }
-
-    /// One call through the router of `server`, as the wire sends it.
-    async fn served(
-        server: &Jojobot,
-        verb: &str,
-        arguments: serde_json::Value,
-    ) -> serde_json::Value {
-        use rmcp::{RoleServer, model::*, service::serve_directly, transport::OneshotTransport};
-        let request = serde_json::from_value(serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": verb, "arguments": arguments}
-        }))
-        .unwrap();
-        let (transport, mut replies) = OneshotTransport::<RoleServer>::new(request);
-        let running = serve_directly(server.clone(), transport, Some(ClientInfo::default()));
-        let response = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                let reply = replies.recv().await.expect("the router answers");
-                let value = serde_json::to_value(reply).unwrap();
-                if value.get("result").is_some() || value.get("error").is_some() {
-                    break value;
-                }
-            }
-        })
-        .await
-        .expect("one in-memory call finishes");
-        running.cancel().await.unwrap();
-        response
     }
 
     /// **A resend of a spent id is answered from the ledger of request ids, a store
@@ -841,12 +813,12 @@ mod tests {
             "sid": sid, "request_id": "spent-once", "kind": "thing",
             "handle": "alpha", "name": "alpha", "source": "user-named"
         });
-        let first = served(&healthy, "add_entity", call.clone()).await;
+        let first = through_the_router(&healthy, "add_entity", call.clone()).await;
         assert!(
             first.get("result").is_some(),
             "the first call wrote: {first}"
         );
-        let resent = served(&blind, "add_entity", call).await;
+        let resent = through_the_router(&blind, "add_entity", call).await;
         assert!(
             resent.get("result").is_some(),
             "a spent id is answered from the ledger: {resent}"
@@ -856,7 +828,7 @@ mod tests {
             "handle": "beta", "name": "beta", "source": "user-named"
         });
         assert!(
-            served(&blind, "add_entity", fresh)
+            through_the_router(&blind, "add_entity", fresh)
                 .await
                 .get("error")
                 .is_some(),
@@ -871,21 +843,21 @@ mod tests {
     async fn a_served_call_to_a_state_that_cannot_answer_is_refused() {
         let (healthy, blind) = healthy_and_blind();
         assert!(
-            served(&blind, "recall", serde_json::json!({"sid": TEST_SID}))
+            through_the_router(&blind, "recall", serde_json::json!({"sid": TEST_SID}))
                 .await
                 .get("error")
                 .is_some(),
             "a blind State refuses a served recall"
         );
         assert!(
-            served(&blind, "ping", serde_json::json!({"sid": TEST_SID}))
+            through_the_router(&blind, "ping", serde_json::json!({"sid": TEST_SID}))
                 .await
                 .get("result")
                 .is_some(),
             "ping stays answerable"
         );
         assert!(
-            served(&healthy, "recall", serde_json::json!({"sid": TEST_SID}))
+            through_the_router(&healthy, "recall", serde_json::json!({"sid": TEST_SID}))
                 .await
                 .get("error")
                 .is_none(),

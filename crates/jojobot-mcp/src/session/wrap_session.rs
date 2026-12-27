@@ -322,6 +322,7 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::through_the_router;
     use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::{add_args, capture_args, recall_args, update_args};
@@ -735,7 +736,9 @@ mod tests {
     /// writes on a server inside it. A fresh write on the later server closes it.
     #[tokio::test]
     async fn a_repeat_or_a_bad_type_does_not_close_an_expired_window() {
-        let jojobot = with_sessions();
+        let world = crate::harness::Served::bare();
+        let requests = world.requests();
+        let jojobot = connection(world).with_requests(requests);
         make_bot(&jojobot, "gamma").await;
         let first_key = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &first_key, "started").await;
@@ -755,12 +758,18 @@ mod tests {
             .unwrap_or_else(|| panic!("the code reopens the run: {reopened}"))
             .to_string();
         let beat = |entry: &str, id: &str| json!({"entry": entry,"request_id": id,"sid": key});
-        let landed = json_of(
-            &jojobot
-                .call("journal", beat("inside the window", "j1"))
-                .await
-                .expect("an answer"),
-        );
+        // Through the router: only a whole request consults the request ledger.
+        let journal = |server: &Jojobot, args: serde_json::Value| {
+            let server = server.clone();
+            async move {
+                let reply = through_the_router(&server, "journal", args).await;
+                let text = reply["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("an answer: {reply}"));
+                serde_json::from_str::<serde_json::Value>(text).expect("a JSON answer")
+            }
+        };
+        let landed = journal(&jojobot, beat("inside the window", "j1")).await;
         assert_ne!(landed["status"], "blocked", "{landed}");
 
         let two_days_on = jiff::Timestamp::now()
@@ -773,31 +782,19 @@ mod tests {
             .clone()
             .on_clock(jojobot_domain::clock::Clock::stating(two_days_on));
 
-        let repeat = json_of(
-            &later
-                .call("journal", beat("inside the window", "j1"))
-                .await
-                .expect("an answer"),
-        );
+        let repeat = journal(&later, beat("inside the window", "j1")).await;
         assert_eq!(repeat["repeat"], true, "{repeat}");
-        let typed = later.call("journal", json!({"entry": 17,"sid": key})).await;
-        assert!(typed.is_err(), "the parser refuses a number");
-
-        let still = json_of(
-            &jojobot
-                .call("journal", beat("still inside", "j2"))
-                .await
-                .expect("an answer"),
+        let typed = through_the_router(&later, "journal", json!({"entry": 17,"sid": key})).await;
+        assert_eq!(
+            typed["result"]["structuredContent"]["refusal_code"], "InvalidArguments",
+            "{typed}"
         );
+
+        let still = journal(&jojobot, beat("still inside", "j2")).await;
         assert_ne!(still["status"], "blocked", "{still}");
 
         for (server, id) in [(&later, "j3"), (&jojobot, "j4")] {
-            let refused = json_of(
-                &server
-                    .call("journal", beat("too late", id))
-                    .await
-                    .expect("an answer"),
-            );
+            let refused = journal(server, beat("too late", id)).await;
             assert_eq!(refused["status"], "blocked", "{id}: {refused}");
         }
     }

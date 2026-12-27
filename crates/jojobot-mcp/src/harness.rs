@@ -1433,6 +1433,35 @@ impl Jojobot {
     }
 }
 
+/// One call through the router of `server`, as the wire sends it.
+pub(crate) async fn through_the_router(
+    server: &Jojobot,
+    verb: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    use rmcp::{RoleServer, model::*, service::serve_directly, transport::OneshotTransport};
+    let request = serde_json::from_value(serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": verb, "arguments": arguments}
+    }))
+    .unwrap();
+    let (transport, mut replies) = OneshotTransport::<RoleServer>::new(request);
+    let running = serve_directly(server.clone(), transport, Some(ClientInfo::default()));
+    let response = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let reply = replies.recv().await.expect("the router answers");
+            let value = serde_json::to_value(reply).unwrap();
+            if value.get("result").is_some() || value.get("error").is_some() {
+                break value;
+            }
+        }
+    })
+    .await
+    .expect("one in-memory call finishes");
+    running.cancel().await.unwrap();
+    response
+}
+
 /// The arguments a tool publishes to a caller.
 pub(crate) fn published_schema(verb: &str) -> serde_json::Value {
     let tools = Jojobot::tool_router();
