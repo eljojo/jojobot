@@ -113,11 +113,13 @@ impl Show<'_> {
             })
             .collect();
         let built_on = self.built_on(&mut left)?;
+        // A thing asked by an old name or a number answers under the handle it wears today.
+        let today = thing.row.id.clone();
         let row = self.show(thing)?;
         let picture = match self
             .passes
             .ready
-            .map(|_| needs::block_of(self.now, name, row.room_beside()))
+            .map(|_| needs::block_of(self.now, &today, row.room_beside()))
         {
             Some(Err(damage)) => {
                 unreadable.extend(damage.named_from(name.clone()));

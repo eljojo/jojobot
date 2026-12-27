@@ -63,6 +63,7 @@ fn assert_shown(answer: &serde_json::Value, handle: &str) {
     assert_eq!(work["id"], handle, "{answer}");
     assert_eq!(work["ready"], false, "{answer}");
     assert!(answer["dependencies"].is_object(), "{answer}");
+    assert_eq!(answer["dependencies"]["root"], handle, "{answer}");
 }
 
 /// **An old name is answered with the work under the name it has today.**
