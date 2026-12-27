@@ -65,6 +65,8 @@ pub(super) struct Change {
     pub(super) renewal: Option<String>,
     /// The role a merge folded, whose lease ends with it.
     pub(super) folded_role: Option<EntityId>,
+    /// The call answers as landed when it changes nothing, so it spends its request id.
+    pub(super) spends_unchanged: bool,
 }
 
 /// See the module's words.
@@ -403,6 +405,15 @@ impl<'a> Turn<'a> {
         self.numbered(|turn| turn.write(fact, true, false))
     }
 
+    /// The claim that records a restore. Its reason is stored as the caller sent it, so no name
+    /// in the words is bound.
+    pub(super) fn note_as_said(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
+        self.numbered(|turn| {
+            let fact = turn.admitted(fact)?;
+            turn.lay_new(fact, true, false)
+        })
+    }
+
     /// The settings of a record the build supplies, which a caller cannot write itself.
     fn supply(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
         self.numbered(|turn| turn.write(fact, false, false))
@@ -410,10 +421,18 @@ impl<'a> Turn<'a> {
 
     fn write(
         &mut self,
-        mut fact: NewFact,
+        fact: NewFact,
         engine: bool,
         creating: bool,
     ) -> Result<RecordId, MemoryError> {
+        let fact = self.admitted(fact)?;
+        let beside: Vec<&str> = self.beside.iter().map(String::as_str).collect();
+        let fact = unblocked(mention::prepare_fact_beside(&self.now, fact, &beside)?)?;
+        self.lay_new(fact, engine, creating)
+    }
+
+    /// A claim under the handle its subject wears, with the age it starts from, judged as sent.
+    fn admitted(&self, mut fact: NewFact) -> Result<NewFact, MemoryError> {
         if let Some(subject) = self.now.canonical_handle(fact.subject.as_str()) {
             fact.subject = subject;
         }
@@ -421,8 +440,15 @@ impl<'a> Turn<'a> {
             .aged_before
             .or_else(|| self.quiet_before(&fact.subject));
         memory::validate_new_fact_in(&self.now.kind_set(), &fact)?;
-        let beside: Vec<&str> = self.beside.iter().map(String::as_str).collect();
-        let fact = unblocked(mention::prepare_fact_beside(&self.now, fact, &beside)?)?;
+        Ok(fact)
+    }
+
+    fn lay_new(
+        &mut self,
+        fact: NewFact,
+        engine: bool,
+        creating: bool,
+    ) -> Result<RecordId, MemoryError> {
         self.leases(&fact.subject, &fact.fields);
         let declared = self.now.declared_types();
         let by_caller = !engine && self.by_caller();

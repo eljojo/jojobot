@@ -293,7 +293,7 @@ impl Writes {
                 check_claim(home.as_ref(), &lent, role, fields).await?;
             }
         }
-        if change.events.is_empty() && change.beside.is_empty() {
+        if change.events.is_empty() && change.beside.is_empty() && !change.spends_unchanged {
             return Ok(());
         }
         // The id is taken once the write is decided: what writes nothing leaves it unspent.
@@ -469,7 +469,7 @@ impl Writes {
             let handle = handle_of_revision(&turn.now, &events)?;
             turn.admit(events);
             let claim = history.map(|history| history.claim(&handle, &was, run.as_deref()));
-            let record = claim.map(|claim| turn.note(claim)).transpose()?;
+            let record = claim.map(|claim| turn.note_as_said(claim)).transpose()?;
             let fact = record.map(|record| turn.fact(&record)).transpose()?;
             let mut landed = landed(Some(&handle), fact.as_ref());
             landed.pop();
@@ -790,6 +790,7 @@ impl Writes {
     ) -> Result<TypeDeclaration, MemoryError> {
         let run = by_session.map(str::to_string);
         self.decide(by(None), run.clone(), move |turn| {
+            turn.change.spends_unchanged = true;
             let kinds = turn.now.kind_set();
             let (mut declared, mut moved) = (declared, Vec::new());
             // Validate before the override; shipped and numbering refusals follow it.
