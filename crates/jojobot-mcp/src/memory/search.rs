@@ -580,7 +580,7 @@ impl Jojobot {
             );
         }
         let details_asked = args.details.unwrap_or(false);
-        let rendered: Vec<serde_json::Value> = hits
+        let (items, omitted): (Vec<_>, Vec<_>) = hits
             .iter()
             .map(|hit| {
                 let snippet = match hit {
@@ -609,21 +609,15 @@ impl Jojobot {
                     json["document"] = document.clone();
                 }
                 trim_hit(&mut json, args.include_links.unwrap_or(false));
-                json
+                let mut missed = wire::Omissions::default();
+                if let Hit::Fact { fact, .. } = hit {
+                    missed.records(std::iter::once(&**fact), details_asked);
+                }
+                (crate::answer::compose::PageItem::new(json), missed)
             })
-            .collect();
-        // The Page charges the hits as served; the private detail marks stay
-        // beside the candidates so the core account follows the kept prefix.
-        let mut clean = serde_json::json!({"results": rendered});
-        let _ = wire::detail_layers(&mut clean);
+            .unzip();
         let page = crate::answer::compose::Page {
-            items: clean["results"]
-                .as_array()
-                .expect("rendered hits")
-                .iter()
-                .cloned()
-                .map(crate::answer::compose::PageItem::new)
-                .collect(),
+            items,
             what: "hits",
             offset,
             limit: page,
@@ -641,7 +635,7 @@ impl Jojobot {
             displaced_notes,
             notes::SearchPage {
                 page,
-                rendered,
+                omitted,
                 fallbacks,
                 hits,
             },

@@ -50,26 +50,25 @@ impl std::fmt::Debug for PageFrame {
     }
 }
 
-type FinishFn = dyn Fn(&mut Map<String, Value>) + Send + Sync + std::panic::RefUnwindSafe;
+use crate::held::HeldDelivery;
+
+type FinishFn = dyn Fn(&mut Map<String, Value>, usize) -> HeldDelivery
+    + Send
+    + Sync
+    + std::panic::RefUnwindSafe;
 
 #[derive(Clone)]
 pub(crate) struct Finish(std::sync::Arc<FinishFn>);
 
 impl Finish {
     pub(crate) fn new(
-        finish: impl Fn(&mut Map<String, Value>) + Send + Sync + std::panic::RefUnwindSafe + 'static,
+        finish: impl Fn(&mut Map<String, Value>, usize) -> HeldDelivery
+        + Send
+        + Sync
+        + std::panic::RefUnwindSafe
+        + 'static,
     ) -> Self {
         Self(std::sync::Arc::new(finish))
-    }
-
-    pub(crate) fn then(
-        self,
-        finish: impl Fn(&mut Map<String, Value>) + Send + Sync + std::panic::RefUnwindSafe + 'static,
-    ) -> Self {
-        Self::new(move |root| {
-            (self.0)(root);
-            finish(root);
-        })
     }
 }
 
@@ -422,6 +421,7 @@ pub(crate) struct AnswerParts {
     pub(crate) meta: Option<rmcp::model::MetaObject>,
     /// The charter candidate's read time; only a delivered charter ends its notice.
     pub(crate) charter_read_at: Option<jiff::Timestamp>,
+    pub(crate) marks: crate::held::HeldMarks,
 }
 
 impl std::ops::Deref for Answer {
@@ -497,7 +497,11 @@ impl Answer {
 
     /// Change fitted data without losing call-end layers or the held finisher.
     pub(crate) fn with_core(&self, core: Value) -> Self {
-        let mut answer = Self::new(core, self.layers.clone()).with_notes(self.notes.clone());
+        self.reframe(core, self.layers.clone())
+    }
+
+    pub(crate) fn reframe(&self, core: Value, layers: Vec<Layer>) -> Self {
+        let mut answer = Self::new(core, layers).with_notes(self.notes.clone());
         if answer.excluded.is_none() {
             answer.excluded = self.excluded.clone();
         }
@@ -505,6 +509,7 @@ impl Answer {
         answer.gated = self.gated.clone();
         answer.meta = self.meta.clone();
         answer.charter_read_at = self.charter_read_at;
+        answer.marks = self.marks.clone();
         answer
     }
 
@@ -621,10 +626,10 @@ impl Answer {
         self
     }
 
-    fn finish_root(&self, root: &mut Map<String, Value>) {
-        if let Some(finish) = &self.finish {
-            (finish.0)(root);
-        }
+    fn finish_root(&self, root: &mut Map<String, Value>) -> Option<HeldDelivery> {
+        self.finish
+            .as_ref()
+            .map(|finish| (finish.0)(root, self.marks.kept))
     }
 
     fn measured_len(&self, root: &Map<String, Value>) -> usize {
@@ -675,6 +680,10 @@ impl Answer {
         Self::new(core, Vec::new())
     }
 
+    pub(crate) fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+
     pub(crate) fn take_layers(&mut self) -> Vec<Layer> {
         std::mem::take(&mut self.layers)
     }
@@ -692,15 +701,8 @@ impl Answer {
                     .in_slot("teaching"),
             );
         }
-        if let Some(excluded) = &self.excluded {
-            core.insert(LEFT_OUT_KEY.into(), excluded.clone());
-        }
-        let mut answer = Self::new(Value::Object(core), joined).with_notes(self.notes.clone());
-        answer.finish = self.finish.clone();
-        answer.gated = self.gated.clone();
+        let mut answer = self.reframe(core.into(), joined);
         answer.fit = self.fit.clone();
-        answer.meta = self.meta.clone();
-        answer.charter_read_at = self.charter_read_at;
         answer
     }
     /// # Panics
@@ -787,6 +789,7 @@ impl Answer {
             fit: None,
             meta: None,
             charter_read_at: None,
+            marks: Default::default(),
         }))
     }
 }
@@ -891,18 +894,6 @@ impl Page {
         self.trial(name, served, &selected, false, frame, measure);
     }
 
-    /// What the kept items are charged beyond the bodies served for them: the
-    /// text a verb adds to its answer for each item after composing.
-    fn beyond_its_body(&self, kept: &Value) -> usize {
-        let kept = kept.as_array().map_or(&[][..], Vec::as_slice);
-        self.items
-            .iter()
-            .zip(kept)
-            .filter(|(item, served)| item.body == **served)
-            .map(|(item, _)| item.cost.saturating_sub(super::served_len(&item.body)))
-            .sum()
-    }
-
     pub(crate) fn trial(
         &self,
         name: &str,
@@ -969,118 +960,106 @@ impl Page {
         let candidates = &self.items[..self.items.len().min(self.limit.max(1))];
         // Once the whole page has failed to fit, every form tried is a cut one
         // and carries the note that says so, so its room is paid for.
-        let cut = std::cell::Cell::new(false);
-        let fits = |served: &mut Map<String, Value>, selected: &[&Value], cost: usize| {
-            let rendered_cost: usize = selected.iter().map(|item| super::served_len(item)).sum();
-            self.trial(name, served, selected, cut.get(), frame, measure)
-                .saturating_add(cost)
-                .saturating_sub(rendered_cost)
-                <= ceiling
+        let fits = |out: &mut Map<String, Value>, rows: &[&Value], cut| {
+            self.trial(name, out, rows, cut, frame, measure) <= ceiling
         };
-        let whole_cost = candidates.iter().map(|item| item.cost).sum();
         // Finishing the collection removes its continuation. Do not reject an
         // early prefix for a pointer that the complete page would not carry.
         let whole: Vec<_> = candidates.iter().map(|item| &item.body).collect();
         // Items that pass the ceiling by their own size do not fit, and a trial
         // of them costs as much as the whole page. That holds for a page that
         // continues by id: it is mail, and no finisher shrinks a message.
-        let too_large = |cost: usize| self.by_id.is_some() && cost > ceiling;
-        let kept: Vec<&Value> = if !too_large(whole_cost) && fits(served, &whole, whole_cost) {
-            whole
+        let over = |size: usize| self.by_id.is_some() && size > ceiling;
+        if !over(candidates.iter().map(|i| i.cost).sum()) && fits(served, &whole, false) {
+            return;
+        }
+        // A record adds more than the notes of a cut page can lose. Find the
+        // whole prefix by halving, then try the next row even if raw sizes put
+        // it beyond the bound. Held items may shrink when served.
+        let mut used = 0;
+        let high = candidates
+            .iter()
+            .position(|item| {
+                used += item.cost;
+                used > ceiling
+            })
+            .map_or(candidates.len(), |at| at + 1);
+        let low = prefix(high, |n| fits(served, &whole[..n], true));
+        #[cfg(test)]
+        let low = if super::compose_tests::ONE_AT_A_TIME.get() {
+            0
         } else {
-            cut.set(true);
-            // A record adds more than the notes of a cut page can lose, so a
-            // longer run never fits when a shorter one does not. The longest
-            // run of whole records that fits is found by halving.
-            let cost_of =
-                |count: usize| -> usize { candidates[..count].iter().map(|item| item.cost).sum() };
-            let mut high = (1..=candidates.len())
-                .find(|count| cost_of(*count) > ceiling)
-                .unwrap_or(candidates.len());
-            let mut low = 0;
-            while low < high {
-                let middle = high - (high - low) / 2;
-                if fits(served, &whole[..middle], cost_of(middle)) {
-                    low = middle;
-                } else {
-                    high = middle - 1;
-                }
+            low
+        };
+        let mut kept = whole[..low].to_vec();
+        for item in &candidates[low..] {
+            kept.push(&item.body);
+            if fits(served, &kept, true) {
+                continue;
             }
-            #[cfg(test)]
-            let low = if super::compose_tests::ONE_AT_A_TIME.get() {
-                0
-            } else {
-                low
-            };
-            let mut kept = whole[..low].to_vec();
-            let mut cost = cost_of(low);
-            for item in &candidates[low..] {
-                let trial: Vec<_> = kept.iter().copied().chain([&item.body]).collect();
-                if fits(served, &trial, cost + item.cost) {
-                    kept.push(&item.body);
-                    cost += item.cost;
+            kept.pop();
+            if let Some(smaller) = &item.degrade {
+                kept.push(smaller);
+                if fits(served, &kept, true) {
                     continue;
                 }
-                if let Some(degrade) = &item.degrade {
-                    let smaller_cost = super::served_len(degrade);
-                    let trial: Vec<_> = kept.iter().copied().chain([degrade]).collect();
-                    if fits(served, &trial, cost + smaller_cost) {
-                        kept.push(degrade);
-                        cost += smaller_cost;
-                        continue;
-                    }
-                }
-                if kept.is_empty() {
-                    // A forced prefix can be larger than the complete degraded page.
-                    // A shorter prefix can also fit when its Core news is smaller.
-                    let all: Vec<_> = candidates.iter().map(PageItem::smallest).collect();
-                    let cost_of = |count: usize| -> usize {
-                        all[..count]
-                            .iter()
-                            .map(|item| super::served_len(item))
-                            .sum()
-                    };
-                    // The complete prefix carries no continuation, so it is tried
-                    // by itself. Short of it each item adds more than it takes from
-                    // the continuation, so halving finds the longest that fits.
-                    let (mut low, mut high) = (0, all.len() - 1);
-                    if !too_large(cost_of(all.len())) && fits(served, &all, cost_of(all.len())) {
-                        low = all.len();
-                    } else if high > 0 && !fits(served, &all[..1], cost_of(1)) {
-                        high = 0;
-                    }
-                    while low < high {
-                        let middle = high - (high - low) / 2;
-                        if fits(served, &all[..middle], cost_of(middle)) {
-                            low = middle;
-                        } else {
-                            high = middle - 1;
-                        }
-                    }
-                    if low > 0 {
-                        let mut prefix = all[..low].to_vec();
-                        let mut prefix_cost = cost_of(low);
-                        for (index, item) in candidates.iter().take(prefix.len()).enumerate() {
-                            let richer_cost =
-                                prefix_cost - super::served_len(prefix[index]) + item.cost;
-                            let smaller = std::mem::replace(&mut prefix[index], &item.body);
-                            if fits(served, &prefix, richer_cost) {
-                                prefix_cost = richer_cost;
-                            } else {
-                                prefix[index] = smaller;
-                            }
-                        }
-                        kept = prefix;
-                    } else {
-                        kept.push(item.smallest());
-                    }
-                }
-                break;
+                kept.pop();
             }
-            kept
-        };
-        self.trial(name, served, &kept, cut.get(), frame, measure);
+            if kept.is_empty() {
+                // A forced first row can be larger than the complete degraded
+                // page, which has no continuation. Also test a short prefix
+                // because its mandatory news can be smaller.
+                let all: Vec<_> = candidates.iter().map(PageItem::smallest).collect();
+                let limit = if !over(all.iter().map(|v| super::served_len(v)).sum())
+                    && fits(served, &all, true)
+                {
+                    all.len()
+                } else if all.len() > 1 && fits(served, &all[..1], true) {
+                    prefix(all.len() - 1, |n| fits(served, &all[..n], true))
+                } else {
+                    0
+                };
+                kept.extend_from_slice(&all[..limit.max(1)]);
+                for i in 0..limit {
+                    kept[i] = whole[i];
+                    if !fits(served, &kept, true) {
+                        kept[i] = all[i];
+                    }
+                }
+            }
+            break;
+        }
+        self.trial(name, served, &kept, true, frame, measure);
     }
+}
+
+/// A page must advance even when one indivisible row exceeds its room.
+/// A browse already advances by one object, so its inner minimum is zero.
+pub(crate) fn fit_rows<T>(
+    available: usize,
+    minimum: usize,
+    build: impl Fn(usize) -> T,
+    fits: impl Fn(&T) -> bool,
+) -> T {
+    let full = build(available);
+    if available <= minimum || fits(&full) {
+        return full;
+    }
+    let n = prefix(available - 1, |n| fits(&build(n)));
+    build(n.max(minimum))
+}
+
+fn prefix(mut high: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
+    let mut low = 0;
+    while low < high {
+        let middle = high - (high - low) / 2;
+        if fits(middle) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    low
 }
 
 /// An omission: the layer's name and the call that returns it.
@@ -1163,6 +1142,8 @@ pub(crate) fn account_of(omitted: &[(&str, &str)], form: Form) -> Value {
 #[derive(Clone, Debug)]
 pub(crate) struct Composed {
     pub(crate) served: Value,
+    /// Only the winning page can change a session's memory.
+    pub(crate) delivery: Option<HeldDelivery>,
     #[cfg_attr(not(test), expect(dead_code, reason = "the compose cases read it"))]
     pub(crate) left_out: Vec<LeftOut>,
     /// The form the account of `left_out` is written in; `Full` when nothing
@@ -1203,6 +1184,17 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
     });
     let mut prepared = answer.prepared(budget, taught);
     prepared.fold_exclusions(taught);
+    // A subject's prefix is fixed before the optional layers compete. Project it
+    // once here, while the bare rows and their evidence still agree.
+    let fixed = if prepared.marks.read.is_some() {
+        let kept = prepared.marks.kept;
+        prepared
+            .finish
+            .take()
+            .map(|finish| (finish.0)(&mut prepared.core, kept))
+    } else {
+        None
+    };
     let answer = &prepared;
     // A taught once-per-session layer is dropped: no layer, no omission
     // (table: taught_domain).
@@ -1364,28 +1356,18 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                     super::served_len(&Value::Object(served.clone())).saturating_sub(raw_before);
             }
         }
-        // What a kept item is charged beyond the body the page serves for it
-        // (see [`PageItem::served_as`]): served by the verb after composing, so
-        // it counts toward the answer's size and its over-budget mark.
-        let beyond: usize = pages
-            .iter()
-            .map(|(layer, page)| page.beyond_its_body(&layer.fields(&served)[layer.name]))
-            .sum();
-        let actual = answer.measured_len(&served) + beyond;
+        // An item only has a body and a smaller body. The old extra charge
+        // for text attached after composing was always zero (PageItem::new).
+        let actual = answer.measured_len(&served);
         (
             Value::Object(served),
             left_out,
             actual,
             layers_cost + account_cost,
-            beyond,
         )
     };
 
-    let complete = |root: Value,
-                    mut left_out: Vec<LeftOut>,
-                    mut form: Form,
-                    mut used: usize,
-                    beyond: usize| {
+    let complete = |root: Value, mut left_out: Vec<LeftOut>, mut form: Form, mut used: usize| {
         let Value::Object(mut served) = root else {
             unreachable!()
         };
@@ -1426,7 +1408,7 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
             let mut proposed = served.clone();
             layer.write_scalar_into(&mut proposed);
             if (layer.outside_budget || used.saturating_add(layer.cost) <= budget.layers)
-                && answer.measured_len(&proposed) + beyond <= budget.ceiling
+                && answer.measured_len(&proposed) <= budget.ceiling
             {
                 served = proposed;
                 used += layer.cost;
@@ -1446,21 +1428,22 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                     LEFT_OUT_KEY.into(),
                     answer.account(&left_out, candidate).unwrap(),
                 );
-                if answer.measured_len(&proposed) + beyond <= budget.ceiling {
+                if answer.measured_len(&proposed) <= budget.ceiling {
                     served = proposed;
                     form = candidate;
                     break;
                 }
             }
         }
-        let floor = answer.measured_len(&served) + beyond;
-        answer.finish_root(&mut served);
+        let floor = answer.measured_len(&served);
+        let delivery = fixed.or_else(|| answer.finish_root(&mut served));
         let over_budget = (floor > budget.ceiling).then_some(floor);
         if over_budget.is_some() {
             served.insert(OVER_BUDGET_KEY.into(), floor.into());
         }
         Composed {
             served: served.into(),
+            delivery,
             left_out,
             form,
             over_budget,
@@ -1469,9 +1452,9 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
     };
     for k in (0..=fillable).rev() {
         for form in Form::RICHEST_FIRST {
-            let (served, left_out, len, layers_cost, beyond) = attempt(k, form);
+            let (served, left_out, len, layers_cost) = attempt(k, form);
             if len <= budget.ceiling && layers_cost <= budget.layers {
-                return complete(served, left_out, form, layers_cost, beyond);
+                return complete(served, left_out, form, layers_cost);
             }
             // With nothing left out the forms are one and the same answer.
             if left_out.is_empty() {
@@ -1481,8 +1464,8 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
     }
     // Mandatory parts and the minimum account survive a tight layer allowance.
     // A floor that also exceeds the answer ceiling says how big it is.
-    let (served, left_out, _, layers_cost, beyond) = attempt(0, Form::Floor);
-    complete(served, left_out, Form::Floor, layers_cost, beyond)
+    let (served, left_out, _, layers_cost) = attempt(0, Form::Floor);
+    complete(served, left_out, Form::Floor, layers_cost)
 }
 
 #[cfg(test)]

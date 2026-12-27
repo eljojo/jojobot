@@ -44,14 +44,6 @@ pub(super) fn hit_json(
                 if !details_asked && let Some(snippet) = snippet {
                     obj.insert("content".into(), snippet.into());
                 }
-                // Marked, so the answer counts the hits it kept and says it once.
-                if wire::left_out_of(std::iter::once(&**fact), details_asked) > 0 {
-                    obj.insert(wire::OBJECT_LEFT_OUT.into(), 1.into());
-                    obj.insert(
-                        wire::OBJECT_LEFT_OUT_AT.into(),
-                        vec![fact.address().to_string()].into(),
-                    );
-                }
                 obj.insert("parent".into(), entity_ref_json(home));
                 obj.remove("subject");
                 if subject.id != home.id {

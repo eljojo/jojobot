@@ -46,67 +46,57 @@ fn entity_version(version: jojobot_domain::log::claims::EntityHeld) -> Version {
     }
 }
 
-pub(crate) fn mark_read_revisions(
-    mut result: Answer,
-    versions: std::collections::BTreeMap<String, u64>,
-) -> Answer {
-    result.meta.get_or_insert_with(Default::default).0.insert(
-        ENTITY_VERSIONS.into(),
-        serde_json::to_value(versions).expect("read revisions serialize"),
-    );
-    result
-}
-
-/// Revisions carried privately from the native document to the held join.
-const ENTITY_VERSIONS: &str = "jojobot/read-revisions";
-
 /// The key a notice rides under.
 pub(crate) const HELD_CHANGED: &str = "held_changed";
 
-/// An internal mark, consumed before the answer reaches the transport.
-const SEARCH_ANSWER: &str = "jojobot/search-answer";
 /// **The verbs whose answers may collapse**: those that publish `reship`, so a
 /// collapsed answer always has a call that returns it whole.
 const OFFERS_RESHIP: [&str; 3] = ["recall", "search", "list_entities"];
 
 /// Refused searches defer unrelated news just as successful searches do.
 pub(crate) fn search_answer(mut result: Answer) -> Answer {
-    result
-        .meta
-        .get_or_insert_with(Default::default)
-        .0
-        .insert(SEARCH_ANSWER.into(), Value::Bool(true));
+    result.marks.search = true;
     result
 }
 
-#[derive(Default)]
+/// The item boundaries of a recall by handle. The subject and its related
+/// handles are fixed. Every admitted fact adds one address to the prefix.
+#[derive(Debug)]
+pub(crate) struct SubjectRead {
+    pub(crate) names: Vec<crate::seen::Shown>,
+    pub(crate) claims: Vec<Held>,
+}
+
+impl SubjectRead {
+    fn served(&self, count: usize) -> Vec<Held> {
+        self.names
+            .iter()
+            .map(|name| Held::Entity(name.handle.clone()))
+            .chain(self.claims.iter().take(count).cloned())
+            .collect()
+    }
+}
+
+/// Revisions and witnesses stay with the read until the held join. They
+/// never go through transport metadata, even for calls without a session.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct HeldMarks {
+    pub(crate) kept: usize,
+    pub(crate) read: Option<std::sync::Arc<SubjectRead>>,
     search: bool,
     reship: bool,
     collapsible: bool,
-    versions: std::collections::BTreeMap<String, u64>,
+    pub(crate) versions: std::collections::BTreeMap<String, u64>,
     #[cfg(any(test, feature = "testing"))]
     verb: String,
 }
 
 pub(crate) fn native_call_marks(answer: &mut Answer, verb: &str, reship: bool) -> HeldMarks {
-    let versions = answer
-        .meta
-        .as_mut()
-        .and_then(|meta| meta.0.remove(ENTITY_VERSIONS))
-        .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default();
-    let search = answer
-        .meta
-        .as_mut()
-        .and_then(|meta| meta.0.remove(SEARCH_ANSWER))
-        .is_some();
-    if answer.meta.as_ref().is_some_and(|meta| meta.0.is_empty()) {
-        answer.meta = None;
-    }
     HeldMarks {
-        versions,
-        search,
+        kept: answer.marks.kept,
+        read: answer.marks.read.clone(),
+        versions: std::mem::take(&mut answer.marks.versions),
+        search: answer.marks.search,
         reship,
         collapsible: OFFERS_RESHIP.contains(&verb),
         #[cfg(any(test, feature = "testing"))]
@@ -198,6 +188,12 @@ pub(crate) fn claim_address_of(fields: &Map<String, Value>) -> Option<&str> {
         .then_some(address)
 }
 
+fn message_id(fields: &Map<String, Value>) -> Option<&str> {
+    let text = |key: &str| fields.get(key).and_then(Value::as_str);
+    let id = text("id")?;
+    (!id.contains(':') && text("mailbox").is_some() && text("state").is_some()).then_some(id)
+}
+
 /// **Every entity, claim and message an answer names**, in the order the answer
 /// has them. An entity is what [`crate::seen::entities_in`] reads. A claim is an
 /// object with an `address` and the words and provenance of a claim (a receipt
@@ -207,15 +203,10 @@ pub(crate) fn served_in(body: &Value) -> Vec<Held> {
     fn walk(value: &Value, out: &mut Vec<Held>) {
         match value {
             Value::Object(fields) => {
-                let text = |key: &str| fields.get(key).and_then(Value::as_str);
                 if let Some(address) = claim_address_of(fields) {
                     out.push(Held::Claim(address.to_string()));
                 }
-                if let Some(id) = text("id")
-                    && !id.contains(':')
-                    && text("mailbox").is_some()
-                    && text("state").is_some()
-                {
+                if let Some(id) = message_id(fields) {
                     out.push(Held::Message(id.to_string()));
                 }
                 for held in fields.values() {
@@ -280,6 +271,7 @@ fn search_news_scope(results: &Value, served: &[Held], claims: &SearchClaims) ->
 
 /// The store reads needed to render held effects without changing the ledger.
 pub(crate) struct HeldProjection {
+    read: Option<std::sync::Arc<SubjectRead>>,
     search_claims: Option<SearchClaims>,
     reship: bool,
     collapsible: bool,
@@ -294,26 +286,48 @@ pub(crate) struct HeldProjection {
     verb: String,
 }
 
+fn charter_is_shown(body: &Map<String, Value>, bot: &str) -> bool {
+    body.get("objects")
+        .and_then(Value::as_array)
+        .is_some_and(|objects| {
+            objects.iter().any(|object| {
+                object["id"] == bot
+                    && (object["charter_elided"] == false || object["prose"].is_string())
+            })
+        })
+}
+
 impl HeldProjection {
     pub(crate) fn finish(
         self,
-    ) -> (
-        crate::answer::compose::Finish,
-        std::sync::Arc<std::sync::Mutex<Option<HeldDelivery>>>,
-    ) {
-        let receipt = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let retained = receipt.clone();
-        let finish = crate::answer::compose::Finish::new(move |root| {
+        charter: Option<(String, Timestamp)>,
+        remember_names: bool,
+    ) -> crate::answer::compose::Finish {
+        crate::answer::compose::Finish::new(move |root, kept| {
             let mut body = Value::Object(std::mem::take(root));
-            let delivery = self.project(&mut body);
+            let mut delivery = self.project(&mut body, kept);
+            if remember_names && self.read.is_none() {
+                delivery.shown = crate::seen::entities_in(&body);
+            }
             *root = std::mem::take(body.as_object_mut().expect("a finished answer"));
-            *retained.lock().expect("a held delivery is poisoned") = Some(delivery);
-        });
-        (finish, receipt)
+            if let Some((bot, at)) = &charter
+                && charter_is_shown(root, bot)
+            {
+                delivery.charter = Some(*at);
+                if let Some(bar) = root.get_mut("status_bar").and_then(Value::as_object_mut) {
+                    bar.remove("charter_changed");
+                    if bar.is_empty() {
+                        root.remove("status_bar");
+                    }
+                }
+            }
+            delivery
+        })
     }
 
-    fn project(&self, body: &mut Value) -> HeldDelivery {
+    fn project(&self, body: &mut Value, kept: usize) -> HeldDelivery {
         let Self {
+            read,
             search_claims,
             reship,
             collapsible,
@@ -327,7 +341,6 @@ impl HeldProjection {
             #[cfg(any(test, feature = "testing"))]
             verb,
         } = self;
-        let shapes_before_collapse = collapse::shapes_in(body);
         #[cfg(any(test, feature = "testing"))]
         let values_before_collapse = collapse::oracle::values_in(body);
         let results = if search_claims.is_some() {
@@ -335,7 +348,10 @@ impl HeldProjection {
         } else {
             &*body
         };
-        let served = served_in(results);
+        let served = match read {
+            Some(page) => page.served(kept),
+            None => served_in(results),
+        };
         let scope = search_claims
             .as_ref()
             .map(|claims| search_news_scope(results, &served, claims));
@@ -359,18 +375,24 @@ impl HeldProjection {
             .collect();
         // **Decided before the answer is held in turn**: what the session held
         // before this call, at the version it stands at now, is not shipped again.
-        if !*reship && *collapsible {
-            let unchanged = collapse::unchanged(held_before, &served_now);
-            #[cfg(any(test, feature = "testing"))]
-            collapse::oracle::assert_received(body, &unchanged, held_shapes, held_values, verb);
-            collapse::collapse(body, &unchanged, held_shapes);
+        let mut shown = read
+            .as_ref()
+            .map(|page| page.names.clone())
+            .unwrap_or_default();
+        let unchanged = if !*reship && *collapsible {
+            collapse::unchanged(held_before, &served_now)
+        } else {
+            Vec::new()
+        };
+        let coverage = collapse::project(body, &unchanged, held_shapes);
+        for &at in &coverage.hidden {
+            if let Held::Entity(handle) = &coverage.shapes[at].0 {
+                shown.retain(|name| name.handle != *handle);
+            }
         }
-        let received = collapse::received(
-            held_before,
-            held_shapes,
-            &served_now,
-            shapes_before_collapse,
-        );
+        #[cfg(any(test, feature = "testing"))]
+        collapse::oracle::assert_received(&coverage, &values_before_collapse, held_values, verb);
+        let received = collapse::received(held_before, held_shapes, &served_now, coverage.shapes);
         // **A held thing that moved without being served has new text the session
         // was not handed**, whether another session or this one wrote it, so what
         // it had received of it starts again.
@@ -395,6 +417,8 @@ impl HeldProjection {
             body[HELD_CHANGED] = Value::Array(notices);
         }
         HeldDelivery {
+            shown,
+            charter: None,
             versions: moved,
             shapes: received,
             #[cfg(any(test, feature = "testing"))]
@@ -404,7 +428,10 @@ impl HeldProjection {
 }
 
 /// A prepared answer changes the held ledger only when it is delivered.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct HeldDelivery {
+    pub(crate) charter: Option<Timestamp>,
+    shown: Vec<crate::seen::Shown>,
     versions: Vec<(Held, Version)>,
     shapes: Vec<(Held, crate::seen::Shape)>,
     #[cfg(any(test, feature = "testing"))]
@@ -414,6 +441,7 @@ pub(crate) struct HeldDelivery {
 impl HeldDelivery {
     pub(crate) fn acknowledge(self, jojobot: &Jojobot, me: &str) {
         jojobot.registry.note_held(me, self.versions);
+        jojobot.registry.note_names(me, self.shown);
         jojobot.registry.note_shapes(me, self.shapes);
         #[cfg(any(test, feature = "testing"))]
         jojobot.registry.note_values(me, self.values);
@@ -525,6 +553,8 @@ impl Jojobot {
         marks: HeldMarks,
     ) -> HeldProjection {
         let HeldMarks {
+            kept: _,
+            read,
             versions,
             search,
             reship,
@@ -532,7 +562,10 @@ impl Jojobot {
             #[cfg(any(test, feature = "testing"))]
             verb,
         } = marks;
-        let served = served_in(if search { &body["results"] } else { body });
+        let served = match &read {
+            Some(page) => page.served(page.claims.len()),
+            None => served_in(if search { &body["results"] } else { body }),
+        };
         let search_claims = if search {
             Some(self.sample_search_claims(&body["results"], &served).await)
         } else {
@@ -604,6 +637,7 @@ impl Jojobot {
             served_now.push((what, version));
         }
         HeldProjection {
+            read,
             search_claims,
             reship,
             collapsible,
@@ -970,22 +1004,20 @@ mod tests {
             native.meta = result.meta.take();
             let marks = native_call_marks(&mut native, verb, reship);
             result.meta = native.meta.take();
-            let (finish, receipt) = self
+            let finish = self
                 .sample_held_changed(&native.candidates(), caller.sid.as_str(), marks)
                 .await
-                .finish();
-            let body = crate::answer::compose::compose(
+                .finish(None, false);
+            let composed = crate::answer::compose::compose(
                 &native.with_finisher(Some(&finish)),
                 crate::settings::budget(),
                 &Default::default(),
-            )
-            .served;
-            receipt
-                .lock()
-                .expect("a held delivery is poisoned")
-                .take()
-                .expect("the final finish retains its delivery")
+            );
+            composed
+                .delivery
+                .unwrap()
                 .acknowledge(self, caller.sid.as_str());
+            let body = composed.served;
             result.content[at] = ContentBlock::text(body.to_string());
         }
 
@@ -998,7 +1030,7 @@ mod tests {
         ) -> HeldDelivery {
             self.sample_held_changed(body, me, marks)
                 .await
-                .project(body)
+                .project(body, 0)
         }
     }
 
@@ -1737,7 +1769,7 @@ mod tests {
             .sample_held_changed(&candidates, run.as_str(), marks)
             .await;
         let mut trial = selected.clone();
-        let discarded = projection.project(&mut trial);
+        let discarded = projection.project(&mut trial, 0);
         assert!(
             !trial[HELD_CHANGED].to_string().contains(omitted),
             "news outside the selected search scope stays deferred: {trial}"
@@ -1746,7 +1778,7 @@ mod tests {
         drop(discarded);
         let mut delivered = selected.clone();
         projection
-            .project(&mut delivered)
+            .project(&mut delivered, 0)
             .acknowledge(&jojobot, run.as_str());
         let after = jojobot.registry.held_by(run.as_str());
         let version = |held: &Vec<(Held, Version)>, address: &str| {
@@ -1883,7 +1915,7 @@ mod tests {
             .sample_held_changed(&candidates, run.as_str(), HeldMarks::default())
             .await;
         let mut trial = selected.clone();
-        let discarded = projection.project(&mut trial);
+        let discarded = projection.project(&mut trial, 0);
         assert!(
             trial[HELD_CHANGED].as_array().is_some_and(|notices| {
                 notices.iter().any(|notice| {
@@ -1903,7 +1935,7 @@ mod tests {
         assert_eq!(jojobot.registry.held_by(run.as_str()), before);
         drop(discarded);
         let mut delivered = selected.clone();
-        let delivery = projection.project(&mut delivered);
+        let delivery = projection.project(&mut delivered, 0);
         assert_eq!(delivered[HELD_CHANGED], trial[HELD_CHANGED]);
         assert_eq!(jojobot.registry.held_by(run.as_str()), before);
         delivery.acknowledge(&jojobot, run.as_str());
@@ -3144,13 +3176,10 @@ mod tests {
             serde_json::json!({"id": "person:homer", "status": "ok"}),
             Vec::new(),
         );
-        let answer = search_answer(mark_read_revisions(
-            answer,
-            [("person:homer".to_string(), 7)].into(),
-        ));
-        let marks = &answer.meta.as_ref().expect("the seeded marks").0;
-        assert_eq!(marks.len(), 2);
-        assert!(marks.keys().all(|key| key.starts_with("jojobot/")));
+        let mut answer = search_answer(answer);
+        answer.marks.versions.insert("person:homer".into(), 7);
+        assert!(answer.marks.search);
+        assert_eq!(answer.marks.versions["person:homer"], 7);
         let receipt = crate::settings::CALL_BUDGET
             .scope(
                 crate::settings::TokenSaving::on(),

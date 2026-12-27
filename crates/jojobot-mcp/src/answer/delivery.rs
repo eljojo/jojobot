@@ -6,7 +6,7 @@ use std::{
 };
 
 use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::compose::{self, Answer};
 use crate::{
@@ -63,36 +63,22 @@ impl Jojobot {
                 .collect()
         });
         let marks = crate::held::native_call_marks(&mut answer, &call.verb, call.reship);
-        let receipt = if let Some(caller) = caller {
-            let (finish, receipt) = self
-                .sample_held_changed(&answer.candidates(), caller.sid.as_str(), marks)
-                .await
-                .finish();
-            let bot = caller.bot.as_str().to_string();
-            let finish = if answer.charter_read_at.is_some() {
-                finish.then(move |body| {
-                    if charter_is_shown(body, &bot) {
-                        let empty = body
-                            .get_mut("status_bar")
-                            .and_then(Value::as_object_mut)
-                            .is_some_and(|bar| {
-                                bar.remove("charter_changed");
-                                bar.is_empty()
-                            });
-                        if empty {
-                            body.remove("status_bar");
-                        }
-                    }
-                })
+        if let Some(caller) = caller {
+            let charter = answer
+                .charter_read_at
+                .map(|at| (caller.bot.as_str().to_string(), at));
+            let remember = matches!(call.verb.as_str(), "recall" | "list_entities" | "search");
+            let candidates = if answer.marks.read.is_some() {
+                Value::Null
             } else {
-                finish
+                answer.candidates()
             };
+            let finish = self
+                .sample_held_changed(&candidates, caller.sid.as_str(), marks)
+                .await
+                .finish(charter, remember);
             answer = answer.with_finisher(Some(&finish));
-            Some(receipt)
-        } else {
-            None
-        };
-        let charter_read_at = answer.charter_read_at;
+        }
         let mut result = CallToolResult::success(Vec::new());
         result.meta = answer.meta.take();
         let body = if let Some(caller) = caller {
@@ -100,26 +86,6 @@ impl Jojobot {
         } else {
             compose::compose(&answer, crate::settings::budget(), &BTreeSet::new()).served
         };
-        if let Some(caller) = caller {
-            if let Some(at) = charter_read_at
-                && body
-                    .as_object()
-                    .is_some_and(|body| charter_is_shown(body, caller.bot.as_str()))
-            {
-                self.acknowledge_charter(caller, at).await;
-            }
-            if let Some(receipt) = receipt {
-                receipt
-                    .lock()
-                    .expect("a held delivery is poisoned")
-                    .take()
-                    .expect("the final finish retains its delivery")
-                    .acknowledge(self, caller.sid.as_str());
-            }
-            if matches!(call.verb.as_str(), "recall" | "list_entities" | "search") {
-                self.registry.note_shown(caller.sid.as_str(), &body);
-            }
-        }
         result.content = vec![ContentBlock::text(body.to_string())];
         result.into()
     }
@@ -143,7 +109,7 @@ impl Jojobot {
         let selected = Arc::new(Mutex::new(None));
         let output = selected.clone();
         let setting = self.call_budget(Some(caller));
-        match self
+        let (body, delivery) = match self
             .teachings
             .select_contacts(
                 &caller.sid,
@@ -159,7 +125,7 @@ impl Jojobot {
                         compose::compose(&candidate, crate::settings::budget(), &taught)
                     });
                     *output.lock().expect("an answer selection is poisoned") =
-                        Some(composed.served);
+                        Some((composed.served, composed.delivery));
                     composed.kept_domains
                 }),
                 self.clock().now(),
@@ -177,19 +143,16 @@ impl Jojobot {
             Err(error) => {
                 tracing::warn!(%error, "answer teachings could not be recorded");
                 let taught = domains.iter().map(String::as_str).collect();
-                compose::compose(&answer, crate::settings::budget(), &taught).served
+                let chosen = compose::compose(&answer, crate::settings::budget(), &taught);
+                (chosen.served, chosen.delivery)
             }
+        };
+        if let Some(delivery) = delivery {
+            if let Some(at) = delivery.charter {
+                self.acknowledge_charter(caller, at).await;
+            }
+            delivery.acknowledge(self, caller.sid.as_str());
         }
+        body
     }
-}
-
-fn charter_is_shown(body: &Map<String, Value>, bot: &str) -> bool {
-    body.get("objects")
-        .and_then(Value::as_array)
-        .is_some_and(|objects| {
-            objects.iter().any(|object| {
-                object["id"] == bot
-                    && (object["charter_elided"] == false || object["prose"].is_string())
-            })
-        })
 }

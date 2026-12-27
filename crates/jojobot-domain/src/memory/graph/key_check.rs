@@ -15,7 +15,7 @@ use super::*;
 /// lookup. Only a key that lookup does not prove is read out, over the selection
 /// (and over the world when a walk keeps by a key), so a misspelt key costs the
 /// read that names the keys held and a held key costs none.
-pub(super) async fn check_whole_selection(
+pub(super) fn check_whole_selection(
     store: &Reads,
     entities: &[Entity],
     sessions: &[DocScan],
@@ -100,7 +100,7 @@ pub(super) async fn check_whole_selection(
             );
         } else if selected.contains(&entity.id) || walks_by_keys {
             let mut reading = Reading::default();
-            let doc = read_doc(store, entity, &whole, &mut reading).await?;
+            let doc = read_doc(store, entity, &whole, &mut reading)?;
             if let Some(error) = reading.unreadable.remove(&entity.id) {
                 return Err(error);
             }

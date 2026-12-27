@@ -86,11 +86,28 @@ pub(crate) fn fact_json(
     as_of: jiff::civil::Date,
     revised: Option<usize>,
 ) -> serde_json::Value {
+    listed_json(fact, as_of, revised, true)
+}
+
+/// **The record on the wire as a LISTING serves it.**
+///
+/// A listing leads with each record's one-line claim, its address, provenance and
+/// standing. The details are a paragraph of reasons the reader has not asked for,
+/// so they are left out unless the call sent `details: true`, and the answer says
+/// once how many it left out and how to ask ([`details_note`]). A record whose
+/// details are left out is counted by [`Omissions::records`], which the caller adds up.
+pub(crate) fn listed_json(
+    fact: &Fact,
+    as_of: jiff::civil::Date,
+    revised: Option<usize>,
+    details_asked: bool,
+) -> serde_json::Value {
+    #[cfg(test)]
+    let _ = FACT_RENDERS.try_with(|count| count.set(count.get() + 1));
     let mut rendered = serde_json::json!({
         "address": fact.address().to_string(),
         "subject": fact.subject.as_str(),
         "content": fact.content,
-        "details": fact.details,
         "provenance": fact.provenance.as_token(),
         // **Always present, beside its twin.** The two answer different
         // questions — who backs this, and how sure is anyone — and a reader
@@ -134,6 +151,9 @@ pub(crate) fn fact_json(
     // each list is omitted when empty: an empty list on every record is bytes no
     // reader uses (rule 518). The per-write history keeps its empty lists, because
     // there an empty list and an absent key say different things.
+    if details_asked {
+        rendered["details"] = serde_json::json!(fact.details);
+    }
     if !fact.refs.is_empty() {
         rendered["refs"] = fact
             .refs
@@ -209,26 +229,6 @@ pub(crate) fn fact_json(
     rendered
 }
 
-/// **The record on the wire as a LISTING serves it.**
-///
-/// A listing leads with each record's one-line claim, its address, provenance and
-/// standing. The details are a paragraph of reasons the reader has not asked for,
-/// so they are left out unless the call sent `details: true`, and the answer says
-/// once how many it left out and how to ask ([`details_note`]). A record whose
-/// details are left out is counted by [`left_out_of`], which the caller adds up.
-pub(crate) fn listed_json(
-    fact: &Fact,
-    as_of: jiff::civil::Date,
-    revised: Option<usize>,
-    details_asked: bool,
-) -> serde_json::Value {
-    let mut rendered = fact_json(fact, as_of, revised);
-    if !details_asked && let Some(map) = rendered.as_object_mut() {
-        map.remove("details");
-    }
-    rendered
-}
-
 /// **Keep a rendered record's address, missing marker and the keys named**,
 /// and add every key it lost to `left_out`, which the answer names once.
 pub(crate) fn narrow_record(
@@ -246,21 +246,6 @@ pub(crate) fn narrow_record(
             kept
         });
     }
-}
-
-/// **How many of these records a listing without `details` leaves details out
-/// of.** A record with no details leaves nothing out.
-pub(crate) fn left_out_of<'a>(
-    facts: impl IntoIterator<Item = &'a Fact>,
-    details_asked: bool,
-) -> usize {
-    if details_asked {
-        return 0;
-    }
-    facts
-        .into_iter()
-        .filter(|fact| fact.details.is_some())
-        .count()
 }
 
 /// **The line an answer carries once when it left details out.** Eliding is never
@@ -292,35 +277,6 @@ pub(crate) fn details_note(count: usize, addresses: &[String]) -> serde_json::Va
 /// answer after its ceiling is counted, so what it names is bounded.
 pub(crate) const ADDRESSES_NAMED: usize = 20;
 
-/// **The addresses of the records whose details a listing leaves out**, for the
-/// mark that carries them to the answer's line.
-pub(crate) fn addresses_left_out<'a>(
-    facts: impl IntoIterator<Item = &'a Fact>,
-    details_asked: bool,
-) -> Vec<String> {
-    if details_asked {
-        return Vec::new();
-    }
-    facts
-        .into_iter()
-        .filter(|fact| fact.details.is_some())
-        .map(|fact| fact.address().to_string())
-        .collect()
-}
-
-/// The private key beside [`OBJECT_LEFT_OUT`] that names the records it counts.
-pub(crate) const OBJECT_LEFT_OUT_AT: &str = "_details_left_out_at";
-
-/// The private key an object carries from where its records are rendered to
-/// where the answer is finished, so the count of the answer is of the objects it
-/// kept and not of the ones a ceiling cut.
-pub(crate) const OBJECT_LEFT_OUT: &str = "_details_left_out";
-
-/// **The same private key for the record keys a read that named `record_keys`
-/// left out** of an object's records: a list of key names, joined for the
-/// answer's one line.
-pub(crate) const OBJECT_RECORD_KEYS_LEFT_OUT: &str = "_record_keys_left_out";
-
 /// **The line an answer carries once when its records were narrowed to the keys
 /// a call named.**
 pub(crate) fn record_keys_note(left_out: &std::collections::BTreeSet<String>) -> serde_json::Value {
@@ -330,14 +286,6 @@ pub(crate) fn record_keys_note(left_out: &std::collections::BTreeSet<String>) ->
                         name the keys you want in record_keys",
     })
 }
-
-/// **The same private key for prose**: an object that has a page of prose this
-/// answer left out carries it, and the answer counts the kept ones once.
-pub(crate) const OBJECT_PROSE_LEFT_OUT: &str = "_prose_left_out";
-
-/// **The same private key for a page the memory could not be asked about**: the
-/// answer names the handles that carry it, once.
-pub(crate) const OBJECT_PROSE_UNREAD: &str = "_prose_unread";
 
 /// **The line an answer carries once when it left prose out.** Eliding is never
 /// silent: the count and the argument that returns it ride together.
@@ -352,7 +300,7 @@ pub(crate) fn prose_note(count: usize) -> serde_json::Value {
 /// **The line an answer carries once when the memory could not say whether some
 /// pages hold prose.** Those pages are not in the count of `prose_left_out`:
 /// whether they have prose is not known.
-pub(crate) fn prose_unread_note(handles: &[String]) -> serde_json::Value {
+pub(crate) fn prose_unread_note(handles: &std::collections::BTreeSet<String>) -> serde_json::Value {
     serde_json::json!({
         "handles": handles,
         "how_to_ask": "the store could not say whether these pages hold prose; ask again, or \
@@ -360,117 +308,85 @@ pub(crate) fn prose_unread_note(handles: &[String]) -> serde_json::Value {
     })
 }
 
-/// **The keys [`detail_layers`] names** in an answer, so a caller that
-/// says them again over a different prefix can take the ones that no longer hold.
-pub(crate) const DETAIL_NOTE_KEYS: &[&str] = &[
-    "records_narrowed",
-    "details_left_out",
-    "prose_left_out",
-    "prose_unread",
-];
+/// What one selected root (including its kept walk) would leave out.
+/// A page adds the accounts of exactly the rows that fit. No private
+/// metadata contributes to the space charged for the reader's words.
+#[derive(Default, Clone)]
+pub(crate) struct Omissions {
+    pub details: usize,
+    pub named: Vec<String>,
+    pub keys: std::collections::BTreeSet<String>,
+    pub prose: usize,
+    pub unread: std::collections::BTreeSet<String>,
+}
 
-/// **Say once, off the answer as it stands, how many records it left their
-/// details out of, and how many objects it left their prose out of.** The one
-/// home for the counts, the lines and the marks, for every shape an answer
-/// takes: `objects` with the ones they reached (`connected`) and `built_on`,
-/// `results`, and `records`. A count above zero sets `details_left_out`
-/// (`prose_left_out`); none removes it. The record keys a read that named
-/// `record_keys` left out are joined into `records_narrowed` the same way. The
-/// private marks are consumed; a page keeps its raw candidates to count each
-/// trial's selected prefix. The accounts are core layers, so omissions stay visible.
-pub(crate) fn detail_layers(body: &mut serde_json::Value) -> Vec<crate::answer::compose::Layer> {
-    fn visit(
-        object: &mut serde_json::Value,
-        named: &mut Vec<String>,
-        unread: &mut Vec<String>,
-        keys: &mut std::collections::BTreeSet<String>,
-    ) -> (usize, usize) {
-        let Some(map) = object.as_object_mut() else {
-            return (0, 0);
-        };
-        let id = map.get("id").and_then(|id| id.as_str()).map(str::to_string);
-        let narrowed = map.remove(OBJECT_RECORD_KEYS_LEFT_OUT);
-        keys.extend(
-            narrowed
-                .iter()
-                .filter_map(|list| list.as_array())
-                .flatten()
-                .filter_map(|key| key.as_str())
-                .map(str::to_string),
-        );
-        let mut count = |key: &str| {
-            map.remove(key)
-                .and_then(|count| count.as_u64())
-                .unwrap_or(0) as usize
-        };
-        let own = (count(OBJECT_LEFT_OUT), count(OBJECT_PROSE_LEFT_OUT));
-        if count(OBJECT_PROSE_UNREAD) > 0 {
-            unread.extend(id);
-        }
-        let at = map.remove(OBJECT_LEFT_OUT_AT);
-        named.extend(
-            at.as_ref()
-                .and_then(|at| at.as_array())
-                .into_iter()
-                .flatten()
-                .filter_map(|address| address.as_str().map(str::to_string)),
-        );
-        let reached = map
-            .get_mut("connected")
-            .and_then(|connected| connected.as_array_mut())
-            .map_or((0, 0), |all| {
-                all.iter_mut()
-                    .map(|one| visit(one, named, unread, keys))
-                    .fold((0, 0), |(d, p), (a, b)| (d + a, p + b))
-            });
-        (own.0 + reached.0, own.1 + reached.1)
-    }
-    let mut named: Vec<String> = Vec::new();
-    let mut unread: Vec<String> = Vec::new();
-    let mut keys_left_out = std::collections::BTreeSet::new();
-    let (mut left_out, mut prose_left_out) = (0, 0);
-    let mut add = |(details, prose): (usize, usize)| {
-        left_out += details;
-        prose_left_out += prose;
-    };
-    for shape in ["objects", "results", "records"] {
-        if let Some(all) = body.get_mut(shape).and_then(|all| all.as_array_mut()) {
-            for one in all.iter_mut() {
-                add(visit(one, &mut named, &mut unread, &mut keys_left_out));
+impl Omissions {
+    /// Count the whole selection even when only a prefix of addresses is useful.
+    pub fn records<'a>(&mut self, facts: impl Iterator<Item = &'a Fact>, details: bool) {
+        if !details {
+            for fact in facts.filter(|fact| fact.details.is_some()) {
+                self.details += 1;
+                if self.named.len() < ADDRESSES_NAMED {
+                    self.named.push(fact.address().to_string());
+                }
             }
         }
     }
-    if let Some(built_on) = body.get_mut("built_on") {
-        add(visit(built_on, &mut named, &mut unread, &mut keys_left_out));
+
+    pub fn add(&mut self, other: &Self) {
+        self.details += other.details;
+        self.prose += other.prose;
+        self.keys.extend(other.keys.iter().cloned());
+        self.unread.extend(other.unread.iter().cloned());
+        self.named.extend(
+            other
+                .named
+                .iter()
+                .take(ADDRESSES_NAMED - self.named.len())
+                .cloned(),
+        );
     }
-    if let Some(map) = body.as_object_mut() {
-        for key in DETAIL_NOTE_KEYS {
-            map.remove(*key);
+
+    fn notes(&self) -> [(&'static str, Option<serde_json::Value>); 4] {
+        [
+            (
+                "records_narrowed",
+                (!self.keys.is_empty()).then(|| record_keys_note(&self.keys)),
+            ),
+            (
+                "details_left_out",
+                (self.details > 0).then(|| details_note(self.details, &self.named)),
+            ),
+            (
+                "prose_left_out",
+                (self.prose > 0).then(|| prose_note(self.prose)),
+            ),
+            (
+                "prose_unread",
+                (!self.unread.is_empty()).then(|| prose_unread_note(&self.unread)),
+            ),
+        ]
+    }
+
+    /// Fitting may try a shorter prefix in the same frame.
+    pub fn write(&self, frame: &mut serde_json::Map<String, serde_json::Value>) {
+        for (key, note) in self.notes() {
+            if let Some(value) = note {
+                frame.insert(key.into(), value);
+            } else {
+                frame.remove(key);
+            }
         }
     }
-    unread.sort();
-    unread.dedup();
-    [
-        (
-            "records_narrowed",
-            (!keys_left_out.is_empty()).then(|| record_keys_note(&keys_left_out)),
-        ),
-        (
-            "details_left_out",
-            (left_out > 0).then(|| details_note(left_out, &named)),
-        ),
-        (
-            "prose_left_out",
-            (prose_left_out > 0).then(|| prose_note(prose_left_out)),
-        ),
-        (
-            "prose_unread",
-            (!unread.is_empty()).then(|| prose_unread_note(&unread)),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(name, body)| body.map(|body| crate::answer::compose::Layer::core(name, body)))
-    .collect()
+}
+
+impl<'a> std::iter::Sum<&'a Self> for Omissions {
+    fn sum<I: Iterator<Item = &'a Self>>(items: I) -> Self {
+        items.fold(Self::default(), |mut total, item| {
+            total.add(item);
+            total
+        })
+    }
 }
 
 /// **The receipt for a record somebody just wrote**: the same record with the
@@ -678,6 +594,7 @@ pub(crate) fn edge_json(edge: &Edge) -> serde_json::Value {
 #[cfg(test)]
 tokio::task_local! {
     pub(super) static ENTITY_RENDERS: std::cell::Cell<usize>;
+    pub(super) static FACT_RENDERS: std::cell::Cell<usize>;
 }
 
 /// An entity on the wire. `type` is the schema.org-flavored **name** for its

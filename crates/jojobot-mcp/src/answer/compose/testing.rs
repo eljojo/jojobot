@@ -8,7 +8,10 @@ impl Answer {
         mut self,
         finish: impl Fn(&mut Map<String, Value>) + Send + Sync + std::panic::RefUnwindSafe + 'static,
     ) -> Self {
-        self.finish = Some(Finish::new(finish));
+        self.finish = Some(Finish::new(move |body, _| {
+            finish(body);
+            HeldDelivery::default()
+        }));
         self
     }
 }

@@ -24,7 +24,7 @@ use std::hash::{Hash, Hasher};
 
 use serde_json::{Map, Value, json};
 
-use super::{Held, Version, claim_address_of, served_in};
+use super::{Held, Version, claim_address_of};
 use crate::seen::Shape;
 
 /// **The parts a read works out from its own question** (the record filter, the
@@ -162,92 +162,66 @@ fn part_window(key: &str, value: &Value) -> Option<String> {
     Some(window.to_string())
 }
 
-/// **The parts one served object carries, nested things and all.** A part is a
+/// **The parts introduced by one served object.** A part is a
 /// key beyond [`BARE`] on a thing (prose, facts, details, history and the rest),
 /// named with the thing that carries it; a history is named by the key it reads
 /// too. Production never compares values: the version says whether a thing moved,
 /// and the parts say what of it the session was handed.
-fn parts_of(fields: &Map<String, Value>, part: &mut impl FnMut(u64, &str, &Value)) {
+fn own_parts(fields: &Map<String, Value>, owner: &str, part: &mut impl FnMut(u64, &str, &Value)) {
     fn token(owner: &str, key: &str, window: Option<&str>) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (owner, key, window).hash(&mut hasher);
         hasher.finish()
     }
-    fn collect(value: &Value, owner: &str, part: &mut impl FnMut(u64, &str, &Value)) {
-        match value {
-            Value::Object(fields) => {
-                let named = thing_of(fields).map(|(_, _, name)| name);
-                let owner = named.unwrap_or(owner);
-                if named.is_some() {
-                    for (key, inner) in fields {
-                        if BARE.contains(&key.as_str()) {
-                            continue;
-                        }
-                        // **The held block is named by what it lists**: the day it
-                        // stands on and the records. A walk lists no mention, so the
-                        // plain read after it is another part.
-                        let frame = match key.as_str() {
-                            "held" => Some(inner.to_string()),
-                            // A walk that found nothing is a result, not the
-                            // absence of one: it is another part than a walk that
-                            // found a neighbor.
-                            "connected" => Some(says_something(inner).to_string()),
-                            question if FROM_THE_QUESTION.contains(&question) => {
-                                Some(inner.to_string())
-                            }
-                            _ => None,
-                        };
-                        let window = frame.or_else(|| part_window(key, inner));
-                        part(token(owner, key, window.as_deref()), key, inner);
-                        // A read narrowed by `keys` serves some of the fields, so
-                        // each field key is a part of its own (names, never values).
-                        if key == "fields"
-                            && let Some(served) = inner.as_object()
-                        {
-                            for (field, value) in served {
-                                let key = format!("fields.{field}");
-                                part(token(owner, &key, None), &key, value);
-                            }
-                        }
-                    }
-                }
-                fields
-                    .values()
-                    .for_each(|inner| collect(inner, owner, part));
+    for (key, inner) in fields {
+        if BARE.contains(&key.as_str()) {
+            continue;
+        }
+        // **The held block is named by what it lists**: the day it
+        // stands on and the records. A walk lists no mention, so the
+        // plain read after it is another part.
+        let frame = match key.as_str() {
+            "held" => Some(inner.to_string()),
+            // A walk that found nothing is a result, not the
+            // absence of one: it is another part than a walk that
+            // found a neighbor.
+            "connected" => Some(says_something(inner).to_string()),
+            question if FROM_THE_QUESTION.contains(&question) => Some(inner.to_string()),
+            _ => None,
+        };
+        let window = frame.or_else(|| part_window(key, inner));
+        part(token(owner, key, window.as_deref()), key, inner);
+        // A read narrowed by `keys` serves some of the fields, so
+        // each field key is a part of its own (names, never values).
+        if key == "fields"
+            && let Some(served) = inner.as_object()
+        {
+            for (field, value) in served {
+                let key = format!("fields.{field}");
+                part(token(owner, &key, None), &key, value);
             }
-            Value::Array(items) => items.iter().for_each(|item| collect(item, owner, part)),
+        }
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+fn parts_of(fields: &Map<String, Value>, part: &mut impl FnMut(u64, &str, &Value)) {
+    fn subparts(value: &Value, part: &mut impl FnMut(u64, &str, &Value)) {
+        match value {
+            Value::Object(fields) => parts_of(fields, part),
+            Value::Array(items) => items.iter().for_each(|v| subparts(v, part)),
             _ => {}
         }
     }
-    collect(&Value::Object(fields.clone()), "", part);
-}
-
-fn shape_of(fields: &Map<String, Value>) -> Shape {
-    let mut out = Shape::new();
-    parts_of(fields, &mut |token, _, _| {
-        out.insert(token);
-    });
-    out
-}
-
-/// **The fingerprint of every entity and claim an answer names**, once for each
-/// time it names one.
-pub(super) fn shapes_in(body: &Value) -> Vec<(Held, Shape)> {
-    fn walk(value: &Value, out: &mut Vec<(Held, Shape)>) {
-        match value {
-            Value::Object(fields) => {
-                if let Some((what, ..)) = thing_of(fields) {
-                    out.push((what, shape_of(fields)));
-                }
-                fields.values().for_each(|inner| walk(inner, out));
-            }
-            Value::Array(items) => items.iter().for_each(|item| walk(item, out)),
-            _ => {}
-        }
+    if let Some((_, _, name)) = thing_of(fields) {
+        own_parts(fields, name, part);
     }
-    let mut out = Vec::new();
-    walk(body, &mut out);
-    out
+    fields.values().for_each(|v| subparts(v, part));
+}
+
+#[cfg(test)]
+fn shapes_in(body: &Value) -> Vec<(Held, Shape)> {
+    project(&mut body.clone(), &[], &HashMap::new()).shapes
 }
 
 /// **What the session has received of each thing after this answer**: the texts
@@ -280,60 +254,97 @@ pub(super) fn received(
 
 /// **Replace each unchanged thing in `body` with its handle or address**, and say
 /// so once at the top. Returns how many were replaced.
-pub(super) fn collapse(
+#[cfg(test)]
+fn collapse(body: &mut Value, unchanged: &[Held], received: &HashMap<Held, Shape>) -> usize {
+    project(body, unchanged, received).hidden.len()
+}
+
+/// Take the fingerprint before replacing anything. Parents include their
+/// children's parts. If a parent qualifies, its single pointer supersedes
+/// the child pointers. Both the ledger and the short answer use this decision.
+#[derive(Default)]
+pub(super) struct Coverage {
+    pub shapes: Vec<(Held, Shape)>,
+    pub hidden: Vec<usize>,
+}
+
+impl Coverage {
+    /// False means at least one version in this subtree is new to the reader.
+    fn visit(
+        &mut self,
+        value: &mut Value,
+        unchanged: &[Held],
+        received: &HashMap<Held, Shape>,
+        may_hide: bool,
+    ) -> bool {
+        let Value::Object(fields) = value else {
+            let mut whole = true;
+            if let Value::Array(items) = value {
+                for item in items {
+                    whole &= self.visit(item, unchanged, received, may_hide);
+                }
+            }
+            return whole;
+        };
+        let item = thing_of(fields).map(|(what, key, name)| {
+            let mut shape = Shape::new();
+            own_parts(fields, name, &mut |token, _, _| {
+                shape.insert(token);
+            });
+            let at = self.shapes.len();
+            self.shapes.push((what, shape));
+            (at, key, name.to_owned())
+        });
+        let may_hide = may_hide && (item.is_none() || !carries_a_part_no_version_follows(fields));
+        let start = self.hidden.len();
+        // Mail has a delivery state of its own. It cannot hide under a held parent.
+        let mut whole = super::message_id(fields).is_none();
+        for child in fields.values_mut() {
+            whole &= self.visit(child, unchanged, received, may_hide);
+        }
+        if let Some((at, key, name)) = item {
+            let (prefix, nested) = self.shapes.split_at_mut(at + 1);
+            let (what, shape) = &mut prefix[at];
+            for (_, child) in nested {
+                shape.extend(child.iter().copied());
+            }
+            whole &= unchanged.contains(what);
+            // A constant version alone is insufficient. A different window,
+            // details or richer fields must be delivered at least once.
+            if may_hide && whole && received.get(what).is_some_and(|had| shape.is_subset(had)) {
+                fields.clear();
+                fields.insert(key.into(), name.into());
+                fields.insert("held".into(), UNCHANGED.into());
+                self.hidden.truncate(start);
+                self.hidden.push(at);
+            }
+        }
+        whole
+    }
+}
+
+pub(super) fn project(
     body: &mut Value,
     unchanged: &[Held],
     received: &HashMap<Held, Shape>,
-) -> usize {
-    if unchanged.is_empty() {
-        return 0;
-    }
-    let mut count = 0;
-    visit(body, unchanged, received, &mut count);
-    if count > 0
+) -> Coverage {
+    let mut result = Coverage::default();
+    result.visit(body, unchanged, received, !unchanged.is_empty());
+    if !result.hidden.is_empty()
         && let Some(fields) = body.as_object_mut()
     {
         fields.insert(
             COLLAPSED.into(),
             json!({
-                "count": count,
+                "count": result.hidden.len(),
                 "held": UNCHANGED,
                 "reship": "send the same call with reship true to have them whole",
             }),
         );
     }
-    count
+    result
 }
 
-fn visit(
-    value: &mut Value,
-    unchanged: &[Held],
-    received: &HashMap<Held, Shape>,
-    count: &mut usize,
-) {
-    match value {
-        Value::Object(fields) => {
-            if let Some(stub) = stub_of(fields, unchanged, received) {
-                *fields = stub;
-                *count += 1;
-                return;
-            }
-            // A thing carrying such a part is served whole, claims and all.
-            if thing_of(fields).is_some() && carries_a_part_no_version_follows(fields) {
-                return;
-            }
-            for held in fields.values_mut() {
-                visit(held, unchanged, received, count);
-            }
-        }
-        Value::Array(items) => items
-            .iter_mut()
-            .for_each(|item| visit(item, unchanged, received, count)),
-        _ => {}
-    }
-}
-
-/// Whether `fields` carries a part in [`NEVER_WITHHELD`], read.
 fn carries_a_part_no_version_follows(fields: &Map<String, Value>) -> bool {
     NEVER_WITHHELD
         .iter()
@@ -352,37 +363,6 @@ fn says_something(read: &Value) -> bool {
 
 /// The handle or address alone, when `fields` is a thing held unchanged and
 /// everything it carries is held unchanged too.
-fn stub_of(
-    fields: &Map<String, Value>,
-    unchanged: &[Held],
-    received: &HashMap<Held, Shape>,
-) -> Option<Map<String, Value>> {
-    let (what, key, name) = thing_of(fields)?;
-    if !unchanged.contains(&what) {
-        return None;
-    }
-    if carries_a_part_no_version_follows(fields) {
-        return None;
-    }
-    // A text the session never received is delivered, whatever the version says.
-    if !received
-        .get(&what)
-        .is_some_and(|had| shape_of(fields).is_subset(had))
-    {
-        return None;
-    }
-    let carried_whole = fields
-        .values()
-        .flat_map(served_in)
-        .all(|inside| unchanged.contains(&inside));
-    carried_whole.then(|| {
-        let mut stub = Map::new();
-        stub.insert(key.into(), Value::String(name.to_string()));
-        stub.insert("held".into(), Value::String(UNCHANGED.into()));
-        stub
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -36,37 +36,27 @@ pub(crate) fn values_in(body: &Value) -> Vec<(Held, crate::seen::PartValues)> {
     out
 }
 
-/// Test the very objects the production predicate would hide, before hiding them.
+/// Check the exact pointers the fitter chose against an independent
+/// recording of each candidate's values before any replacement.
 pub(crate) fn assert_received(
-    body: &Value,
-    unchanged: &[Held],
-    shapes: &HashMap<Held, Shape>,
+    coverage: &Coverage,
+    before: &[(Held, crate::seen::PartValues)],
     values: &HashMap<Held, crate::seen::PartValues>,
     verb: &str,
 ) {
-    match body {
-        Value::Object(fields) => {
-            if stub_of(fields, unchanged, shapes).is_some() {
-                let (what, _, name) = thing_of(fields).expect("a collapse names its thing");
-                for (token, (part, now)) in part_values(fields) {
-                    assert!(
-                        values
-                            .get(&what)
-                            .and_then(|had| had.get(&token))
-                            .is_some_and(|(_, was)| now.is_subset(was)),
-                        "collapse withheld unseen text: thing={name}, part={part}, verb={verb}"
-                    );
-                }
-                return;
-            }
-            for inner in fields.values() {
-                assert_received(inner, unchanged, shapes, values, verb);
-            }
+    assert_eq!(before.len(), coverage.shapes.len());
+    for &at in &coverage.hidden {
+        let (what, parts) = &before[at];
+        assert_eq!(what, &coverage.shapes[at].0);
+        for (token, (part, now)) in parts {
+            assert!(
+                values
+                    .get(what)
+                    .and_then(|had| had.get(token))
+                    .is_some_and(|(_, was)| now.is_subset(was)),
+                "collapse withheld unseen text: thing={what:?}, part={part}, verb={verb}"
+            );
         }
-        Value::Array(items) => items.iter().for_each(|inner| {
-            assert_received(inner, unchanged, shapes, values, verb);
-        }),
-        _ => {}
     }
 }
 

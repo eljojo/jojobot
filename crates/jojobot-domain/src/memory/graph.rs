@@ -1812,6 +1812,13 @@ pub enum Trace {
 pub const WRITES_SHOWN: usize = 20;
 
 impl History {
+    /// Keep the newest writes oldest-first. The total includes the hidden prefix.
+    fn newest<T>(&self, mut rows: Vec<T>) -> (Vec<T>, usize) {
+        let total = rows.len();
+        rows.drain(..total.saturating_sub(self.most));
+        (rows, total)
+    }
+
     /// This key, with the default window.
     pub fn of(key: &str) -> Self {
         History {
@@ -3576,12 +3583,12 @@ async fn walk_past(
     let keys_here = select.candidates.is_none();
     if !keys_here {
         check_declared(kinds, query, &declarations)?;
-        key_check::check_whole_selection(store, &entities, sessions, &declarations, query).await?;
-    } else if window.is_some() && select.order.is_some() {
+    }
+    if !keys_here || window.is_some() && select.order.is_some() {
         // **A window's selection is asked without its order**, which the heap
         // places afterwards, so the scan's own check never sees the order key.
         // The index proves a held key in one lookup; only a misspelt one is read.
-        key_check::check_whole_selection(store, &entities, sessions, &declarations, query).await?;
+        key_check::check_whole_selection(store, &entities, sessions, &declarations, query)?;
     }
 
     let mut reading = Reading::default();
@@ -3643,7 +3650,7 @@ async fn walk_past(
                 .filter(|entity| chosen.contains(&entity.id))
                 .collect();
             for entity in masked_candidates {
-                let doc = read_doc(store, entity, query, &mut reading).await?;
+                let doc = read_doc(store, entity, query, &mut reading)?;
                 if resolve_keys(
                     kinds,
                     std::slice::from_ref(&doc),
@@ -3718,7 +3725,7 @@ async fn walk_past(
                 .iter()
                 .filter(|entity| query.select.counts_as_left_out(entity))
             {
-                left_out.push(read_doc(store, entity, query, &mut reading).await?);
+                left_out.push(read_doc(store, entity, query, &mut reading)?);
             }
             if !left_out.is_empty() {
                 let counted =
@@ -3836,7 +3843,7 @@ async fn walk_past(
                 continue;
             }
             if wanted.contains(&entity.id) {
-                scanned.push(read_doc(store, entity, query, &mut reading).await?);
+                scanned.push(read_doc(store, entity, query, &mut reading)?);
             } else {
                 scanned.push(DocScan::shell(entity));
             }
@@ -3860,7 +3867,7 @@ async fn walk_past(
                         && linked.as_ref().is_none_or(|(_, near)| near.contains(&e.id))
                 });
                 if let Some(entity) = left.cloned() {
-                    *doc = read_doc(store, &entity, query, &mut reading).await?;
+                    *doc = read_doc(store, &entity, query, &mut reading)?;
                 }
             }
         }
@@ -3884,33 +3891,13 @@ async fn walk_past(
             )
         });
     }
-    for object in &mut found.objects {
-        reading.fill(object);
-    }
-    // **The history is read after the shape is decided**, once per object in
-    // the answer: the walk cannot know which objects it will return, and a read
-    // of every entity's writes would pay for the ones nobody asked about.
-    if let Some(wanted) = &query.history {
+    // Only the selected roots and their walks need evidence. When selection
+    // used shells, wait for the page before reading any of their documents.
+    if !shells_only {
         for object in &mut found.objects {
-            fill_history(store, object, wanted).await?;
+            let readable = !dropped_ids.contains(&object.entity.id);
+            reading.fill(store, object, query.history.as_ref(), readable)?;
         }
-    }
-    // **Read the same way, and for the same reason — but never opt-in.** A
-    // walk that did not ask for facts has none on any object, so this counts
-    // nothing on it either: the signal follows `include.facts` on its own
-    // rather than needing a flag of its own. See [`Object::fact_revisions`].
-    // **How old what each object holds is**, read for every object in the
-    // answer. A store that cannot say, or does not hold the object, leaves it
-    // without an age; a plain read is never refused over one. A read that asks
-    // for the backing is: it declines through `key_written_at`, because an entry
-    // without its instant would read as a card that has none (rule 130).
-    for object in found
-        .objects
-        .iter_mut()
-        .filter(|object| !shells_only && !dropped_ids.contains(&object.entity.id))
-    {
-        fill_revision_counts(store, object).await;
-        fill_ages(store, object).await;
     }
     if let Some(window) = &window {
         let candidates = std::mem::take(&mut found.objects);
@@ -3940,9 +3927,9 @@ async fn walk_past(
         let mut retired = None;
         while let Some((_, at)) = head.pop() {
             passed += 1;
-            let mut object = if shells_only {
+            let object = if shells_only {
                 let wanted = &candidates[at].entity;
-                let mut docs = vec![read_doc(store, wanted, query, &mut reading).await?];
+                let mut docs = vec![read_doc(store, wanted, query, &mut reading)?];
                 // **What replaced a decision is read with it**, as a read of one
                 // decision does: the page holds no other thing.
                 if wanted.kind == super::EntityKind::DECISION {
@@ -3962,7 +3949,7 @@ async fn walk_past(
                     };
                     for id in chain {
                         if let Some(replacer) = entities.iter().find(|e| e.id == id) {
-                            docs.push(read_doc(store, replacer, query, &mut reading).await?);
+                            docs.push(read_doc(store, replacer, query, &mut reading)?);
                         }
                     }
                 }
@@ -3974,13 +3961,11 @@ async fn walk_past(
                 else {
                     continue;
                 };
-                fill_revision_counts(store, &mut object).await;
-                fill_ages(store, &mut object).await;
+                reading.fill(store, &mut object, None, true)?;
                 object
             } else {
                 candidates[at].clone()
             };
-            reading.fill(&mut object);
             let last = room.takes((window.size_of)(&object));
             found.objects.push(object);
             // The object that takes the total past the room is read and kept: it
@@ -4054,17 +4039,53 @@ struct Reading {
 }
 
 impl Reading {
-    fn fill(&self, object: &mut Object) {
-        fill_read_revisions(object, &self.revisions);
-        if let Some(count) = self.facts_held.get(&object.entity.id) {
+    /// Attach evidence once to each object the selection kept. Only a root
+    /// reports the store's count. A neighbour counts the records of its walk.
+    fn fill(
+        &self,
+        store: &Reads,
+        object: &mut Object,
+        history: Option<&History>,
+        readable: bool,
+    ) -> Result<(), MemoryError> {
+        let id = &object.entity.id;
+        object.read_revision = self.revisions.get(id).copied();
+        if object.via.is_none()
+            && let Some(count) = self.facts_held.get(id)
+        {
             object.facts_held = *count;
         }
+        if let Some(wanted) = history {
+            fill_history(store, object, wanted)?;
+        }
+        if readable {
+            // Revisions follow include.facts. A missing age is optional on a
+            // plain read. Backing requires it and refuses via key_written_at.
+            for fact in &object.facts {
+                match store.claim_revisions(&fact.address()) {
+                    Ok(written) => {
+                        object.fact_revisions.insert(fact.id.clone(), written);
+                    }
+                    Err(error) => {
+                        object.revisions_unreadable.get_or_insert(error);
+                    }
+                }
+            }
+            match store.field_ages(&object.entity.id) {
+                Ok(ages) => object.ages = Some(ages),
+                Err(error) => object.ages_unreadable = Some(error),
+            }
+        }
+        for reached in &mut object.connected {
+            self.fill(store, reached, history, readable)?;
+        }
+        Ok(())
     }
 }
 
 /// **One entity's document, read from the store**: its records, its prose when
 /// asked for, and its fields.
-async fn read_doc(
+fn read_doc(
     store: &Reads,
     entity: &Entity,
     query: &GraphQuery,
@@ -4090,81 +4111,53 @@ async fn read_doc(
             return Ok(DocScan::shell(entity));
         }
     };
-    let count = document.facts_held;
-    let facts = document.facts;
-    // The scan carries the folded fields, so a readable scan costs no read of its
-    // own. A failed scan is the one case that asks the store for them: the answer
-    // keeps its fields and names the scan as unreadable.
-    let revision = document.revision;
-    let (scanned, mut fields) = match document.scan {
-        Ok(scanned) => {
-            let fields = scanned
-                .as_ref()
-                .map(|doc| doc.fields.clone())
-                .unwrap_or_default();
-            (scanned, fields)
-        }
+    // Keep the folded fields, including their write order, from the same
+    // scan. Only a failed scan asks for them separately (rule 130).
+    let mut doc = match document.scan {
+        Ok(Some(doc)) => doc,
+        Ok(None) => DocScan::shell(entity),
         Err(error) => {
             reading.unreadable.insert(entity.id.clone(), error);
-            (None, store.fields(&entity.id)?)
+            DocScan {
+                fields: store.fields(&entity.id)?,
+                ..DocScan::shell(entity)
+            }
         }
     };
-    // **Asked of the store, never folded from the records above.** What a thing
-    // holds is decided in the order its keys were written, which the records have
-    // already projected away — so a walk that folded them for itself would answer
-    // with a value the store does not hold.
-    let entity = scanned
-        .as_ref()
-        .and_then(|doc| doc.entity.as_ref())
-        .unwrap_or(entity)
-        .clone();
-    reading.facts_held.insert(entity.id.clone(), count);
-    reading.revisions.insert(entity.id.clone(), revision);
-    let mut field_links = scanned
-        .as_ref()
-        .map(|doc| doc.field_links.clone())
-        .unwrap_or_default();
-    let prose = if query.include.prose {
-        scanned.map(|doc| doc.prose).unwrap_or_default()
-    } else {
-        String::new()
-    };
+    let entity = doc.entity.get_or_insert_with(|| entity.clone());
+    reading
+        .facts_held
+        .insert(entity.id.clone(), document.facts_held);
+    reading
+        .revisions
+        .insert(entity.id.clone(), document.revision);
+    // A folded handle may supply the stub while the records are the survivor's.
+    doc.doc_id = entity.id.to_string();
+    doc.title.clone_from(&entity.name);
+    doc.owner = None;
+    doc.facts = document.facts;
+    if !query.include.prose {
+        doc.prose.clear();
+    }
     // **Who needs this thing is read, never stored**: the things whose `depends_on`
     // holds it now, from the State's links. A thing nothing needs carries no key.
-    if !fields.contains_key(super::readiness::NEEDED_BY) {
+    if !doc.fields.contains_key(super::readiness::NEEDED_BY) {
         let needing = store.needed_by(&entity.id);
         if !needing.is_empty() {
-            fields.insert(
+            doc.fields.insert(
                 super::readiness::NEEDED_BY.to_string(),
                 super::readiness::needed_by_words(&needing),
             );
         }
     }
     for key in query.masked.get(&entity.id).into_iter().flatten() {
-        fields.remove(key);
-        field_links.remove(key);
+        doc.fields.remove(key);
+        doc.field_links.remove(key);
     }
     // **The claims this thing cannot serve are named, not dropped.** A read that
     // asks for the records says so, and the store is what knows which are left.
-    let unmapped = store.unmapped_claims(&entity.id);
-    Ok(DocScan {
-        doc_id: entity.id.to_string(),
-        title: entity.name.clone(),
-        prose,
-        facts,
-        fields,
-        field_links,
-        entity: Some(entity.clone()),
-        owner: None,
-        unmapped,
-    })
-}
-
-fn fill_read_revisions(object: &mut Object, versions: &BTreeMap<EntityId, u64>) {
-    object.read_revision = versions.get(&object.entity.id).cloned();
-    for reached in &mut object.connected {
-        fill_read_revisions(reached, versions);
-    }
+    doc.unmapped = store.unmapped_claims(&entity.id);
+    Ok(doc)
 }
 
 /// Count what sits under each selected object and under the subject named, the
@@ -4193,46 +4186,6 @@ fn fill_children(
     })
 }
 
-/// Attach, to an object and everything it reached, when the store took in what
-/// it holds. See [`Object::ages`].
-fn fill_ages<'a>(
-    store: &'a Reads,
-    object: &'a mut Object,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
-    Box::pin(async move {
-        match store.field_ages(&object.entity.id) {
-            Ok(ages) => object.ages = Some(ages),
-            Err(error) => object.ages_unreadable = Some(error),
-        }
-        for reached in &mut object.connected {
-            fill_ages(store, reached).await;
-        }
-    })
-}
-
-/// Attach, to every fact on an object and everything it reached, how many
-/// times that claim has been written. See [`Object::fact_revisions`].
-fn fill_revision_counts<'a>(
-    store: &'a Reads,
-    object: &'a mut Object,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
-    Box::pin(async move {
-        for fact in &object.facts {
-            match store.claim_revisions(&fact.address()) {
-                Ok(written) => {
-                    object.fact_revisions.insert(fact.id.clone(), written);
-                }
-                Err(error) => {
-                    object.revisions_unreadable.get_or_insert(error);
-                }
-            }
-        }
-        for reached in &mut object.connected {
-            fill_revision_counts(store, reached).await;
-        }
-    })
-}
-
 /// Attach the writes the query asked for to an object and to everything it
 /// reached.
 ///
@@ -4244,78 +4197,52 @@ fn fill_revision_counts<'a>(
 /// **A record is asked of the one object it is filed under.** Its address names
 /// one claim on one thing; hanging that chain on every object of a walk would
 /// report one thing's writes under handles that never carried them.
-fn fill_history<'a>(
-    store: &'a Reads,
-    object: &'a mut Object,
-    wanted: &'a History,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), MemoryError>> + Send + 'a>> {
-    Box::pin(async move {
-        match &wanted.of {
-            // A run is not in the memory store: its history is the session
-            // port's, and the verb that holds both fills it.
-            Trace::Key(_) if object.entity.kind == super::EntityKind::SESSION => {}
-            // **A week of usage is computed when it is read and nobody writes
-            // it**, so it holds no writes and the store is not asked: it holds
-            // no row for the handle. The answer is the empty history, which the
-            // verb that renders it explains.
-            Trace::Key(key) if object.entity.kind == super::EntityKind::USAGE => {
-                object.history = Some(KeyHistory {
-                    key: key.clone(),
-                    writes: Vec::new(),
-                    total: 0,
-                });
-            }
-            Trace::Key(key) => {
-                let mut writes = store.history(&object.entity.id, key)?;
-                let total = writes.len();
-                // **The window is cut from the old end, and the answer keeps
-                // its order.** A caller reading a capped history reads the
-                // newest writes oldest-first, which is the same shape a short
-                // history has — so nothing has to be read differently because
-                // it was cut.
-                if total > wanted.most {
-                    writes.drain(..total - wanted.most);
-                }
-                object.history = Some(KeyHistory {
-                    key: key.clone(),
-                    writes,
-                    total,
-                });
-            }
-            Trace::Record(address) if address.home == object.entity.id => {
-                let mut writes = store.claim_history(address)?;
-                let total = writes.len();
-                if total > wanted.most {
-                    writes.drain(..total - wanted.most);
-                }
-                object.record_history = Some(ClaimHistory {
-                    record: address.clone(),
-                    writes,
-                    total,
-                });
-            }
-            Trace::Record(_) => {}
-            Trace::Entity(id) if *id == object.entity.id => {
-                let mut versions = store.entity_history(id)?;
-                let total = versions.len();
-                let folded_in = versions.iter().any(|version| version.thing != *id);
-                if total > wanted.most {
-                    versions.drain(..total - wanted.most);
-                }
-                object.entity_history = Some(EntityHistory {
-                    entity: id.clone(),
-                    versions,
-                    total,
-                    folded_in,
-                });
-            }
-            Trace::Entity(_) => {}
+fn fill_history(store: &Reads, object: &mut Object, wanted: &History) -> Result<(), MemoryError> {
+    match &wanted.of {
+        // A run is not in the memory store: its history is the session
+        // port's, and the verb that holds both fills it.
+        Trace::Key(_) if object.entity.kind == super::EntityKind::SESSION => {}
+        // **A week of usage is computed when it is read and nobody writes
+        // it**, so it holds no writes and the store is not asked: it holds
+        // no row for the handle. The answer is the empty history, which the
+        // verb that renders it explains.
+        Trace::Key(key) => {
+            let rows = if object.entity.kind == super::EntityKind::USAGE {
+                Vec::new()
+            } else {
+                store.history(&object.entity.id, key)?
+            };
+            let (writes, total) = wanted.newest(rows);
+            object.history = Some(KeyHistory {
+                key: key.clone(),
+                writes,
+                total,
+            });
         }
-        for reached in &mut object.connected {
-            fill_history(store, reached, wanted).await?;
+        Trace::Record(address) if address.home == object.entity.id => {
+            let (writes, total) = wanted.newest(store.claim_history(address)?);
+            object.record_history = Some(ClaimHistory {
+                record: address.clone(),
+                writes,
+                total,
+            });
         }
-        Ok(())
-    })
+        Trace::Record(_) => {}
+        Trace::Entity(id) if *id == object.entity.id => {
+            let versions = store.entity_history(id)?;
+            // The merge may lie outside the requested window.
+            let folded_in = versions.iter().any(|version| version.thing != *id);
+            let (versions, total) = wanted.newest(versions);
+            object.entity_history = Some(EntityHistory {
+                entity: id.clone(),
+                versions,
+                total,
+                folded_in,
+            });
+        }
+        Trace::Entity(_) => {}
+    }
+    Ok(())
 }
 
 mod key_check;

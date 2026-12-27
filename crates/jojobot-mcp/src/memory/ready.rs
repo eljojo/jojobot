@@ -219,21 +219,13 @@ fn fit_objects(body: &mut serde_json::Value, measure: &dyn Fn(&serde_json::Value
             }
             object
         };
-        let fits = |kept: usize| {
-            let object = render(kept);
-            let within_own_room =
-                kept == 1 || crate::answer::served_len(&object["blocked_by"]) <= BLOCKED_BY_ROOM;
+        *object = crate::answer::compose::fit_rows(blockers.len(), 1, render, |row| {
+            let within_own_room = row["blocked_by"].as_array().unwrap().len() <= 1
+                || crate::answer::served_len(&row["blocked_by"]) <= BLOCKED_BY_ROOM;
             let mut trial = body.clone();
-            trial["objects"] = serde_json::json!([object]);
+            trial["objects"] = serde_json::json!([row]);
             within_own_room && measure(&trial) + reserve <= budget().ceiling
-        };
-        let kept = if fits(blockers.len()) {
-            blockers.len()
-        } else {
-            let more = (2..=blockers.len()).take_while(|&count| fits(count));
-            blockers.len().min(1) + more.count()
-        };
-        *object = render(kept);
+        });
     }
     body["objects"] = objects.into();
 }

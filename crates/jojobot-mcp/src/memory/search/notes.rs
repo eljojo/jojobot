@@ -6,7 +6,7 @@ pub use jojobot_query_api::words::not_listed_note;
 
 pub(super) struct SearchPage {
     pub page: crate::answer::compose::Page,
-    pub rendered: Vec<serde_json::Value>,
+    pub omitted: Vec<wire::Omissions>,
     pub fallbacks: Vec<bool>,
     pub hits: Vec<Hit>,
 }
@@ -91,7 +91,7 @@ pub(super) fn selection(
         .is_some_and(|value| !value.is_null());
     let SearchPage {
         page,
-        rendered,
+        omitted,
         fallbacks,
         hits,
     } = source;
@@ -108,13 +108,10 @@ pub(super) fn selection(
                     fallbacks[..count].iter().filter(|yes| **yes).count().into(),
                 );
             }
-            let mut details = serde_json::json!({"results": rendered[..count]});
-            for key in wire::DETAIL_NOTE_KEYS {
-                frame.remove(*key);
-            }
-            for layer in wire::detail_layers(&mut details) {
-                layer.write_scalar_into(frame);
-            }
+            omitted[..count]
+                .iter()
+                .sum::<wire::Omissions>()
+                .write(frame);
             // The continuation counts the rank prefix even when sections are grouped.
             let grouped: Vec<_> = grouped_order(&hits[..count])
                 .into_iter()
