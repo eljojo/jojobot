@@ -2053,14 +2053,15 @@ async fn s7_entity_receipt_repeated_bulk_review_keeps_only_the_bulk_core() {
     );
 }
 
-/// A search that writes the reader's charter while the answer waits on it.
-struct WritesACharter {
+/// A search that writes the page of one thing while the answer waits on it.
+struct WritesMeanwhile {
     writes: jojobot_domain::log::claims::Writes,
+    to: &'static str,
     wrote_at: std::sync::Mutex<Option<jiff::Timestamp>>,
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::memory::search::Search for WritesACharter {
+impl jojobot_domain::memory::search::Search for WritesMeanwhile {
     async fn related(
         &self,
         _: &jojobot_domain::memory::EntityId,
@@ -2069,7 +2070,7 @@ impl jojobot_domain::memory::search::Search for WritesACharter {
         *self.wrote_at.lock().unwrap() = Some(jiff::Timestamp::now());
         self.writes
             .set_prose(
-                &jojobot_domain::memory::EntityId("bot:otto".into()),
+                &jojobot_domain::memory::EntityId(self.to.into()),
                 "Newer words.",
                 None,
             )
@@ -2103,8 +2104,9 @@ impl jojobot_domain::memory::search::Search for WritesACharter {
 #[tokio::test]
 async fn a_charter_written_during_its_read_is_newer_than_the_read() {
     let world = crate::harness::Served::bare();
-    let search = Arc::new(WritesACharter {
+    let search = Arc::new(WritesMeanwhile {
         writes: world.writes.clone(),
+        to: "bot:otto",
         wrote_at: None.into(),
     });
     let handler = crate::Jojobot::new(
@@ -2127,4 +2129,42 @@ async fn a_charter_written_during_its_read_is_newer_than_the_read() {
         read_at <= wrote_at,
         "read at {read_at}, written at {wrote_at}"
     );
+}
+
+/// **What an answer shows is held as the answer read it.** The answer walks from Alpha to Homer
+/// and Marge, and while it waits on its last part somebody writes Homer's page. The next answer
+/// names Homer, whom the reader was shown as he was before, and not Marge, who did not change.
+#[tokio::test]
+async fn a_change_that_lands_while_a_walk_is_answered_is_told_next_and_alone() {
+    let world = crate::harness::Served::bare();
+    let plain = crate::harness::handler_on(&world);
+    for who in ["person:homer", "person:marge"] {
+        let link = json!({"shape": "connection", "object": "thing:alpha"});
+        capture_ok(&plain, with_args(capture_args(who, "knows it"), link)).await;
+    }
+    let search = Arc::new(WritesMeanwhile {
+        writes: world.writes.clone(),
+        to: "person:homer",
+        wrote_at: None.into(),
+    });
+    let handler = crate::Jojobot::new(
+        world.ports(),
+        search,
+        world.mail.clone(),
+        world.teachings(),
+        crate::harness::seeded_registry(),
+    );
+    let reader = crate::mailboxes::testing::owning(&handler, "otto").await;
+    let walk = json!({"sid": reader, "subject": "thing:alpha", "follow": {"direction": "in"}});
+    let walked = served(&handler, "recall", walk).await;
+    let reached = walked["objects"][0]["connected"].as_array().map(Vec::len);
+    assert_eq!(reached, Some(2), "{walked}");
+    let next = served(&handler, "recall", json!({"sid": reader, "kind": "bot"})).await;
+    let told: Vec<&Value> = next["held_changed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|news| &news["handle"])
+        .collect();
+    assert_eq!(told, ["person:homer"], "{next}");
 }

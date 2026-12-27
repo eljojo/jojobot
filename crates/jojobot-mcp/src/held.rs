@@ -31,6 +31,7 @@ mod room_harness;
 
 use crate::seen::{Held, Version};
 use jiff::Timestamp;
+use jojobot_domain::log::claims::State;
 use jojobot_domain::mailbox::{MessageEvent, MessageEventKind, MessageId, MessageState};
 use jojobot_domain::memory::FactAddress;
 use serde_json::{Map, Value};
@@ -77,7 +78,7 @@ impl SubjectRead {
     }
 }
 
-/// Revisions and witnesses stay with the read until the held join. They
+/// What the answer was read from and its witnesses stay with the read until the held join. They
 /// never go through transport metadata, even for calls without a session.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct HeldMarks {
@@ -86,7 +87,8 @@ pub(crate) struct HeldMarks {
     search: bool,
     reship: bool,
     collapsible: bool,
-    pub(crate) versions: std::collections::BTreeMap<String, u64>,
+    /// The memory as the answer read it: what it shows is held as it stood there.
+    pub(crate) read_from: Option<std::sync::Arc<State>>,
     #[cfg(any(test, feature = "testing"))]
     verb: String,
 }
@@ -95,7 +97,7 @@ pub(crate) fn native_call_marks(answer: &mut Answer, verb: &str, reship: bool) -
     HeldMarks {
         kept: answer.marks.kept,
         read: answer.marks.read.clone(),
-        versions: std::mem::take(&mut answer.marks.versions),
+        read_from: answer.marks.read_from.take(),
         search: answer.marks.search,
         reship,
         collapsible: OFFERS_RESHIP.contains(&verb),
@@ -516,28 +518,39 @@ impl Jojobot {
         }
     }
 
-    /// **How a held thing stands now**, or `None` when it cannot be read (a
-    /// thing that is gone, a store that cannot answer): a version nobody can read
-    /// is no change. A message stands as `messages` read it.
-    pub(crate) fn version_of(&self, what: &Held, messages: &HeldMessages) -> Option<Version> {
+    /// **How a held thing stands**, in the memory an answer was read from or, without one, now.
+    /// `None` when it cannot be read (a thing that is gone, a store that cannot answer): a
+    /// version nobody can read is no change. A message stands as `messages` read it.
+    pub(crate) fn version_of(
+        &self,
+        what: &Held,
+        read_from: Option<&State>,
+        messages: &HeldMessages,
+    ) -> Option<Version> {
         match what {
-            Held::Entity(handle) => self
-                .reads
-                .entity_held(&EntityId(handle.clone()))
-                .inspect_err(|error| unread(what, error))
-                .ok()
-                .map(entity_version),
-            Held::Claim(address) => self
-                .reads
-                .claim_held(&FactAddress::parse(address).ok()?)
-                .inspect_err(|error| unread(what, error))
-                .ok()
-                .map(|version| Version::Claim {
+            Held::Entity(handle) => {
+                let entity = EntityId(handle.clone());
+                let version = match read_from {
+                    Some(state) => state.entity_held(&entity),
+                    None => self.reads.entity_held(&entity),
+                };
+                let version = version.inspect_err(|error| unread(what, error)).ok()?;
+                Some(entity_version(version))
+            }
+            Held::Claim(address) => {
+                let address = FactAddress::parse(address).ok()?;
+                let version = match read_from {
+                    Some(state) => state.claim_held(&address),
+                    None => self.reads.claim_held(&address),
+                };
+                let version = version.inspect_err(|error| unread(what, error)).ok()?;
+                Some(Version::Claim {
                     writes: version.writes,
                     status: version.status,
                     source: version.source,
                     around: version.around,
-                }),
+                })
+            }
             Held::Message(id) => {
                 let state = messages.0.get(id)?;
                 Some(Version::Message(format!("{state:?}").to_lowercase()))
@@ -560,7 +573,7 @@ impl Jojobot {
             unchanged.retain(|what| {
                 let now = held
                     .get(what)
-                    .and_then(|_| self.version_of(what, &HeldMessages::default()));
+                    .and_then(|_| self.version_of(what, None, &HeldMessages::default()));
                 now.is_some() && now.as_ref() == held.get(what)
             });
             crate::answer::served_len(&collapse::handed(thing, &unchanged, &shapes))
@@ -577,7 +590,7 @@ impl Jojobot {
         let HeldMarks {
             kept: _,
             read,
-            versions,
+            read_from,
             search,
             reship,
             collapsible,
@@ -608,15 +621,7 @@ impl Jojobot {
         let mut current = std::collections::HashMap::new();
         for what in held.iter().map(|(what, _)| what).chain(served.iter()) {
             if !current.contains_key(what) {
-                let version = match what {
-                    Held::Entity(handle) if versions.contains_key(handle) => self
-                        .reads
-                        .entity_held_at(&EntityId(handle.clone()), versions[handle])
-                        .inspect_err(|error| unread(what, error))
-                        .ok()
-                        .map(|version| version.map_or(Version::EntityStale, entity_version)),
-                    _ => self.version_of(what, &messages),
-                };
+                let version = self.version_of(what, read_from.as_deref(), &messages);
                 current.insert(what.clone(), version);
             }
         }
@@ -711,9 +716,6 @@ impl Jojobot {
     /// **What another session did to a held thing since it was served.**
     async fn what_changed(&self, what: &Held, was: &Version, now: &Version, me: &str) -> Changed {
         match (what, was, now) {
-            (Held::Entity(handle), Version::EntityStale, _) => {
-                self.entity_changed(handle, None, me).await
-            }
             (Held::Entity(handle), Version::Entity { own: since, .. }, _) => {
                 self.entity_changed(handle, *since, me).await
             }
@@ -1198,10 +1200,11 @@ mod tests {
                 &jojobot.call_context(Some(&reader), "recall", false),
             )
             .await;
+        // Both answers show Alpha as it was before Beta's write, so the second hands over nothing new.
+        let again = body_in(&queued);
         assert_eq!(
-            body_in(&queued)["objects"][0]["fields"]["status"],
-            "next",
-            "a raced version cannot collapse another queued document"
+            again["objects"][0]["held"], "unchanged since served",
+            "{again}"
         );
         capture_ok(
             &jojobot,
@@ -2137,7 +2140,7 @@ mod tests {
 
     /// The moment of the newest write about a thing, as a version holds it.
     async fn newest(jojobot: &Jojobot, handle: &str) -> Option<Timestamp> {
-        match jojobot.version_of(&Held::Entity(handle.into()), &HeldMessages::default()) {
+        match jojobot.version_of(&Held::Entity(handle.into()), None, &HeldMessages::default()) {
             Some(Version::Entity { own, .. }) => own,
             other => panic!("an entity has an entity version: {other:?}"),
         }
@@ -2188,7 +2191,7 @@ mod tests {
     /// How a held thing stands now, as the held pass reads it.
     async fn version(jojobot: &Jojobot, handle: &str) -> Version {
         jojobot
-            .version_of(&Held::Entity(handle.into()), &HeldMessages::default())
+            .version_of(&Held::Entity(handle.into()), None, &HeldMessages::default())
             .expect("a written thing has a version")
     }
 
@@ -2364,7 +2367,7 @@ mod tests {
         let held = Held::Claim(derived);
         let version = || async {
             jojobot
-                .version_of(&held, &HeldMessages::default())
+                .version_of(&held, None, &HeldMessages::default())
                 .expect("a written claim has a version")
         };
         let before = version().await;
@@ -2402,7 +2405,7 @@ mod tests {
         let held = Held::Entity("project:atlas".into());
         let version = || async {
             jojobot
-                .version_of(&held, &HeldMessages::default())
+                .version_of(&held, None, &HeldMessages::default())
                 .expect("a written project has a version")
         };
         let before = version().await;
@@ -2604,7 +2607,7 @@ mod tests {
             async move {
                 let before = State::listings_examined();
                 jojobot
-                    .version_of(&Held::Entity(handle.into()), &HeldMessages::default())
+                    .version_of(&Held::Entity(handle.into()), None, &HeldMessages::default())
                     .expect("a version");
                 State::listings_examined() - before
             }
@@ -2620,7 +2623,7 @@ mod tests {
         for handle in ["project:atlas", "project:sigma"] {
             let before = State::listings_examined();
             jojobot
-                .version_of(&Held::Entity(handle.into()), &carrier)
+                .version_of(&Held::Entity(handle.into()), None, &carrier)
                 .expect("a version");
             cost.push(State::listings_examined() - before);
         }
@@ -3085,9 +3088,9 @@ mod tests {
             Vec::new(),
         );
         let mut answer = search_answer(answer);
-        answer.marks.versions.insert("person:homer".into(), 7);
+        answer.marks.read_from = Some(Default::default());
         assert!(answer.marks.search);
-        assert_eq!(answer.marks.versions["person:homer"], 7);
+        assert!(answer.marks.read_from.is_some());
         let receipt = crate::settings::CALL_BUDGET
             .scope(
                 crate::settings::TokenSaving::on(),

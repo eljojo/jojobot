@@ -20,54 +20,53 @@ pub struct ClaimHeld {
 }
 
 impl Reads {
-    /// A keyed version read does not build a claim's history or its home.
     pub fn claim_held(&self, address: &FactAddress) -> Result<ClaimHeld, MemoryError> {
         self.named("claim_held")?;
-        let (mut version, sources) = self.at(|state| -> Result<_, MemoryError> {
-            let id = record_in(state, address)?;
-            let held = &state.records[&id];
-            let source = held
-                .claim
-                .derived_from
-                .as_ref()
-                .and_then(|id| state.records.get(id))
-                .map(|held| (held.history.len(), held.claim.status.as_token().into()));
-            let mut sources = BTreeSet::new();
-            if let Some(mut fact) = state.fact(&id).filter(|fact| fact.address() == *address) {
-                fact = rendered_facts(state, vec![fact])?.remove(0);
-                let kinds = state.kind_set();
-                sources.extend(fact.field_links.values().flatten().cloned());
-                sources.extend(fact.refs);
-                sources.extend(fact.edge.map(|edge| edge.object));
-                for value in fact.fields.values() {
-                    sources.extend(memory::handles_in_value(&kinds, value));
-                }
-                let (words, note) =
-                    mention::followable_words(&kinds, &fact.content, fact.details.as_deref());
-                sources.extend(words.into_iter().chain(note).map(|(_, handle)| handle));
-            }
-            Ok((
-                ClaimHeld {
-                    writes: held.history.len(),
-                    status: held.claim.status.as_token().into(),
-                    source,
-                    around: None,
-                },
-                sources,
-            ))
-        })??;
-        for source in sources {
-            if let Ok(newest) =
-                self.served(&source, |state, object, _| Ok(state.newest_change(object)))
-            {
-                version.around = version.around.max(newest);
-            }
-        }
-        Ok(version)
+        self.at(|state| state.claim_held(address))?
     }
 }
 
 impl State {
+    /// A keyed version read does not build a claim's history or its home.
+    pub fn claim_held(&self, address: &FactAddress) -> Result<ClaimHeld, MemoryError> {
+        let id = record_in(self, address)?;
+        let held = &self.records[&id];
+        let source = held
+            .claim
+            .derived_from
+            .as_ref()
+            .and_then(|id| self.records.get(id))
+            .map(|held| (held.history.len(), held.claim.status.as_token().into()));
+        let mut sources = BTreeSet::new();
+        if let Some(mut fact) = self.fact(&id).filter(|fact| fact.address() == *address) {
+            fact = rendered_facts(self, vec![fact])?.remove(0);
+            let kinds = self.kind_set();
+            sources.extend(fact.field_links.values().flatten().cloned());
+            sources.extend(fact.refs);
+            sources.extend(fact.edge.map(|edge| edge.object));
+            for value in fact.fields.values() {
+                sources.extend(memory::handles_in_value(&kinds, value));
+            }
+            let (words, note) =
+                mention::followable_words(&kinds, &fact.content, fact.details.as_deref());
+            sources.extend(words.into_iter().chain(note).map(|(_, handle)| handle));
+        }
+        let newest = |source| {
+            Reads::served_from(self, &source, |state, object, _| {
+                Ok(state.newest_change(object))
+            })
+        };
+        Ok(ClaimHeld {
+            writes: held.history.len(),
+            status: held.claim.status.as_token().into(),
+            source,
+            around: sources
+                .into_iter()
+                .filter_map(|source| newest(source).ok()?)
+                .max(),
+        })
+    }
+
     /// Dependencies need identities, not a second projection of the claims.
     /// List links are watched at every status, as the list's rendered records are.
     fn held_sources(&self, object: &ObjectId) -> BTreeSet<EntityId> {

@@ -63,9 +63,6 @@ pub(crate) enum Held {
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub(crate) enum Version {
-    /// A document was served, but a concurrent write prevented proving its version.
-    /// It remains tracked and cannot collapse.
-    EntityStale,
     /// `own` is the moment the store took in the newest write about the thing:
     /// its fields, its records of any status and its own row. `None` for a thing
     /// nobody has written to. `around` is the newest such moment of anything the

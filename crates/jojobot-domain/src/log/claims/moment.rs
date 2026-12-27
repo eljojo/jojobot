@@ -90,11 +90,6 @@ impl Moment {
         self.held.view()
     }
 
-    /// Which state of the memory this is; it moves with every write.
-    pub fn revision(&self) -> u64 {
-        self.read_revision
-    }
-
     pub fn declared(&self) -> &[DeclaredType] {
         &self.declared
     }

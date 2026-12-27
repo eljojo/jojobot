@@ -513,21 +513,6 @@ impl Reads {
         })
     }
 
-    /// A changed image cannot acknowledge the document read before it.
-    pub fn entity_held_at(
-        &self,
-        entity: &EntityId,
-        revision: u64,
-    ) -> Result<Option<EntityHeld>, MemoryError> {
-        self.at(|state| {
-            if state.read_revision == revision {
-                state.entity_held(entity).map(Some)
-            } else {
-                Ok(None)
-            }
-        })?
-    }
-
     /// The complete entity version, from one State position.
     pub fn entity_held(&self, entity: &EntityId) -> Result<EntityHeld, MemoryError> {
         self.at(|state| state.entity_held(entity))?

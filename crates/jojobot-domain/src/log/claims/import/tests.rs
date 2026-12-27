@@ -919,9 +919,6 @@ fn a_933_imported_log_replays_without_adding_merge_versions() {
                 writes,
             } => {
                 // The apply path before live merge versions were added.
-                // The snapshot revision still counts this event, whose old
-                // merge path bypasses apply_at.
-                before_versions.read_revision += 1;
                 before_versions.merge(
                     folded,
                     survivor,
@@ -940,11 +937,6 @@ fn a_933_imported_log_replays_without_adding_merge_versions() {
         }
     }
     let replayed = State::replay(&events);
-    assert_eq!(
-        (replayed.read_revision, before_versions.read_revision),
-        (events.len() as u64, events.len() as u64),
-        "both interpreters apply every imported event"
-    );
     assert_eq!(
         replayed, before_versions,
         "the stored log keeps its meaning"

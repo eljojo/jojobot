@@ -1,6 +1,9 @@
 //! **One thing by its name**, whole, with the standing decisions of a thread in front of it
 //! and the writes behind it.
 
+use std::sync::Arc;
+
+use jojobot_domain::log::claims::State;
 use jojobot_domain::memory::{Damaged, FactStatus};
 use serde_json::{Map, Value, json};
 
@@ -27,13 +30,11 @@ impl Jojobot {
 
     /// An answer whose things are credited as this moment showed them.
     pub(super) fn answered(&self, show: &Show<'_>, parts: Parts) -> Answer {
-        let revision = show.now.revision();
         // A bot that was handed its own charter knows it, under whichever name it asked.
         let read_its_charter = [show.args.charter, show.args.prose].contains(&Some(true))
             && show.asker.is_some_and(|asker| parts.shown.contains(asker));
-        let versions = parts.shown.into_iter().map(|id| (id.0, revision)).collect();
         let mut answer = Answer::new(parts.core.into(), parts.layers).with_notes(parts.notes);
-        answer.marks.versions = versions;
+        answer.marks.read_from = Some(Arc::new(State::clone(show.now)));
         answer.charter_read_at = read_its_charter.then(|| show.now.at());
         answer
     }
