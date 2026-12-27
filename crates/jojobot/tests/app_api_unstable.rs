@@ -1995,3 +1995,40 @@ async fn unstable_an_ungranted_call_is_judged_on_the_grant_or_the_input_by_opera
     }
     assert_eq!(held(&served).await, before, "nothing was written");
 }
+
+/// **A revoked app calls nothing on this route**, whatever it was granted, and
+/// writes nothing.
+#[tokio::test]
+async fn unstable_a_revoked_app_is_refused_and_writes_nothing() {
+    let token = mint_token();
+    let spec = AppSpec {
+        name: "springfield-maker".into(),
+        operation: String::new(),
+        thread: String::new(),
+        kind: String::new(),
+        keys: vec![],
+        operations: vec![op("add_entity", &["role"], &["watch_state"])],
+        revoked: true,
+    };
+    let app = AppPrincipal::from_spec(&spec, &hash_token(&token)).expect("a grant");
+    let served = serve(vec![app], Registry::shipped()).await;
+
+    let (status, refused) = call(
+        &served,
+        &token,
+        "add_entity",
+        json!({"kind": "role", "handle": "delta", "name": "Delta", "source": "the maker",
+               "sets": {"watch_state": "ok"}}),
+    )
+    .await;
+    assert_eq!(status, 401, "{refused}");
+    assert!(
+        served
+            .memory
+            .list_entities(None)
+            .expect("the listing reads")
+            .iter()
+            .all(|entity| entity.id.as_str() != "role:delta"),
+        "a revoked app made nothing"
+    );
+}
