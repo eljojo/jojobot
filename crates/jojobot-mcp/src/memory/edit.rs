@@ -97,15 +97,6 @@ impl Jojobot {
         let call = self.writing("update_fact", sid.as_deref()).await?;
         let slot = super::declined::TokenSlot::from(&args);
         let asked = Asked::of(&mut args, call.day(None).await?)?;
-        // put_document still reads the places of a document before it writes, so a move waits.
-        let _placing = match asked.after {
-            Some(_) => Some(
-                self.hold_placing(&asked.address.home)
-                    .await
-                    .map_err(|e| call.declined(e))?,
-            ),
-            None => None,
-        };
         let me = self.clone();
         let done = self
             .in_a_turn(&call, move |turn| me.edited(turn, asked))

@@ -204,12 +204,6 @@ impl Jojobot {
             recorded_at: call.day(args.recorded_at.as_deref()).await?,
             session: call.caller.sid.as_str().to_string(),
         };
-        // **A move still reads the places of a document before its own turn**, so a put holds
-        // the lock the move holds.
-        let _placing = match self.hold_placing(&EntityId::person(&args.document)).await {
-            Ok(guard) => guard,
-            Err(e) => return Err(call.declined(e)),
-        };
         let me = self.clone();
         let put = self
             .in_a_turn(call, move |turn| me.sections_put(turn, asked))

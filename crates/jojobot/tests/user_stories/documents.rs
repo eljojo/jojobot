@@ -12,7 +12,7 @@
 
 use serde_json::json;
 
-use super::dsl::Story;
+use super::dsl::{Session, Story};
 
 const MANUAL: &str = "# Fryer manual\n\nRead this before the first shift.\n\n## Opening\n\nSwitch the fryer on at six.\n\n## Closing\n\nDrain the oil and wipe the lid.\n";
 
@@ -1078,4 +1078,116 @@ async fn a_heading_captured_onto_a_document_points_to_put_document() {
         .refused("update_fact", json!({"address": section, "after": loose}))
         .await;
     moved_behind_loose.says("put_document");
+}
+
+/// What each live section of `document` sits at, by its first line.
+async fn places(s: &Session, document: &str) -> Vec<(String, String)> {
+    let recalled = s.recall(document).await.json();
+    recalled["objects"][0]["facts"]
+        .as_array()
+        .expect("sections")
+        .iter()
+        .map(|fact| {
+            (
+                fact["content"].as_str().expect("a first line").to_string(),
+                fact["fields"]["order"]
+                    .as_str()
+                    .expect("a place")
+                    .to_string(),
+            )
+        })
+        .collect()
+}
+
+/// The first lines of the sections as the page reads them, and that no two of them share a place.
+async fn page_in_places_of_their_own(s: &Session, document: &str) -> Vec<String> {
+    let held = places(s, document).await;
+    let distinct: std::collections::BTreeSet<&String> = held.iter().map(|(_, at)| at).collect();
+    assert_eq!(
+        distinct.len(),
+        held.len(),
+        "two sections share a place: {held:?}"
+    );
+    let page = s
+        .call("read_document", json!({"document": document}))
+        .await
+        .json();
+    page["markdown"]
+        .as_str()
+        .expect("the page")
+        .lines()
+        .filter(|line| line.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// **Two people add to one manual at the same moment, and both additions stay.**
+#[tokio::test]
+async fn two_puts_at_once_keep_every_section_in_places_of_their_own() {
+    let (_story, session) = Story::begin_with_session("bot:gamma").await;
+    session.add("document:homer", "Fryer manual").await;
+    let put = session
+        .call(
+            "put_document",
+            json!({"document": "document:homer", "markdown": "# Top\n\nfirst\n\n# End\n\nlast\n"}),
+        )
+        .await
+        .json();
+    let top = put["first"].clone();
+
+    tokio::join!(
+        session.call(
+            "put_document",
+            json!({"document": "document:homer", "markdown": "# Alpha\n\na\n\n", "after": top}),
+        ),
+        session.call(
+            "put_document",
+            json!({"document": "document:homer", "markdown": "# Beta\n\nb\n\n", "after": top}),
+        ),
+    );
+
+    let mut lines = page_in_places_of_their_own(&session, "document:homer").await;
+    lines.sort();
+    assert_eq!(lines, ["# Alpha", "# Beta", "# End", "# Top"]);
+}
+
+/// **A section is added while another is moved to the same place, and neither is lost.** Both
+/// orders of the two calls are asked, each on a manual of its own.
+#[tokio::test]
+async fn a_put_beside_a_move_keeps_every_section_in_places_of_their_own() {
+    let (_story, session) = Story::begin_with_session("bot:gamma").await;
+    for (document, name, move_first) in [
+        ("document:homer", "Fryer manual", true),
+        ("document:marge", "Kitchen manual", false),
+    ] {
+        session.add(document, name).await;
+        let put = session
+            .call(
+                "put_document",
+                json!({"document": document,
+                       "markdown": "# One\n\n1\n\n# Two\n\n2\n\n# Three\n\n3\n\n"}),
+            )
+            .await
+            .json();
+        let (one, three) = (put["first"].clone(), put["last"].clone());
+        let moving = session.call("update_fact", json!({"address": three, "after": one}));
+        let adding = session.call(
+            "put_document",
+            json!({"document": document, "markdown": "# Four\n\n4\n\n", "after": one}),
+        );
+        if move_first {
+            tokio::join!(moving, adding);
+        } else {
+            tokio::join!(adding, moving);
+        }
+
+        let mut lines = page_in_places_of_their_own(&session, document).await;
+        assert_eq!(
+            lines.first().map(String::as_str),
+            Some("# One"),
+            "{lines:?}"
+        );
+        lines.sort();
+        assert_eq!(lines, ["# Four", "# One", "# Three", "# Two"]);
+    }
 }
