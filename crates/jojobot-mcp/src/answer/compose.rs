@@ -416,17 +416,6 @@ impl Answer {
         Value::Object(core)
     }
 
-    /// The same answer with every key of `more` that neither its core nor a layer holds.
-    #[cfg(test)]
-    pub(crate) fn beside(mut self, more: Value) -> Self {
-        for (key, value) in more.as_object().cloned().unwrap_or_default() {
-            if !self.layers.iter().any(|layer| layer.name == key) {
-                self.core.entry(key).or_insert(value);
-            }
-        }
-        self
-    }
-
     /// Partial candidates keep only the rows the writer has not taught yet.
     pub(crate) fn with_gated_layers(
         mut self,

@@ -279,14 +279,18 @@ mod tests {
             ("alpha-one", "Alpha One", "always"),
             ("alpha-two", "Alpha Two", "on-demand"),
         ] {
-            let body = json_of(
-                &jojobot
-                    .call(
-                        "add_entity",
-                        with_args(add_args("person", handle, name), json!({"boot": token})),
-                    )
-                    .await
-                    .expect("a known token is accepted"),
+            let body = with_stored_entity(
+                &jojobot,
+                json_of(
+                    &jojobot
+                        .call(
+                            "add_entity",
+                            with_args(add_args("person", handle, name), json!({"boot": token})),
+                        )
+                        .await
+                        .expect("a known token is accepted"),
+                ),
+                "first_claim",
             );
             assert_eq!(body["boot"], token, "{token} round-trips");
         }
@@ -309,32 +313,40 @@ mod tests {
         let sid = writing_as(&jojobot);
         ensure(&jojobot, "person:alpha").await;
 
-        let bare = json_of(
-            &jojobot
-                .call(
-                    "add_entity",
-                    with_args(
-                        add_args("thing", "red-kite", "Red Kite"),
-                        json!({"parent": "alpha","sid": sid.clone()}),
-                    ),
-                )
-                .await
-                .expect("add_entity ok"),
+        let bare = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "add_entity",
+                        with_args(
+                            add_args("thing", "red-kite", "Red Kite"),
+                            json!({"parent": "alpha","sid": sid.clone()}),
+                        ),
+                    )
+                    .await
+                    .expect("add_entity ok"),
+            ),
+            "first_claim",
         );
         assert_eq!(bare["parent"], "person:alpha", "{bare}");
         assert_eq!(bare["derived"]["parent"], "person:alpha", "{bare}");
 
-        let qualified = json_of(
-            &jojobot
-                .call(
-                    "add_entity",
-                    with_args(
-                        add_args("thing", "blue-kite", "Blue Kite"),
-                        json!({"parent": "person:alpha","sid": sid.clone()}),
-                    ),
-                )
-                .await
-                .expect("add_entity ok"),
+        let qualified = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "add_entity",
+                        with_args(
+                            add_args("thing", "blue-kite", "Blue Kite"),
+                            json!({"parent": "person:alpha","sid": sid.clone()}),
+                        ),
+                    )
+                    .await
+                    .expect("add_entity ok"),
+            ),
+            "first_claim",
         );
         assert_eq!(qualified["parent"], "person:alpha", "{qualified}");
         assert!(
@@ -345,17 +357,21 @@ mod tests {
         // The positive that stops both halves passing on a verb that stopped
         // reporting parents at all: a call naming none says so and derives no
         // parent either.
-        let rootless = json_of(
-            &jojobot
-                .call(
-                    "add_entity",
-                    with_args(
-                        add_args("thing", "green-kite", "Green Kite"),
-                        json!({"sid": sid}),
-                    ),
-                )
-                .await
-                .expect("add_entity ok"),
+        let rootless = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "add_entity",
+                        with_args(
+                            add_args("thing", "green-kite", "Green Kite"),
+                            json!({"sid": sid}),
+                        ),
+                    )
+                    .await
+                    .expect("add_entity ok"),
+            ),
+            "first_claim",
         );
         assert_eq!(rootless["parent"], serde_json::Value::Null, "{rootless}");
         assert!(rootless["derived"]["parent"].is_null(), "{rootless}");
@@ -376,7 +392,7 @@ mod tests {
             )
             .await
             .expect("add ok");
-        let body = json_of(&added);
+        let body = with_stored_entity(&jojobot, json_of(&added), "first_claim");
         assert_eq!(
             body["id"], "project:atlas",
             "the handle keeps its lowercase kind token"
@@ -412,11 +428,15 @@ mod tests {
         ensure(&jojobot, "thing:kettle").await;
 
         for kind in ["rhythm", "promise"] {
-            let refused = json_of(
-                &jojobot
-                    .call("add_entity", add_args(kind, "descale", "Descale"))
-                    .await
-                    .expect("a refusal is an answer, not a failure"),
+            let refused = with_stored_entity(
+                &jojobot,
+                json_of(
+                    &jojobot
+                        .call("add_entity", add_args(kind, "descale", "Descale"))
+                        .await
+                        .expect("a refusal is an answer, not a failure"),
+                ),
+                "first_claim",
             );
             assert_eq!(refused["status"], "blocked");
             assert_eq!(refused["wrote"], false);
@@ -429,17 +449,21 @@ mod tests {
             );
         }
 
-        let added = json_of(
-            &jojobot
-                .call(
-                    "add_entity",
-                    with_args(
-                        add_args("rhythm", "descale", "Descale"),
-                        json!({"parent": "thing:kettle"}),
-                    ),
-                )
-                .await
-                .expect("add ok"),
+        let added = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "add_entity",
+                        with_args(
+                            add_args("rhythm", "descale", "Descale"),
+                            json!({"parent": "thing:kettle"}),
+                        ),
+                    )
+                    .await
+                    .expect("add ok"),
+            ),
+            "first_claim",
         );
         assert_eq!(added["id"], "rhythm:descale");
         assert_eq!(
@@ -1657,11 +1681,15 @@ mod tests {
         let jojobot = handler();
         writing_as(&jojobot);
 
-        let bare = json_of(
-            &jojobot
-                .call("add_entity", add_args("person", "bart", "Bart"))
-                .await
-                .expect("add ok"),
+        let bare = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call("add_entity", add_args("person", "bart", "Bart"))
+                    .await
+                    .expect("add ok"),
+            ),
+            "first_claim",
         );
         let changed = bare["changed"]
             .as_array()
@@ -1670,17 +1698,21 @@ mod tests {
         assert_eq!(changed[0]["on"], "person:bart", "{bare}");
         assert_eq!(changed[0]["what"], serde_json::json!(["created"]), "{bare}");
 
-        let with_sets = json_of(
-            &jojobot
-                .call(
-                    "add_entity",
-                    with_args(
-                        add_args("person", "lisa", "Lisa"),
-                        json!({"sets": {"mood": "cheerful"}}),
-                    ),
-                )
-                .await
-                .expect("add ok"),
+        let with_sets = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "add_entity",
+                        with_args(
+                            add_args("person", "lisa", "Lisa"),
+                            json!({"sets": {"mood": "cheerful"}}),
+                        ),
+                    )
+                    .await
+                    .expect("add ok"),
+            ),
+            "first_claim",
         );
         let changed = with_sets["changed"]
             .as_array()

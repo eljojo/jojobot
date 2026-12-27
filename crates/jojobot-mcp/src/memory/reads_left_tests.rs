@@ -418,7 +418,7 @@ async fn a_half_cleared_schedule_keeps_the_remaining_fields() {
         )
         .await
         .expect("the rhythm is created");
-    let written = capture_ok(
+    let written = capture_held(
         &healthy,
         with_args(
             capture_args("rhythm:descale", "the weekly schedule"),
@@ -427,17 +427,20 @@ async fn a_half_cleared_schedule_keeps_the_remaining_fields() {
     )
     .await;
     let address = address_of(&written);
-    let receipt = json_of(
-        &healthy
-            .call(
-                "update_fact",
-                with_args(
-                    update_args(&address),
-                    json!({"clear_fields": ["cadence_days", "advances_from"]}),
-                ),
-            )
-            .await
-            .unwrap(),
+    let receipt = with_stored_claim(
+        &healthy,
+        json_of(
+            &healthy
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&address),
+                        json!({"clear_fields": ["cadence_days", "advances_from"]}),
+                    ),
+                )
+                .await
+                .unwrap(),
+        ),
     );
     assert_eq!(receipt["address"], address, "{receipt}");
     assert_eq!(receipt["subject"], "rhythm:descale", "{receipt}");

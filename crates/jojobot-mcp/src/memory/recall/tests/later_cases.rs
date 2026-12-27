@@ -210,12 +210,12 @@ async fn a_record_history_edge_can_be_copied_into_capture() {
     let address = a_location_to_read_in_history(&jojobot).await;
     let history = read_location_history(&jojobot, &address).await;
     let edge = &history["objects"][0]["record_history"]["writes"][0]["edge"];
-    let copied = json_of(
+    let copied = with_stored_claim(&jojobot, json_of(
         &jojobot
             .call("capture", with_args(capture_args("person:alpha", "returns to the same place"), json!({"shape": edge["type"].as_str().expect("shape"),"object": edge["object"].as_str().expect("object")})))
             .await
             .expect("a copied history edge is accepted"),
-    );
+    ));
     assert_ne!(copied["status"], "blocked", "{copied}");
     assert_eq!(copied["edge"], history["objects"][0]["facts"][0]["edge"]);
     assert_eq!(edge["object"], "place:daredevil-gorge", "{history}");

@@ -282,7 +282,7 @@ mod tests {
             .call("update_entity", json!({"handle": "thing:red-bike","name": "Red Bike (the gravel one)","crm": "card:551","sid": crate::harness::TEST_SID}))
             .await
             .expect("update ok");
-        let body = json_of(&updated);
+        let body = with_stored_entity(&jojobot, json_of(&updated), "claim");
         assert_eq!(body["id"], "thing:red-bike", "the handle is immutable");
         assert_eq!(body["name"], "Red Bike (the gravel one)");
         assert_eq!(
@@ -337,22 +337,30 @@ mod tests {
 
         // A token nobody minted must not move it. Without this half, the
         // assertion below holds identically on a build that accepts any string.
-        let invented = json_of(
-            &jojobot
-                .call("update_entity", rename(Some("0000000000000000".into())))
-                .await
-                .expect("the call succeeds; the guard answers in the body"),
+        let invented = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call("update_entity", rename(Some("0000000000000000".into())))
+                    .await
+                    .expect("the call succeeds; the guard answers in the body"),
+            ),
+            "claim",
         );
         assert_eq!(
             invented["status"], "blocked",
             "a token nobody minted moves nothing: {invented}"
         );
 
-        let forced = json_of(
-            &jojobot
-                .call("update_entity", rename(Some(token)))
-                .await
-                .expect("confirmed rename ok"),
+        let forced = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call("update_entity", rename(Some(token)))
+                    .await
+                    .expect("confirmed rename ok"),
+            ),
+            "claim",
         );
         assert_ne!(forced["status"], "blocked");
         assert_eq!(forced["name"], "Alpha");
@@ -433,28 +441,36 @@ mod tests {
     #[tokio::test]
     async fn an_entity_carries_its_alternate_names_through_the_handler() {
         let jojobot = handler();
-        let added = json_of(
-            &jojobot
-                .call(
-                    "add_entity",
-                    with_args(
-                        add_args("person", "homer-simpson", "Homer Simpson"),
-                        json!({"aliases": ["Max Power", "H."]}),
-                    ),
-                )
-                .await
-                .expect("add ok"),
+        let added = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "add_entity",
+                        with_args(
+                            add_args("person", "homer-simpson", "Homer Simpson"),
+                            json!({"aliases": ["Max Power", "H."]}),
+                        ),
+                    )
+                    .await
+                    .expect("add ok"),
+            ),
+            "first_claim",
         );
         assert_eq!(added["alternateName"][0], "Max Power");
         assert_eq!(added["alternateName"][1], "H.");
 
         let patch = |aliases: Vec<String>| json!({"handle": "person:homer-simpson","aliases": aliases,"sid": crate::harness::TEST_SID});
 
-        let replaced = json_of(
-            &jojobot
-                .call("update_entity", patch(vec!["Max Power".into()]))
-                .await
-                .expect("update ok"),
+        let replaced = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call("update_entity", patch(vec!["Max Power".into()]))
+                    .await
+                    .expect("update ok"),
+            ),
+            "claim",
         );
         assert_eq!(
             replaced["alternateName"].as_array().expect("a list").len(),
@@ -462,11 +478,15 @@ mod tests {
             "the set is replaced, not appended to: {replaced}"
         );
 
-        let cleared = json_of(
-            &jojobot
-                .call("update_entity", patch(Vec::new()))
-                .await
-                .expect("update ok"),
+        let cleared = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call("update_entity", patch(Vec::new()))
+                    .await
+                    .expect("update ok"),
+            ),
+            "claim",
         );
         assert!(
             cleared["alternateName"]
@@ -629,14 +649,18 @@ mod tests {
         let jojobot = crate::harness::handler_shipped_over_stored_rows(&["view:loops"]).await;
         let sid = writing_as(&jojobot);
 
-        let landed = json_of(
-            &jojobot
-                .call(
-                    "update_entity",
-                    with_args(edit("view:loops"), json!({"sets": {"note": "kept on top"}})),
-                )
-                .await
-                .expect("a sets-only edit answers"),
+        let landed = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "update_entity",
+                        with_args(edit("view:loops"), json!({"sets": {"note": "kept on top"}})),
+                    )
+                    .await
+                    .expect("a sets-only edit answers"),
+            ),
+            "claim",
         );
         assert_ne!(landed["status"], "blocked", "{landed}");
         assert_eq!(landed["id"], "view:loops", "{landed}");
@@ -667,14 +691,18 @@ mod tests {
             .call("add_entity", add_args("thing", "red-bike", "Red Bike"))
             .await
             .expect("add ok");
-        let stored = json_of(
-            &jojobot
-                .call(
-                    "update_entity",
-                    with_args(edit("thing:red-bike"), json!({"sets": {"colour": "red"}})),
-                )
-                .await
-                .expect("a stored entity's sets-only edit answers"),
+        let stored = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "update_entity",
+                        with_args(edit("thing:red-bike"), json!({"sets": {"colour": "red"}})),
+                    )
+                    .await
+                    .expect("a stored entity's sets-only edit answers"),
+            ),
+            "claim",
         );
         assert_ne!(stored["status"], "blocked", "{stored}");
         assert_eq!(stored["id"], "thing:red-bike", "{stored}");
@@ -743,17 +771,21 @@ mod tests {
         let before = recall(sid.clone()).await;
         assert_eq!(before["objects"][0]["name"], "The Loops", "{before}");
 
-        let named = json_of(
-            &jojobot
-                .call(
-                    "update_entity",
-                    with_args(
-                        edit("view:loops"),
-                        json!({"name": "Weekly rounds","aliases": ["Orbit"]}),
-                    ),
-                )
-                .await
-                .expect("a name on a shipped record answers"),
+        let named = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "update_entity",
+                        with_args(
+                            edit("view:loops"),
+                            json!({"name": "Weekly rounds","aliases": ["Orbit"]}),
+                        ),
+                    )
+                    .await
+                    .expect("a name on a shipped record answers"),
+            ),
+            "claim",
         );
         assert_ne!(named["status"], "blocked", "{named}");
         assert_eq!(named["name"], "Weekly rounds", "{named}");
@@ -790,11 +822,15 @@ mod tests {
             );
         }
 
-        let created = json_of(
-            &jojobot
-                .call("add_entity", add_args("view", "orbit", "Orbit"))
-                .await
-                .expect("add answers"),
+        let created = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call("add_entity", add_args("view", "orbit", "Orbit"))
+                    .await
+                    .expect("add answers"),
+            ),
+            "first_claim",
         );
         assert_eq!(
             created["status"], "blocked",
@@ -805,14 +841,18 @@ mod tests {
             .call("add_entity", add_args("thing", "red-bike", "Red Bike"))
             .await
             .expect("add ok");
-        let taken = json_of(
-            &jojobot
-                .call(
-                    "update_entity",
-                    with_args(edit("thing:red-bike"), json!({"name": "Weekly rounds"})),
-                )
-                .await
-                .expect("answers"),
+        let taken = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "update_entity",
+                        with_args(edit("thing:red-bike"), json!({"name": "Weekly rounds"})),
+                    )
+                    .await
+                    .expect("answers"),
+            ),
+            "claim",
         );
         assert_eq!(
             taken["status"], "blocked",

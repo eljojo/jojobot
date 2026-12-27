@@ -78,7 +78,7 @@ mod tests {
             let mut args = capture_args("milhouse", "dated by the run");
             args["sid"] = serde_json::json!(sid.to_string());
             args["recorded_at"] = serde_json::json!(null);
-            capture_ok(&jojobot, args).await["recorded_at"]
+            capture_held(&jojobot, args).await["recorded_at"]
                 .as_str()
                 .expect("a capture is stamped with a day")
                 .to_string()
@@ -150,7 +150,7 @@ mod tests {
         let mut args = capture_args("milhouse", "after the moved day");
         args["sid"] = serde_json::json!(sid.clone());
         args["recorded_at"] = serde_json::json!(null);
-        let captured = capture_ok(&jojobot, args).await;
+        let captured = capture_held(&jojobot, args).await;
         assert_eq!(
             captured["recorded_at"], "2026-04-01",
             "the note and the write must agree: {captured}"

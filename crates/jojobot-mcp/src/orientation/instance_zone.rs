@@ -341,7 +341,7 @@ mod tests {
         let mut args = capture_args("person:milhouse", "no date on this one");
         args["sid"] = serde_json::json!(sid.to_string());
         args["recorded_at"] = serde_json::json!(null);
-        capture_ok(jojobot, args).await["recorded_at"]
+        capture_held(jojobot, args).await["recorded_at"]
             .as_str()
             .expect("a capture is stamped with a day")
             .to_string()

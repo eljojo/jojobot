@@ -51,12 +51,12 @@ async fn a_check_in_lands_its_claim_and_its_schedule_in_one_append() {
     a_weekly_rhythm(&healthy, "descale", "2026-08-01", "check_in_date").await;
     let one_commit =
         crate::harness::handler_on(&served.over(crate::harness::FailsFromCommit::wrapping(2)));
-    let body = json_of(
+    let body = with_stored_claim(&one_commit, json_of(
         &one_commit
             .call("capture", with_args(capture_args("rhythm:descale", "the turn was completed"), json!({"sid": writing_as(&one_commit),"check_in": "ran","provenance": "observation","fields": {"read_from": "the kiln log"},"recorded_at": "2026-08-10"})))
             .await
             .expect("the write answers"),
-    );
+    ));
     assert!(body["address"].is_string(), "{body}");
     assert_eq!(body["provenance"], "observation", "{body}");
     assert!(body.get("schedule_not_written").is_none(), "{body}");

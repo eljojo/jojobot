@@ -32,7 +32,7 @@ async fn updated_and_delivered(jojobot: &Jojobot, args: serde_json::Value) -> se
 #[tokio::test]
 async fn another_session_rewriting_the_words_must_restate_provenance() {
     let jojobot = handler();
-    capture_ok(
+    capture_held(
         &jojobot,
         with_args(
             capture_args("alpha", "works at the old place"),
@@ -45,11 +45,14 @@ async fn another_session_rewriting_the_words_must_restate_provenance() {
         let jojobot = &jojobot;
         let sid = other.clone();
         async move {
-            json_of(
-                &jojobot
-                    .call("update_fact", with_args(edit, json!({"sid": sid})))
-                    .await
-                    .expect("a refusal is an answer"),
+            with_stored_claim(
+                jojobot,
+                json_of(
+                    &jojobot
+                        .call("update_fact", with_args(edit, json!({"sid": sid})))
+                        .await
+                        .expect("a refusal is an answer"),
+                ),
             )
         }
     };
@@ -83,14 +86,17 @@ async fn another_session_rewriting_the_words_must_restate_provenance() {
 
     // The writer's own session rewrites the words without sending provenance and
     // keeps it.
-    let own = update_ok(
+    let own = with_stored_claim(
         &jojobot,
-        with_args(
-            update_args("person:alpha#f1"),
-            json!({"content": "works at the new place"}),
-        ),
-    )
-    .await;
+        update_ok(
+            &jojobot,
+            with_args(
+                update_args("person:alpha#f1"),
+                json!({"content": "works at the new place"}),
+            ),
+        )
+        .await,
+    );
     assert_eq!(own["provenance"], "observation", "{own}");
     assert_eq!(own["content_head"], "works at the new place", "{own}");
 }
@@ -204,24 +210,24 @@ fn keys_named(receipt: &serde_json::Value) -> Vec<serde_json::Value> {
 #[tokio::test]
 async fn an_edit_against_a_stale_revision_is_refused_with_retry_and_the_current_revision() {
     let jojobot = handler();
-    capture_ok(&jojobot, capture_args("alpha", "works at the old place")).await;
+    capture_held(&jojobot, capture_args("alpha", "works at the old place")).await;
 
-    let landed = update_ok(
+    let landed = with_stored_claim(&jojobot, update_ok(
         &jojobot,
         with_args(update_args("person:alpha#f1"), json!({"provenance": "inference","content": "works at the second place","expected_revision": 1})),
     )
-    .await;
+    .await);
     assert_eq!(
         landed["content_head"], "works at the second place",
         "{landed}"
     );
 
-    let refused = json_of(
+    let refused = with_stored_claim(&jojobot, json_of(
         &jojobot
             .call("update_fact", with_args(update_args("person:alpha#f1"), json!({"provenance": "inference","content": "works at the third place","expected_revision": 1})))
             .await
             .expect("a stale edit is an answer, not an error"),
-    );
+    ));
     assert_eq!(refused["status"], "blocked", "{refused}");
     assert_eq!(refused["wrote"], false, "{refused}");
     assert_eq!(refused["fix_by"], "retry", "{refused}");
@@ -235,11 +241,11 @@ async fn an_edit_against_a_stale_revision_is_refused_with_retry_and_the_current_
         "the refusal does not name the read that shows what changed: {way}"
     );
 
-    let current = update_ok(
+    let current = with_stored_claim(&jojobot, update_ok(
         &jojobot,
         with_args(update_args("person:alpha#f1"), json!({"provenance": "inference","content": "works at the third place","expected_revision": 2})),
     )
-    .await;
+    .await);
     assert_eq!(
         current["content_head"], "works at the third place",
         "{current}"
@@ -765,7 +771,7 @@ async fn a_clear_that_would_break_a_fit_is_blocked_and_says_what_it_would_cost()
     ensure(&jojobot, "trip:kappa").await;
     ensure(&jojobot, "trip:lambda").await;
 
-    let whole = capture_ok(
+    let whole = capture_held(
         &jojobot,
         with_args(
             capture_args("trip:kappa", "the annual trip"),
@@ -801,7 +807,7 @@ async fn a_clear_that_would_break_a_fit_is_blocked_and_says_what_it_would_cost()
 
     // The same clear, on a thing that fits nothing: served. A record nobody can repair is worse
     // than a record with a key missing.
-    let loose = capture_ok(
+    let loose = capture_held(
         &jojobot,
         with_args(
             capture_args("trip:lambda", "somebody wrote down a day"),
@@ -809,17 +815,20 @@ async fn a_clear_that_would_break_a_fit_is_blocked_and_says_what_it_would_cost()
         ),
     )
     .await;
-    let edited = json_of(
-        &jojobot
-            .call(
-                "update_fact",
-                with_args(
-                    update_args(&address_of(&loose)),
-                    json!({"clear_fields": ["leaves_on"]}),
-                ),
-            )
-            .await
-            .expect("update ok"),
+    let edited = with_stored_claim(
+        &jojobot,
+        json_of(
+            &jojobot
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&address_of(&loose)),
+                        json!({"clear_fields": ["leaves_on"]}),
+                    ),
+                )
+                .await
+                .expect("update ok"),
+        ),
     );
     assert_ne!(
         edited["status"], "blocked",
@@ -834,7 +843,7 @@ async fn a_clear_that_would_break_a_fit_is_blocked_and_says_what_it_would_cost()
 #[tokio::test]
 async fn update_fact_sets_and_clears_a_field() {
     let jojobot = handler();
-    let captured = capture_ok(
+    let captured = capture_held(
         &jojobot,
         with_args(
             capture_args("alpha", "the annual service"),
@@ -844,17 +853,20 @@ async fn update_fact_sets_and_clears_a_field() {
     .await;
     let address = address_of(&captured);
 
-    let set = json_of(
-        &jojobot
-            .call(
-                "update_fact",
-                with_args(
-                    update_args(&address),
-                    json!({"sets": pairs(&[("cost", "45")])}),
-                ),
-            )
-            .await
-            .expect("update ok"),
+    let set = with_stored_claim(
+        &jojobot,
+        json_of(
+            &jojobot
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&address),
+                        json!({"sets": pairs(&[("cost", "45")])}),
+                    ),
+                )
+                .await
+                .expect("update ok"),
+        ),
     );
     // **The receipt counts the keys rather than reading them back.** Two
     // is the answer to both halves at once: the key named was rewritten
@@ -863,14 +875,17 @@ async fn update_fact_sets_and_clears_a_field() {
     assert_eq!(set["sets_count"], 2, "{set}");
     assert_eq!(set["fields_count"], 0, "{set}");
 
-    let cleared = json_of(
-        &jojobot
-            .call(
-                "update_fact",
-                with_args(update_args(&address), json!({"clear_fields": ["done_on"]})),
-            )
-            .await
-            .expect("update ok"),
+    let cleared = with_stored_claim(
+        &jojobot,
+        json_of(
+            &jojobot
+                .call(
+                    "update_fact",
+                    with_args(update_args(&address), json!({"clear_fields": ["done_on"]})),
+                )
+                .await
+                .expect("update ok"),
+        ),
     );
     assert_eq!(
         cleared["sets_count"], 1,
@@ -906,14 +921,17 @@ async fn an_edit_that_moves_the_cadence_keeps_the_due_moment_current() {
 
     // The patch ADDS the whole schedule at once, onto the SAME record —
     // this is the patch's own provenance forcing, not inherited.
-    let opened = json_of(
-        &jojobot
-            .call(
-                "update_fact",
-                with_args(update_args(&address), json!({"sets": weekly_schedule()})),
-            )
-            .await
-            .expect("update ok"),
+    let opened = with_stored_claim(
+        &jojobot,
+        json_of(
+            &jojobot
+                .call(
+                    "update_fact",
+                    with_args(update_args(&address), json!({"sets": weekly_schedule()})),
+                )
+                .await
+                .expect("update ok"),
+        ),
     );
     assert_eq!(
         opened["provenance"], "inference",
@@ -922,17 +940,20 @@ async fn an_edit_that_moves_the_cadence_keeps_the_due_moment_current() {
     );
 
     // Now the case that matters: ONE input changes, on a second patch.
-    let edited = json_of(
-        &jojobot
-            .call(
-                "update_fact",
-                with_args(
-                    update_args(&address),
-                    json!({"sets": pairs(&[("cadence_days", "14")])}),
-                ),
-            )
-            .await
-            .expect("update ok"),
+    let edited = with_stored_claim(
+        &jojobot,
+        json_of(
+            &jojobot
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&address),
+                        json!({"sets": pairs(&[("cadence_days", "14")])}),
+                    ),
+                )
+                .await
+                .expect("update ok"),
+        ),
     );
     assert_eq!(
         edited["provenance"], "inference",
@@ -1092,21 +1113,24 @@ async fn update_fact_drops_the_copied_reserved_key() {
 #[tokio::test]
 async fn update_fact_attaches_an_edge() {
     let jojobot = handler();
-    let captured = capture_ok(&jojobot, capture_args("alpha", "was at the festival")).await;
+    let captured = capture_held(&jojobot, capture_args("alpha", "was at the festival")).await;
     assert!(captured["edge"].is_null());
     ensure(&jojobot, "event:krusty-fest").await;
 
-    let updated = json_of(
-        &jojobot
-            .call(
-                "update_fact",
-                with_args(
-                    update_args(&address_of(&captured)),
-                    json!({"shape": "attendance","object": "event:krusty-fest"}),
-                ),
-            )
-            .await
-            .expect("update ok"),
+    let updated = with_stored_claim(
+        &jojobot,
+        json_of(
+            &jojobot
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&address_of(&captured)),
+                        json!({"shape": "attendance","object": "event:krusty-fest"}),
+                    ),
+                )
+                .await
+                .expect("update ok"),
+        ),
     );
     assert_eq!(updated["edge"]["type"], "attendance");
     assert_eq!(updated["edge"]["object"], "event:krusty-fest");
@@ -1130,7 +1154,7 @@ async fn update_fact_attaches_an_edge() {
 #[tokio::test]
 async fn a_correction_carries_the_day_it_is_given_and_leaves_it_otherwise() {
     let jojobot = handler();
-    let captured = capture_ok(
+    let captured = capture_held(
         &jojobot,
         with_args(
             capture_args("alpha", "the club meets on Tuesdays"),
@@ -1141,29 +1165,32 @@ async fn a_correction_carries_the_day_it_is_given_and_leaves_it_otherwise() {
     let address = address_of(&captured);
     assert_eq!(captured["recorded_at"], "2026-06-01");
 
-    let redated = json_of(
+    let redated = with_stored_claim(&jojobot, json_of(
         &jojobot
             .call("update_fact", with_args(update_args(&address), json!({"provenance": "inference","content": "the club meets on Wednesdays","recorded_at": "2026-08-15"})))
             .await
             .expect("update ok"),
-    );
+    ));
     assert_eq!(
         redated["recorded_at"], "2026-08-15",
         "a correction given a day must carry that day rather than the day of the claim it \
              replaces: {redated}"
     );
 
-    let untouched = json_of(
-        &jojobot
-            .call(
-                "update_fact",
-                with_args(
-                    update_args(&address),
-                    json!({"provenance": "inference","content": "the club meets on Thursdays"}),
-                ),
-            )
-            .await
-            .expect("update ok"),
+    let untouched = with_stored_claim(
+        &jojobot,
+        json_of(
+            &jojobot
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&address),
+                        json!({"provenance": "inference","content": "the club meets on Thursdays"}),
+                    ),
+                )
+                .await
+                .expect("update ok"),
+        ),
     );
     assert_eq!(
         untouched["recorded_at"], "2026-08-15",
@@ -1252,7 +1279,7 @@ async fn the_update_receipt_names_a_recorded_at_that_differs_from_the_runs_day()
 #[tokio::test]
 async fn a_refutation_is_a_content_edit_and_negated_is_refused() {
     let jojobot = handler();
-    let captured = capture_ok(
+    let captured = capture_held(
         &jojobot,
         capture_args("alpha", "a close contact of the user"),
     )
@@ -1281,12 +1308,12 @@ async fn a_refutation_is_a_content_edit_and_negated_is_refused() {
         err.message
     );
 
-    let updated = json_of(
+    let updated = with_stored_claim(&jojobot, json_of(
         &jojobot
             .call("update_fact", with_args(update_args(&address_of(&captured)), json!({"provenance": "inference","content": "NOT a close contact — do not re-infer"})))
             .await
             .expect("the refutation is an ordinary edit"),
-    );
+    ));
     assert_eq!(
         updated["status"], "active",
         "the negative truth is the truth"
@@ -1378,7 +1405,7 @@ async fn a_walks_retracted_note_names_the_path_to_a_replacement_when_one_exists(
 #[tokio::test]
 async fn promoting_to_testimony_requires_the_confirmation_flag() {
     let jojobot = handler();
-    let captured = capture_ok(&jojobot, capture_args("alpha", "prefers mornings")).await;
+    let captured = capture_held(&jojobot, capture_args("alpha", "prefers mornings")).await;
     let promote = |confirmed: Option<bool>| {
         with_args(
             update_args(&address_of(&captured)),
@@ -1402,11 +1429,14 @@ async fn promoting_to_testimony_requires_the_confirmation_flag() {
         "the way forward names the flag the operator's word unlocks: {advice}"
     );
 
-    let ok = json_of(
-        &jojobot
-            .call("update_fact", promote(Some(true)))
-            .await
-            .expect("a confirmed promotion is allowed"),
+    let ok = with_stored_claim(
+        &jojobot,
+        json_of(
+            &jojobot
+                .call("update_fact", promote(Some(true)))
+                .await
+                .expect("a confirmed promotion is allowed"),
+        ),
     );
     assert_eq!(ok["provenance"], "testimony");
 }
@@ -1428,7 +1458,7 @@ async fn the_confirmation_gate_is_on_promotion_and_not_on_assertion() {
     let jojobot = handler();
 
     // Asserted, and ungated: nobody is asked to confirm this.
-    let asserted = capture_ok(
+    let asserted = capture_held(
         &jojobot,
         with_args(
             capture_args("alpha", "shuts early on sundays"),
@@ -1444,7 +1474,7 @@ async fn the_confirmation_gate_is_on_promotion_and_not_on_assertion() {
 
     // Promoted, and gated: the operator hedged this one, so only the
     // operator withdraws the hedge.
-    let hedged = capture_ok(
+    let hedged = capture_held(
         &jojobot,
         with_args(
             capture_args("alpha", "thinks the ferry moved"),
@@ -1473,12 +1503,12 @@ async fn the_confirmation_gate_is_on_promotion_and_not_on_assertion() {
     );
 
     // The same promotion with its receipt lands, and reads back with it.
-    let settled = json_of(
+    let settled = with_stored_claim(&jojobot, json_of(
         &jojobot
             .call("update_fact", with_args(update_args(&address_of(&hedged)), json!({"standing": "settled","receipt": {"confirmed": {"on": "2026-03-14","at": "message m4k9xz"}}})))
             .await
             .expect("a settling with its receipt is allowed"),
-    );
+    ));
     assert_eq!(settled["standing"], "settled", "{settled}");
     let read = recall_of(&jojobot, "alpha").await;
     let claim = read["objects"][0]["facts"]
@@ -1606,9 +1636,9 @@ fn the_recorded_at_argument_does_not_carry_happened_ats_definition() {
 #[tokio::test]
 async fn a_mark_set_through_update_fact_reads_back_and_an_ordinary_field_is_not_it() {
     let jojobot = handler();
-    let first = capture_ok(&jojobot, capture_args("alpha", "said the kiln was lit")).await;
-    let second = capture_ok(&jojobot, capture_args("alpha", "and the flue was blocked")).await;
-    let synthesis = capture_ok(
+    let first = capture_held(&jojobot, capture_args("alpha", "said the kiln was lit")).await;
+    let second = capture_held(&jojobot, capture_args("alpha", "and the flue was blocked")).await;
+    let synthesis = capture_held(
         &jojobot,
         capture_args("alpha", "the kiln trouble is resolved now"),
     )
@@ -1617,17 +1647,20 @@ async fn a_mark_set_through_update_fact_reads_back_and_an_ordinary_field_is_not_
     let second_address = address_of(&second);
     let synthesis_address = address_of(&synthesis);
 
-    let written = json_of(
-        &jojobot
-            .call(
-                "update_fact",
-                with_args(
-                    update_args(&synthesis_address),
-                    json!({"stands_for": [first_address.clone(), second_address.clone()]}),
-                ),
-            )
-            .await
-            .expect("update ok"),
+    let written = with_stored_claim(
+        &jojobot,
+        json_of(
+            &jojobot
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&synthesis_address),
+                        json!({"stands_for": [first_address.clone(), second_address.clone()]}),
+                    ),
+                )
+                .await
+                .expect("update ok"),
+        ),
     );
     assert_eq!(
         written["stands_for"],
@@ -1649,19 +1682,22 @@ async fn a_mark_set_through_update_fact_reads_back_and_an_ordinary_field_is_not_
 
     // An ordinary field of the same name, on a record that never got the
     // mark: it stays a field, and the dedicated line stays empty.
-    let plain = capture_ok(&jojobot, capture_args("alpha", "an unrelated claim")).await;
+    let plain = capture_held(&jojobot, capture_args("alpha", "an unrelated claim")).await;
     let plain_address = address_of(&plain);
-    let with_field = json_of(
-        &jojobot
-            .call(
-                "update_fact",
-                with_args(
-                    update_args(&plain_address),
-                    json!({"sets": pairs(&[("stands_for", "not a mark")])}),
-                ),
-            )
-            .await
-            .expect("update ok"),
+    let with_field = with_stored_claim(
+        &jojobot,
+        json_of(
+            &jojobot
+                .call(
+                    "update_fact",
+                    with_args(
+                        update_args(&plain_address),
+                        json!({"sets": pairs(&[("stands_for", "not a mark")])}),
+                    ),
+                )
+                .await
+                .expect("update ok"),
+        ),
     );
     assert!(
         with_field.get("stands_for").is_none(),
@@ -2521,7 +2557,7 @@ async fn an_edit_into_a_room_counts_a_thought_that_aged_out_the_way_capture_does
         .await;
     }
 
-    let landed = update_ok(&jojobot, join()).await;
+    let landed = with_stored_claim(&jojobot, update_ok(&jojobot, join()).await);
     assert_eq!(
         landed["content_head"], "the filter is in the hall",
         "the old thought aged out of a room at capacity one, so the edit lands: {landed}"
@@ -2539,7 +2575,7 @@ async fn an_edit_ages_a_thought_on_the_bots_own_ageing_setting() {
     let unset = "bot:mcp-seats-update";
     let set_plain = a_full_room_and_a_claim_that_would_join_it(&jojobot, set).await;
     let unset_plain = a_full_room_and_a_claim_that_would_join_it(&jojobot, unset).await;
-    capture_ok(
+    capture_held(
         &jojobot,
         with_args(
             capture_args(set, "ageing is two runs"),
@@ -2577,7 +2613,7 @@ async fn an_edit_ages_a_thought_on_the_bots_own_ageing_setting() {
         "two runs age nothing on a bot with no setting: {refused}"
     );
 
-    let landed = update_ok(&jojobot, join(&set_plain)).await;
+    let landed = with_stored_claim(&jojobot, update_ok(&jojobot, join(&set_plain)).await);
     assert_eq!(
         landed["content_head"], "the filter is in the hall",
         "two runs age the old thought when the bot's own setting is two: {landed}"
@@ -3151,7 +3187,7 @@ async fn an_edit_that_writes_or_clears_the_due_moment_is_refused() {
         )
         .await
         .expect("add ok");
-    let captured = capture_ok(
+    let captured = capture_held(
         &jojobot,
         with_args(
             capture_args("promise:return-the-wrench", "back by the first"),
@@ -3192,14 +3228,17 @@ async fn an_edit_that_writes_or_clears_the_due_moment_is_refused() {
         assert_eq!(held["promised_by"], "2026-07-01", "{held}");
     }
 
-    let moved = update_ok(
+    let moved = with_stored_claim(
         &jojobot,
-        with_args(
-            update_args(&address),
-            json!({"sets": pairs(&[("promised_by", "2026-07-09")])}),
-        ),
-    )
-    .await;
+        update_ok(
+            &jojobot,
+            with_args(
+                update_args(&address),
+                json!({"sets": pairs(&[("promised_by", "2026-07-09")])}),
+            ),
+        )
+        .await,
+    );
     assert_eq!(
         moved["provenance"], "testimony",
         "a copied date is still the caller's word on an edit: {moved}",

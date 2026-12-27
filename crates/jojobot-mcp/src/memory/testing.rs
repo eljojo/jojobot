@@ -252,6 +252,86 @@ pub(crate) async fn capture_ok(jojobot: &Jojobot, args: serde_json::Value) -> se
     body
 }
 
+/// **The receipt, with the claim it names as the store holds it beside it.** A served receipt does
+/// not echo what the caller sent. A caller reads that back with `recall`, and a case that asks
+/// about the stored claim asks for it here. A case about what a receipt says does not.
+pub(crate) fn with_stored_claim(
+    jojobot: &Jojobot,
+    mut answer: serde_json::Value,
+) -> serde_json::Value {
+    let claim = stored_claim(jojobot, &answer);
+    for (key, value) in claim.iter().flat_map(|claim| claim.as_object()).flatten() {
+        if answer.get(key).is_none() {
+            answer[key] = value.clone();
+        }
+    }
+    answer
+}
+
+/// [`with_stored_claim`] for a verb on a thing: the thing as the store holds it, with the claim
+/// the write made under `part`.
+pub(crate) fn with_stored_entity(
+    jojobot: &Jojobot,
+    mut answer: serde_json::Value,
+    part: &str,
+) -> serde_json::Value {
+    let held = answer["id"].as_str().and_then(|id| {
+        jojobot
+            .reads
+            .scan_entity(&EntityId(id.into()))
+            .ok()
+            .flatten()
+    });
+    let mut beside = held.and_then(|held| held.entity).map_or_else(
+        || json!({}),
+        |entity| crate::memory::wire::entity_json(&entity),
+    );
+    if let Some(claim) = stored_claim(jojobot, &answer) {
+        beside[part] = claim;
+    }
+    for (key, value) in beside.as_object().into_iter().flatten() {
+        if answer.get(key).is_none() {
+            answer[key] = value.clone();
+        }
+    }
+    answer
+}
+
+/// The claim the answer's `address` names as the store holds it, its words cut and its keys
+/// counted.
+fn stored_claim(jojobot: &Jojobot, answer: &serde_json::Value) -> Option<serde_json::Value> {
+    const HOW: &str = "you wrote this claim. recall the subject to read it back, with its \
+                       records and their addresses.";
+    let address = jojobot_domain::memory::FactAddress::parse(answer["address"].as_str()?).ok()?;
+    let held = jojobot.reads.recall(&address.home).ok()?;
+    let fact = held.iter().find(|fact| fact.id == address.local)?;
+    let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
+    let mut body = crate::memory::wire::fact_json(fact, today, None);
+    crate::answer::elide_prose(&mut body, "content", &fact.content, HOW);
+    if let Some(details) = &fact.details {
+        crate::answer::elide_prose(&mut body, "details", details, HOW);
+    }
+    if let Some(fields) = body.as_object_mut() {
+        fields.insert("fields".into(), serde_json::Value::Null);
+        fields.insert("fields_elided".into(), true.into());
+        let own = |key: &&String| !fact.sets.contains(*key);
+        let own_count = fact.fields.keys().filter(own).count();
+        let set_count = fact.fields.len() - own_count;
+        fields.insert("fields_count".into(), own_count.into());
+        if set_count > 0 {
+            fields.insert("sets".into(), serde_json::Value::Null);
+            fields.insert("sets_elided".into(), true.into());
+            fields.insert("sets_count".into(), set_count.into());
+        }
+    }
+    Some(body)
+}
+
+/// [`capture_ok`], with the stored claim beside the receipt.
+pub(crate) async fn capture_held(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+    with_stored_claim(jojobot, capture_ok(jojobot, args).await)
+}
+
 /// What a thing holds, folded, as `recall` renders it.
 pub(crate) async fn fields_of(jojobot: &Jojobot, subject: &str) -> serde_json::Value {
     let body = json_of(

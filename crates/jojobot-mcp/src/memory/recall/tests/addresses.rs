@@ -297,7 +297,7 @@ async fn naming_a_key_and_a_record_to_trace_is_refused() {
 #[tokio::test]
 async fn recall_returns_addresses_that_update_fact_accepts() {
     let jojobot = handler();
-    capture_ok(&jojobot, capture_args("alpha", "works at the old place")).await;
+    capture_held(&jojobot, capture_args("alpha", "works at the old place")).await;
 
     let body = recall_json(&jojobot, recall_args("alpha")).await;
     let address = body["objects"][0]["facts"][0]["address"]
@@ -305,12 +305,12 @@ async fn recall_returns_addresses_that_update_fact_accepts() {
         .expect("every fact carries an address");
     assert_eq!(address, "person:alpha#f1");
 
-    let updated = json_of(
+    let updated = with_stored_claim(&jojobot, json_of(
         &jojobot
             .call("update_fact", with_args(update_args(address), json!({"provenance": "inference","content": "works at the new place","details": "changed jobs in July"})))
             .await
             .expect("update ok"),
-    );
+    ));
     // **The address recall handed over is the address the edit landed on**,
     // which is the whole claim of this case. The claim itself is read back
     // through the verb that reads, since the edit answers with a receipt.

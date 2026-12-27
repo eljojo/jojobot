@@ -226,5 +226,45 @@
     "story": "contract_fact_path_checks::a_displaced_record_is_not_rewritten_by_the_next_write_of_its_key",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_the_release_refuses::an_archive_that_would_take_a_promise_day_off_is_refused",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_the_release_refuses::an_archive_that_uncovers_done_over_an_open_entry_is_refused",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_the_release_refuses::a_bulk_review_under_a_request_id_marks_every_thing",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_the_release_refuses::a_numbered_name_is_taken_off_a_list_key",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_the_release_refuses::an_entry_goes_after_one_named_by_a_list_number",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_the_release_refuses::an_archive_of_an_app_claim_says_the_app_wrote_it",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_the_release_refuses::a_key_sent_twice_with_and_without_space_is_refused",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_the_release_refuses::a_bot_does_not_set_the_record_ceiling_of_a_bot_that_wrote_on_itself",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]

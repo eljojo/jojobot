@@ -331,7 +331,7 @@ async fn a_check_in_keeps_its_backing(provenance: &str) {
     } else {
         BTreeMap::new()
     };
-    let checked_in = capture_ok(
+    let checked_in = capture_held(
         &jojobot,
         with_args(capture_args("rhythm:descale", "the turn was completed"), json!({"check_in": "ran","provenance": provenance,"fields": fields,"recorded_at": "2026-08-10"})),
     )
@@ -409,7 +409,7 @@ async fn a_computed_schedule_does_not_inherit_the_callers_word() {
     a_check_in_keeps_its_backing("testimony").await;
     let jojobot = handler();
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
-    let said = capture_ok(
+    let said = capture_held(
         &jojobot,
         with_args(
             capture_args("rhythm:descale", "their own word: due fortnightly"),
@@ -1222,17 +1222,20 @@ async fn a_loop_short_of_its_cadence_still_names_the_key_to_capture() {
 async fn a_backdated_claim_is_receipted_as_of_today() {
     let jojobot = handler();
     ensure(&jojobot, "person:alpha").await;
-    let receipt = json_of(
-        &jojobot
-            .call(
-                "capture",
-                with_args(
-                    capture_args("person:alpha", "the rate the bank quoted"),
-                    json!({"recorded_at": "2026-01-10","stale_after": "2026-01-20"}),
-                ),
-            )
-            .await
-            .expect("capture ok"),
+    let receipt = with_stored_claim(
+        &jojobot,
+        json_of(
+            &jojobot
+                .call(
+                    "capture",
+                    with_args(
+                        capture_args("person:alpha", "the rate the bank quoted"),
+                        json!({"recorded_at": "2026-01-10","stale_after": "2026-01-20"}),
+                    ),
+                )
+                .await
+                .expect("capture ok"),
+        ),
     );
     assert_eq!(
         receipt["stale_after"], "2026-01-20",
@@ -1361,12 +1364,12 @@ async fn a_capture_is_receipted_without_reading_the_record_back() {
     ensure(&jojobot, "alpha").await;
     let content = "said the kiln was finally lit, after three weeks of not being lit";
 
-    let body = json_of(
+    let body = with_stored_claim(&jojobot, json_of(
         &jojobot
             .call("capture", with_args(capture_args("person:alpha", content), json!({"details": "and that the flue was the problem","sets": {"mood": "delighted"}})))
             .await
             .expect("capture ok"),
-    );
+    ));
 
     assert_eq!(
         body["content"],
@@ -1415,12 +1418,12 @@ async fn a_capture_carries_fields_with_no_label_and_reads_its_keys_back() {
     ensure(&jojobot, "alpha").await;
     ensure(&jojobot, "milhouse").await;
 
-    let body = json_of(
+    let body = with_stored_claim(&jojobot, json_of(
         &jojobot
             .call("capture", with_args(capture_args("person:alpha", "the kiln was finally lit"), json!({"sets": {"mood": "delighted", "weather": "clear"},"refs": ["person:milhouse"]})))
             .await
             .expect("capture ok"),
-    );
+    ));
     assert_ne!(body["status"], "blocked", "no label is asked for: {body}");
     // **Both keys were sent as settings, so the receipt counts them under `sets`**
     // and counts none as the record's own.
@@ -1453,7 +1456,7 @@ async fn a_capture_carries_fields_with_no_label_and_reads_its_keys_back() {
 #[tokio::test]
 async fn a_capture_with_no_fields_answers_with_an_empty_bag() {
     let jojobot = handler();
-    let body = capture_ok(&jojobot, capture_args("person:alpha", "plays go")).await;
+    let body = capture_held(&jojobot, capture_args("person:alpha", "plays go")).await;
     assert_eq!(
         body["fields_count"], 0,
         "a reader learns there were none from the count, not by branching on a missing \
@@ -1504,7 +1507,7 @@ async fn a_ref_to_an_entity_nobody_created_is_blocked_and_writes_nothing() {
 #[tokio::test]
 async fn a_fact_can_be_about_any_kind() {
     let jojobot = handler();
-    let captured = capture_ok(
+    let captured = capture_held(
         &jojobot,
         capture_args("place:daredevil-gorge", "swimmable in August"),
     )
@@ -1583,7 +1586,7 @@ async fn a_blocked_capture_says_to_add_the_entity_first() {
         .call("add_entity", add_args("work", "first-mix", "First Mix"))
         .await
         .expect("add ok");
-    let landed = capture_ok(&jojobot, capture_args("work:first-mix", "32 tracks")).await;
+    let landed = capture_held(&jojobot, capture_args("work:first-mix", "32 tracks")).await;
     assert_eq!(landed["subject"], "work:first-mix");
 }
 
@@ -1599,7 +1602,7 @@ async fn every_edge_shape_returned_by_a_read_can_be_copied_to_capture() {
         ("about", "person:beta"),
     ] {
         let jojobot = handler_indexed();
-        let captured = capture_ok(
+        let captured = capture_held(
             &jojobot,
             with_args(
                 capture_args("alpha", "edgeword"),
@@ -1665,7 +1668,7 @@ async fn every_edge_shape_returned_by_a_read_can_be_copied_to_capture() {
                 .await;
             match copied {
                 Ok(result) => {
-                    let body = json_of(&result);
+                    let body = with_stored_claim(&jojobot, json_of(&result));
                     if body["status"] == "blocked" {
                         failures.push(format!("{shape}/{source} blocked: {body}"));
                     }
@@ -1690,7 +1693,7 @@ async fn every_edge_shape_returned_by_a_read_can_be_copied_to_capture() {
 #[tokio::test]
 async fn capture_draws_an_edge_and_renders_its_writable_shape() {
     let jojobot = handler();
-    let captured = capture_ok(
+    let captured = capture_held(
         &jojobot,
         with_args(
             capture_args("alpha", "rides with the club"),
@@ -1801,7 +1804,7 @@ async fn a_blocked_edge_object_returns_candidates() {
 #[tokio::test]
 async fn capture_then_recall_through_the_handler() {
     let jojobot = handler();
-    let captured = capture_ok(&jojobot, capture_args("alpha", "drinks oat milk")).await;
+    let captured = capture_held(&jojobot, capture_args("alpha", "drinks oat milk")).await;
     assert_eq!(captured["subject"], "person:alpha");
 
     let body = recall_of(&jojobot, "alpha").await;
@@ -1821,7 +1824,7 @@ async fn capture_then_recall_through_the_handler() {
 #[tokio::test]
 async fn provenance_defaults_to_inference() {
     let jojobot = handler();
-    let captured = capture_ok(&jojobot, capture_args("alpha", "maybe a morning person")).await;
+    let captured = capture_held(&jojobot, capture_args("alpha", "maybe a morning person")).await;
     assert_eq!(captured["provenance"], "inference");
 }
 
@@ -1835,10 +1838,10 @@ async fn provenance_defaults_to_inference() {
 #[tokio::test]
 async fn a_derived_from_must_name_a_claim_that_exists() {
     let jojobot = handler();
-    let source = capture_ok(&jojobot, capture_args("alpha", "said the ferry moved")).await;
+    let source = capture_held(&jojobot, capture_args("alpha", "said the ferry moved")).await;
     let address = source["address"].as_str().expect("an address").to_string();
 
-    let linked = capture_ok(
+    let linked = capture_held(
         &jojobot,
         with_args(
             capture_args("alpha", "so the crossing is longer"),
@@ -1893,7 +1896,7 @@ async fn a_derived_from_must_name_a_claim_that_exists() {
 #[tokio::test]
 async fn citing_an_archived_source_is_allowed_and_named_on_the_receipt() {
     let jojobot = handler();
-    let source = capture_ok(&jojobot, capture_args("alpha", "said the ferry moved")).await;
+    let source = capture_held(&jojobot, capture_args("alpha", "said the ferry moved")).await;
     let address = source["address"].as_str().expect("an address").to_string();
 
     jojobot
@@ -1901,7 +1904,7 @@ async fn citing_an_archived_source_is_allowed_and_named_on_the_receipt() {
         .await
         .expect("retract answers");
 
-    let linked = capture_ok(
+    let linked = capture_held(
         &jojobot,
         with_args(
             capture_args("alpha", "so the crossing is longer"),
@@ -1936,7 +1939,7 @@ async fn citing_an_archived_source_is_allowed_and_named_on_the_receipt() {
 #[tokio::test]
 async fn the_standing_argument_travels_and_reads_back() {
     let jojobot = handler();
-    let captured = capture_ok(
+    let captured = capture_held(
         &jojobot,
         with_args(
             capture_args("alpha", "thinks it shuts early"),
@@ -2006,7 +2009,7 @@ async fn two_runs_in_two_zones_stamp_a_claim_with_their_own_day() {
         let mut args = capture_args("milhouse", "no date on this one");
         args["sid"] = serde_json::json!(sid.to_string());
         args["recorded_at"] = serde_json::json!(null);
-        capture_ok(&jojobot, args).await["recorded_at"]
+        capture_held(&jojobot, args).await["recorded_at"]
             .as_str()
             .expect("a capture is stamped with a day")
             .to_string()
@@ -2066,7 +2069,7 @@ async fn a_run_that_stated_its_day_writes_under_it() {
     let mut args = capture_args("milhouse", "went to the fair");
     args["sid"] = serde_json::json!(acting.clone());
     args["recorded_at"] = serde_json::json!(null);
-    let stated = capture_ok(&jojobot, args).await;
+    let stated = capture_held(&jojobot, args).await;
     assert_eq!(
         stated["recorded_at"], "2026-03-15",
         "the claim was stamped with the server's day, not the run's: {stated}"
@@ -2077,7 +2080,7 @@ async fn a_run_that_stated_its_day_writes_under_it() {
     let mut args = capture_args("milhouse", "had been at the fair the day before");
     args["sid"] = serde_json::json!(acting.clone());
     args["recorded_at"] = serde_json::json!("2026-03-14");
-    let named = capture_ok(&jojobot, args).await;
+    let named = capture_held(&jojobot, args).await;
     assert_eq!(named["recorded_at"], "2026-03-14");
 
     // **A second run states another day, and the first one's frame does not
@@ -2095,7 +2098,7 @@ async fn a_run_that_stated_its_day_writes_under_it() {
     let mut args = capture_args("milhouse", "was at the parade");
     args["sid"] = serde_json::json!(sid_of(&elsewhere));
     args["recorded_at"] = serde_json::json!(null);
-    let second = capture_ok(&jojobot, args).await;
+    let second = capture_held(&jojobot, args).await;
     assert_eq!(
         second["recorded_at"], "2026-07-04",
         "the second run wrote under the first one's day: {second}"
@@ -2107,7 +2110,7 @@ async fn a_run_that_stated_its_day_writes_under_it() {
     let mut args = capture_args("milhouse", "happening now");
     args["sid"] = serde_json::json!(now);
     args["recorded_at"] = serde_json::json!(null);
-    let clocked = capture_ok(&jojobot, args).await;
+    let clocked = capture_held(&jojobot, args).await;
     assert_eq!(
         clocked["recorded_at"],
         jiff::Timestamp::now()
@@ -2192,7 +2195,7 @@ async fn a_run_with_no_zone_is_dated_in_the_fallback() {
     let today = jiff::Timestamp::now()
         .to_zoned(jiff::tz::TimeZone::UTC)
         .date();
-    let captured = capture_ok(&jojobot, capture_args("alpha", "dated today")).await;
+    let captured = capture_held(&jojobot, capture_args("alpha", "dated today")).await;
     assert_eq!(captured["recorded_at"], today.to_string());
 }
 
@@ -2200,7 +2203,7 @@ async fn a_run_with_no_zone_is_dated_in_the_fallback() {
 #[tokio::test]
 async fn explicit_testimony_is_honoured() {
     let jojobot = handler();
-    let captured = capture_ok(
+    let captured = capture_held(
         &jojobot,
         with_args(
             capture_args("alpha", "speaks two languages"),
@@ -3239,7 +3242,7 @@ async fn a_plain_capture_of_a_day_carrier_keeps_the_callers_word() {
         ("thing:torque-wrench", "runs_out", "2026-08-02"),
         ("thing:standing-desk", "decide_by", "2026-09-03"),
     ] {
-        let receipt = capture_ok(
+        let receipt = capture_held(
             &jojobot,
             with_args(
                 capture_args(subject, "the operator said the day"),
@@ -3259,7 +3262,7 @@ async fn a_plain_capture_of_a_day_carrier_keeps_the_callers_word() {
     }
 
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
-    let moved = capture_ok(
+    let moved = capture_held(
         &jojobot,
         with_args(
             capture_args("rhythm:descale", "fortnightly now"),
@@ -3302,7 +3305,7 @@ async fn a_capture_that_writes_the_due_moment_by_hand_is_refused() {
         "a refused capture leaves the record as it was: {held}",
     );
 
-    let landed = capture_ok(
+    let landed = capture_held(
         &jojobot,
         with_args(
             capture_args("promise:return-the-wrench", "back by the sixteenth"),

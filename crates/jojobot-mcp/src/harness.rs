@@ -1257,6 +1257,15 @@ pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
     handler_over(&served, spy, seeded_registry())
 }
 
+/// **A tool called by its name with JSON.** A case here names the tool and the
+/// JSON a caller sends, and not the argument struct of the tool.
+///
+/// The argument gates of the dispatch run first, and the JSON is decoded as the
+/// router decodes it. A call that the gates or the decoding turn back holds
+/// something no caller can send, so it panics. The four writes that narrow their
+/// receipt are handed the raw input, so a case reads the receipt a caller is
+/// served. The layers the dispatch adds are not there. A case about those sends a
+/// whole request.
 impl Jojobot {
     /// One of the four writes that narrow their receipt, answered as a caller gets it.
     async fn served(&self, verb: &str, arguments: serde_json::Value) -> Result<Answer, McpError> {
@@ -1461,41 +1470,6 @@ impl TestReply for Answer {
 
 pub(crate) fn text_of(result: &impl TestReply) -> String {
     result.text()
-}
-
-/// A claim as the store holds it, its words cut and its keys counted.
-fn stored_claim(
-    fact: &jojobot_domain::memory::Fact,
-    as_of: jiff::civil::Date,
-) -> serde_json::Value {
-    const HOW: &str = "you wrote this claim. recall the subject to read it back, with its \
-                       records and their addresses.";
-    let mut body = crate::memory::wire::fact_json(fact, as_of, None);
-    crate::answer::elide_prose(&mut body, "content", &fact.content, HOW);
-    if let Some(details) = &fact.details {
-        crate::answer::elide_prose(&mut body, "details", details, HOW);
-    }
-    if let Some(fields) = body.as_object_mut() {
-        fields.insert("fields".into(), serde_json::Value::Null);
-        fields.insert("fields_elided".into(), true.into());
-        let set_count = fact
-            .fields
-            .keys()
-            .filter(|key| fact.sets.contains(*key))
-            .count();
-        let own_count = fact
-            .fields
-            .keys()
-            .filter(|key| !fact.sets.contains(*key))
-            .count();
-        fields.insert("fields_count".into(), own_count.into());
-        if set_count > 0 {
-            fields.insert("sets".into(), serde_json::Value::Null);
-            fields.insert("sets_elided".into(), true.into());
-            fields.insert("sets_count".into(), set_count.into());
-        }
-    }
-    body
 }
 
 /// The JSON body of a tool result.

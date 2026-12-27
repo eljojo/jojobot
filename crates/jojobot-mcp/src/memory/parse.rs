@@ -594,7 +594,7 @@ mod tests {
         let jojobot = handler().on_clock(Clock::stating(JUNE.parse().expect("a day")));
 
         // ── capture: every date argument, empty ──────────────────────────
-        let blank = capture_ok(
+        let blank = capture_held(
             &jojobot,
             with_args(
                 capture_args("alpha", "the kiln reached temperature"),
@@ -618,7 +618,7 @@ mod tests {
         );
 
         // ── capture: the same arguments, named ───────────────────────────
-        let named = capture_ok(
+        let named = capture_held(
             &jojobot,
             with_args(
                 capture_args("alpha", "the glaze was mixed"),
@@ -631,7 +631,7 @@ mod tests {
         assert_eq!(named["stale_after"], NAMED, "…and on the third: {named}");
 
         // ── capture: the same arguments, omitted ─────────────────────────
-        let omitted = capture_ok(&jojobot, capture_args("alpha", "the shelf was loaded")).await;
+        let omitted = capture_held(&jojobot, capture_args("alpha", "the shelf was loaded")).await;
         assert_eq!(
             omitted["recorded_at"], JUNE,
             "an omitted recorded_at is the run's day: {omitted}"
@@ -645,12 +645,12 @@ mod tests {
         // Three blank date arguments and nothing else names no change at
         // all — a keep, from the caller's side, not an ordinary edit.
         let address = address_of(&blank);
-        let patched = json_of(
+        let patched = with_stored_claim(&jojobot, json_of(
             &jojobot
                 .call("update_fact", with_args(update_args(&address), json!({"recorded_at": String::new(),"happened_at": String::new(),"stale_after": "  ","keep": true})))
                 .await
                 .expect("update ok"),
-        );
+        ));
         assert_eq!(
             patched["recorded_at"], JUNE,
             "an empty recorded_at changes nothing, so the run's day stands: {patched}"
@@ -665,17 +665,20 @@ mod tests {
         );
 
         // ── update_fact: named, then omitted ─────────────────────────────
-        let renamed = json_of(
-            &jojobot
-                .call(
-                    "update_fact",
-                    with_args(
-                        update_args(&address),
-                        json!({"recorded_at": NAMED,"happened_at": NAMED}),
-                    ),
-                )
-                .await
-                .expect("update ok"),
+        let renamed = with_stored_claim(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "update_fact",
+                        with_args(
+                            update_args(&address),
+                            json!({"recorded_at": NAMED,"happened_at": NAMED}),
+                        ),
+                    )
+                    .await
+                    .expect("update ok"),
+            ),
         );
         assert_eq!(
             renamed["recorded_at"], NAMED,
@@ -683,7 +686,7 @@ mod tests {
         );
         assert_eq!(renamed["happened_at"], NAMED, "…on both: {renamed}");
 
-        let untouched = json_of(
+        let untouched = with_stored_claim(&jojobot, json_of(
             &jojobot
                 .call(
                     "update_fact",
@@ -694,7 +697,7 @@ mod tests {
                 )
                 .await
                 .expect("update ok"),
-        );
+        ));
         assert_eq!(
             untouched["recorded_at"], NAMED,
             "an omitted recorded_at leaves the one that is there: {untouched}"
@@ -720,7 +723,7 @@ mod tests {
             .date()
             .to_string();
 
-        let omitted = capture_ok(
+        let omitted = capture_held(
             &jojobot,
             capture_args("alpha", "the kiln reached temperature"),
         )
@@ -730,7 +733,7 @@ mod tests {
             "an omitted recorded_at is today on the clock: {omitted}"
         );
 
-        let blank = capture_ok(
+        let blank = capture_held(
             &jojobot,
             with_args(
                 capture_args("alpha", "the glaze was mixed"),
@@ -744,7 +747,7 @@ mod tests {
              clock: {blank}"
         );
 
-        let named = capture_ok(
+        let named = capture_held(
             &jojobot,
             with_args(
                 capture_args("alpha", "the shelf was loaded"),

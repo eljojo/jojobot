@@ -945,14 +945,18 @@ mod tests {
         writing_as(&jojobot);
         ensure(&jojobot, "person:milhouse").await;
 
-        let renamed = json_of(
-            &jojobot
-                .call(
-                    "update_entity",
-                    renaming("person:milhouse", "Milhouse Van Houten"),
-                )
-                .await
-                .expect("update_entity answers"),
+        let renamed = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "update_entity",
+                        renaming("person:milhouse", "Milhouse Van Houten"),
+                    )
+                    .await
+                    .expect("update_entity answers"),
+            ),
+            "claim",
         );
         let changed = renamed["changed"]
             .as_array()
@@ -962,14 +966,18 @@ mod tests {
         assert_eq!(changed[0]["what"], serde_json::json!(["name"]), "{renamed}");
         assert_eq!(renamed["name"], "Milhouse Van Houten", "{renamed}");
 
-        let again = json_of(
-            &jojobot
-                .call(
-                    "update_entity",
-                    renaming("person:milhouse", "Milhouse Van Houten"),
-                )
-                .await
-                .expect("update_entity answers"),
+        let again = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "update_entity",
+                        renaming("person:milhouse", "Milhouse Van Houten"),
+                    )
+                    .await
+                    .expect("update_entity answers"),
+            ),
+            "claim",
         );
         assert_eq!(again["changed"], "nothing", "{again}");
     }
@@ -1108,14 +1116,18 @@ mod tests {
             .call("update_entity", renaming("person:lisa", "Lisa Simpson"))
             .await
             .expect("update_entity answers");
-        let reading = json_of(
-            &jojobot
-                .call(
-                    "update_entity",
-                    renaming("person:lisa", "Lisa Marie Simpson"),
-                )
-                .await
-                .expect("update_entity answers"),
+        let reading = with_stored_entity(
+            &jojobot,
+            json_of(
+                &jojobot
+                    .call(
+                        "update_entity",
+                        renaming("person:lisa", "Lisa Marie Simpson"),
+                    )
+                    .await
+                    .expect("update_entity answers"),
+            ),
+            "claim",
         );
         assert_eq!(
             reading["changed"][0]["what"],
