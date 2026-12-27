@@ -38,40 +38,6 @@ fn day() -> jiff::civil::Date {
 }
 
 #[tokio::test]
-async fn capture_many_after_a_capture_keeps_the_earlier_claim() {
-    let (writes, reads) = a_store("writes-handle-capture-many").await;
-    let homer = with_a_person(&writes, "person:homer", "Homer").await;
-    writes
-        .capture(build_new_fact(homer.clone(), "keeps bees", day()))
-        .await
-        .expect("capture")
-        .written()
-        .expect("not blocked");
-    // A group is admitted inside the job of the call that sends it, as a verb sends it.
-    jojobot_domain::log::claims::job::within(
-        jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator),
-        writes.capture_many(
-            vec![
-                build_new_fact(homer.clone(), "brews beer", day()),
-                build_new_fact(homer.clone(), "plays chess", day()),
-            ],
-            Default::default(),
-        ),
-    )
-    .await
-    .expect("capture_many")
-    .written()
-    .expect("not blocked");
-    let held = reads.recall(&homer).expect("recall");
-    for what in ["keeps bees", "brews beer", "plays chess"] {
-        assert!(
-            held.iter().any(|fact| fact.content == what),
-            "{what}: {held:?}"
-        );
-    }
-}
-
-#[tokio::test]
 async fn update_fact_and_retract_change_the_claim() {
     let (writes, reads) = a_store("writes-handle-update-retract").await;
     let homer = with_a_person(&writes, "person:homer", "Homer").await;

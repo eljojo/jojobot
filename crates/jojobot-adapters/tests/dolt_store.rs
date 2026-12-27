@@ -3208,13 +3208,6 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
     assert!(matches!(
         served
             .writes
-            .capture_many(vec![sneaking()], Default::default())
-            .await,
-        Err(MemoryError::InvalidFact(_))
-    ));
-    assert!(matches!(
-        served
-            .writes
             .update_entity_with_claim(&id, build_entity_patch(), sneaking())
             .await,
         Err(MemoryError::InvalidFact(_))

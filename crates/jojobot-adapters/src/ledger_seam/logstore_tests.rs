@@ -978,72 +978,6 @@ async fn capture_through_the_writes_handle_refuses_an_unknown_thing_and_appends_
     assert_eq!(batches.len(), 2, "the import and the thing: nothing more");
 }
 
-/// **A group of captures commits as one append, and a continuation finds the
-/// heading staged before it in the same call.**
-#[tokio::test]
-async fn capture_many_through_the_writes_handle_commits_one_append_with_its_continuation() {
-    let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
-    let day = jiff::civil::date(2026, 11, 1);
-    let job = job::within(
-        jojobot_domain::log::claims::capture_write::jobless_job(
-            &jojobot_domain::actor::Actor::Operator,
-        ),
-        writes.capture_many(
-            vec![
-                build_new_fact(homer.clone(), "a heading", day),
-                build_new_fact(homer.clone(), "a continuation", day),
-            ],
-            [(1usize, 0usize)].into_iter().collect(),
-        ),
-    );
-
-    let written = job
-        .await
-        .expect("the group answers")
-        .written()
-        .expect("nothing blocks it");
-
-    assert_eq!(written.len(), 2);
-    assert_eq!(
-        written[1]
-            .fields
-            .get(jojobot_domain::memory::document::CONTINUES),
-        Some(&written[0].id.0),
-        "the second claim continues the first"
-    );
-    let held = reads.recall(&homer).expect("the State reads");
-    assert!(written.iter().all(|w| held.iter().any(|f| f.id == w.id)));
-    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
-    assert_eq!(batches.len(), 3, "the group is one batch");
-}
-
-/// **A group with one refused claim commits none of it.**
-#[tokio::test]
-async fn capture_many_through_the_writes_handle_commits_nothing_when_one_is_refused() {
-    let (writes, _reads, log, homer) = writes_over_a_log_holding_homer().await;
-    let day = jiff::civil::date(2026, 11, 1);
-    let outcome = job::within(
-        jojobot_domain::log::claims::capture_write::jobless_job(
-            &jojobot_domain::actor::Actor::Operator,
-        ),
-        writes.capture_many(
-            vec![
-                build_new_fact(homer.clone(), "a claim", day),
-                build_new_fact(EntityId("person:marge".into()), "a stranger", day),
-            ],
-            Default::default(),
-        ),
-    )
-    .await;
-
-    assert!(
-        !matches!(outcome, Ok(jojobot_domain::memory::Guarded::Written(_))),
-        "{outcome:?}"
-    );
-    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
-    assert_eq!(batches.len(), 2, "the import and the thing: nothing more");
-}
-
 /// **`update_fact` through `Writes` over the seam's port**: the edit is decided over
 /// the State, committed as one append and read back through `Reads`.
 #[tokio::test]
@@ -1272,75 +1206,6 @@ pub(super) fn landed_under_alpha(seam: &Seam) -> Option<String> {
     })
 }
 
-fn a_job() -> job::CaptureJob {
-    jojobot_domain::log::claims::capture_write::jobless_job(&jojobot_domain::actor::Actor::Operator)
-}
-
-/// **A group of captures that carries an id spends it in the batch of the group**: the
-/// ledger holds every address the group landed under, and a second group under the same
-/// id is a conflict that appends nothing.
-#[tokio::test]
-async fn capture_many_spends_the_id_of_its_call_in_the_batch_of_the_group() {
-    use jojobot_domain::request;
-
-    let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
-    let day = jiff::civil::date(2026, 11, 1);
-    let group = |first: &str, second: &str| {
-        vec![
-            build_new_fact(homer.clone(), first, day),
-            build_new_fact(homer.clone(), second, day),
-        ]
-    };
-
-    let scope = a_call("alpha");
-    let written = Box::pin(job::within(
-        a_job(),
-        request::within(
-            scope.clone(),
-            request::armed(async {
-                writes
-                    .capture_many(group("a heading", "a second claim"), Default::default())
-                    .await
-            }),
-        ),
-    ))
-    .await
-    .expect("the group answers")
-    .written()
-    .expect("nothing blocks it");
-
-    assert!(scope.was_spent(), "the call's id is spent");
-    let landed = landed_under_alpha(&seam).expect("the ledger holds the id");
-    for fact in &written {
-        assert!(
-            landed.contains(&fact.address().to_string()),
-            "the receipt names {}: {landed}",
-            fact.address()
-        );
-    }
-    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
-    assert_eq!(batches.len(), 4, "the group and its receipt are one batch");
-
-    let again = Box::pin(job::within(
-        a_job(),
-        request::within(
-            a_call("alpha"),
-            request::armed(async {
-                writes
-                    .capture_many(group("another", "and another"), Default::default())
-                    .await
-            }),
-        ),
-    ))
-    .await;
-    assert!(
-        matches!(again, Err(MemoryError::Conflict)),
-        "a second group under a spent id is a conflict: {again:?}"
-    );
-    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
-    assert_eq!(batches.len(), 4, "the refused group appended nothing");
-}
-
 /// **A capture whose outcome is unknown answers its resend as a repeat**: the
 /// log took the write, the id is unspent for the first call and the seam is behind,
 /// and the resend settles first and finds the id spent.
@@ -1388,53 +1253,6 @@ async fn a_capture_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     );
     let batches = log.read_from(Position(0), 10).await.expect("the log reads");
     assert_eq!(batches.len(), 4, "the claim was written once");
-}
-
-/// **The same for a group of captures.**
-#[tokio::test]
-async fn a_capture_group_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
-    use jojobot_domain::request;
-
-    let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
-    let day = jiff::civil::date(2026, 11, 1);
-    let group = || {
-        vec![
-            build_new_fact(homer.clone(), "a heading", day),
-            build_new_fact(homer.clone(), "a second claim", day),
-        ]
-    };
-
-    log.inject(Fault::LandedWithNoFence).await;
-    let scope = a_call("alpha");
-    let lost = Box::pin(job::within(
-        a_job(),
-        request::within(
-            scope.clone(),
-            request::armed(async { writes.capture_many(group(), Default::default()).await }),
-        ),
-    ))
-    .await;
-    assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(!scope.was_spent(), "the id stays unspent for this call");
-
-    let resent = Box::pin(job::within(
-        a_job(),
-        request::within(
-            a_call("alpha"),
-            request::armed(async { writes.capture_many(group(), Default::default()).await }),
-        ),
-    ))
-    .await;
-    assert!(
-        matches!(resent, Err(MemoryError::Conflict)),
-        "the resend finds the id spent: {resent:?}"
-    );
-    assert!(
-        landed_under_alpha(&seam).is_some(),
-        "the ledger holds the id"
-    );
-    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
-    assert_eq!(batches.len(), 4, "the group was written once");
 }
 
 /// **An edit whose outcome is unknown answers its resend as a repeat.**

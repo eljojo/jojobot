@@ -5,7 +5,6 @@
 //! queue and saved as one append with the id of the call. A refusal leaves a decision by `?` as a
 //! [`MemoryError`]; a block is an answer, so [`answered`] makes it one.
 
-use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -499,42 +498,6 @@ impl Writes {
             let fact = turn.fact(&record)?;
             let landed = landed(None, Some(&fact));
             Ok((fact, landed))
-        });
-        answered(captured.await)
-    }
-
-    /// **A group of claims captured in one append.** Each is decided over the State the ones
-    /// before it leave, so a continuation finds its heading.
-    pub async fn capture_many(
-        &self,
-        facts: Vec<NewFact>,
-        continuation_of: BTreeMap<usize, usize>,
-    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
-        let run = facts.first().and_then(|fact| fact.session.clone());
-        let captured = self.decide(by(facts.first()), run, move |turn| {
-            // The claims of one group are one write.
-            turn.beside = facts
-                .iter()
-                .flat_map(|fact| std::iter::once(&fact.content).chain(fact.details.as_ref()))
-                .cloned()
-                .collect();
-            let mut written: Vec<Fact> = Vec::with_capacity(facts.len());
-            for (index, mut fact) in facts.into_iter().enumerate() {
-                if let Some(heading) = continuation_of.get(&index) {
-                    let heading = written.get(*heading).ok_or_else(|| {
-                        MemoryError::InvalidFact("a continuation must follow its heading".into())
-                    })?;
-                    let continues = memory::document::CONTINUES.to_string();
-                    fact.fields.insert(continues, heading.id.0.clone());
-                }
-                let record = turn.capture(fact)?;
-                written.push(turn.fact(&record)?);
-            }
-            let addresses = written
-                .iter()
-                .map(|fact| json_text(&fact.address().to_string()));
-            let addresses = addresses.collect::<Vec<_>>().join(",");
-            Ok((written, format!("{{\"addresses\":[{addresses}]}}")))
         });
         answered(captured.await)
     }

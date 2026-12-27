@@ -176,14 +176,6 @@ impl LogMemory {
         self.writes.capture(fact).await
     }
 
-    pub async fn capture_many(
-        &self,
-        facts: Vec<m::NewFact>,
-        continuation_of: BTreeMap<usize, usize>,
-    ) -> Result<m::Guarded<Vec<m::Fact>>, MemoryError> {
-        self.writes.capture_many(facts, continuation_of).await
-    }
-
     pub async fn recall(&self, subject: &EntityId) -> Result<Vec<m::Fact>, MemoryError> {
         self.reads.recall(subject)
     }

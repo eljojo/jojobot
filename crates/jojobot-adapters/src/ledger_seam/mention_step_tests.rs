@@ -162,37 +162,6 @@ async fn capture_through_the_writes_handle_blocks_a_mention_that_names_nothing()
     assert!(stored_claims(&seam, &homer).is_empty());
 }
 
-/// **A group of claims resolves each one's mentions and answers them rendered.**
-#[tokio::test]
-async fn capture_many_through_the_writes_handle_stores_marks_and_answers_handles() {
-    let (seam, writes, homer, _) = two_people().await;
-
-    let written = job::within(
-        jojobot_domain::log::claims::capture_write::jobless_job(
-            &jojobot_domain::actor::Actor::Operator,
-        ),
-        writes.capture_many(
-            vec![
-                about(&homer, "Married to @person:marge."),
-                about(&homer, "Plain words."),
-            ],
-            std::collections::BTreeMap::new(),
-        ),
-    )
-    .await
-    .expect("the group commits");
-
-    let Guarded::Written(facts) = written else {
-        panic!("the group is admitted: {written:?}");
-    };
-    assert_eq!(facts[0].content, "Married to @person:marge.");
-    let stored = stored_claims(&seam, &homer);
-    assert!(
-        stored.iter().any(|content| content.contains(MARK)),
-        "{stored:?}"
-    );
-}
-
 /// The reason a thing was archived for, as the State stores it with no render over it.
 fn stored_reason(seam: &Seam, entity: &EntityId) -> String {
     seam.read_claims(|state| {

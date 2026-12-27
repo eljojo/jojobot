@@ -419,6 +419,11 @@ impl<'a> Turn<'a> {
         self.numbered(|turn| turn.write(fact, false, false))
     }
 
+    /// The words of every claim this write is about to hold, so that each is read beside the rest.
+    pub fn holds_together(&mut self, words: Vec<String>) {
+        self.beside = words;
+    }
+
     fn write(
         &mut self,
         fact: NewFact,

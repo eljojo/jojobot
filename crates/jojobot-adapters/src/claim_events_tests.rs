@@ -769,7 +769,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
         .into()
     };
     for (path, handle) in [
-        ("a batch of captures", "role:sigma"),
+        ("a capture", "role:sigma"),
         ("a patch of a claim", "role:kappa"),
         ("a patch with a companion claim", "role:omega"),
     ] {
@@ -832,7 +832,7 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                     let sets: std::collections::BTreeSet<String> =
                         claimed.keys().cloned().collect();
                     match path {
-                        "a batch of captures" => {
+                        "a capture" => {
                             let mut fact =
                                 build_new_fact(role, "claims the seat", date(2026, 4, 22));
                             fact.fields = claimed;
@@ -840,9 +840,9 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
                             fact.derived = sets;
                             memory
                                 .writes
-                                .capture_many(vec![fact], Default::default())
+                                .capture(fact)
                                 .await
-                                .expect("the batch")
+                                .expect("the capture")
                                 .written()
                                 .expect("not blocked");
                         }
