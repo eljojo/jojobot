@@ -99,26 +99,49 @@ impl Jojobot {
             day: caller.day,
         };
         let bot = caller.bot.clone();
-        // **The entry, the focus it moves and the thing its bot works on are one save.**
+        // **The entry, the focus it moves and the thing its bot works on are one save.** A record
+        // of the bot's work that cannot be written leaves it as it was, and the entry lands.
         let journal = move |turn: &mut Turn<'_>| {
             let told = turn.journal(said)?;
+            let mut unpointed = None;
             if let Some(at) = pointed {
                 let at = Some(EntityId(at)).filter(|at| !at.0.is_empty());
                 at.as_ref().map(|at| turn.thing(at)).transpose()?;
-                crate::memory::working_on::point(turn, &bot, at.as_ref(), today)?;
+                let marked = crate::memory::working_on::point(turn, &bot, at.as_ref(), today);
+                unpointed = marked.err();
             }
             let entry = jojobot_domain::request::json_text(told.entry.id.as_str());
-            Ok::<_, Refused>((told, format!("{{\"entry\":{entry}}}")))
+            Ok::<_, Refused>(((told, unpointed), format!("{{\"entry\":{entry}}}")))
         };
-        let Told {
-            before,
-            after,
-            entry,
-        } = match self.in_the_run(&caller, journal).await {
+        let (
+            Told {
+                before,
+                after,
+                entry,
+            },
+            unpointed,
+        ) = match self.in_the_run(&caller, journal).await {
             Ok(told) => told,
             Err(refused) => return self.run_declined("journal", refused, &caller),
         };
         let (session, now) = (after.id.0.as_str(), after.focus.as_str());
+        if let Some(unread) = unpointed {
+            tracing::error!(error = %unread, "the entry landed and working_on did not");
+            let body = serde_json::json!({
+                "status": "partial",
+                "wrote": true,
+                "recorded": "entry",
+                "not_recorded": "working_on",
+                "session": session,
+                "entry": entry_receipt_json(&entry),
+                "why": unread.to_string(),
+                "how_to_proceed": "The entry IS recorded — do not send this call again, or the \
+                                   entry lands twice. Send working_on again on your next journal \
+                                   beat.",
+            });
+            let layers = Vec::from_iter(self.run_and_key(&caller, session).await);
+            return Ok(composed_receipt(body, layers));
+        }
         let body = serde_json::json!({
             "session": session,
             "entry": entry_receipt_json(&entry),
