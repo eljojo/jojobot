@@ -227,8 +227,12 @@ impl Jojobot {
                 turn.edit(&address, patch.clone())
             })
         };
+        // **An observation that names no source stands only when the day this edit moves is
+        // worked out**, which makes it an inference. Which it is shows after the write.
+        let (mut unsourced, mut derives) = (false, false);
         let record = self.with_its_day(turn, home, &named, &had, today, |turn, moved| {
             if let Some((day, worked_out)) = moved {
+                derives = worked_out;
                 patch.derived.insert(attention::DUE_ON.to_string());
                 patch
                     .fields
@@ -237,8 +241,19 @@ impl Jojobot {
                     .then_some(Provenance::Inference)
                     .or(patch.provenance.take());
             }
-            lay(turn, &mut patch)
+            match lay(turn, &mut patch) {
+                Err(MemoryError::UnsourcedObservation) => {
+                    unsourced = true;
+                    turn.back_to(&start);
+                    patch.provenance = Some(Provenance::Inference);
+                    lay(turn, &mut patch).map_err(|_| MemoryError::UnsourcedObservation)
+                }
+                laid => laid,
+            }
         })?;
+        if unsourced && !derives {
+            return Err(MemoryError::UnsourcedObservation.into());
+        }
         for (chunk, key, value) in rest {
             let fields = [(key.to_string(), value)].into();
             turn.edit(
@@ -323,8 +338,7 @@ impl Jojobot {
             }
         }
         // The record's own address, which is not the one sent after a rename or a merge.
-        let landed =
-            jojobot_domain::request::claim_landed(&done.fact.address().to_string(), None);
+        let landed = jojobot_domain::request::claim_landed(&done.fact.address().to_string(), None);
         Ok(((done, changed), landed))
     }
 }

@@ -271,5 +271,20 @@
     "story": "edits_that_must_still_be_refused::an_edge_to_a_retired_name_reaches_the_thing",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_that_must_still_be_refused::a_schedule_read_off_nothing_lands_as_an_inference",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_that_must_still_be_refused::a_review_stamp_of_a_check_in_is_on_the_schedule_claim",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_that_must_still_be_refused::an_edit_to_a_schedule_read_off_nothing_lands_as_an_inference",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]

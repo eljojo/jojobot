@@ -35,3 +35,96 @@ async fn an_edge_to_a_retired_name_reaches_the_thing() {
         .json();
     assert_eq!(edited["success"], true, "{edited}");
 }
+
+/// An observation that names no source lands as an inference when the day it moves is worked out.
+#[tokio::test]
+async fn a_schedule_read_off_nothing_lands_as_an_inference() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "rhythm", "handle": "alpha", "name": "Alpha", "source": "user-named",
+               "parent": "bot:otto"}),
+    )
+    .await;
+
+    let said = s
+        .call(
+            "capture",
+            json!({"subject": "rhythm:alpha", "content": "runs weekly",
+                   "provenance": "observation",
+                   "sets": {"cadence_days": "7", "counts_from": "2027-01-04"}}),
+        )
+        .await
+        .json();
+    assert_eq!(said["derived"]["provenance"], "inference", "{said}");
+}
+
+/// In a check-in by the reviewer, the claim that holds the schedule also holds the review stamp.
+#[tokio::test]
+async fn a_review_stamp_of_a_check_in_is_on_the_schedule_claim() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "rhythm", "handle": "alpha", "name": "Alpha", "source": "user-named",
+               "parent": "bot:otto"}),
+    )
+    .await;
+    s.call(
+        "capture",
+        json!({"subject": "rhythm:alpha", "content": "runs weekly",
+               "sets": {"cadence_days": "7", "counts_from": "2027-01-04"}}),
+    )
+    .await;
+    let defrag = story.as_bot("bot:defrag").await;
+
+    defrag
+        .call(
+            "capture",
+            json!({"subject": "rhythm:alpha", "content": "ran it", "check_in": "ran"}),
+        )
+        .await;
+
+    let records = s
+        .call(
+            "recall",
+            json!({"subject": "rhythm:alpha", "facts": true, "reship": true}),
+        )
+        .await
+        .json()["objects"][0]["facts"]
+        .clone();
+    let stamped: Vec<&Value> = records
+        .as_array()
+        .unwrap_or_else(|| panic!("{records}"))
+        .iter()
+        .filter(|fact| !fact["sets"]["defragged_at"].is_null())
+        .collect();
+    assert_eq!(stamped.len(), 1, "{records}");
+    assert_eq!(
+        stamped[0]["sets"]["engine_record"], "check_in_schedule",
+        "{records}"
+    );
+}
+
+/// The same for an edit: an observation with no source lands as an inference when the edit
+/// makes jojobot work the day out.
+#[tokio::test]
+async fn an_edit_to_a_schedule_read_off_nothing_lands_as_an_inference() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "rhythm", "handle": "alpha", "name": "Alpha", "source": "user-named",
+               "parent": "bot:otto"}),
+    )
+    .await;
+    let said = written(&s, "rhythm:alpha", "runs weekly", json!({})).await;
+
+    let edited = s
+        .call(
+            "update_fact",
+            json!({"address": said, "provenance": "observation",
+                   "sets": {"cadence_days": "7", "counts_from": "2027-01-04"}}),
+        )
+        .await
+        .json();
+    assert_eq!(edited["derived"]["provenance"], "inference", "{edited}");
+}

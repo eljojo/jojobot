@@ -291,13 +291,19 @@ impl Jojobot {
         new.fields.extend(sets);
         self.refuses_a_key_of_ours(&subject, &was, &new.fields, &[])?;
         let echoed = was.echoed_defaults(subject.as_str(), &new.fields);
-        let turned = asked
+        let mut turned = asked
             .check_in
             .map(|outcome| turned(&was, &new, &outcome))
             .transpose()?;
+        // The stamp is worked out, so in a check-in it is on the claim that holds the schedule.
         if let Some((key, moment)) = turn.bot().and_then(|bot| self.review_stamp(bot)) {
-            new.derived.insert(key.clone());
-            new.fields.insert(key, moment);
+            match &mut turned {
+                Some(turned) => turned.extend([(key, moment)]),
+                None => {
+                    new.derived.insert(key.clone());
+                    new.fields.insert(key, moment);
+                }
+            }
         }
         let mut places = Vec::new();
         if subject.kind() == Some(EntityKind::LIST) && !ticking {
@@ -406,7 +412,18 @@ impl Jojobot {
                 turn.capture(fact.clone())
             })
         };
-        let mut record = say(turn, &mut fact)?;
+        // **An observation that names no source stands only when the day this write moves is
+        // worked out**, which makes it an inference. Which it is shows after the write.
+        let mut unsourced = false;
+        let mut record = match say(turn, &mut fact) {
+            Err(MemoryError::UnsourcedObservation) => {
+                unsourced = true;
+                turn.back_to(&start);
+                fact.provenance = Provenance::Inference;
+                say(turn, &mut fact).map_err(|_| MemoryError::UnsourcedObservation)?
+            }
+            said => said?,
+        };
         let said = turn.mark();
         let mut named: Vec<String> = fact.sets.iter().cloned().collect();
         if let Some(turned) = &turned {
@@ -423,7 +440,8 @@ impl Jojobot {
                     turn.capture(schedule(&turn.now, &fact, &record, turned))?;
                 } else {
                     if attention::due_is_derived(&self.carriers(), &held(turn)) {
-                        derives = fact.provenance != Provenance::Inference;
+                        derives = std::mem::take(&mut unsourced)
+                            || fact.provenance != Provenance::Inference;
                         fact.provenance = Provenance::Inference;
                     }
                     fact.derived.insert(due.0.clone());
@@ -433,6 +451,9 @@ impl Jojobot {
                 }
             }
             attention::DueMove::Cleared => turn.clear_due(&subject)?,
+        }
+        if unsourced {
+            return Err(MemoryError::UnsourcedObservation.into());
         }
         let mut done = Written {
             body,
