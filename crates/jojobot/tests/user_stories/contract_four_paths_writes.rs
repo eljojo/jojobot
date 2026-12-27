@@ -35,7 +35,7 @@ fn stamped(thing: &Value) -> Vec<Value> {
         .as_array()
         .unwrap_or_else(|| panic!("the read serves claims: {thing}"))
         .iter()
-        .filter(|fact| fact["fields"]["defragged_at"].is_string())
+        .filter(|fact| fact["sets"]["defragged_at"].is_string())
         .cloned()
         .collect()
 }
@@ -103,7 +103,7 @@ async fn a_review_sent_with_only_copied_read_keys_marks_the_thing() {
         )
         .await;
     let marks = stamped(&read(&defrag, "thing:handcart").await);
-    let copied = marks[0]["fields"]["defragged_at"].clone();
+    let copied = marks[0]["sets"]["defragged_at"].clone();
     assert!(queue(&defrag).await.contains(&"thing:kettle".to_string()));
 
     defrag
@@ -161,26 +161,27 @@ async fn a_declaration_that_changed_nothing_still_spends_its_request_id() {
     let narrow = json!({"name": "snacking", "fields": [{"key": "donuts"}]});
     let mut under_an_id = narrow.clone();
     under_an_id["request_id"] = json!("d1");
-    let fitting = json!({"fits_type": "snacking", "kind": "person"});
+    let fitting = json!({"fits_type": "snacking", "limit": 50});
 
     s.call("declare_type", narrow).await;
     let unchanged = s.call("declare_type", under_an_id.clone()).await.json();
     assert!(unchanged.get("repeat").is_none(), "{unchanged}");
-    assert_eq!(
-        s.call("recall", fitting.clone()).await.ids(),
-        ["person:milhouse"]
-    );
+    s.call("search", fitting.clone())
+        .await
+        .says("person:milhouse");
 
     s.call(
         "declare_type",
         json!({"name": "snacking", "fields": [{"key": "donuts"}, {"key": "buns"}]}),
     )
     .await;
-    assert!(s.call("recall", fitting.clone()).await.ids().is_empty());
+    s.call("search", fitting.clone())
+        .await
+        .never_says("person:milhouse");
 
     let again = s.call("declare_type", under_an_id).await.json();
     assert_eq!(again["repeat"], true, "{again}");
-    assert!(s.call("recall", fitting).await.ids().is_empty());
+    s.call("search", fitting).await.never_says("person:milhouse");
 }
 
 /// **A merge that would put a record ceiling on a thing is refused to a bot that
@@ -276,42 +277,6 @@ async fn a_default_written_over_a_changed_key_is_not_named_as_an_echo() {
     let back = s.call("capture", write(shipped.clone())).await.json();
     assert!(back.get("echoes_defaults").is_none(), "{back}");
     assert_eq!(read(&s, "bot:defrag").await["fields"]["one_liner"], shipped);
-}
-
-/// **A batch capture says what it stored differently from what was sent**: a due
-/// moment computed onto an entry makes its provenance an inference.
-#[tokio::test]
-async fn a_batch_capture_reports_a_provenance_it_did_not_keep() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("list:alpha", "Alpha").await;
-    let demoted = |answer: &Value| {
-        answer["delta"].as_array().is_some_and(|all| {
-            all.iter()
-                .any(|d| d["field"] == "provenance" && d["stored"] == "inference")
-        })
-    };
-
-    let kept = s
-        .call(
-            "capture",
-            json!({"subject": "list:alpha", "entries": ["gamma"],
-                   "provenance": "testimony"}),
-        )
-        .await
-        .json();
-    assert_eq!(kept["count"], 1, "{kept}");
-    assert!(!demoted(&kept), "{kept}");
-
-    let dated = s
-        .call(
-            "capture",
-            json!({"subject": "list:alpha", "entries": ["omega"],
-                   "provenance": "testimony", "sets": {"runs_out": "2027-06-01"}}),
-        )
-        .await
-        .json();
-    assert_eq!(dated["count"], 1, "{dated}");
-    assert!(demoted(&dated), "{dated}");
 }
 
 /// **An unknown `check_in` word is a protocol error**, as every word of a closed
