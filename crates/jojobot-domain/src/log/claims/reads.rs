@@ -240,23 +240,27 @@ impl State {
             .collect()
     }
 
-    /// **Which claims were worked out from this one**, of every status, in the
-    /// order of the key they are filed under and the number in their labels.
+    /// **Which claims were worked out from this one**, of every status, oldest
+    /// first. At one instant they go by the key they are filed under and the
+    /// number in their labels. That key is drawn, so it does not order claims of
+    /// two things by itself.
     pub fn built_on(&self, source: &FactAddress) -> Vec<memory::Fact> {
         let Some(located) = self.claim_at(&format!("{}#{}", source.home.0, source.local.0)) else {
             return Vec::new();
         };
-        let mut facts: Vec<(&str, memory::Fact)> = self
+        let mut facts: Vec<memory::Fact> = self
             .records_built_on(&located.record)
             .into_iter()
             .filter(|record| self.has_served_address(record))
-            .filter_map(|record| Some((self.filed_under(record)?, self.fact(record)?)))
+            .filter_map(|record| self.fact(record))
             .collect();
         facts.sort_by(|a, b| {
-            a.0.cmp(b.0)
-                .then_with(|| memory::claim_label_order(a.1.id.as_str(), b.1.id.as_str()))
+            a.inserted_at
+                .cmp(&b.inserted_at)
+                .then_with(|| a.home.0.cmp(&b.home.0))
+                .then_with(|| memory::claim_label_order(a.id.as_str(), b.id.as_str()))
         });
-        facts.into_iter().map(|(_, fact)| fact).collect()
+        facts
     }
 
     /// **Which records point at a thing through a field**, whatever key they

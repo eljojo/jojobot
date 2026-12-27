@@ -344,29 +344,39 @@ fn parsed(value: &Value) -> Value {
     }
 }
 
-/// Puts the search hits that `tied` names in the order of their addresses, in the places
-/// those hits hold. Every other hit stays where it is.
+/// Puts the search hits and built-on claims that `tied` names in the order of their
+/// addresses, in the places they hold. Every other one stays where it is.
 fn in_one_order(value: &mut Value, tied: &[String]) {
     match value {
         Value::Object(map) => {
             if let Some(Value::Array(hits)) = map.get_mut("results") {
-                // A claim's hit is named by its address, and a thing's by its handle.
-                let name = |hit: &Value| {
-                    let name = hit["address"].as_str().or(hit["id"].as_str());
-                    name.unwrap_or_default().to_string()
-                };
-                let named = |hit: &Value| tied.contains(&name(hit));
-                let places: Vec<usize> = (0..hits.len()).filter(|&at| named(&hits[at])).collect();
-                let mut held: Vec<Value> = places.iter().map(|&at| hits[at].clone()).collect();
-                held.sort_by_key(name);
-                for (at, hit) in places.into_iter().zip(held) {
-                    hits[at] = hit;
-                }
+                order_named(hits, tied);
+            }
+            if let Some(Value::Array(claims)) = map
+                .get_mut("built_on")
+                .and_then(|walk| walk.get_mut("claims"))
+            {
+                order_named(claims, tied);
             }
             map.values_mut().for_each(|value| in_one_order(value, tied));
         }
         Value::Array(items) => items.iter_mut().for_each(|item| in_one_order(item, tied)),
         _ => {}
+    }
+}
+
+fn order_named(hits: &mut [Value], tied: &[String]) {
+    // A claim is named by its address, and a thing's hit by its handle.
+    let name = |hit: &Value| {
+        let name = hit["address"].as_str().or(hit["id"].as_str());
+        name.unwrap_or_default().to_string()
+    };
+    let named = |hit: &Value| tied.contains(&name(hit));
+    let places: Vec<usize> = (0..hits.len()).filter(|&at| named(&hits[at])).collect();
+    let mut held: Vec<Value> = places.iter().map(|&at| hits[at].clone()).collect();
+    held.sort_by_key(name);
+    for (at, hit) in places.into_iter().zip(held) {
+        hits[at] = hit;
     }
 }
 

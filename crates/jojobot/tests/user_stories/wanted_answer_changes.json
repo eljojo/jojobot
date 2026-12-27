@@ -835,5 +835,11 @@
     "story": "container_decisions::a_replaced_decision_in_a_list_says_what_replaced_it",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "coordinating::a_coordinator_runs_the_build_and_is_asked_why",
+    "call": "46",
+    "tied": "project:jojobot-server#f3, thing:commit-omicron#f2",
+    "reason": "The earlier build serves claims of two things in an order it draws per instance. This build serves them oldest first."
   }
 ]
