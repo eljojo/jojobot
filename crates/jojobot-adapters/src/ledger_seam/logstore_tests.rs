@@ -7,7 +7,7 @@ use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jojobot_domain::log::claims::import::{live, reconcile_kinds};
-use jojobot_domain::log::claims::{CaptureRequest, ClaimEvent, Reads, Route, job, prepare};
+use jojobot_domain::log::claims::{ClaimEvent, Reads, job};
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{BatchId, LogStore, ObjectId, Position, SealedBatch};
 use jojobot_domain::memory::kinds::{self, KindSet};
@@ -114,7 +114,7 @@ pub(super) fn creating_under(
         .collect()
 }
 
-/// **A capture decided by `prepare` over the State, committed as one append, reads back
+/// **A capture decided over the State, committed as one append, reads back
 /// through `Reads`.** The thing and then the claim about it: each write is one batch of
 /// the log, and the seam holds what the log holds.
 #[tokio::test]
@@ -132,26 +132,14 @@ async fn a_write_decided_over_the_state_commits_as_one_append_and_reads_back() {
         "likes donuts",
         jiff::civil::date(2026, 11, 1),
     );
-    let events = seam
-        .read_claims(|state| {
-            let declared = state.declared_types();
-            let job = job::test_job(&jojobot_domain::actor::Actor::Operator);
-            let door = (job.door)(state, &declared, &fact).expect("a door");
-            let mut request =
-                CaptureRequest::of_fact(&fact, job::fresh_record(), Route::Verb, door);
-            request.door.measures = jojobot_domain::log::claims::Measures {
-                claim: (job.size)(state, job::SizeOf::New(&fact)),
-            };
-            prepare(state, &declared, &request).map_err(|refused| format!("{refused:?}"))
-        })
-        .unwrap_or_else(|refused| panic!("the claim is admitted: {refused:?}"));
-    seam.submit(
-        vec![],
-        events.into_iter().map(|p| live(p, at(2), None)).collect(),
-        at(2),
-    )
-    .await
-    .expect("the claim commits");
+    let writes =
+        crate::writer::Writer::holding(seam.clone()).writes(jojobot_domain::clock::Clock::Real);
+    writes
+        .capture(fact)
+        .await
+        .expect("the claim commits")
+        .written()
+        .expect("it is admitted");
 
     let held = reads.recall(&homer).expect("the State reads");
     assert_eq!(held.len(), 1, "{held:?}");
@@ -1806,29 +1794,6 @@ async fn an_indeterminate_claim_writes_nothing_to_the_home() {
     );
 }
 
-/// The events that capture `content` about `subject`, decided over the State the seam holds.
-fn capturing(
-    seam: &Seam,
-    subject: &EntityId,
-    content: &str,
-) -> Vec<jojobot_domain::log::Event<ClaimEvent>> {
-    let fact = build_new_fact(subject.clone(), content, jiff::civil::date(2026, 11, 1));
-    seam.read_claims(|state| {
-        let declared = state.declared_types();
-        let job = job::test_job(&jojobot_domain::actor::Actor::Operator);
-        let door = (job.door)(state, &declared, &fact).expect("a door");
-        let mut request = CaptureRequest::of_fact(&fact, job::fresh_record(), Route::Verb, door);
-        request.door.measures = jojobot_domain::log::claims::Measures {
-            claim: (job.size)(state, job::SizeOf::New(&fact)),
-        };
-        prepare(state, &declared, &request).map_err(|refused| format!("{refused:?}"))
-    })
-    .unwrap_or_else(|refused| panic!("the claim is admitted: {refused:?}"))
-    .into_iter()
-    .map(|payload| live(payload, at(2), None))
-    .collect()
-}
-
 /// **`merge` through `Writes` over the seam's port**, with no `Memory` behind the
 /// handle. The duplicate is folded into the survivor as one append, the receipt names
 /// what the State holds after it, and `Reads` serves the duplicate's claim from the
@@ -1850,10 +1815,14 @@ async fn merge_through_the_writes_handle_folds_one_thing_into_another_and_reads_
     seam.submit(vec![], creating(&seam, "person:marge", "badge-2"), at(1))
         .await
         .expect("the duplicate commits");
-    seam.submit(vec![], capturing(&seam, &marge, "likes jazz"), at(2))
-        .await
-        .expect("the claim commits");
     let writes = crate::writer::Writer::holding(seam.clone()).writes(Clock::Real);
+    let claim = build_new_fact(marge.clone(), "likes jazz", jiff::civil::date(2026, 11, 1));
+    writes
+        .capture(claim)
+        .await
+        .expect("the claim commits")
+        .written()
+        .expect("it is admitted");
 
     let merged = writes
         .merge(

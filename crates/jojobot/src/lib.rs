@@ -247,7 +247,9 @@ fn build_app_with(
     // read to name the verb inside the bearer check, so a caller who is refused
     // costs us no read of what it sent. The line is written outside it, so a
     // refused request is logged too, and a request's line covers its whole life.
-    let log = request_log::RequestLog::new(state.registry.clone()).cut_by(cut);
+    let (sessions, clock) = (state.session_log.clone(), state.clock);
+    let whose_key = move |key: &str| sessions.whose_key(key, clock.now());
+    let log = request_log::RequestLog::new(Arc::new(whose_key)).cut_by(cut);
     let mut mcp_router =
         Router::new()
             .nest_service("/mcp", mcp)
@@ -277,7 +279,6 @@ fn build_app_with(
         let pages = jojobot_ui::PageState {
             queries: jojobot_mcp::memory::view_run::handle_on(
                 state.reads.clone(),
-                state.session_log.clone(),
                 state.search.clone(),
                 state.clock,
             ),

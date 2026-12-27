@@ -226,7 +226,11 @@ impl Jojobot {
                 candidates,
             } => {
                 // **Each candidate carries what tells it apart**, when anyone said.
-                let candidates = self.told_apart(candidates).await;
+                let near = candidates.clone();
+                let candidates = self
+                    .reads
+                    .at(|state| told_apart(state, candidates))
+                    .unwrap_or(near);
                 Ok(blocked_result(
                     &attempted,
                     &candidates,
@@ -692,22 +696,15 @@ mod tests {
         // what the composition root builds after a process restart, per
         // `sid::SessionRegistry::rebuild_from_log`. The bot of each run is read back as the
         // handle it wears now, never the bare badge the run itself carries.
-        let rebuilt = std::sync::Arc::new(sid::SessionRegistry::new());
-        let recovered = jojobot
-            .session_log
-            .read(|view| rebuilt.rebuild_from_log(&view, jiff::Timestamp::now()))
-            .expect("the State is lent")
-            .expect("the log rebuilds the registry")
-            .recovered;
-        assert_eq!(recovered, 1, "one handle recovered");
-        let restarted = crate::session::testing::connection_sharing(memory, rebuilt);
+        let restarted = crate::session::testing::connection_sharing(memory, Arc::default());
 
         // Booted under the NEW name, offered the OLD handle as the resume
         // answer — and it resumes, with the OLD story intact.
+        let name = run_name(&jojobot, &writer);
         let resumed = boot_answering(&restarted, "sigma", &writer).await;
         assert_eq!(
             run_of(&resumed),
-            Some(run_name(&jojobot, &writer)),
+            Some(name),
             "the same run, still addressed by the same name after a restart: {resumed}",
         );
         assert_ne!(
@@ -980,14 +977,12 @@ mod tests {
     /// views beside it.
     #[tokio::test]
     async fn a_supplied_handles_rename_is_blocked_rather_than_a_client_error() {
-        use jojobot_domain::teaching::testing::InMemoryTeachings;
-
         let mail_world = crate::harness::Served::bare_supplying(&crate::provisions());
         let jojobot = Jojobot::new(
             mail_world.ports(),
             std::sync::Arc::new(SpySearch::default()),
             mail_world.mail.clone(),
-            std::sync::Arc::new(InMemoryTeachings::new()),
+            mail_world.teachings(),
             seeded_registry(),
         );
         let sid = writing_as(&jojobot);

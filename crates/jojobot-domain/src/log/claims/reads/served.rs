@@ -4,12 +4,8 @@
 //! of each ([`State::entity`], [`State::fact`]). The prose of the page rides on
 //! the object as metadata, and the owner is none.
 
-use std::collections::{HashMap, HashSet};
-
 use super::super::{ClaimBody, State};
 use crate::log::ObjectId;
-use crate::memory::graph::Direction;
-use crate::memory::mention;
 use crate::memory::search::DocScan;
 use crate::memory::unmapped::UnmappedClaim;
 use crate::memory::{Edge, EntityId, FactAddress, FactId, types::DeclaredType};
@@ -145,81 +141,6 @@ impl State {
             address: FactAddress::new(self.handle_worn_by(home), FactId(claim.label.clone())),
             merge_no: merge.map_or(0, |entry| entry.number),
         }
-    }
-
-    /// **The things that can link to or from `root`** within `depth` links and the
-    /// one past them, by every claim and every write that names a thing. An older
-    /// write or a retracted claim may admit a thing that links no longer: the walk
-    /// decides the links from the documents.
-    pub(in crate::log::claims) fn linked(
-        &self,
-        root: &ObjectId,
-        depth: usize,
-        direction: Direction,
-    ) -> HashSet<ObjectId> {
-        // A name starts with `@`, so words without one name nothing.
-        let naming = |c: &ClaimBody| {
-            c.content.contains('@') || c.details.as_deref().is_some_and(|d| d.contains('@'))
-        };
-        let kinds = self.kind_set();
-        // Each thing to what lies one link from it, going `direction`.
-        let mut next: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
-        let mut link = |from: &ObjectId, to: &ObjectId| {
-            let (at, other) = match direction {
-                Direction::In => (to, from),
-                Direction::Out => (from, to),
-            };
-            next.entry(at.clone()).or_default().push(other.clone());
-        };
-        for (_, held) in self.all_records() {
-            let claim = &held.claim;
-            // The names are read and not rendered: rendering looks each one up in
-            // a list of every thing any claim names.
-            let named = if naming(claim) {
-                #[cfg(test)]
-                Self::note_words();
-                let words = std::iter::once(claim.content.as_str()).chain(claim.details.as_deref());
-                mention::named_in_texts(&kinds, &words.collect::<Vec<_>>())
-            } else {
-                Default::default()
-            };
-            let marked: Vec<ObjectId> = named.0.into_iter().map(ObjectId).collect();
-            // A walk reads `/N` after a handle as words, so the handle before it is named too.
-            let typed = named.1.iter().flat_map(|handle| {
-                let before = handle.0.split_once('/').map(|(thing, _)| thing);
-                std::iter::once(handle.0.as_str()).chain(before)
-            });
-            let targets = marked
-                .iter()
-                .chain(typed.filter_map(|handle| self.resolve(handle)))
-                .chain(claim.edge.iter().map(|(_, object)| object))
-                .chain(&claim.refs);
-            for target in targets {
-                link(self.survivor(&claim.home), self.survivor(target));
-            }
-        }
-        for ((subject, _), writes) in &self.streams {
-            for write in writes {
-                let home = self.records.get(&write.record).map(|held| &held.claim.home);
-                for target in &write.targets {
-                    let from = std::iter::once(subject).chain(home);
-                    for from in from {
-                        link(self.survivor(from), self.survivor(target));
-                    }
-                }
-            }
-        }
-        let mut found = HashSet::from([root.clone()]);
-        let mut ring = vec![root.clone()];
-        for _ in 0..=depth {
-            ring = ring
-                .iter()
-                .flat_map(|at| next.get(at).into_iter().flatten())
-                .filter(|to| found.insert((*to).clone()))
-                .cloned()
-                .collect();
-        }
-        found
     }
 
     /// **The claims of a thing that cannot be served**, listed in no event of the

@@ -71,7 +71,7 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         .at(|state| {
             let object = state.resolve(role.as_str()).expect("the role is held");
             (
-                jojobot_domain::log::claims::patch_write::storage_key_in(state, object),
+                jojobot_domain::log::claims::lease_home::storage_key_in(state, object),
                 state.fields(object, &state.declared_types_shared())[ROLE_CLAIMED_AT].clone(),
             )
         })
@@ -269,7 +269,7 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
                     .resolve(role.as_str())
                     .expect("the State holds the role")
                     .clone();
-                jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
+                jojobot_domain::log::claims::lease_home::storage_key_in(state, &object)
             })
             .expect("the State is read");
         object_key.as_str().to_string()
@@ -548,7 +548,7 @@ async fn the_heartbeat_home_keeps_a_renewal_in_place_without_appending() {
                     .resolve(role.as_str())
                     .expect("the State holds the role")
                     .clone();
-                jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
+                jojobot_domain::log::claims::lease_home::storage_key_in(state, &object)
             })
             .expect("the State is read");
         object_key.as_str().to_string()

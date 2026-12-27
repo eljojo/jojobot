@@ -44,14 +44,14 @@ fn entries(count: usize, sid: &str) -> serde_json::Value {
     )
 }
 
-/// **Identifying a caller to write reads the run once**, and only as its
-/// summary: a live run is judged by its state, so no chronology is read.
+/// **Identifying a caller to write asks the State twice**: which run the key opens, and whether that
+/// run is over.
 #[tokio::test]
-async fn identifying_a_caller_to_write_reads_the_run_once() {
+async fn identifying_a_caller_to_write_asks_the_state_twice() {
     let (jojobot, counting, sid) = a_run_with_a_card().await;
     let before = counting.reads();
     assert!(jojobot.identified_for_write(Some(&sid)).await.is_ok());
-    assert_eq!(counting.reads() - before, 1);
+    assert_eq!(counting.reads() - before, 2);
 }
 
 /// **A run that cannot be read refuses the write, one capture or a batch**, and

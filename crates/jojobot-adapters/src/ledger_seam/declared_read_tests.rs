@@ -3,7 +3,8 @@
 //! from the State the declaration just landed in.
 
 use jojobot_domain::log::claims::Writes;
-use jojobot_domain::memory::graph::{self, Along, Direction, FieldFilter, Follow, GraphQuery};
+use jojobot_domain::memory::graph::{Along, Direction, FieldFilter, Follow, GraphQuery};
+use jojobot_domain::memory::testing::walked::walk;
 use jojobot_domain::memory::types::{Compare, DeclaredType, Field, Origin, ValueType};
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::testing::*;
@@ -62,7 +63,7 @@ async fn a_recall_keeping_by_a_date_is_licensed_by_a_declaration_just_made() {
         )],
         fits_type: None,
     });
-    let selected = graph::walk(&reads_of(&seam), &[], &query)
+    let selected = walk(&reads_of(&seam), &query)
         .await
         .expect("the declaration licenses the comparison");
 

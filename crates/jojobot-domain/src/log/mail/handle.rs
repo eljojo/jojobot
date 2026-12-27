@@ -41,6 +41,93 @@ pub struct Mail {
     pushing: bool,
 }
 
+/// **A message on its way into a box**, decided with whatever else its call saves.
+pub struct Letter {
+    pub message: NewMessage,
+    owner: Option<(EntityId, BoxId)>,
+    id: MessageId,
+    pushing: bool,
+}
+
+impl Letter {
+    /// Decide the post. A sender that `delivers` is handed its own waiting mail with it.
+    pub fn decide(
+        self,
+        view: FamilyView<'_>,
+        at: Timestamp,
+        delivers: bool,
+    ) -> Result<Prepared<Guarded<Posting>>, MailboxError> {
+        let Letter {
+            mut message,
+            owner,
+            id,
+            pushing,
+        } = self;
+        let sender = sender(view.claims, message.sender.trim())?;
+        let opening = match owner {
+            None => None,
+            Some((owner, new_box)) => match party(view.claims, &owner) {
+                Some(party) => Some((party, new_box)),
+                None => {
+                    let candidates = match view.claims.unknown_entity(&owner) {
+                        crate::memory::MemoryError::UnknownEntity { nearest, .. } => nearest,
+                        _ => Vec::new(),
+                    };
+                    let unknown = Guarded::UnknownOwner {
+                        attempted: owner,
+                        candidates,
+                    };
+                    return Ok(Prepared::nothing(unknown));
+                }
+            },
+        };
+        let mine = match &sender {
+            Sender::Object(id) => {
+                let mut held = view.mail.boxes().filter(|(_, _, owner, _)| *owner == id);
+                let one = held.next().map(|(id, _, _, counts)| (id, counts));
+                if held.next().is_none() { one } else { None }
+            }
+            Sender::App(_) | Sender::Jojobot => None,
+        }
+        .filter(|(id, _)| is_bot_box(view.mail, view.claims, id));
+        message.sender_mail_waiting_at_send = mine.as_ref().map(|(_, counts)| counts.new);
+        let texts: Vec<_> = std::iter::once(message.body.as_str())
+            .chain(message.subject.as_deref())
+            .collect();
+        refuse_forged(&texts)?;
+        // The body and the subject are one write.
+        let (body, subject) = (message.body.clone(), message.subject.clone());
+        message.body = resolved_beside(view.claims, &body, subject.as_deref())?;
+        message.subject = subject
+            .as_deref()
+            .map(|text| resolved_beside(view.claims, text, Some(&body)))
+            .transpose()?;
+        let post = super::Post {
+            message: &message,
+            id,
+            caller_box: mine.map(|(id, _)| id).filter(|_| delivers),
+            sender: &sender,
+            handles: view.claims,
+            kinds: &view.claims.kind_set(),
+            at,
+            push_at: pushing.then(jiff::Timestamp::now),
+            open_for: opening
+                .as_ref()
+                .map(|(owner, new_box)| (owner, new_box.clone())),
+        };
+        let mut prepared = super::prepare_post(view.mail, post)?;
+        if let Guarded::Written(posting) = &mut prepared.answer {
+            render_messages(view.claims, std::iter::once(&mut posting.posted));
+            let delivery = posting
+                .delivery
+                .iter_mut()
+                .flat_map(|taken| &mut taken.messages);
+            render_messages(view.claims, delivery.map(|taken| &mut taken.message));
+        }
+        Ok(prepared)
+    }
+}
+
 impl Mail {
     pub fn over_log(port: Arc<dyn FamilyPort>, clock: Clock) -> Self {
         Self {
@@ -290,101 +377,41 @@ impl Mail {
 
     async fn post_inner(
         &self,
-        mut message: NewMessage,
+        message: NewMessage,
         owner: Option<EntityId>,
         acting: Acting<'_>,
     ) -> Result<Guarded<Posting>, MailboxError> {
-        let id = MessageId((self.draw)());
-        let new_box = owner.as_ref().map(|_| BoxId((self.draw)()));
-        let run = acting.session.map(str::to_string);
-        let pushing = self.pushing;
-        self.execute(run, acting.at, move |view| {
-            let sender = sender(view.claims, message.sender.trim())?;
-            let opening = match owner.as_ref() {
-                Some(owner) => match party(view.claims, owner) {
-                    Some(party) => Some(party),
-                    None => {
-                        let crate::memory::MemoryError::UnknownEntity { nearest, .. } =
-                            view.claims.unknown_entity(owner)
-                        else {
-                            unreachable!()
-                        };
-                        return Ok(Prepared {
-                            events: Vec::new(),
-                            answer: (
-                                Guarded::UnknownOwner {
-                                    attempted: owner.clone(),
-                                    candidates: nearest,
-                                },
-                                String::new(),
-                            ),
-                        });
-                    }
-                },
-                None => None,
-            };
-            let mine = match &sender {
-                Sender::Object(id) => {
-                    let mut held = view.mail.boxes().filter(|(_, _, owner, _)| *owner == id);
-                    let one = held.next().map(|(id, _, _, counts)| (id, counts));
-                    if held.next().is_none() { one } else { None }
-                }
-                Sender::App(_) | Sender::Jojobot => None,
-            }
-            .filter(|(id, _)| is_bot_box(view.mail, view.claims, id));
-            message.sender_mail_waiting_at_send = mine.as_ref().map(|(_, counts)| counts.new);
-            let texts: Vec<_> = std::iter::once(message.body.as_str())
-                .chain(message.subject.as_deref())
-                .collect();
-            refuse_forged(&texts)?;
-            // The body and the subject are one write.
-            let (body, subject) = (message.body.clone(), message.subject.clone());
-            message.body = resolved_beside(view.claims, &body, subject.as_deref())?;
-            message.subject = subject
-                .as_deref()
-                .map(|text| resolved_beside(view.claims, text, Some(&body)))
-                .transpose()?;
-            let mut prepared = super::prepare_post(
-                view.mail,
-                super::Post {
-                    message: &message,
-                    id,
-                    caller_box: mine.map(|(id, _)| id),
-                    sender: &sender,
-                    handles: view.claims,
-                    kinds: &view.claims.kind_set(),
-                    at: acting.at,
-                    push_at: pushing.then(jiff::Timestamp::now),
-                    open_for: opening
+        let letter = self.letter(message, owner);
+        self.execute(acting.session.map(str::to_string), acting.at, move |view| {
+            let prepared = letter.decide(view, acting.at, true)?;
+            let landed = match &prepared.answer {
+                Guarded::Written(posting) => format!(
+                    "{{\"id\":{},\"answered\":{},\"older\":{},\"delivered\":{}}}",
+                    json_text(posting.posted.id.as_str()),
+                    posting
+                        .answered
                         .as_ref()
-                        .map(|owner| (owner, new_box.expect("an opening has a drawn box id"))),
-                },
-            )?;
-            let landed = match &mut prepared.answer {
-                Guarded::Written(posting) => {
-                    render_messages(view.claims, std::iter::once(&mut posting.posted));
-                    if let Some(delivery) = &mut posting.delivery {
-                        render_messages(
-                            view.claims,
-                            delivery.messages.iter_mut().map(|taken| &mut taken.message),
-                        );
-                    }
-                    format!(
-                        "{{\"id\":{},\"answered\":{},\"older\":{},\"delivered\":{}}}",
-                        json_text(posting.posted.id.as_str()),
-                        posting
-                            .answered
-                            .as_ref()
-                            .map_or_else(|| "null".into(), |id| json_text(id.as_str())),
-                        ids_json(posting.older.iter()),
-                        ids_json(posting.delivered.iter())
-                    )
-                }
+                        .map_or_else(|| "null".into(), |id| json_text(id.as_str())),
+                    ids_json(posting.older.iter()),
+                    ids_json(posting.delivered.iter())
+                ),
                 _ => String::new(),
             };
             Ok(with_landed(prepared, landed))
         })
         .await
+    }
+
+    /// A message to leave in a box, or in the box of `owner`, which is opened when there is none.
+    pub fn letter(&self, message: NewMessage, owner: Option<EntityId>) -> Letter {
+        let id = MessageId((self.draw)());
+        let owner = owner.map(|owner| (owner, BoxId((self.draw)())));
+        Letter {
+            message,
+            owner,
+            id,
+            pushing: self.pushing,
+        }
     }
 
     pub async fn post_message(

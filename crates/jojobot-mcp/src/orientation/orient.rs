@@ -8,15 +8,8 @@ use super::instance_zone::{InstanceZone, ZoneFrom, zone_layers};
 use super::*;
 use crate::answer::compose::{Answer, Kind, Layer, Tier};
 use jojobot_domain::log::claims::Reads;
+use jojobot_domain::log::claims::turn::{Ask, Start, Word};
 use jojobot_domain::mailbox::Mailbox;
-use jojobot_domain::memory::{
-    bot_request::{self, RequestBinding},
-    filter::Test,
-};
-
-const COMPACTION_TEACHING: &str = "Your context was reported compacted, so what this run was shown and \
-    taught before is forgotten: your answers from here teach and show as to a fresh session. \
-    The run, its key and its chronology are as they were.";
 
 /// Boot inputs read at one log position. The Mail probe runs before this borrow.
 pub(crate) struct BootView<'a> {
@@ -145,7 +138,7 @@ impl BootView<'_> {
         } else {
             Vec::new()
         };
-        let mut layers = Jojobot::identity_layers(
+        let layers = Jojobot::identity_layers(
             super::identity::IdentityParts {
                 entity,
                 charter: charter.filter(|p| !p.trim().is_empty()),
@@ -157,7 +150,6 @@ impl BootView<'_> {
             },
             review,
         );
-        layers.extend(reads.block_layers());
         Ok(layers)
     }
 
@@ -621,25 +613,14 @@ pub(crate) struct OrientRequest<'a> {
     /// What the handle this caller arrived with is worth — from
     /// [`Jojobot::standing`], and `Null` when they arrived with none.
     pub(crate) carried: serde_json::Value,
-    /// **A role to claim, by the name the caller chose.** `None` is the
-    /// ordinary boot, unchanged. Decided only once this call's own sid is
-    /// known — see where `session` is built below.
+    /// **A role to claim, by the name the caller chose.**
     pub(crate) claim: Option<&'a str>,
-    /// **The handle the caller arrived with**, as sent. A boot that names a role
-    /// with a live handle of the named bot claims the role for THAT session.
+    /// **The key the caller arrived with**, and the run it opens.
     pub(crate) sid: Option<&'a str>,
-    /// **The run a compaction report named by its bot alone**, with no `sid`.
-    /// The answer says which run was reported and hands back no key: none was
-    /// sent and none is held in the clear.
-    pub(crate) reported_run: Option<&'a str>,
-    /// **A code that was checked and matched**, spent once this call's own sid is
-    /// known: the voucher goes to the session that booted. `None` is the
-    /// ordinary boot, unchanged.
-    pub(crate) redeem: Option<&'a crate::session::challenge::Verified>,
-    /// **The caller reported that its context was compacted.** The run was
-    /// already resolved and made to forget by [`Jojobot::report_compaction`], so
-    /// this call answers as that running session rather than offering or
-    /// starting one.
+    pub(crate) caller: Option<&'a Caller>,
+    /// **The code the operator gave**, which the run is granted a voucher for.
+    pub(crate) word: Option<Word>,
+    /// **The caller reported that its context was compacted.**
     pub(crate) compacted: bool,
     /// **The code the resume-or-new offer carried**, sent beside `resume`. Taken
     /// once, by the bot it was made for; see [`Answering`].
@@ -656,21 +637,7 @@ impl Jojobot {
         bot: Option<&EntityId>,
         answering: Answering,
         as_of: jiff::civil::Date,
-        repair: super::identity::Repair,
     ) -> Result<Result<BootParts, Vec<EntityMatch>>, McpError> {
-        let repaired = if let Some(bot) = bot
-            && repair == super::identity::Repair::Yes
-        {
-            match self.reads.scan_entity(bot).ok().flatten() {
-                Some(doc) => match doc.entity {
-                    Some(entity) => self.owned_mailbox(&entity).await?,
-                    None => Vec::new(),
-                },
-                None => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
         let mail_available = self.mailboxes.available();
         let assembled = self.reads.over(|view| {
             let boot = BootView {
@@ -711,41 +678,37 @@ impl Jojobot {
                 ),
             },
         };
-        let mut identity = parts.identity;
         if let Some(bot) = bot
-            && !identity.is_null()
+            && !parts.identity.is_null()
         {
-            for repaired in repaired {
-                if repaired.body["name"].is_null() {
-                    identity["owned_mailbox"] = repaired.body;
-                } else if repaired.body.get("healed").is_some() {
-                    for name in ["healed", "note", "refusal_code", "fix_by"] {
-                        if let Some(value) = repaired.body.get(name) {
-                            identity["owned_mailbox"][name] = value.clone();
-                        }
-                    }
-                }
-            }
-            identity = self.identity_value_since(identity, bot, answering, as_of)?;
+            parts.identity = self.identity_value_since(parts.identity, bot, answering, as_of)?;
         }
-        parts.identity = identity;
         Ok(Ok(parts))
     }
 
-    async fn boot_redeem(
+    /// **A start that was not refused mends the bot's mailbox**, and the answer shows the mended one.
+    async fn mend_box(
         &self,
-        verified: &crate::session::challenge::Verified,
-        run: &str,
-        day: jiff::civil::Date,
-    ) -> serde_json::Value {
-        match self.redeem_code(verified, run, day).await {
-            Ok(granted) => granted,
-            Err(e) => {
-                tracing::warn!(error = %e, run, "a verified code could not be spent");
-                serde_json::json!({"error": "The code was checked but the voucher could not be \
-                                          written. Ask for a new code."})
+        bot: &EntityId,
+        identity: &mut serde_json::Value,
+    ) -> Result<(), McpError> {
+        let held = self
+            .reads
+            .scan_entity(bot)
+            .ok()
+            .flatten()
+            .and_then(|doc| doc.entity);
+        if let Some(entity) = held.filter(|_| !identity.is_null()) {
+            let mended = self.owned_mailbox(&entity).await?.body;
+            if ["note", "healed"]
+                .iter()
+                .any(|said| mended.get(said).is_some())
+                || mended["name"].is_null()
+            {
+                identity["owned_mailbox"] = mended;
             }
         }
+        Ok(())
     }
 
     pub(crate) async fn orient(&self, req: OrientRequest<'_>) -> Result<Answer, McpError> {
@@ -759,179 +722,37 @@ impl Jojobot {
             today,
             carried,
             claim,
-            sid: arrived_with,
-            reported_run,
-            redeem,
+            sid,
+            caller,
+            word,
             compacted,
             offer_code,
         } = req;
-        // **The zone this call resolves days in:** the one the session sent,
-        // else the zone a resumed run already holds, else the instance's, else
-        // UTC. A run that holds no zone of its own is answered in the instance's
-        // on every later call too (see [`Jojobot::dated`]); a resume that sends
-        // none keeps the zone it holds, and the boot's own days (a rule's
-        // staleness, the day a claim is dated) are read in it too.
-        let held_zone = match (timezone, resume) {
-            (None, Some(sid)) => self
-                .registry
-                .lookup_name(sid)
-                .and_then(|handle| handle.zone),
-            _ => None,
-        };
-        let frame = timezone.or(held_zone.as_deref()).or(instance_zone.name());
-        let frame_zone = || {
-            frame
-                .and_then(|name| jiff::tz::TimeZone::get(name).ok())
-                .unwrap_or(jiff::tz::TimeZone::UTC)
-        };
-        // **A bot that carries a role claims it at the door when the caller
-        // names none.** An explicit `claim` always wins, and a bot with no key
-        // boots exactly as it did. The claim that follows is the ordinary one,
-        // so a refusal is said at the door the same way.
-        //
-        // **A wrap code takes no role.** It reopens a wrapped run for one last
-        // change, so neither the named claim nor the bot's own is decided.
+        // **A resume keeps the zone the run already had** unless the call moves it.
+        let named = resume
+            .filter(|_| timezone.is_none())
+            .and_then(|name| self.run_called(name));
+        let own = named.and_then(|run| run.zone);
+        let frame = timezone.or(own.as_deref()).or(instance_zone.name());
+        let frame = frame.and_then(|name| jiff::tz::TimeZone::get(name).ok());
+        let frame = frame.unwrap_or(jiff::tz::TimeZone::UTC);
+        let day = today.unwrap_or_else(|| self.clock().today_in(&frame));
+        let resume = resume.filter(|_| !compacted);
         let by_wrap_code = resume.is_some_and(jojobot_domain::session::is_wrap_code);
-        // **Only the answer that presents its offer's live code leaves out the
-        // offer's parts.** A wrap code also sends `resume`, but no offer stands
-        // behind it, and a bare `resume` carries nothing that says the caller
-        // holds what an offering call shipped. The code is taken here, once, by
-        // the bot it was made for. **A run that reports a compaction takes none:
-        // it is owed the whole orientation, whatever else the call sends.**
         let offered_at = match (bot, resume, offer_code) {
-            (Some(bot), Some(_), Some(code)) if !by_wrap_code && !compacted => {
+            (Some(bot), Some(_), Some(code)) if !by_wrap_code => {
                 self.registry.take_offer(code, bot)
             }
             _ => None,
         };
         let answering = Answering::of(resume, offered_at);
-        // **The essay is one of those parts**, so the answer to the offer sends
-        // none, as a caller that asked for `brief` gets none.
+        // An answered offer leaves the essay out, which the offer shipped.
         let brief = brief || answering.is_offer();
-        let claim = claim.filter(|_| !by_wrap_code);
-        let reads = crate::memory::reads_left::ReadsLeft::default();
-        let carried_role = self.carried_role(bot, claim, by_wrap_code, &reads).await;
-        let claimed_by_the_bot = carried_role.is_some();
-        let claim = claim.or(carried_role.as_deref());
-        // **A running session that names a role is answered as itself.** The
-        // boot that handed it its handle claimed nothing, and a later call that
-        // carries the handle and names the role asks for the lease for THAT
-        // session: attaching again would offer it a choice between itself and a
-        // new one, and no claim would be answered. Only a live handle of the
-        // named bot counts, and only when no answer to an offer comes with it.
-        //
-        // **A compaction report names its live run, so a `resume` beside it
-        // chooses no other.**
-        let running_as = match (
-            bot,
-            claim.or(compacted.then_some("")),
-            resume.filter(|_| !compacted),
-            arrived_with,
-        ) {
-            (Some(bot), Some(_), None, Some(raw)) if carried == "held" => {
-                match self.caller(Some(raw)) {
-                    Ok(Some(caller)) if &caller.bot == bot => {
-                        Some((raw.trim().to_string(), caller.sid.as_str().to_string()))
-                    }
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        // A resumed or already-held run supplies its recorded agent before attach can mint a key.
-        let existing = running_as
-            .as_ref()
-            .and_then(|(sid, _)| self.registry.lookup_key(sid))
-            .or_else(|| resume.and_then(|name| self.registry.lookup_name(name)))
-            .or_else(|| reported_run.and_then(|name| self.registry.lookup_name(name)))
-            .or_else(|| {
-                arrived_with
-                    .filter(|_| resume.is_none())
-                    .and_then(|sid| self.registry.lookup_key(sid))
-            })
-            .filter(|held| Some(&held.bot) == bot);
-        let runs_agent = match existing.and_then(|held| held.card) {
-            Some(card) => self.run_of_card(&card).ok().and_then(|run| run.agent),
-            None => None,
-        };
-        let mut bound_request = None;
-        if !by_wrap_code && let Some(bot) = bot {
-            let role = claim.unwrap_or_else(|| bot.slug());
-            let held = match self.reads.fields(bot) {
-                Ok(fields) => Some(fields),
-                Err(jojobot_domain::memory::MemoryError::UnknownEntity { .. }) => None,
-                Err(error) => {
-                    tracing::warn!(%error, %bot, "required-agent admission could not read the bot's fields");
-                    return json_result(&serde_json::json!({"session": {
-                        "available": false,
-                        "claim": unavailable_claim(role,
-                            "The bot's required-agent setting could not be read. Nothing is held.").body,
-                    }}));
-                }
-            };
-            let requests = self
-                .reads
-                .keys_holding(
-                    bot_request::TARGET_BOT,
-                    &Test::Equals(bot.to_string()),
-                    EntityKind::from_token(bot_request::KIND),
-                )
-                .map_err(crate::answer::lane_error)?;
-            let mut fields = Vec::new();
-            for request in requests {
-                let held = self
-                    .reads
-                    .fields(&request)
-                    .map_err(crate::answer::lane_error)?;
-                fields.push((request, held));
-            }
-            match bot_request::request_binding(
-                &fields,
-                agent
-                    .filter(|a| !a.trim().is_empty())
-                    .or(runs_agent.as_deref()),
-            ) {
-                RequestBinding::Bound(request) => bound_request = Some(request),
-                RequestBinding::Mismatch(request) if redeem.is_none_or(|word| word.bot != *bot) => {
-                    return json_result(&serde_json::json!({"session": {
-                        "available": false, "request": request, "wrote": false,
-                        "error": "The boot agent does not match the request's runtime_ref.",
-                    }}));
-                }
-                _ => {}
-            }
-            // The same agent rule gates plain boots and role claims before either starts a run.
-            if jojobot_domain::session::role_agent::claim_lacks_required_agent(
-                held.as_ref(),
-                agent,
-                runs_agent.as_deref(),
-                redeem.is_some_and(|word| word.bot == *bot),
-            ) {
-                let claim: serde_json::Value = crate::answer::refuse(
-                    "HandleDeclined",
-                    crate::memory::role_needs_agent_way_forward(role),
-                    None,
-                    serde_json::json!({"role": role, "status": "refused"}),
-                );
-                return json_result(&serde_json::json!({"session": {
-                    "available": false, "claim": claim,
-                }}));
-            }
-        }
-        let offered_at = self.clock().now();
-        let parts = match self
-            .boot_parts(
-                bot,
-                if compacted {
-                    Answering::Nothing
-                } else {
-                    answering
-                },
-                today.unwrap_or_else(|| self.clock().today_in(&frame_zone())),
-                super::identity::Repair::Yes,
-            )
-            .await?
-        {
+        // **The moment of the identity read an offer ships**, noted before the
+        // read so a rule written between the two is said twice rather than
+        // missed: the answer to the offer carries what was written from here on.
+        let asked_at = self.clock().now();
+        let parts = match self.boot_parts(bot, answering, day).await? {
             Ok(parts) => parts,
             Err(candidates) => {
                 let index = self.reads.list_entities(None).unwrap_or_default();
@@ -941,213 +762,58 @@ impl Jojobot {
                     bot.expect("a refused bot"),
                     &candidates,
                     &index,
-                    &reads,
+                    &Default::default(),
                 ));
             }
         };
-        let identity = parts.identity;
+        let mut identity = parts.identity;
         let instance_zone = parts.instance;
-        let snapshot = if answering.is_offer() {
-            serde_json::Value::Null
-        } else {
-            parts.snapshot
+        let snapshot = match answering.is_offer() {
+            true => serde_json::Value::Null,
+            false => parts.snapshot,
         };
-        // **Only after the identity resolved.** A name that is no bot boots
-        // nothing, so it starts no session and sweeps nothing either — binding
-        // a connection to an identity jojobot just refused would be a session
-        // belonging to nobody.
-        //
-        let mut session = match bot {
-            None => serde_json::Value::Null,
-            Some(_) if reported_run.is_some() => serde_json::json!({
-                "available": true,
-                "run": reported_run,
-                "resumed": false,
-                "note": "this is the one live run of the bot you named: it was reported compacted \
-                         without a sid, so nothing was started, resumed or offered, and no key is \
-                         handed back. Keep sending the sid you already hold, if you have it.",
-                "shown_and_taught": COMPACTION_TEACHING,
-            }),
-            Some(_) if running_as.is_some() => {
-                let (sid, run) = running_as.clone().unwrap_or_default();
-                let mut running = serde_json::json!({
-                    "available": true,
-                    "sid": sid,
-                    "run": run,
-                    "resumed": false,
-                    "note": "this is the session you are already running: the handle you sent \
-                             still addresses it, so nothing was started, resumed or offered.",
-                });
-                if compacted && let Some(obj) = running.as_object_mut() {
-                    obj.insert("shown_and_taught".into(), COMPACTION_TEACHING.into());
-                }
-                running
-            }
-            Some(bot) => match self
-                .attach_layers(bot, resume, answering, timezone, today, offered_at)
-                .await
-            {
-                Ok(mut layers) => layers.remove(0).body,
-                // A handle that addresses nothing stops the whole answer.
-                // Handing back orientation around it would bury the one thing
-                // the caller has to act on.
+        let mut session = serde_json::Value::Null;
+        if let Some(bot) = bot {
+            let start = Start {
+                bot: bot.clone(),
+                ask: match resume {
+                    None => Ask::Look,
+                    Some(answer) if answer.eq_ignore_ascii_case(sid::NEW) => {
+                        Ask::New { offered_at }
+                    }
+                    Some(code) if by_wrap_code => Ask::Reopen(code.to_string()),
+                    Some(name) => Ask::PickUp(name.to_string()),
+                },
+                carried: caller
+                    .filter(|run| run.bot == *bot)
+                    .map(|run| run.run.clone()),
+                compacted,
+                claim: claim.map(str::to_string),
+                agent: agent.map(str::to_string),
+                word,
+                key: jojobot_domain::session::mint_key(),
+                zone: timezone.map(str::to_string),
+                day: today,
+                today: day,
+                quiet_after: self.quiet_after,
+            };
+            session = match self.begin_run(start, sid, answering, asked_at).await {
+                Ok(session) => session,
                 Err(refused) => return Ok(refused),
-            },
-        };
-        if let Some(refused) = self.record_boot_agent(&mut session, agent).await? {
-            return Ok(refused);
-        }
-        if let Some(request) = bound_request {
-            session["bound_request"] = serde_json::json!(request);
-        }
-        // **The lease's own half: decided only once this call's sid is
-        // known.** A role named without a resulting handle (the resume-or-new
-        // choice came back instead) decides nothing — there is no claimant
-        // yet, and the caller answers the choice, then names the role again.
-        let mut spent_early: Option<serde_json::Value> = None;
-        if let (Some(bot), Some(role)) = (bot, claim) {
-            // **The claimant is the run's public NAME**, which a role's holder
-            // may carry and anybody may read; the key only proves the call.
-            let sid = session
-                .get("sid")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            let run = session
-                .get("run")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            if let (Some(sid), Some(run)) = (sid, run) {
-                let now = self.clock().now();
-                let today_or_clock = today.unwrap_or_else(|| self.clock().today_in(&frame_zone()));
-                // **Its own gate, taken fresh.** `attach`'s gate is already
-                // released by the time control reaches here, and
-                // materializing a session record below needs the same proof
-                // of serialization `session_for` requires everywhere else it
-                // is called.
-                let gate = self.registry.gate(bot.as_str());
-                let _serialized = gate.lock().await;
-                // **The code is spent before it is allowed to take anything.** A
-                // code that is only checked takes no role: if the spend fails, the
-                // challenge stays issued and the holder keeps the role, so the same
-                // code cannot displace a second holder later.
-                let mut word = None;
-                if let Some(verified) = redeem.filter(|v| v.bot == *bot) {
-                    spent_early = Some(self.boot_redeem(verified, &run, today_or_clock).await);
-                    if spent_early
-                        .as_ref()
-                        .is_some_and(|v| v.get("error").is_none())
-                    {
-                        word = Some(verified);
-                    }
-                }
-                let outcome = self
-                    .decide_role_claim(
-                        bot,
-                        role,
-                        (&run, agent, runs_agent.as_deref()),
-                        now,
-                        (today_or_clock, today),
-                        word,
-                    )
-                    .await
-                    .body;
-                // **A GRANTED claim has done something, so its session record
-                // is written now, through the same lazy path any first write
-                // uses.** A refused claim creates no claimant card at this
-                // step; its receipt keeps any writes from a takeover.
-                if outcome.get("status").and_then(|s| s.as_str()) == Some("taken") {
-                    match self.identified(Some(&sid)) {
-                        Ok(caller) => {
-                            let derived = format!("claimed the {role} role");
-                            if let Err(e) = self
-                                .session_for(&_serialized, &caller, None, Some(&derived))
-                                .await
-                            {
-                                tracing::warn!(
-                                    error = ?e, %run, role,
-                                    "a granted role claim could not materialize its session \
-                                     record"
-                                );
-                            }
-                        }
-                        Err(_) => tracing::warn!(
-                            %run, role,
-                            "a granted role claim's own key did not resolve to a caller"
-                        ),
-                    }
-                }
-                let mut outcome = outcome;
-                if claimed_by_the_bot && let Some(obj) = outcome.as_object_mut() {
-                    // **Said, because a caller that named no claim did not ask
-                    // for one** and would otherwise find a lease it never made.
-                    obj.insert("claimed_because".into(), "this bot's claims_role".into());
-                }
-                if let Some(obj) = session.as_object_mut() {
-                    obj.insert("claim".into(), outcome);
-                }
+            };
+            if !(session["sid"].is_null() && session["claim"]["status"] == "refused") {
+                self.mend_box(bot, &mut identity).await?;
             }
         }
-        // **What a named boot says about trust**, beside the session it answers
-        // for: the gate word, and the voucher a presented code was spent for. A
-        // code is spent only once this call has a sid to give the voucher to, so
-        // a boot handed the resume-or-new choice spends nothing and says so.
-        if bot.is_some() {
-            let sid = session
-                .get("sid")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            // **The voucher's holder is the run's public NAME**, as a role's is:
-            // a voucher record is readable by anybody, and the key must never
-            // be written into one. The key only proves this call.
-            let run = session.get("run").and_then(|v| v.as_str());
-            let mut redeemed = spent_early;
-            if let (None, Some(verified), Some(_), Some(run)) =
-                (&redeemed, redeem, sid.as_deref(), run)
-            {
-                let day = today.unwrap_or_else(|| self.clock().today_in(&frame_zone()));
-                redeemed = Some(self.boot_redeem(verified, run, day).await);
-            }
-            let mut trust = self.trust_layers(redeemed).await.remove(0).body;
-            if let (Some(_), None, Some(obj)) = (redeem, sid.as_deref(), trust.as_object_mut()) {
-                // **Why nothing was spent**, as a word a caller branches on: the
-                // boot was handed a choice, or the session store was down and no
-                // run was started. The two have different next steps.
-                let unavailable = session.get("available") == Some(&serde_json::json!(false));
-                obj.insert(
-                    "code".into(),
-                    if unavailable {
-                        serde_json::json!({
-                            "spent": false,
-                            "because": "session_store_unavailable",
-                            "next": "No run was started, so the code is still good. Send the \
-                                     same challenge and code again in a moment.",
-                        })
-                    } else {
-                        serde_json::json!({
-                            "spent": false,
-                            "because": "choice_offered",
-                            "next": "This boot was handed a choice and no handle. Answer it \
-                                     with `resume` and send the same challenge and code.",
-                        })
-                    },
-                );
-            }
-            if let Some(obj) = session.as_object_mut() {
-                obj.insert("trust".into(), trust);
-            }
-        }
-        // **Which zone this boot used, and where it came from**, read from the
-        // run once it is bound: a resume that sent none keeps its own.
         let timezone_layers = {
             let resumed = session
                 .get("resumed")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let run_zone = session
-                .get("sid")
-                .and_then(|v| v.as_str())
-                .and_then(|key| self.registry.lookup_key(key))
-                .and_then(|handle| handle.zone);
+            let run = session.get("run").and_then(|v| v.as_str());
+            let run_zone = run
+                .and_then(|name| self.run_called(name))
+                .and_then(|run| run.zone);
             match (timezone, resumed, run_zone.as_deref()) {
                 (Some(sent), _, _) => zone_layers(Some(sent), ZoneFrom::Session, &instance_zone),
                 (None, true, Some(own)) => zone_layers(Some(own), ZoneFrom::Run, &instance_zone),
@@ -1273,7 +939,6 @@ impl Jojobot {
         if let Some(left_out) = left_out {
             core["left_out"] = serde_json::json!([left_out]);
         }
-        layers.extend(reads.block_layers());
         let answer = Answer::new(core, layers);
         Ok(answer)
     }
@@ -1436,328 +1101,6 @@ impl Jojobot {
     }
 }
 
-impl Jojobot {
-    /// **Decide and, if granted, write a claim on a named role — atomically,
-    /// inside the write itself.**
-    ///
-    /// The lease's own half of the boot door. [`jojobot_domain::session::claim_role`]
-    /// is not called here: it is called by the store, against whatever it
-    /// holds at the moment it writes — see `role_write_in` and its call
-    /// sites in `Memory::capture`/`Memory::update_fact`. Calling it here
-    /// first, against a separate read, would decide against a value that
-    /// could already be stale by the time the write lands; the refusal this
-    /// function reports is the store's own, taken in the same act as the
-    /// write it gates.
-    ///
-    /// **A claim never multiplies records.** An existing claim record for
-    /// this role is patched in place — the same record renews or changes
-    /// hands, and a bot's rules stay whatever they were before anybody
-    /// claimed anything. Only the first claim ever made for a role captures
-    /// a new one.
-    ///
-    /// Naming no role never reaches this — see the call site in
-    /// [`Jojobot::orient`].
-    /// Whether the run named `holder` of `bot` is an active run, as every reader reads it:
-    /// a run that went quiet is not. A run that cannot be read counts as active, so a doubt
-    /// keeps the holder's role.
-    async fn holder_is_active(
-        &self,
-        bot: &EntityId,
-        holder: &str,
-        now: jiff::Timestamp,
-        stated: Option<jiff::civil::Date>,
-    ) -> bool {
-        match self.session_log.summaries_of(bot) {
-            Ok(runs) => runs.iter().any(|run| {
-                run.sid.as_deref() == Some(holder)
-                    && run.read_state(now, stated) == jojobot_domain::session::SessionState::Active
-            }),
-            Err(_) => true,
-        }
-    }
-
-    async fn decide_role_claim(
-        &self,
-        bot: &EntityId,
-        role: &str,
-        binding: (&str, Option<&str>, Option<&str>),
-        now: jiff::Timestamp,
-        // The day the claim is written in, and the day the caller stated, if it did:
-        // the holder is judged in the second, as the boot judges the board.
-        days: (jiff::civil::Date, Option<jiff::civil::Date>),
-        operator: Option<&crate::session::challenge::Verified>,
-    ) -> Layer {
-        let (today, stated) = days;
-        let body: serde_json::Value = async {
-            let (claimant, agent, runs_agent) = binding;
-            // **Ownership is decided before anything is written**, so a claim from
-            // the wrong bot leaves no role object and no key behind.
-            match self.owner_of_role(bot, role).await {
-                Ok(Some(owner)) => {
-                    return crate::answer::refuse(
-                        "HandleDeclined",
-                        crate::memory::role_owned_way_forward(role, owner.as_str()),
-                        None,
-                        serde_json::json!({
-                            "role": role, "status": "refused", "owner": owner.as_str(),
-                        }),
-                    );
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    tracing::warn!(error = %e, %bot, role, "the owner of a role could not be read");
-                    return unavailable_claim(
-                        role,
-                        "the claim could not be decided, because the bot that owns the role \
-                         could not be read. Nothing is held.",
-                    )
-                    .body;
-                }
-            }
-            // **An archived role object is restored before the role is claimed.**
-            match self.archived_role_object(role).await {
-                Ok(Some(parent)) => {
-                    let object = format!("role:{role}");
-                    let mut may_restore: Vec<String> = parent.iter().map(ToString::to_string).collect();
-                    match self.live_chart_heads().await {
-                        Ok(heads) => may_restore.extend(heads.iter().map(ToString::to_string)),
-                        Err(e) => {
-                            tracing::warn!(error = %e, %bot, role, "the chart heads could not be read");
-                            return unavailable_claim(
-                                role,
-                                "the claim could not be decided, because the bots that may restore \
-                                 the archived role object could not be read. Nothing is held.",
-                            )
-                            .body;
-                        }
-                    }
-                    return crate::answer::refuse(
-                        "HandleDeclined",
-                        crate::memory::role_archived_way_forward(role, &object, &may_restore),
-                        None,
-                        serde_json::json!({"role": role, "status": "refused"}),
-                    );
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    tracing::warn!(error = %e, %bot, role, "the role object could not be read");
-                    return unavailable_claim(
-                        role,
-                        "the claim could not be decided, because the role object could not be \
-                         read. Nothing is held.",
-                    )
-                    .body;
-                }
-            }
-            let mut written = self
-                .write_role_keys(
-                    bot,
-                    role,
-                    crate::session::role_write::RoleWrite::Claim {
-                        claimant,
-                        now,
-                        agent,
-                        runs_agent,
-                    },
-                    today,
-                )
-                .await;
-            // **A fresh lease stands, whoever holds it, until its holder wraps or it runs
-            // out, or the operator's word takes the role**: a claim that carries a code
-            // the operator typed for this bot, already checked. That run is abandoned,
-            // which releases its lease, and the claim is made again once. No bot can
-            // say it replaces a stuck run; a stuck run is one whose lease ran out.
-            let mut took_over_from = None;
-            let by_word = operator.filter(|word| word.bot == *bot);
-            // **A holder that is no longer running keeps nothing live**: a run that
-            // wrapped with its release failing, or that reads abandoned, loses the role to
-            // the next claim as before. Only a holder still active is protected.
-            let holder_runs = match &written {
-                Err(MemoryError::RoleTaken { holder, .. }) => self.holder_is_active(bot, holder, now, stated).await,
-                _ => false,
-            };
-            if let Err(MemoryError::RoleTaken { holder, .. }) = &written
-                && holder != claimant
-                && (by_word.is_some() || !holder_runs)
-            {
-                let holder = holder.clone();
-                match self
-                    .abandon_run_and_release(
-                        bot,
-                        &holder,
-                        // **The run closed at the operator's word keeps that in the
-                        // column that names its displacer**, as `op:` and the run: the
-                        // column holds sixteen characters.
-                        &if by_word.is_some() {
-                            format!("op:{claimant}")
-                        } else {
-                            claimant.to_string()
-                        },
-                        role,
-                        now,
-                        stated,
-                    )
-                    .await
-                {
-                    Ok(Some(displaced)) => {
-                        took_over_from = Some((holder, displaced));
-                        written = self
-                            .write_role_keys(
-                                bot,
-                                role,
-                                crate::session::role_write::RoleWrite::Claim {
-                                    claimant,
-                                    now,
-                                    agent,
-                                    runs_agent,
-                                },
-                                today,
-                            )
-                            .await;
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        tracing::warn!(error = %e, %bot, role, "the run holding a role could not be abandoned");
-                    }
-                }
-            }
-            // A failed retry does not undo a release or a close that already landed.
-            let retry_unknown = matches!(&written, Err(MemoryError::Indeterminate));
-            let account_takeover = |mut extra: serde_json::Value| {
-                if let Some((run, takeover)) = &took_over_from {
-                    let wrote = takeover.abandoned || !takeover.released_roles.is_empty();
-                    let write_unknown = takeover.write_unknown || retry_unknown;
-                    extra["wrote"] = if wrote {
-                        true.into()
-                    } else if write_unknown {
-                        "unknown".into()
-                    } else {
-                        false.into()
-                    };
-                    if !takeover.released_roles.is_empty() {
-                        extra["released_roles"] = serde_json::json!(takeover.released_roles);
-                    }
-                    if takeover.abandoned {
-                        extra["abandoned_run"] = run.clone().into();
-                    }
-                    if write_unknown {
-                        extra["note"] = MemoryError::Indeterminate.to_string().into();
-                    }
-                }
-                extra
-            };
-            match written {
-                Ok(()) => {
-                    let mut taken = serde_json::json!({
-                        "role": role,
-                        "status": "taken",
-                    });
-                    if let Some((run, displaced)) = &took_over_from {
-                        taken["took_over_from"] = run.clone().into();
-                        taken["note"] =
-                            super::takeover_note::of(run, displaced.was, displaced.left_open).into();
-                        if let Some(word) = by_word.filter(|_| holder_runs) {
-                            taken["abandoned_by"] = "the operator's word".into();
-                            taken["challenge"] = word.handle.as_str().into();
-                        }
-                        if displaced.left_open {
-                            taken["holder_still_active"] = run.clone().into();
-                        }
-                    }
-                    taken
-                }
-                Err(MemoryError::RoleTaken { holder, until, .. }) => {
-                    let extra = account_takeover(serde_json::json!({
-                        "role": role, "status": "refused", "holder": holder,
-                        "until": until.to_string(),
-                    }));
-                    crate::answer::refuse(
-                        "HandleDeclined",
-                        WayForward::retry(crate::memory::role_taken_way_forward(
-                            role,
-                            &holder,
-                            &until.to_string(),
-                            &(until - jojobot_domain::session::LEASE_FRESHNESS).to_string(),
-                        )),
-                        None,
-                        extra,
-                    )
-                }
-                // **The store's own optimistic concurrency, not a defect.** Two
-                // claim writes met on the same instant; this claim wrote nothing,
-                // and the store answered promptly and correctly. Retrying is the
-                // right response to this one specifically, which is why it gets
-                // its own status rather than folding into `unavailable` below.
-                Err(MemoryError::Conflict) => {
-                    tracing::info!(%bot, role, "a role claim collided with another write; retry");
-                    account_takeover(serde_json::json!({
-                        "role": role,
-                        "status": "conflict",
-                        FixBy::KEY: FixBy::Retry.as_token(),
-                        "note": "the claim collided with another write landing the same instant. \
-                                 Nothing is held. Retry the same claim: it is a transient \
-                                 collision on a store that is working correctly, not a mistake in \
-                                 what you sent.",
-                    }))
-                }
-                // **A claim name that builds no role handle is the caller's to change**,
-                // not a failure of the store: retrying it, or calling the operator,
-                // would change nothing. **Only when the name's own spelling is the
-                // fault**: the same error comes from a kind the instance does not hold,
-                // which no spelling mends and which falls to the store's answer below.
-                Err(MemoryError::InvalidSubject(_)) if crate::memory::names_no_role_handle(role) => {
-                    crate::answer::refuse(
-                        "HandleDeclined",
-                        crate::memory::role_name_way_forward(role),
-                        None,
-                        account_takeover(serde_json::json!({"role": role, "status": "refused"})),
-                    )
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, %bot, role, "a role claim could not be written");
-                    account_takeover(unavailable_claim(
-                        role,
-                        "the claim was decided but could not be written. Nothing is held.",
-                    )
-                    .body)
-                }
-            }
-        }
-        .await;
-        Layer::new("claim", Kind::Core, Tier::High, "start_here", body)
-    }
-}
-
-/// **A claim the store could not decide**, with the word a storage failure
-/// wears: `retry`.
-fn unavailable_claim(role: &str, note: &str) -> crate::answer::compose::Layer {
-    crate::answer::compose::Layer::new(
-        "claim",
-        crate::answer::compose::Kind::Core,
-        crate::answer::compose::Tier::High,
-        "start_here",
-        serde_json::json!({
-            "role": role,
-            "status": "unavailable",
-            "note": note,
-            "how_to_proceed": claim_unavailable_way_forward(role),
-            FixBy::KEY: FixBy::Retry.as_token(),
-        }),
-    )
-}
-
-/// **What to do about a claim the store could not decide.** One wording for every
-/// way the read or the write of a claim can fail, so they cannot come to say
-/// different things.
-fn claim_unavailable_way_forward(role: &str) -> String {
-    format!(
-        "Nothing is held. Call start_here again with the same claim for '{role}' in a \
-         moment. If it still comes back unavailable, the store cannot decide the claim now: \
-         carry on without holding '{role}', and tell the operator, because the store needs a \
-         person."
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1794,13 +1137,8 @@ mod tests {
         assert!(named.get("over_the_ceiling").is_some(), "{named}");
     }
 
-    /// **A claim that collides with a real store's own optimistic
-    /// concurrency tells the caller to retry, not that the role is
-    /// `unavailable`.** `MemoryError::Conflict` is a documented, correct
-    /// outcome — a write that landed on the same instant as another, on a
-    /// store working correctly — and folding it into the generic "could not
-    /// be written" branch loses that: a caller reading `unavailable` has no
-    /// reason to believe trying again would do anything different.
+    /// **A start that collides with another write tells the caller to send it again.** The store
+    /// is working, and the same call is decided anew.
     #[tokio::test]
     async fn a_claim_that_conflicts_tells_the_caller_to_retry() {
         let served = Served::plain().over(FailsFromCommit::wrapping_for(2, Cause::Conflict));
@@ -1808,7 +1146,7 @@ mod tests {
             served.ports(),
             Arc::new(SpySearch::default()),
             served.mail.clone(),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            served.teachings(),
             Arc::new(crate::sid::SessionRegistry::new()),
         );
         make_bot(&jojobot, "gamma").await;
@@ -1822,59 +1160,8 @@ mod tests {
                 .await
                 .expect("start_here ok"),
         );
-        let claim = &booted["session"]["claim"];
-        assert_ne!(
-            claim["status"], "unavailable",
-            "a Conflict must read as its own outcome, not the generic write failure: {booted}"
-        );
-        assert_eq!(
-            claim["fix_by"], "retry",
-            "a collision clears on the next try, and the claim says so: {booted}"
-        );
-        let note = claim["note"]
-            .as_str()
-            .unwrap_or_else(|| panic!("a Conflict answer must say what to do: {booted}"));
-        assert!(
-            note.to_lowercase().contains("retry") || note.to_lowercase().contains("try again"),
-            "the answer must tell the caller a retry is the right move: {note}"
-        );
-    }
-
-    /// **A claim the store could not decide comes back `unavailable` and says
-    /// what to do next.** Nothing was written and nothing is held, which is
-    /// what the outcome says; what a caller does about it is the other half,
-    /// and `conflict` and `refused` both already carry theirs.
-    #[tokio::test]
-    async fn an_unavailable_claim_says_what_to_do_next() {
-        let (healthy, blind) = healthy_and_down(Down::Writes);
-        make_bot(&healthy, "gamma").await;
-
-        let booted = json_of(
-            &blind
-                .call(
-                    "start_here",
-                    json!({"claim": "dev-dispatch","bot": "gamma"}),
-                )
-                .await
-                .expect("start_here ok"),
-        );
-        let claim = &booted["session"]["claim"];
-        assert_eq!(
-            claim["status"], "unavailable",
-            "the store cannot write the claim, so it is undecided: {booted}"
-        );
-        assert_eq!(
-            claim["fix_by"].as_str(),
-            Some(FixBy::Retry.as_token()),
-            "a claim the store could not decide wears the storage-failure word: {booted}"
-        );
-        let how = claim["how_to_proceed"]
-            .as_str()
-            .unwrap_or_else(|| panic!("an unavailable claim must say what to do next: {booted}"));
-        assert!(
-            how.contains("dev-dispatch"),
-            "the way forward names the role it is about: {how}"
-        );
+        assert_eq!(booted["status"], "blocked", "{booted}");
+        assert_eq!(booted["fix_by"], "retry", "{booted}");
     }
 
     /// **The boot door, claiming `role` as `bot`**, and the claim's own outcome.
@@ -1963,32 +1250,6 @@ mod tests {
             FixBy::Change.as_token(),
             "a role another bot owns is not got past by claiming again: {claim}"
         );
-    }
-
-    /// **A claim whose owner could not be READ comes back `unavailable`, wears
-    /// the storage-failure word and does not say it could not be written.** The
-    /// read that decides ownership failed before anything was written, so the
-    /// note names a read; the way forward is the one every other undecided
-    /// claim gives.
-    #[tokio::test]
-    async fn a_claim_whose_owner_cannot_be_read_says_to_retry_and_names_a_read() {
-        let (healthy, blind) = healthy_and_blind_to_roles();
-        make_bot(&healthy, "gamma").await;
-
-        let claim = claim_outcome(&blind, "gamma", "dev-dispatch").await;
-        assert_eq!(claim["status"], "unavailable", "{claim}");
-        assert_eq!(
-            claim["fix_by"].as_str(),
-            Some(FixBy::Retry.as_token()),
-            "an ownership read that failed wears the storage-failure word: {claim}"
-        );
-        let note = claim["note"].as_str().unwrap_or_default();
-        assert!(
-            note.contains("read") && !note.contains("written"),
-            "the failure was a read, and the note says so: {note}"
-        );
-        let how = claim["how_to_proceed"].as_str().unwrap_or_default();
-        assert!(how.contains("dev-dispatch"), "{how}");
     }
 
     /// 🚨 **The bar the correction asked for: the WHOLE answer against the
@@ -2639,7 +1900,7 @@ mod tests {
             mail_world.ports(),
             Arc::new(SpySearch::default()),
             mail_world.mail.clone(),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            mail_world.teachings(),
             crate::harness::seeded_registry(),
         )
         .with_reads(jojobot_domain::log::claims::Reads::new(
@@ -3623,7 +2884,7 @@ mod tests {
             world.ports(),
             Arc::new(SpySearch::default()),
             world.mail.clone(),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            world.teachings(),
             crate::harness::seeded_registry(),
         )
         .with_reads(world.reads.clone())

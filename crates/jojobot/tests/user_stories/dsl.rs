@@ -621,7 +621,7 @@ impl Story {
         use jojobot_domain::session::{RetiredBy, hash_key};
         let run = jojobot_domain::log::RunId(name.to_string());
         self.session_log()
-            .rekey(&run, RetiredBy::Resumed, hash_key(key), at, None)
+            .rekey(&run, RetiredBy::Resumed, hash_key(key), at)
             .await
             .expect("the key is issued");
     }
@@ -680,7 +680,7 @@ impl Story {
     }
 
     /// **The kind of every event the log holds**, in order, without the counts of
-    /// calls, which a refused call adds too.
+    /// calls and what a run was taught, which a refused call adds too.
     pub async fn log_events(&self) -> Vec<String> {
         use jojobot_domain::log::{LogStore, Position};
         let World::Log(log) = &self.world;
@@ -695,7 +695,7 @@ impl Story {
                     .expect("an event names its kind")
                     .to_string()
             })
-            .filter(|kind| !kind.contains("Counted"))
+            .filter(|kind| !kind.contains("Counted") && !kind.starts_with("Teaching"))
             .collect()
     }
 
@@ -1004,13 +1004,9 @@ impl Story {
             session_log: session_log.clone(),
             counting: counting.clone(),
             mailboxes: boxes,
-            teachings: Arc::new(
-                jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
-                    jojobot_domain::log::testing::InMemoryLog::default(),
-                ))
-                .await
-                .expect("the ledger opens on an empty log"),
-            ),
+            teachings: Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(
+                stack.harness.writer(),
+            )),
             requests: Some(ledger),
             registry,
             ui: Some(Arc::new(ui)),

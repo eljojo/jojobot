@@ -574,20 +574,6 @@ pub struct FormerHandle {
     pub changed_at: Date,
 }
 
-/// **The entities sitting directly under `parent`**, from an inventory already
-/// read. A read with no inventory asks the State, which keeps the children of each
-/// thing. `parent` is the current handle of the parent.
-///
-/// **A thing folded into another is not a child of anything any more.** It stays
-/// as a row that forwards to the survivor, and the survivor is where the thing
-/// lives now, so the row is left out here and the survivor's own parent decides.
-/// An archived child is still a child: it is listed, and a count can tell it apart.
-pub fn children_in<'a>(all: &'a [Entity], parent: &EntityId) -> Vec<&'a Entity> {
-    all.iter()
-        .filter(|e| e.parent.as_ref() == Some(parent) && e.merged_into.is_none())
-        .collect()
-}
-
 /// **Resolve a handle that may be stale.** A direct match wins; failing that,
 /// the handle's own rename history is checked, and the entity now wearing
 /// that badge is returned. `None` means nothing — not now, not ever —
@@ -599,13 +585,6 @@ pub fn resolve_handle<'a>(
     former: &[FormerHandle],
 ) -> Option<&'a Entity> {
     numbered::resolve_through(id, known, former)
-}
-
-/// **The other direction of the same fact**: the entity currently wearing a
-/// badge, for a store whose own key IS the badge — so a claim's home is one
-/// lookup, never a walk, whatever a thing has been renamed to since.
-pub fn entity_wearing<'a>(badge: &str, known: &'a [Entity]) -> Option<&'a Entity> {
-    known.iter().find(|e| e.badge.as_deref() == Some(badge))
 }
 
 /// **A resolved home that is itself a forwarding row is `AlreadyMerged`,

@@ -298,26 +298,6 @@ impl Layer {
         self.domains = domains;
         self
     }
-
-    pub(crate) fn teaching_domains(&self) -> impl Iterator<Item = &str> {
-        self.domain
-            .as_deref()
-            .into_iter()
-            .chain(self.domains.iter().map(String::as_str))
-    }
-
-    pub(crate) fn with_body(mut self, body: Value) -> Self {
-        assert!(self.items.is_none(), "a scalar merge cannot replace a page");
-        self.body = body;
-        self.cost = super::served_len(&json!({self.name: self.body}));
-        if self.root_fields {
-            self.cost = super::served_len(&self.body);
-        }
-        if let Some(slot) = self.slot {
-            self = self.in_slot(slot);
-        }
-        self
-    }
 }
 
 /// A teaching offered only when its trigger holds over the kept page prefix.
@@ -381,8 +361,6 @@ impl TeachingNote {
 
 type GatedLayersFn =
     dyn Fn(&BTreeSet<&str>) -> Vec<Layer> + Send + Sync + std::panic::RefUnwindSafe;
-type FitFn =
-    dyn Fn(&Answer, Budget, &BTreeSet<&str>) -> Answer + Send + Sync + std::panic::RefUnwindSafe;
 
 #[derive(Clone)]
 struct GatedLayers {
@@ -393,15 +371,6 @@ struct GatedLayers {
 impl std::fmt::Debug for GatedLayers {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("GatedLayers").field(&self.domains).finish()
-    }
-}
-
-#[derive(Clone)]
-struct Fit(std::sync::Arc<FitFn>);
-
-impl std::fmt::Debug for Fit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Fit(..)")
     }
 }
 
@@ -417,7 +386,6 @@ pub(crate) struct AnswerParts {
     finish: Option<Finish>,
     notes: Vec<ConditionalNote>,
     gated: Vec<GatedLayers>,
-    fit: Option<Fit>,
     pub(crate) meta: Option<rmcp::model::MetaObject>,
     /// The charter candidate's read time; only a delivered charter ends its notice.
     pub(crate) charter_read_at: Option<jiff::Timestamp>,
@@ -448,16 +416,14 @@ impl Answer {
         Value::Object(core)
     }
 
-    /// Fitting runs after the call's layers and the writer's teaching gates join.
-    pub(crate) fn with_fit(
-        mut self,
-        fit: impl Fn(&Answer, Budget, &BTreeSet<&str>) -> Answer
-        + Send
-        + Sync
-        + std::panic::RefUnwindSafe
-        + 'static,
-    ) -> Self {
-        self.fit = Some(Fit(std::sync::Arc::new(fit)));
+    /// The same answer with every key of `more` that neither its core nor a layer holds.
+    #[cfg(test)]
+    pub(crate) fn beside(mut self, more: Value) -> Self {
+        for (key, value) in more.as_object().cloned().unwrap_or_default() {
+            if !self.layers.iter().any(|layer| layer.name == key) {
+                self.core.entry(key).or_insert(value);
+            }
+        }
         self
     }
 
@@ -522,7 +488,7 @@ impl Answer {
         answer.with_layers(&layers)
     }
 
-    fn prepared(&self, budget: Budget, taught: &BTreeSet<&str>) -> Self {
+    fn prepared(&self, taught: &BTreeSet<&str>) -> Self {
         let mut answer = self.eligible(taught);
         let mut seen: BTreeSet<String> = answer
             .conditional_layers()
@@ -534,10 +500,6 @@ impl Answer {
                 .as_deref()
                 .is_none_or(|domain| seen.insert(domain.to_string()))
         });
-        if let Some(fit) = answer.fit.take() {
-            answer = (fit.0)(&answer, budget, taught);
-            assert!(answer.fit.is_none(), "a fit returns native parts");
-        }
         answer
     }
 
@@ -680,10 +642,6 @@ impl Answer {
         Self::new(core, Vec::new())
     }
 
-    pub(crate) fn layers(&self) -> &[Layer] {
-        &self.layers
-    }
-
     pub(crate) fn take_layers(&mut self) -> Vec<Layer> {
         std::mem::take(&mut self.layers)
     }
@@ -701,9 +659,7 @@ impl Answer {
                     .in_slot("teaching"),
             );
         }
-        let mut answer = self.reframe(core.into(), joined);
-        answer.fit = self.fit.clone();
-        answer
+        self.reframe(core.into(), joined)
     }
     /// # Panics
     /// On a defect of the verb, never of a caller: a core that is not an
@@ -786,7 +742,6 @@ impl Answer {
             finish: None,
             notes: Vec::new(),
             gated: Vec::new(),
-            fit: None,
             meta: None,
             charter_read_at: None,
             marks: Default::default(),
@@ -1033,22 +988,6 @@ impl Page {
     }
 }
 
-/// A page must advance even when one indivisible row exceeds its room.
-/// A browse already advances by one object, so its inner minimum is zero.
-pub(crate) fn fit_rows<T>(
-    available: usize,
-    minimum: usize,
-    build: impl Fn(usize) -> T,
-    fits: impl Fn(&T) -> bool,
-) -> T {
-    let full = build(available);
-    if available <= minimum || fits(&full) {
-        return full;
-    }
-    let n = prefix(available - 1, |n| fits(&build(n)));
-    build(n.max(minimum))
-}
-
 fn prefix(mut high: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
     let mut low = 0;
     while low < high {
@@ -1151,6 +1090,7 @@ pub(crate) struct Composed {
     #[cfg_attr(not(test), expect(dead_code, reason = "the compose cases read it"))]
     pub(crate) form: Form,
     /// Set when the floor exceeds the complete answer's ceiling: its size.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the compose cases read it"))]
     pub(crate) over_budget: Option<usize>,
     pub(crate) kept_domains: BTreeSet<String>,
 }
@@ -1182,7 +1122,7 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
             count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
     });
-    let mut prepared = answer.prepared(budget, taught);
+    let mut prepared = answer.prepared(taught);
     prepared.fold_exclusions(taught);
     // A subject's prefix is fixed before the optional layers compete. Project it
     // once here, while the bare rows and their evidence still agree.

@@ -494,23 +494,14 @@ async fn begin_run(board: &support::ui_board::LogBoard, bot: &str, n: i64, beats
 }
 
 /// **Runs asked of the shared boundary** as the asker, the way the page asks.
-async fn runs_asked(
+fn runs_asked(
     queries: &jojobot_query_api::QueryHandle,
     asker: &jojobot_domain::actor::Actor,
     bot: &EntityId,
     chronologies: usize,
 ) -> Result<jojobot_query_api::Runs, jojobot_query_api::RunsFailed> {
-    let asked = jojobot_query_api::Question::of_runs(jojobot_query_api::RunsAsk {
-        bot: Some(bot.clone()),
-        chronologies,
-        ..Default::default()
-    });
-    queries
-        .ask(asker, asked)
-        .await
-        .unwrap_or_else(|_| panic!("a runs question walks nothing and cannot fail there"))
-        .runs
-        .expect("the answer carries the runs asked for")
+    let now = queries.moment().expect("a moment of the memory");
+    jojobot_query_api::runs_of(&now, asker, bot, chronologies)
 }
 
 /// **The operator reads a bot's runs through the shared boundary: every run,
@@ -526,11 +517,7 @@ async fn the_operator_reads_a_bots_runs_newest_first_with_the_chronologies_of_th
     }
     // The newest run wrote nothing: it is in the table and has no chronology.
     begin_run(&board, "bot:lambda", 6, 0).await;
-    let queries = jojobot_mcp::memory::view_run::handle(
-        board.reads(),
-        board.stack.harness.sessions.clone(),
-        board.stack.search.clone(),
-    );
+    let queries = jojobot_mcp::memory::view_run::handle(board.reads(), board.stack.search.clone());
 
     let read = runs_asked(
         &queries,
@@ -538,7 +525,6 @@ async fn the_operator_reads_a_bots_runs_newest_first_with_the_chronologies_of_th
         &EntityId("bot:lambda".into()),
         2,
     )
-    .await
     .expect("the operator reads a bot's runs");
     let focuses: Vec<&str> = read
         .summaries
@@ -574,15 +560,10 @@ async fn a_bot_reads_its_own_runs_not_another_bots_and_an_app_reads_none() {
     let board = seeded_log_board().await;
     begin_run(&board, "bot:lambda", 1, 1).await;
     begin_run(&board, "bot:omega", 2, 1).await;
-    let queries = jojobot_mcp::memory::view_run::handle(
-        board.reads(),
-        board.stack.harness.sessions.clone(),
-        board.stack.search.clone(),
-    );
+    let queries = jojobot_mcp::memory::view_run::handle(board.reads(), board.stack.search.clone());
     let lambda = EntityId("bot:lambda".into());
 
     let own = runs_asked(&queries, &Actor::Bot(lambda.clone()), &lambda, 5)
-        .await
         .expect("a bot reads its own runs");
     assert_eq!(own.summaries.len(), 1);
 
@@ -591,8 +572,7 @@ async fn a_bot_reads_its_own_runs_not_another_bots_and_an_app_reads_none() {
         &Actor::Bot(EntityId("bot:omega".into())),
         &lambda,
         5,
-    )
-    .await;
+    );
     assert!(
         matches!(other, Err(RunsFailed::NotYours)),
         "another bot's runs are not a bot's to read: {other:?}"
@@ -602,65 +582,9 @@ async fn a_bot_reads_its_own_runs_not_another_bots_and_an_app_reads_none() {
         &Actor::App(jojobot_domain::app::AppId::parse("springfield-watch").unwrap()),
         &lambda,
         5,
-    )
-    .await;
+    );
     assert!(
         matches!(app, Err(RunsFailed::NotYours)),
         "an app reads no run: {app:?}"
-    );
-}
-
-/// **A read that names no bot reads no run and still counts them, and what a bot
-/// is served is the days of the runs it is given, not of every bot.** The counts
-/// are what a browse is told it was not shown.
-#[tokio::test]
-async fn a_read_with_no_bot_counts_and_the_served_days_are_those_of_the_runs_returned() {
-    use jojobot_domain::actor::Actor;
-    let board = seeded_log_board().await;
-    begin_run(&board, "bot:lambda", 1, 1).await;
-    begin_run(&board, "bot:omega", 2, 1).await;
-    let queries = jojobot_mcp::memory::view_run::handle(
-        board.reads(),
-        board.stack.harness.sessions.clone(),
-        board.stack.search.clone(),
-    );
-    let lambda = EntityId("bot:lambda".into());
-    let day = jiff::civil::date(2026, 9, 2);
-    for run in ["r001", "r002"] {
-        support::ui_board::seed_log_served(&board.stack.harness.sessions, run, day, 100).await;
-    }
-
-    let asked = |bot: Option<EntityId>| {
-        jojobot_query_api::Question::of_runs(jojobot_query_api::RunsAsk {
-            bot,
-            counts: true,
-            served: true,
-            ..Default::default()
-        })
-    };
-    let counted = queries
-        .ask(&Actor::System("probe".into()), asked(None))
-        .await
-        .unwrap_or_else(|_| panic!("a runs question cannot fail in the walk"))
-        .runs
-        .expect("the answer carries the runs")
-        .unwrap_or_else(|_| panic!("a read that names no bot is not refused"));
-    assert!(counted.summaries.is_empty(), "no bot named, no run read");
-    assert_eq!(counted.counts.get(&lambda), Some(&1));
-    assert_eq!(counted.counts.get(&EntityId("bot:omega".into())), Some(&1));
-
-    let own = queries
-        .ask(&Actor::Bot(lambda.clone()), asked(Some(lambda.clone())))
-        .await
-        .unwrap_or_else(|_| panic!("a runs question cannot fail in the walk"))
-        .runs
-        .expect("the answer carries the runs")
-        .unwrap_or_else(|_| panic!("a bot reads its own runs"));
-    let ids: Vec<_> = own.summaries.iter().map(|run| &run.run).collect();
-    assert_eq!(ids.len(), 1, "only the bot's own run");
-    assert_eq!(
-        own.served.iter().map(|held| &held.run).collect::<Vec<_>>(),
-        ids,
-        "the days served are those of the run returned, not of another bot's"
     );
 }

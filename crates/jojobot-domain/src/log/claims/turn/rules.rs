@@ -1,0 +1,344 @@
+//! **Every rule about a thing with a claim's write on it**, asked once, of the State before the
+//! write and the State with it. A new claim and an edit answer to the same rules.
+
+use std::collections::BTreeMap;
+
+use super::super::job::SizeMeasure;
+use super::super::prepare::{self, chart::Chart, limits};
+use super::super::{ClaimBody, ClaimEvent, HeldRecord, KeyId, State};
+use super::Fields;
+use super::laid::{Laid, told};
+use crate::actor::Actor;
+use crate::log::{RecordId, RunId};
+use crate::memory::{
+    self, EntityId, EntityKind, Fact, FactStatus, GUARDED_KEYS, MayWrite, MemoryError, authorship,
+    capacity, readiness, seats, types::DeclaredType,
+};
+
+/// One write, and what it is judged by.
+pub(in crate::log::claims) struct Rules<'a> {
+    pub was: &'a State,
+    pub now: &'a State,
+    pub declared: &'a [DeclaredType],
+    pub runs: &'a BTreeMap<RunId, EntityId>,
+    pub by: &'a Actor,
+    pub laid: &'a Laid,
+    pub size: &'a SizeMeasure,
+    /// jojobot's own record of an act. It may take a thing below what its kind asks for, and it is
+    /// nothing a caller could shorten.
+    pub engine: bool,
+    /// The write makes the thing as well.
+    pub creating: bool,
+}
+
+impl Rules<'_> {
+    /// **In the order a caller meets them.** Answers the archive of a thought given up for this
+    /// one.
+    pub fn hold(&self) -> Result<Option<ClaimEvent>, MemoryError> {
+        let Self {
+            was,
+            now,
+            declared,
+            laid,
+            ..
+        } = *self;
+        let (home, patch) = (&laid.home, &laid.patch);
+        let unread = || MemoryError::Store("the claim cannot be read back".to_string());
+        let fact = now.fact(&laid.record).ok_or_else(unread)?;
+        let before = self.chart(was).held_by(home);
+        let after = self.chart(now).held_by(home);
+        told(memory::role_named_by(&laid.handle).and_then(|role| {
+            let lease = crate::session::role_state(Some(&was.fields(home, declared)));
+            memory::refuses_role_write(&role, patch.role_move.as_ref(), &patch.fields, &lease)
+        }))?;
+        // The number of a request is jojobot's own, so nobody takes it back.
+        let withdrawn = laid
+            .before
+            .as_ref()
+            .filter(|_| fact.status == FactStatus::Archived);
+        told(withdrawn.and_then(|claim| {
+            memory::bot_request::refuses_withdrawing_the_generation(&laid.handle, &claim.fields)
+        }))?;
+        told(self.the_apps_own())?;
+        told(self.licence(&before, &after))?;
+        told(laid.refused.clone())?;
+        self.has_a_seat(&fact, &before)?;
+        if !self.engine {
+            fits_an_answer(self.size, was, &fact, laid.before.as_ref())?;
+            // A value the kind does not know is refused in either bag, as it was sent.
+            let mut said = after.clone();
+            let sent = patch
+                .fields
+                .iter()
+                .filter(|(_, value)| !value.trim().is_empty());
+            said.extend(sent.map(|(key, value)| (key.clone(), value.clone())));
+            told(prepare::kind::refuses_a_kind_change(
+                was,
+                declared,
+                home,
+                &before,
+                &after,
+                &said,
+                patch.needs_override.as_ref(),
+            ))?;
+            told(prepare::numbering::refuses(
+                was,
+                now,
+                declared,
+                home,
+                &patch.fields,
+            ))?;
+        }
+        let given_up = self.fits_the_room(&fact, &after)?;
+        told(self.over_the_ceiling(&before, given_up.as_ref()))?;
+        told(self.closes_a_loop())?;
+        Ok(given_up)
+    }
+
+    fn chart<'s>(&'s self, state: &'s State) -> Chart<'s> {
+        Chart::new(state, self.declared, self.runs)
+    }
+
+    /// **What an app saw is that app's to say.** On a request bound to an app, nobody else writes
+    /// or takes off the keys of its status. An app whose grant is gone is stopped at its own door.
+    fn the_apps_own(&self) -> Option<MemoryError> {
+        let (laid, bound) = (
+            self.laid,
+            self.was.object(&self.laid.home)?.bound_to.as_ref()?,
+        );
+        let keys = laid
+            .patch
+            .fields
+            .keys()
+            .chain(&laid.patch.clear_fields)
+            .map(|key| key.trim());
+        let own = |key: &&str| memory::bot_request::STATUS_KEYS.contains(key);
+        let key = keys.into_iter().find(own)?;
+        let theirs =
+            memory::bot_request::is_request(&laid.handle) && *self.by != Actor::App(bound.clone());
+        theirs.then(|| {
+            MemoryError::InvalidFact(format!(
+                "'{key}' on {} belongs to the app the thing is bound to, and only that app writes it",
+                laid.handle
+            ))
+        })
+    }
+
+    /// **Who may move the keys this write moves.** A key the caller names with another value than
+    /// the thing holds counts as moved, whatever bag it came in, and the number of a request is
+    /// never a caller's to name.
+    fn licence(&self, before: &Fields, after: &Fields) -> Option<MemoryError> {
+        let (laid, chart) = (self.laid, self.chart(self.was));
+        let caller = &chart.canonical(self.by.bot()?);
+        let sent = memory::writes_of(&laid.patch, before);
+        let sent: Fields = (sent.into_iter())
+            .filter(|(key, _)| !laid.patch.derived.contains(key))
+            .map(|(key, value)| (key, value.unwrap_or_default()))
+            .collect();
+        let moved = |rule: &&memory::GuardedKey| {
+            let (held, named) = (before.get(rule.key), sent.get(rule.key));
+            match rule.may {
+                MayWrite::RequestGeneration => named.is_some(),
+                _ => {
+                    held != after.get(rule.key)
+                        || named.is_some_and(|value| Some(value.trim()) != held.map(|v| v.trim()))
+                }
+            }
+        };
+        let moved: Vec<_> = GUARDED_KEYS.iter().filter(moved).collect();
+        let named = sent.into_iter().chain(after.clone()).collect();
+        let lineage =
+            memory::chart_wanted(&laid.handle, &moved, &named).map(|named| memory::Lineage {
+                creating: self.creating,
+                ..chart.lineage(&laid.handle, &laid.home, named)
+            });
+        memory::refuses_unlicensed(&moved, &laid.handle, caller, lineage.as_ref())
+    }
+
+    /// **A rule of a bot takes a seat.** One that is seated keeps it, and a thought is no rule.
+    fn has_a_seat(&self, fact: &Fact, before: &Fields) -> Result<(), MemoryError> {
+        let (was, laid) = (self.was, self.laid);
+        if !limits::is_a_bot(was, &laid.home) {
+            return Ok(());
+        }
+        let count = laid.patch.fields.get(memory::RULE_SEATS);
+        seats::seat_count_written(count.map(String::as_str))?;
+        let (held, seats) = (was.starred_rules(&laid.home), memory::rule_seats_of(before));
+        if !seats::is_starred(&fact.fields)
+            || authorship::is_connection(fact.edge.as_ref())
+            || held.contains(&laid.record)
+            || !seats::star_has_no_seat(seats, held.len())
+        {
+            return Ok(());
+        }
+        Err(MemoryError::SeatsFull {
+            subject: laid.handle.to_string(),
+            seats,
+            starred: held.len(),
+            seated: held.iter().filter_map(|record| was.fact(record)).collect(),
+        })
+    }
+
+    /// **A thought fits its room**: by its length, and by the live ones beside it. In a full room
+    /// it takes the place of the one the write gives up, or the one kept in reserve.
+    fn fits_the_room(
+        &self,
+        fact: &Fact,
+        after: &Fields,
+    ) -> Result<Option<ClaimEvent>, MemoryError> {
+        let Self { was, now, laid, .. } = *self;
+        let (home, patch) = (&laid.home, &laid.patch);
+        let written = now.record(&laid.record).expect("the claim stands");
+        let another = limits::record_by_another(now, home, written, self.runs);
+        let was_a_thought = (laid.before.as_ref())
+            .is_some_and(|before| authorship::is_thought_of(before.edge.as_ref(), another));
+        if fact.status != FactStatus::Active
+            || !authorship::is_thought_of(fact.edge.as_ref(), another)
+        {
+            return Ok(None);
+        }
+        let capacity = limits::whole(after, memory::THOUGHT_CAPACITY);
+        if patch.content.is_some() || patch.details.is_some() || !was_a_thought {
+            told(memory::refuses_thought_over_cap(
+                &laid.handle,
+                &fact.content,
+                fact.details.as_deref(),
+                limits::whole(after, memory::THOUGHT_BODY_CAP),
+                capacity,
+            ))?;
+        }
+        let quiet =
+            |record: &RecordId| memory::is_quiet(was.last_touched(record), patch.aged_before);
+        let Some(capacity) = capacity.filter(|_| !was_a_thought || quiet(&laid.record)) else {
+            return Ok(None);
+        };
+        let mut room = limits::thoughts(was, home, &was.live_records(home), self.runs);
+        room.retain(|held| held.record != laid.record);
+        let (aged, room): (Vec<_>, Vec<_>) = room.into_iter().partition(|held| quiet(&held.record));
+        if room.len() < capacity {
+            return Ok(None);
+        }
+        match &laid.give_up {
+            Some((address, why)) => {
+                if let Some(archive) = self.given_up(&address.to_string(), why, &room) {
+                    return Ok(Some(archive));
+                }
+            }
+            None if laid.borrow && room.len() == capacity => return Ok(None),
+            None => {}
+        }
+        Err(MemoryError::RoomFull {
+            subject: laid.handle.to_string(),
+            live: room.len(),
+            capacity,
+            aged_out: aged.len(),
+            room: self.facts(room),
+        })
+    }
+
+    /// The archive of the thought at `address`, when the room holds it and it holds no key that
+    /// binds a ceiling or the chart: nothing here says who may move that key.
+    fn given_up(&self, address: &str, why: &str, room: &[HeldRecord]) -> Option<ClaimEvent> {
+        let record = self.was.claim_at(address)?.record;
+        let binds = (self.was.streams_written_by(&record).iter())
+            .any(|(_, key)| memory::ceiling_keys().any(|rule| rule.key == key.0));
+        if binds || !room.iter().any(|held| held.record == record) {
+            return None;
+        }
+        let claim = ClaimBody {
+            status: FactStatus::Archived,
+            details: Some(why.to_string()),
+            ..self.was.record(&record)?.claim.clone()
+        };
+        Some(ClaimEvent::RecordRevised { record, claim })
+    }
+
+    fn facts(&self, records: Vec<HeldRecord>) -> Vec<Fact> {
+        records
+            .iter()
+            .filter_map(|held| self.was.fact(&held.record))
+            .collect()
+    }
+
+    /// **The most live claims a thing takes.** A record of jojobot's own acts is not counted, and
+    /// a thing already over takes nothing more.
+    fn over_the_ceiling(
+        &self,
+        before: &Fields,
+        given_up: Option<&ClaimEvent>,
+    ) -> Option<MemoryError> {
+        let (was, laid) = (self.was, self.laid);
+        let adding = capacity::slots_taken(&laid.patch.fields);
+        if laid.before.is_some() || adding == 0 {
+            return None;
+        }
+        let kind = EntityKind::from_token(&was.object(&laid.home)?.kind.0);
+        let ceiling = capacity::ceiling_of(kind, before)?;
+        let mut live = was.live_records(&laid.home);
+        live.retain(|held| {
+            !matches!(given_up, Some(ClaimEvent::RecordRevised { record, .. }) if *record == held.record)
+        });
+        let fits = capacity::fits(ceiling.limit, live.len(), adding, laid.borrow);
+        matches!(fits, capacity::Fits::No).then(|| MemoryError::OverCapacity {
+            subject: laid.handle.to_string(),
+            live: live.len(),
+            limit: ceiling.limit,
+            adding,
+            from_setting: ceiling.from == capacity::CeilingFrom::Setting,
+            records: self.facts(live),
+        })
+    }
+
+    /// **A need may not close a loop** (rule 768): the things it names, followed through what each
+    /// needs now, may not lead back to the thing itself. A label on a claim sets no need.
+    fn closes_a_loop(&self) -> Option<MemoryError> {
+        let (was, laid, key) = (self.was, self.laid, readiness::DEPENDS_ON);
+        let named = laid.targets.get(key).filter(|_| laid.sets(key))?;
+        let path = readiness::closes_a_loop(key, &laid.home, named, |thing, key| {
+            was.links_from_key(thing, &KeyId(key.to_string()))
+        })?;
+        let handle = |object| was.handle_of(object).map(|handle| handle.0);
+        let names: Vec<_> = path
+            .iter()
+            .map(|at| handle(at).unwrap_or(at.0.clone()))
+            .collect();
+        Some(MemoryError::InvalidFact(format!(
+            "{key} would close a loop of needs: {}. Take one of these needs off.",
+            names.join(" -> ")
+        )))
+    }
+}
+
+/// **One answer can carry the claim whole.** An edit that does not grow it lands, so a claim
+/// already over stays repairable, and so does an edit nothing can measure: it may be the repair.
+pub(in crate::log::claims) fn fits_an_answer(
+    size: &SizeMeasure,
+    state: &State,
+    fact: &Fact,
+    before: Option<&Fact>,
+) -> Result<(), MemoryError> {
+    let Some(now) = size(state, &fact.home, Some(fact)) else {
+        let unchecked = "the size of this claim could not be checked, so nothing was written; the \
+                         same call is safe to send again";
+        return before
+            .map(|_| ())
+            .ok_or_else(|| MemoryError::Store(unchecked.to_string()));
+    };
+    let was = before.and_then(|before| size(state, &before.home, Some(before)));
+    if now.size <= now.room || was.is_some_and(|was| now.size <= was.size) {
+        return Ok(());
+    }
+    let subject = fact.home.to_string();
+    Err(match now.row {
+        Some((size, room)) => MemoryError::ThingTooLarge {
+            subject,
+            size,
+            room,
+        },
+        None => MemoryError::ClaimTooLarge {
+            subject,
+            size: now.size,
+            room: now.room,
+        },
+    })
+}

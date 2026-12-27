@@ -81,6 +81,7 @@ pub struct FamilyView<'a> {
 
 /// The families retained by a batch while its earlier claims are applied.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Default))]
 pub struct FamilyImage {
     teaching: Arc<crate::teaching::events::State>,
     ledger: Arc<crate::request::events::State>,
@@ -89,6 +90,17 @@ pub struct FamilyImage {
     pub sessions: crate::log::sessions::State,
     pub working_on_writers: std::collections::BTreeMap<crate::memory::EntityId, Option<String>>,
     pub position: super::Position,
+}
+
+#[cfg(test)]
+impl FamilyImage {
+    /// The image of a claims State a case built by hand, beside empty families.
+    pub(crate) fn of_claims(claims: crate::log::claims::State) -> FamilyImage {
+        FamilyImage {
+            claims,
+            ..Default::default()
+        }
+    }
 }
 
 /// Apply the planned claim events to a shared copy. Other families are borrowed
@@ -119,23 +131,6 @@ impl FamilyView<'_> {
                     .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day)
                     .max(),
             )
-    }
-
-    /// **The bots whose held `working_on` is not shown at `now`**: the session that wrote it
-    /// is gone, wrapped, abandoned or quiet. A bot whose writer cannot be found counts as gone.
-    pub fn stale_working_on(
-        &self,
-        now: jiff::Timestamp,
-    ) -> std::collections::BTreeSet<crate::memory::EntityId> {
-        self.working_on_writers
-            .iter()
-            .filter(|(_, writer)| {
-                !writer
-                    .as_deref()
-                    .is_some_and(|run| crate::log::sessions::reads_active(self.sessions, run, now))
-            })
-            .map(|(bot, _)| bot.clone())
-            .collect()
     }
 
     pub fn to_owned(&self) -> FamilyImage {

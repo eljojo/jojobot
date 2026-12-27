@@ -44,10 +44,20 @@ pub(crate) async fn resumed(jojobot: &Jojobot, name: &str) -> String {
 /// off the board, and the only way to name one particular run now that the
 /// handle is the address.
 pub(crate) fn as_run(jojobot: &Jojobot, bot: &str, card: &SessionId) -> String {
-    jojobot
-        .registry
-        .mint_on_card(&EntityId::new(EntityKind::BOT, bot), card.clone())
-        .key
+    let held = jojobot.run_called(card.as_str()).expect("the card is held");
+    assert_eq!(held.bot, EntityId::new(EntityKind::BOT, bot));
+    let key = jojobot_domain::session::mint_key();
+    let bot = held.bot.clone();
+    // Given at its last beat, so that taking the key says nothing new about the run.
+    let last = jojobot.session_log.read(|view| {
+        jojobot_domain::log::sessions::session(view.sessions, &held.run).map(|run| run.last_beat())
+    });
+    let at = last
+        .and_then(Result::ok)
+        .unwrap_or_else(jiff::Timestamp::now);
+    on_a_runtime(jojobot.session_log.stage_key(held.run, bot, &key, at))
+        .expect("the run is given a key");
+    key
 }
 
 /// A handler over a fresh world, and the world beside it, so a caller can provision below the
@@ -58,7 +68,7 @@ pub(crate) fn with_sessions_port_and_memory() -> (Jojobot, crate::harness::Serve
         served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+        served.teachings(),
         crate::harness::seeded_registry(),
     )
     .with_reads(served.reads.clone())
@@ -89,7 +99,7 @@ pub(crate) fn connection_sharing(
         served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+        served.teachings(),
         registry,
     )
     .with_reads(served.reads)
@@ -120,7 +130,7 @@ pub(crate) struct NoAffinity {
 /// **The bot a handle opens, stood up in the claims** when the case never did: a run belongs to
 /// a bot the claims hold.
 pub(crate) async fn stand_up_the_bot_of(jojobot: &Jojobot, sid: &str) {
-    let Some(held) = jojobot.registry.lookup_key(sid) else {
+    let Some(held) = jojobot.run_opened(sid) else {
         return;
     };
     let bot = held.bot.0.clone();
@@ -138,14 +148,8 @@ pub(crate) async fn stand_up_the_bot_of(jojobot: &Jojobot, sid: &str) {
 pub(crate) async fn stand_up_bot(jojobot: &Jojobot, bot: &str) {
     let handle = EntityId(bot.to_string());
     let name = handle.slug().to_string();
-    let _ = jojobot
-        .writes
-        .add_entity(jojobot_domain::memory::NewEntity::new(
-            handle,
-            &name,
-            "the fixture roster",
-        ))
-        .await;
+    let new = jojobot_domain::memory::NewEntity::new(handle.clone(), &name, "the fixture roster");
+    let _ = made_by_its_handle(&handle, jojobot.writes.add_entity(new)).await;
 }
 
 pub(crate) async fn journal_entry(jojobot: &Jojobot, sid: &str, entry: &str) -> serde_json::Value {
@@ -381,7 +385,7 @@ pub(crate) async fn handler_over_store(store: Arc<dyn jojobot_domain::log::LogSt
         served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+        served.teachings(),
         seeded_registry(),
     )
     .with_reads(served.reads)
@@ -413,20 +417,6 @@ pub(crate) async fn seed_run(
         .begin(begin, started_at)
         .await
         .expect("the run is seeded")
-}
-
-/// **The registry as a restart leaves it**, rebuilt from the runs the log holds: a run seeded
-/// straight onto the log is a run the registry does not know until a restart finds it.
-pub(crate) fn rebuild_registry(jojobot: &Jojobot) {
-    jojobot
-        .session_log
-        .read(|view| {
-            jojobot
-                .registry
-                .rebuild_from_log(&view, jiff::Timestamp::now())
-        })
-        .expect("the State is lent")
-        .expect("the runs read");
 }
 
 /// **A seeded run closed in the state a case needs**, at `at`.
@@ -502,10 +492,9 @@ pub(crate) async fn seeded_journal(
 ) -> serde_json::Value {
     use jojobot_domain::log::{LogError, RunId, command::Prepared};
     let held = jojobot
-        .registry
-        .lookup_key(sid)
+        .run_opened(sid)
         .expect("the registry holds the handle");
-    let (bot, name) = (held.bot.0.clone(), held.name.0.clone());
+    let (bot, name) = (held.bot.0.clone(), held.sid.0.clone());
     let at = jiff::Timestamp::now();
     // A run belongs to a bot the claims hold, so the fixture stands the bot up when the case
     // never did.
@@ -575,11 +564,10 @@ pub(crate) async fn seeded_journal(
 /// **The newest entry of the run a handle opens, amended** on the log.
 pub(crate) async fn seeded_amend(jojobot: &Jojobot, sid: &str, entry: &str) {
     let held = jojobot
-        .registry
-        .lookup_key(sid)
+        .run_opened(sid)
         .expect("the registry holds the handle");
     let (run, at) = (
-        jojobot_domain::log::RunId(held.name.0),
+        jojobot_domain::log::RunId(held.sid.0),
         jiff::Timestamp::now(),
     );
     jojobot
@@ -589,78 +577,17 @@ pub(crate) async fn seeded_amend(jojobot: &Jojobot, sid: &str, entry: &str) {
         .expect("the beat is amended");
 }
 
-/// **The run a handle opens, given a key and then wrapped**, on the log: the wrap retires the
-/// key, which is the change a run's key history shows.
+/// **The run a handle opens, wrapped**, on the log: the wrap retires the key, which is the change a
+/// run's key history shows.
 pub(crate) async fn seeded_wrap(jojobot: &Jojobot, sid: &str) {
-    use jojobot_domain::log::sessions::{IssueKey, Verifier, prepare_close, prepare_issue_key};
-    use jojobot_domain::log::{LogError, RunId, command::Prepared};
-    let held = jojobot
-        .registry
-        .lookup_key(sid)
-        .expect("the registry holds the handle");
-    let run = RunId(held.name.0.clone());
-    let at = jiff::Timestamp::now();
-    jojobot
-        .session_log
-        .log()
-        .execute(
-            None,
-            at,
-            jojobot_domain::log::projection::Member::Sessions,
-            move |view| {
-                let refuse =
-                    |e: jojobot_domain::session::SessionError| LogError::Refused(e.to_string());
-                let bot = jojobot_domain::log::sessions::session(view.sessions, &run)
-                    .map_err(refuse)?
-                    .bot;
-                let mut events = prepare_issue_key(
-                    view.sessions,
-                    IssueKey {
-                        run: run.clone(),
-                        bot,
-                        verifier: Verifier::try_from("1".repeat(64)).expect("a lowercase hash"),
-                        minted_at: at,
-                        timezone: None,
-                        day: None,
-                    },
-                )
-                .map_err(refuse)?
-                .events;
-                events.extend(
-                    prepare_close(
-                        view.sessions,
-                        &run,
-                        jojobot_domain::session::SessionState::Wrapped,
-                        None,
-                        at,
-                    )
-                    .map_err(refuse)?
-                    .events,
-                );
-                Ok::<_, LogError>(Prepared {
-                    events,
-                    answer: ((), "wrapped seeded run".to_string()),
-                })
-            },
-        )
-        .await
-        .expect("the run is wrapped");
-}
-
-/// **A key issued on the log for a run**, as a boot leaves it: the run is a card already when
-/// it has written, and has none yet when it has not. `hash` is the key's hash, never the key.
-pub(crate) async fn seed_key(jojobot: &Jojobot, bot: &str, run: &str, hash: &str) {
-    jojobot
-        .session_log
-        .issue_key(
-            jojobot_domain::log::RunId(run.to_string()),
-            EntityId(format!("bot:{bot}")),
-            hash.to_string(),
-            (Some("America/Toronto".to_string()), None),
-            jiff::Timestamp::now(),
-        )
-        .await
-        .expect("the key is issued");
+    let held = jojobot.run_opened(sid).expect("the key opens a run");
+    close_seeded(
+        jojobot,
+        &held.run,
+        SessionState::Wrapped,
+        jiff::Timestamp::now(),
+    )
+    .await;
 }
 
 /// **One batch put on the sessions log by a fixture**, decided by `decide` over the State the
@@ -850,15 +777,6 @@ pub(crate) async fn abandoned_seed(
     .await;
     close_seeded(jojobot, &run, SessionState::Abandoned, at).await;
     run
-}
-
-/// **The handle registry rebuilt from the runs the log holds**, as a restart rebuilds it.
-pub(crate) fn rebuild_into(jojobot: &Jojobot, registry: &sid::SessionRegistry) -> sid::Rebuilt {
-    jojobot
-        .session_log
-        .read(|view| registry.rebuild_from_log(&view, jiff::Timestamp::now()))
-        .expect("the State is lent")
-        .expect("the registry rebuilds")
 }
 
 /// **The hash of the key a run holds**, read from the log, or nothing for a run that holds none.

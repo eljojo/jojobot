@@ -3,7 +3,7 @@
 //!
 //! A session the operator started by hand has no voucher. It asks for a code for
 //! the bot it names; jojobot writes the code into the operator's own mailbox and
-//! keeps a [`Challenge`] of it, written only here. The session is handed the
+//! keeps a challenge of it, written only by its own decision. The session is handed the
 //! challenge's handle and never the code. The operator types the code into the
 //! session, and the session presents it on its boot: a right code for the
 //! assistant is given the root, and a right code for any other bot is given that
@@ -20,12 +20,12 @@
 use crate::Answer;
 use hmac::{Hmac, Mac};
 use jiff::civil::Date;
-use jojobot_domain::challenge::{
-    self, CODE_LEN, Challenge, ChallengeState, MAX_WRONG, Redemption, WINDOW, decide_redemption,
-};
-use jojobot_domain::mailbox::NewMessage;
-use jojobot_domain::memory::{EntityId, EntityKind, FactAddress, FactPatch, MemoryError};
-use jojobot_domain::voucher::{self, Voucher, VoucherState};
+use jojobot_domain::challenge::{CODE_LEN, WINDOW};
+use jojobot_domain::log::claims::turn::{Asked, Turn};
+use jojobot_domain::mailbox::{MailboxName, NewMessage};
+use jojobot_domain::memory::filter::Test;
+use jojobot_domain::memory::{EntityId, EntityKind, MemoryError};
+use jojobot_domain::voucher;
 use rmcp::ErrorData as McpError;
 use sha2::Sha256;
 
@@ -33,33 +33,9 @@ use crate::Jojobot;
 use crate::answer::WayForward;
 use crate::caller::handle_declined;
 
-/// The bot a boot is given the root for.
-const ASSISTANT: &str = "bot:assistant";
-
-/// **A challenge whose code was checked and matched**, ready to be spent once
-/// the boot has a session to give the voucher to.
-pub(crate) struct Verified {
-    /// The challenge.
-    pub(crate) handle: EntityId,
-    /// The claim that holds its keys.
-    address: FactAddress,
-    /// The bot the code is for.
-    pub(crate) bot: EntityId,
-}
-
 /// Lower-case hex of the bytes.
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// **Two hashes compared without stopping at the first difference**, so the
-/// time a refusal takes says nothing about how much of a guess was right.
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len()
-        && a.bytes()
-            .zip(b.bytes())
-            .fold(0u8, |different, (x, y)| different | (x ^ y))
-            == 0
 }
 
 /// A code as it is compared: the operator may type it in either case.
@@ -69,68 +45,11 @@ fn normal(code: &str) -> String {
 
 impl Jojobot {
     /// **The keyed hash of a code**, in hex.
-    fn hash_of_code(&self, code: &str) -> String {
+    pub(crate) fn hash_of_code(&self, code: &str) -> String {
         let mut mac = Hmac::<Sha256>::new_from_slice(self.registry.challenge_key())
             .expect("a keyed hash takes a key of any length");
         mac.update(normal(code).as_bytes());
         hex(&mac.finalize().into_bytes())
-    }
-
-    /// **A challenge and the claim that holds it**, or `None` when the handle is
-    /// no challenge. A handle of another kind is none: a caller cannot point the
-    /// check at a record that is not one.
-    async fn read_challenge(
-        &self,
-        handle: &EntityId,
-    ) -> Result<Option<(FactAddress, Challenge)>, MemoryError> {
-        let named = handle.as_str().split_once(':').map(|(kind, _)| kind);
-        if named != Some(EntityKind::CHALLENGE.as_token()) {
-            return Ok(None);
-        }
-        let facts = match self.reads.recall(handle) {
-            Ok(facts) => facts,
-            Err(MemoryError::UnknownEntity { .. }) => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let Some(claim) = facts
-            .iter()
-            .find(|fact| fact.fields.contains_key(challenge::CODE_HASH))
-        else {
-            return Ok(None);
-        };
-        // **Read off the claim itself, never off the fold.** The fold is a
-        // projection that can lag a write that landed, and a challenge that
-        // reads `issued` after its third wrong code is a code that works twice.
-        Ok(Challenge::from_fields(&claim.fields).map(|read| (claim.address(), read)))
-    }
-
-    /// **Set keys on a challenge's claim**, as the bot it is for.
-    async fn write_challenge(
-        &self,
-        address: &FactAddress,
-        bot: &EntityId,
-        fields: impl IntoIterator<Item = (&'static str, String)>,
-    ) -> Result<(), MemoryError> {
-        // **Every key of a challenge is its own state**, so each one is a setting
-        // that reaches the thing, as the keys it was created with are.
-        let fields: std::collections::BTreeMap<String, String> = fields
-            .into_iter()
-            .map(|(key, value)| (key.to_string(), value))
-            .collect();
-        let written = Box::pin(jojobot_domain::log::claims::job::within(
-            crate::memory::capture_job::engine_capture_job(self.clock()),
-            self.writes.update_fact(
-                address,
-                FactPatch {
-                    sets: fields.keys().cloned().collect(),
-                    fields,
-                    ..FactPatch::default()
-                },
-                bot,
-            ),
-        ))
-        .await;
-        written.map(|_| ())
     }
 
     /// **Ask for a code for `bot`.** The code goes into the operator's box and
@@ -163,154 +82,85 @@ impl Jojobot {
             }
             Err(e) => return Ok(self.ask_failed(bot, &e)),
         }
-        let mailbox = match self.operators_box(&operator).await {
-            Ok(mailbox) => mailbox,
-            Err(refused) => return Ok(refused),
-        };
-        let now = self.clock().now();
-
-        // **One challenge stands per bot**: a new request replaces the old one.
-        let standing = match self.reads.list_entities(Some(EntityKind::CHALLENGE)) {
-            Ok(standing) => standing,
-            Err(e) => return Ok(self.ask_failed(bot, &e)),
-        };
-        let mut expired: Vec<FactAddress> = Vec::new();
-        for entity in standing.into_iter().filter(|e| e.archived.is_none()) {
-            // **A challenge that cannot be read fails the ask.** Making a new one
-            // beside it would leave two standing, and both codes would work.
-            let (address, held) = match self.read_challenge(&entity.id).await {
-                Ok(Some(read)) => read,
-                Ok(None) => continue,
-                Err(e) => return Ok(self.ask_failed(bot, &e)),
-            };
-            if &held.bot == bot && held.state == ChallengeState::Issued {
-                // **A pending challenge is not replaced.** While the window is
-                // open the request is refused and names when it ends, so a
-                // misfiring session cannot burn the operator's codes. The
-                // refusal comes before any write, so it leaves nothing behind.
-                let expires_at = held.issued_at + WINDOW;
-                if now <= expires_at {
-                    return Ok(crate::answer::refuse(
-                        "AskForCode",
-                        WayForward::retry(format!(
-                            "A challenge for {bot} is already issued and is good until {expires_at}. \
-                             If the operator received its code, use that code. Otherwise, ask again \
-                             after that moment. Three wrong codes void it sooner."
-                        )),
-                        Some(serde_json::json!(bot.as_str())),
-                        serde_json::json!({
-                            "pending": {
-                                "challenge": entity.id.as_str(),
-                                "expires_at": expires_at.to_string(),
-                            },
-                        }),
-                    ));
-                }
-                expired.push(address);
-            }
-        }
-        // Only now, with no pending challenge in the way, do the expired ones end.
-        for address in expired {
-            let state = ChallengeState::Replaced.as_token().to_string();
-            if let Err(e) = self
-                .write_challenge(&address, bot, [(challenge::STATE, state)])
-                .await
-            {
-                return Ok(self.ask_failed(bot, &e));
-            }
-        }
-
         let code = jojobot_domain::handle::draw(CODE_LEN);
-        let made = Challenge {
-            bot: bot.clone(),
-            code_hash: self.hash_of_code(&code),
-            state: ChallengeState::Issued,
-            issued_at: now,
-            wrong_tries: 0,
-        };
-        let handle = match self
-            .issue_engine_record(
-                EntityKind::CHALLENGE,
-                made.fields(),
-                format!("a code for {bot}"),
-                today,
-            )
-            .await
-        {
-            Ok(handle) => handle,
-            Err(e) => return Ok(self.ask_failed(bot, &e)),
-        };
         let minutes = WINDOW.as_secs() / 60;
-        let sent = self
-            .mailboxes
-            .post_message(NewMessage {
-                mailbox,
-                body: format!(
-                    "Code: {code}\nFor: {bot}\nGood for {minutes} minutes. Type it into the \
-                     session that asked for it. That session presents it with the challenge \
-                     {handle}.\nIf you did not start a session as {bot}, ignore this message."
-                ),
-                subject: Some(format!("A code to start a session as {bot}")),
-                sender: bot.as_str().to_string(),
-                sent_at: now,
-                in_reply_to: None,
-                supersedes: None,
-                sender_mail_waiting_at_send: None,
-                posted_by_session: None,
-            })
-            .await;
-        if !matches!(sent, Ok(jojobot_domain::mailbox::Guarded::Written(_))) {
-            // The code reached nobody, so the challenge is of no use to anybody:
-            // it is voided rather than left standing for a code nobody holds.
-            let (cleanup, may_still_stand) = match self.read_challenge(&handle).await {
-                Ok(Some((address, _))) => {
-                    let state = ChallengeState::Void.as_token().to_string();
-                    match self
-                        .write_challenge(&address, bot, [(challenge::STATE, state)])
-                        .await
-                    {
-                        Ok(()) => ("Nothing was sent, so the challenge was voided.", false),
-                        Err(error) => {
-                            tracing::warn!(%error, %handle, "the undelivered challenge could not be voided");
-                            (
-                                "Nothing was sent. The challenge could not be voided and may still be issued.",
-                                true,
-                            )
-                        }
-                    }
-                }
-                Ok(None) => (
-                    "Nothing was sent. The challenge was not found, so no challenge was voided.",
-                    false,
-                ),
-                Err(error) => {
-                    tracing::warn!(%error, %handle, "the undelivered challenge could not be read");
-                    (
-                        "Nothing was sent. The challenge could not be read, so its state is unknown.",
-                        true,
-                    )
-                }
-            };
-            let retry = if may_still_stand {
+        let message = NewMessage {
+            mailbox: MailboxName::named_for(&operator),
+            body: String::new(),
+            subject: Some(format!("A code to start a session as {bot}")),
+            sender: bot.to_string(),
+            sent_at: self.clock().now(),
+            in_reply_to: None,
+            supersedes: None,
+            sender_mail_waiting_at_send: None,
+            posted_by_session: None,
+        };
+        let letter = self.mailboxes.letter(message, Some(operator));
+        let (asking, hash) = (bot.clone(), self.hash_of_code(&code));
+        let ask = move |turn: &mut Turn<'_>| {
+            let body = |challenge: &EntityId| {
                 format!(
-                    "Ask again after {}, when this challenge's window ends.",
-                    now + WINDOW
+                    "Code: {code}\nFor: {asking}\nGood for {minutes} minutes. Type it into the \
+                     session that asked for it. That session presents it with the challenge \
+                     {challenge}.\nIf you did not start a session as {asking}, ignore this message."
                 )
-            } else {
-                "Ask again in a moment.".to_string()
             };
-            return Ok(handle_declined(
-                bot.as_str(),
-                WayForward::mailbox_store_failure(format!(
-                    "{cleanup} The code could not be put in the operator's box. {retry}"
+            Ok((
+                turn.ask_for_code(&asking, hash, today, letter, body)?,
+                String::new(),
+            ))
+        };
+        let job = crate::memory::capture_job::engine_capture_job(self.clock());
+        match self.decided(job, None, ask).await {
+            Ok(Asked::Sent(challenge)) => Ok(crate::answer::compose::Answer::new(
+                serde_json::json!({}),
+                Self::challenge_layers(&challenge, bot, minutes),
+            )),
+            Ok(Asked::Standing { challenge, until }) => Ok(crate::answer::refuse(
+                "AskForCode",
+                WayForward::retry(format!(
+                    "A challenge for {bot} is already issued and is good until {until}. If the \
+                     operator received its code, use that code. Otherwise, ask again after that \
+                     moment. Three wrong codes void it sooner."
                 )),
-            ));
+                Some(serde_json::json!(bot.as_str())),
+                serde_json::json!({
+                    "pending": {
+                        "challenge": challenge.as_str(),
+                        "expires_at": until.to_string(),
+                    },
+                }),
+            )),
+            Err(error) => Ok(self.ask_failed(bot, &error)),
         }
-        let answer = crate::answer::compose::Answer::new(
-            serde_json::json!({}),
-            Self::challenge_layers(&handle, bot, minutes),
-        );
-        Ok(answer)
+    }
+
+    /// **Whether a boot needs a voucher yet**, and the one this boot was given.
+    pub(crate) fn trust(&self, redeemed: Option<serde_json::Value>) -> serde_json::Value {
+        let root = Test::Equals(voucher::ROOT.into());
+        let gate = self
+            .reads
+            .keys_holding(voucher::RIGHT, &root, Some(EntityKind::VOUCHER));
+        let (gate, note) = match gate.as_deref() {
+            Ok([]) => (
+                "ungated",
+                "No root has been granted, so every boot is ungated. The first code redeemed for \
+                 the assistant turns the gate on.",
+            ),
+            Ok(_) => (
+                "gated",
+                "A root voucher exists, so the gate is on. Enforcement is a later release.",
+            ),
+            Err(error) => {
+                tracing::warn!(%error, "the gate could not be read at a boot");
+                ("unreadable", "The vouchers could not be read just now.")
+            }
+        };
+        let mut trust = serde_json::json!({ "gate": gate, "note": note });
+        if let Some(redeemed) = redeemed {
+            trust["redeemed"] = redeemed;
+        }
+        trust
     }
 
     /// The answer to a code asked for: one core layer under `challenge`.
@@ -349,316 +199,6 @@ impl Jojobot {
             ),
         )
     }
-
-    /// **Check a presented code, before the boot begins anything.** A right code
-    /// comes back [`Verified`]. Every other outcome is a refusal that started no
-    /// session, and a wrong code is counted: the third voids the challenge.
-    ///
-    /// The caller holds [`Jojobot::redeem_lock`] across this and the spending, so
-    /// two boots presenting one code cannot both pass.
-    pub(crate) async fn verify_code(
-        &self,
-        bot: &EntityId,
-        reference: &str,
-        code: &str,
-    ) -> Result<Verified, Answer> {
-        let handle = EntityId(reference.trim().to_string());
-        let anew = "To go on, ask for a new code with start_here and ask_for_code.";
-        let read = match self.read_challenge(&handle).await {
-            Ok(Some(read)) => read,
-            Ok(None) => {
-                return Err(handle_declined(
-                    handle.as_str(),
-                    format!("'{handle}' is no challenge jojobot holds. {anew}"),
-                ));
-            }
-            Err(e) => return Err(self.ask_failed(bot, &e)),
-        };
-        let (address, held) = read;
-        if &held.bot != bot {
-            return Err(handle_declined(
-                handle.as_str(),
-                format!(
-                    "That challenge is for {}, not for {bot}. A code boots only the bot it was \
-                     asked for.",
-                    held.bot
-                ),
-            ));
-        }
-        let matches = same(&self.hash_of_code(code), &held.code_hash);
-        match decide_redemption(&held, self.clock().now(), matches) {
-            Redemption::Granted => Ok(Verified {
-                handle,
-                address,
-                bot: held.bot,
-            }),
-            Redemption::WrongCode { void } => {
-                let tries = held.wrong_tries + 1;
-                let mut fields = vec![(challenge::WRONG_TRIES, tries.to_string())];
-                if void {
-                    fields.push((
-                        challenge::STATE,
-                        ChallengeState::Void.as_token().to_string(),
-                    ));
-                }
-                if let Err(e) = self.write_challenge(&address, bot, fields).await {
-                    return Err(self.ask_failed(bot, &e));
-                }
-                // **The boot is refused, and a write was made**: the wrong code
-                // was counted, and the third voided the challenge. The answer
-                // says both rather than "nothing was written".
-
-                Err(crate::answer::refuse(
-                    "VerifyCode",
-                    WayForward::from(if void {
-                        format!(
-                            "That code is not right, and {MAX_WRONG} wrong codes void the \
-                         challenge. {anew}"
-                        )
-                    } else {
-                        format!(
-                            "That code is not right. Check it against the operator's message. {} \
-                         more wrong codes void the challenge, and then you must ask for a new \
-                         code.",
-                            MAX_WRONG - tries
-                        )
-                    }),
-                    Some(serde_json::json!(handle.as_str())),
-                    serde_json::json!({
-                        "wrote": true,
-                        "recorded": {
-                            "wrong_tries": tries,
-                            "challenge_state": if void {
-                                ChallengeState::Void.as_token()
-                            } else {
-                                ChallengeState::Issued.as_token()
-                            },
-                        },
-                    }),
-                ))
-            }
-            Redemption::Spent => Err(handle_declined(
-                handle.as_str(),
-                format!("That code was already used, and a code works once. {anew}"),
-            )),
-            Redemption::Replaced => Err(handle_declined(
-                handle.as_str(),
-                format!("A newer request for {bot} replaced this challenge. {anew}"),
-            )),
-            Redemption::Expired => Err(handle_declined(
-                handle.as_str(),
-                format!(
-                    "That code expired: it is good for {} minutes. {anew}",
-                    WINDOW.as_secs() / 60
-                ),
-            )),
-            Redemption::Void => Err(handle_declined(
-                handle.as_str(),
-                format!("Too many wrong codes voided this challenge. {anew}"),
-            )),
-        }
-    }
-
-    /// **Spend a verified code and give the session its voucher.** The challenge
-    /// is spent first, so a failure after it costs a new request and never lets
-    /// one code be used twice. The bot the code is for decides the voucher: the
-    /// assistant is given the root, every other bot its own `boot-as`. The
-    /// operator issues it, and the session that booted holds it, by its public
-    /// name: `run` is never the key.
-    pub(crate) async fn redeem_code(
-        &self,
-        verified: &Verified,
-        run: &str,
-        today: Date,
-    ) -> Result<serde_json::Value, MemoryError> {
-        let operator = self
-            .instance_operator()
-            .await?
-            .ok_or_else(|| MemoryError::InvalidFact("no person is the operator".into()))?;
-        // **The challenge is read again at the spend.** Between the check and
-        // here a newer request may have replaced it, or a wrong code may have
-        // voided it; only a challenge still standing is spent.
-        let standing = matches!(
-            self.read_challenge(&verified.handle).await?,
-            Some((_, held)) if held.state == ChallengeState::Issued
-        );
-        if !standing {
-            return Err(MemoryError::InvalidFact(
-                "the challenge is no longer standing".into(),
-            ));
-        }
-        let state = ChallengeState::Redeemed.as_token().to_string();
-        self.write_challenge(
-            &verified.address,
-            &verified.bot,
-            [(challenge::STATE, state)],
-        )
-        .await?;
-        let right = if verified.bot.as_str() == ASSISTANT {
-            voucher::ROOT
-        } else {
-            "boot-as"
-        };
-        let granted = Voucher {
-            right: right.to_string(),
-            target: verified.bot.to_string(),
-            holder: run.to_string(),
-            issuer: operator.to_string(),
-            parent: None,
-            state: VoucherState::Held,
-        };
-        let id = self.issue_voucher(&granted, today).await?;
-        Ok(serde_json::json!({
-            "voucher": id,
-            "right": granted.right,
-            "target": granted.target,
-            "state": granted.state.as_token(),
-            "challenge": verified.handle,
-        }))
-    }
-
-    /// **Whether the gate is on**: some voucher with the root right exists, in
-    /// any state. A root that has been spent or voided still counts, so the gate
-    /// does not open again when the assistant's session ends. A store holding no
-    /// voucher, as every store does before the first root, is open.
-    pub(crate) async fn gate_is_on(&self) -> Result<bool, MemoryError> {
-        for entity in self.reads.list_entities(Some(EntityKind::VOUCHER))? {
-            let claim = self.voucher_claim(&entity.id).await?;
-            if let Some((_, fields)) = claim
-                && fields.get(voucher::RIGHT).map(String::as_str) == Some(voucher::ROOT)
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// **What a named boot says about trust**: the gate word, and the voucher it
-    /// was given when it presented a code. A store that could not be read says
-    /// so rather than naming a gate it did not read.
-    pub(crate) async fn trust_layers(
-        &self,
-        redeemed: Option<serde_json::Value>,
-    ) -> Vec<crate::answer::compose::Layer> {
-        let mut trust = match self.gate_is_on().await {
-            Ok(true) => serde_json::json!({
-                "gate": "gated",
-                "note": "A root voucher exists, so the gate is on. Enforcement is a later release.",
-            }),
-            Ok(false) => serde_json::json!({
-                "gate": "ungated",
-                "note": "No root has been granted, so every boot is ungated. The first code \
-                         redeemed for the assistant turns the gate on.",
-            }),
-            Err(e) => {
-                tracing::warn!(error = %e, "the gate could not be read at a boot");
-                serde_json::json!({
-                    "gate": "unreadable",
-                    "note": "The vouchers could not be read just now.",
-                })
-            }
-        };
-        if let (Some(redeemed), Some(obj)) = (redeemed, trust.as_object_mut()) {
-            obj.insert("redeemed".into(), redeemed);
-        }
-        vec![crate::answer::compose::Layer::new(
-            "trust",
-            crate::answer::compose::Kind::Core,
-            crate::answer::compose::Tier::High,
-            "start_here",
-            trust,
-        )]
-    }
-
-    /// **A voucher's claim**, with the keys it was written with. Read off the
-    /// claim, for the reason [`Jojobot::read_challenge`] is: the fold can lag.
-    async fn voucher_claim(
-        &self,
-        id: &EntityId,
-    ) -> Result<Option<(FactAddress, std::collections::BTreeMap<String, String>)>, MemoryError>
-    {
-        let facts = self.reads.recall(id)?;
-        Ok(facts
-            .iter()
-            .find(|fact| fact.fields.contains_key(voucher::RIGHT))
-            .map(|claim| (claim.address(), claim.fields.clone())))
-    }
-
-    /// **A wrap ends every voucher its run holds.** Until escrow exists a voucher
-    /// is not carried to a successor, so a run that is over holds nothing: a root
-    /// and an ordinary voucher alike end with it, and a voucher another run holds
-    /// is left alone.
-    ///
-    /// **It fails closed.** Called BEFORE the run closes: a listing, a read or a
-    /// write that fails stops the wrap, with the step named, so a run is never
-    /// closed over a voucher it may still hold. Nothing here is best-effort.
-    pub(crate) async fn void_vouchers_held_by(
-        &self,
-        sid: &str,
-        bot: &EntityId,
-    ) -> Result<usize, RevocationFailed> {
-        let failed = |step: &'static str, voided: usize, e: &MemoryError| {
-            tracing::warn!(
-                error = %e, sid, step, "a run's vouchers could not be revoked"
-            );
-            RevocationFailed { step, voided }
-        };
-        let listed = self
-            .reads
-            .list_entities(Some(EntityKind::VOUCHER))
-            .map_err(|e| failed("list", 0, &e))?;
-        let mut voided = 0;
-        for entity in listed {
-            let Some((address, fields)) = self
-                .voucher_claim(&entity.id)
-                .await
-                .map_err(|e| failed("read", voided, &e))?
-            else {
-                continue;
-            };
-            let state = fields.get(voucher::STATE).map(String::as_str);
-            let held = fields.get(voucher::HOLDER).map(String::as_str) == Some(sid)
-                && [VoucherState::Held, VoucherState::Issued]
-                    .iter()
-                    .any(|live| state == Some(live.as_token()));
-            if !held {
-                continue;
-            }
-            let written = Box::pin(jojobot_domain::log::claims::job::within(
-                crate::memory::capture_job::engine_capture_job(self.clock()),
-                self.writes.update_fact(
-                    &address,
-                    FactPatch {
-                        fields: [(
-                            voucher::STATE.to_string(),
-                            VoucherState::Void.as_token().to_string(),
-                        )]
-                        .into(),
-                        // The state is the voucher's own, so it reaches the thing.
-                        sets: [voucher::STATE.to_string()].into(),
-                        ..FactPatch::default()
-                    },
-                    bot,
-                ),
-            ))
-            .await;
-            match written {
-                Ok(_) => voided += 1,
-                Err(e) => return Err(failed("write", voided, &e)),
-            }
-        }
-        Ok(voided)
-    }
-}
-
-/// **Why a wrap could not end the vouchers its run holds**: the step that
-/// failed, and how many it had ended before it did.
-#[derive(Debug)]
-pub(crate) struct RevocationFailed {
-    /// `list`, `read` or `write`.
-    pub(crate) step: &'static str,
-    /// How many vouchers ended before the failure.
-    pub(crate) voided: usize,
 }
 
 #[cfg(test)]
@@ -671,7 +211,6 @@ mod tests {
 
     use serde_json::json;
     use std::sync::Arc;
-    use std::time::Duration;
 
     fn boot_with_code(bot: &str, challenge: &str, code: &str) -> serde_json::Value {
         json!({"bot": bot,"challenge": challenge,"code": code})
@@ -702,83 +241,39 @@ mod tests {
         );
     }
 
-    /// **The comparison finds every difference.** Equal strings match; a string
-    /// that differs in its first, middle or last byte, or in its length, does
-    /// not.
-    #[test]
-    fn two_hashes_match_only_when_every_byte_does() {
-        let base = "0123456789abcdef";
-        assert!(same(base, base));
-        for differing in [
-            "x123456789abcdef",
-            "01234567x9abcdef",
-            "0123456789abcdex",
-            "0123456789abcde",
-            "0123456789abcdef0",
-        ] {
-            assert!(!same(base, differing), "{differing}");
-        }
-    }
-
-    /// **A coded boot waits for the redeem lock, and an ordinary boot does
-    /// not.** The lock is held from the check of a code to the spending of it,
-    /// so a second boot presenting the same code cannot pass the check before the
-    /// first has spent it. The case holds the lock itself: the coded boot does
-    /// not finish while it is held and does once it is released, and a boot
-    /// that presents no code goes straight through.
+    /// **A code starts one run.** Two boots that present the right code at the same time are
+    /// decided one after the other: the first is given the voucher and the second is refused.
     #[tokio::test]
-    async fn a_coded_boot_waits_for_the_redeem_lock_and_an_ordinary_boot_does_not() {
-        let jojobot = handler();
-        make_bot(&jojobot, "gamma").await;
-        let held = jojobot.registry.redeem_lock().lock().await;
-
-        let ordinary = tokio::time::timeout(
-            Duration::from_secs(5),
-            jojobot.call(
-                "start_here",
-                with_args(
-                    boot_with_code("gamma", "", ""),
-                    json!({"compacted": null,"bot": "gamma","resume": "new"}),
-                ),
-            ),
-        )
-        .await;
+    async fn a_code_presented_twice_at_once_starts_one_run() {
+        let jojobot = instance().await;
+        let (handle, code) = asked(&jojobot).await;
+        let mut args = boot_with_code("gamma", handle.as_str(), &code);
+        args["resume"] = json!("new");
+        let (one, two) = tokio::join!(
+            jojobot.call("start_here", args.clone()),
+            jojobot.call("start_here", args.clone()),
+        );
+        let answers = [one, two].map(|boot| json_of(&boot.expect("an answer")));
+        let begun = answers
+            .iter()
+            .filter(|answer| answer["session"]["sid"].is_string())
+            .count();
+        assert_eq!(begun, 1, "{answers:?}");
         assert!(
-            ordinary.is_ok(),
-            "a boot with no code never waits on the lock"
+            answers.iter().any(|answer| answer["status"] == "blocked"),
+            "{answers:?}"
         );
-
-        let coded = tokio::time::timeout(
-            Duration::from_millis(300),
-            jojobot.call(
-                "start_here",
-                boot_with_code("gamma", "challenge:nothing", "abcd2345"),
-            ),
-        )
-        .await;
-        assert!(coded.is_err(), "a coded boot went through a held lock");
-
-        drop(held);
-        let released = tokio::time::timeout(
-            Duration::from_secs(5),
-            jojobot.call(
-                "start_here",
-                boot_with_code("gamma", "challenge:nothing", "abcd2345"),
-            ),
-        )
-        .await
-        .expect("the lock is free, so the boot answers")
-        .expect("start_here answers");
-        let body = json_of(&released);
-        assert_eq!(
-            body["status"], "blocked",
-            "no such challenge is refused: {body}"
-        );
+        let vouchers = jojobot
+            .reads
+            .list_entities(Some(EntityKind::VOUCHER))
+            .expect("list ok");
+        assert_eq!(vouchers.len(), 1, "{vouchers:?}");
     }
 
     // ── the Codex read of 22a8c631: nine findings, each with its case ────────
 
     use jojobot_domain::session::SessionState;
+    use jojobot_domain::voucher::{Voucher, VoucherState};
 
     fn day() -> Date {
         jiff::civil::date(2026, 10, 9)
@@ -796,7 +291,7 @@ mod tests {
             served.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             served.mail.clone(),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            served.teachings(),
             seeded_registry(),
         )
         .with_reads(served.reads)
@@ -805,138 +300,6 @@ mod tests {
         crate::mailboxes::testing::name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         jojobot
-    }
-
-    struct UndeliveredCode {
-        inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-        fault: Arc<crate::session::testing::FaultsAppendsNaming>,
-    }
-
-    impl jojobot_domain::log::projection::FamilyLender for UndeliveredCode {
-        fn lend(
-            &self,
-            read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
-        ) -> bool {
-            self.inner.lend(read)
-        }
-    }
-    #[async_trait::async_trait]
-    impl jojobot_domain::log::projection::FamilyPort for UndeliveredCode {
-        async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-            self.inner.settle().await
-        }
-        fn needs_the_writer(&self) -> bool {
-            self.inner.needs_the_writer()
-        }
-        async fn submit(
-            &self,
-            receipt: Option<(jojobot_domain::request::Reservation, String)>,
-            members: Vec<jojobot_domain::log::projection::Member>,
-            at: jiff::Timestamp,
-        ) -> Result<(), jojobot_domain::log::LogError> {
-            for member in &members {
-                if let jojobot_domain::log::projection::Member::Mail(event) = member
-                    && let jojobot_domain::log::mail::MailEvent::MessagePosted(message) =
-                        &event.payload
-                {
-                    let handle = message
-                        .body
-                        .split("challenge ")
-                        .nth(1)
-                        .unwrap()
-                        .split('.')
-                        .next()
-                        .unwrap();
-                    self.fault
-                        .arm(handle, crate::session::testing::Fault::Refuse);
-                    if let Some((held, _)) = receipt {
-                        held.failed();
-                    }
-                    return Err(jojobot_domain::log::LogError::Store(
-                        "delivery failed".into(),
-                    ));
-                }
-            }
-            self.inner.submit(receipt, members, at).await
-        }
-    }
-
-    #[tokio::test]
-    async fn failed_code_delivery_reports_a_cleanup_write_failure() {
-        let fault = crate::session::testing::FaultsAppendsNaming::new();
-        let served = Served::of(LogHarness::bare_over_store(fault.clone()).await);
-        let port = served.writer().family_port();
-        let serial = served.writer().serial();
-        let mut jojobot = instance_over(served).await;
-        let delivered = jojobot.mailboxes.clone();
-        jojobot.mailboxes = Arc::new(
-            jojobot_domain::log::mail::Mail::over_log(
-                Arc::new(UndeliveredCode {
-                    inner: port,
-                    fault: fault.clone(),
-                }),
-                *jojobot.clock(),
-            )
-            .serialised_by(serial),
-        );
-        let healthy = jojobot.reads.clone();
-        let answer = json_of(&jojobot.ask_for_code(&gamma(), day()).await.unwrap());
-        let text = answer.to_string();
-        assert!(text.contains("challenge could not be voided"), "{answer}");
-        assert!(!text.contains("challenge was voided"), "{answer}");
-        fault.lift();
-        let challenges = healthy.list_entities(Some(EntityKind::CHALLENGE)).unwrap();
-        assert_eq!(challenges.len(), 1);
-        assert_eq!(
-            healthy.fields(&challenges[0].id).unwrap()["state"],
-            "issued"
-        );
-        jojobot.mailboxes = delivered;
-        let retry = json_of(&jojobot.ask_for_code(&gamma(), day()).await.unwrap());
-        assert_eq!(retry["status"], "blocked", "{retry}");
-        assert_eq!(retry["pending"]["challenge"], challenges[0].id.as_str());
-        let issued_at: jiff::Timestamp = healthy.fields(&challenges[0].id).unwrap()["issued_at"]
-            .parse()
-            .unwrap();
-        let expires_at = (issued_at + WINDOW).to_string();
-        assert_eq!(retry["pending"]["expires_at"], expires_at);
-        assert!(!retry.to_string().contains("waiting"), "{retry}");
-        assert!(text.contains(&expires_at), "{answer}");
-        assert_eq!(
-            healthy
-                .list_entities(Some(EntityKind::CHALLENGE))
-                .unwrap()
-                .len(),
-            1
-        );
-        let later_day = day() + jiff::Span::new().days(2);
-        let later = jojobot.on_clock(jojobot_domain::clock::Clock::stating(later_day));
-        let renewed = json_of(&later.ask_for_code(&gamma(), later_day).await.unwrap());
-        assert!(renewed["challenge"]["handle"].is_string(), "{renewed}");
-        assert_ne!(renewed["challenge"]["handle"], challenges[0].id.as_str());
-        assert_eq!(
-            healthy.fields(&challenges[0].id).unwrap()["state"],
-            "replaced"
-        );
-    }
-
-    #[tokio::test]
-    async fn bookkeeping_challenge_edits_carry_the_engine_prepare_job() {
-        let jojobot = instance().await;
-        let (id, _) = asked(&jojobot).await;
-        let (address, _) = jojobot
-            .read_challenge(&id)
-            .await
-            .expect("read")
-            .expect("issued");
-        jojobot
-            .write_challenge(&address, &gamma(), [(challenge::STATE, "void".into())])
-            .await
-            .expect("voided");
-        assert_eq!(
-            jojobot.reads.recall(&id).expect("claims")[0].fields[challenge::STATE],
-            "void"
-        );
     }
 
     #[tokio::test]
@@ -984,7 +347,7 @@ mod tests {
         let opened = json_of(&jojobot.call("start_here", args).await.unwrap());
         assert_eq!(opened["session"]["claim"]["status"], "taken", "{opened}");
         let sid = opened["session"]["sid"].as_str().unwrap();
-        let run = jojobot.registry.lookup_key(sid).unwrap();
+        let run = jojobot.run_opened(sid).unwrap();
         assert!(
             jojobot
                 .run_of_card(&run.card.unwrap())
@@ -1101,57 +464,74 @@ mod tests {
 
         let mut args = boot_with_code("gamma", challenge.as_str(), &code);
         args["resume"] = json!("new");
-        let error = jojobot
-            .call("start_here", args)
-            .await
-            .expect_err("a named start stops");
-        assert!(error.message.contains("bot-request:theta"), "{error:?}");
+        let stopped = json_of(
+            &jojobot
+                .call("start_here", args)
+                .await
+                .expect("start_here answers"),
+        );
+        assert_eq!(stopped["status"], "blocked", "{stopped}");
+        assert!(
+            stopped.to_string().contains("bot-request:theta"),
+            "{stopped}"
+        );
         let fields = jojobot.reads.fields(&challenge).expect("fields ok");
         assert_eq!(fields["state"], "issued", "{fields:?}");
     }
 
-    /// **P1: asking for a code holds the redeem lock.** Two asks for one bot
-    /// that ran side by side would each scan, each create, and leave two codes
-    /// redeemable. The case holds the lock itself: the ask does not finish while
-    /// it is held, and does once it is released.
+    /// **P1: two asks for one bot make one challenge.** They are decided one after the other, so
+    /// the second meets the first's challenge and leaves no second code to redeem.
     #[tokio::test]
-    async fn asking_for_a_code_waits_for_the_redeem_lock() {
+    async fn two_asks_at_once_make_one_challenge() {
         let jojobot = instance().await;
-        let ask = || {
-            with_args(
-                boot_with_code("gamma", "", ""),
-                json!({"ask_for_code": true,"bot": "gamma"}),
-            )
-        };
-        let ask = ask();
-        let held = jojobot.registry.redeem_lock().lock().await;
-        let waiting =
-            tokio::time::timeout(Duration::from_millis(300), jojobot.call("start_here", ask)).await;
-        assert!(waiting.is_err(), "an ask went through a held lock");
-        drop(held);
-        let again = with_args(
-            boot_with_code("gamma", "", ""),
-            json!({"ask_for_code": true,"bot": "gamma"}),
+        let bot = gamma();
+        let (one, two) = tokio::join!(
+            jojobot.ask_for_code(&bot, day()),
+            jojobot.ask_for_code(&bot, day())
         );
-        let answered =
-            tokio::time::timeout(Duration::from_secs(5), jojobot.call("start_here", again))
-                .await
-                .expect("the lock is free")
-                .expect("start_here answers");
-        assert!(json_of(&answered)["challenge"]["handle"].is_string());
+        let answers = [one, two].map(|ask| json_of(&ask.expect("an answer")));
+        let made = answers
+            .iter()
+            .filter(|answer| answer["challenge"]["handle"].is_string());
+        assert_eq!(made.count(), 1, "{answers:?}");
+        let standing = jojobot
+            .reads
+            .list_entities(Some(EntityKind::CHALLENGE))
+            .expect("list ok");
+        assert_eq!(standing.len(), 1, "{standing:?}");
     }
 
-    /// **P1: the spend re-reads the challenge.** A code was verified, then a
-    /// newer request replaced its challenge. Spending the verified code is
-    /// refused, no voucher is written and the challenge stays replaced.
+    /// **A code that reaches nobody leaves no challenge**, because the letter that carries it and
+    /// the challenge are one save.
     #[tokio::test]
-    async fn a_verified_code_is_not_spent_once_a_newer_request_replaced_its_challenge() {
+    async fn a_code_that_is_not_delivered_leaves_no_challenge() {
+        let world = Served::bare();
+        let jojobot = instance_over(world.clone()).await;
+        let failing = jojobot
+            .clone()
+            .with_writes(world.over(FailsFromCommit::wrapping(1)).writes);
+        let answer = json_of(
+            &failing
+                .ask_for_code(&gamma(), day())
+                .await
+                .expect("an answer"),
+        );
+        assert_eq!(answer["status"], "blocked", "{answer}");
+        let made = jojobot
+            .reads
+            .list_entities(Some(EntityKind::CHALLENGE))
+            .expect("list ok");
+        assert!(made.is_empty(), "{made:?}");
+        // The pair: the same ask, once the store answers.
+        asked(&jojobot).await;
+    }
+
+    /// **P1: a code whose challenge a newer request replaced is not spent**: the boot that presents
+    /// it is refused, no voucher is written and the challenge stays replaced.
+    #[tokio::test]
+    async fn a_code_is_not_spent_once_a_newer_request_replaced_its_challenge() {
         let jojobot = instance().await;
         let (handle, code) = asked(&jojobot).await;
-        let verified = jojobot
-            .verify_code(&gamma(), handle.as_str(), &code)
-            .await
-            .unwrap_or_else(|_| panic!("the right code verifies"));
         // The first challenge expires, then a newer request replaces it.
         let later_day = day() + jiff::Span::new().days(2);
         let later = jojobot
@@ -1161,8 +541,14 @@ mod tests {
             .ask_for_code(&gamma(), later_day)
             .await
             .expect("ask answers");
-        let spent = jojobot.redeem_code(&verified, "abcd", day()).await;
-        assert!(spent.is_err(), "a replaced challenge was spent: {spent:?}");
+        let presented = boot_with_code("gamma", handle.as_str(), &code);
+        let refused = json_of(
+            &later
+                .call("start_here", presented)
+                .await
+                .expect("an answer"),
+        );
+        assert_eq!(refused["status"], "blocked", "{refused}");
         let vouchers = jojobot
             .reads
             .list_entities(Some(EntityKind::VOUCHER))
@@ -1211,8 +597,7 @@ mod tests {
         fault.lift();
 
         let holder_run = holder["session"]["run"].as_str().expect("a run name");
-        assert_eq!(second["session"]["claim"]["status"], "refused", "{second}");
-        assert_eq!(second["session"]["claim"]["holder"], holder_run, "{second}");
+        assert_eq!(second["session"]["available"], false, "{second}");
         let runs = crate::session::probes::all_runs(&jojobot);
         assert!(
             runs.iter()
@@ -1295,7 +680,7 @@ mod tests {
                 parent: None,
                 state,
             };
-            ids.push(jojobot.issue_voucher(&held, day()).await.expect("issued"));
+            ids.push(issue_voucher(&jojobot, held, day()).await);
         }
         let wrapped = wrap(&jojobot, &sid).await;
         let mut states = Vec::new();
@@ -1333,7 +718,7 @@ mod tests {
                 parent: None,
                 state,
             };
-            ids.push(jojobot.issue_voucher(&held, day()).await.expect("issued"));
+            ids.push(issue_voucher(&jojobot, held, day()).await);
         }
         let wrapped = wrap(&jojobot, &sid).await;
         let mut states = Vec::new();
@@ -1360,13 +745,14 @@ mod tests {
             parent: None,
             state: VoucherState::Held,
         };
-        let id = jojobot.issue_voucher(&held, day()).await.expect("issued");
+        let id = issue_voucher(&jojobot, held, day()).await;
         let blind = jojobot
             .clone()
             .with_writes(world.over(FailsFromCommit::wrapping(1)).writes);
-        let refused = wrap(&blind, &sid).await;
-        assert_eq!(refused["status"], "blocked", "{step}: {refused}");
-        assert_eq!(refused["revocation"]["failed"], step, "{step}: {refused}");
+        let refused = blind
+            .call("wrap_session", json!({"story": "done","sid": sid}))
+            .await;
+        assert!(refused.is_err(), "{step}: {refused:?}");
         let state = jojobot.reads.fields(&id).expect("fields")["state"].clone();
         assert_eq!(state, "held", "{step}: the voucher cannot have ended");
         let runs = crate::session::probes::all_runs(&jojobot);
@@ -1436,13 +822,13 @@ mod tests {
             1,
             "a second challenge was made: {standing:?}"
         );
-        assert!(
-            jojobot
-                .verify_code(&gamma(), first.as_str(), &code)
-                .await
-                .is_ok(),
+        let still = jojobot.reads.fields(&first).expect("fields");
+        assert_eq!(
+            still["code_hash"],
+            jojobot.hash_of_code(&code),
             "the pending code still works"
         );
+        assert_eq!(still["state"], "issued", "{still:?}");
 
         let other = jojobot
             .ask_for_code(&EntityId("bot:delta".into()), day())
@@ -1472,7 +858,7 @@ mod tests {
             served.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             served.mail.clone(),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            served.teachings(),
             seeded_registry(),
         )
         .with_reads(served.reads.clone())
@@ -1504,10 +890,10 @@ mod tests {
         assert_eq!(fields["state"], "issued", "nothing was spent: {fields:?}");
     }
 
-    /// **A code asked for answers as a `challenge` layer, and the boot's trust as a
-    /// `trust` layer**, each under the key the answer serves today.
+    /// **A code asked for answers as a `challenge` layer**, and a boot's trust carries what a code
+    /// came to.
     #[tokio::test]
-    async fn the_challenge_and_trust_answers_have_core_layers() {
+    async fn a_code_asked_for_answers_as_a_core_layer() {
         use crate::answer::compose::Kind;
         let bot = EntityId("bot:gamma".into());
         let handle = EntityId("challenge:abcd".into());
@@ -1525,12 +911,8 @@ mod tests {
         );
 
         let jojobot = handler();
-        let plain = jojobot.trust_layers(None).await;
-        assert_eq!(plain.len(), 1, "{plain:?}");
-        assert_eq!((plain[0].name, plain[0].kind), ("trust", Kind::Core));
-        assert_eq!(plain[0].body["gate"], "ungated");
+        assert_eq!(jojobot.trust(None)["gate"], "ungated");
         let redeemed = serde_json::json!({"spent": false});
-        let with = jojobot.trust_layers(Some(redeemed.clone())).await;
-        assert_eq!(with[0].body["redeemed"], redeemed);
+        assert_eq!(jojobot.trust(Some(redeemed.clone()))["redeemed"], redeemed);
     }
 }

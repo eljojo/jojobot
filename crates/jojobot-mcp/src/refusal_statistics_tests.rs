@@ -517,7 +517,7 @@ async fn latency_accounting_does_not_read_instance_on_answer_path() {
     assert!(written["address"].is_string(), "{written}");
     server.counting.settle().await;
     let before = crate::session::testing::run_named(&server, TEST_RUN).served_chars;
-    let held = server.registry.lookup_key(TEST_SID).unwrap();
+    let held = server.run_opened(TEST_SID).unwrap();
     assert!(
         held.card.is_some() && held.zone.is_none() && held.day.is_none(),
         "this run needs the instance frame for both call and served counts"

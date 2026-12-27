@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::tests::{apply, object, record, shipped_state};
 use super::super::{ClaimEvent, State};
 use super::tests::{request as capture_of, thing};
-use super::{CaptureRequest, PatchRequest, Refusal, prepare, prepare_patch};
+use super::{CaptureRequest, PatchRequest, prepare, prepare_patch};
 use crate::memory::types::{DeclaredType, Field};
 use crate::memory::{MemoryError, Provenance, Standing};
 
@@ -147,9 +147,9 @@ fn a_key_stays_in_its_bag_and_only_a_setting_reaches_the_thing() {
         };
         prepare_patch(state, &declared, &asked)
     };
-    let refused_in_other_bag = |outcome: Result<Vec<ClaimEvent>, Refusal>, key: &str| {
+    let refused_in_other_bag = |outcome: Result<Vec<ClaimEvent>, MemoryError>, key: &str| {
         assert!(
-            matches!(&outcome, Err(Refusal::Invalid(MemoryError::KeyInOtherBag { key: named, .. }))
+            matches!(&outcome, Err(MemoryError::KeyInOtherBag { key: named, .. })
                 if named == key),
             "{key} is refused by name: {outcome:?}"
         );
@@ -202,7 +202,7 @@ fn a_key_stays_in_its_bag_and_only_a_setting_reaches_the_thing() {
 
     let labelled = edit(&state, &[("label", "x")], &["label"], &[]);
     assert!(
-        matches!(&labelled, Err(Refusal::Invalid(MemoryError::InvalidFact(said))) if said.contains("label")),
+        matches!(&labelled, Err(MemoryError::InvalidFact(said)) if said.contains("label")),
         "{labelled:?}"
     );
     assert!(edit(&state, &[("label", "x")], &[], &[]).is_ok());

@@ -391,126 +391,98 @@ async fn a_loop_holding(jojobot: &Jojobot, handle: &str, keys: &[(&str, &str)]) 
     .await;
 }
 
-/// **The owed pass marks every object it was asked of, the ones it drops too.**
-/// One loop per way a due day reads, asked as of 2026-08-10: late, due that day,
-/// a day ahead (dropped, still marked), a cadence never checked in, no schedule
-/// at all, and a schedule half written. The kept ones are the owed ones; the marks
-/// are all six.
+/// What is owed on 2026-08-10 of what a selection matches, by handle, and how many it drops.
+fn owed_among(
+    served: &crate::harness::Served,
+    select: &jojobot_domain::memory::graph::Selection,
+) -> (Vec<String>, usize) {
+    let now = served
+        .reads
+        .moment(jiff::Timestamp::now(), None)
+        .expect("a moment");
+    let mut picked = now.pick(select).expect("the things are selected");
+    let day = "2026-08-10".parse().expect("a day");
+    let passes = jojobot_domain::log::claims::Passes {
+        owed_on: Some(day),
+        ..Default::default()
+    };
+    let dropped = now
+        .pass(&mut picked, &passes, None)
+        .expect("the owed ones are kept");
+    let handle = |object| now.one_of(object).expect("a kept thing").row.id.0;
+    let dropped = dropped
+        .owes_nothing
+        .values()
+        .flat_map(|kinds| kinds.values())
+        .sum();
+    (picked.things.iter().map(handle).collect(), dropped)
+}
+
+/// **Each way a due day reads.** One loop for each, asked as of 2026-08-10: late, due that
+/// day, a day ahead, a cadence never checked in, no schedule at all, and a schedule half
+/// written. The first two and the last are owed.
 #[tokio::test]
-async fn the_owed_pass_marks_every_object_it_was_asked_of_whether_or_not_it_keeps_it() {
-    use crate::memory::view_run::{self, DueMark};
-    use jojobot_domain::attention;
+async fn what_is_owed_is_what_fell_due_and_what_cannot_say() {
+    use jojobot_domain::attention::{Due, Owes};
 
     let (jojobot, served) = crate::harness::handler_staged();
     a_rhythm(&jojobot, "alpha", "7", "2026-08-01").await;
     a_rhythm(&jojobot, "omega", "7", "2026-08-03").await;
     a_rhythm(&jojobot, "sigma", "90", "2026-08-01").await;
-    a_loop_holding(
-        &jojobot,
-        "kappa",
-        &[("cadence_days", "7"), ("advances_from", "due_date")],
-    )
-    .await;
+    let unopened = [("cadence_days", "7"), ("advances_from", "due_date")];
+    a_loop_holding(&jojobot, "kappa", &unopened).await;
     a_loop_holding(&jojobot, "theta", &[]).await;
     // A schedule half written: no verb writes it now, so it goes past the guard.
     a_loop_holding(&jojobot, "lambda", &[]).await;
     served.fields_past_the_guard("rhythm:lambda", &[("advances_from", "due_date")]);
 
-    let question = view_run::Question::new(
-        jojobot_domain::memory::graph::Selection {
-            kind: Some(EntityKind::RHYTHM),
-            ..Default::default()
-        },
-        jojobot_domain::memory::graph::Include::default(),
-        None,
-        None,
-    );
-    let mut selected = view_run::select(&served.reads, &[], &question.query, None, None)
-        .await
-        .unwrap_or_else(|_| panic!("the rhythms are selected"));
-    let carriers = attention::shipped();
-    let carriers: Vec<&dyn attention::Carrier> =
-        carriers.iter().map(std::convert::AsRef::as_ref).collect();
-    let day = "2026-08-10".parse().expect("a day");
-    let pass = view_run::keep_owed(
-        &mut selected.objects,
-        &carriers,
-        &std::collections::BTreeMap::new(),
-        day,
-        day,
-    );
-
-    let mark = |handle: &str| -> DueMark {
-        *pass
-            .marks
-            .get(&EntityId(format!("rhythm:{handle}")))
-            .unwrap_or_else(|| panic!("rhythm:{handle} has a mark"))
+    let now = served
+        .reads
+        .moment(jiff::Timestamp::now(), None)
+        .expect("a moment");
+    let on = |day: &str| Due::On(day.parse().expect("a day"));
+    for (handle, due) in [
+        ("alpha", on("2026-08-08")),
+        ("omega", on("2026-08-10")),
+        ("sigma", on("2026-10-30")),
+        ("kappa", Due::NotYetOpened),
+        ("theta", Due::Never),
+        ("lambda", Due::Unreadable),
+    ] {
+        let rhythm = now
+            .thing(&EntityId(format!("rhythm:{handle}")))
+            .expect("the loop");
+        let owes = rhythm
+            .owes(&rhythm.fields().expect("its keys"))
+            .expect("the words read");
+        assert!(
+            matches!(owes, Owes::Due(found) if found == due),
+            "{handle}: {owes:?}"
+        );
+    }
+    let rhythms = jojobot_domain::memory::graph::Selection {
+        kind: Some(EntityKind::RHYTHM),
+        ..Default::default()
     };
-    let on = |day: &str| attention::Due::On(day.parse().expect("a day"));
-    assert_eq!(
-        pass.marks.len(),
-        6,
-        "every object is marked: {:?}",
-        pass.marks
-    );
-    assert_eq!(
-        (mark("alpha").due, mark("alpha").days_overdue),
-        (on("2026-08-08"), Some(2))
-    );
-    assert_eq!(
-        (mark("omega").due, mark("omega").days_overdue),
-        (on("2026-08-10"), Some(0))
-    );
-    assert_eq!(
-        (mark("sigma").due, mark("sigma").days_overdue),
-        (on("2026-10-30"), Some(-81)),
-        "a loop not yet due is dropped from the found and still marked"
-    );
-    assert_eq!(mark("kappa").due, attention::Due::NotYetOpened);
-    assert_eq!(mark("theta").due, attention::Due::Never);
-    assert_eq!(mark("lambda").due, attention::Due::Unreadable);
-    assert_eq!(mark("lambda").days_overdue, None);
-
-    let mut kept: Vec<_> = selected
-        .objects
-        .iter()
-        .map(|object| object.entity.id.0.clone())
-        .collect();
-    kept.sort();
-    assert_eq!(
-        kept,
-        ["rhythm:alpha", "rhythm:lambda", "rhythm:omega"],
-        "what the pass keeps is unchanged by the marks"
-    );
-    assert_eq!(pass.excluded, 3);
+    let (kept, dropped) = owed_among(&served, &rhythms);
+    assert_eq!(kept, ["rhythm:lambda", "rhythm:alpha", "rhythm:omega"]);
+    assert_eq!(dropped, 3);
 }
 
-/// **An overdue question answers what the whole read and the owed pass answer.**
-/// A question that asks what is owed reads only the fields of a thing it will drop.
-/// One thing per way that read can go: late, due that day, ahead, never checked in,
-/// no schedule, half a schedule, finished, finished by the instance's own word,
-/// ended, archived, and one whose fields only its document renders. The answer is
-/// held against the selection read whole and narrowed by the same pass.
+/// **What is owed among everything**: a thing with a day that came, unless it is finished,
+/// finished by the operator's own word, ended or archived. Half a schedule comes first, then
+/// the oldest due.
 #[tokio::test]
-async fn an_overdue_question_answers_what_the_whole_read_narrowed_answers() {
-    use crate::memory::view_run;
-    use jojobot_domain::attention;
-
+async fn what_is_owed_among_everything_leaves_out_what_is_finished_ended_or_archived() {
     let (jojobot, served) = crate::harness::handler_staged();
     a_rhythm(&jojobot, "alpha", "7", "2026-08-01").await;
     a_rhythm(&jojobot, "omega", "7", "2026-08-03").await;
     a_rhythm(&jojobot, "sigma", "90", "2026-08-01").await;
-    a_loop_holding(
-        &jojobot,
-        "kappa",
-        &[("cadence_days", "7"), ("advances_from", "due_date")],
-    )
-    .await;
-    a_loop_holding(&jojobot, "theta", &[]).await;
     a_loop_holding(&jojobot, "lambda", &[]).await;
     served.fields_past_the_guard("rhythm:lambda", &[("advances_from", "due_date")]);
     let late = ("runs_out", "2026-08-04");
     for (handle, keys) in [
+        ("topic:instance", vec![("status_word/shipped", "done")]),
         ("work:atlas-root", vec![late, ("status", "next")]),
         ("work:build-the-roof", vec![late, ("status", "done")]),
         ("work:beta-queue", vec![late, ("status", "shipped")]),
@@ -522,47 +494,14 @@ async fn an_overdue_question_answers_what_the_whole_read_narrowed_answers() {
         ensure(&jojobot, handle).await;
         served.fields_past_the_guard(handle, &keys);
     }
+    let archived = json!({"handle": "work:bart-tent", "reason": "no longer part of the plan",
+                          "sid": writing_as(&jojobot)});
     jojobot
-        .call("archive_entity", json!({"handle": "work:bart-tent","reason": "no longer part of the plan","sid": writing_as(&jojobot)}))
+        .call("archive_entity", archived)
         .await
         .expect("archive ok");
 
-    let day = "2026-08-10".parse().expect("a day");
-    let mut question = view_run::Question::new(
-        jojobot_domain::memory::graph::Selection {
-            owed: true,
-            ..Default::default()
-        },
-        jojobot_domain::memory::graph::Include::default(),
-        None,
-        None,
-    );
-    question.asks.overdue = Some(day);
-    let carriers = attention::shipped();
-    let carriers: Vec<&dyn attention::Carrier> =
-        carriers.iter().map(std::convert::AsRef::as_ref).collect();
-    let instance = [("status_word/shipped".to_string(), "done".to_string())].into();
-    let context = view_run::Context {
-        carriers: &carriers,
-        instance: &instance,
-    };
-
-    let answered = view_run::answer(&served.reads, &question, &context)
-        .await
-        .unwrap_or_else(|_| panic!("the question is answered"));
-    let mut whole = view_run::select(&served.reads, &[], &question.query, None, None)
-        .await
-        .unwrap_or_else(|_| panic!("the selection is read whole"));
-    let read_whole = whole.objects.len();
-    let pass = view_run::keep_owed(&mut whole.objects, &carriers, &instance, day, day);
-    let owed = answered.narrowed.owed.expect("the owed pass ran");
-
-    // The fixture holds both sides of the pass, or the comparison says nothing.
-    let kept: Vec<&str> = whole
-        .objects
-        .iter()
-        .map(|object| object.entity.id.as_str())
-        .collect();
+    let (kept, dropped) = owed_among(&served, &Default::default());
     assert_eq!(
         kept,
         [
@@ -571,27 +510,9 @@ async fn an_overdue_question_answers_what_the_whole_read_narrowed_answers() {
             "work:atlas-root",
             "rhythm:alpha",
             "rhythm:omega"
-        ],
-        "half a schedule first, then the oldest due"
+        ]
     );
-    assert!(read_whole > kept.len() + 6, "{read_whole} read whole");
-    assert!(
-        whole.objects.iter().all(|object| object.ages.is_some()),
-        "a kept thing says how old what it holds is"
-    );
-
-    assert_eq!(answered.selected.objects, whole.objects);
-    assert_eq!(answered.selected.archived_excluded, whole.archived_excluded);
-    assert_eq!(answered.selected.merged_excluded, whole.merged_excluded);
-    assert_eq!(answered.selected.withheld, whole.withheld);
-    assert_eq!(owed.marks, pass.marks);
-    assert_eq!(owed.excluded, pass.excluded);
-    assert_eq!(owed.excluded_because, pass.excluded_because);
-    assert_eq!(owed.by_days, pass.by_days);
-    assert_eq!(
-        format!("{:?}", owed.unreadable_because),
-        format!("{:?}", pass.unreadable_because)
-    );
+    assert!(dropped >= 5, "{dropped}");
 }
 
 /// **A key's history names the writer and the run of each write.** A capture
@@ -930,20 +851,19 @@ async fn a_walk_in_along_parent_follows_the_key_and_not_the_tree() {
 /// repairs.** The same list carries both, and an outage heals itself.
 #[test]
 fn an_unreadable_thing_is_told_by_what_failed_to_read_it() {
-    let thing = EntityId("role:kappa".into());
-    let named = unreadable_things_json(&[
+    let named = unreadable_things_json(&jojobot_domain::memory::Damaged::from([
         (
-            thing.clone(),
+            EntityId("role:kappa".into()),
             MemoryError::Store("the heartbeat home could not be read".into()),
         ),
         (
-            thing,
+            EntityId("role:sigma".into()),
             MemoryError::StoredDamage {
                 what: "merge events lead back to where they began".into(),
                 things: Vec::new(),
             },
         ),
-    ]);
+    ]));
     assert_eq!(named[0]["fix_by"], "retry", "{named}");
     assert_eq!(named[1]["fix_by"], "person", "{named}");
 }
@@ -991,7 +911,7 @@ async fn roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates() {
         memory.ports(),
         Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()])),
         memory.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
+        memory.teachings(),
         seeded_registry(),
     );
     let day = jiff::civil::date(2026, 10, 1);

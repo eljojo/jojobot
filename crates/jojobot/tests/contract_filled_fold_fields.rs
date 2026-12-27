@@ -80,7 +80,7 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
         )),
         harness.mail.clone(),
     );
-    state.registry = jojobot::wiring::run_startup_passes(
+    jojobot::wiring::run_startup_passes(
         &state.writes,
         &state.reads,
         &state.mailboxes,
@@ -126,11 +126,11 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
         now - jojobot_domain::session::LEASE_FRESHNESS - jiff::SignedDuration::from_mins(1),
     ] {
         jojobot_domain::log::claims::job::within(
-            jojobot_domain::log::claims::job::CaptureJob::new(
-                &jojobot_domain::actor::Actor::System("jojobot".into()),
-                Arc::new(|_, _| None),
-                None,
-            ),
+            jojobot_domain::log::claims::job::CaptureJob {
+                actor: jojobot_domain::actor::Actor::System("jojobot".into()),
+                size: Arc::new(|_, _, _| None),
+                boot: None,
+            },
             harness.writes.update_fact(
                 &address,
                 jojobot_domain::session::role_write::RoleWrite::Claim {

@@ -333,7 +333,9 @@ pub(super) async fn assert_log_links(
                 ..Follow::hop()
             });
             // The walk and scalar reads share the imported State.
-            let answer = graph::walk(&memory, &[], &query).await.unwrap();
+            let answer = jojobot_domain::memory::testing::walked::walk(&memory, &query)
+                .await
+                .unwrap();
             assert_eq!(answer.objects.len(), 1);
             assert_eq!(
                 answer.objects[0]

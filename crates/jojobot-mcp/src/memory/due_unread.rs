@@ -1,8 +1,6 @@
-//! **A write over an unreadable instance record stores the due day the readable
-//! path would, or none and says so** (rule 130, rule 598). The record maps the
-//! operator's status words, and a word it maps to `done` finishes a work item.
-//! Healthy controls run before the instance record suffers merge-chain damage.
-//! Later creations use the same State with that record unreadable.
+//! **A write over an unreadable instance record stores the due day the readable path would, or is
+//! refused** (rule 130, rule 598). The record maps the operator's status words, and a word it maps
+//! to `done` finishes a work item, so a word it may map is not guessed at.
 
 use super::*;
 use crate::harness::with_args;
@@ -35,66 +33,38 @@ async fn made_with_status(jojobot: &Jojobot, slug: &str, status: &str) -> serde_
     body
 }
 
+/// **A word the unread record may map makes nothing, and a shipped word, which the record cannot
+/// change, makes the thing with the day the healthy path stores.**
 /// Sabotage: treat a failed instance read as an empty status map when deriving due_on.
-/// **A word the unread record may map to done stores no day, and the receipt
-/// says so; a shipped word, which the record cannot change, stores the day the
-/// healthy path stores.** On the healthy handler `shipped` means done, so the
-/// work item owes nothing and holds no due day; the blind handler cannot know,
-/// and used to store the decision day on a work item the operator's words had
-/// finished. A work item at the shipped word `now` is paired: both handlers
-/// store its day, and the blind receipt says nothing about the record.
 #[tokio::test]
-async fn a_word_the_unread_record_may_map_stores_no_due_day_and_a_shipped_word_stores_it() {
-    // The world that declares the shipped kinds with their keys: a decision day is derived only
-    // from the keys a kind declares.
+async fn a_word_the_unread_record_may_map_makes_nothing_and_a_shipped_word_stores_its_day() {
     let (healthy, world) = handler_staged();
     an_instance_mapping_shipped_to_done(&healthy).await;
+    made_with_status(&healthy, "tau", "shipped").await;
+    assert_eq!(fields_of(&healthy, "work:tau").await.get("due_on"), None);
 
-    let healthy_receipt = made_with_status(&healthy, "tau", "shipped").await;
-    assert!(
-        healthy_receipt.get("reads_left").is_none(),
-        "{healthy_receipt}"
-    );
-    made_with_status(&healthy, "phi", "now").await;
     world.damage_the_merge_chain_of("topic:instance");
-    let blind_receipt = made_with_status(&healthy, "zeta", "shipped").await;
-    assert_eq!(
-        fields_of(&healthy, "work:tau").await.get("due_on"),
-        None,
-        "a work item the operator's word finished holds no day"
+    let zeta = with_args(
+        add_args("work", "zeta", "zeta"),
+        json!({"sets": {"decide_by": "2031-11-01", "status": "shipped"}}),
     );
-    assert_eq!(
-        fields_of(&healthy, "work:zeta").await.get("due_on"),
-        None,
-        "the blind write stores the day the healthy one does: none"
-    );
-    // The former block is gone; the due-day account travels under reads_left.
-    assert!(
-        blind_receipt.get("instance_unread").is_none(),
-        "the blind receipt carries no instance_unread block: {blind_receipt}"
-    );
-    assert!(
-        blind_receipt["reads_left"]["not_worked_out"]
-            .as_array()
-            .is_some_and(|left| {
-                left.contains(&serde_json::json!({"what": "due_on", "read": "instance_fields"}))
-            }),
-        "the unread due-day calculation is named: {blind_receipt}"
-    );
-
-    let blind_now = made_with_status(&healthy, "epsilon", "now").await;
-    for slug in ["phi", "epsilon"] {
-        assert_eq!(
-            fields_of(&healthy, &format!("work:{slug}")).await["due_on"],
-            "2031-11-01",
-            "a shipped word is judged the same blind or healthy"
-        );
+    if let Ok(answered) = healthy.call("add_entity", zeta).await {
+        assert_eq!(json_of(&answered)["wrote"], false, "{answered:?}");
     }
+    let made = healthy
+        .reads
+        .scan_entity(&EntityId("work:zeta".into()))
+        .expect("it reads");
     assert!(
-        blind_now.get("instance_unread").is_none(),
-        "nothing was left unworked: {blind_now}"
+        made.is_none_or(|scan| scan.entity.is_none()),
+        "nothing was made"
     );
-    assert!(blind_now.get("reads_left").is_none(), "{blind_now}");
+    let now = made_with_status(&healthy, "epsilon", "now").await;
+    assert!(now.get("reads_left").is_none(), "{now}");
+    assert_eq!(
+        fields_of(&healthy, "work:epsilon").await["due_on"],
+        "2031-11-01"
+    );
 }
 
 /// **The unread record withholds a day only from a thing its words can finish.** A work

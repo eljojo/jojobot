@@ -1,6 +1,6 @@
 //! Historical unmarked values remain text through renames and spelling reuse.
 
-use jojobot_domain::memory::testing::contract;
+use jojobot_domain::memory::testing::{contract, walked};
 use jojobot_domain::memory::{EntityId, NewEntity, Override};
 use jojobot_domain::testing::*;
 
@@ -60,7 +60,7 @@ async fn legacy_is_text(
             "unmarked text links to neither the former nor the current owner: {target}"
         );
     }
-    use jojobot_domain::memory::graph::{self, Along, Direction, Follow, GraphQuery};
+    use jojobot_domain::memory::graph::{Along, Direction, Follow, GraphQuery};
     let mut paths = vec![Along::AnyEdge];
     for key in expected_keys {
         paths.push(Along::Relation((*key).into()));
@@ -79,7 +79,7 @@ async fn legacy_is_text(
                 direction: Some(direction),
                 ..Follow::hop()
             });
-            let answer = graph::walk(&memory.reads, &[], &query).await.unwrap();
+            let answer = walked::walk(&memory.reads, &query).await.unwrap();
             assert_eq!(answer.objects.len(), 1);
             let reached: Vec<_> = answer.objects[0]
                 .connected

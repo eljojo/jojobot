@@ -173,21 +173,8 @@ impl Jojobot {
         if by == asking.bot {
             return None;
         }
-        let told = match self.registry.charter_told_at(asking.sid.as_str()) {
-            Some(told) => told,
-            // A session this process did not mint is compared from the moment
-            // its card says it was last handed the charter, else from the
-            // moment its run began. **A run with no card and no stamp was never
-            // handed the charter** (it began by answering `new` with no offer
-            // code), so any rewrite by another identity is news to it.
-            None => match asking.card.as_ref() {
-                Some(card) => {
-                    let card = self.session_log.by_card(card).ok()?;
-                    card.charter_told_at.unwrap_or(card.started_at)
-                }
-                None => jojobot_domain::session::NEVER_TOLD,
-            },
-        };
+        // **A run never handed its charter is told of any rewrite by another identity.**
+        let told = asking.charter_told;
         (at > told).then(|| charter_notice(by.as_str(), at, asking.bot.as_str()))
     }
 
@@ -266,6 +253,7 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::key_of_a_run;
     use crate::mailboxes::testing::{counting_handler, owning, send};
 
     /// **One read of the board per answer.** The block rides on every call this
@@ -313,12 +301,7 @@ mod tests {
         send(&jojobot, "person:milhouse", "epsilon", "for the operator").await;
         send(&jojobot, "gamma", "epsilon", "for gamma").await;
         assert_eq!(store_counts(&jojobot, &held).await, (1, 0, 0));
-        let person = jojobot
-            .registry
-            .mint(&EntityId("person:milhouse".into()))
-            .expect("a free handle")
-            .as_str()
-            .to_string();
+        let person = key_of_a_run(&jojobot, "person:milhouse");
 
         assert_eq!(jojobot.mail_waiting(Some(&bot)).await, Some(1));
         assert_eq!(jojobot.mail_waiting(Some(&person)).await, None);

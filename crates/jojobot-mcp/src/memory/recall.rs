@@ -12,12 +12,14 @@ pub(crate) mod descriptions;
 use jojobot_domain::attention;
 
 use super::*;
-use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier, fit_rows};
-use crate::memory::{left_out, view_run};
+use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
+use crate::memory::left_out;
 use crate::session::{session_declined, session_declined_for};
+use jojobot_domain::log::claims::{Passes, Reads};
 use jojobot_domain::memory::{entitlement, filter, graph, readiness};
 use jojobot_domain::text;
-use serde_json::{Map, Value};
+use jojobot_query_api::Question;
+use serde_json::Value;
 
 /// One key filter of a `recall` — a key, and optionally the value it holds.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -592,19 +594,46 @@ pub struct OverdueArgs {
 /// stretch, short enough that the answer is still a neighbourhood.
 const NEAR_WINDOW: u32 = 7;
 
-/// **Whether an answer returns an active claim**: a `facts` list, on an object or
-/// on one it walked to, holding a claim that still stands.
-fn returns_an_active_claim(body: &serde_json::Value) -> bool {
-    match body {
-        serde_json::Value::Object(fields) => fields.iter().any(|(key, value)| {
-            (key == "facts"
-                && value
-                    .as_array()
-                    .is_some_and(|facts| facts.iter().any(|fact| fact["status"] == "active")))
-                || returns_an_active_claim(value)
-        }),
-        serde_json::Value::Array(items) => items.iter().any(returns_an_active_claim),
-        _ => false,
+/// A line that gives way when the answer is full.
+fn note(name: &'static str, words: impl Into<String>) -> crate::answer::compose::Layer {
+    use crate::answer::compose::{Kind, Layer, Tier};
+    Layer::new(
+        name,
+        Kind::Note,
+        Tier::Medium,
+        "recall",
+        words.into().into(),
+    )
+}
+
+/// **A mark asked for by `keys` is not on the thing, and the answer says where it is.** The
+/// describing keys stay on their claim, so a thing narrowed to one of them reads as holding
+/// no such key.
+fn keys_note(asked: &[String]) -> Option<crate::answer::compose::Layer> {
+    let describing = crate::seed::describing_keys();
+    let marks: Vec<_> = asked
+        .iter()
+        .filter(|key| describing.contains(*key))
+        .collect();
+    let named = marks
+        .iter()
+        .map(|key| format!("`{key}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (!marks.is_empty()).then(|| {
+        note("keys_note", format!(
+            "{named} describe their own claim and never fold onto the thing, so no object carries \
+             them under fields. Their values live on the claim: recall again with facts: true to \
+             read them there, or filter with a fields entry whose scope is record."
+        ))
+    })
+}
+
+fn clock_word(clock: graph::Clock) -> &'static str {
+    match clock {
+        graph::Clock::RecordedOn => "recorded_on",
+        graph::Clock::TakenIn => "taken_in",
+        graph::Clock::HappenedAt => "happened_at",
     }
 }
 
@@ -796,8 +825,7 @@ fn held_item(held: &entitlement::Held<'_>) -> serde_json::Value {
 /// `distinct` is how many there are and `left_out` how many this answer does
 /// not carry, so a caller who has to reach the far end knows there is one and
 /// which argument gets there (rule 106).
-fn values_json(objects: &[graph::Object], key: &str, most: usize) -> serde_json::Value {
-    let in_use = graph::values_in_use(objects, key);
+fn values_json(in_use: &[graph::ValueInUse], key: &str, most: usize) -> serde_json::Value {
     let shown = in_use.len().min(most);
     let left_out = in_use.len() - shown;
     let mut body = serde_json::json!({
@@ -826,7 +854,9 @@ fn values_json(objects: &[graph::Object], key: &str, most: usize) -> serde_json:
 /// `list_runs` names a run it could not read: `unreadable` holds the reason and
 /// `fix_by: person`, because stored damage is repaired by a person and no call a
 /// session makes mends it.
-pub(crate) fn unreadable_things_json(unreadable: &[(EntityId, MemoryError)]) -> serde_json::Value {
+pub(crate) fn unreadable_things_json(
+    unreadable: &jojobot_domain::memory::Damaged,
+) -> serde_json::Value {
     unreadable
         .iter()
         .map(|(handle, why)| {
@@ -852,19 +882,11 @@ fn damaged_things_unreadable(error: &MemoryError) -> Option<crate::answer::compo
     let MemoryError::StoredDamage { things, .. } = error else {
         return None;
     };
-    if things.is_empty() {
-        return None;
-    }
-    let named: Vec<(EntityId, MemoryError)> = things
-        .iter()
-        .map(|thing| (thing.clone(), error.clone()))
-        .collect();
-    Some(crate::answer::compose::Answer::new(
-        serde_json::json!({}),
-        vec![crate::answer::compose::Layer::core(
-            "unreadable",
-            unreadable_things_json(&named),
-        )],
+    let named = error.clone().named_from(things.first()?.clone());
+    let named = Layer::core("unreadable", unreadable_things_json(&named));
+    Some(Answer::new(
+        serde_json::json!({ "count": 0, "objects": [] }),
+        vec![named],
     ))
 }
 
@@ -917,7 +939,11 @@ impl Jojobot {
                 format!("Nothing was read: the view '{view}' cannot be run{why}"),
             )
         };
-        let asked = match view_run::read_view(&self.reads, &handle).await {
+        let stored = self
+            .reads
+            .fields(&handle)
+            .and_then(|held| Ok(graph::asked_by_view(&held, &self.reads.recall(&handle)?)));
+        let asked = match stored {
             Ok(asked) => asked,
             // **A read the store could not serve is not "no such view"**, and a view
             // run without its filters would answer with every thing it selects
@@ -1037,110 +1063,10 @@ fn inputs_as_text(
     Ok(text)
 }
 
-/// **The charter a bot answers with** — its prose, read.
-///
-/// What the build supplies is already in the prose by the time it gets here,
-/// resolved underneath this verb, so this only decides which key the caller
-/// asked for it under. A caller that asked for the charter and not the page gets
-/// the page taken back out: it is inside what they were given, and shipping it
-/// twice is a cost they did not ask for.
-fn charter_json(
-    rendered: &mut serde_json::Value,
-    object: &graph::Object,
-    want_charter: bool,
-    asked_prose: bool,
-    elided_bot_has_charter: bool,
-) {
-    if object.entity.id.kind() != Some(EntityKind::BOT) {
-        return;
-    }
-    let Some(fields) = rendered.as_object_mut() else {
-        return;
-    };
-    // **Eliding is never silent, and charter was the exception.** A charter
-    // can run to thousands of characters, so a reader who did not ask for one
-    // needs to be told there was something left out, and how to reach it —
-    // the same house style as `records`, `older` and `fields_backing_note`.
-    //
-    // **But only when there is something behind the note.** A bot with no
-    // charter set has nothing to elide, and telling it to "ask again" would
-    // send a reader back for an answer that is still empty. `object.prose`
-    // cannot answer this here: it is only populated when the caller asked for
-    // it, which is exactly the branch this is not — the caller's answer for
-    // this comes in as `elided_bot_has_charter`, looked up separately.
-    if !want_charter {
-        fields.insert("charter_elided".into(), elided_bot_has_charter.into());
-        if elided_bot_has_charter {
-            fields.insert(
-                "charter_note".into(),
-                "the charter is not here — recall again naming this handle with charter: true \
-                 to read it"
-                    .into(),
-            );
-        }
-        return;
-    }
-    fields.insert("charter_elided".into(), false.into());
-    fields.insert(
-        "charter".into(),
-        match object
-            .prose
-            .as_deref()
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-        {
-            Some(charter) => charter.into(),
-            None => serde_json::Value::Null,
-        },
-    );
-    if !asked_prose {
-        fields.remove("prose");
-    }
-}
-
-/// A walk keeps a prefix of each object's neighbours. Only that prefix
-/// contributes revisions and page omissions to its parent's read.
-fn record_evidence(
-    object: &graph::Object,
-    row: &mut serde_json::Value,
-    versions: &mut std::collections::BTreeMap<String, u64>,
-    omitted: &mut wire::Omissions,
-    prose: Option<&jojobot_domain::log::claims::Reads>,
-) {
-    let id = &object.entity.id;
-    if let Some(version) = object.read_revision {
-        versions.insert(id.to_string(), version);
-    }
-    // **Which pages this read leaves out hold prose**, the answer's objects
-    // and the ones a walk reached alike, asked of the memory one bit per
-    // object rather than by reading each page. A bot's page is its charter
-    // and a run's is its chronology, and each says it was left out its own
-    // way, above and below. A folded handle serves no page at all.
-    if let Some(reads) = prose
-        && object.entity.merged_into.is_none()
-        && !matches!(id.kind(), Some(EntityKind::BOT | EntityKind::SESSION))
-    {
-        match reads.has_prose(id) {
-            Ok(true) => omitted.prose += 1,
-            Ok(false) => {}
-            // **A page the memory could not be asked about is neither counted nor
-            // passed over** (rule 130): it is named on the answer.
-            Err(error) => {
-                tracing::warn!(%error, page = %id, "a page could not be asked for prose");
-                omitted.unread.insert(id.to_string());
-            }
-        }
-    }
-    if let Some(kept) = row
-        .get_mut("connected")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        for (child, inner) in object.connected.iter().zip(kept) {
-            record_evidence(child, inner, versions, omitted, prose);
-        }
-    }
-}
-
+/// **The keys an answer is narrowed to, and where they came from.** The source
+/// decides what an object's note tells a reader to do: keys the caller named are
+/// undone by asking again without them, and keys a view supplied are not,
+/// because the view supplies them again.
 #[derive(Clone, Copy)]
 struct KeyNarrowing<'a> {
     keys: &'a [String],
@@ -1193,40 +1119,6 @@ fn names_keys(narrowing: Option<KeyNarrowing<'_>>) -> bool {
 /// true`.
 fn ships_held(asked_held: Option<bool>, facts: bool, names_keys: bool) -> bool {
     !names_keys || asked_held == Some(true) || facts
-}
-
-/// **What is true of the objects of an answer** that a note about a read naming
-/// keys may say: the keys they hold that were not brought, and whether any holds
-/// a record or a field, across the objects and everything walked from them.
-#[derive(Default)]
-struct Held {
-    left_out_keys: std::collections::BTreeSet<String>,
-    any_record: bool,
-    any_field: bool,
-}
-
-/// Whether the session holds `object`, a claim of it or anything walked from it.
-fn holds_any(object: &graph::Object, received: &std::collections::HashSet<String>) -> bool {
-    !received.is_empty()
-        && (received.contains(&object.entity.id.to_string())
-            || (object.facts.iter()).any(|fact| received.contains(&fact.address().to_string()))
-            || (object.connected.iter()).any(|reached| holds_any(reached, received)))
-}
-
-/// Read [`Held`] off `objects` and what was walked from them.
-fn held_by(objects: &[graph::Object], narrowing: KeyNarrowing<'_>, into: &mut Held) {
-    for object in objects {
-        into.left_out_keys.extend(
-            object
-                .fields
-                .keys()
-                .filter(|key| !narrowing.wants(key))
-                .cloned(),
-        );
-        into.any_record |= object.facts_held > 0;
-        into.any_field |= !object.fields.is_empty();
-        held_by(&object.connected, narrowing, into);
-    }
 }
 
 /// **What a read that names keys left out, said once for the answer** instead of
@@ -1288,133 +1180,8 @@ fn narrowed_note(
     note
 }
 
-/// **The characters of record one part of a read of a single thing can carry**,
-/// once the rest of the answer, the thing's own row and the pointer that names
-/// what follows are counted. A fact is served whole or not at all, so this is
-/// the most one fact may cost. The fill above and the write guard that refuses a
-/// record over it ask this one function, so they cannot disagree.
-pub(crate) fn record_room(rest: usize, skeleton: usize, widest_pointer: usize) -> usize {
-    jojobot_domain::text::ANSWER_CEILING.saturating_sub(rest + skeleton + widest_pointer)
-}
-
-/// **What an answer says of the standing decisions it did not carry**, and the
-/// browse that reads them.
-fn decisions_not_shown(count: usize, of: &str) -> serde_json::Value {
-    serde_json::json!({
-        "count": count,
-        "how_to_proceed": format!(
-            "recall kind: decision with parent: {of} and facts: true reads every \
-             standing decision, filling in parts"
-        ),
-    })
-}
-
 /// The key a standing decision carries in an answer, naming its thread.
 const STANDING_DECISION_OF: &str = "standing_decision_of";
-
-/// Entries then facts share one offset. An absent section must stay absent
-/// even when its neighbour has no rows to show.
-struct Records(Vec<(&'static str, Vec<Value>)>);
-
-impl Records {
-    fn take(object: &mut Value) -> Self {
-        Self(
-            ["entries", "facts"]
-                .into_iter()
-                .filter_map(|key| Some((key, std::mem::take(object.get_mut(key)?.as_array_mut()?))))
-                .collect(),
-        )
-    }
-
-    fn len(&self) -> usize {
-        self.0.iter().map(|(_, rows)| rows.len()).sum()
-    }
-
-    fn put(&self, object: &mut Value, mut skip: usize, mut keep: usize, browse: bool) {
-        for (key, rows) in &self.0 {
-            let start = skip.min(rows.len());
-            let n = keep.min(rows.len() - start);
-            object[*key] = rows[start..start + n].to_vec().into();
-            if browse {
-                let id = object["id"].as_str().unwrap_or_default();
-                let note = records_not_shown(id, key, rows.len() - n, n);
-                object[format!("{key}_not_shown")] = note;
-            }
-            skip -= start;
-            keep -= n;
-        }
-    }
-}
-
-/// The thread's standing decisions lead only its first part. They must
-/// leave room for the thread's first fact AND its actual continuation.
-struct Window {
-    offset: usize,
-    limit: usize,
-    // A subject's fact window may already have been selected.
-    selected: Option<usize>,
-    // A browse may have read only a window of the matching objects.
-    skipped: usize,
-    left_over: usize,
-}
-
-impl Window {
-    fn single(
-        &self,
-        body: &Value,
-        mut objects: Vec<Value>,
-        kept: &std::cell::Cell<usize>,
-        fits: &dyn Fn(&Value) -> bool,
-    ) -> Value {
-        let mut root = objects.pop().expect("one subject after its decisions");
-        let rows = Records::take(&mut root);
-        let what = match rows.0.as_slice() {
-            [("entries", _)] => "entries",
-            [_, _] => "entries and facts",
-            _ => "facts",
-        };
-        let offset = self.offset;
-        let total = self.selected.unwrap_or_else(|| rows.len());
-        let skip = if self.selected.is_some() { 0 } else { offset };
-        let available = rows.len().saturating_sub(skip).min(self.limit);
-        let render = |lead: usize, n: usize| {
-            kept.set(n);
-            let mut trial = body.clone();
-            let mut shown = objects[..lead].to_vec();
-            let mut last = root.clone();
-            rows.put(&mut last, skip, n, false);
-            shown.push(last);
-            trial["count"] = shown.len().into();
-            trial["objects"] = shown.into();
-            if offset == 0 && lead < objects.len() {
-                let of = objects[0][STANDING_DECISION_OF]
-                    .as_str()
-                    .unwrap_or_default();
-                trial["decisions_not_shown"] = decisions_not_shown(objects.len() - lead, of);
-            }
-            let next = offset + n;
-            if next < total {
-                trial["not_shown"] = crate::answer::not_shown(total - next, next, what);
-            } else if offset > 0 && offset >= total {
-                trial["past_the_end"] = format!(
-                    "offset {offset} is past the last of this object's {total} {what}, so nothing is left to read"
-                ).into();
-            }
-            trial
-        };
-        let lead = if offset == 0 && !objects.is_empty() {
-            fit_rows(
-                objects.len(),
-                1,
-                |n| n,
-                |&n| fits(&render(n, available.min(1))),
-            )
-        } else {
-            0
-        };
-        fit_rows(available, 1, |n| render(lead, n), fits)
-    }
-}
 
 /// **What the first object of a browse part says of the records it was cut
 /// short of**: how many, and the call that reads them. `kept` is how many of its
@@ -1429,123 +1196,6 @@ fn records_not_shown(id: &str, key: &str, count: usize, kept: usize) -> serde_js
         )
     };
     serde_json::json!({"count": count, "how_to_proceed": how_to_proceed})
-}
-
-/// A blocked object or a traced history may be fitted in isolation before
-/// the object page. Its id selects the evidence already gathered for it.
-#[derive(Default)]
-struct Accounts {
-    roots: std::collections::BTreeMap<String, wire::Omissions>,
-    lineage: wire::Omissions,
-}
-
-impl Accounts {
-    fn for_rows<'a>(&self, rows: impl Iterator<Item = &'a serde_json::Value>) -> wire::Omissions {
-        let mut omitted: wire::Omissions = rows
-            .filter_map(|row| self.roots.get(row["id"].as_str()?))
-            .sum();
-        omitted.add(&self.lineage);
-        omitted
-    }
-}
-
-/// Top-level pages compete with the other layers of the answer. Both
-/// addressing modes give the composer the same offset and count contract.
-fn page(
-    what: &'static str,
-    rows: impl Iterator<Item = Value>,
-    offset: usize,
-    limit: usize,
-    total: usize,
-) -> Page {
-    Page {
-        items: rows.map(PageItem::new).collect(),
-        what,
-        offset,
-        limit,
-        total,
-        not_shown: "not_shown",
-        by_id: None,
-    }
-}
-
-fn counted(page: Page) -> Layer {
-    Layer::items(page.what, Kind::Core, Tier::High, "recall", page).with_count("count")
-}
-
-impl Window {
-    fn fit(
-        &self,
-        body: &mut Value,
-        accounts: std::sync::Arc<Accounts>,
-        kept: &std::cell::Cell<usize>,
-        measure: &dyn Fn(&Value) -> usize,
-    ) -> Option<Layer> {
-        let objects = body.as_object_mut()?.remove("objects")?;
-        let Value::Array(objects) = objects else {
-            unreachable!("recall lists objects")
-        };
-        let ceiling = crate::answer::budget().ceiling;
-        let offset = self.offset;
-        let total = self.skipped + objects.len() + self.left_over;
-        // With one root, entries and facts take the offset. Only the first
-        // page can carry leading decisions when no facts were requested.
-        if let Some((root, lead)) = objects.split_last()
-            && total == objects.len()
-            && lead.iter().all(|o| o.get(STANDING_DECISION_OF).is_some())
-            && (root["facts"].is_array()
-                || if lead.is_empty() {
-                    root["entries"].is_array()
-                } else {
-                    offset == 0
-                })
-        {
-            *body = self.single(body, objects, kept, &|trial| measure(trial) <= ceiling);
-            return None;
-        }
-
-        let first = objects.get(offset - self.skipped).cloned();
-        let rows = objects.into_iter().skip(offset - self.skipped);
-        let mut page = page("objects", rows, offset, self.limit, total);
-        let frame = move |fields: &mut Map<String, Value>, rows: &[&Value]| {
-            accounts.for_rows(rows.iter().copied()).write(fields);
-            if offset > 0 && offset >= total {
-                fields.insert("past_the_end".into(), format!(
-                    "offset {offset} is past the last of the {total} objects this call selected, so nothing is left to read"
-                ).into());
-            }
-        };
-        // Only the leading row can shrink. Price it with both pointers,
-        // the rest of the browse and the disclosures it actually triggers.
-        if let Some(first) = first {
-            let smaller = cut_to_fit(first.clone(), &|row| {
-                let mut trial = body.as_object().expect("a recall body").clone();
-                trial.insert("count".into(), 1.into());
-                page.trial("objects", &mut trial, &[row], true, &frame, &|fields| {
-                    measure(&Value::Object(fields.clone()))
-                }) <= ceiling
-            });
-            page.items[0] = PageItem::new(first).degrade(smaller);
-        }
-        Some(counted(page).with_frame(frame))
-    }
-}
-
-fn cut_to_fit(mut object: Value, fits: &dyn Fn(&Value) -> bool) -> Value {
-    if fits(&object) {
-        return object;
-    }
-    let rows = Records::take(&mut object);
-    fit_rows(
-        rows.len(),
-        0,
-        |n| {
-            let mut trial = object.clone();
-            rows.put(&mut trial, 0, n, true);
-            trial
-        },
-        fits,
-    )
 }
 
 /// One object on the wire, and everything it reached.
@@ -1573,11 +1223,7 @@ impl DayFrame<'_> {
 /// asking again without them; keys a view supplied do not, because the view
 /// supplies them again, so the advice would loop. The one sentence for an
 /// object's fields and for a list's blocks, which are narrowed by the same keys.
-fn fields_left_out_text(
-    left_out: &[&str],
-    only: Option<KeyNarrowing<'_>>,
-    missing: &str,
-) -> String {
+fn fields_left_out_text(left_out: &[&str], only: Option<KeyNarrowing<'_>>) -> String {
     let way_back = if only.is_some_and(|narrowed| narrowed.by_view) {
         "the view named the ones it shows; ask again without view, sending its kind \
          yourself, or with keys naming these"
@@ -1585,429 +1231,11 @@ fn fields_left_out_text(
         "ask again without keys to read them all"
     };
     format!(
-        "{} of this object's keys are not {missing}: {} — {way_back}",
+        "{} of this object's keys are not here: {} — {way_back}",
         left_out.len(),
         left_out.join(", ")
     )
 }
-
-/// **The key a list block is narrowed by.** A block that rides beside another says
-/// what the other left out, so it comes and goes with it: `entries_left_out` with
-/// `entries`, and the ticks' count and pointer with `ticks`.
-fn list_block_key(key: &str) -> &str {
-    match key {
-        "entries_left_out" => "entries",
-        "ticks_total" | "ticks_left_out" => "ticks",
-        other => other,
-    }
-}
-
-/// **Whether a list's block comes back**: asked of the same keys the fields are,
-/// so an overview of lists that names the keys it wants stays small. A `ticks:
-/// true` names the ticks itself.
-fn list_block_wanted(only: Option<KeyNarrowing<'_>>, key: &str, ticks_asked: bool) -> bool {
-    let owner = list_block_key(key);
-    wants_key(only, owner) || (owner == "ticks" && ticks_asked)
-}
-
-#[derive(Clone, Copy)]
-struct Listing<'a> {
-    include: graph::Include,
-    as_of: jiff::civil::Date,
-    only: Option<KeyNarrowing<'a>>,
-    frame: DayFrame<'a>,
-    details: bool,
-    record_keys: Option<&'a [String]>,
-}
-
-impl Listing<'_> {
-    fn whole(self, o: &graph::Object) -> (serde_json::Value, wire::Omissions) {
-        let mut item = entity_json(&o.entity);
-        let mut omitted = wire::Omissions::default();
-        self.fill(&mut item, o, &o.facts, false, None, &mut omitted);
-        (item, omitted)
-    }
-
-    fn fill(
-        self,
-        body: &mut serde_json::Value,
-        object: &graph::Object,
-        facts: &[jojobot_domain::memory::Fact],
-        sizes_only_grow: bool,
-        mut witness: Option<&mut crate::held::SubjectRead>,
-        omitted: &mut wire::Omissions,
-    ) {
-        let Self {
-            include,
-            as_of,
-            only,
-            frame,
-            details,
-            record_keys,
-        } = self;
-        // **A folded handle is not a thing, and it is never served as an empty
-        // one.** It goes on answering because a handle somebody wrote down must
-        // still resolve, so the answer is a status naming the survivor and carries
-        // none of the keys that would read as a thing nobody wrote about. It does
-        // NOT answer as the survivor: whether a read should resolve silently is
-        // not decided here, and this answer is correct either way (rule 261).
-        if let Some(survivor) = &object.entity.merged_into {
-            if let Some(map) = body.as_object_mut() {
-                map.insert("status".into(), "merged".into());
-                map.insert("merged_into".into(), survivor.as_str().into());
-                map.insert(
-                    "how_to_proceed".into(),
-                    format!(
-                        "{} was folded into {survivor} and holds nothing of its own. Recall \
-                     {survivor} to read everything that was recorded about it, including the \
-                     account of the merge.",
-                        object.entity.id.as_str(),
-                        survivor = survivor.as_str(),
-                    )
-                    .into(),
-                );
-                // **A claim the survivor named as one it cannot serve is read here**,
-                // at the address under the folded handle it was named by: the
-                // history asked for is the one thing a folded handle still answers.
-                if let Some(history) = object.record_history.as_ref() {
-                    put_record_history(map, history, details, omitted);
-                }
-            }
-            return;
-        }
-        let fields = body.as_object_mut().expect("an entity");
-        // **What the thing IS, in one row.** Always here: every write on it folded,
-        // one value per key, the newest write of that key winning. It is the answer
-        // to the question a caller usually has, and it is a fraction of the size of
-        // the records those writes arrived in.
-        //
-        // **Narrowed to the keys the call named, when it named any**, and the same
-        // narrowing reaches every object a walk brought, so a caller reading an org
-        // chart is not handed the operational keys of each node. **What it left out
-        // is named**, never dropped silently: a reader who had to infer
-        // narrowed-from-empty would infer wrong.
-        let wanted = |key: &str| wants_key(only, key);
-        fields.insert(
-            "fields".into(),
-            object
-                .fields
-                .iter()
-                .filter(|(key, _)| wanted(key))
-                .map(|(key, value)| (key.clone(), serde_json::Value::from(value.as_str())))
-                .collect::<serde_json::Map<_, _>>()
-                .into(),
-        );
-        let left_out: Vec<&str> = object
-            .fields
-            .keys()
-            .map(String::as_str)
-            .filter(|key| !wanted(key) && !jojobot_domain::memory::review::is_bookkeeping_key(key))
-            .collect();
-        if !left_out.is_empty() && !names_keys(only) {
-            fields.insert(
-                "fields_left_out".into(),
-                fields_left_out_text(&left_out, only, "here").into(),
-            );
-        }
-        // **The day the store last learned anything about this object, and a day of
-        // a key's own only where it differs.** A value written in August reads
-        // exactly like one written this morning, and a date printed on every value
-        // becomes wallpaper nobody reads. One day says how fresh the thing is; a key
-        // is dated only when it is older than the thing, so the day that is printed
-        // is the one that means something. Absent where the store took in no moment
-        // it could vouch for, never a made-up day.
-        if let Some(ages) = &object.ages
-            && let Some(newest) = ages.newest
-        {
-            let day = frame.day(newest);
-            fields.insert("as_of".into(), day.to_string().into());
-            if include.counted {
-                fields.insert("written_at".into(), newest.to_string().into());
-            }
-            let older: serde_json::Map<String, serde_json::Value> = ages
-                .keys
-                .iter()
-                .filter(|(key, _)| wanted(key))
-                .filter_map(|(key, at)| {
-                    let own = frame.day(*at);
-                    (own != day).then(|| (key.clone(), own.to_string().into()))
-                })
-                .collect();
-            if !older.is_empty() {
-                fields.insert("fields_as_of".into(), older.into());
-            }
-        }
-        if include.counted
-            && let Some(children) = &object.children
-        {
-            fields.insert(
-                "children".into(),
-                serde_json::json!({
-                    "count": children.live,
-                    "archived": children.archived,
-                    "subtree": children.subtree,
-                }),
-            );
-        }
-        // **Eliding is never silent.** Without the note an object carrying no
-        // `facts` key says both "you did not ask for them" and "there is nothing
-        // recorded here", and a reader who has to infer which will infer wrong.
-        if include.facts {
-            // **A read that names record keys renders each record whole and keeps
-            // the keys named**, so what it left out is every key a record held and
-            // the call did not name, the details included, and it is said once for
-            // the answer rather than as a details line beside it.
-            let whole = details || record_keys.is_some();
-            // Without a collapse this sum is a lower bound on every longer page.
-            // Keep the crossing row too. A page always offers one whole record.
-            let mut used = 0;
-            fields.insert(
-                "facts".into(),
-                facts
-                    .iter()
-                    .map_while(|fact| {
-                        if used > text::ANSWER_CEILING {
-                            return None;
-                        }
-                        let mut rendered = wire::listed_json(
-                            fact,
-                            as_of,
-                            object.fact_revisions.get(&fact.id).copied(),
-                            whole,
-                        );
-                        if let Some(keys) = record_keys {
-                            wire::narrow_record(&mut rendered, keys, &mut omitted.keys);
-                        }
-                        if let Some(read) = witness.as_deref_mut() {
-                            read.claims
-                                .push(crate::seen::Held::Claim(fact.address().to_string()));
-                        }
-                        if sizes_only_grow {
-                            used += crate::answer::served_len(&rendered);
-                        }
-                        Some(rendered)
-                    })
-                    .collect(),
-            );
-            // **What this object's records left out is counted here and said once by
-            // the answer**, off the objects it kept.
-            omitted.records(object.facts.iter(), details);
-            // With record_keys the narrowing note accounts for hidden fields.
-            if record_keys.is_some() {
-                omitted.details = 0;
-            }
-            if !object.unmapped.is_empty() {
-                fields.insert(
-                "claims_left_out".into(),
-                serde_json::json!({
-                    "count": object.unmapped.len(),
-                    "claims": object
-                        .unmapped
-                        .iter()
-                        .map(|claim| {
-                            serde_json::json!({
-                                "address": claim.address.to_string(),
-                                "reason": claim.reason(),
-                            })
-                        })
-                        .collect::<Vec<_>>(),
-                    "how_to_proceed": "recall with history_record set to an address here reads that claim where it is stored",
-                }),
-            );
-            }
-            // **Eliding is never silent, here either.** A shape's sources stay out
-            // of the listing that also carries the shape — the shape already
-            // speaks for them — and the note says how many and how to reach them,
-            // the same idiom `records` above uses for the whole listing.
-            if object.facts_folded > 0 {
-                fields.insert(
-                    "stood_for".into(),
-                    format!(
-                        "{} records are a shape's sources and are not here — ask again with \
-                     stood_for: true to read them",
-                        object.facts_folded
-                    )
-                    .into(),
-                );
-            }
-            // **A `record`-scoped filter is a caller's own choice about which
-            // records answer, never a claim about how many exist.** `facts_held`
-            // is the true total; anything past what `facts` and `stood_for`
-            // already account for is a record this scope left out, and that is
-            // named here rather than read as "this thing only ever held the
-            // ones shown".
-            let scoped_out = object
-                .facts_held
-                .saturating_sub(object.facts.len() + object.facts_folded);
-            if scoped_out > 0 {
-                fields.insert(
-                    "scoped_out".into(),
-                    format!(
-                        "{scoped_out} more records exist on this thing and do not answer the \
-                     record filter — ask again with a broader one, or none, to read them"
-                    )
-                    .into(),
-                );
-            }
-        } else if object.facts_held > 0 && !names_keys(only) {
-            fields.insert(
-                "records".into(),
-                format!(
-                    "{} records are behind these fields and are not here — ask again with facts: \
-                 true to read them, each with the address that edits it",
-                    object.facts_held
-                )
-                .into(),
-            );
-        }
-        if let Some(prose) = object.prose.as_ref() {
-            fields.insert("prose".into(), prose.as_str().into());
-        }
-        // **How this THING answers the type, when one was named.** Absent when
-        // none was: a key rendered null on every object of every other query would
-        // be a field a reader has to learn to ignore.
-        if let Some(answers) = object.answers.as_ref() {
-            fields.insert("answers".into(), answers_json(answers));
-        }
-        // **The writes behind the key the call named**, absent when it named none:
-        // a `history` rendered null on every ordinary read is a key a reader has to
-        // learn to ignore. An empty list is the other answer — nobody wrote it —
-        // and it is not the same one.
-        if let Some(history) = object.history.as_ref() {
-            let mut body = history_json(history);
-            // **A computed record says why it has no writes**, so the empty list is
-            // not read as a key nobody wrote on a record somebody could have.
-            if object.entity.kind == jojobot_domain::memory::EntityKind::USAGE
-                && let Some(map) = body.as_object_mut()
-            {
-                map.insert(
-                "note".into(),
-                "a usage record is computed when it is read and nobody writes it, so it has no \
-                 write history"
-                    .into(),
-            );
-            }
-            fields.insert("history".into(), body);
-        }
-        // **A run's own history**, under the same key a thing's is: the call asked one
-        // question of an object and an object is a run or a thing, never both.
-        if let Some(history) = object.run_history.as_ref() {
-            fields.insert("history".into(), run_history_json(history));
-        }
-        // **The writes behind the record the call named**, on the one object it is
-        // filed under. Under its own key rather than beside the key history: they
-        // are different questions and a reader should not have to look at the value
-        // to find out which was asked.
-        if let Some(history) = object.record_history.as_ref() {
-            put_record_history(fields, history, details, omitted);
-        }
-        // **The writes behind the thing the call named**, on the one object it names.
-        if let Some(history) = object.entity_history.as_ref() {
-            fields.insert("entity_history".into(), entity_history_json(history));
-        }
-        // How the walk got here. Absent on a root, which nothing reached.
-        //
-        // An edge names its shape and a relation names itself, under different
-        // keys: they are different things, and one key holding either would leave
-        // a reader to work out which by looking at the value.
-        if let Some(via) = object.via.as_ref() {
-            let link = match &via.link {
-                graph::Link::Edge(shape) => wire::edge_shape_json(*shape),
-                graph::Link::Relation(name) => serde_json::json!({ "relation": name }),
-                // **Never rendered as an edge.** `type` is the edge's own key —
-                // a writable shape — so a mention or a ref gets a key of
-                // its own rather than borrowing one a reader would read as a
-                // deliberate link somebody drew on purpose.
-                graph::Link::Mention => serde_json::json!({ "mention": true }),
-                graph::Link::Ref => serde_json::json!({ "ref": true }),
-                graph::Link::Field => serde_json::json!({ "field": true }),
-            };
-            let mut link = link;
-            if let Some(fields) = link.as_object_mut() {
-                fields.insert("direction".into(), via.direction.as_token().into());
-                // **A link nobody stands behind is marked, never dropped.** Hiding
-                // it would make a claim somebody took back and a claim nobody ever
-                // made the same answer, which is the one thing a reader here has to
-                // be able to tell apart. Present only when it says something, for
-                // the reason `unwalked` is: a marker on every ordinary link is a
-                // key a reader learns to skip.
-                if via.retracted {
-                    fields.insert(
-                        "retracted".into(),
-                        "the claim drawing this link is archived now — taken back outright, or \
-                     replaced by one that changed what it said; the record's own note says \
-                     which. The link is here so it can be told from one nobody ever drew. A \
-                     replacement, if there is one, is an ordinary fact naming this one as \
-                     derived_from."
-                            .into(),
-                    );
-                }
-            }
-            fields.insert("via".into(), link);
-        }
-        // **Bounded, and honest about it, the same as every other list on this
-        // verb.** A hop with no cap at all is the exact overload a walk exists to
-        // prevent: a subject with a wide inbound fan-in would otherwise answer
-        // with every one of them, however many that is. Rendered first, then
-        // capped by the rendered size — the same order `held_json` already
-        // reads in, and the only order that costs the object it drops nothing
-        // beyond leaving it out. **The kept order is the walk's own order, not a
-        // ranking** — nothing here decides which neighbours matter more, only
-        // how many fit.
-        let (rendered, accounts): (Vec<_>, Vec<_>) =
-            object.connected.iter().map(|o| self.whole(o)).unzip();
-        let kept = text::CONNECTED_CONTEXT.head(&rendered, |item| item.to_string().chars().count());
-        for reached in &accounts[..kept.kept().len()] {
-            omitted.add(reached);
-        }
-        fields.insert("connected".into(), kept.kept().to_vec().into());
-        if kept.omitted() > 0 {
-            fields.insert(
-                "connected_left_out".into(),
-                format!(
-                    "{} more objects are connected here and are not in this answer, in the order \
-                 the walk reached them rather than any ranking — recall this handle again, or \
-                 narrow the walk with keeping, to reach the rest",
-                    kept.omitted()
-                )
-                .into(),
-            );
-        }
-        // **Eliding is never silent.** An empty `connected` otherwise means both
-        // "the walk stopped here" and "there is nothing there", and the note says
-        // which as well as how to get the rest.
-        if object.unwalked {
-            fields.insert(
-            "unwalked".into(),
-            "this object draws edges the walk did not follow — recall it by handle, or ask again \
-             with a deeper follow"
-                .into(),
-        );
-        }
-        // **A read that names its keys gets those keys and nothing else unless asked.**
-        // The identity fields come off here, for the objects of the answer and the ones
-        // a walk reached alike; a key the caller named stays, and the answer says once
-        // which were left out.
-        if names_keys(only)
-            && let Some(narrowing) = only
-        {
-            for key in IDENTITY.iter().filter(|key| !narrowing.wants(key)) {
-                fields.remove(*key);
-            }
-            if !narrowing.wants("connected")
-                && fields["connected"].as_array().is_some_and(Vec::is_empty)
-            {
-                fields.remove("connected");
-            }
-        }
-    }
-}
-
-/// The future [`Jojobot::fill_session_prose`] returns — named rather than
-/// spelled out inline, per `clippy::type_complexity` on this shape.
-type FillSessionProseFuture<'a> = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Option<Result<Answer, McpError>>> + Send + 'a>,
->;
 
 /// The graph query — objects, what is on them, and what they reach.
 impl Jojobot {
@@ -2040,1649 +1268,27 @@ impl Jojobot {
         let question::Prepared {
             args,
             question,
-            a_whole_read,
             type_displaced,
             today,
             keys,
-            history_most,
             keys_from_view,
             built_on_address,
-            stale_working_on,
             where_is_the_views,
-        } = match Halt::split(self.prepare_recall_question(args, asked_by).await)? {
+        } = match Halt::split(self.prepare_recall_question(args).await)? {
             Ok(prepared) => prepared,
             Err(answer) => return Ok(answer),
         };
-        let mut query = question.query;
-        let asks = question.asks;
-        let include = query.include;
-        let wanted_status = include.status;
-        let near = query.select.near;
-        let as_of = asks.overdue;
-        let readiness_asked = asks.ready.as_ref().map(|r| r.ask);
-        let want_charter = args.charter.unwrap_or(false);
-        let asked_prose = args.prose.unwrap_or(false);
-        let record_keys = args.record_keys.as_deref();
-        // The same window the writes behind a key get, for the same reason: a
-        // key with a thousand spellings would otherwise bury the caller who
-        // asked one narrow question.
-        let most_values = args
-            .values_most
-            .map_or(graph::WRITES_SHOWN, |most| most as usize);
-        let through_view = |refused: MemoryError| -> MemoryError {
-            match (&args.view, refused) {
-                (Some(name), MemoryError::InvalidQuery(words))
-                    if where_is_the_views && args.expression.is_some() =>
-                {
-                    MemoryError::InvalidQuery(format!(
-                        "the view '{name}' asks a question that cannot run: {words}. Send a \
-                         where or a scope of your own beside the view, and it takes the \
-                         place of the view's"
-                    ))
-                }
-                (_, refused) => refused,
-            }
-        };
-        // **The State says which things a question about keys can keep**, and the walk
-        // reads those and no other. A type named alone asks for the things that hold
-        // any of its keys. A walk (`follow`), a subject, a filter asked of one record
-        // and a question about runs keep the read of everyone.
-        let type_only = query.select.subject.is_none() && query.select.kind.is_none();
-        let by_type = query.select.answers_type.as_ref().filter(|_| type_only);
-        let by_key = query.select.fields.iter().filter(|field| {
-            field.scope == graph::Scope::Thing
-                && query.follow.is_none()
-                && query.select.subject.is_none()
-                && !query.select.kind.is_some_and(EntityKind::is_projected)
-        });
-        let tree = filter::Filter::All(
-            by_type
-                .map(|declared| {
-                    let keys = declared.fields.iter();
-                    filter::Filter::Any(keys.map(|key| filter::Filter::exists(&key.key)).collect())
-                })
-                .into_iter()
-                .chain(by_key.map(graph::FieldFilter::as_filter))
-                .collect(),
-        );
-        // `false` for a type named alone, because the State is never cut short.
-        let candidates_capped = by_type.map(|_| false);
-        let decides_the_type = by_type.is_some() || query.select.answers_type.is_none();
-        match self.reads.kept_by(&tree, query.select.kind) {
-            // **A `where` that keeps nobody is read in full**: a key no thing holds is
-            // refused, and a key only the records hold names the scope that asks it.
-            Ok(Some((kept, exact)))
-                if !kept.is_empty() || query.select.fields.iter().all(|f| f.tree.is_none()) =>
-            {
-                query.select.candidates_exact = exact && decides_the_type;
-                query.select.candidates = Some(kept);
-            }
-            Ok(_) => {}
-            Err(e) => return memory_declined("recall", e),
-        }
-
-        // **The frame an intake moment is read as a day in**: the server's clock
-        // and the asking run's zone, else the instance's, else UTC.
+        let Question {
+            query,
+            passes,
+            late_from,
+        } = question;
         let day_zone = match caller.as_ref().and_then(Caller::zone) {
             Some(zone) => zone,
             None => self.unzoned_frame().await,
         };
-        let day_frame = DayFrame {
-            clock: *self.clock(),
-            zone: &day_zone,
-        };
-        // **A session joins the walk only when the query could reach one** —
-        // kept off the ordinary path so a lookup that never mentions a
-        // session does not pay for a `Sessions` read it did not ask for.
-        // **What joins is what the answer can show, plus a count of the rest**,
-        // and never the whole board: the caller's own runs, the one run a
-        // subject names (which may be another bot's, and is then refused as
-        // theirs), and the number of runs that belong to others. The walk's
-        // owner check (an owned object answers its owner alone — proven on this
-        // exact shape at `19fca07`) is still what keeps another bot's runs out
-        // of the answer; it is the ONLY guard now, not a redundant second one,
-        // because nothing upstream of it scopes by bot any more.
-        // **The count is the walk's own `withheld`, taken without loading the
-        // runs**: the runs of other bots that answer the selection's parent. It is
-        // owed to a caller that BROWSES runs, who asked for all of them and was
-        // shown its own. A subject names one thing, so naming a run says nothing of
-        // how many other runs there are: the caller's own comes back with nothing
-        // withheld, and another bot's is refused as theirs.
-        let wants_sessions = query.select.kind == Some(EntityKind::SESSION)
-            || query
-                .select
-                .subject
-                .as_ref()
-                .is_some_and(|s| s.kind() == Some(EntityKind::SESSION));
-        let browses_runs =
-            query.select.subject.is_none() && query.select.kind == Some(EntityKind::SESSION);
-        // **How many runs the walk was not shown and must still be told exist.**
-        // For a caller with no identity that is every run, and it owns none; for
-        // one with an identity it is the other bots' runs. Read for a browse of
-        // runs only.
-        let mut runs_counted_not_shown = 0usize;
-        let session_docs: Vec<jojobot_domain::memory::search::DocScan> = if wants_sessions {
-            let read = async {
-                // **The caller's own runs, and the one a subject names, are read
-                // by the shared reader, which says who may read them** (rule 444).
-                // The days a run was served on ride only on a read of ONE run, so
-                // a browse of every run does not grow with each day of each of
-                // them, and the calls of a run ride the same way, with the verbs.
-                let subject_named = query.select.subject.is_some();
-                let ask = jojobot_query_api::RunsAsk {
-                    bot: caller.as_ref().map(|caller| caller.bot.clone()),
-                    day: caller.as_ref().and_then(|caller| caller.day),
-                    counts: browses_runs,
-                    served: subject_named,
-                    calls: subject_named,
-                    chronologies: 0,
-                };
-                let asker = caller.as_ref().map_or(
-                    jojobot_domain::actor::Actor::System("recall without a run".into()),
-                    |caller| jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
-                );
-                // Run counts reflect the last count flush.
-                let read =
-                    match view_run::read_runs(&self.session_log, &asker, &ask, self.clock().now())
-                        .await
-                    {
-                        Ok(read) => read,
-                        Err(jojobot_query_api::RunsFailed::Unreadable(e)) => return Err(e),
-                        // A bot asking for its own runs is never refused them.
-                        Err(jojobot_query_api::RunsFailed::NotYours) => Default::default(),
-                    };
-                let jojobot_query_api::Runs {
-                    summaries: runs,
-                    counts,
-                    served,
-                    calls: called,
-                    ..
-                } = read;
-                let Some(caller) = caller.as_ref() else {
-                    return Ok((Vec::new(), counts.values().sum::<usize>()));
-                };
-                // **A run the subject names may be another bot's**, and the walk
-                // refuses it as theirs, so its summary joins what the walk is fed.
-                let mut runs: Vec<(jojobot_domain::log::sessions::Summary, EntityId)> = runs
-                    .into_iter()
-                    .map(|run| (run, caller.bot.clone()))
-                    .collect();
-                if let Some(subject) = query.select.subject.as_ref()
-                    && subject.kind() == Some(EntityKind::SESSION)
-                {
-                    let named = jojobot_domain::session::SessionId(subject.slug().to_string());
-                    if !runs.iter().any(|(run, _)| run.id.0 == named.as_str())
-                        && let Some(run) = self.session_log.named(named.as_str())?
-                    {
-                        runs.push(run);
-                    }
-                }
-                let answers_parent = |bot: &EntityId| {
-                    query
-                        .select
-                        .parent
-                        .as_ref()
-                        .is_none_or(|parent| parent == bot)
-                };
-                let others: usize = counts
-                    .iter()
-                    .filter(|(bot, _)| **bot != caller.bot && answers_parent(bot))
-                    .map(|(_, n)| *n)
-                    .sum();
-                let docs = runs
-                    .iter()
-                    .map(|(run, owner)| {
-                        let mut doc = jojobot_domain::session::projected_summary(run, owner);
-                        doc.fields.extend(jojobot_domain::session::served_on_keys(
-                            served
-                                .iter()
-                                .filter(|held| held.run == run.run)
-                                .map(|held| (held.day, held.chars)),
-                        ));
-                        doc.fields.extend(jojobot_domain::usage::call_fields(
-                            &jojobot_domain::usage::run_verbs(&called, &run.run),
-                        ));
-                        // **The day the run started**: what `near` places a run
-                        // by, since a run holds no claim for any clock to read.
-                        // **The day the run stated, when it stated one**, because
-                        // a run played on a stated day began on that day whatever
-                        // the clock said when it did. A run that stated none is
-                        // placed by the instant it began, in the asking run's
-                        // frame. Read here, where the zone is known, and not in
-                        // the walk, which has none.
-                        doc.fields.insert(
-                            jojobot_domain::session::STARTED_ON.to_string(),
-                            run.started_on
-                                .unwrap_or_else(|| day_frame.day(run.started_at))
-                                .to_string(),
-                        );
-                        doc
-                    })
-                    .collect();
-                Ok::<_, jojobot_domain::session::SessionError>((docs, others))
-            }
-            .await;
-            match read {
-                // 🚨 **A caller with no identity gets nothing but the count.** A
-                // run's entity is named for its focus text and owned by a bot,
-                // and the walk's near-miss screen and its not-yours answer both
-                // say so. A caller with no identity that reached them could read
-                // another bot's focus by naming a near miss of a run's id, and
-                // its owner by naming the id. Skipping the read altogether made
-                // an anonymous "nothing here" read exactly like an empty index,
-                // so the runs are counted and nothing else of them is kept.
-                Ok((docs, not_shown)) => {
-                    runs_counted_not_shown = not_shown;
-                    docs
-                }
-                Err(e) => {
-                    return session_declined(
-                        e,
-                        caller.as_ref().map_or("", |caller| caller.sid.as_str()),
-                    );
-                }
-            }
-        } else {
-            Vec::new()
-        };
-
-        // **The weeks of usage join the walk the way runs do**, only when the
-        // query could reach one. Which of them the caller may read is the chart's
-        // answer, handed to the walk as the selection's reach.
-        let wants_usage = query.select.kind == Some(EntityKind::USAGE)
-            || query
-                .select
-                .subject
-                .as_ref()
-                .is_some_and(|s| s.kind() == Some(EntityKind::USAGE));
-        let mut projected_docs = session_docs.clone();
-        if wants_usage {
-            match self.usage_docs(caller.as_ref(), day_frame, today).await {
-                Ok((docs, reach)) => {
-                    projected_docs.extend(docs);
-                    query.select.usage_reach = reach;
-                }
-                Err(usage::Unread::Runs(e)) => {
-                    return session_declined(
-                        e,
-                        caller.as_ref().map_or("", |caller| caller.sid.as_str()),
-                    );
-                }
-                Err(usage::Unread::Chart(e)) => return memory_declined("recall", e),
-            }
-        }
-        // **Only the objects that will fit are read.** A browse by kind is decided
-        // by the index alone, and what it costs is reading each object, so the walk
-        // is told where the answer starts and how much room it has, and reads
-        // objects in answer order until the room is spent. The cost it is told is
-        // a floor: what an object renders to, with the smallest `held` block every
-        // object carries. A floor can only read a few objects more than fit, never
-        // fewer, and the fit below cuts exactly. A question that needs every object
-        // to answer — an overdue day, the values in use, backing, a status, a
-        // lineage — reads them all as it always did.
-        let offset = args.offset.map_or(0, |o| o as usize);
-        // **On a run named alone, `offset` reads on through its history.** The
-        // history is cut newest first under the ceiling, and `offset` counts
-        // what was already read of it. A run holds no records, so on such a call
-        // there are no facts for `offset` to count, and one offset is enough.
-        let pages_history = args.history.is_some()
-            && query
-                .select
-                .subject
-                .as_ref()
-                .is_some_and(|subject| subject.kind() == Some(EntityKind::SESSION));
-        let narrowing = args.keys.as_deref().map(|keys| KeyNarrowing {
-            keys,
-            by_view: keys_from_view,
-        });
-        // **Whether the records this answer renders carry their details**: only
-        // when the call asked.
-        let details_asked = args.details.unwrap_or(false);
-        let ships_held = ships_held(args.held, include.facts, names_keys(narrowing));
-        let held_floor = if ships_held {
-            crate::answer::served_len(&held_json(&[], today)) + 1
-        } else {
-            0
-        };
-        let marks = args.review_marks.unwrap_or(false);
-        let listed =
-            |fact: &jojobot_domain::memory::Fact| view_run::visible_fact(fact, marks, marks);
-        // What the session holds is served as its handle, so it costs a page that
-        // much at least.
-        let received: std::collections::HashSet<String> = caller
-            .as_ref()
-            .filter(|_| args.reship != Some(true))
-            .map(|caller| self.registry.held_by(caller.sid.as_str()))
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(what, _)| match what {
-                crate::seen::Held::Entity(name) | crate::seen::Held::Claim(name) => Some(name),
-                crate::seen::Held::Message(_) => None,
-            })
-            .collect();
-        let listing = Listing {
-            include,
-            as_of: today,
-            only: narrowing,
-            frame: day_frame,
-            details: details_asked,
-            record_keys,
-        };
-        let floor = |object: &graph::Object| -> usize {
-            if holds_any(object, &received) {
-                return object.entity.id.to_string().len();
-            }
-            // **A floor, so it measures what the page serves**: without the marks
-            // the listing leaves out and the notes the page says once.
-            let unmarked = (!object.facts.iter().all(listed)).then(|| {
-                let mut object = object.clone();
-                object.facts.retain(listed);
-                object
-            });
-            let (row, _) = listing.whole(unmarked.as_ref().unwrap_or(object));
-            crate::answer::served_len(&row) + 1 + held_floor
-        };
-        let board_requested = args
-            .view
-            .as_deref()
-            .is_some_and(|name| view_handle(name).as_str() == "view:board");
-        // A named read pages records; its offset never cuts an object window.
-        let window = (query.select.subject.is_none()
-            && as_of.is_none()
-            && args.values.is_none()
-            && !args.backing.unwrap_or(false)
-            && wanted_status.is_none()
-            && built_on_address.is_none())
-        .then(|| graph::Window {
-            offset,
-            budget: jojobot_domain::text::ANSWER_CEILING
-                .saturating_sub(crate::answer::widest_not_shown("objects")),
-            size_of: &floor,
-        });
-        // **A readiness question is narrowed before the window cuts.** A window
-        // spent during the walk is spent on finished work and on work that is
-        // blocked, and the ready work behind them never reaches the answer; the
-        // window is applied after the narrowing, over what is ready.
-        let (walk_window, deferred_window) =
-            if readiness_asked.is_some() || args.unreviewed == Some(true) || board_requested {
-                (None, window)
-            } else {
-                (window, None)
-            };
-        let carriers = self.carriers();
-        // **What the operator mapped their status words to**, read once and
-        // only for an overdue question: a word mapped to `done` finishes a work
-        // item or project here too.
-        let instance = match as_of {
-            Some(_) => match self.instance_fields().await {
-                Ok(instance) => instance,
-                // **A record that cannot be read is the verb's store failure**, never
-                // an instance that mapped no words (rule 130).
-                Err(e) => return memory_declined("recall", e),
-            },
-            None => Default::default(),
-        };
-        let context = view_run::Context {
-            carriers: &carriers,
-            instance: &instance,
-        };
-        let graph::Selected {
-            objects: mut found,
-            unreadable_scans,
-            unreadable_parents,
-            ordered,
-            unlicensed,
-            withheld,
-            unplaced,
-            archived_excluded,
-            merged_excluded,
-            decisions_archived,
-            decisions_replaced,
-            skipped: walked_past,
-            subject_children,
-            left_over: walked_left,
-            mut uncut,
-        } = match view_run::select(
-            &self.reads,
-            &projected_docs,
-            &query,
-            walk_window,
-            as_of.map(|day| (day, &context)),
-        )
-        .await
-        {
-            Ok(answer) => answer,
-            // **Stored damage names the damaged things themselves under
-            // `unreadable`**, whichever argument met them: the answer a damaged
-            // thing gets when the call selected others beside it (rule 130).
-            Err(damage) => {
-                return match damaged_things_unreadable(&damage) {
-                    Some(answer) => Ok(answer),
-                    None => memory_declined("recall", through_view(damage)),
-                };
-            }
-        };
-        // **A thing whose records cannot be read is named, never the end of the
-        // answer** (rule 130): one damaged record must not blind a reader to every
-        // other thing the question selected, nor to which one is broken.
-        let mut unreadable = graph::take_unreadable(&mut found, &unreadable_scans);
-        unreadable.extend(graph::unreadable_left_over(
-            &unreadable_scans,
-            &unreadable_parents,
-            &unreadable,
-            &found,
-            &query,
-        ));
-        // Damage in what the window left out is named too.
-        unreadable.extend(graph::take_unreadable(&mut uncut, &unreadable_scans));
-        unreadable.extend(graph::unreadable_left_over(
-            &unreadable_scans,
-            &unreadable_parents,
-            &unreadable,
-            &uncut,
-            &query,
-        ));
-        // The runs the walk was not shown, counted with the ones it withheld, on a
-        // browse of runs and never when a subject is named.
-        let withheld = if browses_runs {
-            withheld + runs_counted_not_shown
-        } else {
-            withheld
-        };
-        // **An empty browse of runs says how many of the caller's OWN a filter
-        // left out**, apart from those withheld as another identity's. A filter no
-        // run carries the key of matches nothing, and a caller reading "owned by
-        // another identity" beside an empty list takes its own run for one that
-        // was taken from it. Counted over the runs this caller owns, which is
-        // every run the walk would have shown it without the filter.
-        let own_runs_excluded = match caller.as_ref() {
-            Some(caller)
-                if wants_sessions
-                    && query.select.subject.is_none()
-                    && found.is_empty()
-                    && uncut.is_empty() =>
-            {
-                session_docs
-                    .iter()
-                    .filter(|doc| doc.owner.as_ref() == Some(&caller.bot))
-                    .count()
-            }
-            _ => 0,
-        };
-        // **The chronology, read only for a run the walk actually kept.**
-        // `session_docs` above is cheap on purpose — no beat's text left the
-        // store to build it — so a run that made it into `found` (selectable
-        // AND readable; the owner check already ran) still carries no
-        // chronology until this reads it, one targeted `read_session` per
-        // run, never the whole board. This is the same split ordinary
-        // entities already have: `graph::walk` fetches a wanted entity's own
-        // records after deciding it is wanted, never before — sessions
-        // could not do that inside `walk` itself, since that module holds no
-        // `Sessions` port on purpose (`session::projected`'s own doc: "the
-        // caller already built its document"), so the same split happens
-        // here instead, right after the same decision is made.
-        if query.include.prose {
-            let caller_sid = caller.as_ref().map(|c| c.sid.as_str()).unwrap_or_default();
-            if let Some(refused) = self.fill_session_prose(&mut found, caller_sid).await {
-                return refused;
-            }
-        }
-        // **A role whose holder reads abandoned is served as held by nobody.** No boot
-        // writes the release; the holder's run is read as every other reader reads it, in
-        // the day the caller stated, else the run's own.
-        self.serve_quiet_roles_as_free(&mut found, caller.as_ref().and_then(|c| c.day));
-        // **A run's own history**, when `history` traced a field of it or its
-        // journal. The key is the same argument a thing's key is traced with.
-        if let Some(traced) = args.history.as_deref().map(str::trim) {
-            let caller_sid = caller.as_ref().map(|c| c.sid.as_str()).unwrap_or_default();
-            let skip = if pages_history { offset } else { 0 };
-            // **On a run named alone, `limit` caps a part of its history** by what
-            // `offset` counts there, the changes or wordings, as `history_most`
-            // does: the part holds the smaller of the two. Several objects count
-            // objects, so a limit there is the objects' and not the history's.
-            let part = match (pages_history, args.limit) {
-                (true, Some(limit)) => history_most.min(limit as usize),
-                _ => history_most,
-            };
-            if let Some(refused) = self
-                .fill_run_history(&mut found, traced, part, skip, caller_sid)
-                .await
-            {
-                return refused;
-            }
-        }
-        // **The arithmetic is the domain's and the selection is here.** It is
-        // asked of the object's FOLDED fields — every write on it, one value
-        // per key — because a rhythm is described a record at a time: the
-        // record that set it up carries the cadence, and each check-in since
-        // carries what it found.
-        // 🚨 **How many the overdue filter dropped.** `None` when the call
-        // asked no overdue question, exactly as `overdue_as_of` does — a
-        // count of zero and an absent count are different claims. A total,
-        // never a breakdown, the same shape as `near_unplaced` and
-        // `withheld`: "not in this list" is a disjunction — not due yet,
-        // never opened, finished, or a thing no carrier speaks for — and
-        // this says how many. **`overdue_excluded_because` is the breakdown,
-        // served beside it**, and counts none of them differently.
-        // **How many days past the day asked about each object fell due**,
-        // aligned with `found` in its final, already-sorted order. `None`
-        // when the call asked no overdue question at all, exactly as
-        // `overdue_as_of` and `overdue_excluded` already read — a caller that
-        // asked nothing is told nothing, rather than a distance for a
-        // question it never asked.
-        // **Why each object that cannot say when it falls due cannot**, aligned
-        // with `found` the same way. Only the carrier that answers for the object
-        // knows which keys of its schedule are missing or unreadable.
-        // **The read compares a moment to a day and computes none of them.**
-        // Which moment a thing falls due at is its carrier's answer, so a
-        // second sort of owed thing lands by answering there rather than by
-        // this line growing a branch — and a thing whose keys no carrier speaks
-        // for owes nothing, which keeps a person who holds none of them out of
-        // an answer about what is late. **The page of a view runs these same passes** (rule 444).
-        //
-        // **What can be started, when the view asked.** Asked of the work the
-        // selection found, against the things its `depends_on` names, and of
-        // nothing else: an ordinary read never reaches here. Work that is not
-        // ready is left out and counted, **except the one thing a call named**,
-        // which always comes back so a caller can read why. The count names the
-        // call that does.
-        let narrowed = match view_run::narrow(&self.reads, &mut found, &asks, &context).await {
-            Ok(narrowed) => narrowed,
-            Err(e) => return memory_declined("recall", e),
-        };
-        let overdue = narrowed.owed;
-        let mut ready = narrowed.ready;
-        // The board's totals and vocabulary describe the whole selection, before its page is cut.
-        let board = if board_requested {
-            match view_run::board_of(&self.reads, query.select.parent.as_ref(), &found).await {
-                Ok(board) => Some(board),
-                Err(error) => return memory_declined("recall", error),
-            }
-        } else {
-            None
-        };
-        // **Asked after every pass that drops what the selection found, and before
-        // the window cuts.** What a window leaves out is still selected.
-        // A neighbourhood read counts what stands outside its page and keeps none of it.
-        let nothing_selected = found.is_empty()
-            && uncut.is_empty()
-            && !(near.is_some() && walked_past + walked_left > 0);
-        let (skipped, left_over) = match &deferred_window {
-            Some(window) => {
-                // A board or review queue has no readiness vector to align with its window.
-                match ready.as_mut() {
-                    Some(pass) => {
-                        view_run::cut_to_window(&mut found, &mut [&mut pass.verdicts], window)
-                    }
-                    None => {
-                        view_run::cut_to_window::<view_run::Verdict>(&mut found, &mut [], window)
-                    }
-                }
-            }
-            None => (walked_past, walked_left),
-        };
-        // **The context a reader did not ask for, and the whole point of the
-        // card.** A session that pulls a thing is told who holds what that
-        // gets them in, ranked, without knowing there was anything to ask.
-        let mut hidden_working_on = super::working_on::stale_in(&found, &stale_working_on);
-        hidden_working_on.extend(super::working_on::stale_in(&uncut, &stale_working_on));
-        let mut backing = if args.backing.unwrap_or(false) {
-            view_run::backing_of(&self.reads, &found, &query.masked).await
-        } else {
-            Default::default()
-        };
-        // Set when an object holds fields whose backing the answer does not carry.
-        let mut backing_unserved = false;
-        let mut objects: Vec<_> = found.iter().map(|o| entity_json(&o.entity)).collect();
-        for (o, rendered) in found.iter().zip(&mut objects) {
-            match backing.remove(&o.entity.id) {
-                Some(Err(error)) => return memory_declined("recall", error),
-                Some(Ok(backing)) => {
-                    // **Backing obeys the keys the call kept, exactly
-                    // as the fields do**, and names what it left out.
-                    let wanted = |key: &str| wants_key(narrowing, key);
-                    let mut kept = serde_json::Map::new();
-                    // **A claim's note is shipped once, found by the
-                    // claim that carries it.** A claim that backs
-                    // several keys is one record with one note, and
-                    // repeating it per key spends the answer on words
-                    // the reader already has.
-                    let mut notes = serde_json::Map::new();
-                    let mut left_out = Vec::new();
-                    for (key, from) in &backing {
-                        // Even a hidden backing must not pass for a key without a moment.
-                        let at = match graph::key_written_at(o, key) {
-                            Ok(at) => at,
-                            Err(error) => return memory_declined("recall", error),
-                        };
-                        if !wanted(key) {
-                            left_out.push(key.as_str());
-                            continue;
-                        }
-                        let mut entry = serde_json::json!({
-                            "claim": from.fact.as_str(),
-                            "provenance": from.provenance.as_token(),
-                            "standing": from.standing.as_token(),
-                        });
-                        // **Absent unless an app wrote the claim**, so a
-                        // reader tells "the app recorded this" from "a
-                        // bot said so" in the value's own backing.
-                        if let Some(stamp) = &from.recorded_by {
-                            entry["recorded_by"] = super::wire::recorded_by_json(stamp);
-                        }
-                        // **When the write holding this value was taken in**,
-                        // so an age is read off the claim and never from
-                        // a second key somebody has to keep beside it.
-                        if let Some(at) = at {
-                            entry["written_at"] = serde_json::json!(at.to_string());
-                        }
-                        kept.insert(key.clone(), entry);
-                        // **Absent when the record carries none**,
-                        // never an empty string: a key that was always
-                        // there and always blank reads as a note
-                        // somebody wrote saying nothing.
-                        if let Some(note) = &from.note {
-                            notes
-                                .entry(from.fact.as_str().to_string())
-                                .or_insert_with(|| serde_json::json!(note));
-                        }
-                    }
-                    rendered["fields_backing"] = kept.into();
-                    if !notes.is_empty() {
-                        rendered["fields_backing_notes"] = notes.into();
-                    }
-                    if !left_out.is_empty() && !names_keys(narrowing) {
-                        rendered["fields_backing_left_out"] =
-                            fields_left_out_text(&left_out, narrowing, "backed here").into();
-                    }
-                }
-                // **A value arriving bare must not read as one nobody
-                // stands behind.** The backing is a second read and is
-                // left out unless asked for, so the answer says it
-                // exists and names the call that returns it — an
-                // omission a reader cannot see is the one it will get
-                // wrong. Only where there are values to stand behind.
-                None if !o.fields.is_empty() && !names_keys(narrowing) => {
-                    backing_unserved = true;
-                }
-                None => {}
-            }
-        }
-        // A read that names keys and did not ask for `held` reads none of it.
-        if ships_held {
-            for (object, rendered) in found.iter().zip(&mut objects) {
-                let pointing = match self.reads.referring_to(&object.entity.id) {
-                    Ok(pointing) => pointing,
-                    Err(e) => return memory_declined("recall", e),
-                };
-                let day = as_of.unwrap_or(today);
-                let widen = if query.follow.is_some() {
-                    entitlement::Widen::Never
-                } else {
-                    entitlement::Widen::WhenEmpty
-                };
-                rendered["held"] = held_json(
-                    &entitlement::ranked(&pointing, &object.entity.id, day, &keys, widen),
-                    day,
-                );
-            }
-        }
-        // **Lineage, when the call asked for it.** It is a claim-level question
-        // rather than an object-level one, so it rides beside the objects
-        // rather than inside them.
-        let mut accounts = Accounts::default();
-        let standing_on = match &built_on_address {
-            None => None,
-            Some(source) => {
-                match self.reads.built_on(source) {
-                    Ok(claims) => {
-                        let lineage = serde_json::json!({
-                            "source": source.to_string(),
-                            "count": claims.len(),
-                            // No revision count: lineage is read straight off the
-                            // store rather than through a walk, so there is no
-                            // `fact_revisions` map beside it to look one up in.
-                            "claims": claims
-                                .iter()
-                                .map(|fact| wire::listed_json(fact, today, None, details_asked))
-                                .collect::<Vec<_>>(),
-                        });
-                        accounts.lineage.records(claims.iter(), details_asked);
-                        Some(lineage)
-                    }
-                    Err(e) => match damaged_things_unreadable(&e) {
-                        Some(answer) => {
-                            return Ok(answer);
-                        }
-                        None => return memory_declined("recall", e),
-                    },
-                }
-            }
-        };
-        // 🚨 **A record whose home this call did not select carries no chain,
-        // and the answer says so.** The trace hangs on the one object the
-        // record is filed under, so a caller that selected somebody else gets
-        // an answer with no `record_history` anywhere — which reads as *that
-        // claim has no trace* and is a different statement from *you did not
-        // ask about the thing it is on*.
-        let unreached = match &query.history {
-            Some(graph::History {
-                of: graph::Trace::Record(address),
-                ..
-            }) if !found.iter().any(|object| object.record_history.is_some()) => Some(format!(
-                "no writes of {address} are here: this call selected no object it is filed \
-                     under. Ask again with subject: {} to read them",
-                address.home
-            )),
-            _ => None,
-        };
-        // **A piece of work that bundles lists says how far along each is**, on the
-        // read of that one piece of work. A browse of many carries none, so its cost
-        // stays what it was; a walk from the work is not the one-subject read; and
-        // only work has rows (a list keeps its own `progress`, and a project or
-        // anything else gets none). **Only a read that wants the block works it out**,
-        // so a read that names other keys is not failed by it (rule 130), and a read
-        // of the linked work that fails is the verb's store failure, never rows that
-        // count only the work it could read.
-        let mut bundle_progress: std::collections::HashMap<EntityId, Vec<serde_json::Value>> =
-            std::collections::HashMap::new();
-        if wants_key(narrowing, "progress")
-            && query.follow.is_none()
-            && let Some(children) = subject_children.as_ref()
-        {
-            for object in &found {
-                if object.entity.id == children.parent
-                    && object.entity.id.kind() == Some(EntityKind::WORK)
-                    && object
-                        .children
-                        .as_ref()
-                        .is_some_and(|counts| counts.live > 0)
-                {
-                    let rows = match self.progress_rows(&object.entity.id).await {
-                        Ok(rows) => rows,
-                        Err(e) => return memory_declined("recall", e),
-                    };
-                    if !rows.is_empty() {
-                        bundle_progress.insert(object.entity.id.clone(), rows);
-                    }
-                }
-            }
-        }
-        // **A list says its open entries, in order.** Each is a claim on the
-        // list; the order is the key the server minted when it was placed, and
-        // the state is computed, never stored on the entry. Read for every list
-        // the answer holds, whether or not facts were asked for, because the
-        // entries are what a list is.
-        let mut list_entries: std::collections::HashMap<
-            EntityId,
-            serde_json::Map<String, serde_json::Value>,
-        > = std::collections::HashMap::new();
-        let last_day = found
-            .iter()
-            .filter_map(|object| object.fields.get("covers"))
-            .filter_map(|covers| jojobot_domain::memory::types::period_span(covers.trim()))
-            .map(|(_, to)| to)
-            .max();
-        let mut owed_work =
-            super::list_plan::OwedWork::by(last_day.unwrap_or(jiff::civil::Date::MAX));
-        for object in &found {
-            if object.entity.id.kind() != Some(EntityKind::LIST) {
-                continue;
-            }
-            let Ok(held) = self.reads.recall(&object.entity.id) else {
-                continue;
-            };
-            let setting = jojobot_domain::memory::entries::Setting::of(&object.fields);
-            let seen = jojobot_domain::memory::entries::view(&held, setting);
-            let mut read = serde_json::Map::new();
-            // **A linked entry shows the work's own state beside it**, read now and
-            // stored nowhere: position is not readiness.
-            let counted = jojobot_domain::memory::entries::counted_links(&held, setting);
-            // **Only a block the caller asked for is read**, so a read that names
-            // other keys is not failed by a block it leaves out (rule 130). A
-            // block left unread keeps its key, empty, so the note on what the
-            // read left out still names it.
-            let ticks_asked = args.ticks == Some(true);
-            let wants = |key: &str| list_block_wanted(narrowing, key, ticks_asked);
-            // **A read of the linked work that fails is the verb's store failure**,
-            // never a list that counts only the work it could read (rule 130).
-            let linked = if wants("entries") || wants("progress") {
-                match self.linked_state(&counted).await {
-                    Ok(linked) => linked,
-                    Err(e) => return memory_declined("recall", e),
-                }
-            } else {
-                Default::default()
-            };
-            // **A plan says where its entries went.** A list that covers a period
-            // is a plan, and carrying an entry into another plan is a capture that
-            // names it in `derived_from`; the source reads as carried by the
-            // inbound read of that pointer, never by a flag stored on it.
-            let span = object
-                .fields
-                .get("covers")
-                .and_then(|covers| jojobot_domain::memory::types::period_span(covers.trim()));
-            let mut carried_to: std::collections::HashMap<String, Vec<String>> =
-                std::collections::HashMap::new();
-            if span.is_some() && wants("entries") {
-                for entry in &seen.entries {
-                    let Ok(built) = self.reads.built_on(&entry.fact.address()) else {
-                        continue;
-                    };
-                    let to: Vec<String> = built
-                        .iter()
-                        .filter(|fact| {
-                            fact.status == jojobot_domain::memory::FactStatus::Active
-                                && jojobot_domain::memory::entries::is_entry(fact)
-                        })
-                        .map(|fact| fact.address().to_string())
-                        .collect();
-                    if !to.is_empty() {
-                        carried_to.insert(entry.fact.address().to_string(), to);
-                    }
-                }
-            }
-            let shown: Vec<serde_json::Value> = seen
-                .entries
-                .iter()
-                .map(|entry| {
-                    let mut shown = serde_json::json!({
-                        "address": entry.fact.address().to_string(),
-                        "text": entry.fact.content,
-                        "state": entry.state,
-                    });
-                    if let Some(edge) = &entry.fact.edge {
-                        shown["link"] = super::wire::edge_json(edge);
-                        if let Some(work) = linked.get(&edge.object) {
-                            shown["linked"] = work.as_read();
-                        }
-                    }
-                    if span.is_some() {
-                        if let Some(source) = &entry.fact.derived_from {
-                            shown["carried_from"] = source.to_string().into();
-                        }
-                        if let Some(to) = carried_to.get(&entry.fact.address().to_string()) {
-                            shown["carried_to"] = to.clone().into();
-                        }
-                    }
-                    shown
-                })
-                .collect();
-            read.insert("entries".into(), shown.into());
-            // **What the period holds**, worked out now by the passes the due and
-            // ready views run, and stored nowhere.
-            if let Some((from, to)) = span {
-                let browsing = query.select.kind.is_some() && query.select.subject.is_none();
-                if !wants("plan") {
-                    read.insert("plan".into(), serde_json::Value::Null);
-                } else if browsing && narrowing.is_none() {
-                    read.insert(
-                        "plan".into(),
-                        serde_json::json!({
-                            "how_to_read": "recall this list by subject, or name plan in keys"
-                        }),
-                    );
-                } else {
-                    match self
-                        .plan_of_period(object.fields["covers"].trim(), from, to, &mut owed_work)
-                        .await
-                    {
-                        Ok(plan) => {
-                            read.insert("plan".into(), plan);
-                        }
-                        Err(e) => return memory_declined("recall", e),
-                    }
-                }
-            }
-            // **How far along the work its entries link is**, counted over every
-            // entry that is not dropped, in view or not.
-            if !wants("progress") {
-                if !counted.is_empty() {
-                    read.insert("progress".into(), serde_json::Value::Null);
-                }
-            } else if let Some(progress) = super::list_linked::Progress::of(&counted, &linked) {
-                read.insert("progress".into(), progress.as_read());
-            }
-            // **How far along the list is by its own ticks**, counted from the same
-            // states the entries above show, and not the same as `progress`.
-            // **And the day of the newest tick that stands**, so a list nobody has
-            // touched for a month reads as one. Both come from the one function the
-            // page of a view that lists lists calls.
-            super::list_ticks::TickRead::of(&held, setting).write_into(&mut read);
-            // **What the open view left out is said, with the call that reads it.**
-            if seen.done_left_out + seen.dropped_left_out > 0 {
-                read.insert(
-                    "entries_left_out".into(),
-                    serde_json::json!({
-                        "done": seen.done_left_out,
-                        "dropped": seen.dropped_left_out,
-                        "read_with": "recall this list again with ticks: true; every tick \
-                                      names its entry and the act",
-                    }),
-                );
-            }
-            // **The ticks are their own read**, newest first and in parts, never
-            // part of the default answer: a daily rotation writes a year of them.
-            if args.ticks == Some(true) {
-                let all: Vec<_> = jojobot_domain::memory::entries::active_ticks(&held)
-                    .into_iter()
-                    .rev()
-                    .collect();
-                let from = args
-                    .ticks_offset
-                    .map_or(0, |offset| offset as usize)
-                    .min(all.len());
-                let most = args.history_most.map_or(20, |most| most as usize);
-                let page: Vec<serde_json::Value> = all
-                    .iter()
-                    .skip(from)
-                    .take(most)
-                    .map(|(tick, act)| {
-                        let entry = &tick.fields[jojobot_domain::memory::entries::TICK_ENTRY];
-                        serde_json::json!({
-                            "address": tick.address().to_string(),
-                            "entry": format!("{}#{}", object.entity.id, entry.trim()),
-                            "act": act.as_token(),
-                            "at": tick
-                                .inserted_at
-                                .map_or_else(|| tick.recorded_at.to_string(), |at| at.to_string()),
-                            "session": tick
-                                .fields
-                                .get(jojobot_domain::memory::entries::TICK_SESSION)
-                                .cloned()
-                                .unwrap_or_default(),
-                            "note": tick.content,
-                        })
-                    })
-                    .collect();
-                let after = from + page.len();
-                read.insert("ticks".into(), page.into());
-                read.insert("ticks_total".into(), all.len().into());
-                if after < all.len() {
-                    read.insert(
-                        "ticks_left_out".into(),
-                        serde_json::json!({
-                            "count": all.len() - after,
-                            "read_with": format!(
-                                "recall this list again with ticks: true and ticks_offset: {after}"
-                            ),
-                        }),
-                    );
-                }
-            }
-            list_entries.insert(object.entity.id.clone(), read);
-        }
-        let marks_asked: Vec<String> = {
-            let describing = crate::seed::describing_keys();
-            args.keys
-                .iter()
-                .flatten()
-                .filter(|key| describing.contains(key))
-                .cloned()
-                .collect()
-        };
-        let limit = args.limit.map_or(usize::MAX, |limit| limit as usize);
-        let one_page = found.len() == 1
-            && include.facts
-            && skipped + left_over == 0
-            && !pages_history
-            && list_entries.is_empty()
-            && record_keys.is_none()
-            && ready.is_none()
-            && query.follow.is_none();
-        let mut selected = None;
-        let mut read = None;
-        let mut versions = std::collections::BTreeMap::new();
-        for (idx, (o, rendered)) in found.iter_mut().zip(&mut objects).enumerate() {
-            // **A bot's own room, read without writing.** A capacity refusal
-            // already says how many of a bot's own thoughts aged out
-            // (`MemoryError::RoomFull`); a caller that only reads its own
-            // room — the common case — got told nothing until now, and an aged
-            // thought never stops appearing here (ageing never archives), so
-            // silence would read as "the room has no opinion" rather than
-            // "nobody asked". Computed only for a bot carrying
-            // `THOUGHT_CAPACITY` whose facts were asked for and hold at least
-            // one thought: the touch-moment read this needs, once per
-            // candidate, is the same shape `built_on`/`record_history` already
-            // pay. Any trouble computing it — `Sessions` or `claim_history`
-            // erroring — leaves the object unenriched rather than failing the
-            // read: this is an addition to an ordinary recall, never a
-            // condition of one.
-            let room = if include.facts && o.entity.id.kind() == Some(EntityKind::BOT) {
-                self.count_room_of(&o.entity.id, &o.facts, &o.fields)
-                    .await
-                    .filter(|view| !view.ages_unread && view.count.worth_a_block())
-            } else {
-                None
-            };
-            // Every record has one reason to miss the listing. Status wins over
-            // bookkeeping, which is also how the counts on the read are labelled.
-            let (mut status, mut reviews, mut notes) = (0usize, 0usize, 0usize);
-            o.facts.retain(|fact| {
-                if !graph::lists(wanted_status, fact) {
-                    status += 1;
-                } else if !view_run::visible_fact(fact, marks, true) {
-                    reviews += 1;
-                } else if !view_run::visible_fact(fact, true, marks) {
-                    notes += 1;
-                } else {
-                    return true;
-                }
-                false
-            });
-            o.facts_held = o.facts_held.saturating_sub(status + reviews + notes);
-            if one_page && o.entity.merged_into.is_none() {
-                selected = Some(o.facts.len());
-            }
-            let include = if o.standing_for.is_some() {
-                graph::Include {
-                    facts: true,
-                    ..include
-                }
-            } else {
-                include
-            };
-            let facts = if let Some(n) = selected {
-                &o.facts[offset.min(n)..offset.saturating_add(limit.max(1)).min(n)]
-            } else {
-                &o.facts[..]
-            };
-            if selected.is_some()
-                && caller.is_some()
-                && built_on_address.is_none()
-                && o.entity
-                    .id
-                    .kind()
-                    .is_some_and(|kind| kind != EntityKind::BOT)
-                && !o.entity.id.slug().contains('#')
-            {
-                let named = |key| !names_keys(narrowing) || wants_key(narrowing, key);
-                let entity = &o.entity;
-                let mut aliases = if named("alternateName") {
-                    entity.aliases.clone()
-                } else {
-                    Vec::new()
-                };
-                aliases.extend(entity.folded_names.iter().cloned());
-                read = Some(crate::held::SubjectRead {
-                    names: vec![crate::seen::Shown {
-                        handle: entity.id.to_string(),
-                        kind: entity.id.kind_token().to_string(),
-                        name: entity.name.clone(),
-                        aliases,
-                        parent: entity
-                            .parent
-                            .as_ref()
-                            .filter(|_| named("parent"))
-                            .map(ToString::to_string),
-                    }],
-                    claims: Vec::new(),
-                });
-            }
-            let omitted = accounts.roots.entry(o.entity.id.to_string()).or_default();
-            Listing { include, ..listing }.fill(
-                rendered,
-                o,
-                facts,
-                selected.is_some() && !holds_any(o, &received),
-                read.as_mut(),
-                omitted,
-            );
-            if let Some(board) = &board {
-                rendered["finished"] = board.finished.contains(&o.entity.id).into();
-            }
-            // **A numbered collection says the number its next member takes**, read
-            // for each object that carries `numbers_by`. The largest number held in
-            // the whole subtree, archived members included, plus one: a read, not
-            // an allocation.
-            if o.fields
-                .contains_key(jojobot_domain::memory::numbered::NUMBERS_BY)
-                && let Ok(Some(numbers)) = self.reads.numbering_of(&o.entity.id)
-            {
-                rendered["next_number"] = numbers.next_number.into();
-            }
-            if let Some(rows) = bundle_progress.get(&o.entity.id) {
-                rendered["progress"] = rows.clone().into();
-            }
-            if let Some(read) = list_entries.get(&o.entity.id) {
-                let ticks_asked = args.ticks == Some(true);
-                let mut blocks_left_out: Vec<&str> = Vec::new();
-                for (key, value) in read {
-                    if list_block_wanted(narrowing, key, ticks_asked) {
-                        rendered[key.as_str()] = value.clone();
-                    } else if !blocks_left_out.contains(&list_block_key(key)) {
-                        blocks_left_out.push(list_block_key(key));
-                    }
-                }
-                // **A view that narrowed the blocks says so on the object**,
-                // in the sentence its fields already use.
-                if !blocks_left_out.is_empty() && narrowing.is_some_and(|narrowed| narrowed.by_view)
-                {
-                    let mut left_out: Vec<&str> = o
-                        .fields
-                        .keys()
-                        .map(String::as_str)
-                        .filter(|key| {
-                            !wants_key(narrowing, key)
-                                && !jojobot_domain::memory::review::is_bookkeeping_key(key)
-                        })
-                        .collect();
-                    left_out.extend(blocks_left_out);
-                    rendered["fields_left_out"] =
-                        fields_left_out_text(&left_out, narrowing, "here").into();
-                }
-            }
-            if let Some(thread) = &o.standing_for {
-                rendered[STANDING_DECISION_OF] = thread.as_str().into();
-            }
-            // **A decision another replaced says so, with the new words.**
-            if let Some(replaced) = &o.replaced_by {
-                rendered["replaced_by"] = serde_json::json!({
-                    "handle": replaced.handle.as_str(),
-                    "words": replaced.words,
-                });
-                // **When it was replaced in its turn, the one that stands
-                // now.** Absent when the direct replacer stands.
-                if let Some(standing) = &replaced.standing {
-                    rendered["standing_replacement"] = serde_json::json!({
-                        "handle": standing.handle.as_str(),
-                        "words": standing.words,
-                    });
-                }
-            }
-            if let Some(want) = wanted_status {
-                rendered["facts_status"] = want.as_token().into();
-                if status > 0 {
-                    let other = match want {
-                        jojobot_domain::memory::FactStatus::Active => "archived",
-                        jojobot_domain::memory::FactStatus::Archived => "active",
-                    };
-                    rendered[format!("{other}_left_out")] = serde_json::json!({
-                        "count": status,
-                        "how_to_read": format!(
-                            "recall again with status: \"{other}\" to read them, or \
-                             with no status to read every record"
-                        ),
-                    });
-                }
-            }
-            for (name, count, how) in [
-                (
-                    "review_marks_left_out",
-                    reviews,
-                    "recall again with review_marks: true to list them",
-                ),
-                (
-                    "release_notes_record_left_out",
-                    notes,
-                    "the record of the release notes this bot was told; \
-                          recall again with review_marks: true to list it",
-                ),
-            ] {
-                if count > 0 {
-                    rendered[name] = serde_json::json!({"count":count, "how_to_read":how});
-                }
-            }
-            // **Present, with a null value, on the one object this
-            // cannot measure — never absent.** Absent would read as
-            // "you did not ask", which is a different claim from
-            // "nothing here can say".
-            //
-            // **A thing not yet due says how far off it is** (`due_in_days`),
-            // never a lateness below zero. Only a view that asks about a
-            // later day than the run's own can reach it.
-            if let Some(pass) = &overdue {
-                match pass.by_days.get(&o.entity.id).copied().flatten() {
-                    Some(days) if days < 0 => rendered["due_in_days"] = (-days).into(),
-                    Some(days) => rendered["overdue_by_days"] = days.into(),
-                    None => rendered["overdue_by_days"] = serde_json::Value::Null,
-                }
-            }
-            if let Some(pass) = &ready {
-                crate::memory::ready::render(rendered, &pass.verdicts[idx]);
-            }
-            // **Beside the distance it cannot give**: which keys of the
-            // schedule the thing lacks or holds unreadably. Absent on an
-            // object that has a day.
-            if let Some(pass) = &overdue
-                && let Some(why) = pass.unreadable_because.get(&o.entity.id)
-            {
-                rendered["unreadable_because"] = serde_json::json!({
-                    "lacks": why.lacks,
-                    "will_not_parse": why.will_not_parse,
-                });
-            }
-            // **Whether an elided bot actually has a charter, looked up
-            // separately.** The walk above never read prose for this call —
-            // `include.prose` is false whenever nobody asked for it — so
-            // `object.prose` carries nothing here to answer from, on any object.
-            // A bot's own charter is small enough (unlike the store as a whole)
-            // that reading it once per bot in this read is worth the honesty: the
-            // alternative is a note that cannot tell "there is more" from "there
-            // is nothing".
-            let elided_bot_has_charter = !want_charter
-                && o.entity.id.kind() == Some(EntityKind::BOT)
-                && matches!(
-                    self.reads.scan_entity(&o.entity.id),
-                    Ok(Some(doc)) if !doc.prose.trim().is_empty()
-                );
-            charter_json(
-                rendered,
-                o,
-                want_charter,
-                asked_prose,
-                elided_bot_has_charter,
-            );
-            // **A run's chronology is its prose**, and a run that has
-            // written a beat has some. Marked here, counted once for the
-            // answer by `wire::detail_layers`. A bot's page is its
-            // charter, which says it was left out on the object itself.
-            if !asked_prose
-                && o.entity.id.kind() == Some(EntityKind::SESSION)
-                && o.fields
-                    .get("beats")
-                    .and_then(|beats| beats.parse::<u64>().ok())
-                    .is_some_and(|beats| beats > 0)
-            {
-                omitted.prose += 1;
-            }
-            // **Any other thing's page is its prose**, marked when it
-            // holds some and the caller did not ask for it.
-            record_evidence(
-                o,
-                rendered,
-                &mut versions,
-                omitted,
-                (!asked_prose).then_some(&self.reads),
-            );
-            // **A subject that others sit under says so.** The count is
-            // carried with the native object, or the walk's for a projected
-            // object. The call that lists them is named, because a caller cannot
-            // tell a leaf from a parent without it. No child contents and
-            // no deeper level. Absent when nothing sits under it.
-            if let Some(children) = subject_children
-                .as_ref()
-                .filter(|c| c.parent == o.entity.id)
-                .and_then(|children| {
-                    if o.read_revision.is_some() {
-                        o.children.as_ref()
-                    } else {
-                        Some(children)
-                    }
-                })
-                .filter(|c| c.live + c.archived > 0)
-            {
-                rendered["children"] = serde_json::json!({
-                    "count": children.live,
-                    "archived": children.archived,
-                    "subtree": children.subtree,
-                    "how_to_list": format!(
-                        "recall with parent: \"{}\" lists the {} that stand; the \
-                         archived ones are left out of that list and counted there \
-                         under archived_excluded",
-                        o.entity.id, children.live
-                    ),
-                });
-            }
-            // **The room's own count, and the pointer that needs no
-            // second call.** Nothing here is a new verb: the facts
-            // above already carry the aged thought, this only
-            // names which one, alongside the same total a capacity
-            // refusal already reports.
-            if let Some(view) = room {
-                rendered["room"] = view.block();
-                if let Some(rows) = rendered["facts"].as_array_mut() {
-                    for (fact, raw) in rows.iter_mut().zip(facts) {
-                        if view.count.aged_out.iter().any(|aged| aged.id == raw.id) {
-                            fact["aged_out"] = serde_json::Value::Bool(true);
-                        }
-                    }
-                }
-            }
-            // **A held snooze day says whether it is in force.** The
-            // key stays in the fields after a ran or skipped check-in,
-            // and a reader of the fields alone would take the old day
-            // for a live snooze.
-            if let Some(standing) = attention::snooze_standing(&o.fields) {
-                rendered["snooze"] = serde_json::json!({
-                    "until": standing.until,
-                    "in_force": standing.in_force,
-                });
-            }
-            // **A record that set a `working_on` whose session is gone says
-            // so**, beside the value it still carries as history.
-            if stale_working_on.contains(&o.entity.id)
-                && let Some(rows) = rendered["facts"].as_array_mut()
-            {
-                for (fact, raw) in rows.iter_mut().zip(facts) {
-                    if raw.sets.contains(jojobot_domain::memory::kinds::WORKING_ON) {
-                        fact["working_on_stale"] = serde_json::Value::Bool(true);
-                    }
-                }
-            }
-        }
-        let mut body = serde_json::json!({
-            "count": found.len(),
-            "built_on": standing_on,
-            "record_history_unreached": unreached,
-            // **What the selected things already hold under one key**, when the
-            // call named one. It is a read of the store and never a rule: a
-            // caller picks a value that is in use, or writes one that is not,
-            // and nothing here refuses the second.
-            "values": args.values.as_deref().map(|key| values_json(&found, key, most_values)),
-            // **The day the question was asked about**, and null when it asked
-            // about none. A caller that let jojobot supply today has no other
-            // way to learn which day that was, and an answer about an unnamed
-            // day is one nobody can check.
-            "overdue_as_of": as_of.map(|d| d.to_string()),
-            "overdue_excluded": overdue.as_ref().map(|pass| pass.excluded),
-            // **Why those were left out, by kind, and the call that lists them.**
-            // Absent when nothing was left out. The groups add up to the count.
-            "overdue_excluded_because": overdue.as_ref().and_then(|pass| left_out::overdue_excluded_because(&pass.excluded_because)),
-            // **How many pieces of work the ready question left out, and the
-            // call that says why.** Absent when no readiness was asked, and
-            // when nothing was left out.
-            // **One line beside the ready list**, on the ready view and nowhere
-            // else: what ready means, and the argument that narrows it.
-            "ready_note": readiness_asked.map(left_out::ready_note),
-            "ready_left_out": ready.as_ref().and_then(|pass| left_out::ready_left_out(pass.left_out, readiness_asked)),
-            // **The day, the window and the clock this read used**, and null
-            // when it asked about no day. A caller that let jojobot supply
-            // today has no other way to learn which day that was.
-            "near_day": near.map(|n| n.day.to_string()),
-            "near_within_days": near.map(|n| n.within_days),
-            "near_clock": near.map(|n| match n.clock {
-                graph::Clock::RecordedOn => "recorded_on",
-                graph::Clock::TakenIn => "taken_in",
-                graph::Clock::HappenedAt => "happened_at",
-            }),
-            // 🚨 **How many records this clock could not place.**
-            //
-            // Empty and could-not-look are the same empty answer without this.
-            // A record written before the taken-in stamp existed carries none,
-            // so a read on that clock reaches nothing and would otherwise
-            // report a day with nothing around it.
-            "near_unplaced": near.map(|_| unplaced),
-            // **What this selection matched and did not hand over, because it
-            // belongs to another identity.**
-            //
-            // 🚨 **Withheld and absent are the same empty list without this.** A
-            // session searching its own past and getting nothing back reads it
-            // as "there is nothing" rather than "you were not allowed", and
-            // acts on the first.
-            //
-            // **A total, never a breakdown.** How many is work status, which a
-            // colleague may see; which identity holds them is a directory of
-            // who is busy, and the caller named no handle to earn it.
-            "withheld": withheld,
-            // 🚨 **How many this browse matched and archival took out** — the
-            // same field, the same meaning, as `list_entities`'s own count.
-            // A browse naming no handle drops archived entities exactly as
-            // `list_entities` does; without this a caller cannot tell "only
-            // two exist" from "one was hidden".
-            "archived_excluded": archived_excluded,
-            // **And how many it left out because they were folded into another
-            // thing**, apart from the archived ones: the handle still answers,
-            // naming where it went, but a browse does not offer it.
-            "merged_excluded": merged_excluded,
-            // **Whether the candidates of a type named alone were cut short**: never,
-            // and `null` for a call that asked none.
-            "candidates_capped": candidates_capped,
-        });
-        body["objects"] = objects.into();
-        let mut read_layers = Vec::new();
-        let note = |name, body| Layer::new(name, Kind::Note, Tier::Medium, "recall", body);
-        if !unreadable.is_empty() {
-            read_layers.push(Layer::core(
-                "unreadable",
-                unreadable_things_json(&unreadable),
-            ));
-        }
-        if let Some(board) = board {
-            read_layers.push(Layer::core(
-                "board",
-                serde_json::to_value(board).expect("board metadata serializes"),
-            ));
-        }
-        if readiness_asked.is_some()
-            && let Some(root) = query.select.subject.as_ref()
-        {
-            match crate::memory::needs::block_of(&self.reads, root).await {
-                Ok(Some(block)) => body["dependencies"] = block,
-                Ok(None) => {}
-                Err(e) => return memory_declined("recall", e),
-            }
-        }
-        if !hidden_working_on.is_empty() && wants_key(narrowing, "working_on") {
-            read_layers.push(note(
-                "working_on_note",
-                super::working_on::hidden_note(&hidden_working_on).into(),
-            ));
-        }
-        // **What a read that names keys left out is said here, once**, not on
-        // every row; the argument that returns each is named beside it.
-        if names_keys(narrowing)
-            && let Some(narrowing) = narrowing
-        {
-            let mut held = Held::default();
-            held_by(&found, narrowing, &mut held);
-            held_by(&uncut, narrowing, &mut held);
-            // **A list's blocks are narrowed by the same keys**, so the note names
-            // the ones this read left out beside the fields it left out.
-            let ticks_asked = args.ticks == Some(true);
-            for read in list_entries.values() {
-                for key in read.keys() {
-                    if !list_block_wanted(Some(narrowing), key, ticks_asked) {
-                        held.left_out_keys.insert(list_block_key(key).to_string());
-                    }
-                }
-            }
-            let identity_left_out: Vec<&str> = IDENTITY
-                .into_iter()
-                .filter(|key| !narrowing.wants(key))
-                .collect();
-            read_layers.push(Layer::core(
-                "narrowed",
-                narrowed_note(
-                    narrowing.keys,
-                    if nothing_selected {
-                        &[]
-                    } else {
-                        &identity_left_out
-                    },
-                    &held.left_out_keys,
-                    !include.facts && held.any_record,
-                    !ships_held,
-                    !args.backing.unwrap_or(false) && held.any_field,
-                ),
-            ));
-        }
-        // **An empty selection names what it looked through.** A filter that
-        // matched nothing and a store with nothing look the same to a caller,
-        // and a caller acts on "nothing among these" as if it were "nothing".
-        // Added only to an answer that returned nothing; one that holds
-        // something carries no extra bytes.
-        if nothing_selected {
-            let mut looked: Vec<String> = Vec::new();
-            if let Some(view) = args.view.as_deref() {
-                looked.push(format!("the view {view}"));
-            }
-            if let Some(kind) = args.kind.as_deref() {
-                looked.push(format!("kind {kind}"));
-            }
-            if let Some(declared) = args.answers_type.as_deref() {
-                looked.push(format!("things answering type {declared}"));
-            }
-            // **The KEYS the call filtered on, never the values it sent**: the
-            // caller knows what it asked for, and the line is the population.
-            for filter in args.fields.iter().flatten() {
-                looked.push(format!("key {}", filter.key.as_deref().unwrap_or("any")));
-            }
-            if let Some(day) = as_of {
-                looked.push(format!("owed as of {day}"));
-            }
-            if let Some(near) = near {
-                looked.push(format!("near {}", near.day));
-            }
-            if let Some(subject) = args.subject.as_deref() {
-                looked.push(format!("subject {subject}"));
-            }
-            // **The arguments that narrow by name, never the values sent**, as the
-            // key filters above: a `where`, a `parent` and a `follow`
-            // each leave nothing, and a caller needs to know which one.
-            if args.expression.is_some() {
-                looked.push("a where expression".to_string());
-            }
-            if let Some(parent) = args.parent.as_deref() {
-                looked.push(format!("parent {parent}"));
-            }
-            if args.follow.is_some() {
-                looked.push("a follow walk".to_string());
-            }
-            // **How many entities were looked at**: those of the kind named, or
-            // every one, archived ones aside. A store that cannot be read says
-            // so rather than naming a count it did not take.
-            let population = match self.reads.list_entities(query.select.kind) {
-                Ok(held) => format!("{} entities", held.iter().filter(|e| e.browsable()).count()),
-                Err(_) => "an unreadable number of entities".to_string(),
-            };
-            let looked = if looked.is_empty() {
-                format!("{population}, no filter")
-            } else {
-                format!("{population}, narrowed by {}", looked.join(", "))
-            };
-            let mut left_out = vec![format!("archived entities ({archived_excluded})")];
-            if merged_excluded > 0 {
-                left_out.push(format!("{merged_excluded} merged into another entity"));
-            }
-            if withheld > 0 {
-                left_out.push(if caller.is_none() && wants_usage {
-                    format!("{withheld} weeks, because no sid was passed")
-                } else {
-                    format!("{withheld} owned by another identity")
-                });
-            }
-            if own_runs_excluded > 0 {
-                left_out.push(format!(
-                    "{own_runs_excluded} of your own runs, which the filters do not match"
-                ));
-            }
-            read_layers.push(Layer::core(
-                "searched",
-                crate::answer::population_line(
-                    &looked,
-                    &left_out,
-                    "drop a filter, or call search with the words a record would use",
-                )
-                .into(),
-            ));
-        }
-        // **A filter on the thing that selected nothing says the other scope
-        // exists.** A key a claim holds as one of its own `fields` is held by no
-        // thing, so the default scope cannot find it, and the empty answer read as
-        // the data being absent. Told only to an empty answer that carried a
-        // key filter asked of the thing.
-        if nothing_selected
-            && args
-                .fields
-                .iter()
-                .flatten()
-                .any(|filter| filter.scope.as_deref() != Some("record"))
-        {
-            read_layers.push(note(
-                "scope_note",
-                "a key filter asks what the THING holds, and a key a claim holds as one \
-                 of its own `fields` is held by no thing: to find a claim by it, ask again with \
-                 `scope: record`"
-                    .into(),
-            ));
-        }
-        if own_runs_excluded > 0 {
-            read_layers.push(Layer::core("own_runs_excluded", own_runs_excluded.into()));
-        }
-        // **An answer that holds something and left something out says how to
-        // get it.** The counts say that archived or merged-away entities are
-        // missing; only an empty answer carried the way to them above. Added
-        // only when a count is above zero, so an answer that left nothing out
-        // carries no extra bytes.
-        if !nothing_selected && (archived_excluded > 0 || merged_excluded > 0) {
-            let mut routes: Vec<String> = Vec::new();
-            if archived_excluded > 0 {
-                routes.push(format!(
-                    "{archived_excluded} archived left out of this browse: recall the handle of \
-                     one to read it whole, an archived entity answers by its own handle"
-                ));
-            }
-            if merged_excluded > 0 {
-                routes.push(format!(
-                    "{merged_excluded} merged into another thing left out: recall the handle of \
-                     one and merged_into names where it went"
-                ));
-            }
-            read_layers.push(note("excluded_note", routes.join("; ").into()));
-        }
-        // **A call naming no kind judges each object by its own kind's
-        // declaration**, so an object whose kind does not license a comparison
-        // is not matched. Never a silent shrink: the answer counts what it
-        // lost by kind and says what to declare.
-        if !unlicensed.is_empty() {
-            read_layers.push(Layer::core(
-                "left_out_unlicensed",
-                unlicensed
-                    .iter()
-                    .map(|u| {
-                        serde_json::json!({
-                            "kind": u.kind,
-                            "count": u.count,
-                            "because": u.because,
-                        })
-                    })
-                    .collect::<Vec<_>>()
-                    .into(),
-            ));
-        }
-        // **An ordering that read a key as text although its values parse as
-        // numbers or dates owes the caller the line saying so**: ten sorts before
-        // two as text, and nothing else in the answer would show the key was
-        // never declared.
-        if let (Some(asked), Some(ordered)) = (query.select.order.as_ref(), ordered)
-            && ordered.read_as_text_though_it_looks_otherwise
-        {
-            read_layers.push(note(
-                "order_note",
-                format!(
-                    "'{}' was ordered as text, so 10 comes before 2: no type declares it a number \
-                 or a date. Declare one with declare_type to order it as one",
-                    asked.key.trim()
-                )
-                .into(),
-            ));
-        }
-        // **A thread's archived decisions are named, not shown.** The decisions in
-        // front are the standing ones; one that was replaced is archived with its
-        // reason and still answers by its own handle.
-        if !decisions_archived.is_empty() {
-            let mut archived = serde_json::json!({
-                "handles": decisions_archived.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
-                "how_to_proceed": "recall one of these handles to read it, with the reason it \
-                                   was archived",
-            });
-            // **A replaced decision is counted as replaced and leads to the one that
-            // replaced it.**
-            if !decisions_replaced.is_empty() {
-                archived["replaced"] = serde_json::json!({
-                    "count": decisions_replaced.len(),
-                    "by": decisions_replaced
-                        .iter()
-                        .map(|(old, new)| (old.as_str().to_string(), new.as_str().into()))
-                        .collect::<serde_json::Map<String, serde_json::Value>>(),
-                });
-            }
-            read_layers.push(Layer::core("decisions_archived", archived));
-        }
-        // Said as notes of the composed answer, after the data, so the budget
-        // ranks them.
-        let displaced_layers: Vec<crate::answer::compose::Layer> = type_displaced
+        // Said after the data, so the budget ranks them.
+        let displaced: Vec<Layer> = type_displaced
             .iter()
             .enumerate()
             .flat_map(|(at, (wanted, displaced))| {
@@ -3690,451 +1296,104 @@ impl Jojobot {
                     ["type_displaced_answers", "type_displaced_fits"][at.min(1)],
                     wanted,
                     displaced.as_ref(),
-                    crate::answer::compose::Tier::Medium,
-                    "recall",
-                )
-            })
-            .collect();
-        // 🚨 **An answer that selected nothing under a type says what the type
-        // is.** The boot names the shipped types and nothing about their keys,
-        // so a session that asks for one it has never written finds out what
-        // to write from the empty answer or from nowhere: a zero count that
-        // named no key sent a run away without the spelling of a single one,
-        // and what it wrote instead was unreachable by the keys the store asks
-        // by. The same declaration `declare_type` answers with, so the
-        // spelling read here is the spelling to write.
-        //
-        // `answers_type` selects the objects, so it is asked when none came
-        // back. `fits_type` narrows what a walk reaches, so it is asked when
-        // the walk reached nothing.
-        let nothing_reached = found
-            .iter()
-            .chain(&uncut)
-            .all(|object| object.connected.is_empty());
-        // **Kept for the answer.** Both resolved declarations live in the
-        // query, and an answer that selects nothing under them has to be
-        // able to say what they are.
-        let asked_answers = &query.select.answers_type;
-        let asked_fits = query
-            .follow
-            .as_ref()
-            .and_then(|walk| walk.fits_type.as_ref());
-        let described: Vec<&DeclaredType> = asked_answers
-            .iter()
-            .filter(|_| nothing_selected)
-            .chain(asked_fits.filter(|_| nothing_reached))
-            .collect();
-        if !described.is_empty() {
-            read_layers.push(Layer::core(
-                "type_keys",
-                serde_json::Value::Array(
-                    described
-                        .into_iter()
-                        .map(crate::memory::wire::declared_type_json)
-                        .collect(),
-                ),
-            ));
-        }
-        // **The first empty read of a type the software ships says that reading
-        // again finds nothing, and where to keep what the session worked out.**
-        // Shared with `search`, so the ledger row is spent once across both.
-        let mut empty_type_layers = Vec::new();
-        if nothing_selected && let Some(declared) = asked_answers.as_ref() {
-            let select = &query.select;
-            let only_narrowing = select.subject.is_none()
-                && select.kind.is_none()
-                && select.parent.is_none()
-                && select.fields.is_empty()
-                && select.near.is_none()
-                && as_of.is_none();
-            empty_type_layers = crate::teaching::empty_answers_type_layers(
-                declared,
-                caller.as_ref(),
-                only_narrowing,
-            );
-        }
-        // **A caller with no identity owns no run, and the count above is all
-        // it can see of them.** Say how to read its own, because "withheld" on
-        // its own does not.
-        if caller.is_none() && (wants_sessions || wants_usage) {
-            read_layers.push(note(
-                "withheld_note",
-                serde_json::json!(no_sid_note(if wants_sessions { "run" } else { "week" })),
-            ));
-        }
-        if !marks_asked.is_empty() {
-            read_layers.push(note("keys_note",
-                serde_json::json!(format!(
-                    "{} describe their own claim and never fold onto the thing, so no object carries \
-                 them under fields. Their values live on the claim: recall again with facts: \
-                 true to read them there, or filter with a fields entry whose scope is record.",
-                    marks_asked
-                        .iter()
-                        .map(|key| format!("`{key}`"))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                )),
-            ));
-        }
-        // **Reading its own charter is what ends the notice that it changed.** A
-        // session of the bot that was handed the charter in this answer has it,
-        // whether it asked for `charter` or for the page, which carries the same
-        // text.
-        let charter_read_at = if let Some(asking) = &caller
-            && body["objects"].as_array().is_some_and(|objects| {
-                objects.iter().any(|object| {
-                    object["id"] == asking.bot.as_str()
-                        && (object["charter_elided"] == false || object["prose"].is_string())
-                })
-            }) {
-            Some(self.clock().now())
-        } else {
-            None
-        };
-        // Primary teachings count against the read ceiling, so the writer
-        // filters their domains before fitting the native answer.
-        let mut primary = Vec::<crate::answer::compose::Layer>::new();
-        let active = || match found.as_slice() {
-            [one] if selected.is_some() && one.connected.is_empty() => one
-                .facts
-                .iter()
-                .any(|fact| fact.status == jojobot_domain::memory::FactStatus::Active),
-            _ => returns_an_active_claim(&body),
-        };
-        if caller.is_some() && active() {
-            primary.push(
-                crate::answer::teaching_layer(
-                    "claims_note",
-                    crate::answer::compose::Tier::Medium,
-                    "recall",
-                    crate::teaching::CLAIMS_TEACHING,
-                )
-                .taught_once(crate::teaching::CLAIMS_DOMAIN),
-            );
-        }
-        // A broad read can teach only an example backed by its own keys.
-        if caller.is_some()
-            && a_whole_read
-            && let Some(kind) = args.kind.as_deref()
-            && let Some(count) = body["count"]
-                .as_u64()
-                .map(|count| count as usize)
-                .filter(|count| *count >= crate::teaching::WHERE_ON_A_BROAD_READ_MIN)
-            && let Some((key, value)) = body["objects"]
-                .as_array()
-                .and_then(|objects| crate::teaching::where_example(objects))
-        {
-            primary.push(
-                crate::answer::teaching_layer(
-                    "where_note",
-                    crate::answer::compose::Tier::Medium,
-                    "recall",
-                    &crate::teaching::where_on_a_broad_read_teaching(kind, count, &key, &value),
-                )
-                .taught_once(crate::teaching::where_on_a_broad_read_domain(kind)),
-            );
-        }
-        primary.extend(empty_type_layers);
-        backing_unserved |= !args.backing.unwrap_or(false)
-            && !names_keys(narrowing)
-            && uncut.iter().any(|object| !object.fields.is_empty());
-        if backing_unserved {
-            primary.push(
-                Layer::new(
-                    "fields_backing_note",
-                    Kind::Note,
                     Tier::Medium,
                     "recall",
-                    crate::teaching::FIELDS_BACKING_TEACHING.into(),
                 )
-                .taught_once(crate::teaching::FIELDS_BACKING_DOMAIN)
-                .outside_the_budget(),
-            );
-        }
-        // **The notes ride the composed answer after the data**, so at the edge
-        // of the ceiling a teaching gives way before a record does.
-        let read_names: std::collections::BTreeSet<_> =
-            read_layers.iter().map(|layer| layer.name).collect();
-        let mut notes: Vec<_> = read_layers
-            .into_iter()
-            .chain(primary)
-            .chain(displaced_layers)
-            .collect();
-        let mut held_notes: Vec<crate::answer::compose::ConditionalNote> = if ships_held {
-            held_notes(query.follow.is_some()).into()
-        } else {
-            Vec::new()
-        };
-        // The ledger is asked about a domain only when the answer names it
-        // before the fit, and the notes join the answer inside the fit.
-        let held_domains: Vec<String> = held_notes
-            .iter()
-            .flat_map(|note| note.layer.teaching_domains())
-            .map(str::to_string)
-            .collect();
-        if selected.is_some() {
-            let mut omitted = accounts.roots.values().next().expect("one subject").clone();
-            omitted.add(&accounts.lineage);
-            omitted.write(body.as_object_mut().expect("a recall body"));
-            let objects = body["objects"].as_array().expect("a subject");
-            notes.extend(
-                held_notes
-                    .drain(..)
-                    .filter(|note| (note.trigger)(objects))
-                    .map(|note| note.layer),
-            );
-        }
-        let setting = self.call_budget(caller.as_ref());
-        let traced = args.history.as_deref().map(str::trim).map(str::to_string);
-        if let (Some(_), None, None) = (&args.subject, &args.view, &query.follow)
-            && let [one] = found.as_slice()
-        {
-            match self.search.related(&one.entity.id).await {
-                Ok(related) if !related.is_empty() => {
-                    if let Some(read) = &mut read {
-                        read.names.extend(related.iter().filter_map(|item| {
-                            Some(crate::seen::Shown {
-                                handle: item.id.to_string(),
-                                kind: item.id.kind()?.as_token().to_string(),
-                                name: item.name.clone()?,
-                                aliases: Vec::new(),
-                                parent: None,
-                            })
-                        }));
-                    }
-                    body["related"] = related
-                        .iter()
-                        .map(|e| serde_json::json!({"id": e.id, "name": e.name}))
-                        .collect();
-                }
-                Ok(_) => {}
-                // A hint never refuses an answer the State can give.
-                Err(e) => tracing::warn!(error = %e, "related is left out of a recall"),
-            }
-        }
-        let accounts = std::sync::Arc::new(accounts);
-        let window = Window {
-            offset: if pages_history { 0 } else { offset },
-            limit,
-            selected,
-            skipped,
-            left_over,
-        };
-        let mut answer = Answer::new(body, notes).with_fit(move |answer, budget, taught| {
-            let mut setting = setting;
-            setting.budget = budget;
-            crate::settings::CALL_BUDGET.sync_scope(setting, || {
-                // History is priced before the subject cut. Each later
-                // measurement and the final answer use their own exact prefix.
-                let kept = std::cell::Cell::new(usize::MAX);
-                let frame = |mut body: Value, page: Option<Layer>, reserve: bool| {
-                    let mut layers = answer.layers().to_vec();
-                    if reserve {
-                        for layer in &mut layers {
-                            layer.outside_budget |= read_names.contains(layer.name);
-                        }
-                    }
-                    if let Some(page) = page {
-                        layers.push(page);
-                        return answer.reframe(body, layers).with_notes(held_notes.clone());
-                    }
-                    if let Some(rows) = body["objects"].as_array() {
-                        layers.extend(
-                            held_notes
-                                .iter()
-                                .filter(|note| (note.trigger)(rows))
-                                .map(|note| note.layer.clone()),
-                        );
-                        if selected.is_none() {
-                            accounts
-                                .for_rows(rows.iter())
-                                .write(body.as_object_mut().unwrap());
-                        }
-                    }
-                    let mut native = answer.reframe(body, layers);
-                    native.marks.kept = kept.get();
-                    native
-                };
-                // Read disclosures reserve room before teaching competes for it.
-                let measure = |trial: &Value| {
-                    let native = frame(trial.clone(), None, true);
-                    let composed = crate::answer::compose::compose(&native, budget, taught);
-                    composed
-                        .over_budget
-                        .unwrap_or_else(|| crate::answer::served_len(&composed.served))
-                };
-                let mut body = answer.core();
-                if selected.is_none() {
-                    crate::memory::ready::fit_under_ceiling(&mut body, &measure);
-                }
-                if let Some(traced) = traced.as_deref() {
-                    fit_run_histories(&mut body, traced, pages_history.then_some(offset), &measure);
-                }
-                let page = window.fit(&mut body, accounts.clone(), &kept, &measure);
-                frame(body, page, false)
             })
-        });
-        answer = answer.with_gated_layers(held_domains, |_| Vec::new());
-        answer.marks.read = read.map(std::sync::Arc::new);
-        answer.charter_read_at = charter_read_at;
-        answer.marks.versions = versions;
-        Ok(answer)
-    }
-
-    /// **Takes the holder, its moment and its agent off a role whose holder run reads
-    /// abandoned.** The store keeps them until the next claim or wrap writes over them; a
-    /// read does not serve a claim nobody holds. A holder that cannot be read keeps the role.
-    fn serve_quiet_roles_as_free(
-        &self,
-        objects: &mut [graph::Object],
-        stated: Option<jiff::civil::Date>,
-    ) {
-        use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, SessionState};
-        let now = self.clock().now();
-        for object in objects {
-            if object.entity.kind == EntityKind::ROLE
-                && let Some(holder) = object.fields.get(ROLE_HOLDER)
-                && let Ok(Some((run, _))) = self.session_log.named(holder)
-                && run.read_state(now, stated) == SessionState::Abandoned
-            {
-                for key in [ROLE_HOLDER, ROLE_CLAIMED_AT, "agent"] {
-                    object.fields.remove(key);
-                }
-            }
-            self.serve_quiet_roles_as_free(&mut object.connected, stated);
+            .collect();
+        // **The whole answer reads this one moment.**
+        let now = self
+            .reads
+            .moment(self.clock().now(), caller.as_ref().and_then(|c| c.day));
+        let now = match now {
+            Ok(now) => now,
+            Err(error) => return memory_declined("recall", error),
+        };
+        let select = &query.select;
+        let named = select.subject.as_ref().map(|name| now.thing(name));
+        let show = show::Show {
+            now: &now,
+            args: &args,
+            asker: asked_by.as_ref(),
+            select,
+            include: query.include,
+            keys: args.keys.as_deref().map(|keys| KeyNarrowing {
+                keys,
+                by_view: keys_from_view,
+            }),
+            named: named
+                .as_ref()
+                .and_then(|thing| Some(&thing.as_ref().ok()?.object)),
+            follow: query.follow.as_ref(),
+            trace: query.history.as_ref(),
+            source: built_on_address.as_ref(),
+            passes: &passes,
+            late_from: late_from.or(passes.owed_on),
+            finished: args
+                .view
+                .as_deref()
+                .is_some_and(|view| view_handle(view).as_str() == "view:board"),
+            links: &keys,
+            today,
+            day: passes.owed_on.unwrap_or(today),
+            frame: DayFrame {
+                clock: *self.clock(),
+                zone: &day_zone,
+            },
+        };
+        let known = query
+            .validate()
+            .and_then(|()| graph::check_declared(&now.kind_set(), &query, now.declared()))
+            .and_then(|()| {
+                query
+                    .follow
+                    .iter()
+                    .try_for_each(|follow| now.know_the_walk(follow))
+            });
+        let of_runs = select
+            .kind
+            .or(select.subject.as_ref().and_then(EntityId::kind));
+        if known.is_ok() && of_runs.is_some_and(EntityKind::is_projected) {
+            return self.recall_runs(&show, displaced, caller.as_ref());
         }
-    }
-
-    /// **The one targeted read per wanted run.** `objects` already answered
-    /// `resolve`'s owner check — every session object left in it is one the
-    /// caller may read — so what is left is reading it whole. Recurses into
-    /// `connected` exactly as `fill_history`/`fill_revision_counts` do, on
-    /// the same reasoning: a walk can reach a session by more than one hop.
-    ///
-    /// `Some(refused)` on the first read that fails; the caller returns it
-    /// unchanged. `None` once every session object in the tree carries its
-    /// real prose. `caller_sid` is this CALL's own handle, never a
-    /// session's — `session_declined`'s own doc names why.
-    ///
-    /// The return type is named ([`FillSessionProseFuture`]) rather than
-    /// spelled out, the same fix clippy's own `type_complexity` lint asks
-    /// for on this exact recursive-boxed-future shape.
-    fn fill_session_prose<'a>(
-        &'a self,
-        objects: &'a mut [graph::Object],
-        caller_sid: &'a str,
-    ) -> FillSessionProseFuture<'a> {
-        Box::pin(async move {
-            for object in objects {
-                if object.entity.kind == EntityKind::SESSION
-                    && let Some(prose) = &object.prose
-                {
-                    // **Only ever empty here.** `session::projected_summary`
-                    // never sets anything else, and nothing else can have
-                    // set `Some` on a session object — a non-empty value
-                    // would mean this ran twice, which the loop shape
-                    // cannot do.
-                    debug_assert!(prose.is_empty());
-                    let id =
-                        jojobot_domain::session::SessionId(object.entity.id.slug().to_string());
-                    match self.session_log.served(&id) {
-                        Ok((run, owner)) => {
-                            object.prose =
-                                Some(jojobot_domain::session::projected(&run, &owner).prose);
-                        }
-                        Err(e) => return Some(session_declined_for(e, &id, caller_sid)),
-                    }
-                }
-                if let Some(refused) = self
-                    .fill_session_prose(&mut object.connected, caller_sid)
-                    .await
-                {
-                    return Some(refused);
-                }
+        if let (Some(name), Ok(()), None, false) =
+            (&select.subject, &known, passes.owed_on, passes.unreviewed)
+        {
+            return self.recall_one(&show, name, displaced).await;
+        }
+        let held = caller.as_ref().filter(|_| args.reship != Some(true));
+        let held = held
+            .map(|caller| self.registry.held_by(caller.sid.as_str()))
+            .unwrap_or_default();
+        let holds = held.into_iter().filter_map(|(what, _)| match what {
+            crate::seen::Held::Entity(name) => Some(name),
+            _ => None,
+        });
+        let picked = known.and_then(|()| match &select.subject {
+            Some(name) => Ok(now.just(&now.thing(name)?)),
+            None => now.pick(select),
+        });
+        match picked.and_then(|picked| show.kept(picked, &holds.collect())) {
+            Ok(mut parts) => {
+                parts.layers.extend(displaced);
+                Ok(self.answered(&show, parts))
             }
-            None
-        })
-    }
-
-    /// **The history of a run the call named a field or the journal of.** A run
-    /// is not in the memory store, so the walk leaves it unfilled and the
-    /// session port is asked here, once for each run in the answer. `field` is
-    /// the name `history` took.
-    fn fill_run_history<'a>(
-        &'a self,
-        objects: &'a mut [graph::Object],
-        field: &'a str,
-        most: usize,
-        skip: usize,
-        caller_sid: &'a str,
-    ) -> FillSessionProseFuture<'a> {
-        Box::pin(async move {
-            use jojobot_domain::session::history::{JOURNAL, trace_field, trace_journal};
-            for object in objects {
-                if object.entity.kind == EntityKind::SESSION {
-                    // **A part of no changes reads nothing**, and the pointer it
-                    // would leave names the same offset, so a caller that followed it
-                    // would be sent back to the call it made.
-                    if most == 0 {
-                        return Some(memory_declined(
-                            "recall",
-                            MemoryError::InvalidQuery(
-                                "history_most is how many changes or wordings of a run's \
-                                 history one part holds, and 0 holds none, so it reads \
-                                 nothing and never moves on. Send 1 or more, or leave \
-                                 history_most off for the newest part"
-                                    .into(),
-                            ),
-                        ));
-                    }
-                    let id =
-                        jojobot_domain::session::SessionId(object.entity.id.slug().to_string());
-                    let read = self.session_log.ask(|view| {
-                        use jojobot_domain::log::sessions as reads;
-                        let run = reads::session_by_card(
-                            view.sessions,
-                            &jojobot_domain::log::SessionCardId(id.as_str().to_string()),
-                        )?;
-                        if field == JOURNAL {
-                            let mut entries = Vec::with_capacity(run.entries.len());
-                            for entry in &run.entries {
-                                let mut wordings =
-                                    reads::journal_history(view.sessions, &run.run, &entry.id)?;
-                                for wording in &mut wordings {
-                                    wording.text = jojobot_domain::session::mention::rendered_in(
-                                        view.claims,
-                                        &wording.text,
-                                    );
-                                }
-                                entries.push((entry.id.clone(), wordings));
-                            }
-                            let (entries, total) = trace_journal(entries, most, skip);
-                            Ok(graph::RunHistory::Journal { entries, total })
-                        } else {
-                            let changes = reads::session_history(view.sessions, &run.run)?;
-                            let (changes, total) = trace_field(field, &changes, most, skip);
-                            Ok(graph::RunHistory::Field {
-                                field: field.to_string(),
-                                changes,
-                                total,
-                            })
-                        }
-                    });
-                    let traced = match read {
-                        Ok(traced) => traced,
-                        Err(e) => return Some(session_declined_for(e, &id, caller_sid)),
-                    };
-                    object.run_history = Some(traced);
-                }
-                if let Some(refused) = self
-                    .fill_run_history(&mut object.connected, field, most, 0, caller_sid)
-                    .await
+            Err(damage) => match (damaged_things_unreadable(&damage), &args.view, damage) {
+                (Some(answer), ..) => Ok(answer),
+                (None, Some(view), MemoryError::InvalidQuery(words))
+                    if where_is_the_views && args.expression.is_some() =>
                 {
-                    return Some(refused);
+                    memory_declined(
+                        "recall",
+                        MemoryError::InvalidQuery(format!(
+                            "the view '{view}' asks a question that cannot run: {words}. Send a where \
+                         or a scope of your own beside the view, and it takes the place of the view's"
+                        )),
+                    )
                 }
-            }
-            None
-        })
+                (None, _, damage) => memory_declined("recall", damage),
+            },
+        }
     }
 }
 
@@ -4363,14 +1622,22 @@ fn records_answer(
     offset: usize,
 ) -> crate::answer::compose::Answer {
     let total = answered.len();
-    let page = page(
-        "records",
-        answered.into_iter().skip(offset),
+    let page = Page {
+        items: answered
+            .into_iter()
+            .skip(offset)
+            .map(PageItem::new)
+            .collect(),
+        what: "records",
         offset,
-        usize::MAX,
+        limit: usize::MAX,
         total,
-    );
-    let records = counted(page).with_frame(move |fields, rows| {
+        not_shown: "not_shown",
+        by_id: None,
+    };
+    let records =
+        Layer::items("records", Kind::Core, Tier::High, "recall", page).with_count("count");
+    let records = records.with_frame(move |fields, rows| {
         omitted
             .iter()
             .skip(offset)
@@ -4383,9 +1650,6 @@ fn records_answer(
 
 mod refusal;
 use refusal::no_such_view;
-mod run_history;
-use run_history::{fit_run_histories, run_history_json};
-mod entity_history;
 #[cfg(test)]
 mod prose_unread;
 #[cfg(test)]
@@ -4394,7 +1658,6 @@ mod routed;
 mod story_only;
 #[cfg(test)]
 mod tests;
-use entity_history::{entity_history_json, history_json, put_record_history};
 pub(crate) mod usage;
 
 /// **What a caller with no identity is told about the runs or weeks it was
@@ -4407,7 +1670,12 @@ fn no_sid_note(thing: &str) -> String {
     )
 }
 
+mod many;
+mod one;
 mod question;
+mod runs;
+mod show;
+mod trail;
 
 #[cfg(test)]
 mod surface_tests;

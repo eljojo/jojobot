@@ -19,11 +19,15 @@ fn read_run(
 
 /// Host a run by an agent, as a boot that named one would.
 async fn host_run(jojobot: &Jojobot, run: &jojobot_domain::log::sessions::Run, agent: &str) {
-    jojobot
-        .session_log
-        .agent(&run.run, agent.to_string(), jiff::Timestamp::now())
-        .await
-        .expect("the run is hosted by the agent");
+    let (run, agent, at) = (run.run.clone(), agent.to_string(), jiff::Timestamp::now());
+    on_a_turn(jojobot, move |turn| {
+        let hosted =
+            |runs: &_| jojobot_domain::log::sessions::prepare_agent(runs, &run, &agent, at);
+        turn.to_runs(hosted)
+            .map_err(|e| MemoryError::Store(e.to_string()))
+    })
+    .await
+    .expect("the run is hosted by the agent");
 }
 
 async fn boot_args(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
@@ -167,14 +171,10 @@ async fn p1_every_host_is_refused_after_a_picked_up_run_wraps() {
     .await;
     let alpha_key = sid_of(&alpha).expect("alpha key");
     let caller = jojobot.identified(Some(&alpha_key)).expect("alpha caller");
-    let gate = jojobot.registry.gate(caller.bot.as_str());
-    {
-        let held = gate.lock().await;
-        jojobot
-            .session_for(&held, &caller, Some("a quiet run"), None)
-            .await
-            .expect("run record");
-    }
+    jojobot
+        .session_for(&caller, Some("a quiet run"))
+        .await
+        .expect("run record");
     let restored = boot_args(
         &jojobot,
         serde_json::json!({
@@ -210,7 +210,6 @@ async fn p1_every_host_is_refused_after_a_picked_up_run_wraps() {
     )
     .with_reads(jojobot.reads.clone())
     .with_writes(jojobot.writes.clone());
-    crate::session::testing::rebuild_registry(&restarted);
     for agent in ["alpha-agent", "beta-agent"] {
         let refused = boot_args(
             &restarted,
@@ -251,7 +250,6 @@ async fn finished_agent_journey(jojobot: &Jojobot) {
     )
     .with_reads(jojobot.reads.clone())
     .with_writes(jojobot.writes.clone());
-    crate::session::testing::rebuild_registry(&jojobot);
     let refused = boot_args(&jojobot, serde_json::json!({"bot":"gamma", "resume":"new", "agent":"gamma-agent", "claim":"dev-dispatch"})).await;
     assert_eq!(refused["status"], "blocked", "{refused}");
     let text = refused.to_string();
@@ -376,14 +374,10 @@ async fn p1_unwrapped_restore_and_wrap_code_correction_stay_available() {
     .await;
     let key = sid_of(&booted).expect("key");
     let caller = jojobot.identified(Some(&key)).expect("caller");
-    let gate = jojobot.registry.gate(caller.bot.as_str());
-    let card = {
-        let held = gate.lock().await;
-        jojobot
-            .session_for(&held, &caller, Some("paused"), None)
-            .await
-            .expect("materialized run")
-    };
+    let card = jojobot
+        .session_for(&caller, Some("paused"))
+        .await
+        .expect("materialized run");
     crate::session::testing::close_seeded(
         &jojobot,
         &jojobot_domain::log::RunId(card.as_str().to_string()),
@@ -935,10 +929,8 @@ async fn another_bots_live_run_is_left_alone(jojobot: &Jojobot) {
         serde_json::json!({"bot":"chi", "compacted":true, "agent":"agent-a"}),
     )
     .await;
-    assert!(
-        answer.to_string().contains("end the turn and do nothing"),
-        "a report with no key was let through for a bot with two live runs: {answer}"
-    );
+    assert_eq!(answer["status"], "blocked", "{answer}");
+    assert!(answer.to_string().contains("2 live runs"), "{answer}");
 }
 
 #[tokio::test]
@@ -964,64 +956,13 @@ async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
         .await
         .expect("the manager marks the bot");
     let bot = EntityId("bot:gamma".into());
-    let before = jojobot.registry.held_runs_of(&bot).len();
+    let before = held_runs(&jojobot, &bot).len();
     let batches_before = log
         .read_from(Position(0), 100_000)
         .await
         .expect("the log reads")
         .len();
     assert!(batches_before > 0);
-    assert!(
-        jojobot
-            .mailboxes
-            .list_mailboxes()
-            .await
-            .unwrap()
-            .iter()
-            .all(|mailbox| mailbox.owner != bot)
-    );
-    let field_reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let failed_reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (asked, failed) = (field_reads.clone(), failed_reads.clone());
-    let blind = jojobot
-        .clone()
-        .with_reads(
-            jojobot
-                .reads
-                .clone()
-                .with_subject_fault(move |read, subject| {
-                    if read == "fields" && subject == "bot:gamma" {
-                        let at = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        // The carried-role lookup answers; only the following admission read fails.
-                        if at == 1 {
-                            failed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                            eprintln!(
-                                "one-shot admission fault: {read} of {subject}, read {}",
-                                at + 1
-                            );
-                            return Err(jojobot_domain::memory::MemoryError::Store(
-                                "alpha outage".into(),
-                            ));
-                        }
-                    }
-                    Ok(())
-                }),
-        );
-    let unavailable = boot_args(&blind, serde_json::json!({"bot":"gamma", "resume":"new"})).await;
-    assert_eq!(failed_reads.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert!(field_reads.load(std::sync::atomic::Ordering::SeqCst) >= 2);
-    assert_eq!(
-        unavailable["session"]["claim"]["status"], "unavailable",
-        "{unavailable}"
-    );
-    assert_eq!(unavailable["session"]["available"], false, "{unavailable}");
-    assert!(unavailable["session"]["sid"].is_null(), "{unavailable}");
-    assert_eq!(jojobot.registry.held_runs_of(&bot).len(), before);
-    assert_eq!(
-        log.read_from(Position(0), 100_000).await.unwrap().len(),
-        batches_before
-    );
-    assert!(crate::session::probes::runs_of(&jojobot, bot.as_str()).is_empty());
     assert!(
         jojobot
             .mailboxes
@@ -1039,7 +980,7 @@ async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
         "{plain}"
     );
     assert!(plain["session"]["sid"].is_null(), "{plain}");
-    assert_eq!(jojobot.registry.held_runs_of(&bot).len(), before);
+    assert_eq!(held_runs(&jojobot, &bot).len(), before);
     assert!(
         jojobot
             .mailboxes

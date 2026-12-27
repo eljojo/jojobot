@@ -9,7 +9,10 @@ use std::sync::Arc;
 use crate::orientation::floor::BootMeasure;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::RunId;
 use jojobot_domain::log::claims::job::{CaptureJob, SizeMeasure};
+use jojobot_domain::log::claims::turn::Turn;
+use jojobot_domain::log::claims::{self, Refuses};
 
 use super::reads_left::ReadsLeft;
 use super::*;
@@ -18,7 +21,7 @@ use super::*;
 /// a capture's and an edit's alike.
 fn size_measure(clock: &Clock) -> Arc<SizeMeasure> {
     let clock = *clock;
-    Arc::new(move |state, claim| Jojobot::measure_claim(state, claim, clock.now()))
+    Arc::new(move |state, thing, claim| Jojobot::measure_claim(state, thing, claim, clock.now()))
 }
 
 /// **The job of jojobot's own captures**: the ledger of release notes it keeps for
@@ -28,16 +31,38 @@ fn size_measure(clock: &Clock) -> Arc<SizeMeasure> {
 /// weighs no boot. It reads no run's bot, so a record written inside a bot's run
 /// stays jojobot's own.
 pub fn engine_capture_job(clock: &Clock) -> CaptureJob {
-    CaptureJob::new(&Actor::System("jojobot".into()), size_measure(clock), None)
-        .reading_no_run_bot()
+    CaptureJob {
+        actor: Actor::System("jojobot".into()),
+        size: size_measure(clock),
+        boot: None,
+    }
 }
 
 impl Jojobot {
+    /// **One decision, in the writer**, by the one `job` names. A call that carries a request id
+    /// spends it on this save.
+    pub(crate) async fn decided<T: Send + 'static, E: Refuses>(
+        &self,
+        job: CaptureJob,
+        run: Option<RunId>,
+        decide: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), E> + Send + 'static,
+    ) -> Result<T, E> {
+        let writes = self
+            .writes
+            .decide(job.actor.clone(), run.map(|run| run.0), decide);
+        let writes = claims::job::within(job, Box::pin(writes));
+        Box::pin(jojobot_domain::request::armed(writes)).await
+    }
+
     /// The job of the captures one call makes, written by `actor`.
     pub(crate) fn capture_job(&self, actor: &Actor, reads: Arc<ReadsLeft>) -> CaptureJob {
         let mail_available = self.mailboxes.available();
         let (clock, skills) = (*self.clock(), self.skills);
-        let mut job = CaptureJob::new(actor, size_measure(self.clock()), None);
+        let mut job = CaptureJob {
+            actor: actor.clone(),
+            size: size_measure(self.clock()),
+            boot: None,
+        };
         job.boot = Some(Arc::new(move |view, bot| {
             let floor = BootMeasure {
                 view,

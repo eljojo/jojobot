@@ -1380,12 +1380,7 @@ mod tests {
         assert_eq!(store_counts(&jojobot, &held).await, (1, 0, 0));
         // Written straight to the registry: nothing on the surface binds a
         // handle to a person, and the guard has to hold if something does.
-        let person = jojobot
-            .registry
-            .mint(&EntityId("person:milhouse".into()))
-            .expect("a free handle")
-            .as_str()
-            .to_string();
+        let person = key_of_a_run(&jojobot, "person:milhouse");
 
         // ── a read, by delivery and by count ────────────────────────────────
         for counts_only in [None, Some(true)] {

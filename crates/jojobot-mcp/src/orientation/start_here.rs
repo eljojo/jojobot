@@ -6,6 +6,7 @@
 pub(crate) mod descriptions;
 
 use super::*;
+use jojobot_domain::log::claims::turn::Word;
 
 /// Arguments to `start_here` — **the one door**, with or without an identity.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -194,7 +195,7 @@ impl Jojobot {
         let bot = named_bot(args.bot.as_deref())?;
         // Finished hosts are refused before any boot path can repair, sweep,
         // claim or close an expired wrap window.
-        if let Some(refused) = self.finished_boot_refusal(&args).await? {
+        if let Some(refused) = self.finished_boot_refusal(&args, bot.as_ref()) {
             return Ok(refused);
         }
         // Other handles are answered at the door, including a key this
@@ -418,48 +419,39 @@ impl Jojobot {
                     .to_string(),
             ));
         }
-        // **Held from the ask or the check of a code to the spending of it**, so
-        // two asks cannot both stand and two boots presenting one code cannot
-        // both be given a voucher.
-        let _redeeming = match (asking, presented) {
-            (false, None) => None,
-            _ => Some(self.registry.redeem_lock().lock().await),
-        };
         if asking && let Some(bot) = bot.as_ref() {
             let day = today.unwrap_or_else(|| self.clock().today_in(&jiff::tz::TimeZone::UTC));
             return self.ask_for_code(bot, day).await;
         }
-        let verified = match (bot.as_ref(), reference, presented) {
-            (Some(bot), Some(reference), Some(code)) => {
-                match self.verify_code(bot, reference, code).await {
-                    Ok(verified) => Some(verified),
-                    Err(refused) => return Ok(refused),
-                }
-            }
-            _ => None,
-        };
-        // **A compaction report is the live run, answered in full.** What it
-        // forgets is decided first, and only a run that really opened gets
-        // there.
+        let word = reference.zip(presented).map(|(challenge, code)| Word {
+            challenge: EntityId(challenge.to_string()),
+            hash: self.hash_of_code(code),
+        });
+        // **A report that the context was compacted is about the run its key opens**, or about the
+        // one live run of the bot a caller names that lost its key.
         let compacted = args.compacted == Some(true);
-        let reporter = if compacted {
-            match self
-                .report_compaction(args.sid.as_deref(), bot.as_ref())
-                .await
-            {
-                Ok(reporter) => Some(reporter),
+        let keyless = args.sid.as_deref().is_none_or(|sid| sid.trim().is_empty());
+        let caller = match compacted && !(keyless && bot.is_some()) {
+            true => match self.identified(args.sid.as_deref()) {
+                Ok(caller) => Some(caller),
                 Err(refused) => return Ok(refused),
-            }
-        } else {
-            None
+            },
+            false => self.caller(args.sid.as_deref()).ok().flatten(),
         };
+        if compacted
+            && let (Some(caller), Some(named)) = (&caller, &bot)
+            && caller.bot != *named
+        {
+            return Ok(misused(format!(
+                "this sid belongs to {}, not to {named}. A compaction report is about the run \
+                 the sid addresses: drop `bot`, or send the sid of a run of {named}",
+                caller.bot
+            )));
+        }
+        let reporter = caller.as_ref().filter(|_| compacted).map(|run| &run.bot);
         self.orient(orient::OrientRequest {
-            redeem: verified.as_ref(),
-            bot: reporter.as_ref().map(|run| &run.bot).or(bot.as_ref()),
-            reported_run: reporter
-                .as_ref()
-                .filter(|_| args.sid.as_deref().map(str::trim).is_none_or(str::is_empty))
-                .map(|run| run.sid.as_str()),
+            word,
+            bot: reporter.or(bot.as_ref()),
             brief: args.brief.unwrap_or(false) && !compacted,
             resume,
             timezone: timezone.as_deref(),
@@ -473,6 +465,7 @@ impl Jojobot {
             carried,
             claim,
             sid: args.sid.as_deref(),
+            caller: caller.as_ref(),
             compacted,
             offer_code: args
                 .offer_code

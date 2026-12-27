@@ -16,7 +16,6 @@ use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::readiness::{Blocker, Why};
 use jojobot_domain::memory::{EntityId, Guarded, NewEntity};
 use jojobot_domain::testing::*;
-use jojobot_mcp::memory::ready::{Asked, Verdict, verdicts_of};
 
 /// A piece of work holding these fields, all of them setting the thing.
 async fn work(memory: &Writes, handle: &str, held: &[(&str, &str)]) {
@@ -34,21 +33,16 @@ async fn work(memory: &Writes, handle: &str, held: &[(&str, &str)]) {
     assert!(matches!(captured, Ok(Guarded::Written(_))), "{captured:?}");
 }
 
-/// The verdict on one piece of work, read the way a recall reads it.
-async fn verdict(memory: &Reads, handle: &str) -> Verdict {
-    let id = EntityId(handle.to_string());
-    let fields = memory.fields(&id).expect("the fields read");
-    let entities = memory.list_entities(None).expect("the things list");
-    let entity = entities.iter().find(|e| e.id == id).expect("it exists");
-    let asked = [Asked {
-        kind: entity.kind.as_token(),
-        fields: &fields,
-        archived: entity.archived.is_some(),
-    }];
-    verdicts_of(memory, &asked)
-        .await
-        .expect("the verdict")
-        .remove(0)
+/// What stops one piece of work, read the way a recall reads it.
+fn blockers(memory: &Reads, handle: &str) -> Vec<Blocker> {
+    let moment = memory
+        .moment(jiff::Timestamp::now(), None)
+        .expect("one moment");
+    let work = moment
+        .thing(&EntityId(handle.to_string()))
+        .expect("it exists");
+    let fields = work.fields().expect("the fields read");
+    work.blockers(&fields).expect("what stops it")
 }
 
 fn unfinished(handle: &str) -> Blocker {
@@ -79,11 +73,11 @@ async fn readiness_is_read_from_the_store(memory: &Writes, reads: &Reads) {
     )
     .await;
 
-    let phi = verdict(reads, "work:phi").await;
-    assert!(phi.ready && phi.blockers.is_empty(), "{:?}", phi.blockers);
-    let mix = verdict(reads, "work:first-mix").await;
-    assert!(!mix.ready, "an unfinished dependency blocks");
-    assert_eq!(mix.blockers, [unfinished("work:loop-check-in")]);
+    assert_eq!(blockers(reads, "work:phi"), []);
+    assert_eq!(
+        blockers(reads, "work:first-mix"),
+        [unfinished("work:loop-check-in")]
+    );
 
     memory
         .archive_entity(
@@ -93,10 +87,8 @@ async fn readiness_is_read_from_the_store(memory: &Writes, reads: &Reads) {
         )
         .await
         .expect("it archives");
-    let phi = verdict(reads, "work:phi").await;
-    assert!(!phi.ready, "an archived dependency blocks");
     assert_eq!(
-        phi.blockers,
+        blockers(reads, "work:phi"),
         [Blocker::Dependency {
             handle: "work:sigma".to_string(),
             why: Why::Archived,

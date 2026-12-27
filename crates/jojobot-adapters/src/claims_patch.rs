@@ -1,43 +1,17 @@
-//! **The edit job's admission**, run inside a writer job over the claims State the
-//! writer's seam holds. The decision is
-//! the domain's ([`jojobot_domain::log::claims::patch_write`]); this adds the seam's
-//! settle before it and, after it, the staging of what it admitted in the open
-//! transaction's batch. Nothing is read from the store before or after.
+//! **An edit the engine makes is filed under the engine**, over the real store.
 
 #[cfg(test)]
 mod tests {
     use jojobot_domain::log::LogStore;
     use jojobot_domain::testing::*;
-    use std::collections::BTreeMap;
 
     use jiff::Timestamp;
-    use jojobot_domain::log::claims::patch_write::request_of;
 
     use jojobot_domain::actor::Actor;
-    use jojobot_domain::log::RunId;
     use jojobot_domain::log::claims::ClaimEvent;
     use jojobot_domain::log::claims::job::{self, within};
-    use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity};
+    use jojobot_domain::memory::{EntityId, NewEntity};
     use jojobot_domain::session::role_write::RoleWrite;
-
-    #[tokio::test]
-    async fn a_bookkeeping_patch_keeps_the_actor_of_its_prepared_job() {
-        let caller = EntityId("bot:marge".into());
-        let address = FactAddress::new(EntityId("role:alpha".into()), FactId("f1".into()));
-        let make = || {
-            request_of(
-                &address,
-                RoleWrite::Release { claimant: "alpha" }.patch("alpha"),
-                &caller,
-                BTreeMap::new(),
-            )
-        };
-        assert_eq!(make().door.actor, Actor::Bot(caller.clone()));
-        let engine = Actor::System("jojobot".into());
-        let request = within(job::test_job(&engine), async { make() }).await;
-        assert_eq!(request.door.actor, engine);
-        assert_eq!(request.door.run, Some(RunId("alpha".into())));
-    }
 
     #[tokio::test]
     async fn a_bookkeeping_patch_records_the_engine_actor_in_the_log() {

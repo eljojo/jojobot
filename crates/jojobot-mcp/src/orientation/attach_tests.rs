@@ -1,16 +1,14 @@
 #[cfg(test)]
 mod tests {
-use serde_json::json;
-use crate::harness::with_args;
     use super::*;
+    use crate::harness::with_args;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
     use crate::memory::testing::*;
     use crate::session::faults::SessionFaults;
     use crate::session::testing::*;
-    use jojobot_domain::session::Sid;
-    use jojobot_domain::teaching::{TeachingError, Teachings};
     use jojobot_domain::testing::NewFactSetters;
+    use serde_json::json;
 
     /// **A resume that names a zone moves the run into it; one that names none
     /// leaves it where it was.**
@@ -206,8 +204,7 @@ use crate::harness::with_args;
             of
         };
         assert_eq!(without_clock(&with_more), without_clock(&body));
-        let gamma = jojobot_domain::memory::EntityId("bot:gamma".into());
-        assert!(jojobot.registry.held_runs_of(&gamma).is_empty());
+        assert!(runs_of(&jojobot, "gamma").is_empty());
     }
 
     /// **A wrapped run's story is what the door hands the next sitting — and
@@ -397,7 +394,8 @@ use crate::harness::with_args;
                 seed_entry(
                     &jojobot,
                     &run,
-                    NewEntry::manual(story, minutes(wrapped_at), None).closing(None),
+                    jojobot_domain::session::NewEntry::manual(story, minutes(wrapped_at), None)
+                        .closing(None),
                 )
                 .await;
                 close_seeded(&jojobot, &run, SessionState::Wrapped, minutes(wrapped_at)).await;
@@ -467,9 +465,13 @@ use crate::harness::with_args;
         seed_entry(
             &jojobot,
             &reopened,
-            NewEntry {
+            jojobot_domain::session::NewEntry {
                 closing_focus: Some("the piece of work, at the close".into()),
-                ..NewEntry::manual("reopened story: the wrap", minutes(90), None)
+                ..jojobot_domain::session::NewEntry::manual(
+                    "reopened story: the wrap",
+                    minutes(90),
+                    None,
+                )
             },
         )
         .await;
@@ -598,7 +600,6 @@ use crate::harness::with_args;
             )
             .await;
         }
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let body = boot(&jojobot, "gamma").await;
         assert!(
@@ -652,7 +653,6 @@ use crate::harness::with_args;
             jiff::Timestamp::now(),
         )
         .await;
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let offered = boot(&jojobot, "gamma").await;
         let offer = offered["session"]["choices"][0]["run"]
@@ -736,13 +736,7 @@ use crate::harness::with_args;
 
         // A restart: same board, an empty registry, filled from the board before
         // the first request — exactly what the composition root does.
-        let rebuilt = Arc::new(sid::SessionRegistry::new());
-        assert_eq!(
-            rebuild_into(&jojobot, &rebuilt).recovered,
-            1,
-            "one handle recovered"
-        );
-        let restarted = connection_sharing(memory, rebuilt);
+        let restarted = connection_sharing(memory, Arc::default());
 
         // The key still opens the run it opened before the restart.
         assert_eq!(
@@ -750,10 +744,11 @@ use crate::harness::with_args;
             run_name(&jojobot, &handle),
             "the same key, still opening the same run"
         );
+        let name = run_name(&jojobot, &handle);
         let resumed = boot_answering(&restarted, "gamma", &handle).await;
         assert_eq!(
             run_of(&resumed),
-            Some(run_name(&jojobot, &handle)),
+            Some(name),
             "the same run, still addressed by the same name: {resumed}"
         );
         assert_eq!(resumed["session"]["session"]["id"], card.id.0.as_str());
@@ -787,9 +782,7 @@ use crate::harness::with_args;
 
         // A restart: same board, an empty registry, filled from the board
         // before the first request.
-        let rebuilt = Arc::new(sid::SessionRegistry::new());
-        rebuild_into(&jojobot, &rebuilt);
-        let restarted = connection_sharing(memory, rebuilt);
+        let restarted = connection_sharing(memory, Arc::default());
 
         let resumed = boot_answering(&restarted, "gamma", &handle).await;
         let note = resumed["session"]["day_note"]
@@ -818,7 +811,10 @@ use crate::harness::with_args;
         json_of(
             &client
                 .call()
-                .call("journal", json!({"entry": "read the hand-off","sid": door_gave.clone()}))
+                .call(
+                    "journal",
+                    json!({"entry": "read the hand-off","sid": door_gave.clone()}),
+                )
                 .await
                 .expect("journal ok"),
         );
@@ -847,10 +843,16 @@ use crate::harness::with_args;
         // fixture bot up is itself an attributed write now, so it materializes
         // a card of its own — a raw board count would be measuring the fixture
         // as much as the subject.
-        let rebuilt = Arc::new(sid::SessionRegistry::new());
-        assert_eq!(rebuild_into(&client.call(), &rebuilt).recovered, 1);
         assert_eq!(
-            rebuilt.lookup_name(stored.as_str()).expect("held").card,
+            held_runs(&client.call(), &EntityId("bot:gamma".into())).len(),
+            1
+        );
+        assert_eq!(
+            client
+                .call()
+                .run_called(stored.as_str())
+                .expect("held")
+                .card,
             Some(jojobot_domain::session::SessionId(card.id.0.clone()))
         );
     }
@@ -868,16 +870,11 @@ use crate::harness::with_args;
         seed_bot_in(&memory, "gamma").await;
         // What an older jojobot's card looks like: it carries no stored handle.
         import_legacy_run(&memory, "gamma", "t900", "from before handles were stored").await;
-        assert_eq!(
-            rebuild_into(&jojobot, &registry).recovered,
-            1,
-            "a card with no stored name is taken in under its own id"
+        assert!(
+            jojobot.run_called("t900").is_some(),
+            "it goes by its own id"
         );
-        assert_eq!(
-            registry.lookup_name("t900").expect("held under its id").key,
-            sid::KeyState::Void,
-            "…holding no key"
-        );
+        assert_eq!(key_of(&jojobot, "t900"), None, "…holding no key");
 
         let offered = boot(&jojobot, "gamma").await;
         let choice = &offered["session"]["choices"][0];
@@ -889,30 +886,6 @@ use crate::harness::with_args;
 
         let resumed = boot_answering(&jojobot, "gamma", minted).await;
         assert_eq!(resumed["session"]["session"]["id"], "t900");
-    }
-
-    /// **A key the boot failed to keep is kept by the first write**, so a restart still takes
-    /// it. The boot goes on when the note of its key is refused.
-    #[tokio::test]
-    async fn the_first_write_keeps_a_key_the_boot_could_not() {
-        let (jojobot, memory) = with_sessions_port_and_memory();
-        make_bot(&jojobot, "gamma").await;
-        let (jojobot, faults) = SessionFaults::over(&memory, jojobot);
-        faults.refuse(crate::session::faults::changes_a_key);
-        let sid = booted(&jojobot, "gamma").await;
-        faults.lift();
-        let name = run_name(&jojobot, &sid);
-        assert_eq!(key_of(&jojobot, &name), None, "the boot kept no key");
-
-        journal_entry(&jojobot, &sid, "before the restart").await;
-
-        // A restart: the same log, and a registry filled again from it.
-        let mut restarted = jojobot.clone();
-        restarted.registry = Arc::new(sid::SessionRegistry::new());
-        rebuild_registry(&restarted);
-
-        journal_entry(&restarted, &sid, "after the restart").await;
-        assert_eq!(run_named(&restarted, &name).entries.len(), 2);
     }
 
     /// **A handle that never reached a card is picked up after a restart, by its key.**
@@ -931,20 +904,13 @@ use crate::harness::with_args;
         let handle = run_of(&booted_run).expect("a run name");
         let key = sid_of(&booted_run).expect("a key");
 
-        // Same world, new process: the registry is what a restart empties, and filling it back
-        // from the log is what a restart then does.
-        let rebuilt = Arc::new(sid::SessionRegistry::new());
-        assert_eq!(
-            rebuild_into(&client.call(), &rebuilt).recovered,
-            1,
-            "the boot kept its key on the log, so the rebuild puts the run back"
-        );
+        // Same world, new process: the registry is what a restart empties.
         let restarted = Jojobot::new(
             client.served.ports(),
             Arc::new(SpySearch::default()),
             client.mailboxes.clone(),
             client.teachings.clone(),
-            rebuilt,
+            Arc::default(),
         )
         .with_reads(client.served.reads.clone())
         .with_writes(client.served.writes.clone());
@@ -957,7 +923,10 @@ use crate::harness::with_args;
         // A name cannot take a run nothing says went quiet.
         let by_name = blocked(
             &restarted
-                .call("start_here", json!({"bot": "gamma","resume": handle.clone()}))
+                .call(
+                    "start_here",
+                    json!({"bot": "gamma","resume": handle.clone()}),
+                )
                 .await
                 .expect("a refused name is an answer"),
         );
@@ -1005,7 +974,10 @@ use crate::harness::with_args;
         let gammas = run_of(&boot(&jojobot, "gamma").await).expect("a run name");
         let body = blocked(
             &jojobot
-                .call("start_here", json!({"bot": "delta","resume": gammas.clone()}))
+                .call(
+                    "start_here",
+                    json!({"bot": "delta","resume": gammas.clone()}),
+                )
                 .await
                 .expect("somebody else's handle is an answer, not a protocol failure"),
         );
@@ -1053,7 +1025,6 @@ use crate::harness::with_args;
             )
             .await;
         }
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let offered = boot(&jojobot, "gamma").await;
         let handles: Vec<&str> = offered["session"]["choices"]
@@ -1093,7 +1064,6 @@ use crate::harness::with_args;
         let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let stopped = abandoned_seed(&jojobot, "gamma", "reading the hand-off", 30).await;
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let offered = boot(&jojobot, "gamma").await;
         assert!(
@@ -1148,7 +1118,6 @@ use crate::harness::with_args;
             jiff::Timestamp::now() - jiff::SignedDuration::from_hours(30),
         )
         .await;
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let offered = boot(&jojobot, "gamma").await;
         let choice = &offered["session"]["choices"][0];
@@ -1188,11 +1157,7 @@ use crate::harness::with_args;
         assert!(sid_of(&booted).is_some());
 
         // The caller kept the handle from when this process issued it.
-        let held = registry.mint_on_card(
-            &EntityId("bot:gamma".into()),
-            jojobot_domain::session::SessionId(ancient.0.clone()),
-        );
-        let resumed = boot_answering(&jojobot, "gamma", held.name.as_str()).await;
+        let resumed = boot_answering(&jojobot, "gamma", &ancient.0).await;
         assert_eq!(
             resumed["session"]["resumed"], true,
             "age bounds what is volunteered, never what a handle reaches: {resumed}"
@@ -1271,13 +1236,9 @@ use crate::harness::with_args;
             "a told story is not on offer: {booted}"
         );
 
-        let held = registry.mint_on_card(
-            &EntityId("bot:gamma".into()),
-            jojobot_domain::session::SessionId(told.0.clone()),
-        );
         let refused = blocked(
             &jojobot
-                .call("start_here", json!({"bot": "gamma","resume": held.name.as_str()}))
+                .call("start_here", json!({"bot": "gamma","resume": told.0}))
                 .await
                 .expect("a wrapped run is an answer, not a protocol failure"),
         );
@@ -1391,7 +1352,10 @@ use crate::harness::with_args;
         make_bot(&first, "gamma").await;
         let claimed = json_of(
             &first
-                .call("start_here", json!({"claim": "dev-dispatch","bot": "gamma"}))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma"}),
+                )
                 .await
                 .expect("the boot call is ok"),
         );
@@ -1425,7 +1389,10 @@ use crate::harness::with_args;
 
         let first = json_of(
             &jojobot
-                .call("start_here", json!({"claim": "dev-dispatch","bot": "gamma"}))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1436,7 +1403,10 @@ use crate::harness::with_args;
         // fresh: refused, because the role is gamma's.
         let second = json_of(
             &jojobot
-                .call("start_here", json!({"claim": "dev-dispatch","bot": "delta","resume": "new"}))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "delta","resume": "new"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1521,7 +1491,6 @@ use crate::harness::with_args;
             at + jiff::SignedDuration::from_mins(1),
         )
         .await;
-        rebuild_into(jojobot, &jojobot.registry);
         (run, code)
     }
 
@@ -1548,7 +1517,10 @@ use crate::harness::with_args;
 
         let opened = json_of(
             &jojobot
-                .call("start_here", json!({"claim": "dev-dispatch","bot": "gamma","resume": code.clone()}))
+                .call(
+                    "start_here",
+                    json!({"claim": "dev-dispatch","bot": "gamma","resume": code.clone()}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -1605,7 +1577,6 @@ use crate::harness::with_args;
             jiff::Timestamp::now(),
         )
         .await;
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let refused = boot_answering(&jojobot, "gamma", &code).await;
         assert_eq!(refused["status"], "blocked", "{refused}");
@@ -1640,7 +1611,6 @@ use crate::harness::with_args;
             jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
         )
         .await;
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let booted = boot(&jojobot, "gamma").await;
         assert_eq!(
@@ -1780,7 +1750,10 @@ use crate::harness::with_args;
         )
         .await;
         let quiet = boot_in_zone(&jojobot, "delta", zone, None).await;
-        assert_eq!(quiet["session"]["choices"][0]["state"], "abandoned", "{quiet}");
+        assert_eq!(
+            quiet["session"]["choices"][0]["state"], "abandoned",
+            "{quiet}"
+        );
         assert!(quiet["session"].get("judged_in").is_none(), "{quiet}");
 
         // A server acting out a day.
@@ -1850,7 +1823,6 @@ use crate::harness::with_args;
             jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1),
         )
         .await;
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let booted = boot(&jojobot, "gamma").await;
         assert_eq!(booted["session"]["choices"][0]["working_on"], "still going");
@@ -1885,9 +1857,15 @@ use crate::harness::with_args;
             .await
             .expect("set_charter ok");
         jojobot
-            .call("capture", with_args(capture_args("bot:otto", "answers before noon"), json!({"provenance": "testimony",// A boot only carries a marked rule (rule 306) — this test
+            .call(
+                "capture",
+                with_args(
+                    capture_args("bot:otto", "answers before noon"),
+                    json!({"provenance": "testimony",// A boot only carries a marked rule (rule 306) — this test
 // is about the rule arriving at all, not about the cap.
-"fields": {"starred": "true"}})))
+"fields": {"starred": "true"}}),
+                ),
+            )
             .await
             .expect("capture ok");
 
@@ -1978,10 +1956,12 @@ use crate::harness::with_args;
                 jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
             )
             .await;
-            rebuild_into(&jojobot, &jojobot.registry);
 
             let booting = jojobot.call("start_here", json!({"bot": "gamma"}));
-            let writing = jojobot.call("journal", json!({"entry": "the first beat","sid": sid.clone()}));
+            let writing = jojobot.call(
+                "journal",
+                json!({"entry": "the first beat","sid": sid.clone()}),
+            );
             if boot_first {
                 let (b, w) = tokio::join!(booting, writing);
                 b.expect("boot ok");
@@ -2047,7 +2027,10 @@ use crate::harness::with_args;
             let sid = booted(&jojobot, "gamma").await;
 
             let booting = jojobot.call("start_here", json!({"bot": "gamma"}));
-            let writing = jojobot.call("journal", json!({"entry": "the first beat, which is what mints the card","sid": sid.clone()}));
+            let writing = jojobot.call(
+                "journal",
+                json!({"entry": "the first beat, which is what mints the card","sid": sid.clone()}),
+            );
             let booted_answer = if boot_first {
                 let (b, w) = tokio::join!(booting, writing);
                 w.expect("journal ok");
@@ -2318,7 +2301,6 @@ use crate::harness::with_args;
                 )
                 .await;
             }
-            rebuild_into(&jojobot, &jojobot.registry);
             let before = faults.reads();
             let booted = boot(&jojobot, "gamma").await;
             assert_eq!(
@@ -2358,7 +2340,7 @@ use crate::harness::with_args;
                 state: VoucherState::Held,
             };
             let day = jiff::civil::date(2026, 10, 9);
-            let grant = jojobot.issue_voucher(&held, day).await.expect("issued");
+            let grant = issue_voucher(&jojobot, held, day).await;
 
             // The same handler, over the same world, whose reads or commits fail at one step.
             let failing = jojobot
@@ -2407,7 +2389,6 @@ use crate::harness::with_args;
         let (jojobot, _memory) = with_sessions_port_and_memory();
         make_bot(&jojobot, "gamma").await;
         let (_wrapped, code) = wrapped_with_a_code(&jojobot, 5, "bcd345").await;
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let answered = boot_answering(&jojobot, "gamma", &code).await;
         assert_eq!(answered["session"]["resumed"], true, "{answered}");
@@ -2484,7 +2465,6 @@ use crate::harness::with_args;
             .await;
             let code = jojobot_domain::session::mint_wrap_code();
             seed_window(&jojobot, &run, &code, false, at).await;
-            rebuild_into(&jojobot, &jojobot.registry);
             let answer = boot_answering(&jojobot, "gamma", &code).await;
             if opens {
                 assert!(answer["session"]["sid"].is_string(), "{answer}");
@@ -2545,12 +2525,8 @@ use crate::harness::with_args;
             "a refused code handed out a key: {refused}"
         );
         assert_eq!(
-            jojobot
-                .registry
-                .lookup_name("bcd345")
-                .expect("the registry holds the run")
-                .key,
-            sid::KeyState::Void,
+            key_of(&jojobot, "bcd345"),
+            None,
             "the key issued for the window that did not open is still live"
         );
         assert_eq!(
@@ -2575,119 +2551,9 @@ use crate::harness::with_args;
         assert_eq!(run_name(&jojobot, &key), "bcd345");
     }
 
-    /// **A key is issued only for a run the registry holds.** A name nothing
-    /// holds has no entry to set a key on and no card to write it to, so a key
-    /// for it would open nothing.
-    #[tokio::test]
-    async fn rekey_refuses_a_name_the_registry_does_not_hold() {
-        let mail_world = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(
-            mail_world.ports(),
-            Arc::new(crate::memory::testing::SpySearch::default()),
-            mail_world.mail.clone(),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            seeded_registry(),
-        );
-        let refused = jojobot
-            .rekey(&Sid("zzzzzz".into()), sid::RetiredBy::Wrapped, None)
-            .await;
-        assert!(
-            refused.is_err(),
-            "a key was issued for a name nothing holds"
-        );
-    }
-
-    /// **A resume refused before the key moves leaves a stopped run stopped.**
-    /// The run was abandoned; what it was taught cannot be forgotten, so the
-    /// resume is refused and says the run is as it was. The run must be as it
-    /// was: still abandoned, and still opened by its old key.
-    #[tokio::test]
-    async fn a_resume_refused_before_the_key_moves_leaves_a_stopped_run_stopped() {
-        struct CannotForget(jojobot_domain::teaching::testing::InMemoryTeachings);
-        #[async_trait::async_trait]
-        impl Teachings for CannotForget {
-            async fn first_contact(
-                &self,
-                sid: &jojobot_domain::session::Sid,
-                domain: &str,
-                at: jiff::Timestamp,
-            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-                self.0.first_contact(sid, domain, at).await
-            }
-            async fn select_contacts(
-                &self,
-                sid: &jojobot_domain::session::Sid,
-                domains: &[String],
-                select: jojobot_domain::teaching::ContactSelection,
-                at: jiff::Timestamp,
-            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError>
-            {
-                self.0.select_contacts(sid, domains, select, at).await
-            }
-            async fn has_contact(
-                &self,
-                sid: &jojobot_domain::session::Sid,
-                domain: &str,
-            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-                self.0.has_contact(sid, domain).await
-            }
-            async fn taught(
-                &self,
-            ) -> Result<
-                Option<Vec<(jojobot_domain::session::Sid, String)>>,
-                jojobot_domain::teaching::TeachingError,
-            > {
-                self.0.taught().await
-            }
-            async fn forget(&self, _sid: &Sid) -> Result<(), TeachingError> {
-                Err(TeachingError::Store("the store is down".into()))
-            }
-        }
-
-        let mail_world = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(
-            mail_world.ports(),
-            Arc::new(crate::memory::testing::SpySearch::default()),
-            mail_world.mail.clone(),
-            Arc::new(CannotForget(
-                jojobot_domain::teaching::testing::InMemoryTeachings::new(),
-            )),
-            seeded_registry(),
-        );
-        name_the_operator(&jojobot, "milhouse").await;
-        make_bot(&jojobot, "gamma").await;
-        let key = booted(&jojobot, "gamma").await;
-        journal_entry(&jojobot, &key, "started").await;
-        let name = run_name(&jojobot, &key);
-        let card = runs_of(&jojobot, "gamma")[0].run.clone();
-        close_seeded(
-            &jojobot,
-            &card,
-            SessionState::Abandoned,
-            jiff::Timestamp::now(),
-        )
-        .await;
-
-        let refused = boot_answering(&jojobot, "gamma", &name).await;
-        assert_eq!(refused["status"], "blocked", "{refused}");
-        assert!(
-            refused["session"]["sid"].is_null() && refused.get("sid").is_none(),
-            "a refused resume handed out a key: {refused}"
-        );
-        assert_eq!(
-            run_named(&jojobot, &card.0).state,
-            SessionState::Abandoned,
-            "a refusal that says the run is as it was reopened it"
-        );
-        assert!(
-            jojobot.caller(Some(&key)).is_ok(),
-            "the old key stopped opening a run the refusal left alone"
-        );
-    }
-
-    /// **A reopen that the store refuses comes after the key moved, and the
-    /// same resume goes through once the store answers.** The refusal hands out
-    /// no key and leaves the run stopped; the next resume reopens it.
+    /// **A resume the store refuses changes nothing, and the same resume goes through once
+    /// the store answers.** The refusal hands out no key, leaves the run stopped, and the old
+    /// key still opens it; the next resume reopens it.
     #[tokio::test]
     async fn a_resume_whose_reopen_is_refused_leaves_the_run_stopped_and_goes_through_on_retry() {
         let (jojobot, served) = with_sessions_port_and_memory();
@@ -2717,6 +2583,10 @@ use crate::harness::with_args;
             run_named(&jojobot, &card.0).state,
             SessionState::Abandoned,
             "the run was reopened although the store refused"
+        );
+        assert!(
+            jojobot.caller(Some(&key)).is_ok(),
+            "the old key stopped opening a run the refusal left alone"
         );
 
         faults.lift();
@@ -2750,7 +2620,6 @@ use crate::harness::with_args;
             at + jiff::SignedDuration::from_mins(1),
         )
         .await;
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let refused = boot_answering(&jojobot, "gamma", "bcd345").await;
         assert_eq!(refused["status"], "blocked", "{refused}");
@@ -2759,82 +2628,28 @@ use crate::harness::with_args;
             "a refused resume handed out a key: {refused}"
         );
         assert_eq!(
-            jojobot
-                .registry
-                .lookup_name("bcd345")
-                .expect("the registry holds the run")
-                .key,
-            sid::KeyState::Void,
+            key_of(&jojobot, "bcd345"),
+            None,
             "a refused resume replaced the key of a wrapped run"
         );
     }
 
-    /// **A pick-up whose teaching cannot be forgotten is refused and changes
-    /// nothing.** The old key still opens the run, so the sitting that holds it
-    /// is not cut off by a store that was down.
+    /// **A pick-up the store refuses changes nothing.** The old key still opens the run, so the
+    /// sitting that holds it is not cut off by a store that was down.
     #[tokio::test]
-    async fn a_pick_up_that_cannot_forget_what_the_run_was_taught_is_refused() {
-        struct CannotForget(jojobot_domain::teaching::testing::InMemoryTeachings);
-        #[async_trait::async_trait]
-        impl Teachings for CannotForget {
-            async fn first_contact(
-                &self,
-                sid: &jojobot_domain::session::Sid,
-                domain: &str,
-                at: jiff::Timestamp,
-            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-                self.0.first_contact(sid, domain, at).await
-            }
-            async fn select_contacts(
-                &self,
-                sid: &jojobot_domain::session::Sid,
-                domains: &[String],
-                select: jojobot_domain::teaching::ContactSelection,
-                at: jiff::Timestamp,
-            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError>
-            {
-                self.0.select_contacts(sid, domains, select, at).await
-            }
-            async fn has_contact(
-                &self,
-                sid: &jojobot_domain::session::Sid,
-                domain: &str,
-            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-                self.0.has_contact(sid, domain).await
-            }
-            async fn taught(
-                &self,
-            ) -> Result<
-                Option<Vec<(jojobot_domain::session::Sid, String)>>,
-                jojobot_domain::teaching::TeachingError,
-            > {
-                self.0.taught().await
-            }
-            async fn forget(&self, _sid: &Sid) -> Result<(), TeachingError> {
-                Err(TeachingError::Store("the store is down".into()))
-            }
-        }
-
-        let mail_world = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(
-            mail_world.ports(),
-            Arc::new(crate::memory::testing::SpySearch::default()),
-            mail_world.mail.clone(),
-            Arc::new(CannotForget(
-                jojobot_domain::teaching::testing::InMemoryTeachings::new(),
-            )),
-            seeded_registry(),
-        );
+    async fn a_pick_up_the_store_refuses_is_refused_and_the_old_key_still_opens_the_run() {
+        let (jojobot, served) = with_sessions_port_and_memory();
+        let (jojobot, faults) = SessionFaults::over(&served, jojobot);
         name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         let key = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &key, "started").await;
         let name = run_name(&jojobot, &key);
+        faults.refuse(crate::session::faults::changes_a_key);
 
         let refused = boot_answering(&jojobot, "gamma", &name).await;
         assert_eq!(refused["status"], "blocked", "{refused}");
         assert_eq!(refused["wrote"], false, "{refused}");
-        assert!(refused.to_string().contains(&name), "{refused}");
         assert!(
             refused["session"]["sid"].is_null(),
             "no key was handed out: {refused}"
@@ -2845,79 +2660,14 @@ use crate::harness::with_args;
         );
     }
 
-    /// **Two pick-ups of one quiet run, started together, hand a key to one.**
-    /// The first is parked in the gap between the quiet check and the new key —
-    /// the forgetting of what the run was taught, which comes between them, waits
-    /// on a hold — and the
-    /// second is started while it is there. Without the bot's lock the second
-    /// meets a run that still reads as quiet and is handed a key too; with it
-    /// the second waits, and when the first is let go it meets a run that was
-    /// just taken and is refused.
-    ///
-    /// **Nothing here waits on a clock or a scheduler.** The gap is held open
-    /// by the case, and the second pick-up either finishes while the first is
-    /// parked or is stuck behind the lock; the case lets the first go after the
-    /// second has had every turn it can use.
+    /// **Two pick-ups of one quiet run, started together, hand a key to one.** Both calls run on
+    /// one runtime and every save yields to it, so the second decides while the first is being
+    /// saved. It meets a run that was just taken and is refused.
     #[tokio::test]
     async fn two_pick_ups_of_one_quiet_run_are_not_both_handed_a_key() {
-        use crate::session::scripted::Hold;
-        let hold = Hold::new();
-        struct HoldsForget(
-            jojobot_domain::teaching::testing::InMemoryTeachings,
-            Arc<Hold>,
-        );
-        #[async_trait::async_trait]
-        impl Teachings for HoldsForget {
-            async fn first_contact(
-                &self,
-                sid: &jojobot_domain::session::Sid,
-                domain: &str,
-                at: jiff::Timestamp,
-            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-                self.0.first_contact(sid, domain, at).await
-            }
-            async fn select_contacts(
-                &self,
-                sid: &jojobot_domain::session::Sid,
-                domains: &[String],
-                select: jojobot_domain::teaching::ContactSelection,
-                at: jiff::Timestamp,
-            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError>
-            {
-                self.0.select_contacts(sid, domains, select, at).await
-            }
-            async fn has_contact(
-                &self,
-                sid: &jojobot_domain::session::Sid,
-                domain: &str,
-            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-                self.0.has_contact(sid, domain).await
-            }
-            async fn taught(
-                &self,
-            ) -> Result<
-                Option<Vec<(jojobot_domain::session::Sid, String)>>,
-                jojobot_domain::teaching::TeachingError,
-            > {
-                self.0.taught().await
-            }
-            async fn forget(&self, sid: &Sid) -> Result<(), TeachingError> {
-                self.1.pass().await;
-                self.0.forget(sid).await
-            }
-        }
-        let mail_world = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(
-            mail_world.ports(),
-            Arc::new(crate::memory::testing::SpySearch::default()),
-            mail_world.mail.clone(),
-            Arc::new(HoldsForget(
-                jojobot_domain::teaching::testing::InMemoryTeachings::new(),
-                hold.clone(),
-            )),
-            seeded_registry(),
-        )
-        .quiet_after(jiff::SignedDuration::from_millis(200));
+        let (jojobot, served) = with_sessions_port_and_memory();
+        let (jojobot, faults) = SessionFaults::over(&served, jojobot);
+        let jojobot = jojobot.quiet_after(jiff::SignedDuration::from_millis(200));
         name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         let key = booted(&jojobot, "gamma").await;
@@ -2925,27 +2675,12 @@ use crate::harness::with_args;
         let name = run_name(&jojobot, &key);
         // The run goes quiet by the clock the quiet rule reads.
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        faults.yielding(true);
 
-        let second_is_over = std::sync::atomic::AtomicBool::new(false);
-        let first = boot_answering(&jojobot, "gamma", &name);
-        let second = async {
-            let answer = boot_answering(&jojobot, "gamma", &name).await;
-            second_is_over.store(true, std::sync::atomic::Ordering::SeqCst);
-            answer
-        };
-        let letting_go = async {
-            hold.parked().await;
-            // The first is in the gap. The second has every turn there is to
-            // run to its end; when nothing lets it, it is waiting on the lock.
-            for _ in 0..1000 {
-                if second_is_over.load(std::sync::atomic::Ordering::SeqCst) {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-            hold.release();
-        };
-        let (first, second, ()) = tokio::join!(first, second, letting_go);
+        let (first, second) = tokio::join!(
+            boot_answering(&jojobot, "gamma", &name),
+            boot_answering(&jojobot, "gamma", &name),
+        );
 
         let keys: Vec<String> = [&first, &second]
             .into_iter()
@@ -2969,6 +2704,7 @@ use crate::harness::with_args;
         assert_eq!(run_name(&jojobot, &keys[0]), name);
         assert!(jojobot.caller(Some(&key)).is_err());
     }
+
     /// **A second pick-up of a run that began before keys existed is refused
     /// inside the lease.** The first pick-up replaces nothing, because the run
     /// held no key, and it was the replaced key that marked the run as taken.
@@ -2988,7 +2724,6 @@ use crate::harness::with_args;
             jiff::Timestamp::now() - jiff::SignedDuration::from_hours(5),
         )
         .await;
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let first = boot_answering(&jojobot, "gamma", "bcd345").await;
         let key = first["session"]["sid"]
@@ -3025,7 +2760,6 @@ use crate::harness::with_args;
             jiff::Timestamp::now(),
         )
         .await;
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let keyless = boot_answering(&jojobot, "gamma", "bcd345").await;
         assert_eq!(keyless["status"], "blocked", "{keyless}");
@@ -3066,7 +2800,6 @@ use crate::harness::with_args;
             jiff::Timestamp::now(),
         )
         .await;
-        rebuild_into(&jojobot, &jojobot.registry);
         let refused = boot_answering(&jojobot, "delta", "cde456").await;
         assert_eq!(refused["status"], "blocked", "{refused}");
         assert!(
@@ -3092,7 +2825,10 @@ use crate::harness::with_args;
         make_bot(jojobot, "gamma").await;
         capture_ok(
             jojobot,
-            with_args(capture_args("bot:gamma", "checks the board before starting"), json!({"fields": {"starred": "true"}})),
+            with_args(
+                capture_args("bot:gamma", "checks the board before starting"),
+                json!({"fields": {"starred": "true"}}),
+            ),
         )
         .await;
         capture_ok(
@@ -3197,7 +2933,6 @@ use crate::harness::with_args;
     async fn the_answer_to_the_offer_leaves_out_what_the_offer_shipped() {
         let jojobot = with_sessions();
         a_bot_whose_boot_offers_a_run(&jojobot).await;
-        rebuild_into(&jojobot, &jojobot.registry);
 
         let offering = boot(&jojobot, "gamma").await;
         assert_every_part_shipped(&offering);
@@ -3353,7 +3088,10 @@ use crate::harness::with_args;
         make_bot(&jojobot, "gamma").await;
         capture_ok(
             &jojobot,
-            with_args(capture_args("bot:gamma", "checks the board before starting"), json!({"fields": {"starred": "true"}})),
+            with_args(
+                capture_args("bot:gamma", "checks the board before starting"),
+                json!({"fields": {"starred": "true"}}),
+            ),
         )
         .await;
         let (_wrapped, code) = wrapped_with_a_code(&jojobot, 1, "t002").await;
@@ -3382,7 +3120,6 @@ use crate::harness::with_args;
     async fn an_answer_with_no_code_is_the_full_boot() {
         let jojobot = with_sessions();
         a_bot_whose_boot_offers_a_run(&jojobot).await;
-        rebuild_into(&jojobot, &jojobot.registry);
         let offering = boot(&jojobot, "gamma").await;
         let run = offering["session"]["choices"][0]["run"]
             .as_str()
@@ -3581,7 +3318,10 @@ use crate::harness::with_args;
 
         let compacted = json_of(
             &jojobot
-                .call("start_here", json!({"compacted": true,"bot": "gamma","resume": "new","sid": sid.clone()}))
+                .call(
+                    "start_here",
+                    json!({"compacted": true,"bot": "gamma","resume": "new","sid": sid.clone()}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -3601,7 +3341,10 @@ use crate::harness::with_args;
         let jojobot = with_sessions();
         a_bot_whose_boot_offers_a_run(&jojobot).await;
         jojobot
-            .call("set_charter", json!({"bot": "gamma","prose": "Holds the plan.","sid": crate::harness::TEST_SID}))
+            .call(
+                "set_charter",
+                json!({"bot": "gamma","prose": "Holds the plan.","sid": crate::harness::TEST_SID}),
+            )
             .await
             .expect("set_charter ok");
         let bare = answer_the_offer(&jojobot, "new", None, None).await;
@@ -3611,7 +3354,10 @@ use crate::harness::with_args;
 
         let compacted = json_of(
             &jojobot
-                .call("start_here", json!({"compacted": true,"bot": "gamma","resume": "new","sid": sid}))
+                .call(
+                    "start_here",
+                    json!({"compacted": true,"bot": "gamma","resume": "new","sid": sid}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -3714,48 +3460,40 @@ use crate::harness::with_args;
     }
 
     /// **A rule written while the offering boot is still running rides the
-    /// short answer**, because neither answer shipped it. The boot reads its
-    /// rules, then waits at the bot's gate; a rule lands there, and the gate
-    /// opens. **Paired**: a rule the offering boot did read does not ride, so the
-    /// cutoff is not moved past everything.
+    /// short answer**, because neither answer shipped it: the offer dates from the moment its
+    /// boot read the rules, and a rule lands after that and before the boot is decided.
     #[tokio::test]
-    async fn a_rule_written_while_the_offering_boot_waits_rides_the_answer() {
+    async fn a_rule_written_while_the_offering_boot_runs_rides_the_answer() {
+        use jojobot_domain::log::claims::turn::{Ask, Start};
         let jojobot = with_sessions();
         a_bot_whose_boot_offers_a_run(&jojobot).await;
 
-        let gate = jojobot.registry.gate("bot:gamma");
-        let held = gate.lock().await;
-        let offering = tokio::spawn({
-            let jojobot = jojobot.clone();
-            async move { boot(&jojobot, "gamma").await }
-        });
-        for _ in 0..200 {
-            tokio::task::yield_now().await;
-        }
-        assert!(
-            !offering.is_finished(),
-            "the boot has read its rules and waits at the gate"
-        );
+        let asked_at = jojobot.clock().now();
         capture_ok(
             &jojobot,
             capture_args("bot:gamma", "writes the handover before the standup"),
         )
         .await;
-        drop(held);
-        let offer = offering.await.expect("the boot ran");
-        let shipped: Vec<&str> = offer["identity"]["rules"]
-            .as_array()
-            .unwrap_or_else(|| panic!("the offer carries rules: {offer}"))
-            .iter()
-            .filter_map(|rule| rule["content"].as_str())
-            .collect();
-        assert!(
-            !shipped.iter().any(|rule| rule.contains("standup")),
-            "the offer read its rules before this one was written: {offer}"
-        );
-
-        let code = the_offer_code(&offer);
-        let answer = answer_the_offer(&jojobot, "new", None, Some(&code)).await;
+        let start = Start {
+            bot: EntityId("bot:gamma".into()),
+            ask: Ask::Look,
+            carried: None,
+            compacted: false,
+            claim: None,
+            agent: None,
+            word: None,
+            key: jojobot_domain::session::mint_key(),
+            zone: None,
+            day: None,
+            today: jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
+            quiet_after: jojobot_domain::session::LEASE_FRESHNESS,
+        };
+        let offer = jojobot
+            .begin_run(start, None, Answering::Nothing, asked_at)
+            .await
+            .expect("the offer");
+        let code = offer["offer_code"].as_str().expect("the code of the offer");
+        let answer = answer_the_offer(&jojobot, "new", None, Some(code)).await;
         let rules: Vec<&str> = answer["identity"]["rules"]
             .as_array()
             .unwrap_or_else(|| panic!("the newer rule rides: {answer}"))
@@ -3782,7 +3520,13 @@ use crate::harness::with_args;
             .to_string();
         let code = the_offer_code(&offering);
         let rewritten = jojobot
-            .call("update_fact", with_args(update_args(&address), json!({"content": "checks the board twice before starting"})))
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(&address),
+                    json!({"content": "checks the board twice before starting"}),
+                ),
+            )
             .await
             .expect("update_fact ok");
         assert_ne!(json_of(&rewritten)["status"], "blocked");
@@ -3863,84 +3607,58 @@ use crate::harness::with_args;
         );
     }
 
-    /// **The session block is one core layer under `session`**: a fresh boot
-    /// carries its new key and public run name.
+    /// **The session block of a fresh boot** carries its new key and public run name.
     #[tokio::test]
-    async fn the_session_block_has_a_core_layer_with_a_fresh_run() {
-        use crate::answer::compose::Kind;
+    async fn the_session_block_of_a_fresh_boot_names_its_run_and_its_key() {
         let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
-        let bot = EntityId("bot:gamma".into());
-        let at = jojobot.clock().now();
-        let layers = jojobot
-            .attach_layers(&bot, None, Answering::Nothing, None, None, at)
-            .await
-            .expect("a boot of a bot with no run");
-        assert_eq!(layers.len(), 1, "{layers:?}");
-        assert_eq!((layers[0].name, layers[0].kind), ("session", Kind::Core));
-        assert_eq!(layers[0].body["available"], true);
-        assert_eq!(layers[0].body["resumed"], false);
-        let key = layers[0].body["sid"].as_str().expect("new session key");
-        let run = layers[0].body["run"].as_str().expect("public run name");
-        let held = jojobot.registry.lookup_key(key).expect("a registered run");
-        assert_eq!(held.name.as_str(), run);
+        let session = boot(&jojobot, "gamma").await["session"].clone();
+        assert_eq!(session["available"], true);
+        assert_eq!(session["resumed"], false);
+        let key = session["sid"].as_str().expect("new session key");
+        let held = jojobot.run_opened(key).expect("a registered run");
+        assert_eq!(session["run"], held.sid.as_str());
 
-        let refused = jojobot
-            .attach_layers(
-                &bot,
-                Some("wc-0123456789"),
-                Answering::WrapCode,
-                None,
-                None,
-                at,
-            )
-            .await;
-        let refusal = refused.expect_err("a wrap code no window stands behind is refused");
-        let said = crate::harness::json_of(&refusal);
-        assert_eq!(said["status"], "blocked", "{said}");
-    }
-
-    /// **A board that cannot be read answers as an outage, never as a boot.** A boot
-    /// that cannot read the runs of the bot cannot say whether one is running, so it
-    /// hands out no handle and says the session world is not reachable.
-    #[tokio::test]
-    async fn a_board_that_cannot_be_read_answers_as_an_outage_and_hands_out_no_handle() {
-        let mut served = crate::harness::Served::bare();
-        served.sessions = jojobot_domain::log::testing::unlent_sessions();
-        let jojobot = connection(served);
-        make_bot(&jojobot, "gamma").await;
-
-        let bot = EntityId("bot:gamma".into());
-        let at = jojobot.clock().now();
-        let layers = jojobot
-            .attach_layers(&bot, None, Answering::Nothing, None, None, at)
-            .await
-            .expect("an outage is an answer");
-        assert_eq!(layers[0].body["available"], false, "{:?}", layers[0].body);
-        assert!(
-            layers[0].body.get("sid").is_none_or(|sid| sid.is_null()),
-            "no handle is minted: {:?}",
-            layers[0].body
+        let said = boot_answering(&jojobot, "gamma", "wc-0123456789").await;
+        assert_eq!(
+            said["status"], "blocked",
+            "no window stands behind the code: {said}"
         );
-        // The note is the boot's own, not the wrap's: a boot that cannot read its board says
-        // it cannot say whether a run is running.
-        let note = layers[0].body["note"].as_str().unwrap_or_default();
-        assert!(!note.is_empty(), "{:?}", layers[0].body);
-        assert_ne!(note, boot_block::WRAP_BOARD_UNREACHABLE, "{:?}", layers[0].body);
     }
 
-    /// The server as a restart leaves it: the same world, a registry rebuilt from the log.
-    fn restarted_over(jojobot: &Jojobot, served: &crate::harness::Served) -> Jojobot {
-        let registry = Arc::new(sid::SessionRegistry::new());
-        rebuild_into(jojobot, &registry);
-        connection_sharing(served.clone(), registry)
+    /// **A start that cannot be saved answers as an outage, never as a boot.** It hands out no key
+    /// and says the session world is not reachable.
+    #[tokio::test]
+    async fn a_start_that_cannot_be_saved_answers_as_an_outage_and_hands_out_no_key() {
+        let world = crate::harness::Served::bare();
+        let jojobot = connection(world.clone());
+        make_bot(&jojobot, "gamma").await;
+        let failing = jojobot.clone().with_writes(
+            world
+                .over(crate::harness::FailsFromCommit::wrapping(1))
+                .writes,
+        );
+
+        let session = boot(&failing, "gamma").await["session"].clone();
+        assert_eq!(session["available"], false, "{session}");
+        assert!(session["sid"].is_null(), "no key is minted: {session}");
+        let note = session["note"].as_str().unwrap_or_default();
+        assert!(note.contains("Send the same boot again"), "{session}");
+    }
+
+    /// The server as a restart leaves it: the same world and nothing remembered beside it.
+    fn restarted_over(_: &Jojobot, served: &crate::harness::Served) -> Jojobot {
+        connection(served.clone())
     }
 
     /// Wrap the run `key` holds and hand back its wrap code.
     async fn wrapped_for_its_code(jojobot: &Jojobot, key: &str) -> String {
         let wrapped = json_of(
             &jojobot
-                .call("wrap_session", json!({"story": "done with the dispatch","sid": key}))
+                .call(
+                    "wrap_session",
+                    json!({"story": "done with the dispatch","sid": key}),
+                )
                 .await
                 .expect("wrap answers"),
         );
@@ -3955,14 +3673,18 @@ use crate::harness::with_args;
         let name = run_name(jojobot, key);
         let code = wrapped_for_its_code(jojobot, key).await;
         let reopened = boot_answering(jojobot, "gamma", &code).await;
-        let key = sid_of(&reopened).unwrap_or_else(|| panic!("the code hands back a key: {reopened}"));
+        let key =
+            sid_of(&reopened).unwrap_or_else(|| panic!("the code hands back a key: {reopened}"));
         (name, key)
     }
 
     async fn report_from(jojobot: &Jojobot, key: &str) -> serde_json::Value {
         json_of(
             &jojobot
-                .call("start_here", json!({"compacted": true,"bot": "gamma","claim": "dev-dispatch","sid": key}))
+                .call(
+                    "start_here",
+                    json!({"compacted": true,"bot": "gamma","claim": "dev-dispatch","sid": key}),
+                )
                 .await
                 .expect("the report answers"),
         )
@@ -4050,7 +3772,12 @@ use crate::harness::with_args;
             assert_eq!(compaction_marks(&jojobot, &name), 1);
             assert_eq!(compaction_marks(&jojobot, &older_name), 0);
             journal_entry(&jojobot, &key, "the window is still open").await;
-            journal_entry(&restarted_over(&jojobot, &served), &key, "and after a restart").await;
+            journal_entry(
+                &restarted_over(&jojobot, &served),
+                &key,
+                "and after a restart",
+            )
+            .await;
         }
     }
 
@@ -4079,26 +3806,47 @@ use crate::harness::with_args;
         make_bot(&jojobot, "gamma").await;
         let hosted = json_of(
             &jojobot
-                .call("start_here", json!({"bot": "gamma","resume": "new","agent": "gamma-agent"}))
+                .call(
+                    "start_here",
+                    json!({"bot": "gamma","resume": "new","agent": "gamma-agent"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
         let first = sid_of(&hosted).expect("a key");
         journal_entry(&jojobot, &first, "started").await;
         let (name, reopened) = wrapped_and_reopened(&jojobot, &first).await;
-        let run = run_named(&jojobot, &name).run;
-        jojobot.end_windows(&[run]).await;
+        assert_eq!(run_name(&jojobot, &reopened), name);
+        let two_days_on = jiff::Timestamp::now()
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .date()
+            .checked_add(jiff::Span::new().days(2))
+            .expect("a day");
+        let jojobot = jojobot.on_clock(jojobot_domain::clock::Clock::stating(two_days_on));
 
         for (args, key, listed) in [
-            (json!({"bot": "gamma","sid": reopened.clone()}), &reopened, false),
-            (json!({"bot": "gamma","resume": "new","agent": "gamma-agent"}), &first, false),
+            (
+                json!({"bot": "gamma","sid": reopened.clone()}),
+                &reopened,
+                false,
+            ),
+            (
+                json!({"bot": "gamma","resume": "new","agent": "gamma-agent"}),
+                &first,
+                false,
+            ),
             (json!({"bot": "gamma","sid": first.clone()}), &first, true),
         ] {
             let mut answer = jojobot
                 .call("start_here", args)
                 .await
                 .expect("start_here ok");
-            assert_eq!(json_of(&answer)["status"], "blocked", "{}", json_of(&answer));
+            assert_eq!(
+                json_of(&answer)["status"],
+                "blocked",
+                "{}",
+                json_of(&answer)
+            );
             assert_eq!(
                 jojobot
                     .in_flight_candidate(&mut answer, Some(key))
@@ -4123,7 +3871,10 @@ use crate::harness::with_args;
 
         let by_name = json_of(
             &jojobot
-                .call("start_here", json!({"compacted": true,"bot": "gamma","resume": "new"}))
+                .call(
+                    "start_here",
+                    json!({"compacted": true,"bot": "gamma","resume": "new"}),
+                )
                 .await
                 .expect("start_here ok"),
         );
@@ -4158,7 +3909,13 @@ use crate::harness::with_args;
         journal_entry(&jojobot, &live, "working").await;
         let live_name = run_name(&jojobot, &live);
         let run = run_named(&jojobot, &stopped_name).run;
-        close_seeded(&jojobot, &run, SessionState::Abandoned, jiff::Timestamp::now()).await;
+        close_seeded(
+            &jojobot,
+            &run,
+            SessionState::Abandoned,
+            jiff::Timestamp::now(),
+        )
+        .await;
         let report = json!({"compacted": true,"bot": "gamma"});
 
         let answered = json_of(
@@ -4184,9 +3941,8 @@ use crate::harness::with_args;
         );
     }
 
-    /// **One damaged bot request stops every named start**, after what comes before the request
-    /// read has taken effect: the offer code is spent and a compaction report has marked its
-    /// run. No run starts and no box is repaired. An anonymous start and a wrap code still
+    /// **One damaged bot request stops every named start**, and the answer names it. The offer
+    /// code is spent. No run starts, no box is repaired and a compaction report marks nothing. An anonymous start and a wrap code still
     /// answer. The same after a restart.
     #[tokio::test]
     async fn one_damaged_request_stops_every_named_start() {
@@ -4212,19 +3968,23 @@ use crate::harness::with_args;
         let gamma = EntityId("bot:gamma".into());
         let epsilon = EntityId("bot:epsilon".into());
         let runs = runs_of(&jojobot, "gamma").len();
-        let minted = jojobot.registry.held_runs_of(&gamma).len();
         for args in [
             json!({"bot": "gamma","resume": "new","offer_code": sent.clone()}),
             json!({"bot": "epsilon"}),
         ] {
-            let error = jojobot
-                .call("start_here", args)
-                .await
-                .expect_err("a named start stops");
-            assert!(error.message.contains("bot-request:theta"), "{error:?}");
+            let stopped = json_of(
+                &jojobot
+                    .call("start_here", args)
+                    .await
+                    .expect("start_here answers"),
+            );
+            assert_eq!(stopped["status"], "blocked", "{stopped}");
+            assert!(
+                stopped.to_string().contains("bot-request:theta"),
+                "{stopped}"
+            );
         }
         assert_eq!(runs_of(&jojobot, "gamma").len(), runs);
-        assert_eq!(jojobot.registry.held_runs_of(&gamma).len(), minted);
         assert!(runs_of(&jojobot, "epsilon").is_empty());
         assert!(
             jojobot
@@ -4239,15 +3999,25 @@ use crate::harness::with_args;
         assert!(jojobot.registry.take_offer(&unsent, &gamma).is_some());
 
         let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
-        held.add_served(&name, 100_000, jojobot_domain::usage::CountDay::Known(today));
-        let error = jojobot
+        held.add_served(
+            &name,
+            100_000,
+            jojobot_domain::usage::CountDay::Known(today),
+        );
+        let stopped = jojobot
             .call("start_here", json!({"compacted": true,"sid": live.clone()}))
             .await
-            .expect_err("a report stops too");
-        assert!(error.message.contains("bot-request:theta"), "{error:?}");
-        assert_eq!(compaction_marks(&jojobot, &name), 1);
+            .expect("a report answers");
+        assert!(
+            json_of(&stopped).to_string().contains("bot-request:theta"),
+            "a report stops too: {stopped:?}"
+        );
+        assert_eq!(
+            compaction_marks(&jojobot, &name),
+            0,
+            "a stopped report marks nothing"
+        );
         held.settle().await;
-        assert!(run_named(&jojobot, &name).served_chars < 100_000);
 
         jojobot
             .call("start_here", json!({}))
@@ -4256,10 +4026,14 @@ use crate::harness::with_args;
         let reopened = boot_answering(&jojobot, "delta", &code).await;
         assert_eq!(reopened["session"]["resumed"], true, "{reopened}");
 
-        let error = restarted_over(&jojobot, &served)
+        let again = restarted_over(&jojobot, &served);
+        let again = again
             .call("start_here", json!({"bot": "gamma"}))
             .await
-            .expect_err("the damage outlives a restart");
-        assert!(error.message.contains("bot-request:theta"), "{error:?}");
+            .expect("start_here answers");
+        assert!(
+            json_of(&again).to_string().contains("bot-request:theta"),
+            "{again:?}"
+        );
     }
 }

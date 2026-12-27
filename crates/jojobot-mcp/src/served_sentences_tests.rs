@@ -5,7 +5,7 @@
 
 use crate::harness::with_args;
 use crate::harness::*;
-use crate::memory::testing::{Down, capture_args, capture_ok, healthy_and_down};
+use crate::memory::testing::{capture_args, capture_ok};
 use serde_json::json;
 
 /// What a verb says about itself, as the served surface describes it.
@@ -29,53 +29,6 @@ fn argument_names(schema: serde_json::Value) -> Vec<String> {
         .keys()
         .cloned()
         .collect()
-}
-
-/// **The wrap's description names the keys of the `roles` block its answer
-/// carries when a release fails.** The keys are read off a real answer, so a
-/// key the answer gains or loses moves this case rather than a copy of it.
-#[tokio::test]
-async fn the_wrap_description_names_the_keys_of_the_roles_block_it_serves() {
-    let (healthy, blind) = healthy_and_down(Down::RoleRelease);
-    make_bot(&healthy, "gamma").await;
-    let booted = json_of(
-        &blind
-            .call(
-                "start_here",
-                json!({"claim": "dev-dispatch","bot": "gamma","resume": "new"}),
-            )
-            .await
-            .expect("start_here ok"),
-    );
-    let wrapped = json_of(
-        &blind
-            .call("wrap_session", json!({"story": "done with the dispatch for now","sid": sid_of(&booted).expect("a handle")}))
-            .await
-            .expect("wrap ok"),
-    );
-    let served = wrapped["roles"][0]
-        .as_object()
-        .unwrap_or_else(|| panic!("a failed release is reported: {wrapped}"));
-    let described = tool_description("wrap_session");
-    assert!(
-        described.contains("`roles`"),
-        "the description names the block itself"
-    );
-    // `reason` is also an argument of other verbs, so a backticked name would
-    // read as a parameter this verb does not take: it is named in plain words.
-    for key in ["released", "reason", "held_until"] {
-        assert!(
-            served.contains_key(key),
-            "the answer carries `{key}`: {wrapped}"
-        );
-    }
-    assert!(
-        described.contains("`held_until`")
-            && described
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .any(|word| word == "reason"),
-        "the wrap description names what a held role carries"
-    );
 }
 
 /// **The `kind` list of `add_entity` says which kinds the engine issues.** A

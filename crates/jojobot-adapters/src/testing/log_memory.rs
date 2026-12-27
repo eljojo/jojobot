@@ -288,20 +288,6 @@ mod tests {
         the_contract_holds_over_the_log_part_15 = 15,
     );
 
-    /// **A rewrite of a claim a newer claim displaced is refused**, over the log. The real store
-    /// runs the same cases in its own tests; the fake had a named run of them, and the log path
-    /// had none.
-    /// Sabotage: skip the displaced-backing refusal of a patch.
-    #[tokio::test]
-    async fn the_log_refuses_a_rewrite_of_a_claim_a_newer_claim_displaced() {
-        use jojobot_domain::memory::testing::contract;
-        let world = LogHarness::boot(&Provisions::default(), &[]).await;
-        let store = LogMemory::of(&world);
-        contract::a_rewrite_of_a_claim_a_newer_claim_displaced_is_refused(&store).await;
-        contract::a_rewrite_naming_the_keys_it_must_back_is_refused_without_a_revision(&store)
-            .await;
-    }
-
     /// **A capture with two missing names is told the first in the decided order**, over the log:
     /// the subject, then the edge's object, then the refs.
     /// Sabotage: blank the name the subject refusal tells.

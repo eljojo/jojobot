@@ -46,7 +46,7 @@ impl Harness {
         };
         log.begin(begin, at).await.map_err(err)?;
         let told = NewEntry::manual(entry, at, Some(day)).closing(Some(focus.to_string()));
-        log.append(run, super::session::fresh_entry_id(), told, at)
+        log.append(run, jojobot_domain::session::EntryId::drawn(), told, at)
             .await
             .map_err(err)?;
         log.close(run, SessionState::Wrapped, at).await.map_err(err)
@@ -88,7 +88,9 @@ impl Harness {
                     let day: jiff::civil::Date = day.parse().map_err(err)?;
                     let at = jojobot_domain::clock::Clock::stating(day).now();
                     // This run is scenario history, never a harness login.
-                    let run = jojobot_domain::log::RunId(sid::draw());
+                    let run = jojobot_domain::log::RunId(jojobot_domain::handle::draw(
+                        jojobot_domain::session::RUN_LEN,
+                    ));
                     self.sitting(&run, &bot, day, at, &focus, entry).await?;
                     continue;
                 }
@@ -97,38 +99,18 @@ impl Harness {
             match verb.as_str() {
                 "add_entity" => {
                     let near = args["declared_near"].as_str().map(str::to_string);
-                    let added = accepted(
-                        self.handler
-                            .add_entity_write(
-                                Attribution::bot(&actor),
-                                decode(args)?,
-                                day,
-                                None,
-                                near.as_deref(),
-                            )
-                            .await
-                            .map_err(err)?,
-                    )?;
-                    if !added.complete() {
-                        return Err(
-                            "the bot was created but its mailbox could not be opened".into()
-                        );
-                    }
+                    let by = Attribution::bot(&actor);
+                    let made = self
+                        .handler
+                        .made_by(by, decode(args)?, day, near.as_deref())
+                        .await;
+                    accepted(crate::memory::Halt::split(made).map_err(err)?)?;
                 }
                 "capture" => {
-                    accepted(
-                        self.handler
-                            .capture_write(
-                                Attribution::bot(&actor),
-                                decode(args)?,
-                                day,
-                                None,
-                                &crate::memory::capture::Mode::default(),
-                                None,
-                            )
-                            .await
-                            .map_err(err)?,
-                    )?;
+                    let said = self
+                        .handler
+                        .said_by(Attribution::bot(&actor), decode(args)?, day);
+                    accepted(crate::memory::Halt::split(said.await).map_err(err)?)?;
                 }
                 "declare_type" => {
                     let written = self.handler.declare_type_write(decode(args)?, None).await;

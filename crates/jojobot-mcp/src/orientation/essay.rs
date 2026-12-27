@@ -260,7 +260,7 @@ jojobot also writes **its own beats** into your chronology: one per class of WRI
         ),
         lesson_claim_role!(),
         concat!(
-            r#"** — the seat one session holds, kind `role` — by naming `claim` on `start_here`, to refuse a second claimant while yours is fresh: `taken`, `refused`, `unavailable` or `conflict` (a collision with another write; retry the same call). Every write and your mailbox polls renew it, at most every {{renewal}}; the lease is {{lease}}; wrapping releases it.
+            r#"** — the seat one session holds, kind `role` — by naming `claim` on `start_here`, to refuse a second claimant while yours is fresh: `taken`, `refused` or `unavailable`. Every write and your mailbox polls renew it, at most every {{renewal}}; the lease is {{lease}}; wrapping releases it.
 
 ### The two endings, and they are not interchangeable
 

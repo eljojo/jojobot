@@ -21,7 +21,7 @@ pub(crate) fn mailbox_world() -> (Jojobot, Served) {
         served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+        served.teachings(),
         crate::harness::seeded_registry(),
     )
     .with_reads(served.reads.clone())
@@ -156,20 +156,20 @@ pub(crate) async fn a_second_box(jojobot: &Jojobot, bot: &str, name: &str) {
     );
 }
 
-/// **The operator's box, opened the way a post opens it**: the person is named
-/// as the operator and the box is opened through the same route the first post
-/// takes. Returns the box's name. Every guard below is about a box that exists,
-/// and this one exists by the real route.
+/// **The operator's box**: the person is named as the operator and the box is opened under the
+/// name a post would give it. Returns that name.
 pub(crate) async fn a_persons_box(jojobot: &Jojobot, person: &str) -> MailboxName {
     name_the_operator(jojobot, person).await;
     let owner = EntityId::new(EntityKind::PERSON, person);
-    match jojobot.operators_box(&owner).await {
-        Ok(name) => name,
-        Err(refused) => panic!(
-            "the fixture person box for {owner} was never opened, so nothing below is private: \
-             {refused:?}"
-        ),
-    }
+    let opened = jojobot
+        .mailboxes
+        .create_mailbox(&MailboxName::named_for(&owner), &owner, None)
+        .await
+        .expect("the store writes it")
+        .written();
+    opened
+        .expect("the operator's box is opened, or nothing below is private")
+        .name
 }
 
 /// **Name the operator and permit the fixture's bots to post.** A policy case

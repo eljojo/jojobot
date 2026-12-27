@@ -16,6 +16,7 @@
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{TestStore, free_port, start_unhurried};
+use jojobot_domain::memory::testing::walked::walk;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{Boot, EntityId, EntityKind, NewEntity, NewFact, Provenance, graph};
 use jojobot_domain::testing::*;
@@ -31,9 +32,8 @@ async fn selected(
     reads: &jojobot_domain::log::claims::Reads,
     select: graph::Selection,
 ) -> Vec<EntityId> {
-    graph::walk(
+    walk(
         reads,
-        &[],
         &graph::GraphQuery {
             select,
             include: graph::Include {
@@ -473,9 +473,8 @@ async fn the_required_keys_are_the_ones_the_loop_actually_writes() {
     .await;
     assert_eq!(carried, vec![descale.clone()], "the loop is there at all");
 
-    let objects = graph::walk(
+    let objects = walk(
         &store.reads,
-        &[],
         &graph::GraphQuery {
             select: graph::Selection {
                 subject: Some(descale),

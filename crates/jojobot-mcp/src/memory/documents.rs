@@ -8,6 +8,7 @@
 
 use super::*;
 use jiff::civil::Date;
+use jojobot_domain::log::claims::{Reads, State};
 use jojobot_domain::memory::FactId;
 use jojobot_domain::memory::document;
 use jojobot_domain::memory::order;
@@ -684,101 +685,101 @@ impl Jojobot {
             address.local,
         ))
     }
+}
 
-    /// **Plan the move of the section at `address` behind the section `after`
-    /// names.** Both have to be live sections of the same document. A section
-    /// moves with the chunks that carry it on, and lands behind the target's own
-    /// chunks, so a section is never cut in two by a move. A chunk is not moved
-    /// on its own: the section it carries on is.
-    pub(crate) async fn plan_move(
-        &self,
-        address: &FactAddress,
-        after: &str,
-    ) -> Result<MovePlan, MemoryError> {
-        let refused = |what: String| {
-            MemoryError::InvalidFact(format!(
-                "`after` moves a section of a document to the place behind another section of \
-                 the same document. {what}"
-            ))
-        };
-        // **Both addresses are read where their claims are now**: under the
-        // handle the document answers to today, and past a merge. A caller holds
-        // an address from before a rename or a merge, and the sections below
-        // are listed under the handle they wear now.
-        let address = &self.served_address(address).await?;
-        let target = self.served_address(&FactAddress::parse(after)?).await?;
-        let facts = self.reads.recall(&address.home)?;
-        let live = live_sections(&facts);
-        let is = |held: &Held<'_>, wanted: &FactAddress| {
-            held.fact.home == wanted.home && held.fact.id == wanted.local
-        };
-        let Some(at) = live.iter().position(|held| is(held, address)) else {
-            return Err(refused(format!(
-                "{address} is not a live section: it is no part of a document, or it was \
-                 archived. Edit an ordinary claim without `after`. To add a section to a \
-                 document, use put_document with `after` the last section"
-            )));
-        };
-        if live[at].head.is_some() {
-            return Err(refused(format!(
-                "{address} carries on the section before it. Move that section: this one \
-                 moves with it"
-            )));
-        }
-        let run = run_of(&live, at);
-        let Some(target_at) = live.iter().position(|held| is(held, &target)) else {
-            return Err(refused(format!(
-                "{after} is not a live section of {}. Name the address of the section it \
-                 should follow. To add a section, use put_document with `after` the last \
-                 section",
-                address.home
-            )));
-        };
-        if run.contains(&target_at) {
-            return Err(refused("A section cannot follow itself.".to_string()));
-        }
-        let target_end = *run_of(&live, target_at)
-            .last()
-            .expect("a run holds its section");
-        let remaining: Vec<&Held<'_>> = live
-            .iter()
-            .enumerate()
-            .filter(|(n, _)| !run.contains(n))
-            .map(|(_, held)| held)
-            .collect();
-        let behind = remaining
-            .iter()
-            .position(|held| is(held, &live[target_end].fact.address()))
-            .expect("the target's last chunk is among the sections that stay");
-        let orders = order::spread(
-            Some(&remaining[behind].order),
-            remaining.get(behind + 1).map(|held| held.order.as_str()),
-            run.len(),
-        )
-        .map_err(|e| refused(format!("No room is left to place it there: {e}")))?;
-        let mut orders = orders.into_iter();
-        let head_order = orders.next().expect("one order for the section itself");
-        // The chunks in the order they read now, which after a move that
-        // stopped partway is not the order the heading sits in.
-        let mut rest: Vec<(FactAddress, &'static str, String)> = run
-            .iter()
-            .filter(|n| **n != at)
-            .map(|n| live[*n].fact.address())
-            .zip(orders)
-            .map(|(chunk, order)| (chunk, document::ORDER, order))
-            .collect();
-        let (head_edges, seams) = seams_after_a_move(&live, at, target_at);
-        rest.extend(
-            seams
-                .into_iter()
-                .map(|(who, edges)| (who, document::EDGES, edges)),
-        );
-        Ok(MovePlan {
-            head_order,
-            head_edges,
-            rest,
-        })
+/// **Plan the move of the section at `address` behind the section `after`
+/// names.** Both have to be live sections of the same document. A section
+/// moves with the chunks that carry it on, and lands behind the target's own
+/// chunks, so a section is never cut in two by a move. A chunk is not moved
+/// on its own: the section it carries on is.
+pub(crate) fn plan_move(
+    state: &State,
+    address: &FactAddress,
+    after: &str,
+) -> Result<MovePlan, MemoryError> {
+    let refused = |what: String| {
+        MemoryError::InvalidFact(format!(
+            "`after` moves a section of a document to the place behind another section of \
+             the same document. {what}"
+        ))
+    };
+    // **Both addresses are read where their claims are now**: under the
+    // handle the document answers to today, and past a merge. A caller holds
+    // an address from before a rename or a merge, and the sections below
+    // are listed under the handle they wear now.
+    let address = &Reads::served_address_in(state, address)?;
+    let target = Reads::served_address_in(state, &FactAddress::parse(after)?)?;
+    let facts = Reads::recall_from(state, &address.home)?;
+    let live = live_sections(&facts);
+    let is = |held: &Held<'_>, wanted: &FactAddress| {
+        held.fact.home == wanted.home && held.fact.id == wanted.local
+    };
+    let Some(at) = live.iter().position(|held| is(held, address)) else {
+        return Err(refused(format!(
+            "{address} is not a live section: it is no part of a document, or it was \
+             archived. Edit an ordinary claim without `after`. To add a section to a \
+             document, use put_document with `after` the last section"
+        )));
+    };
+    if live[at].head.is_some() {
+        return Err(refused(format!(
+            "{address} carries on the section before it. Move that section: this one \
+             moves with it"
+        )));
     }
+    let run = run_of(&live, at);
+    let Some(target_at) = live.iter().position(|held| is(held, &target)) else {
+        return Err(refused(format!(
+            "{after} is not a live section of {}. Name the address of the section it \
+             should follow. To add a section, use put_document with `after` the last \
+             section",
+            address.home
+        )));
+    };
+    if run.contains(&target_at) {
+        return Err(refused("A section cannot follow itself.".to_string()));
+    }
+    let target_end = *run_of(&live, target_at)
+        .last()
+        .expect("a run holds its section");
+    let remaining: Vec<&Held<'_>> = live
+        .iter()
+        .enumerate()
+        .filter(|(n, _)| !run.contains(n))
+        .map(|(_, held)| held)
+        .collect();
+    let behind = remaining
+        .iter()
+        .position(|held| is(held, &live[target_end].fact.address()))
+        .expect("the target's last chunk is among the sections that stay");
+    let orders = order::spread(
+        Some(&remaining[behind].order),
+        remaining.get(behind + 1).map(|held| held.order.as_str()),
+        run.len(),
+    )
+    .map_err(|e| refused(format!("No room is left to place it there: {e}")))?;
+    let mut orders = orders.into_iter();
+    let head_order = orders.next().expect("one order for the section itself");
+    // The chunks in the order they read now, which after a move that
+    // stopped partway is not the order the heading sits in.
+    let mut rest: Vec<(FactAddress, &'static str, String)> = run
+        .iter()
+        .filter(|n| **n != at)
+        .map(|n| live[*n].fact.address())
+        .zip(orders)
+        .map(|(chunk, order)| (chunk, document::ORDER, order))
+        .collect();
+    let (head_edges, seams) = seams_after_a_move(&live, at, target_at);
+    rest.extend(
+        seams
+            .into_iter()
+            .map(|(who, edges)| (who, document::EDGES, edges)),
+    );
+    Ok(MovePlan {
+        head_order,
+        head_edges,
+        rest,
+    })
 }
 
 /// **The leads a move changes, worked out once from the order the sections will

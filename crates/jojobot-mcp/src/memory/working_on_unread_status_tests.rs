@@ -1,7 +1,6 @@
 //! **A write that moves owned work to a status word of the instance's own, while the instance's
-//! record cannot be read, lands and leaves `working_on` as it was, and the receipt says the
-//! fill was not worked out.** Whether the word means `now` is not known, so the bot is not
-//! pointed at the work, and the answer does not let that pass for a decision.
+//! record cannot be read, is refused and leaves `working_on` as it was.** Whether the word means
+//! `now` is not known, so nothing is written on a guess.
 
 use super::testing::*;
 use super::*;
@@ -51,37 +50,23 @@ async fn owned_work_in_status_map() -> (Jojobot, Served) {
     (healthy, world)
 }
 
-/// **The capture lands, `working_on` stays unfilled, and the receipt names the fill.** The
-/// healthy control, over the same fixture, fills `working_on` for the same word, so the note is
-/// the failed read's and nothing a status word always gets.
+/// **The capture is refused, and `working_on` stays unfilled.** The healthy control, over the same
+/// fixture, fills `working_on` for the same word.
 #[tokio::test]
-async fn a_status_word_that_cannot_be_read_leaves_working_on_unfilled_and_says_so() {
+async fn a_status_word_that_cannot_be_read_refuses_the_write_and_points_no_bot() {
     let (healthy, world) = owned_work_in_status_map().await;
     assert_eq!(working_on(&healthy).await, None);
 
     world.damage_the_merge_chain_of("topic:instance");
-    let landed = capture_ok(
-        &healthy,
-        with_args(
-            capture_args("work:phi", "started"),
-            json!({"sid": TEST_SID,"sets": {"status": "going"}}),
-        ),
-    )
-    .await;
-    assert_eq!(
-        fields_of(&healthy, "work:phi").await["status"],
-        "going",
-        "the write landed"
+    let started = with_args(
+        capture_args("work:phi", "started"),
+        json!({"sid": TEST_SID,"sets": {"status": "going"}}),
     );
-    assert_eq!(
-        working_on(&healthy).await,
-        None,
-        "the bot is not pointed at work whose status could not be read as now"
-    );
-    assert!(
-        left_unworked(&landed).contains(&"working_on_fill".to_string()),
-        "the receipt names the fill it left unworked: {landed}"
-    );
+    if let Ok(answered) = healthy.call("capture", started).await {
+        assert_eq!(json_of(&answered)["wrote"], false, "{answered:?}");
+    }
+    assert_eq!(fields_of(&healthy, "work:phi").await["status"], "next");
+    assert_eq!(working_on(&healthy).await, None);
 
     let (healthy, _) = owned_work_in_status_map().await;
     let filled = capture_ok(

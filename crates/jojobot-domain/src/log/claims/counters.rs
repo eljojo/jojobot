@@ -8,7 +8,6 @@ use super::*;
 thread_local! {
     pub(super) static STREAMS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static READ_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static READ_WALKS: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
     static HELD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LISTINGS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -24,28 +23,9 @@ thread_local! {
     static BUILDS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CHAINS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static TRAIL_WRITES_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static WORDS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl State {
-    /// Key-stream reads, backing folds and claim-history reads on this thread.
-    pub fn read_walks() -> [usize; 3] {
-        READ_WALKS.with(std::cell::Cell::get)
-    }
-
-    /// Start a new observation after the fixture's writes have applied.
-    pub fn reset_read_walks() {
-        READ_WALKS.with(|n| n.set([0; 3]));
-    }
-
-    pub(super) fn note_read_walk(slot: usize) {
-        READ_WALKS.with(|n| {
-            let mut counts = n.get();
-            counts[slot] += 1;
-            n.set(counts);
-        });
-    }
-
     /// Entity rows and field maps built on this thread, including listing rows.
     pub fn read_builds() -> usize {
         READ_BUILDS.with(std::cell::Cell::get)
@@ -147,17 +127,6 @@ impl State {
         BUILDS_COUNTED.with(|n| n.set(0));
         CHAINS_COUNTED.with(|n| n.set(0));
         TRAIL_WRITES_COUNTED.with(|n| n.set(0));
-        WORDS_COUNTED.with(|n| n.set(0));
-    }
-
-    /// The count of claims whose words a link lookup rendered, for a case.
-    pub(crate) fn words_counted() -> usize {
-        WORDS_COUNTED.with(std::cell::Cell::get)
-    }
-
-    /// Note one claim's words rendered.
-    pub(super) fn note_words() {
-        WORDS_COUNTED.with(|n| n.set(n.get() + 1));
     }
 
     /// The count of entities, field maps and scans a read built on this thread,

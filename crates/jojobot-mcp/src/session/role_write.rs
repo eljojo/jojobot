@@ -1,203 +1,15 @@
-//! **The one door through which jojobot writes a role's keys.**
-//!
-//! A role is its own object, a child of the bot that holds it, and its holder,
-//! claim moment and agent are jojobot's own derived writes, not a caller's. So
-//! the claim at boot, a renewal on every write the holder makes, and a release
-//! at wrap all land through [`Jojobot::write_role_keys`] and nowhere else. A
-//! later change in how a claim's keys reach their thing is then a change here.
-//!
-//! The decision on whether a write may land is not made here. The store makes
-//! it in the same act as the write, against the role's state —
-//! see [`jojobot_domain::memory::refuses_role_write`]. This function only finds
-//! or makes the role object and its claim record, and sends the right write.
+//! **Who may act on a role object**: the bot it is filed under, and the bots that head the chart.
+//! The lease on a role is one decision of the domain ([`jojobot_domain::log::claims::turn`]).
 
-use jiff::Timestamp;
-use jiff::civil::Date;
-use jojobot_domain::memory::{EntityId, EntityKind, Guarded, MemoryError, NewFact};
-use jojobot_domain::session::role_keys::{ensure_role_object, role_claim_content};
-pub(crate) use jojobot_domain::session::role_write::RoleWrite;
-use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, role_state};
+use jojobot_domain::log::claims::turn::chart_heads;
+use jojobot_domain::memory::{EntityId, EntityKind, MemoryError};
 
 use crate::Jojobot;
 
 impl Jojobot {
-    /// **Write a role's keys, creating the role object and its claim record the
-    /// first time a role is written.**
-    ///
-    /// A claim sets the holder and the moment, and the store refuses it while
-    /// another session's lease is fresh. A renewal or a release carries a
-    /// [`jojobot_domain::session::RoleMove`], and the store applies it only while its own sid holds the
-    /// role, so one that arrives after the holder gave the role up changes
-    /// nothing. **A role object with no claim record yet** gets one made empty
-    /// and the move is applied to it, so the compare-and-write of a renewal or a
-    /// release is the same one an established role gets.
-    ///
-    /// The role object is the child of `bot`, the bot whose session writes. A
-    /// role that exists under another bot is written where it is: one role is one
-    /// object, whoever claims it.
-    pub(crate) async fn write_role_keys(
-        &self,
-        bot: &EntityId,
-        role: &str,
-        write: RoleWrite<'_>,
-        today: Date,
-    ) -> Result<(), MemoryError> {
-        Box::pin(jojobot_domain::log::claims::job::within(
-            crate::memory::capture_job::engine_capture_job(self.clock()),
-            async {
-                let object = EntityId::new(EntityKind::ROLE, role);
-                jojobot_domain::memory::validate_subject_in(&self.reads.kind_set(), &object)?;
-                let record = match self.role_claim_record(&object, role).await? {
-                    Some(record) => record,
-                    None => {
-                        self.ensure_role_object(bot, &object, role).await?;
-                        None
-                    }
-                };
-                // **The claimant is the run acting**, so the claim, the renewal and the
-                // release each name the run that made them.
-                let session = match &write {
-                    RoleWrite::Claim { claimant, .. }
-                    | RoleWrite::Renew { claimant, .. }
-                    | RoleWrite::Release { claimant } => Some((*claimant).to_string()),
-                };
-                let patch = write.patch(role);
-                let written = match (record, patch.role_move.is_none()) {
-                    // The record exists: the write patches it in place, so a claim
-                    // never multiplies records.
-                    (Some(address), _) => self
-                        .writes
-                        .update_fact(&address, patch, bot)
-                        .await
-                        .map(|_| ()),
-                    // The first claim ever made for a role: the record is captured
-                    // with the claim's own fields, and the store decides it as a claim.
-                    (None, true) => {
-                        let mut fact =
-                            NewFact::about(object.clone(), role_claim_content(role), today);
-                        // A lease is jojobot's own arithmetic on the role, so every key of it reaches.
-                        fact.derived = patch.derived;
-                        fact.fields = patch.fields;
-                        fact.session = session.clone();
-                        self.writes.capture(fact).await.map(|_| ())
-                    }
-                    // A renewal or a release of a role that has no record on its object
-                    // yet. The record is made empty, so nothing is claimed by making
-                    // it, and the move is applied to it under the store's own check.
-                    (None, false) => {
-                        let made = self
-                            .writes
-                            .capture(NewFact {
-                                session: session.clone(),
-                                ..NewFact::about(object.clone(), role_claim_content(role), today)
-                            })
-                            .await?;
-                        let Guarded::Written(fact) = made else {
-                            return Err(MemoryError::InvalidFact(format!(
-                                "the claim record of {object} could not be made"
-                            )));
-                        };
-                        self.writes
-                            .update_fact(&fact.address(), patch, bot)
-                            .await
-                            .map(|_| ())
-                    }
-                };
-                written?;
-                Ok(())
-            },
-        ))
-        .await
-    }
-
-    /// **The bot a role belongs to, when it is not `claimant`.** A role
-    /// belongs to the bot that carries its name in `claims_role`; when no bot
-    /// does, to the bot whose child the role object is. A claimant that
-    /// carries the name is the owner, whatever else exists. `None` means the
-    /// claim may go on: the claimant owns the role, or nobody does.
-    ///
-    /// Read before the claim writes anything, so a refusal leaves no trace.
-    /// Archived bots and archived role objects are skipped
-    /// here, because `list_entities` returns them; skipping them is how a
-    /// stray one stops owning.
-    pub(crate) async fn owner_of_role(
-        &self,
-        claimant: &EntityId,
-        role: &str,
-    ) -> Result<Option<EntityId>, MemoryError> {
-        let mut carriers: Vec<EntityId> = Vec::new();
-        for bot in self.reads.list_entities(Some(EntityKind::BOT))? {
-            if bot.archived.is_some() {
-                continue;
-            }
-            let fields = self.reads.fields(&bot.id)?;
-            if fields
-                .get(jojobot_domain::memory::CLAIMS_ROLE)
-                .is_some_and(|carried| carried.trim() == role)
-            {
-                carriers.push(bot.id);
-            }
-        }
-        if carriers.contains(claimant) {
-            return Ok(None);
-        }
-        if let Some(carrier) = carriers.into_iter().min() {
-            return Ok(Some(carrier));
-        }
-        let object = EntityId::new(EntityKind::ROLE, role);
-        let parent = self
-            .reads
-            .list_entities(Some(EntityKind::ROLE))?
-            .into_iter()
-            .find(|entity| entity.id == object && entity.archived.is_none())
-            .and_then(|entity| entity.parent);
-        Ok(parent.filter(|parent| parent != claimant))
-    }
-
-    /// **The parent of the role's object, when that object is archived.**
-    /// `None` means there is no archived object under the name: it is free,
-    /// live, or not made yet. A claim does not go on over an archived object,
-    /// because it would write a holder and a moment onto an object nobody reads,
-    /// and the name stays taken by it. Read before the claim writes anything.
-    pub(crate) async fn archived_role_object(
-        &self,
-        role: &str,
-    ) -> Result<Option<Option<EntityId>>, MemoryError> {
-        let object = EntityId::new(EntityKind::ROLE, role);
-        Ok(self
-            .reads
-            .list_entities(Some(EntityKind::ROLE))?
-            .into_iter()
-            .find(|entity| entity.id == object && entity.archived.is_some())
-            .map(|entity| entity.parent))
-    }
-
-    /// **The bots that head a chart, archived entities left out**: a bot with no
-    /// manager that something live reports to. The operator guard asks a
-    /// different question with the same word (`chart_heads` in capture.rs counts
-    /// a report held by an archived bot, as both stores do), so this one is named
-    /// for what it skips. One listing of every entity and one folded-fields read per
-    /// entity, so the cost grows with the entities in the store rather than
-    /// with its bots. Only a stranger's archive of a role object reaches it.
+    /// The bots that head the chart: each has somebody below it and nobody above.
     pub(crate) async fn live_chart_heads(&self) -> Result<Vec<EntityId>, MemoryError> {
-        let mut managers: std::collections::BTreeSet<String> = Default::default();
-        let mut unmanaged: Vec<EntityId> = Vec::new();
-        for entity in self.reads.list_entities(None)? {
-            if entity.archived.is_some() {
-                continue;
-            }
-            let held = self.reads.fields(&entity.id)?;
-            match held.get(jojobot_domain::memory::REPORTS_TO) {
-                Some(manager) => {
-                    managers.insert(manager.trim().to_string());
-                }
-                None if entity.kind == EntityKind::BOT => unmanaged.push(entity.id),
-                None => {}
-            }
-        }
-        unmanaged.retain(|bot| managers.contains(bot.as_str()));
-        unmanaged.sort();
-        Ok(unmanaged)
+        self.reads.over(|view| chart_heads(view.claims))?
     }
 
     /// **Refuse an act on a role object to a bot that may not do it.** Only the
@@ -279,111 +91,6 @@ impl Jojobot {
             }
         }
     }
-
-    /// **The claim record of a role, if the role has one.** `Ok(None)` is a role
-    /// object with no record, or one that does not exist yet, and the caller
-    /// tells those apart by what it does next. The record is the fact that
-    /// carries a holder or a moment, or failing that the empty one a move made
-    /// for itself.
-    async fn role_claim_record(
-        &self,
-        object: &EntityId,
-        role: &str,
-    ) -> Result<Option<Option<jojobot_domain::memory::FactAddress>>, MemoryError> {
-        let facts = match self.reads.recall(object) {
-            Ok(facts) => facts,
-            Err(MemoryError::UnknownEntity { .. }) => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let record = facts
-            .iter()
-            .find(|f| f.fields.contains_key(ROLE_HOLDER) || f.fields.contains_key(ROLE_CLAIMED_AT))
-            .or_else(|| facts.iter().find(|f| f.content == role_claim_content(role)))
-            .map(|f| f.address());
-        Ok(Some(record))
-    }
-
-    /// **Make the role object, as a child of the bot, the first time it is
-    /// written.** See [`ensure_role_object`].
-    async fn ensure_role_object(
-        &self,
-        bot: &EntityId,
-        object: &EntityId,
-        role: &str,
-    ) -> Result<(), MemoryError> {
-        ensure_role_object(&self.writes, bot, object, role).await
-    }
-
-    /// **The roles this session's claimant holds**, each with the moment its
-    /// lease was last written. A role object under the bot that carries a moment
-    /// answers for itself, with or without a holder. The moment is what a caller
-    /// that writes only when a lease is old enough decides on, without a second
-    /// read.
-    pub(crate) async fn roles_held_by(
-        &self,
-        bot: &EntityId,
-        claimant: &str,
-    ) -> Result<Vec<HeldRole>, MemoryError> {
-        let bot_fields = self.reads.fields(bot)?;
-        let mut held: Vec<HeldRole> = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
-        for child in self.reads.children(bot)? {
-            let Some(role) = jojobot_domain::memory::role_named_by(&child) else {
-                continue;
-            };
-            seen.push(role.clone());
-            if self
-                .reads
-                .image_field(&child, ROLE_HOLDER)
-                .is_some_and(|holder| holder.as_deref() != Some(claimant))
-            {
-                continue;
-            }
-            let child_fields = self.reads.fields(&child)?;
-            let state = role_state(Some(&child_fields));
-            if state.holder.as_deref() == Some(claimant) {
-                held.push(HeldRole {
-                    role,
-                    claimed_at: state.claimed_at,
-                });
-            }
-        }
-        // **A role the bot carries by name, whose object sits under another
-        // bot.** The carrier outranks the parent of a stray object, so its claim
-        // is written where the object is, and that object is not among the
-        // bot's children. One read of the one object named, so a renewal still
-        // costs no listing; nothing is moved, because the object belongs to
-        // whoever made it.
-        let carried = bot_fields
-            .get(jojobot_domain::memory::CLAIMS_ROLE)
-            .map(|role| role.trim())
-            .filter(|role| !role.is_empty() && !seen.iter().any(|s| s == role));
-        if let Some(role) = carried {
-            let object = EntityId::new(EntityKind::ROLE, role);
-            match self.reads.fields(&object) {
-                Ok(object_fields) => {
-                    let state = role_state(Some(&object_fields));
-                    if state.holder.as_deref() == Some(claimant) {
-                        held.push(HeldRole {
-                            role: role.to_string(),
-                            claimed_at: state.claimed_at,
-                        });
-                    }
-                }
-                Err(MemoryError::UnknownEntity { .. }) => {}
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(held)
-    }
-}
-
-/// **A role a session holds, and when its lease was last written.** `None` is a
-/// moment that is missing or does not read as one.
-pub(crate) struct HeldRole {
-    pub(crate) role: String,
-    /// What a renewal that waits for the lease to be old enough decides on.
-    pub(crate) claimed_at: Option<Timestamp>,
 }
 
 #[cfg(test)]
@@ -698,6 +405,17 @@ mod tests {
             .expect("nothing blocks it");
     }
 
+    /// A role's object under `bot`, as its first claim makes one.
+    async fn made_under(
+        jojobot: &Jojobot,
+        bot: &EntityId,
+        role: &EntityId,
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        let mut new = NewEntity::new(role.clone(), role.slug(), "jojobot");
+        new.parent = Some(bot.clone());
+        jojobot.writes.add_entity(new).await.map(drop)
+    }
+
     /// **The owner is judged before the archived object and before the
     /// spelling**, and a name in `claims_role` is claimed as it is written.
     #[tokio::test]
@@ -758,8 +476,7 @@ mod tests {
             let jojobot = &jojobot;
             let claimant = claimant.clone();
             async move {
-                jojobot
-                    .owner_of_role(&claimant, role)
+                on_a_turn(jojobot, move |turn| turn.owner_of(&claimant, role))
                     .await
                     .expect("read ok")
             }
@@ -769,8 +486,7 @@ mod tests {
         assert_eq!(owner(&alpha, "sigma").await, None, "a free name");
 
         // An object with a parent and no carrier: the parent owns it.
-        jojobot
-            .ensure_role_object(&beta, &EntityId("role:omega".into()), "omega")
+        made_under(&jojobot, &beta, &EntityId("role:omega".into()))
             .await
             .expect("the object is made");
         assert_eq!(owner(&alpha, "omega").await, Some(beta.clone()));
@@ -787,8 +503,7 @@ mod tests {
 
         // A carrier outranks the parent of a stray object.
         carries(&jojobot, "bot:alpha", "kappa").await;
-        jojobot
-            .ensure_role_object(&beta, &EntityId("role:kappa".into()), "kappa")
+        made_under(&jojobot, &beta, &EntityId("role:kappa".into()))
             .await
             .expect("the stray is made");
         assert_eq!(
@@ -799,8 +514,7 @@ mod tests {
         assert_eq!(owner(&beta, "kappa").await, Some(alpha.clone()));
 
         // An archived stray owns nothing.
-        jojobot
-            .ensure_role_object(&beta, &EntityId("role:lambda".into()), "lambda")
+        made_under(&jojobot, &beta, &EntityId("role:lambda".into()))
             .await
             .expect("the object is made");
         assert_eq!(owner(&alpha, "lambda").await, Some(beta.clone()));
@@ -850,8 +564,7 @@ mod tests {
         let alpha = EntityId("bot:alpha".into());
         let beta = EntityId("bot:beta".into());
         let object = EntityId("role:gamma".into());
-        healthy
-            .ensure_role_object(&alpha, &object, "gamma")
+        made_under(&healthy, &alpha, &object)
             .await
             .expect("the object is made");
 
@@ -888,8 +601,7 @@ mod tests {
         let alpha = EntityId("bot:alpha".into());
         let beta = EntityId("bot:beta".into());
         carries(&jojobot, "bot:alpha", "kappa").await;
-        jojobot
-            .ensure_role_object(&beta, &EntityId("role:kappa".into()), "kappa")
+        made_under(&jojobot, &beta, &EntityId("role:kappa".into()))
             .await
             .expect("the stray is made");
 
@@ -906,12 +618,12 @@ mod tests {
         );
 
         let object = EntityId("role:kappa".into());
-        let held = jojobot
-            .roles_held_by(&alpha, &run_name(&jojobot, &sid))
+        let run = run_name(&jojobot, &sid);
+        let held = on_a_turn(&jojobot, move |turn| turn.roles_of(&run))
             .await
             .expect("read");
         assert_eq!(
-            held.iter().map(|h| h.role.as_str()).collect::<Vec<_>>(),
+            held.iter().map(|role| role.slug()).collect::<Vec<_>>(),
             vec!["kappa"],
             "the carrier holds the role over the stray object"
         );
@@ -929,9 +641,11 @@ mod tests {
 
         let rival = booted(&jojobot, "gamma", Some("kappa")).await;
         assert_eq!(rival["session"]["claim"]["status"], "refused", "{rival}");
-        jojobot
-            .release_role_claims(&alpha, &run_name(&jojobot, &sid))
-            .await;
+        let (bot, run) = (alpha.clone(), run_name(&jojobot, &sid));
+        let day = jiff::civil::date(2026, 10, 9);
+        on_a_turn(&jojobot, move |turn| turn.release_roles(&bot, &run, day))
+            .await
+            .expect("released");
         let released = jojobot.reads.fields(&object).expect("fields");
         assert_eq!(released.get("holder"), None, "{released:?}");
     }
@@ -950,8 +664,7 @@ mod tests {
         let stranger = EntityId("bot:alpha".into());
 
         let owned = EntityId("role:omega".into());
-        jojobot
-            .ensure_role_object(&beta, &owned, "omega")
+        made_under(&jojobot, &beta, &owned)
             .await
             .expect("the owned object is made");
         let refused = jojobot

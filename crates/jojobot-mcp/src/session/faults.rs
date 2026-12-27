@@ -102,7 +102,7 @@ pub(crate) struct SessionFaults {
 }
 
 impl SessionFaults {
-    /// **The handler, with its sessions door over this wrapper.** The world and the writer's
+    /// **The handler, with its sessions door and its writes over this wrapper.** The world and the writer's
     /// queue are the handler's own, so what the wrapper lets through lands where every other
     /// verb reads it.
     pub(crate) fn over(served: &crate::harness::Served, jojobot: Jojobot) -> (Jojobot, Arc<Self>) {
@@ -116,7 +116,8 @@ impl SessionFaults {
             yielding: AtomicBool::new(false),
             parked: Mutex::new(None),
         });
-        let mut jojobot = jojobot;
+        let port = faults.clone();
+        let mut jojobot = jojobot.with_writes(served.over(|_| port).writes);
         jojobot.session_log = jojobot_domain::log::sessions::Sessions::over_log(faults.clone())
             .serialised_by(served.writer().serial());
         (jojobot, faults)

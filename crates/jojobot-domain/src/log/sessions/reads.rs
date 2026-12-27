@@ -218,16 +218,6 @@ pub struct Totals {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyView {
-    pub run: RunId,
-    pub bot: ObjectId,
-    pub verifier: Verifier,
-    pub minted_at: Timestamp,
-    pub zone: Option<String>,
-    pub day: Option<jiff::civil::Date>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharterNotice {
     pub by: ObjectId,
     pub at: Timestamp,
@@ -546,7 +536,7 @@ pub fn run_totals(state: &State) -> Result<Vec<Totals>, SessionError> {
         .collect()
 }
 
-fn fresh(state: &State, run: &RunId, now: Timestamp) -> bool {
+pub(super) fn fresh(state: &State, run: &RunId, now: Timestamp) -> bool {
     state.runs.contains_key(run)
         || state.keys.get(run).is_some_and(|k| {
             k.minted_at >= now.checked_sub(MINTED_NOTE_KEPT).unwrap_or(Timestamp::MIN)
@@ -558,37 +548,11 @@ pub fn resolve_verifier<'a>(
     verifier: &Verifier,
     now: Timestamp,
 ) -> Option<&'a RunId> {
-    state
+    let run = state
         .verifiers
         .get(verifier)
-        .filter(|run| fresh(state, run, now))
-}
-
-pub fn key_verifiers(state: &State, now: Timestamp) -> Vec<KeyView> {
-    state
-        .keys
-        .iter()
-        .filter(|(run, _)| fresh(state, run, now))
-        .filter_map(|(run, key)| {
-            Some(KeyView {
-                run: run.clone(),
-                bot: key.bot.clone(),
-                verifier: key.verifier.clone()?,
-                minted_at: key.minted_at,
-                zone: key.timezone.clone(),
-                day: key.day,
-            })
-        })
-        .collect()
-}
-
-pub fn minted_without_a_card(state: &State, now: Timestamp) -> Vec<KeyView> {
-    let mut keys: Vec<_> = key_verifiers(state, now)
-        .into_iter()
-        .filter(|k| !state.runs.contains_key(&k.run))
-        .collect();
-    keys.sort_by(|a, b| (a.minted_at, &a.run).cmp(&(b.minted_at, &b.run)));
-    keys
+        .filter(|run| fresh(state, run, now))?;
+    (state.keys.get(run)?.verifier.as_ref() == Some(verifier)).then_some(run)
 }
 
 pub fn snapshot(state: &State, now: Timestamp) -> State {
@@ -610,17 +574,18 @@ pub fn wrapped_by_agent(state: &State, agent: &str) -> Result<Option<Run>, Sessi
     run.map(|(r, _)| session(state, r)).transpose()
 }
 
-/// Whether the run a name addresses reads active at `now`: a run that went quiet does not.
-pub fn reads_active(state: &State, name: &str, now: Timestamp) -> bool {
-    let run = state
-        .cards
-        .get(&SessionCardId(name.into()))
-        .cloned()
-        .unwrap_or_else(|| RunId(name.into()));
+/// How a reader calls the run named `name`, whose record it has.
+pub fn state_read(state: &State, name: &str, now: Timestamp) -> Option<SessionState> {
+    let card = state.cards.get(&SessionCardId(name.into())).cloned();
+    let run = card.unwrap_or_else(|| RunId(name.into()));
     state
         .runs
         .get(&run)
-        .is_some_and(|row| read_state_of(state, &run, row, now) == SessionState::Active)
+        .map(|row| read_state_of(state, &run, row, now))
+}
+
+pub fn reads_active(state: &State, name: &str, now: Timestamp) -> bool {
+    state_read(state, name, now) == Some(SessionState::Active)
 }
 
 fn read_state_of(
@@ -801,4 +766,91 @@ pub fn public_name<'a>(state: &'a State, run: &RunId) -> Option<&'a str> {
         .stored_sid
         .as_deref()
         .filter(|name| crate::session::is_readable_sid(name))
+}
+
+/// **A run as its key or its name finds it**, whether or not it has written yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub run: RunId,
+    /// What others call it, which opens nothing.
+    pub name: String,
+    pub bot: ObjectId,
+    /// Its record, once it has written.
+    pub card: Option<SessionCardId>,
+    pub zone: Option<String>,
+    pub day: Option<jiff::civil::Date>,
+    /// When it was handed its charter: at its start, unless its log says another moment.
+    pub charter_told: Timestamp,
+}
+
+fn held(state: &State, run: &RunId, now: Timestamp) -> Option<Held> {
+    let Some(row) = state.runs.get(run) else {
+        let key = state.keys.get(run).filter(|_| fresh(state, run, now))?;
+        return Some(Held {
+            run: run.clone(),
+            name: run.0.clone(),
+            bot: key.bot.clone(),
+            card: None,
+            zone: key.timezone.clone(),
+            day: key.day,
+            charter_told: key.charter_told.unwrap_or(key.minted_at),
+        });
+    };
+    let card = row.started.card.clone();
+    Some(Held {
+        run: run.clone(),
+        name: public_name(state, run).unwrap_or(&card.0).to_string(),
+        bot: row.started.bot.clone(),
+        card: Some(card),
+        zone: row.started.timezone.clone(),
+        day: row.stated_day.or(row.started.started_on),
+        charter_told: row.charter_told.unwrap_or(row.started.started_at),
+    })
+}
+
+/// The run `key` opens.
+pub fn opened_by(state: &State, key: &str, now: Timestamp) -> Option<Held> {
+    held(
+        state,
+        resolve_verifier(state, &Verifier::of(key), now)?,
+        now,
+    )
+}
+
+/// The run others call `name`.
+pub fn held_named(state: &State, name: &str, now: Timestamp) -> Option<Held> {
+    let card = state.cards.get(&SessionCardId(name.into())).cloned();
+    held(state, &card.unwrap_or_else(|| RunId(name.into())), now)
+}
+
+/// The run `key` opened once, and how and when a key was last taken from it.
+pub fn closed_to(state: &State, key: &str, now: Timestamp) -> Option<(Held, RetiredBy, Timestamp)> {
+    let key = Verifier::of(key);
+    let run = state.verifiers.get(&key)?;
+    let has = state
+        .keys
+        .get(run)
+        .filter(|has| has.verifier.as_ref() != Some(&key))?;
+    let (_, by, at) = has.retired.as_ref()?;
+    Some((held(state, run, now)?, *by, *at))
+}
+
+/// The wrapped run whose window the unspent `code` opens.
+pub fn offered_to(state: &State, code: &str, now: Timestamp) -> Option<Held> {
+    let offered =
+        crate::session::is_wrap_code(code).then(|| Window::Offered(Verifier::of(code)))?;
+    let (run, _) = state.runs.iter().find(|(_, row)| row.window == offered)?;
+    held(state, run, now)
+}
+
+/// The runs of `bot` whose key still opens them and that no reader calls over, by name.
+pub fn live_runs(state: &State, bot: &ObjectId, now: Timestamp) -> Vec<Held> {
+    let open = |(run, key): (&RunId, &super::state::Key)| {
+        let is_over = |row| read_state_of(state, run, row, now) != SessionState::Active;
+        let live = key.verifier.is_some() && !state.runs.get(run).is_some_and(is_over);
+        held(state, run, now).filter(|held| live && held.bot == *bot)
+    };
+    let mut live: Vec<Held> = state.keys.iter().filter_map(open).collect();
+    live.sort_by(|a, b| a.name.cmp(&b.name));
+    live
 }

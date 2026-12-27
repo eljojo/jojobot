@@ -114,7 +114,7 @@ mod surface;
 #[cfg(test)]
 mod switch;
 
-use jojobot_domain::log::sessions::{Board, Run};
+use jojobot_domain::log::sessions::Run;
 // The cases that still build state on the port name these through the crate root.
 use jojobot_domain::mailbox::{
     self, Delivered, Delivery, Mailbox, MailboxError, MailboxName, Message, MessageId, NewMessage,
@@ -131,10 +131,7 @@ use jojobot_domain::memory::{
     types::{DeclaredType, Displaced, Field, Fold, ValueType},
     validate_edge,
 };
-use jojobot_domain::session::{
-    BEAT_CLASSES, BEAT_EXAMPLES, Beat, EntryId, JournalEntry, NewEntry, SessionError, SessionId,
-    SessionState, beat_text, beats_of,
-};
+use jojobot_domain::session::{BEAT_CLASSES, JournalEntry, SessionError, SessionId, SessionState};
 use jojobot_domain::text::{self, FRESH_FOCUS, Kept};
 // **The args types keep their crate-root path.** They were `pub` here before
 // the split and something outside may name them; where a type LIVES is this
@@ -492,7 +489,10 @@ impl Jojobot {
     /// handle it built where it builds the reads.
     #[must_use]
     pub fn with_writes(self, writes: jojobot_domain::log::claims::Writes) -> Self {
-        Self { writes, ..self }
+        Self {
+            writes: writes.on_clock(self.clock),
+            ..self
+        }
     }
 
     /// **The same handler, keeping request ids in `requests`.** The store that
@@ -520,7 +520,11 @@ impl Jojobot {
     /// gets unless an operator states a day.
     #[must_use]
     pub fn on_clock(self, clock: jojobot_domain::clock::Clock) -> Self {
-        Self { clock, ..self }
+        Self {
+            writes: self.writes.on_clock(clock),
+            clock,
+            ..self
+        }
     }
 
     /// **The same handler, with a different quiet period** for resuming a run

@@ -305,14 +305,10 @@ async fn a_never_written_run_opens_as_the_renamed_bot_after_a_restart() {
     carried.call("list_runs", json!({})).await.says(quiet.run());
 }
 
-/// **The newest retired keys survive a restart whichever way the board lists the
-/// runs.** The registry keeps a bounded number of retired keys and forgets the
-/// oldest first, so the keys that stopped opening a run most recently are the
-/// ones that must come back. The two runs whose keys retired last hold the first
-/// and the last card on the board, so one of them is read first whichever end
-/// the board is listed from.
+/// **The key each run gave up last survives a restart**, on the first card of the board and on the
+/// last, the newest and the oldest.
 #[tokio::test]
-async fn the_newest_retired_keys_are_the_ones_a_restart_keeps() {
+async fn the_last_key_of_every_run_is_known_after_a_restart() {
     use jojobot_domain::session::mint_key;
 
     const RUNS: usize = 1030;
@@ -351,23 +347,11 @@ async fn the_newest_retired_keys_are_the_ones_a_restart_keeps() {
             .says("was resumed")
             .never_says(key);
     }
-    // …and the registry holds a bounded number, forgetting the OLDEST: of the
-    // 1030 retired keys, the ones that retired first (cards 1 to 6) are told
-    // nothing, as a key nothing ever minted is, while the next one is still told.
+    // …and so is the oldest: the log keeps the last key each run gave up, and forgets none.
     let (oldest, oldest_name) = &retired_keys[1];
-    let forgotten = probe
-        .refused("recall", json!({"subject": "topic:widgets", "sid": oldest}))
-        .await;
-    forgotten.never_says(oldest_name.as_str());
-    assert!(
-        forgotten.json().get("in_flight").is_none(),
-        "the oldest retired key is forgotten, so it names no run: {}",
-        forgotten.raw()
-    );
-    let (kept, kept_name) = &retired_keys[7];
     probe
-        .refused("recall", json!({"subject": "topic:widgets", "sid": kept}))
+        .refused("recall", json!({"subject": "topic:widgets", "sid": oldest}))
         .await
-        .says(kept_name.as_str())
+        .says(oldest_name.as_str())
         .says("was resumed");
 }

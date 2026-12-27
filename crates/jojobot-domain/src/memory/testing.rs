@@ -38,6 +38,7 @@ mod clock_handle;
 mod holding;
 mod merge_pause;
 mod port;
+pub mod walked;
 pub use clock_handle::ClockHandle;
 pub use holding::holding_by_reading;
 pub use merge_pause::MergePause;

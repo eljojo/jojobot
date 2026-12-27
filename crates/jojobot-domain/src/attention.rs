@@ -1061,7 +1061,7 @@ pub fn unreadable_because(
 
 /// **What a thing of this kind owes, and why it owes nothing when it owes
 /// nothing.** This is the one place that decides a finished work item or project
-/// owes nothing whatever its dates say; [`owed_as`] and every reader of the
+/// owes nothing whatever its dates say; [`owes_as`] and every reader of the
 /// reason go through it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owes {
@@ -1096,20 +1096,6 @@ pub fn ending_held(carriers: &[&dyn Carrier], fields: &BTreeMap<String, String>)
     carrier_answering(carriers, fields)
         .is_some_and(|carrier| carrier.ending().is_some())
         .then(|| has_ended(fields))
-}
-
-/// **What is owed by a thing of this kind**: [`owed`], except that a finished
-/// work item or project owes nothing ([`owes_as`]).
-pub fn owed_as(
-    kind: &str,
-    carriers: &[&dyn Carrier],
-    fields: &BTreeMap<String, String>,
-    instance: &BTreeMap<String, String>,
-) -> Due {
-    match owes_as(kind, carriers, fields, instance) {
-        Owes::Finished => Due::Never,
-        Owes::Due(due) => due,
-    }
 }
 
 /// **Whether the day a thing falls due is jojobot's own arithmetic**, read off
@@ -1656,6 +1642,18 @@ mod tests {
 
     use super::*;
     use jiff::civil::date;
+
+    fn owed_as(
+        kind: &str,
+        carriers: &[&dyn Carrier],
+        fields: &BTreeMap<String, String>,
+        instance: &BTreeMap<String, String>,
+    ) -> Due {
+        match owes_as(kind, carriers, fields, instance) {
+            Owes::Finished => Due::Never,
+            Owes::Due(due) => due,
+        }
+    }
 
     /// A rhythm that holds a whole schedule, as its fields fold to.
     fn weekly(counts_from: Date, advances_from: AdvancesFrom) -> BTreeMap<String, String> {

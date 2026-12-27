@@ -7,7 +7,7 @@
 
 use super::reads_left::ReadsLeft;
 use super::*;
-use crate::answer::compose::{Layer, TeachingNote, Tier};
+use crate::answer::compose::Layer;
 use crate::changed::Changed;
 use jojobot_domain::memory::search::DocScan;
 
@@ -61,7 +61,7 @@ impl Halt {
 /// **One write verb's call**, from its caller to its receipt.
 pub(crate) struct Writing<'a> {
     server: &'a Jojobot,
-    verb: &'static str,
+    pub(crate) verb: &'static str,
     /// The key the caller sent, for a call made inside this one.
     pub(crate) key: Option<&'a str>,
     pub(crate) caller: crate::caller::Caller,
@@ -138,16 +138,6 @@ impl Writing<'_> {
             changed = changed.and(self.server.changed_on(before, after).await);
         }
         changed
-    }
-
-    /// **One teaching, once a session**: nothing once the caller holds it.
-    pub(crate) async fn taught(
-        &self,
-        domain: &'static str,
-        text: impl Into<String>,
-    ) -> Option<Layer> {
-        let untaught = self.server.untaught(domain, &self.caller).await;
-        untaught.then(|| TeachingNote::new(domain, domain, text, Tier::Medium).into_layer())
     }
 
     /// The teaching on claims, once a session, for a verb that writes one.

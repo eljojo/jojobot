@@ -26,7 +26,6 @@ use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use jojobot_mcp::sid::SessionRegistry;
 
 /// How long a request may stay open before one warning says so.
 pub const SLOW_AFTER: Duration = Duration::from_secs(60);
@@ -57,19 +56,22 @@ pub const CUT_WITHOUT_REQUEST_ID: &str = "The server was stopping and cut this c
     answer was sent. A write in it may have landed. Read what is stored before you try \
     again: this call carried no request_id, so sending it again may write it twice.";
 
+/// The bot and the run a key opens.
+pub type WhoseKey = Arc<dyn Fn(&str) -> Option<(String, String)> + Send + Sync>;
+
 /// What the layer needs to name a caller.
 #[derive(Clone)]
 pub struct RequestLog {
-    registry: Arc<SessionRegistry>,
+    whose_key: WhoseKey,
     slow_after: Duration,
     /// Cancelled when the drain window ends and the calls still open are cut.
     cut: Option<tokio_util::sync::CancellationToken>,
 }
 
 impl RequestLog {
-    pub fn new(registry: Arc<SessionRegistry>) -> Self {
+    pub fn new(whose_key: WhoseKey) -> Self {
         Self {
-            registry,
+            whose_key,
             slow_after: SLOW_AFTER,
             cut: None,
         }
@@ -126,7 +128,7 @@ fn printable(word: &str) -> String {
 
 /// Read the verb out of a JSON-RPC body. A body that is not one request names
 /// nothing, and is still served.
-fn name_the_call(bytes: &[u8], registry: &SessionRegistry, named: &mut Named) {
+fn name_the_call(bytes: &[u8], whose_key: &WhoseKey, named: &mut Named) {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return;
     };
@@ -142,7 +144,7 @@ fn name_the_call(bytes: &[u8], registry: &SessionRegistry, named: &mut Named) {
     named.request_id = params["arguments"]["request_id"].is_string();
     if let Some((bot, run)) = params["arguments"]["sid"]
         .as_str()
-        .and_then(|key| registry.whose_key(key))
+        .and_then(|key| whose_key(key))
     {
         named.bot = Some(bot);
         named.run = Some(run);
@@ -315,7 +317,7 @@ pub async fn name_the_request(State(log): State<RequestLog>, req: Request, next:
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     };
     let mut found = shared.read();
-    name_the_call(&bytes, &log.registry, &mut found);
+    name_the_call(&bytes, &log.whose_key, &mut found);
     *shared.0.lock().expect("the names of a request") = found;
     next.run(Request::from_parts(parts, Body::from(bytes)))
         .await
@@ -327,7 +329,6 @@ mod tests {
     use axum::body::Body;
     use axum::routing::{get, post};
     use axum::{Router, middleware};
-    use jojobot_domain::memory::EntityId;
     use std::sync::Mutex;
     use tower::ServiceExt;
 
@@ -429,12 +430,12 @@ mod tests {
             .expect("a request")
     }
 
-    fn registry_with_a_run() -> (Arc<SessionRegistry>, String, String) {
-        let registry = Arc::new(SessionRegistry::new());
-        let minted = registry
-            .mint(&EntityId("bot:gamma".into()))
-            .expect("a free name");
-        (registry, minted.key, minted.name.0)
+    fn registry_with_a_run() -> (WhoseKey, String, String) {
+        let (key, run) = (jojobot_domain::session::mint_key(), "gamma1".to_string());
+        let (held, named) = (key.clone(), run.clone());
+        let whose: WhoseKey =
+            Arc::new(move |sent| (sent == held).then(|| ("bot:gamma".to_string(), named.clone())));
+        (whose, key, run)
     }
 
     /// **A recall through the transport logs one line naming recall, the bot,

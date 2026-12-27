@@ -898,21 +898,6 @@ impl Order {
         }
     }
 
-    /// **The type this ordering reads its key as when it is a date or a number**,
-    /// and `None` when it reads it as text. Only these two can order index shells.
-    pub fn reads_as(
-        &self,
-        kinds: &super::kinds::KindSet,
-        declared: &[DeclaredType],
-        kind: Option<&str>,
-    ) -> Option<ValueType> {
-        match self.read_as(kinds, declared, kind) {
-            ReadAs::Date => Some(ValueType::Date),
-            ReadAs::Number => Some(ValueType::Number),
-            ReadAs::Text => None,
-        }
-    }
-
     fn read(held: &str, read_as: ReadAs) -> Option<Sortable> {
         let held = held.trim();
         match read_as {
@@ -925,19 +910,6 @@ impl Order {
                 Orderable::Date(date) => Some(Sortable::Date(date)),
                 Orderable::Number(_) => None,
             },
-        }
-    }
-
-    pub(crate) fn key(
-        &self,
-        value: Option<&str>,
-        kinds: &super::kinds::KindSet,
-        declared: &[DeclaredType],
-        kind: Option<&str>,
-    ) -> OrderKey {
-        OrderKey {
-            value: value.and_then(|value| Self::read(value, self.read_as(kinds, declared, kind))),
-            descending: self.direction == Direction::Descending,
         }
     }
 

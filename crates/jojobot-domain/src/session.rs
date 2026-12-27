@@ -40,7 +40,6 @@ pub mod mention;
 pub mod role_agent;
 pub mod role_keys;
 pub mod role_write;
-pub mod run_named;
 
 /// A session's id — minted by the store, opaque to the domain. Validated as the
 /// same narrow token a message id is, and for the same reason: it selects a card
@@ -194,56 +193,6 @@ impl RetiredBy {
     }
 }
 
-/// **The key a run held before its newest key**, kept so the sitting that still
-/// sends it is told why it stopped opening the run. One per run: the newest.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RetiredKey {
-    /// The hash of the key that stopped opening the run.
-    pub hash: String,
-    /// When it stopped, on the server's clock.
-    pub at: Timestamp,
-    /// Why it stopped.
-    pub by: RetiredBy,
-}
-
-/// **What a run's key history says that its newest hash cannot**, written in
-/// the same statement as the hash so a restart finds the two together.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KeyTrail {
-    /// The newest key that stopped opening this run, if one did.
-    #[serde(default)]
-    pub retired: Option<RetiredKey>,
-    /// When another sitting last took this run over, by a resume, on the
-    /// server's clock. A pick-up writes
-    /// no chronology entry, so without this mark the run reads as quiet.
-    #[serde(default)]
-    pub taken_at: Option<Timestamp>,
-    /// **The run that took this run's role over**, when that is why the run was
-    /// closed. Written in the act that closes the run, and cleared by any later
-    /// key write, which a resume makes. A run closed by the sweep has none.
-    #[serde(default)]
-    pub displaced_by: Option<Sid>,
-}
-
-/// **A run's key as the boot handed it out, for a run with no card yet.** The
-/// run's card holds all of this once the run writes; until then this is the
-/// only record that the key was ever given, so a restart can bring it back.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MintedRun {
-    /// The run's public name.
-    pub name: Sid,
-    /// The hash of its key. Never the key.
-    pub key_hash: String,
-    /// The bot it is one run of.
-    pub bot: EntityId,
-    /// The zone it stated at the boot, if it stated one.
-    pub zone: Option<String>,
-    /// The day it stated at the boot, if it stated one.
-    pub day: Option<Date>,
-    /// When the boot minted it, on the server's clock.
-    pub minted_at: Timestamp,
-}
-
 /// **How long a note of a minted run is kept when the run never writes.** Seven
 /// days is the window in which a run that stopped is still offered back at a
 /// boot; a run that never wrote has nothing to offer past it, and a caller that
@@ -257,6 +206,11 @@ pub const MINTED_NOTE_KEPT: jiff::SignedDuration = jiff::SignedDuration::from_ho
 pub struct EntryId(pub String);
 
 impl EntryId {
+    /// An id for a new entry.
+    pub fn drawn() -> Self {
+        EntryId(crate::handle::draw(12))
+    }
+
     /// Borrow the underlying id.
     pub fn as_str(&self) -> &str {
         &self.0

@@ -100,15 +100,9 @@ async fn a_run_whose_counts_do_not_add_up_is_unreadable_and_so_is_the_list_of_ru
     )
     .await;
     carries(&answer, Some(json!("bot:otto")), &[]);
-    let answer = refuses(
-        &story,
-        &one,
-        ("journal", json!({"entry": "the kiln is hot"})),
-        "Unreadable",
-        "person",
-    )
-    .await;
-    carries(&answer, Some(json!(one.run())), &[]);
+    // The run still writes: an entry reads none of the counts.
+    one.call("journal", json!({"entry": "the kiln is hot"}))
+        .await;
 }
 
 #[tokio::test]
@@ -222,19 +216,9 @@ async fn a_wrap_that_cannot_void_its_vouchers_is_refused() {
     let answer = vouched
         .refusal_body("wrap_session", json!({"story": "done"}))
         .await;
-    // This refusal writes: the story is recorded before the vouchers are voided.
-    assert_eq!(answer["wrote"], true, "{answer}");
-    assert!(answer["recorded"]["story_entry"].is_string(), "{answer}");
-    assert_eq!(
-        story.log_events().await[before.len()..],
-        [
-            "SessionsSessionStarted",
-            "SessionsSessionChanged",
-            "SessionsJournalEntryWritten",
-        ]
-    );
-    carries(&answer, Some(json!(vouched.run())), &[]);
-    assert_eq!(answer["refusal_code"], "WrapSession", "{answer}");
+    // The story, the vouchers and the close are one save, so none of it landed.
+    assert_eq!(story.log_events().await, before);
+    assert_eq!(answer["refusal_code"], "Store", "{answer}");
     assert_eq!(answer["fix_by"], "retry", "{answer}");
 }
 
@@ -264,9 +248,9 @@ async fn a_charter_that_repeats_the_shipped_one_is_refused() {
     carries(&answer, Some(json!("")), &[]);
 }
 
-/// **An edit of part of a text is made over the text it read.** A write of the
-/// claim lands between that read and the edit, so the edit is refused. The held
-/// write keeps the writer busy while the two calls queue behind it in order.
+/// **An edit of part of a text is made over the text as it stands when it is saved.** A write
+/// of the claim lands first and takes the words away, so the edit is refused. The held write
+/// keeps the writer busy while the two calls queue behind it in order.
 #[tokio::test]
 async fn an_edit_of_a_text_that_changed_under_it_is_refused() {
     let (story, store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
@@ -313,11 +297,8 @@ async fn an_edit_of_a_text_that_changed_under_it_is_refused() {
         answer
     };
     let (_, answer) = tokio::join!(busy, edits);
-    assert_eq!(
-        answer["refusal_code"], "TextChangedWhileEditing",
-        "{answer}"
-    );
-    assert_eq!(answer["fix_by"], "retry", "{answer}");
+    assert_eq!(answer["refusal_code"], "TextEditMatches", "{answer}");
+    assert_eq!(answer["fix_by"], "change", "{answer}");
     assert_eq!(answer["wrote"], false, "{answer}");
     carries(&answer, Some(claim), &[]);
     // What the log gained is the two writes that landed, and nothing of the
@@ -335,10 +316,10 @@ async fn an_edit_of_a_text_that_changed_under_it_is_refused() {
     );
 }
 
-/// **A wrap window the clock has run out is ended by the next write.** A store
-/// that cannot take that ending leaves the window unjudged.
+/// **A wrap window ends when the clock has run it out**, and nothing has to write that: a store
+/// that takes no write still tells the run that it is wrapped.
 #[tokio::test]
-async fn a_write_that_cannot_end_a_run_out_window_is_unjudged() {
+async fn a_run_out_window_is_closed_without_a_write() {
     let (story, one) = Story::begin_with_session("bot:otto").await;
     // A boot of another bot ends none of this bot's windows.
     one.add("bot:marge", "Marge").await;
@@ -364,8 +345,8 @@ async fn a_write_that_cannot_end_a_run_out_window_is_unjudged() {
             "journal",
             json!({"entry": "the kiln is hot", "sid": reopened.sid()}),
         ),
-        "WindowUnjudged",
-        "retry",
+        "Closed",
+        "change",
     )
     .await;
     carries(&answer, Some(json!(reopened.run())), &[]);

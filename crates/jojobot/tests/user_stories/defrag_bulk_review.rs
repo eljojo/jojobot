@@ -85,15 +85,12 @@ async fn defrag_marks_several_things_reviewed_in_one_call() {
     assert!(!back.contains(&"person:homer".to_string()), "{back:?}");
     assert!(!back.contains(&"person:lisa".to_string()), "{back:?}");
 
-    // The second mark is defrag's first edit of a claim, so its one answer
-    // teaches what a claim edit teaches.
-    let again = defrag
+    defrag
         .call(
             "update_entity",
             json!({"handle": people.join(","), "reviewed": true}),
         )
         .await;
-    assert!(!again.teachings().is_empty(), "{}", again.raw());
     for handle in people {
         assert_eq!(
             marks_of(&defrag, handle).await,

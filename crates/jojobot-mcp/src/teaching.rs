@@ -598,13 +598,9 @@ pub(crate) fn published_arguments(
 
 pub(crate) fn empty_answers_type_layers(
     declared: &DeclaredType,
-    caller: Option<&Caller>,
-    only_narrowing: bool,
+    told: bool,
 ) -> Vec<crate::answer::compose::Layer> {
-    if caller.is_none()
-        || !only_narrowing
-        || declared.origin != jojobot_domain::memory::types::Origin::Shipped
-    {
+    if !told || declared.origin != jojobot_domain::memory::types::Origin::Shipped {
         return Vec::new();
     }
     vec![
@@ -873,20 +869,15 @@ impl Jojobot {
         self.teachings.has_contact(sid, domain).await
     }
 
-    pub(crate) async fn forget_teachings(
-        &self,
-        sid: &jojobot_domain::session::Sid,
-    ) -> Result<(), jojobot_domain::teaching::TeachingError> {
-        self.read_teaching_snapshot().await;
-        self.teachings.forget(sid).await?;
+    /// **A run forgot what it was taught**: the rest of this call teaches it as a fresh one.
+    pub(crate) fn forgot_teachings(&self, run: &str) {
         if let Ok(snapshot) = CALL_TAUGHT.try_with(std::sync::Arc::clone)
             && let Some(Ok(Some(rows))) = snapshot.rows.get()
         {
             rows.lock()
                 .expect("a call's teaching snapshot is poisoned")
-                .retain(|(known, _)| known != sid);
+                .retain(|(known, _)| known.as_str() != run);
         }
-        Ok(())
     }
 
     /// Whether this call is the first time `domain` has reached this
@@ -959,8 +950,6 @@ mod tests {
     use crate::session::testing::resumed;
     use jojobot_domain::testing::*;
     use serde_json::json;
-
-    use jojobot_domain::teaching::testing::InMemoryTeachings;
 
     async fn capture_ok(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
         ensure(jojobot, args["subject"].as_str().expect("a subject")).await;
@@ -2105,7 +2094,7 @@ mod tests {
             memory.ports(),
             Arc::new(SpySearch::default()),
             memory.mail.clone(),
-            Arc::new(InMemoryTeachings::new()),
+            memory.teachings(),
             seeded_registry(),
         );
         make_bot(&jojobot, "gamma").await;
@@ -2188,7 +2177,7 @@ mod tests {
             memory.ports(),
             Arc::new(SpySearch::default()),
             memory.mail.clone(),
-            Arc::new(InMemoryTeachings::new()),
+            memory.teachings(),
             seeded_registry(),
         );
         make_bot(&jojobot, "gamma").await;
@@ -2287,7 +2276,7 @@ mod tests {
             memory.ports(),
             Arc::new(SpySearch::default()),
             memory.mail.clone(),
-            Arc::new(InMemoryTeachings::new()),
+            memory.teachings(),
             seeded_registry(),
         );
         make_bot(&jojobot, "gamma").await;
@@ -2373,7 +2362,7 @@ mod tests {
             memory.ports(),
             Arc::new(SpySearch::default()),
             memory.mail.clone(),
-            Arc::new(InMemoryTeachings::new()),
+            memory.teachings(),
             seeded_registry(),
         );
         make_bot(&jojobot, "gamma").await;
@@ -2441,7 +2430,7 @@ mod tests {
     async fn a_run_picked_up_by_its_name_is_taught_again_and_once() {
         let memory = crate::harness::Served::plain();
         let mailboxes = memory.mail.clone();
-        let teachings = Arc::new(InMemoryTeachings::new());
+        let teachings = memory.teachings();
         let registry = Arc::new(sid::SessionRegistry::new());
 
         let first = Jojobot::new(
@@ -2699,7 +2688,7 @@ mod tests {
             memory.ports(),
             Arc::new(SpySearch::default()),
             memory.mail.clone(),
-            Arc::new(InMemoryTeachings::new()),
+            memory.teachings(),
             seeded_registry(),
         );
         make_bot(&jojobot, "gamma").await;

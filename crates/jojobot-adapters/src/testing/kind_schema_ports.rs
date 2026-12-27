@@ -1,5 +1,6 @@
 //! Kind schemas imported into the log; their writes and selections use log handles.
 use super::log_harness::LogHarness;
+use jojobot_domain::memory::testing::walked::walk;
 use jojobot_domain::memory::types::{DeclaredType, Field, Kinds, Origin, ValueType};
 use jojobot_domain::memory::{
     Boot, EntityId, EntityKind, MemoryError, NewEntity, Provenance, graph, kinds,
@@ -89,9 +90,8 @@ async fn selected(
     store: &jojobot_domain::log::claims::Reads,
     select: graph::Selection,
 ) -> Vec<EntityId> {
-    graph::walk(
+    walk(
         store,
-        &[],
         &graph::GraphQuery {
             select,
             include: graph::Include {

@@ -46,6 +46,25 @@ fn first_claim_about(subject: &EntityId, what: &str) -> NewFact {
     build_new_fact(subject.clone(), what, day())
 }
 
+/// Make a thing with these claims, in one change.
+async fn made_with(
+    world: &LogHarness,
+    new: NewEntity,
+    claims: [NewFact; 2],
+) -> Result<(), MemoryError> {
+    let make = move |turn: &mut jojobot_domain::log::claims::turn::Turn<'_>| {
+        turn.make(&new)?;
+        claims
+            .into_iter()
+            .try_for_each(|claim| turn.first(claim).map(|_| ()))?;
+        Ok::<_, MemoryError>(((), String::new()))
+    };
+    world
+        .writes
+        .decide(jojobot_domain::actor::Actor::Operator, None, make)
+        .await
+}
+
 /// **A composite claim is written without the public capture check, and a public capture still
 /// faces it.** An edit with a claim that carries the engine's marker lands when the engine
 /// sends it, inside the engine's job or with no job at all; sent as the operator, through the
@@ -159,32 +178,30 @@ async fn a_creation_refused_at_a_companion_record_leaves_the_log_as_it_was() {
     let before = shown(&world).await;
     let milhouse = EntityId("person:milhouse".to_string());
     let with_companion = |companion: &str| {
-        first_claim_about(&milhouse, "wears glasses")
-            .with_also_written(vec![first_claim_about(&milhouse, companion)])
+        [
+            first_claim_about(&milhouse, "wears glasses"),
+            first_claim_about(&milhouse, companion),
+        ]
     };
-    let refused = world
-        .writes
-        .add_entity_with_first_claim(
-            NewEntity::new(milhouse.clone(), "Milhouse", "fixture"),
-            with_companion("noted\nover two lines"),
-        )
-        .await
-        .unwrap_err();
+    let refused = made_with(
+        &world,
+        NewEntity::new(milhouse.clone(), "Milhouse", "fixture"),
+        with_companion("noted\nover two lines"),
+    )
+    .await
+    .unwrap_err();
     assert!(
         matches!(refused, MemoryError::InvalidFact(_)),
         "{refused:?}"
     );
     assert_eq!(shown(&world).await, before, "no write of the act stays");
-    world
-        .writes
-        .add_entity_with_first_claim(
-            NewEntity::new(milhouse.clone(), "Milhouse", "fixture"),
-            with_companion("noted in one line"),
-        )
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    made_with(
+        &world,
+        NewEntity::new(milhouse.clone(), "Milhouse", "fixture"),
+        with_companion("noted in one line"),
+    )
+    .await
+    .unwrap();
     assert_eq!(world.reads.recall(&milhouse).unwrap().len(), 2);
 }
 
@@ -209,16 +226,18 @@ async fn a_creation_refused_at_admission_of_its_companion_takes_the_first_claim_
         companion
     };
     let with_companion = |need: &str| {
-        first_claim_about(&phi, "a piece of work").with_also_written(vec![companion_needing(need)])
+        [
+            first_claim_about(&phi, "a piece of work"),
+            companion_needing(need),
+        ]
     };
-    let refused = world
-        .writes
-        .add_entity_with_first_claim(
-            NewEntity::new(phi.clone(), "Phi", "fixture"),
-            with_companion("work:phi"),
-        )
-        .await
-        .expect_err("a companion that needs its own thing is refused");
+    let refused = made_with(
+        &world,
+        NewEntity::new(phi.clone(), "Phi", "fixture"),
+        with_companion("work:phi"),
+    )
+    .await
+    .expect_err("a companion that needs its own thing is refused");
     assert!(
         refused.to_string().contains("work:phi"),
         "the refusal names the thing: {refused:?}"
@@ -233,16 +252,13 @@ async fn a_creation_refused_at_admission_of_its_companion_takes_the_first_claim_
         "no key of the refused creation can be read"
     );
 
-    world
-        .writes
-        .add_entity_with_first_claim(
-            NewEntity::new(phi.clone(), "Phi", "fixture"),
-            with_companion("work:sigma"),
-        )
-        .await
-        .expect("a companion that names no loop is admitted")
-        .written()
-        .expect("not blocked");
+    made_with(
+        &world,
+        NewEntity::new(phi.clone(), "Phi", "fixture"),
+        with_companion("work:sigma"),
+    )
+    .await
+    .expect("a companion that names no loop is admitted");
     let claims = world.reads.recall(&phi).expect("recall reads");
     assert_eq!(
         claims.len(),

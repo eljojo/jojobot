@@ -94,75 +94,24 @@ impl ReadsLeft {
 /// The key the block rides under.
 pub(crate) const KEY: &str = "reads_left";
 
-/// **The count of accounts a capture's receipt gives**: left off, since the claims
-/// of the thing could not be read.
-pub(crate) const ACCOUNT_COUNT: &str = "account_count";
 /// **Which keys of a record reached the thing**: left unsaid, since the store could
 /// not say which it holds off the thing.
 pub(crate) const REACH_NOTE: &str = "reach_note";
-/// **The role a bot claims by default**: not claimed, since the bot's fields could
-/// not be read.
-pub(crate) const CARRIED_ROLE: &str = "carried_role";
 /// **The seat count of a boot**: worked out at the default, since the bot's fields
 /// could not be read.
 pub(crate) const SEAT_COUNT: &str = "seat_count";
 /// **The note on a status word the board does not hold**: left off, since the
 /// board that governs the thing could not be read.
 pub(crate) const BOARD_WORD_NOTE: &str = "status_word_note";
-/// **The keys that left the thing when a record came off it**: left off, since what
-/// the thing held could not be read.
-pub(crate) const KEYS_LEFT_NOTE: &str = "keys_left_note";
-/// **The default policy a rhythm got**: left off, since what it holds could not be read.
-pub(crate) const POLICY_NOTE: &str = "policy_note";
-/// **The warning that a partially cleared rhythm still falls due**: left off,
-/// since the rhythm's fields could not be read after the clear.
-pub(crate) const HALF_CLEARED_SCHEDULE_NOTE: &str = "half_cleared_schedule_note";
-/// **The emergency-reserve note of a thought**: left off, since the room could not be read.
-pub(crate) const RESERVE_NOTE: &str = "reserve_note";
-/// **The emergency-reserve note of a record**: left off, since the thing's fields could not be read.
-pub(crate) const RECORD_RESERVE_NOTE: &str = "record_reserve_note";
+
 /// **The boot floor a write was held to**: not measured, since the bot's fields,
 /// claims or boot could not be read.
 pub(crate) const BOOT_FLOOR: &str = "boot_floor";
-/// **What rests on a claim that was just taken back**: not listed, since the read
-/// of the claims worked out from it failed after the retraction landed.
-pub(crate) const BUILT_ON_THIS: &str = "built_on_this";
-/// **The pointing of the caller's bot at work it owns that a write moved**: not done,
-/// since the read of the instance's record that says whether the status word means `now`
-/// failed.
-pub(crate) const WORKING_ON_FILL: &str = "working_on_fill";
-/// **The stored due day**: not worked out, since the instance's status mapping
-/// could not be read.
-pub(crate) const DUE_ON: &str = "due_on";
-/// **The keys an edit moved from a record's own fields to its settings**: not
-/// named, since the read of which keys the record held off the thing failed.
-pub(crate) const MOVED_TO_SETS: &str = "moved_to_sets";
-/// **The teaching for taking the star off a rule**: not given, since the read of
-/// whether the record was starred failed.
-pub(crate) const STAR_TEACHING: &str = "star_teaching";
-/// **The note that a claim may belong on a thing it names**: not made, since the
-/// listing of things could not be read.
-pub(crate) const POSSIBLE_SUBJECT_NOTE: &str = "possible_subject_note";
+
 /// **The note that a key did not reach a thing the claim names**: not made, since
 /// the listing or the fields of a named thing could not be read.
 pub(crate) const KEYS_MISSED_NOTE: &str = "keys_missed_note";
-/// **The note that the claim a capture was derived from is archived**: not made,
-/// since the claims of the thing that holds the source could not be read.
-pub(crate) const SOURCE_ARCHIVED_NOTE: &str = "source_archived_note";
+
 /// **The question about a creation that resembles a thing the session was shown**:
 /// not asked, since the listing of that kind could not be read.
 pub(crate) const NEAR_NAME_QUESTION: &str = "near_name_question";
-
-/// **Say on a receipt that a check was not made**, after logging the failure. A
-/// receipt that carries no such note must never read as one whose check found
-/// nothing (rule 130).
-pub(crate) fn unchecked(
-    body: &mut serde_json::Value,
-    what: &'static str,
-    read: impl std::fmt::Display,
-    error: &jojobot_domain::memory::MemoryError,
-) {
-    let left = ReadsLeft::default();
-    left.left(what, read, error);
-    left.note(body);
-}

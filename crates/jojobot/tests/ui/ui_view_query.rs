@@ -11,8 +11,7 @@ use jojobot_domain::memory::kinds::NotAKind;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::testing::*;
-use jojobot_query_api::{Question, ViewOutcome};
-use jojobot_ui::pages::testing::answer_table;
+use jojobot_query_api::{Board, Moment, QueryHandle, ViewAnswer, ViewOutcome, run_view};
 use std::net::SocketAddr;
 use tokio_util::sync::CancellationToken;
 
@@ -1053,31 +1052,13 @@ async fn view_read_path_invalid_default_substitution_is_refused_with_its_form() 
         ],
     )
     .await;
-    let queries = jojobot_mcp::memory::view_run::handle(
-        board.reads(),
-        board.stack.harness.sessions.clone(),
-        board.stack.search.clone(),
-    );
-    let answer = queries
-        .ask(
-            &jojobot_domain::actor::Actor::Operator,
-            named("view:gamma", &[]),
-        )
-        .await
-        .unwrap_or_else(|why| {
-            let (stage, error) = match why {
-                jojobot_query_api::Failed::Preparation(stage, error) => (stage, error),
-                jojobot_query_api::Failed::Selection(error) => ("selection", error),
-                jojobot_query_api::Failed::Readiness(error) => ("readiness", error),
-            };
-            panic!("saved view refusal at {stage}: {error:?}")
-        });
-    let view = answer.view.unwrap();
+    let queries = jojobot_mcp::memory::view_run::handle(board.reads(), board.stack.search.clone());
+    let view = run(&queries.moment().unwrap(), "view:gamma", &[]);
     assert_eq!(view.inputs.len(), 1);
     assert!(matches!(view.outcome, ViewOutcome::Refused(_)));
 }
 
-async fn fixture() -> (LogBoard, jojobot_query_api::QueryHandle) {
+async fn fixture() -> (LogBoard, QueryHandle) {
     let board = seeded_log_board().await;
     let memory = &board.stack.harness.writes;
     for (handle, parent, fields) in [
@@ -1111,11 +1092,7 @@ async fn fixture() -> (LogBoard, jojobot_query_api::QueryHandle) {
         memory.add_entity(entity).await.unwrap();
         put(memory, handle, &fields).await;
     }
-    let queries = jojobot_mcp::memory::view_run::handle(
-        board.reads(),
-        board.stack.harness.sessions.clone(),
-        board.stack.search.clone(),
-    );
+    let queries = jojobot_mcp::memory::view_run::handle(board.reads(), board.stack.search.clone());
     (board, queries)
 }
 
@@ -1132,32 +1109,42 @@ async fn put(memory: &Writes, handle: &str, fields: &[(&str, &str)]) {
     memory.capture(set_on(fact)).await.unwrap();
 }
 
-fn named(view: &str, inputs: &[(&str, &str)]) -> Question {
-    Question::named_view(
-        EntityId(view.into()),
-        inputs
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect(),
-        jojobot_domain::clock::Clock::stating(jiff::civil::Date::constant(2026, 3, 10)),
-    )
+/// A view run as its page runs it, on a day of the case.
+fn run(now: &Moment, view: &str, inputs: &[(&str, &str)]) -> ViewAnswer {
+    let sent = inputs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let clock = jojobot_domain::clock::Clock::stating(jiff::civil::Date::constant(2026, 3, 10));
+    run_view(now, &EntityId(view.into()), &sent, &clock).expect("the view is read")
+}
+
+/// The things a view answered with, by handle.
+fn answered(now: &Moment, answer: &ViewAnswer) -> Vec<String> {
+    let ViewOutcome::Answered(picked, _) = &answer.outcome else {
+        panic!("the view answers")
+    };
+    let handle = |object| {
+        now.one_of(object)
+            .expect("a thing picked")
+            .row
+            .id
+            .to_string()
+    };
+    picked.things.iter().map(handle).collect()
 }
 
 #[tokio::test]
 async fn view_read_path_board_keeps_empty_and_unlisted_columns_and_counts_done() {
     let (log_board, queries) = fixture().await;
-    let answer = queries
-        .ask(
-            &jojobot_domain::actor::Actor::Operator,
-            named("view:board", &[("project", "project:atlas")]),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("board read"));
-    let board = answer
-        .view
-        .expect("the view's answer")
-        .board
-        .expect("board annotations");
+    let now = queries.moment().unwrap();
+    let answer = run(&now, "view:board", &[("project", "project:atlas")]);
+    assert_eq!(answered(&now, &answer).len(), 2);
+    let ViewOutcome::Answered(picked, _) = &answer.outcome else {
+        panic!("the board answers")
+    };
+    let project = EntityId("project:atlas".into());
+    let board = Board::of(&now, Some(&project), &picked.things).unwrap();
     assert_eq!(
         board.status_words,
         [
@@ -1165,8 +1152,7 @@ async fn view_read_path_board_keeps_empty_and_unlisted_columns_and_counts_done()
         ]
     );
     assert_eq!(board.done, 1);
-    assert_eq!(board.finished, [EntityId("work:sigma".into())].into());
-    assert_eq!(answer.selected.objects.len(), 2);
+    assert_eq!(board.finished.len(), 1);
     let body = recall_board(&log_board, None).await;
     assert_eq!(body["objects"].as_array().unwrap().len(), 2, "{body}");
     assert_eq!(body["board"]["done"], 1, "{body}");
@@ -1203,81 +1189,29 @@ async fn view_read_path_inputs_defaults_overrides_days_and_readiness() {
         ],
     )
     .await;
-    let needs = queries
-        .ask(
-            &jojobot_domain::actor::Actor::Operator,
-            named("view:board", &[]),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("input state"));
+    let now = queries.moment().unwrap();
+    let outcome = |view: &str, inputs: &[(&str, &str)]| run(&now, view, inputs).outcome;
     assert!(matches!(
-        needs.view.unwrap().outcome,
+        outcome("view:board", &[]),
         ViewOutcome::NeedsInputs
     ));
-    for (inputs, expected) in [
-        (vec![], vec!["work:tau", "work:upsilon"]),
-        (vec![("project", "project:atlas")], vec!["work:tau"]),
-    ] {
-        let answer = queries
-            .ask(
-                &jojobot_domain::actor::Actor::Operator,
-                named("view:ready", &inputs),
-            )
-            .await
-            .unwrap_or_else(|_| panic!("ready read"));
-        assert!(matches!(
-            answer.view.unwrap().outcome,
-            ViewOutcome::Answered
-        ));
-        assert_eq!(
-            answer
-                .selected
-                .objects
-                .iter()
-                .map(|o| o.entity.id.as_str())
-                .collect::<Vec<_>>(),
-            expected
-        );
-    }
-    for (day, refused) in [("2026-03-11", false), ("not-a-day", true)] {
-        let answer = queries
-            .ask(
-                &jojobot_domain::actor::Actor::Operator,
-                named("view:due", &[("by", day)]),
-            )
-            .await
-            .unwrap_or_else(|_| panic!("day read"));
-        assert_eq!(
-            matches!(answer.view.unwrap().outcome, ViewOutcome::Refused(_)),
-            refused
-        );
-    }
-    for (inputs, includes) in [(vec![], true), (vec![("by", "2026-03-11")], false)] {
-        let answer = queries
-            .ask(
-                &jojobot_domain::actor::Actor::Operator,
-                named("view:due", &inputs),
-            )
-            .await
-            .unwrap_or_else(|_| panic!("due read"));
-        assert_eq!(
-            answer
-                .selected
-                .objects
-                .iter()
-                .any(|o| o.entity.id.as_str() == "rhythm:descale"),
-            includes
-        );
-    }
-    let invalid = queries
-        .ask(
-            &jojobot_domain::actor::Actor::Operator,
-            named("view:board", &[("project", "person:alpha")]),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("refusal"));
+    let ready = |inputs: &[(&str, &str)]| answered(&now, &run(&now, "view:ready", inputs));
+    assert_eq!(ready(&[]), ["work:tau", "work:upsilon"]);
+    assert_eq!(ready(&[("project", "project:atlas")]), ["work:tau"]);
     assert!(matches!(
-        invalid.view.unwrap().outcome,
+        outcome("view:due", &[("by", "2026-03-11")]),
+        ViewOutcome::Answered(..)
+    ));
+    assert!(matches!(
+        outcome("view:due", &[("by", "not-a-day")]),
+        ViewOutcome::Refused(_)
+    ));
+    let due = |inputs: &[(&str, &str)]| answered(&now, &run(&now, "view:due", inputs));
+    assert!(due(&[]).contains(&"rhythm:descale".to_string()));
+    assert!(!due(&[("by", "2026-03-11")]).contains(&"rhythm:descale".to_string()));
+    let of_a_person = [("project", "person:alpha")];
+    assert!(matches!(
+        outcome("view:board", &of_a_person),
         ViewOutcome::Refused(_)
     ));
 }
@@ -1468,81 +1402,4 @@ async fn a_view_with_a_day_that_is_no_day_is_refused_on_its_page() {
         "the valid day renders the owed loops and leaves the future loop out: {kept}"
     );
     ct.cancel();
-}
-
-// List tick cells keep unreadable reads distinct from non-list rows.
-
-/// **A list whose records could not be read shows `unreadable` in both tick
-/// cells, where a row that has no tick cells shows nothing.** The objects
-/// come from a real walk of a store holding two lists, so the row is the shape
-/// a page is handed. **Paired**: the row beside it is no list's, and its cells
-/// stay empty, so the word is not written into every row.
-// The fixture walks entities read from the log State.
-#[tokio::test]
-async fn the_table_of_a_view_marks_a_list_it_could_not_read() {
-    use jojobot_adapters::testing::log_harness::LogHarness;
-    use jojobot_domain::memory::{EntityId, EntityKind, NewEntity, graph};
-    let store = LogHarness::boot(&Default::default(), &[]).await;
-    for handle in ["list:errands", "list:packing"] {
-        store
-            .writes
-            .add_entity(NewEntity::new(EntityId(handle.into()), handle, "a test"))
-            .await
-            .expect("the list is added");
-    }
-    let walked = graph::walk(
-        &store.reads,
-        &[],
-        &graph::GraphQuery {
-            select: graph::Selection {
-                kind: Some(EntityKind::LIST),
-                ..Default::default()
-            },
-            include: graph::Include::default(),
-            follow: None,
-            history: None,
-            masked: Default::default(),
-        },
-    )
-    .await
-    .expect("the walk runs")
-    .objects;
-    assert_eq!(walked.len(), 2, "both lists are selected");
-    let by_id: std::collections::HashMap<_, _> = walked
-        .iter()
-        .map(|object| (&object.entity.id, &object.entity))
-        .collect();
-    let table = answer_table(
-        walked.clone(),
-        walked
-            .iter()
-            .map(|object| match object.entity.id.as_str() {
-                "list:errands" => jojobot_query_api::TickCell::Unreadable,
-                _ => jojobot_query_api::TickCell::NotAList,
-            })
-            .collect(),
-        &by_id,
-    );
-    let row = |handle: &str| -> String {
-        table
-            .split("<tr>")
-            .find(|row| row.contains(&format!("{handle}/</a>")))
-            .unwrap_or_else(|| panic!("a row for {handle}: {table}"))
-            .to_string()
-    };
-    let errands = row("list:errands");
-    assert_eq!(
-        errands.matches("<td>unreadable").count(),
-        2,
-        "both tick cells say so: {table}"
-    );
-    assert_eq!(
-        errands.matches("<td>unreadable</td>").count(),
-        1,
-        "the cell that says what to do is more than the bare word: {table}"
-    );
-    assert!(
-        !row("list:packing").contains("unreadable"),
-        "the row beside it does not: {table}"
-    );
 }

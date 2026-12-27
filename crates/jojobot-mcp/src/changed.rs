@@ -571,6 +571,44 @@ impl Changed {
     }
 }
 
+impl ReceiptChanges {
+    /// **One entry for each thing written on**: the keys that moved on it, and what else did.
+    pub(crate) fn grouped(&self) -> serde_json::Value {
+        let Some(changes) = self.changed.as_array() else {
+            return self.changed.clone();
+        };
+        type Moved<'a> = [Vec<&'a str>; 2];
+        let mut things: std::collections::BTreeMap<&str, Moved<'_>> = Default::default();
+        for change in changes {
+            let word = |key: &str| change[key].as_str();
+            let moved = things.entry(word("on").unwrap_or_default()).or_default();
+            let what = word("what").filter(|what| !matches!(*what, "key" | "field"));
+            for (told, new) in moved.iter_mut().zip([word("key"), what]) {
+                told.extend(new.filter(|new| !told.contains(new)));
+            }
+        }
+        let entry = |(on, [keys, what]): (&str, Moved<'_>)| {
+            let mut entry = serde_json::json!({"on": on});
+            for (name, words) in [("keys", keys), ("what", what)] {
+                if !words.is_empty() {
+                    entry[name] = serde_json::json!(words);
+                }
+            }
+            entry
+        };
+        things.into_iter().map(entry).collect::<Vec<_>>().into()
+    }
+
+    /// Whether the words of the claim at `address` changed.
+    pub(crate) fn rewords(&self, address: &str) -> bool {
+        let changes = self.changed.as_array();
+        changes.is_some_and(|all| {
+            all.iter()
+                .any(|change| change["on"] == address && change["what"] == WORDS)
+        })
+    }
+}
+
 pub(crate) const CHANGE_NOT_READ: &str = "the write landed, and what it changed could not be read back; recall what \
     it names to see where it stands";
 pub(crate) const CHANGES_HOW_TO_READ: &str = "recall each thing this call wrote on, with facts: true, to \

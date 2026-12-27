@@ -73,12 +73,7 @@ impl Harness {
         let day = today.unwrap_or_else(|| self.handler.clock.today_in(&zone));
         let parts = self
             .handler
-            .boot_parts(
-                Some(&bot),
-                crate::orientation::Answering::Nothing,
-                day,
-                crate::orientation::identity::Repair::No,
-            )
+            .boot_parts(Some(&bot), crate::orientation::Answering::Nothing, day)
             .await
             .map_err(|error| error.to_string())?
             .map_err(|_| "the observed bot does not exist")?;

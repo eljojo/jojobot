@@ -921,7 +921,6 @@ mod tests {
     use serde_json::json;
 
     use jojobot_domain::memory::{Boot, FactId};
-    use jojobot_domain::teaching::testing::InMemoryTeachings;
 
     /// **A search counts the block it adds when it cuts, at every size of hit.**
     /// Cutting adds `not_shown` to the answer after the hits are chosen. A fill
@@ -2964,7 +2963,7 @@ mod tests {
             mail_world.ports(),
             retrieval,
             mail_world.mail.clone(),
-            Arc::new(InMemoryTeachings::new()),
+            mail_world.teachings(),
             seeded_registry(),
         );
 
@@ -2976,11 +2975,7 @@ mod tests {
         )
         .await;
 
-        let milhouse_sid = jojobot
-            .registry
-            .mint(&EntityId("bot:milhouse".into()))
-            .expect("a free handle in a fresh registry")
-            .to_string();
+        let milhouse_sid = key_of_a_run(&jojobot, "bot:milhouse");
         crate::session::testing::journal_entry(
             &jojobot,
             &milhouse_sid,
@@ -3060,15 +3055,7 @@ mod tests {
         }]));
         let jojobot = handler_with(spy);
         let sid = writing_as(&jojobot);
-        let quiet = jojobot
-            .registry
-            .mint_with(
-                &EntityId("bot:otto".into()),
-                || "tst3".to_string(),
-                jojobot_domain::session::mint_key,
-            )
-            .expect("a second session")
-            .to_string();
+        let quiet = key_of_a_run(&jojobot, "bot:otto");
         let create = |sid: String| {
             let jojobot = jojobot.clone();
             async move {

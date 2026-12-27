@@ -1,7 +1,7 @@
 //! The pages themselves — HTML written by hand, because a directory listing is
 //! a heading and a table and nothing that needs a template engine.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use axum::{
     extract::{Path, State},
@@ -9,13 +9,17 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 
+use jojobot_domain::actor::Actor;
+use jojobot_domain::log::claims::{Dropped, Moment, Reached, Thing};
 use jojobot_domain::memory::view_inputs;
 use jojobot_domain::memory::{
-    Entity, EntityId, EntityKind, Fact, FieldAges, FieldBacking, graph, kinds, mention, readiness,
+    Damaged, Entity, EntityId, EntityKind, Fact, FieldAges, FieldBacking, MemoryError, entries,
+    graph, kinds, mention, readiness, review,
 };
 use jojobot_domain::text;
-use jojobot_query_api::OperatorIs;
-use jojobot_query_api::left_out;
+use jojobot_query_api::{
+    OperatorIs, RunsFailed, TickRead, ViewOutcome, declarations, left_out, run_view, runs_of,
+};
 
 use crate::{PageState, encode_component, home, org, shell, tree, typed};
 
@@ -29,15 +33,13 @@ pub(crate) async fn index(
     State(state): State<PageState>,
     axum::extract::Query(sort): axum::extract::Query<home::Sort>,
 ) -> Response {
-    let queries = state.queries.clone();
-    let entities = match queries
-        .entity_index(&jojobot_domain::actor::Actor::Operator)
-        .await
-    {
-        Ok(entities) => entities,
-        Err(err) => {
-            return unreadable(err);
-        }
+    let read = state
+        .queries
+        .moment()
+        .and_then(|now| Ok((now.rows()?, now)));
+    let (entities, now) = match read {
+        Ok(read) => read,
+        Err(err) => return unreadable(err),
     };
     let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
 
@@ -55,10 +57,10 @@ pub(crate) async fn index(
     }
     unreachable.sort_by(|a, b| a.id.cmp(&b.id));
 
-    let mut body = match home::body(&state, &queries, &entities, &sort).await {
-        Ok(body) => format!("<h1>Index of /</h1>\n{body}"),
-        Err(err) => return unreadable(err),
-    };
+    let mut body = format!(
+        "<h1>Index of /</h1>\n{}",
+        home::body(&state, &now, &entities, &sort)
+    );
     body.push_str(&damaged(&unreachable, &by_id));
 
     html(&shell::page("Index of /", "/", &body))
@@ -106,12 +108,12 @@ fn row(entity: &Entity, by_id: &HashMap<&EntityId, &Entity>) -> String {
     row_with(entity, by_id, &[])
 }
 
-/// A link to the page of a thing, labelled with its handle, at the path in `paths`.
-/// A thing nothing answers to has no path and is shown as its handle alone.
-pub(crate) fn link_to(paths: &HashMap<EntityId, String>, id: &EntityId) -> String {
+/// A link to the page of a thing, labelled with its handle. A thing nothing answers to has no
+/// page and is shown as its handle alone.
+pub(crate) fn link_to(now: &Moment, id: &EntityId) -> String {
     let handle = escape(id.as_str());
-    match paths.get(id) {
-        Some(path) => format!("<a href=\"{}\">{handle}</a>", escape(path)),
+    match tree::path_of(now, id) {
+        Some(path) => format!("<a href=\"{}\">{handle}</a>", escape(&path)),
         None => handle,
     }
 }
@@ -184,16 +186,16 @@ pub(crate) async fn node(
     axum::extract::Query(asked): axum::extract::Query<NodeQuery>,
     axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
 ) -> Response {
-    let (queries, mail) = (state.queries.clone(), state.mail.clone());
+    let mail = state.mail.clone();
     let Some(handles) = tree::segments(&path) else {
         return not_found();
     };
-
-    let entities = match queries
-        .entity_index(&jojobot_domain::actor::Actor::Operator)
-        .await
-    {
-        Ok(entities) => entities,
+    let read = state
+        .queries
+        .moment()
+        .and_then(|now| Ok((now.rows()?, now)));
+    let (entities, now) = match read {
+        Ok(read) => read,
         Err(err) => return unreadable(err),
     };
     let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
@@ -216,173 +218,31 @@ pub(crate) async fn node(
         return Redirect::to(&to).into_response();
     }
 
-    let below = match queries
-        .ask(
-            &jojobot_domain::actor::Actor::Operator,
-            jojobot_query_api::Question::new(
-                graph::Selection {
-                    parent: Some(entity.id.clone()),
-                    ..Default::default()
-                },
-                graph::Include {
-                    facts: false,
-                    prose: false,
-                    stood_for: false,
-                    counted: false,
-                    status: None,
-                },
-                None,
-                None,
-            ),
-        )
-        .await
-    {
-        Ok(answer) => answer.selected.objects,
-        Err(
-            jojobot_query_api::Failed::Selection(error)
-            | jojobot_query_api::Failed::Readiness(error)
-            | jojobot_query_api::Failed::Preparation(_, error),
-        ) => return unreadable(error),
-    };
-    let mut children: Vec<&Entity> = below.iter().map(|object| &object.entity).collect();
+    let mut children: Vec<&Entity> = entities
+        .iter()
+        .filter(|child| child.browsable() && child.parent.as_ref() == Some(&entity.id))
+        .collect();
     children.sort_by(|a, b| a.id.cmp(&b.id));
 
-    let question = |with_status_history: bool| {
-        let mut question = jojobot_query_api::Question::new(
-            graph::Selection {
-                subject: Some(entity.id.clone()),
-                ..Default::default()
-            },
-            graph::Include {
-                facts: true,
-                prose: true,
-                stood_for: true,
-                counted: false,
-                status: None,
-            },
-            None,
-            None,
-        );
-        question.asks.backing = true;
-        // **A task's page lists the last writes of its status**, which the one
-        // answer carries when the question asks for them.
-        if with_status_history {
-            question.query.history = Some(graph::History {
-                of: graph::Trace::Key(kinds::STATUS.to_string()),
-                most: typed::HISTORY_SHOWN,
-            });
-        }
-        question
+    let read = now
+        .thing(&entity.id)
+        .and_then(|thing| Ok((thing.fields()?, thing.claims()?, thing)));
+    let (mut held, mut facts, thing) = match read {
+        Ok(read) => read,
+        Err(err) => return unreadable(err),
     };
-    // **An unreadable status history costs the page its list of writes and
-    // nothing else**: the question is asked again without it, and the box says
-    // which part it could not read.
-    let mut status_unreadable: Option<String> = None;
-    let mut recovered_status: Option<Vec<jojobot_domain::memory::FieldWrite>> = None;
-    let asked_for_history = entity.kind == EntityKind::WORK;
-    let mut answer = match queries
-        .ask(
-            &jojobot_domain::actor::Actor::Operator,
-            question(asked_for_history),
-        )
-        .await
-    {
-        Ok(answer) => answer,
-        Err(
-            jojobot_query_api::Failed::Selection(first)
-            | jojobot_query_api::Failed::Readiness(first)
-            | jojobot_query_api::Failed::Preparation(_, first),
-        ) if asked_for_history => {
-            let _ = first;
-            let rest = match queries
-                .ask(&jojobot_domain::actor::Actor::Operator, question(false))
-                .await
-            {
-                Ok(answer) => answer,
-                Err(
-                    jojobot_query_api::Failed::Selection(error)
-                    | jojobot_query_api::Failed::Readiness(error)
-                    | jojobot_query_api::Failed::Preparation(_, error),
-                ) => return unreadable(error),
-            };
-            // **The history is asked for on its own to learn whether it was the part
-            // that failed.** A first failure that was something else, and is gone,
-            // is not laid at the history's door.
-            let mut alone = jojobot_query_api::Question::about(
-                entity.id.clone(),
-                None,
-                Some(graph::History {
-                    of: graph::Trace::Key(kinds::STATUS.to_string()),
-                    most: typed::HISTORY_SHOWN,
-                }),
-            );
-            alone.asks.backing = false;
-            match queries
-                .ask(&jojobot_domain::actor::Actor::Operator, alone)
-                .await
-            {
-                Ok(history) => {
-                    recovered_status = history
-                        .selected
-                        .subject_object(&entity.id)
-                        .and_then(|object| object.history)
-                        .map(|kept| kept.writes);
-                }
-                Err(
-                    jojobot_query_api::Failed::Selection(error)
-                    | jojobot_query_api::Failed::Readiness(error)
-                    | jojobot_query_api::Failed::Preparation(_, error),
-                ) => status_unreadable = Some(error.to_string()),
-            }
-            rest
-        }
-        Err(
-            jojobot_query_api::Failed::Selection(error)
-            | jojobot_query_api::Failed::Readiness(error)
-            | jojobot_query_api::Failed::Preparation(_, error),
-        ) => return unreadable(error),
+    held.retain(|key, _| !review::is_bookkeeping_key(key));
+    facts.retain(|fact| {
+        !review::is_review_mark(&fact.fields) && !review::is_release_notes_record(&fact.fields)
+    });
+    let ages = thing.ages();
+    // **A part that cannot be read costs the page that part and nothing else**, and a section
+    // says which part it is.
+    let (backing, backing_unreadable) = match thing.backing() {
+        Ok(backing) => (backing, None),
+        Err(error) => (BTreeMap::new(), Some(error.to_string())),
     };
-    let working_on_unknown = answer.stale_working_on.contains(&entity.id);
-    // **The standing decisions of a thread or topic ride the answer ahead of the
-    // thread**, already in the order the verb reads them.
-    let (decisions, rest): (Vec<_>, Vec<_>) = answer
-        .selected
-        .objects
-        .drain(..)
-        .partition(|object| object.standing_for.as_ref() == Some(&entity.id));
-    answer.selected.objects = rest;
-    // **Backing that cannot be read costs the page its sources and nothing
-    // else**: the fields are drawn without them and a section says so.
-    let (backing, backing_unreadable) = match answer.backing.remove(&entity.id).transpose() {
-        Ok(backing) => (backing.unwrap_or_default(), None),
-        Err(error) => (Default::default(), Some(error.to_string())),
-    };
-    // **A scan of the thing itself that failed leaves its prose unknown**, which is
-    // not the same as none: the page marks the part it could not read.
-    let prose_unreadable = answer
-        .selected
-        .unreadable_scans
-        .get(&entity.id)
-        .map(|error| error.to_string());
-    let Some(object) = answer.selected.subject_object(&entity.id) else {
-        return not_found();
-    };
-    // Ages determine the visible order. An unreadable clock still refuses the
-    // page; an unreadable prose read leaves the rest of the answer readable.
-    if let Some(error) = object.ages_unreadable {
-        return unreadable(error);
-    }
-    let ages = object.ages.unwrap_or_default();
-    let status_writes = match (&status_unreadable, object.history) {
-        (Some(error), _) => Err(error.as_str()),
-        (None, history) => Ok(history
-            .map(|kept| kept.writes)
-            .or(recovered_status)
-            .unwrap_or_default()),
-    };
-    let held = object.fields;
-    let facts = object.facts;
-    let prose = object.prose.unwrap_or_default();
+    let working_on_unknown = thing.hides_working_on();
 
     let mut typed_page = String::new();
     let mut generic = String::new();
@@ -394,7 +254,7 @@ pub(crate) async fn node(
     generic.push_str(&about(entity));
     // **A project is a board**, its work in the project's own status columns.
     if entity.kind == EntityKind::PROJECT {
-        typed_page.push_str(&typed::board(&state, &queries, entity, &held, &by_id).await);
+        typed_page.push_str(&typed::board(&state, &now, entity, &by_id));
         typed_page.push_str(&typed::project_rest(
             &held, &backing, &facts, &children, &by_id,
         ));
@@ -402,23 +262,22 @@ pub(crate) async fn node(
     // **A piece of work is a task, a rhythm is a loop, a thread leads with what
     // was decided.** A kind with no rendering of its own is the generic page.
     match entity.kind {
-        EntityKind::WORK => typed_page.push_str(&typed::work(
-            entity,
-            &held,
-            &by_id,
-            status_writes.as_deref().map_err(|error| *error),
-        )),
-        EntityKind::RHYTHM => {
-            typed_page.push_str(&typed::rhythm(&state, &queries, entity, &held).await)
+        EntityKind::WORK => {
+            let writes = thing
+                .key_writes(kinds::STATUS)
+                .map_err(|error| error.to_string());
+            let writes = writes.as_deref().map_err(String::as_str);
+            typed_page.push_str(&typed::work(entity, &held, &by_id, writes));
         }
-        EntityKind::THREAD => {
+        EntityKind::RHYTHM => typed_page.push_str(&typed::rhythm(&state, &thing, &held)),
+        // **A thread or a topic leads with the decisions that stand**, as the verb puts them first.
+        EntityKind::THREAD | EntityKind::TOPIC => {
+            let mut decisions = thing.decisions();
+            decisions.retain(|decision| decision.row.archived.is_none());
             typed_page.push_str(&typed::decisions(&decisions, &by_id));
-            typed_page.push_str(&typed::claims(&facts, &by_id));
-        }
-        // **A topic that holds standing decisions leads with them**, as the verb
-        // puts them first for a topic as it does for a thread.
-        EntityKind::TOPIC => {
-            typed_page.push_str(&typed::decisions(&decisions, &by_id));
+            if entity.kind == EntityKind::THREAD {
+                typed_page.push_str(&typed::claims(&facts, &by_id));
+            }
         }
         _ => {}
     }
@@ -442,7 +301,7 @@ pub(crate) async fn node(
             error,
         ));
     }
-    generic.push_str(&around_section(&queries, entity, &by_id).await);
+    generic.push_str(&around_section(&thing, &facts, &by_id));
     if working_on_unknown {
         generic.push_str(
             "<p id=\"working-on-unknown\">What this bot is working on is unknown: the \
@@ -452,12 +311,12 @@ pub(crate) async fn node(
     // **Who works on a piece of work, and who has**, rolled up from everything
     // under it. Only work and projects carry it.
     if matches!(entity.kind, EntityKind::WORK | EntityKind::PROJECT) {
-        generic.push_str(&working_on_section(&state, &queries, entity, &entities, &by_id).await);
+        generic.push_str(&working_on_section(&state, &thing, &by_id));
     }
     // **A bot's place in the org chart**: the chain it reports through and the
     // bots that report to it, read from the colleagues view.
     if entity.kind == EntityKind::BOT {
-        generic.push_str(&org::bot_section(&state, &queries, &entity.id).await);
+        generic.push_str(&org::bot_section(&state, &now, &entity.id));
     }
     // **A project's ready work is one link away**, the ready view with the
     // project as its input.
@@ -474,9 +333,10 @@ pub(crate) async fn node(
     // definition rather than over it: a reader has to see which question they
     // asked before they read what it came back with.
     if entity.kind == EntityKind::VIEW {
-        generic.push_str(&view_section(&state, &queries, &entity.id, &by_id, &asked.inputs).await);
+        let answer = answer_named_view(&state, &now, entity.id.as_str(), &asked.inputs);
+        generic.push_str(&answer.map_or_else(|page| page, |answer| answer_table(&answer, &by_id)));
     }
-    generic.push_str(&history_section(&queries, &entity.id, asked.history.as_deref()).await);
+    generic.push_str(&history_section(&thing, asked.history.as_deref()));
 
     generic.push_str("<h2>Below here</h2>\n");
     if children.is_empty() {
@@ -491,20 +351,26 @@ pub(crate) async fn node(
 
     generic.push_str(&facts_table(&facts, &by_id, working_on_unknown));
 
-    if let Some(error) = &prose_unreadable {
-        generic.push_str(&blind("Prose", "the prose of this thing", error));
-    } else if !prose.trim().is_empty() {
-        generic.push_str(&format!(
+    match thing.prose() {
+        Err(error) => {
+            generic.push_str(&blind(
+                "Prose",
+                "the prose of this thing",
+                &error.to_string(),
+            ));
+        }
+        Ok(prose) if !prose.trim().is_empty() => generic.push_str(&format!(
             "<h2>Prose</h2>\n<pre>{}</pre>\n",
             linkify(&prose, &by_id)
-        ));
+        )),
+        Ok(_) => {}
     }
 
     // The records that are not entities hang off the one entity that owns
     // them, so they are reached by walking from a handle like everything else.
     if entity.kind == EntityKind::BOT {
         generic.push_str(&mailbox_section(&mail, &entity.id).await);
-        generic.push_str(&sessions_section(&queries, &entity.id).await);
+        generic.push_str(&sessions_section(&now, &entity.id));
     } // **The operator's own box is on the operator's own page and nowhere else.**
     // Opening the page moves no mail: the listing is a GET, and a prefetch of it
     // must not mark anything seen.
@@ -550,215 +416,28 @@ pub(crate) async fn node(
     ))
 }
 
-/// **The declarations of these bots that point at a thing in `of`**, each bot's
-/// `working_on` history asked of the query handle, and whether any bot's could
-/// not be read whole (then what is returned is what could be). What a bot is
-/// working on now is the value the handle serves on the bot: the gate masks a
-/// stale one, so a field that is there is live.
-async fn declarations_through(
-    queries: &jojobot_query_api::QueryHandle,
-    known: &[Entity],
-    bots: &[EntityId],
-    of: &std::collections::BTreeSet<EntityId>,
-) -> (Vec<jojobot_query_api::Declaration>, bool) {
-    use jojobot_domain::memory::graph::{History, Trace};
-    use jojobot_domain::memory::kinds::WORKING_ON;
-    use jojobot_query_api::{BotWrites, declarations_from};
-
-    let mut read = Vec::new();
-    let mut incomplete = false;
-    // **One question for every bot**, because each question lists every thing. A
-    // bot it does not answer whole is asked about alone.
-    let history = History {
-        of: Trace::Key(WORKING_ON.to_string()),
-        most: usize::MAX,
-    };
-    let every_bot = jojobot_query_api::Question::new(
-        graph::Selection {
-            kind: Some(EntityKind::BOT),
-            ..Default::default()
-        },
-        graph::Include {
-            facts: false,
-            prose: false,
-            stood_for: false,
-            counted: false,
-            status: None,
-        },
-        None,
-        Some(history.clone()),
-    );
-    let mut together: HashMap<EntityId, _> = queries
-        .ask(&jojobot_domain::actor::Actor::Operator, every_bot)
-        .await
-        .map(|mut answer| {
-            let unread = std::mem::take(&mut answer.selected.unreadable_scans);
-            let objects = answer.selected.objects.into_iter();
-            objects
-                .filter(|object| !unread.contains_key(&object.entity.id))
-                .map(|object| (object.entity.id.clone(), object))
-                .collect()
-        })
-        .unwrap_or_default();
-    for bot in bots {
-        let answered = match together.remove(bot) {
-            Some(object) => Some(object),
-            None => {
-                let alone =
-                    jojobot_query_api::Question::about(bot.clone(), None, Some(history.clone()));
-                match queries
-                    .ask(&jojobot_domain::actor::Actor::Operator, alone)
-                    .await
-                {
-                    Ok(answered) => (answered.selected.objects.into_iter())
-                        .find(|object| object.entity.id == *bot),
-                    Err(_) => {
-                        incomplete = true;
-                        continue;
-                    }
-                }
-            }
-        };
-        let Some(object) = answered else {
-            continue;
-        };
-        let writes = object
-            .history
-            .map(|history| history.writes)
-            .unwrap_or_default();
-        // Past declarations count too: the current focus alone cannot select these bots.
-        if declarations_from(
-            known,
-            &[BotWrites {
-                bot,
-                writes: &writes,
-                live_on: object.fields.get(WORKING_ON).map(String::as_str),
-                runs: &[],
-                record: &[],
-            }],
-            of,
-        )
-        .is_empty()
-        {
-            continue;
-        }
-        // Only a bot represented on this page needs its run names resolved.
-        let runs = match queries
-            .ask(
-                &jojobot_domain::actor::Actor::Operator,
-                jojobot_query_api::Question::of_runs(jojobot_query_api::RunsAsk {
-                    bot: Some(bot.clone()),
-                    ..Default::default()
-                }),
-            )
-            .await
-        {
-            Ok(answered) => match answered.runs {
-                Some(Ok(read)) => read.summaries,
-                _ => Vec::new(),
-            },
-            Err(_) => Vec::new(),
-        };
-        // **A write the store kept with no origin reads its run off the
-        // declaration's claim chain**, so the chain is asked for only then.
-        let record = match writes.first() {
-            Some(first) if writes.iter().any(|write| write.run.is_none()) => {
-                declaration_record(queries, bot, &first.fact).await
-            }
-            _ => Vec::new(),
-        };
-        read.push((
-            bot,
-            writes,
-            object.fields.get(WORKING_ON).cloned(),
-            runs,
-            record,
-        ));
-    }
-    let bots: Vec<BotWrites<'_>> = read
-        .iter()
-        .map(|(bot, writes, live_on, runs, record)| BotWrites {
-            bot,
-            writes,
-            live_on: live_on.as_deref(),
-            runs,
-            record,
-        })
-        .collect();
-    (declarations_from(known, &bots, of), incomplete)
-}
-
-/// **The whole write chain of a bot's working-on record**, empty when it cannot be
-/// read: a run is then left unnamed rather than guessed.
-async fn declaration_record(
-    queries: &jojobot_query_api::QueryHandle,
-    bot: &EntityId,
-    record: &jojobot_domain::memory::FactAddress,
-) -> Vec<jojobot_domain::memory::ClaimWrite> {
-    use jojobot_domain::memory::graph::{History, Trace};
-    let asked = jojobot_query_api::Question::about(
-        bot.clone(),
-        None,
-        Some(History {
-            of: Trace::Record(record.clone()),
-            most: usize::MAX,
-        }),
-    );
-    let Ok(answered) = queries
-        .ask(&jojobot_domain::actor::Actor::Operator, asked)
-        .await
-    else {
-        return Vec::new();
-    };
-    answered
-        .selected
-        .objects
-        .into_iter()
-        .find(|object| object.entity.id == *bot)
-        .and_then(|object| object.record_history)
-        .map(|chain| chain.writes)
-        .unwrap_or_default()
-}
-
 /// **Who is working on this piece of work now, and who has been**, for a piece
 /// of work or a project. A bot is on it when its live `working_on` points at it or
 /// at anything under it; the runs that declared it and have ended are listed
 /// below, dated, each linking to its row on the bot's page. Whether a
 /// declaration is live is the one gate's answer ([`working_on_of`]); a bot that
 /// only wrote to the work is not here, because only a declaration counts.
-async fn working_on_section(
+fn working_on_section(
     state: &PageState,
-    queries: &jojobot_query_api::QueryHandle,
-    entity: &Entity,
-    entities: &[Entity],
+    thing: &Thing<'_>,
     by_id: &HashMap<&EntityId, &Entity>,
 ) -> String {
-    // The piece of work itself and everything under it, at any depth.
-    let mut under: std::collections::BTreeSet<EntityId> =
-        std::collections::BTreeSet::from([entity.id.clone()]);
-    loop {
-        let before = under.len();
-        for candidate in entities.iter().filter(|e| e.merged_into.is_none()) {
-            if candidate
-                .parent
-                .as_ref()
-                .is_some_and(|parent| under.contains(parent))
-            {
-                under.insert(candidate.id.clone());
-            }
+    let (declarations, unread) = match declarations(thing.now, &thing.and_all_below()) {
+        Ok(found) => found,
+        Err(error) => {
+            return blind(
+                "Working on this",
+                "who is working on this",
+                &error.to_string(),
+            );
         }
-        if under.len() == before {
-            break;
-        }
-    }
-    let bots: Vec<EntityId> = entities
-        .iter()
-        .filter(|e| e.kind == EntityKind::BOT && e.merged_into.is_none())
-        .map(|e| e.id.clone())
-        .collect();
-    let (declarations, incomplete) = declarations_through(queries, entities, &bots, &under).await;
-
-    let day_of = home::day_of_in_the_instance_zone(state, queries).await;
+    };
+    let day_of = home::day_of_in_the_instance_zone(state, thing.now);
     let link = |id: &EntityId| match by_id.get(id) {
         Some(found) => format!(
             "<a href=\"{}\">{}/</a>",
@@ -814,7 +493,7 @@ async fn working_on_section(
         }
         out.push_str("</table>\n");
     }
-    if incomplete {
+    if !unread.is_empty() {
         out.push_str(
             "<p id=\"working-on-incomplete\">The history of some bot's declarations could \
              not be read whole, so this list may be missing runs.</p>\n",
@@ -1066,38 +745,19 @@ fn unreadable_row(run: &jojobot_domain::log::sessions::Unreadable) -> String {
 ///
 /// This is a read: it begins nothing, closes nothing and sweeps
 /// nothing. Booting is what starts a run, and this page is not a boot.
-async fn sessions_section(queries: &jojobot_query_api::QueryHandle, bot: &EntityId) -> String {
-    // **The runs are read through the shared boundary, as the operator**: the
-    // summaries are the table, newest first, and a run is read whole only when
-    // its chronology is written out, so a bot with a long history costs a line a
-    // run and the chronologies of the newest few.
-    let asked = jojobot_query_api::Question::of_runs(jojobot_query_api::RunsAsk {
-        bot: Some(bot.clone()),
-        chronologies: RUNS_SHOWN,
-        ..Default::default()
-    });
-    let read = match queries
-        .ask(&jojobot_domain::actor::Actor::Operator, asked)
-        .await
-        .map(|answered| answered.runs)
-    {
-        Ok(Some(Ok(read))) => read,
-        Ok(None) => return blind("Runs", "the session records", "the read gave no runs"),
-        Ok(Some(Err(jojobot_query_api::RunsFailed::Unreadable(err)))) => {
-            return blind("Runs", "the session records", &err.to_string());
+fn sessions_section(now: &Moment, bot: &EntityId) -> String {
+    let read = match runs_of(now, &Actor::Operator, bot, RUNS_SHOWN) {
+        Ok(read) => read,
+        Err(RunsFailed::Unreadable(error)) => {
+            return blind("Runs", "the session records", &error.to_string());
         }
-        Ok(Some(Err(jojobot_query_api::RunsFailed::NotYours))) => {
+        Err(RunsFailed::NotYours) => {
             return blind(
                 "Runs",
                 "the session records",
                 "the operator may not read them",
             );
         }
-        Err(
-            jojobot_query_api::Failed::Selection(error)
-            | jojobot_query_api::Failed::Readiness(error)
-            | jojobot_query_api::Failed::Preparation(_, error),
-        ) => return blind("Runs", "the session records", &error.to_string()),
     };
     let runs = read.summaries;
     if runs.is_empty() && read.unreadable.is_empty() {
@@ -1330,9 +990,9 @@ const AROUND_SHOWN: usize = 6;
 /// along an edge, one hop each way, through the same walk `recall` answers with
 /// and with no asker. A link whose every claim was taken back says so beside the
 /// name instead of vanishing.
-async fn around_section(
-    queries: &jojobot_query_api::QueryHandle,
-    entity: &Entity,
+fn around_section(
+    thing: &Thing<'_>,
+    facts: &[Fact],
     by_id: &HashMap<&EntityId, &Entity>,
 ) -> String {
     let link = |other: &Entity| {
@@ -1342,58 +1002,49 @@ async fn around_section(
             escape(other.id.as_str())
         )
     };
-    let parent = entity
+    let parent = thing
+        .row
         .parent
         .as_ref()
         .and_then(|parent| by_id.get(parent).copied())
         .map_or("—".to_string(), link);
     let mut rows = format!("<tr><td>parent</td><td>{parent}</td></tr>\n");
+    let mut damaged = Damaged::new();
     for (label, direction) in [
         ("points at", graph::Direction::Out),
         ("pointed at by", graph::Direction::In),
     ] {
-        let question = jojobot_query_api::Question::about(
-            entity.id.clone(),
-            Some(graph::Follow {
-                direction: Some(direction),
-                ..graph::Follow::hop()
-            }),
-            None,
-        );
-        let reached = match queries
-            .ask(&jojobot_domain::actor::Actor::Operator, question)
-            .await
-        {
-            // **A scan that cannot be read is a section that says so**, as the walk
-            // the page used to run refused it; the shared answer keeps it in the
-            // selection, so the renderer asks.
-            Ok(answer) => {
-                if let Some(err) = graph::unreadable_scan(&answer.selected) {
-                    return blind("Around", "what is around this", &err.to_string());
+        let follow = graph::Follow {
+            direction: Some(direction),
+            ..graph::Follow::hop()
+        };
+        let claims: Vec<&Fact> = facts.iter().collect();
+        let reached = thing
+            .neighbours(&claims, &follow, &mut damaged)
+            .and_then(|hops| {
+                let mut met = BTreeSet::from([thing.object.clone()]);
+                let mut reached = Vec::new();
+                for (via, other) in hops {
+                    if matches!(other.kept_by(&follow)?, Reached::Kept)
+                        && met.insert(other.object.clone())
+                    {
+                        reached.push((via.retracted, other.row));
+                    }
                 }
-                answer
-                    .selected
-                    .subject_object(&entity.id)
-                    .map(|object| object.connected)
-                    .unwrap_or_default()
-            }
-            Err(
-                jojobot_query_api::Failed::Selection(err)
-                | jojobot_query_api::Failed::Readiness(err)
-                | jojobot_query_api::Failed::Preparation(_, err),
-            ) => {
-                return blind("Around", "what is around this", &err.to_string());
-            }
+                Ok(reached)
+            });
+        let reached = match reached {
+            Ok(reached) => reached,
+            Err(error) => return blind("Around", "what is around this", &error.to_string()),
         };
         let shown: Vec<String> = reached
             .iter()
             .take(AROUND_SHOWN)
-            .map(|object| {
-                let taken_back = object.via.as_ref().is_some_and(|via| via.retracted);
+            .map(|(taken_back, other)| {
                 format!(
                     "{}{}",
-                    link(&object.entity),
-                    if taken_back { " (taken back)" } else { "" }
+                    link(other),
+                    if *taken_back { " (taken back)" } else { "" }
                 )
             })
             .collect();
@@ -1409,6 +1060,13 @@ async fn around_section(
             format!("{}{more}", shown.join(" · "))
         };
         rows.push_str(&format!("<tr><td>{label}</td><td>{cell}</td></tr>\n"));
+    }
+    if !damaged.is_empty() {
+        let named: Vec<_> = damaged.keys().map(|id| escape(id.as_str())).collect();
+        rows.push_str(&format!(
+            "<tr><td>cannot be read</td><td>{}</td></tr>\n",
+            named.join(" · ")
+        ));
     }
     format!("<h2>Around</h2>\n<table id=\"around\">\n{rows}</table>\n")
 }
@@ -1447,142 +1105,88 @@ fn how_known(facts: &[Fact], backing: &BTreeMap<String, FieldBacking>, key: &str
     )
 }
 
-/// **What this view answers** — the view, run.
+/// **What this view answers**: the view, run, by the one function that runs a view for a page.
+/// The page text of why not when it has no answer.
 ///
-/// A view is a record that holds a query, so a page that rendered only what the
-/// record holds showed the question and never the answer. **Running it is
-/// showing what is there**, for a thing whose contents are defined by a query.
-///
-/// **Nothing here computes anything the query does not.** It reads the view's
-/// keys through the one reader of that vocabulary, hands the graph the same
-/// query the served verb would hand it, and renders the objects in the shape
-/// every other listing on this page uses.
-///
-/// ⛔️ **It writes nothing and takes no delivery.** Looking at a view cannot
-/// move a message, mark anything read, or open a session.
-///
-/// **A caller with no identity**, so the answer reaches everything unowned and
-/// nothing owned. There is no session behind a browser, and the access rule is
-/// the absence of an argument rather than a check on one.
-pub(crate) async fn answer_named_view_with(
+/// ⛔️ **It writes nothing and takes no delivery.** Looking at a view cannot move a message, mark
+/// anything read, or open a session. It reaches everything unowned and nothing owned.
+pub(crate) fn answer_named_view<'m>(
     state: &PageState,
-    queries: &jojobot_query_api::QueryHandle,
+    now: &'m Moment,
     handle: &str,
     sent: &BTreeMap<String, String>,
-) -> Result<Answered, String> {
-    let mut answer = queries
-        .ask(
-            &jojobot_domain::actor::Actor::Operator,
-            jojobot_query_api::Question::named_view(
-                EntityId(handle.into()),
-                sent.clone(),
-                state.clock,
-            ),
-        )
-        .await
-        .map_err(|error| match error {
-            jojobot_query_api::Failed::Preparation(part, error) => {
-                blind("What this view answers", part, &error.to_string())
-            }
-            jojobot_query_api::Failed::Selection(error) => blind(
-                "What this view answers",
-                "the records it selects",
-                &error.to_string(),
-            ),
-            jojobot_query_api::Failed::Readiness(error) => blind(
-                "What this view answers",
-                "the work it depends on",
-                &error.to_string(),
-            ),
-        })?;
-    let meta = answer.view.take().expect("a named view has view metadata");
-    let form = inputs_form(&meta.inputs, sent, &meta.choices);
-    match meta.outcome {
-        jojobot_query_api::ViewOutcome::NeedsInputs => {
+) -> Result<Answered<'m>, String> {
+    const HEADING: &str = "What this view answers";
+    let unread = |error: MemoryError| blind(HEADING, "the records it selects", &error.to_string());
+    let answer = run_view(now, &EntityId(handle.into()), sent, &state.clock).map_err(unread)?;
+    let form = inputs_form(&answer.inputs, sent, &now.rows().map_err(unread)?);
+    let (picked, dropped) = match answer.outcome {
+        ViewOutcome::NeedsInputs => {
             return Err(format!(
-                "<h2>What this view answers</h2>\n{form}<p>Fill in the inputs above to ask this view.</p>\n"
+                "<h2>{HEADING}</h2>\n{form}<p>Fill in the inputs above to ask this view.</p>\n"
             ));
         }
-        jojobot_query_api::ViewOutcome::Refused(words) => {
-            if form.is_empty() {
-                return Err(cannot_run(&escape(&words)));
-            }
+        ViewOutcome::Refused(words) => {
             return Err(format!(
-                "<h2>What this view answers</h2>\n{form}<p>This view cannot be run: {}</p>\n",
+                "<h2>{HEADING}</h2>\n{form}<p>This view cannot be run: {}</p>\n",
                 escape(&words)
             ));
         }
-        jojobot_query_api::ViewOutcome::Unreadable(part, error) => {
-            return Err(blind("What this view answers", part, &error.to_string()));
-        }
-        jojobot_query_api::ViewOutcome::Answered => {}
-    }
-    if let Some(error) = graph::unreadable_scan(&answer.selected)
-        .or_else(|| graph::unreadable_revisions(&answer.selected))
-    {
-        return Err(blind(
-            "What this view answers",
-            "the records it selects",
-            &error.to_string(),
+        ViewOutcome::Unreadable(error) => return Err(unread(error)),
+        ViewOutcome::Answered(picked, dropped) => (picked, dropped),
+    };
+    let mut omitted = left_out_lines(&dropped, answer.ready);
+    if !picked.unreadable.is_empty() {
+        let damaged = picked.unreadable.iter().map(|(thing, _)| thing.as_str());
+        omitted.push_str(&left_out_line(
+            "unreadable-things",
+            picked.unreadable.len(),
+            "things that could not be read are",
+            &escape(&damaged.collect::<Vec<_>>().join(", ")),
         ));
     }
+    let shown = |object| {
+        let thing = now.one_of(object)?;
+        let mut holds = thing.fields()?;
+        holds.retain(|key, _| !review::is_bookkeeping_key(key));
+        Ok(Found { holds, thing })
+    };
+    let found = picked
+        .things
+        .iter()
+        .map(shown)
+        .collect::<Result<_, _>>()
+        .map_err(unread)?;
     Ok(Answered {
         form,
-        found: answer.selected.objects,
-        omitted: left_out_lines(&answer.narrowed, meta.ready),
-        shown: meta.shown,
-        ticks: answer.ticks,
-        board: meta.board,
+        found,
+        omitted,
+        shown: answer.shown,
     })
-}
-
-/// **A view the build ships, run with no inputs**, as the page of that view runs
-/// it: its definition is read from the view's own record and the answer is the
-/// one `recall` of the view gives. The page text of why not when it cannot run.
-pub(crate) async fn answer_named_view(
-    state: &PageState,
-    queries: &jojobot_query_api::QueryHandle,
-    handle: &str,
-) -> Result<Answered, String> {
-    answer_named_view_with(state, queries, handle, &BTreeMap::new()).await
 }
 
 /// **A view, run**: what it found, and what the page around the answer needs.
 /// The page of a view renders it as a table; the org chart folds it into a tree.
-pub(crate) struct Answered {
-    pub(crate) board: Option<jojobot_query_api::Board>,
+pub(crate) struct Answered<'m> {
     form: String,
-    /// The objects the view selected, each with the keys the view shows.
-    pub(crate) found: Vec<graph::Object>,
+    pub(crate) found: Vec<Found<'m>>,
     omitted: String,
+    /// The keys the view shows.
     shown: Vec<String>,
-    /// What the ticks of each found object come to, one to an object: a list's
-    /// read, and nothing for an object that is no list.
-    ticks: Vec<jojobot_query_api::TickCell>,
 }
 
-/// **The page of a view**: its answer, or the words saying why it has none.
-async fn view_section(
-    state: &PageState,
-    queries: &jojobot_query_api::QueryHandle,
-    view: &EntityId,
-    by_id: &HashMap<&EntityId, &Entity>,
-    sent: &BTreeMap<String, String>,
-) -> String {
-    match answer_named_view_with(state, queries, view.as_str(), sent).await {
-        Ok(answer) => answer_table(&answer, by_id),
-        Err(page) => page,
-    }
+/// A thing a view found, and what it holds.
+pub(crate) struct Found<'m> {
+    pub(crate) thing: Thing<'m>,
+    pub(crate) holds: BTreeMap<String, String>,
 }
 
-fn answer_table(answer: &Answered, by_id: &HashMap<&EntityId, &Entity>) -> String {
+fn answer_table(answer: &Answered<'_>, by_id: &HashMap<&EntityId, &Entity>) -> String {
     let Answered {
-        board: _,
         form,
         found,
         omitted,
         shown,
-        ticks,
     } = answer;
     if found.is_empty() {
         return format!(
@@ -1602,54 +1206,57 @@ fn answer_table(answer: &Answered, by_id: &HashMap<&EntityId, &Entity>) -> Strin
     }
     // **A view that lists lists adds what a list read says of its ticks**, the
     // two values `recall` gives the same lists.
-    let lists = ticks
-        .iter()
-        .any(|cell| !matches!(cell, jojobot_query_api::TickCell::NotAList));
+    let lists = found.iter().any(|found| found.thing.is(EntityKind::LIST));
     if lists {
         out.push_str("<th>Ticked</th><th>Last ticked</th>");
     }
     out.push_str("</tr>\n");
-    for (object, read) in found.iter().zip(ticks) {
-        let mut cells: Vec<String> = shown
+    for Found { thing, holds } in found {
+        let held = shown
             .iter()
-            .map(|key| escape(object.fields.get(key).map_or("", String::as_str)))
-            .collect();
+            .map(|key| escape(holds.get(key).map_or("", String::as_str)));
+        let mut cells: Vec<String> = held.collect();
         if lists {
-            // **A list whose records could not be read says so in both cells**,
-            // where a list nobody ticked leaves them empty.
-            let (ticked, last) = match &read {
-                jojobot_query_api::TickCell::Read(r) => {
-                    (escape(&r.ticked_in_words()), escape(&r.last_ticked_day()))
-                }
-                // **The cell says what to do**: the read is retried by loading the
-                // page again, and the server log names the list when it stays.
-                jojobot_query_api::TickCell::Unreadable => (
-                    "unreadable: load the page again; if it stays, the server log names \
-                     this list"
-                        .to_string(),
-                    "unreadable".to_string(),
-                ),
-                jojobot_query_api::TickCell::NotAList => (String::new(), String::new()),
-            };
-            cells.push(ticked);
-            cells.push(last);
+            cells.extend(tick_cells(thing, holds));
         }
-        out.push_str(&row_with(&object.entity, by_id, &cells));
+        out.push_str(&row_with(&thing.row, by_id, &cells));
     }
     out.push_str("</table>\n");
     out.push_str(omitted);
     out
 }
 
+/// What the ticks of a list come to, and the day of the last one. A list whose records cannot be
+/// read says so in both cells, where a list nobody ticked leaves them empty.
+fn tick_cells(thing: &Thing<'_>, holds: &BTreeMap<String, String>) -> [String; 2] {
+    if !thing.is(EntityKind::LIST) {
+        return Default::default();
+    }
+    match thing.claims() {
+        Ok(claims) => {
+            let ticks = TickRead::of(&claims, entries::Setting::of(holds));
+            [
+                escape(&ticks.ticked_in_words()),
+                escape(&ticks.last_ticked_day()),
+            ]
+        }
+        Err(error) => {
+            tracing::warn!(%error, list = %thing.row.id, "the ticks of a list could not be read");
+            [
+                "unreadable: load the page again; if it stays, the server log names this list"
+                    .into(),
+                "unreadable".into(),
+            ]
+        }
+    }
+}
+
 /// **The lines a view's page ends with when its questions left things out**, one
 /// for what is owed and one for what is ready. The count and the call that lists
 /// what was left out are the ones `recall` serves, built by the same functions.
-fn left_out_lines(narrowed: &jojobot_query_api::Narrowed, ask: Option<readiness::Ask>) -> String {
+fn left_out_lines(dropped: &Dropped, ask: Option<readiness::Ask>) -> String {
     let mut out = String::new();
-    let because = narrowed
-        .owed
-        .as_ref()
-        .and_then(|pass| left_out::overdue_excluded_because(&pass.excluded_because));
+    let because = left_out::overdue_excluded_because(&dropped.owes_nothing);
     if let Some(note) = because {
         let reasons = note["reasons"].as_object().expect("reasons are an object");
         let total: u64 = reasons
@@ -1671,8 +1278,7 @@ fn left_out_lines(narrowed: &jojobot_query_api::Narrowed, ask: Option<readiness:
             ),
         ));
     }
-    let left = narrowed.ready.as_ref().map(|pass| pass.left_out);
-    if let Some(note) = left.and_then(|left| left_out::ready_left_out(left, ask)) {
+    if let Some(note) = left_out::ready_left_out(dropped.not_ready, ask) {
         out.push_str(&left_out_line(
             "left-out-ready",
             usize::try_from(note["count"].as_u64().unwrap_or(0)).unwrap_or(usize::MAX),
@@ -1760,16 +1366,6 @@ fn inputs_form(
     out
 }
 
-/// **A view that cannot be run says why, under the heading its answer would
-/// have had.**
-///
-/// A section that vanished, or one that rendered as an empty answer, tells a
-/// reader that nothing matches — which sends them looking at the records when
-/// the repair is on the view itself.
-fn cannot_run(why: &str) -> String {
-    format!("<h2>What this view answers</h2>\n<p>This view cannot be run: {why}</p>\n")
-}
-
 /// **The writes behind one key, oldest first** — what the fold above projects
 /// away.
 ///
@@ -1781,44 +1377,15 @@ fn cannot_run(why: &str) -> String {
 /// **Nothing here writes.** It is a read of the same substrate the fold comes
 /// from, so looking at the operator's own page cannot move a message, mark
 /// anything read, or start a session.
-async fn history_section(
-    queries: &jojobot_query_api::QueryHandle,
-    entity: &EntityId,
-    key: Option<&str>,
-) -> String {
+fn history_section(thing: &Thing<'_>, key: Option<&str>) -> String {
     let key = match key.map(str::trim) {
         None | Some("") => return String::new(),
         Some(key) => key,
     };
-    // **Every write, oldest first**: the page is the operator's whole story of a
-    // key, and no verb of a bot's is named to read the rest.
-    let question = jojobot_query_api::Question::about(
-        entity.clone(),
-        None,
-        Some(graph::History {
-            most: usize::MAX,
-            ..graph::History::of(key)
-        }),
-    );
-    let answer = match queries
-        .ask(&jojobot_domain::actor::Actor::Operator, question)
-        .await
-    {
-        Ok(answer) => answer,
-        Err(
-            jojobot_query_api::Failed::Selection(err)
-            | jojobot_query_api::Failed::Readiness(err)
-            | jojobot_query_api::Failed::Preparation(_, err),
-        ) => return blind_history(key, &err.to_string()),
+    let writes = match thing.key_writes(key) {
+        Ok(writes) => writes,
+        Err(error) => return blind_history(key, &error.to_string()),
     };
-    let Some(history) = answer
-        .selected
-        .subject_object(entity)
-        .and_then(|object| object.history)
-    else {
-        return blind_history(key, "the answer held no history for this thing");
-    };
-    let writes = history.writes;
     if writes.is_empty() {
         return format!(
             "<h2>Writes of {}</h2>\n<p>Nothing has been written under this key.</p>\n",
@@ -2060,58 +1627,6 @@ pub fn not_found() -> Response {
     )
 }
 
-/// **The instance's own record, folded**, read through the shared boundary. A
-/// record nobody wrote is an instance that mapped nothing; a record that cannot be
-/// read is an error (rule 130).
-pub(crate) async fn instance_fields(
-    queries: &jojobot_query_api::QueryHandle,
-) -> Result<BTreeMap<String, String>, jojobot_domain::memory::MemoryError> {
-    let record = EntityId(jojobot_domain::memory::INSTANCE_RECORD.to_string());
-    let question = jojobot_query_api::Question::new(
-        graph::Selection {
-            subject: Some(record.clone()),
-            ..Default::default()
-        },
-        graph::Include {
-            facts: false,
-            prose: false,
-            stood_for: false,
-            counted: false,
-            status: None,
-        },
-        None,
-        None,
-    );
-    match queries
-        .ask(&jojobot_domain::actor::Actor::Operator, question)
-        .await
-    {
-        // **A record whose scan failed is unreadable, never an instance that
-        // mapped nothing** (rule 130): the walk keeps the failure beside the answer.
-        Ok(answer) => match graph::unreadable_scan(&answer.selected) {
-            Some(err) => Err(err),
-            None => Ok(answer
-                .selected
-                .subject_object(&record)
-                .map(|object| object.fields)
-                .unwrap_or_default()),
-        },
-        Err(
-            jojobot_query_api::Failed::Selection(
-                jojobot_domain::memory::MemoryError::UnknownEntity { .. },
-            )
-            | jojobot_query_api::Failed::Readiness(
-                jojobot_domain::memory::MemoryError::UnknownEntity { .. },
-            ),
-        ) => Ok(BTreeMap::new()),
-        Err(
-            jojobot_query_api::Failed::Selection(err)
-            | jojobot_query_api::Failed::Readiness(err)
-            | jojobot_query_api::Failed::Preparation(_, err),
-        ) => Err(err),
-    }
-}
-
 pub(crate) fn unreadable(err: jojobot_domain::memory::MemoryError) -> Response {
     tracing::warn!(error = %err, "the listing could not read the store");
     crate::refuse(
@@ -2166,24 +1681,6 @@ pub mod testing {
         key: &str,
     ) -> String {
         super::how_known(facts, backing, key)
-    }
-
-    pub fn answer_table(
-        found: Vec<graph::Object>,
-        ticks: Vec<jojobot_query_api::TickCell>,
-        by_id: &HashMap<&EntityId, &Entity>,
-    ) -> String {
-        super::answer_table(
-            &Answered {
-                board: None,
-                form: String::new(),
-                found,
-                omitted: String::new(),
-                shown: Vec::new(),
-                ticks,
-            },
-            by_id,
-        )
     }
 }
 

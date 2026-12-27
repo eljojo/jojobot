@@ -724,73 +724,57 @@ async fn a_start_that_sends_a_note_leaves_a_reviewed_bot_reviewed() {
     assert!(queue.contains(&"bot:delta".to_string()), "{queue:?}");
 }
 
-/// **A bot and the record of what it was told land together.** A commit that
-/// fails while the bot is made leaves either no bot or a bot that holds its
-/// ledger, never a bot that the next start sends every note. The same call sent
-/// again finishes the creation, and the bot is then sent nothing. The paired
-/// positive is a healthy creation beside it, told every note at once.
+/// **A bot and the record of what it was told land together.** A save that fails
+/// leaves no bot, and the same call sent again makes the bot, which is then sent
+/// nothing. The paired positive is a healthy creation beside it, told every note
+/// at once.
 #[tokio::test]
 async fn a_bot_is_never_left_without_the_record_of_what_it_was_told() {
-    for failing in ["entity", "box"] {
-        let story = Story::begin("bot:otto").await;
-        // `held` and `told_ids` make the same keys-only recall with no write
-        // between, so the second must be served whole, not as a handle.
-        let s = story.session().await.asking_whole();
-        let call = json!({"kind": "bot", "handle": "gamma", "name": "Gamma",
-                          "source": "user-named", "request_id": "make-gamma"});
-        story.fails_the_next_commit_of(failing);
-        let first = s.refused("add_entity", call.clone()).await.json();
-        assert_eq!(first["status"], "blocked", "{first}");
+    let story = Story::begin("bot:otto").await;
+    // `held` and `told_ids` make the same keys-only recall with no write
+    // between, so the second must be served whole, not as a handle.
+    let s = story.session().await.asking_whole();
+    let call = json!({"kind": "bot", "handle": "gamma", "name": "Gamma",
+                      "source": "user-named", "request_id": "make-gamma"});
+    story.fails_the_next_whole_commit();
+    let first = s.refused("add_entity", call.clone()).await.json();
+    assert_eq!(first["status"], "blocked", "{first}");
 
-        let held = s
-            .attempt(
-                "recall",
-                json!({"subject": "bot:gamma", "keys": ["release_notes_told"]}),
-            )
-            .await;
-        let made = held["objects"][0]["id"] == "bot:gamma";
-        if made {
-            assert_eq!(
-                told_ids(&s, "bot:gamma").await,
-                shipped_note_ids(),
-                "after a failed {failing} commit gamma exists and holds no ledger: {held}"
-            );
-        }
+    s.list("bot").await.never_says("bot:gamma");
 
-        let second = s.call("add_entity", call).await.json();
-        assert_eq!(second["mailbox"], "gamma", "{second}");
-        s.add("bot:delta", "Delta").await;
-        // A bot made with settings carries its ledger in the same first claim.
-        let omega = s
-            .call(
-                "add_entity",
-                json!({"kind": "bot", "handle": "omega", "name": "Omega",
-                       "source": "user-named", "sets": {"one_liner": "keeps the shelves"}}),
-            )
-            .await
-            .json();
-        // The receipt reports the caller's write, not jojobot's own ledger.
-        assert!(
-            !omega["changed"].to_string().contains("release_notes_told"),
-            "{omega}"
-        );
-        let later = story.restarted().await;
-        assert_eq!(later.mail_held_by("bot:gamma").await, (0, 0, 0));
-        assert_eq!(later.mail_held_by("bot:delta").await, (0, 0, 0));
-        assert_eq!(later.mail_held_by("bot:omega").await, (0, 0, 0));
-        assert_eq!(
-            told_ids(&later.as_bot("bot:omega").await, "bot:omega").await,
-            shipped_note_ids()
-        );
-        assert_eq!(
-            told_ids(&later.as_bot("bot:gamma").await, "bot:gamma").await,
-            shipped_note_ids()
-        );
-        assert_eq!(
-            told_ids(&later.as_bot("bot:delta").await, "bot:delta").await,
-            shipped_note_ids()
-        );
-    }
+    let second = s.call("add_entity", call).await.json();
+    assert_eq!(second["mailbox"], "gamma", "{second}");
+    s.add("bot:delta", "Delta").await;
+    // A bot made with settings carries its ledger in the same first claim.
+    let omega = s
+        .call(
+            "add_entity",
+            json!({"kind": "bot", "handle": "omega", "name": "Omega",
+                   "source": "user-named", "sets": {"one_liner": "keeps the shelves"}}),
+        )
+        .await
+        .json();
+    // The receipt reports the caller's write, not jojobot's own ledger.
+    assert!(
+        !omega["changed"].to_string().contains("release_notes_told"),
+        "{omega}"
+    );
+    let later = story.restarted().await;
+    assert_eq!(later.mail_held_by("bot:gamma").await, (0, 0, 0));
+    assert_eq!(later.mail_held_by("bot:delta").await, (0, 0, 0));
+    assert_eq!(later.mail_held_by("bot:omega").await, (0, 0, 0));
+    assert_eq!(
+        told_ids(&later.as_bot("bot:omega").await, "bot:omega").await,
+        shipped_note_ids()
+    );
+    assert_eq!(
+        told_ids(&later.as_bot("bot:gamma").await, "bot:gamma").await,
+        shipped_note_ids()
+    );
+    assert_eq!(
+        told_ids(&later.as_bot("bot:delta").await, "bot:delta").await,
+        shipped_note_ids()
+    );
 }
 
 /// **A bot that does not use any of the features still recognises its own work.**

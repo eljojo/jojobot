@@ -284,7 +284,11 @@ pub(super) fn apply_imported(state: &mut State, image: &Imported) -> Result<(), 
             .collect(),
     };
     if let Some(key) = &image.key {
-        if let Some(verifier) = &key.verifier {
+        for verifier in key
+            .verifier
+            .iter()
+            .chain(key.retired.iter().map(|(old, ..)| old))
+        {
             state.verifiers.insert(verifier.clone(), run.clone());
         }
         state.keys.insert(
@@ -298,6 +302,7 @@ pub(super) fn apply_imported(state: &mut State, image: &Imported) -> Result<(), 
                 taken_on: None,
                 timezone: image.started.timezone.clone(),
                 day: image.stated_day.or(image.started.started_on),
+                charter_told: None,
             },
         );
     }

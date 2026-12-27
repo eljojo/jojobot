@@ -29,7 +29,7 @@ fn a_quiet_run_reads_as_abandoned_and_is_offered_with_nothing_written() {
     let now = at(day + 60);
     let written = events.len();
 
-    let board = find(&state, &bot, now, None).unwrap();
+    let board = find(&state, &Default::default(), &bot, now, None).unwrap();
     assert_eq!(
         board.live.iter().map(|run| &run.run).collect::<Vec<_>>(),
         vec![&fresh]

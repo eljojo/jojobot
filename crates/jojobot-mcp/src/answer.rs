@@ -60,8 +60,6 @@ pub(crate) fn refuse<R: RefusalOutput>(
     R::from_refusal(extra)
 }
 
-pub(crate) use crate::settings::budget;
-
 /// Codes owned by context constructors rather than an error enum.
 pub(crate) const CONTEXT_REFUSAL_CODES: &[&str] = &[
     "AddEntity",
@@ -980,25 +978,6 @@ pub(crate) fn keys_stayed_off_the_thing_layers(
     )]
 }
 
-/// **The sentence that ends a write's line when the write gave the thing a day to
-/// fall due on**: the thing and the day, so a day written onto the wrong thing is
-/// seen when it is written. A write that moved nothing says nothing. **A write
-/// that took the due moment off says nothing either**: that move also covers a
-/// schedule that cannot be read, and a thing whose schedule cannot be read is
-/// owed, so "nothing is owed" would be false there.
-pub(crate) fn falls_due_sentence(
-    thing: &jojobot_domain::memory::EntityId,
-    moved: jojobot_domain::attention::DueMove,
-) -> Option<String> {
-    match moved {
-        jojobot_domain::attention::DueMove::Set(day) => {
-            Some(format!("{} now falls due on {day}.", thing.as_str()))
-        }
-        jojobot_domain::attention::DueMove::Cleared
-        | jojobot_domain::attention::DueMove::Unchanged => None,
-    }
-}
-
 /// **Which keys a thing lost when a record was taken off it.** Always present on
 /// the receipt of an archive or a retraction, empty included, so a caller reads
 /// "no key left" rather than inferring it from a missing field.
@@ -1343,24 +1322,8 @@ mod tests {
         let jojobot = handler();
         crate::session::testing::stand_up_bot(&jojobot, "bot:milhouse").await;
         crate::session::testing::stand_up_bot(&jojobot, "bot:gamma").await;
-        let handed_sid = jojobot
-            .registry
-            .mint_with(
-                &EntityId("bot:milhouse".into()),
-                || "svmm".to_string(),
-                jojobot_domain::session::mint_key,
-            )
-            .expect("a free handle")
-            .key;
-        let untouched_sid = jojobot
-            .registry
-            .mint_with(
-                &EntityId("bot:gamma".into()),
-                || "svbt".to_string(),
-                jojobot_domain::session::mint_key,
-            )
-            .expect("a free handle")
-            .key;
+        let handed_sid = key_of_a_run(&jojobot, "bot:milhouse");
+        let untouched_sid = key_of_a_run(&jojobot, "bot:gamma");
 
         jojobot
             .call(

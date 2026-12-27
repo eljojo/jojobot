@@ -36,15 +36,6 @@ const SECTION_FETCH: Pin = Pin {
     )
 };
 
-const CLAIM_RETRY: Pin = Pin {
-    case_sensitive: false,
-    ..Pin::new(
-        Place::Argument("start_here", "claim"),
-        &["retry"],
-        "A claim collision names the retry route; CLAIM_OUTCOMES retains all four outcomes.",
-    )
-};
-
 /// **The `timezone` argument tells a boot to omit it and offers no city.** The
 /// instance holds the operator's zone, and a zone a model picks silently moves
 /// what today means for its run. An example zone is the thing a model copies, so
@@ -83,7 +74,7 @@ const CLAIM_SELECTOR: Pin = Pin::new(
 
 const CLAIM_OUTCOMES: Pin = Pin::new(
     Place::Argument("start_here", "claim"),
-    &["`taken`", "`refused`", "`conflict`", "`unavailable`"],
+    &["`taken`", "`refused`", "`unavailable`"],
     "The claim argument names each possible outcome.",
 );
 
@@ -170,7 +161,6 @@ fn teaching_pins() {
         (stringify!(SID_READS), SID_READS),
         (stringify!(SKILL_READ), SKILL_READ),
         (stringify!(SECTION_FETCH), SECTION_FETCH),
-        (stringify!(CLAIM_RETRY), CLAIM_RETRY),
         (stringify!(CODE_MAILBOX), CODE_MAILBOX),
         (stringify!(CLAIM_ROLE_KEY), CLAIM_ROLE_KEY),
         (stringify!(CLAIM_SELECTOR), CLAIM_SELECTOR),

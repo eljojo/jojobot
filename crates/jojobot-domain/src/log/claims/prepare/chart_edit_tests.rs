@@ -3,12 +3,12 @@
 //! names, behind the mention mark, so every row reads an id and sends a handle.
 
 use crate::testing::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::super::tests::{apply, archived, body, claim, clear, created, object, write};
 use super::super::{ClaimBody, ClaimEvent, State};
 use super::merge::{MergeRequest, prepare_merge};
-use super::{Door, PatchRequest, Refusal, prepare_patch};
+use super::{Door, PatchRequest, prepare_patch};
 use crate::actor::Actor;
 use crate::memory::{
     ASSISTANT, EntityId, FactPatch, FactStatus, MemoryError, Provenance, REPORTS_TO, Standing,
@@ -67,8 +67,6 @@ fn asked(address: &str, caller: &str, patch: FactPatch, retraction: bool) -> Pat
         patch,
         door: Door {
             actor: Actor::Bot(EntityId(caller.to_string())),
-            owned_keys: BTreeSet::new(),
-            owner_revoked: false,
             measures: Default::default(),
             runs: BTreeMap::new(),
             run: None,
@@ -99,8 +97,8 @@ enum Verdict {
 fn judged(state: &State, request: &PatchRequest) -> Verdict {
     match prepare_patch(state, &[], request) {
         Ok(_) => Verdict::Lands,
-        Err(Refusal::Unlicensed(MemoryError::KeyNotYours { .. })) => Verdict::NotYours,
-        Err(Refusal::Unlicensed(MemoryError::ChartCycle { .. })) => Verdict::Cycle,
+        Err(MemoryError::KeyNotYours { .. }) => Verdict::NotYours,
+        Err(MemoryError::ChartCycle { .. }) => Verdict::Cycle,
         other => panic!("{}: {other:?}", request.address),
     }
 }
@@ -400,7 +398,7 @@ fn a_request_spec_is_judged_by_the_chain_above_its_target() {
         false,
     );
     match prepare_patch(&state, &[], &outsider) {
-        Err(Refusal::Unlicensed(MemoryError::KeyNotYours { allowed, .. })) => {
+        Err(MemoryError::KeyNotYours { allowed, .. }) => {
             assert_eq!(
                 allowed,
                 vec![bot("alpha").to_string()],
@@ -475,7 +473,7 @@ fn a_claim_that_sets_only_the_generation_is_not_taken_back() {
             assert!(
                 matches!(
                     prepare_patch(&state, &[], &request),
-                    Err(Refusal::Invalid(MemoryError::KeyNotYours { ref key, .. })) if key == GENERATION
+                    Err(MemoryError::KeyNotYours { ref key, .. }) if key == GENERATION
                 ),
                 "{caller}, retraction {retraction}"
             );

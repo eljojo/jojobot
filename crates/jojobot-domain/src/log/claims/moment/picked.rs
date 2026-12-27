@@ -1,0 +1,328 @@
+//! **Which things a question keeps**, in the order it asks for, and how many that matched are
+//! not among them and why.
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+
+use super::*;
+use crate::log::claims::ObjectBody;
+use crate::memory::FactStatus;
+use crate::memory::filter::{Filter, Ordered};
+use crate::memory::graph::{Follow, Scope, Selection};
+
+/// Things left out because their kind does not declare a key as a test needs it, and what to
+/// declare.
+pub type Unlicensed = BTreeMap<EntityKind, (BTreeSet<ObjectId>, String)>;
+
+/// The things a question keeps, and what it left out.
+#[derive(Debug, Default)]
+pub struct Picked {
+    pub things: Vec<ObjectId>,
+    pub archived: usize,
+    pub merged: usize,
+    /// Claims the clock of a neighbourhood read cannot place.
+    pub unplaced: usize,
+    /// Things that would match, had their kind declared the key as the test needs it.
+    pub unlicensed: Unlicensed,
+    pub unreadable: Damaged,
+    pub ordered: Option<Ordered>,
+}
+
+impl Moment {
+    /// **Asks every thing the question could keep**, once. The index names them where a value
+    /// is asked for, and each is judged by the values it is served.
+    pub fn pick(&self, select: &Selection) -> Result<Picked, MemoryError> {
+        let under = select
+            .parent
+            .as_ref()
+            .map(|parent| self.thing(parent))
+            .transpose()?;
+        let of_kind = |object, body| self.offered_to(select, under.as_ref(), object, body);
+        let population = || {
+            self.objects
+                .iter()
+                .filter_map(|(object, body)| of_kind(object, body))
+        };
+        let of_order = select
+            .order
+            .iter()
+            .map(|order| (order.key.trim().to_string(), Scope::Thing));
+        let named = || population().map(|(_, _, object, _)| object).collect();
+        self.know_the_keys(
+            terms(&select.fields),
+            &named,
+            "asking about it could only answer empty",
+        )?;
+        self.know_the_keys(
+            of_order.collect(),
+            &named,
+            "ordering by it would leave them in handle order",
+        )?;
+
+        let mut tests: Vec<Filter> = select
+            .fields
+            .iter()
+            .filter(|f| f.scope == Scope::Thing)
+            .map(|f| f.as_filter())
+            .collect();
+        if let Some(declared) = &select.answers_type {
+            tests.push(Filter::Any(
+                declared
+                    .fields
+                    .iter()
+                    .map(|f| Filter::exists(&f.key))
+                    .collect(),
+            ));
+        }
+        let tree = Filter::All(tests);
+        let mut asked: Vec<_> = match self.narrowed(&tree) {
+            Some(named) => {
+                let named: BTreeSet<_> =
+                    named.into_iter().chain(self.merge_damage.keys()).collect();
+                named
+                    .into_iter()
+                    .filter_map(|id| of_kind(id, self.objects.get(id)?))
+                    .collect()
+            }
+            None => population().collect(),
+        };
+        asked.sort_by_key(|(handle, ..)| *handle);
+
+        let kinds = self.kind_set();
+        let by_record =
+            select.near.is_some() || select.fields.iter().any(|f| f.scope == Scope::Record);
+        let (mut picked, mut refusals) = (Picked::default(), BTreeMap::new());
+        for (handle, kind, object, body) in asked {
+            if let Err(damage) = served_object(self, object, &EntityId(handle.into())) {
+                picked.unreadable.insert(EntityId(handle.into()), damage);
+                continue;
+            }
+            let kept = match tree.decided_by(&|key| self.shown_value(object, key), &|_, _| true) {
+                Some(kept) => kept,
+                None => self
+                    .standing(object)
+                    .is_some_and(|thing| thing.fields().is_ok_and(|held| tree.holds(&held))),
+            };
+            if !kept {
+                continue;
+            }
+            let merged = self.redirects.contains_key(object);
+            if by_record {
+                let claims = self.facts_homed_on(object);
+                let near = select.near.filter(|_| !merged && !body.archived);
+                picked.unplaced += claims
+                    .iter()
+                    .filter(|claim| {
+                        claim.status == FactStatus::Active
+                            && near.is_some_and(|near| near.unplaceable(claim))
+                    })
+                    .count();
+                if !claims.iter().any(|claim| select.keeps(claim)) {
+                    continue;
+                }
+            }
+            let refusal = refusals.entry(kind).or_insert_with(|| {
+                let kind = select.kind.is_none().then_some(kind.as_token())?;
+                let mut asked = select.fields.iter().map(|field| field.as_filter());
+                asked.find_map(|test| test.validate(&kinds, &self.declared, Some(kind)).err())
+            });
+            if let Some(because) = refusal {
+                if !merged && !body.archived {
+                    let of_kind = picked.unlicensed.entry(kind).or_default();
+                    of_kind.0.insert(object.clone());
+                    of_kind.1 = because.to_string();
+                }
+            } else if merged {
+                picked.merged += 1;
+            } else if body.archived {
+                picked.archived += 1;
+            } else {
+                picked.things.push(object.clone());
+            }
+        }
+        if let Some(order) = &select.order {
+            let held = |object: &ObjectId| {
+                let value = self.shown_value(object, &order.key)?.into_owned();
+                Some((order.key.clone(), value))
+            };
+            let mut keyed: Vec<(BTreeMap<_, _>, ObjectId)> = picked
+                .things
+                .drain(..)
+                .map(|object| (held(&object).into_iter().collect(), object))
+                .collect();
+            let kind = select.kind.map(|kind| kind.as_token());
+            picked.ordered = Some(order.sort(
+                &mut keyed,
+                |(held, _)| Some(held),
+                &kinds,
+                &self.declared,
+                kind,
+            ));
+            picked
+                .things
+                .extend(keyed.into_iter().map(|(_, object)| object));
+        }
+        Ok(picked)
+    }
+
+    /// One thing as a question over its kind and its parent meets it, archived or not.
+    fn offered_to<'m>(
+        &'m self,
+        select: &Selection,
+        under: Option<&Thing<'_>>,
+        object: &'m ObjectId,
+        body: &'m ObjectBody,
+    ) -> Option<(&'m str, EntityKind, &'m ObjectId, &'m ObjectBody)> {
+        let handle = self.own_handle_str(object)?;
+        let kind = EntityKind::from_token(handle.split_once(':')?.0)?;
+        let filed = body.parent.as_ref().map(|parent| self.survivor(parent));
+        let asked = select.kind.is_none_or(|wanted| wanted == kind)
+            && under.is_none_or(|under| filed == Some(&under.object))
+            && !(select.roots && filed.is_some_and(|parent| self.stands(parent)));
+        asked.then_some((handle, kind, object, body))
+    }
+
+    fn stands(&self, object: &ObjectId) -> bool {
+        self.objects.get(object).is_some_and(|body| !body.archived)
+            && self.handle_of(object).is_some()
+    }
+
+    /// The value of one key as [`Thing::fields`] serves it.
+    pub fn shown_value(&self, object: &ObjectId, key: &str) -> Option<Cow<'_, str>> {
+        let hidden = [
+            memory::kinds::WORKING_ON,
+            ROLE_HOLDER,
+            ROLE_CLAIMED_AT,
+            ROLE_AGENT,
+        ];
+        if hidden.contains(&key) {
+            return self
+                .standing(object)?
+                .fields()
+                .ok()?
+                .remove(key)
+                .map(Cow::Owned);
+        }
+        self.served_value(object, key)
+    }
+
+    /// Refuses a walk that keeps by a key nothing holds.
+    pub fn know_the_walk(&self, follow: &Follow) -> Result<(), MemoryError> {
+        let all = || self.objects.keys().collect();
+        self.know_the_keys(
+            terms(&follow.keeping),
+            &all,
+            "keeping by it could only drop everything",
+        )
+    }
+
+    /// **A key that nothing asked about holds, and no type declares, is refused**, with the keys
+    /// that are held: the empty answer would read as there being none. A key held in the other
+    /// scope is a mistake of scope and not of spelling, and is told so.
+    fn know_the_keys<'m>(
+        &'m self,
+        mut asked: Vec<(String, Scope)>,
+        population: &dyn Fn() -> Vec<&'m ObjectId>,
+        so: &str,
+    ) -> Result<(), MemoryError> {
+        asked.retain(|(key, _)| {
+            !self
+                .declared
+                .iter()
+                .any(|declared| declared.field(key).is_some())
+        });
+        if asked.is_empty() {
+            return Ok(());
+        }
+        let population = population();
+        let on_things = |key: &str| {
+            population
+                .iter()
+                .any(|object| self.shown_value(object, key).is_some())
+        };
+        let on_records = |key: &str| {
+            population.iter().any(|object| {
+                self.facts_homed_on(object)
+                    .iter()
+                    .any(|claim| claim.fields.contains_key(key))
+            })
+        };
+        for (key, scope) in asked {
+            let (held, elsewhere) = match scope {
+                Scope::Thing => (on_things(&key), on_records(&key)),
+                Scope::Record => (on_records(&key), on_things(&key)),
+            };
+            if held || population.is_empty() {
+                continue;
+            }
+            let among = population.len();
+            if elsewhere {
+                let advice = match scope {
+                    Scope::Thing => {
+                        "the records of these things hold it, so ask the question of the \
+                                     records with scope: \"record\", or put the key on the thing with sets"
+                    }
+                    Scope::Record => {
+                        "the things hold it, so ask the question of what each thing holds, \
+                                      which is the default scope: leave scope: \"record\" off"
+                    }
+                };
+                return Err(MemoryError::InvalidQuery(format!(
+                    "no {} among the {among} this call selected holds a key named '{key}' in the \
+                     scope the question is asked in, but {advice}",
+                    scope.as_token(),
+                )));
+            }
+            let keys: BTreeSet<String> = population
+                .iter()
+                .filter_map(|object| Some(self.standing(object)?.fields().ok()?.into_keys()))
+                .flatten()
+                .collect();
+            let in_use = match keys.is_empty() {
+                true => "none of the things this call selected holds any key".to_string(),
+                false => format!(
+                    "the keys held among them are: {}",
+                    keys.into_iter().collect::<Vec<_>>().join(", ")
+                ),
+            };
+            return Err(MemoryError::InvalidQuery(format!(
+                "no thing among the {among} this call selected holds a key named '{key}', and no \
+                 type declares one, so {so}. Check the spelling: {in_use}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// How many things a browse of this kind goes through.
+    pub fn offered_of(&self, kind: Option<EntityKind>) -> usize {
+        self.browse(kind).count()
+    }
+
+    /// A question about one thing, which its name has already picked.
+    pub fn just(&self, thing: &Thing<'_>) -> Picked {
+        Picked {
+            things: vec![thing.object.clone()],
+            ..Picked::default()
+        }
+    }
+
+    /// One of the things a question kept.
+    pub fn one_of(&self, object: &ObjectId) -> Result<Thing<'_>, MemoryError> {
+        self.standing(object)
+            .ok_or_else(|| super::super::reads_handle::contradicted(&EntityId(object.0.clone())))
+    }
+}
+
+/// The keys an expression names, each with the scope it is asked in.
+fn terms(fields: &[memory::graph::FieldFilter]) -> Vec<(String, Scope)> {
+    let trees = fields
+        .iter()
+        .filter_map(|field| Some((field.tree.as_ref()?, field.scope)));
+    trees
+        .flat_map(|(tree, scope)| {
+            tree.keys()
+                .into_iter()
+                .map(move |key| (key.to_string(), scope))
+        })
+        .collect()
+}

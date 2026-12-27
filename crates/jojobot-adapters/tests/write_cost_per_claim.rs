@@ -353,7 +353,7 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
                         let object = state
                             .resolve(fact.home.as_str())
                             .expect("the holder is held");
-                        jojobot_domain::log::claims::patch_write::storage_key_in(state, object)
+                        jojobot_domain::log::claims::lease_home::storage_key_in(state, object)
                             .to_string()
                     })
                     .expect("the holder key reads");

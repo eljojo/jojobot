@@ -108,7 +108,6 @@ pub const ORDINARY: &[&str] = &[
     // The work-queue cards that own the missing capabilities the user stories
     // mark. Each is a build-card handle and names nobody.
     "work:q-1320",
-    "work:q-2713",
     // The card-number lookup prefix and its served placeholder name nobody.
     "work:q-",
     "work:q-2742",
@@ -431,8 +430,6 @@ pub const ORDINARY: &[&str] = &[
     "person:barney-gumbel",
     "person:bet",
     "person:contract-ages",
-    "person:contract-alongside",
-    "person:contract-alongside-refused",
     "person:contract-blank-slate",
     "person:contract-never-made",
     "person:contract-corrected",
@@ -442,8 +439,6 @@ pub const ORDINARY: &[&str] = &[
     "person:contract-splice-rider",
     "person:contract-nobody",
     "person:contract-fields",
-    "person:contract-graph-fold",
-    "person:contract-graph-status",
     "person:contract-orient",
     "person:contract-stands-for-basic",
     "person:contract-stands-for-clear",
@@ -626,9 +621,8 @@ pub const ORDINARY: &[&str] = &[
     "topic:flea",     // made up: a market whose opening day is not a date
     "thing:the-bins", // made up: a chore two people share
     "list:bin-turns", // made up: whose go it is at that chore
-    "thing:marge-wrench",
-    "thing:fern",   // made up: a houseplant watered on a schedule
-    "thing:wrench", // made up: a tool that has to go back
+    "thing:fern",     // made up: a houseplant watered on a schedule
+    "thing:wrench",   // made up: a tool that has to go back
     "thing:torque-wrench",
     "thing:upgrade-fixture-archived",
     "thing:upgrade-fixture-namesake",
@@ -809,9 +803,7 @@ pub const ORDINARY: &[&str] = &[
     "person:contract-survives-first-heir",
     "person:contract-survives-ordinal",
     "person:contract-survives-other-later",
-    "session:bart-run",
     "session:contract-gamma-run",
-    "session:contract-delta-run",
     "person:contract-graph-coming",
     "person:contract-graph-outsider",
     "person:contract-graph-staying",
@@ -1002,9 +994,7 @@ pub const ORDINARY: &[&str] = &[
     "voucher:made-by-hand",
     "challenge:abcd",
     "challenge:made-by-hand",
-    "challenge:nothing",
     "voucher:boot-as-patty",
-    "voucher:nothing",
     "voucher:one",
     "work:contract-address-restart-now",
     "work:contract-built-on-now",
@@ -1072,6 +1062,11 @@ pub const ORDINARY: &[&str] = &[
     "bot:contract-nested-survivor",
     "thing:contract-nested-object",
     "thing:contract-nested-own",
+    "bot:krusty",
+    "promise:call-back",
+    "thing:coll",
+    "thing:m1",
+    "thing:nobody",
 ];
 
 pub const ORDINANCES: &[&str] = &[
@@ -1157,9 +1152,6 @@ pub const ORDINANCES: &[&str] = &[
     "thing:contract-where-cumin",
     "thing:contract-where-anise",
     "topic:contract-where-ivy",
-    "thing:contract-must-back-oak",
-    "thing:contract-must-back-elm",
-    "thing:contract-must-back-fir",
     "topic:contract-ordinances-missed",
     "decision:contract-ordinance-missed-curfew",
     "decision:contract-ordinance-missed-parking",

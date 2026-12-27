@@ -95,17 +95,18 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
         "the SQL instrument saw no rename statement"
     );
     let job = || {
-        CaptureJob::new(
-            &Actor::Operator,
-            Arc::new(|_, _| {
-                Some(ClaimSize {
-                    size: 1,
-                    room: 100_000,
-                    row: None,
-                })
-            }),
-            None,
-        )
+        let size = |_: &_, _: &_, _: Option<&_>| {
+            Some(ClaimSize {
+                size: 1,
+                room: 100_000,
+                row: None,
+            })
+        };
+        CaptureJob {
+            actor: Actor::Operator,
+            size: Arc::new(size),
+            boot: None,
+        }
     };
     for n in 0..1000 {
         let mut fact = build_new_fact(

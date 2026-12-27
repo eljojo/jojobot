@@ -172,7 +172,7 @@ impl Jojobot {
                 let opened = sid_named_by(result);
                 match self.caller(opened.as_deref()).ok().flatten() {
                     Some(caller) => Some(caller),
-                    None => run_named_by(result).and_then(|name| self.caller_of_run(&name)),
+                    None => run_named_by(result).and_then(|name| self.run_called(&name)),
                 }
             }
         };

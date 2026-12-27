@@ -83,11 +83,7 @@ async fn a_bots_session_is_not_readable_by_a_different_bot() {
         .to_string();
     let handle = format!("session:{session_id}");
 
-    let other_sid = jojobot
-        .registry
-        .mint(&EntityId("bot:milhouse".into()))
-        .expect("a free handle in a fresh registry")
-        .to_string();
+    let other_sid = key_of_a_run(&jojobot, "bot:milhouse");
 
     let refused = blocked(
         &jojobot
@@ -141,11 +137,7 @@ async fn browsing_runs_by_kind_finds_only_the_callers_own_and_counts_the_rest() 
         .to_string();
     let handle = format!("session:{session_id}");
 
-    let other_sid = jojobot
-        .registry
-        .mint(&EntityId("bot:milhouse".into()))
-        .expect("a free handle in a fresh registry")
-        .to_string();
+    let other_sid = key_of_a_run(&jojobot, "bot:milhouse");
     seeded_journal_entry(
         &jojobot,
         &other_sid,
@@ -196,11 +188,7 @@ async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
     let mut last_sid = String::new();
     // **Five DIFFERENT runs, not five beats on one**: each run mints its own handle.
     for n in 0..5 {
-        let sid = jojobot
-            .registry
-            .mint(&EntityId("bot:otto".into()))
-            .expect("a free handle in a fresh registry")
-            .to_string();
+        let sid = key_of_a_run(&jojobot, "bot:otto");
         let receipt = seeded_journal_entry(&jojobot, &sid, &format!("run {n}'s own beat")).await;
         if n == 2 {
             wanted_handle = format!(
@@ -398,14 +386,9 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
     // thing: a parent that names nothing is refused, so both bots exist. A bot
     // that exists already answers blocked, which is fine here.
     for (handle, name) in [("bot:otto", "Otto"), ("bot:milhouse", "Milhouse")] {
-        let _ = memory
-            .writes
-            .add_entity(NewEntity::new(
-                EntityId(handle.into()),
-                name,
-                "the fixture roster",
-            ))
-            .await;
+        let bot = EntityId(handle.into());
+        let made = NewEntity::new(bot.clone(), name, "the fixture roster");
+        let _ = made_by_its_handle(&bot, memory.writes.add_entity(made)).await;
     }
     let own = seeded_journal_entry(&jojobot, &sid, "otto's own beat").await["session"]
         .as_str()
@@ -413,12 +396,7 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
         .to_string();
     let mut theirs = Vec::new();
     for _ in 0..2 {
-        let other = jojobot
-            .registry
-            .mint(&EntityId("bot:milhouse".into()))
-            .expect("a free handle in a fresh registry")
-            .as_str()
-            .to_string();
+        let other = key_of_a_run(&jojobot, "bot:milhouse");
         let receipt = seeded_journal_entry(&jojobot, &other, "milhouse's own beat").await;
         theirs.push(format!(
             "session:{}",

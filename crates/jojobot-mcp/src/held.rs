@@ -963,10 +963,10 @@ mod tests {
         reads: &jojobot_domain::log::claims::Reads,
         subject: &str,
     ) -> MemoryError {
-        use jojobot_domain::memory::graph::{self, GraphQuery};
-        graph::walk(reads, &[], &GraphQuery::subject(EntityId(subject.into())))
-            .await
-            .unwrap_err()
+        let now = reads.moment(Timestamp::now(), None).unwrap();
+        now.thing(&EntityId(subject.into()))
+            .err()
+            .expect("nothing answers to it")
     }
 
     impl Jojobot {
@@ -1247,10 +1247,8 @@ mod tests {
             let answer = reader
                 .call("recall", json!({"subject": (!parent).then_some("work:q-2742"),"parent": parent.then_some("work:q-2742")}))
                 .await;
-            let error = answer.expect_err("a damaged card lookup keeps its refusal");
-            let data = error.data.expect("the refusal is classified");
-            assert_eq!(data["refusal_code"], "StoredDamage", "{data}");
-            assert_eq!(data["fix_by"], "person", "{data}");
+            let named = json_of(&answer.expect("damage is named in the answer"));
+            assert_eq!(named["unreadable"][0]["fix_by"], "person", "{named}");
         }
     }
 
@@ -1321,62 +1319,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_walk_on_an_older_inventory_counts_the_children_the_document_holds() {
-        use jojobot_domain::memory::graph::{self, GraphQuery};
-        let healthy = handler();
-        ensure(&healthy, "work:alpha").await;
-        let older = healthy.reads.list_entities(None).unwrap();
-        healthy
-            .writes
-            .add_entity(NewEntity {
-                parent: Some(EntityId("work:alpha".into())),
-                ..NewEntity::new(EntityId("work:beta".into()), "beta", "fixture")
-            })
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
-        let mut query = GraphQuery::subject(EntityId("work:alpha".into()));
-        query.include.counted = true;
-        let walked = graph::walk_on_inventory(&healthy.reads, &query, older)
-            .await
-            .unwrap();
-        let counts = walked.objects[0].children.as_ref().expect("counted");
-        assert_eq!(counts.live, 1, "{counts:?}");
-    }
-
-    #[tokio::test]
-    async fn a_walk_on_an_older_inventory_offers_the_card_holder() {
-        use jojobot_domain::memory::graph::{self, GraphQuery};
-        let healthy = handler();
-        ensure(&healthy, "work:alpha").await;
-        let older = healthy.reads.list_entities(None).unwrap();
-        ensure(&healthy, "work:beta").await;
-        capture_ok(
-            &healthy,
-            with_args(
-                capture_args("work:beta", "numbered card"),
-                json!({"sets": {"card": "2742"}}),
-            ),
-        )
-        .await;
-        let query = GraphQuery::subject(EntityId("work:q-2742".into()));
-        let error = graph::walk_on_inventory(&healthy.reads, &query, older)
-            .await
-            .unwrap_err();
-        let MemoryError::UnknownEntity { nearest, .. } = error else {
-            panic!("{error}")
-        };
-        assert!(
-            nearest
-                .iter()
-                .any(|candidate| candidate.handle.as_str() == "work:beta"
-                    && candidate.reason == guard::MatchReason::CardNumber),
-            "{nearest:?}"
-        );
-    }
-
-    #[tokio::test]
     async fn one_position_unknown_parent_offers_the_card_holder() {
         let reader = handler();
         ensure(&reader, "work:alpha").await;
@@ -1399,54 +1341,6 @@ mod tests {
         assert!(
             advice.contains("work:alpha") && advice.contains("2742"),
             "{body}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_walk_on_an_older_inventory_offers_the_held_number() {
-        use jojobot_domain::memory::graph::{self, GraphQuery};
-        let healthy = handler();
-        ensure(&healthy, "topic:alpha").await;
-        capture_ok(
-            &healthy,
-            with_args(
-                capture_args("topic:alpha", "numbered collection"),
-                json!({"sets": {"numbers_by": "number"}}),
-            ),
-        )
-        .await;
-        let older = healthy.reads.list_entities(None).unwrap();
-        healthy
-            .writes
-            .add_entity(NewEntity {
-                parent: Some(EntityId("topic:alpha".into())),
-                ..NewEntity::new(EntityId("work:beta".into()), "beta", "fixture")
-            })
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
-        capture_ok(
-            &healthy,
-            with_args(
-                capture_args("work:beta", "numbered member"),
-                json!({"sets": {"number": "1"}}),
-            ),
-        )
-        .await;
-        let query = GraphQuery::subject(EntityId("topic:alpha/9".into()));
-        let error = graph::walk_on_inventory(&healthy.reads, &query, older)
-            .await
-            .unwrap_err();
-        let MemoryError::UnknownEntity { nearest, .. } = error else {
-            panic!("{error}")
-        };
-        assert!(
-            nearest
-                .iter()
-                .any(|candidate| candidate.handle.as_str() == "topic:alpha/1"
-                    && candidate.reason == guard::MatchReason::HeldNumber),
-            "{nearest:?}"
         );
     }
 

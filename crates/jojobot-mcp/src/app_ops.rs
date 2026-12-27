@@ -19,7 +19,7 @@ use std::sync::Arc;
 use jojobot_domain::actor::{Actor, Attribution};
 use jojobot_domain::app::operations::{Operation, permit};
 use jojobot_domain::app::{AppError, AppPrincipal, AppStamp};
-use jojobot_domain::memory::EntityId;
+use jojobot_domain::memory::{EntityId, MemoryError};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -318,71 +318,49 @@ async fn recall(call: Call) -> Answer {
         .limit
         .map_or(RECALL_DEFAULT_LIMIT, |limit| limit as usize)
         .clamp(1, RECALL_MOST);
+    let backed = args.backing == Some(true);
     let handler = &call.handler;
     let (question, only_keys) = match handler.app_recall_question(args).await {
         Ok(Ok(prepared)) => prepared,
         Ok(Err(refused)) => return refusal(&refused),
         Err(e) => return mistaken(e),
     };
-    let queries = crate::memory::view_run::handle_on(
-        handler.reads.clone(),
-        handler.session_log.clone(),
-        handler.search.clone(),
-        *handler.clock(),
-    );
-    let answered = match queries.ask(&call.actor(), question).await {
-        Ok(answered) => answered,
-        Err(
-            jojobot_query_api::Failed::Selection(why) | jojobot_query_api::Failed::Readiness(why),
-        ) => {
-            return match why {
-                jojobot_domain::memory::MemoryError::InvalidQuery(words) => Answer::Invalid(words),
-                // **A handle the app cannot read is as good as a handle nothing wears**,
-                // and is refused so, naming no near handle: a nearest list would name
-                // things the app may not read.
-                jojobot_domain::memory::MemoryError::UnknownEntity { attempted, .. } => {
-                    Answer::Refused(serde_json::json!({ "unknown_entity": attempted }))
-                }
-                other => unavailable(other),
-            };
+    let read = handler
+        .reads
+        .moment(handler.clock().now(), None)
+        .and_then(|now| {
+            jojobot_query_api::RecalledView::of(
+                &now,
+                &question,
+                only_keys.as_deref(),
+                backed,
+                limit,
+            )
+        });
+    let mut view = match read {
+        Ok(view) => view,
+        Err(MemoryError::InvalidQuery(words)) => return Answer::Invalid(words),
+        // **A handle the app cannot read is as good as a handle nothing wears**, and is refused
+        // so, naming no near handle: that would name things the app may not read.
+        Err(MemoryError::UnknownEntity { attempted, .. }) => {
+            return Answer::Refused(serde_json::json!({ "unknown_entity": attempted }));
         }
-        // **A part of the answer that could not be prepared is the store's**, and
-        // the same call can be sent again.
-        Err(jojobot_query_api::Failed::Preparation(part, why)) => {
-            return unavailable(format!("{part}: {why}"));
-        }
+        Err(other) => return unavailable(other),
     };
-    match jojobot_query_api::RecalledView::of(answered, only_keys.as_deref(), limit) {
-        Ok(view) => Answer::Done(served_with_verdicts(&view)),
-        Err(e) => unavailable(e),
-    }
-}
-
-/// **The view as served, with each card's verdict when the call asked what is
-/// ready.** The same functions the verb uses write the verdict and the left-out
-/// count (rule 498), so a named card that is blocked says `ready: false` and
-/// what stops it, and the list says how many cards it left out.
-fn served_with_verdicts(view: &jojobot_query_api::RecalledView) -> serde_json::Value {
-    let mut body = view.to_json();
-    for (served, object) in body["objects"]
-        .as_array_mut()
-        .into_iter()
-        .flatten()
-        .zip(&view.objects)
-    {
-        if let Some(verdict) = &object.verdict {
-            crate::memory::ready::render(served, verdict);
+    // **A card that is blocked says so and what stops it**, by the words the verb uses.
+    for (served, blockers) in view.objects.iter_mut().zip(view.blockers) {
+        if let Some(blockers) = blockers {
+            crate::memory::ready::render(served, &blockers, crate::memory::ready::BLOCKED_BY_ROOM);
         }
     }
+    let mut body = serde_json::json!({ "objects": view.objects, "left_out": view.left_out });
     if let Some(marker) = crate::memory::left_out::ready_left_out(view.ready_left_out, None) {
         body["ready_left_out"] = marker;
     }
-    // **A thing the read could not read is named**, by the function the bots' recall uses.
     if !view.unreadable.is_empty() {
         body["unreadable"] = crate::memory::recall::unreadable_things_json(&view.unreadable);
     }
-    crate::memory::ready::fit_under_ceiling(&mut body, &crate::answer::served_len);
-    body
+    Answer::Done(body)
 }
 
 async fn capture(call: Call) -> Answer {
@@ -417,18 +395,13 @@ async fn capture(call: Call) -> Answer {
     }
     let day = handler.instance_today().await;
     let actor = call.actor();
-    match handler
-        .capture_write(
-            call.attribution(&actor),
-            args,
-            day,
-            None,
-            &crate::memory::capture::Mode::default(),
-            None,
-        )
-        .await
-    {
-        Ok(Ok(captured)) => done(&captured.view()),
+    let said = Box::pin(handler.said_by(call.attribution(&actor), args, day)).await;
+    match crate::memory::Halt::split(said) {
+        Ok(Ok(said)) => done(&CapturedView {
+            address: said[0].address().to_string(),
+            subject: said[0].subject.to_string(),
+            recorded_at: said[0].recorded_at.to_string(),
+        }),
         Ok(Err(refused)) => refusal(&refused),
         Err(e) => mistaken(e),
     }
@@ -457,12 +430,15 @@ async fn add_entity(call: Call) -> Answer {
     }
     let day = call.handler.instance_today().await;
     let actor = call.actor();
-    match call
+    let made = call
         .handler
-        .add_entity_write(call.attribution(&actor), args, day, None, None)
-        .await
-    {
-        Ok(Ok(added)) => done(&added.view()),
+        .made_by(call.attribution(&actor), args, day, None)
+        .await;
+    match crate::memory::Halt::split(made) {
+        Ok(Ok(made)) => done(&AddedView {
+            handle: made.entity.id.to_string(),
+            first_claim: made.fact.map(|fact| fact.address().to_string()),
+        }),
         Ok(Err(refused)) => refusal(&refused),
         Err(e) => mistaken(e),
     }

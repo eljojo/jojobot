@@ -69,6 +69,7 @@ pub(crate) trait AcceptsOverride {
 /// naming the trait, in a place a diff shows and a reader can ask "why does
 /// this verb suddenly accept overrides?" — never a one-line change to an
 /// existing call, which is what the gap before this looked like.
+#[derive(Default)]
 pub(crate) struct TokenSlot {
     /// Whether the call already sent the token this refusal could mint. The
     /// advice reads only this, never the token: a refusal for a reason still owed
@@ -93,24 +94,19 @@ impl TokenSlot {
     }
 }
 
-impl Jojobot {
-    /// **Each candidate with what tells it apart from a thing that resembles it**,
-    /// read from the thing's own fields. A candidate nobody said how to tell
-    /// apart, or whose fields cannot be read, comes back as it was: the refusal is
-    /// served either way.
-    pub(crate) async fn told_apart(&self, candidates: Vec<EntityMatch>) -> Vec<EntityMatch> {
-        let mut told = Vec::with_capacity(candidates.len());
-        for mut candidate in candidates {
-            candidate.told_apart_by = self
-                .reads
-                .fields(&candidate.handle)
-                .ok()
-                .and_then(|fields| fields.get(guard::TOLD_APART_BY).cloned())
-                .filter(|reason| !reason.trim().is_empty());
-            told.push(candidate);
-        }
-        told
+/// **Each candidate with what tells it apart from a thing that resembles it**, when anyone said.
+pub(crate) fn told_apart(
+    state: &jojobot_domain::log::claims::State,
+    mut candidates: Vec<EntityMatch>,
+) -> Vec<EntityMatch> {
+    for near in &mut candidates {
+        let held = jojobot_domain::log::claims::Reads::fields_from(state, &near.handle);
+        let said = held
+            .ok()
+            .and_then(|mut held| held.remove(guard::TOLD_APART_BY));
+        near.told_apart_by = said.filter(|said| !said.trim().is_empty());
     }
+    candidates
 }
 
 /// **Whether a handle names a week of usage**, the one question every refusal
@@ -973,7 +969,7 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<Answer, Mc
         // built from the one list a recall's own refusal reads
         // (`graph::Narrowing`). A key written `$name` narrows only when its input
         // is sent, which is how a view that does narrow comes to be refused.
-        MemoryError::ViewNarrowsNothing { ref view } => Ok(says.blocked(&EntityId(view.clone()), super::view_run::narrows_nothing_words(view))),
+        MemoryError::ViewNarrowsNothing { ref view } => Ok(says.blocked(&EntityId(view.clone()), jojobot_query_api::narrows_nothing_words(view))),
         // **The number is held and stays held**, archived or not, so the way
         // forward is a different number, and the refusal hands the caller the
         // next free one and the handle that reads the holder. There is no

@@ -14,8 +14,6 @@ use jojobot_domain::log::mail::Mail;
 use jojobot_domain::testing::*;
 use serde_json::json;
 
-use jojobot_domain::teaching::testing::InMemoryTeachings;
-
 /// **The identity a fixture writes as.** Every memory write needs one now, and
 /// nearly every test here performs a write as an ordinary identified caller —
 /// so the argument builders carry this rather than making 140 call sites say
@@ -30,41 +28,116 @@ pub(crate) const TEST_SID: &str = "sk-testtesttesttesttesttestte";
 /// The public name of the run [`TEST_SID`] opens.
 pub(crate) const TEST_RUN: &str = "tsttst";
 
-/// A registry already holding [`TEST_SID`]. Seeded through `mint_with` so the
-/// handle is the one the builders expect; the registry is what `identified`
-/// consults, so nothing has to exist in the store for a fixture to write.
+/// What the process keeps beside the log, empty. The run of [`TEST_SID`] is in the log of every
+/// world here ([`Served::of`]), so nothing has to exist in the store for a fixture to write.
 pub(crate) fn seeded_registry() -> Arc<sid::SessionRegistry> {
-    let registry = Arc::new(sid::SessionRegistry::new());
-    registry
-        .mint_with(
-            &EntityId("bot:otto".into()),
-            || TEST_RUN.to_string(),
-            || TEST_SID.to_string(),
-        )
-        .expect("a free handle in a fresh registry");
-    registry
+    Arc::default()
 }
 
-/// **The fixture handle, in whatever handler you hand it.** Returns
-/// [`TEST_SID`], minting it into that handler's registry first if it is not
-/// there — deterministically, so calling it twice gives the same handle rather
-/// than a second session.
-///
-/// Idempotent on purpose: a helper that minted a fresh handle per call would
-/// give each write its own session and break any test that counts beats.
-pub(crate) fn writing_as(jojobot: &Jojobot) -> String {
-    if jojobot.registry.lookup_key(TEST_SID).is_none() {
-        let _ = jojobot.registry.mint_with(
-            &EntityId("bot:otto".into()),
-            || TEST_RUN.to_string(),
-            || TEST_SID.to_string(),
-        );
-    }
+thread_local! {
+    /// The id the next thing made on this thread is given.
+    static NEXT_ID: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// **Make `bot` under its handle as its id.** The run of [`TEST_SID`] is noted before its bot is
+/// made, so the note names a bot nothing has made by the handle it will wear.
+pub(crate) async fn made_by_its_handle<T>(
+    bot: &EntityId,
+    making: impl std::future::Future<Output = T>,
+) -> T {
+    NEXT_ID.set(Some(bot.0.clone()));
+    let made = making.await;
+    NEXT_ID.set(None);
+    made
+}
+
+/// Whether a case has given `bot` a run and has not made it.
+fn ran_before_it_was_made(jojobot: &Jojobot, bot: &EntityId) -> bool {
+    let (now, bot) = (
+        jojobot.clock().now(),
+        jojobot_domain::log::ObjectId(bot.0.clone()),
+    );
+    let runs = |view: jojobot_domain::log::projection::FamilyView<'_>| {
+        jojobot_domain::log::sessions::live_runs(view.sessions, &bot, now)
+    };
+    jojobot
+        .session_log
+        .read(runs)
+        .is_some_and(|runs| !runs.is_empty())
+}
+
+/// Note a run and its key in `log`, as a boot does before the run writes.
+fn note_run(log: &jojobot_domain::log::sessions::Sessions, run: &str, bot: &str, key: &str) {
+    let (run, bot) = (jojobot_domain::log::RunId(run.into()), EntityId(bot.into()));
+    on_a_runtime(log.stage_key(run, bot, key, jiff::Timestamp::now())).expect("the run is noted");
+}
+
+/// **The key of a fresh run of `bot`**, noted in this handler's log.
+pub(crate) fn key_of_a_run(jojobot: &Jojobot, bot: &str) -> String {
+    let (run, key) = (
+        jojobot_domain::handle::draw(jojobot_domain::session::RUN_LEN),
+        jojobot_domain::session::mint_key(),
+    );
+    note_run(&jojobot.session_log, &run, bot, &key);
+    key
+}
+
+/// **One decision of this handler's own**, as jojobot makes it for itself.
+pub(crate) async fn on_a_turn<T: Send + 'static>(
+    jojobot: &Jojobot,
+    decide: impl FnOnce(
+        &mut jojobot_domain::log::claims::turn::Turn<'_>,
+    ) -> Result<T, jojobot_domain::memory::MemoryError>
+    + Send
+    + 'static,
+) -> Result<T, jojobot_domain::memory::MemoryError> {
+    let job = crate::memory::capture_job::engine_capture_job(jojobot.clock());
+    jojobot
+        .decided(job, None, |turn| Ok((decide(turn)?, String::new())))
+        .await
+}
+
+/// A voucher as the engine keeps one.
+pub(crate) async fn issue_voucher(
+    jojobot: &Jojobot,
+    voucher: jojobot_domain::voucher::Voucher,
+    today: jiff::civil::Date,
+) -> EntityId {
+    on_a_turn(jojobot, move |turn| {
+        turn.keep(
+            EntityKind::VOUCHER,
+            voucher.fields(),
+            "a voucher".into(),
+            today,
+        )
+    })
+    .await
+    .expect("the voucher is kept")
+}
+
+/// The runs of `bot` whose key still opens them.
+pub(crate) fn held_runs(
+    jojobot: &Jojobot,
+    bot: &EntityId,
+) -> Vec<jojobot_domain::log::sessions::Held> {
+    let now = jojobot.clock().now();
+    let runs = jojobot.session_log.read(|view| {
+        let bot = view.claims.resolve(bot.as_str())?;
+        Some(jojobot_domain::log::sessions::live_runs(
+            view.sessions,
+            bot,
+            now,
+        ))
+    });
+    runs.expect("the State is lent").unwrap_or_default()
+}
+
+/// **The fixture handle, in whatever handler you hand it.**
+pub(crate) fn writing_as(_: &Jojobot) -> String {
     TEST_SID.to_string()
 }
 
-/// **A key for a run of `bot`, in whatever handler you hand it**, minted into that
-/// handler's registry the way [`writing_as`] mints [`TEST_SID`]: deterministic,
+/// **A key for a run of `bot`, in whatever handler you hand it**, noted in its log: deterministic,
 /// idempotent, and with no session card, so a case that counts a bot's runs counts
 /// none for it. For a case that has a bot write its own thoughts: a connection
 /// claim another identity writes on a bot is an ordinary claim.
@@ -87,11 +160,8 @@ pub(crate) fn writing_as_bot(jojobot: &Jojobot, bot: &str) -> String {
     };
     let key = format!("sk-{}", drawn(26));
     let run = drawn(6);
-    if jojobot.registry.lookup_key(&key).is_none() {
-        let _ =
-            jojobot
-                .registry
-                .mint_with(&EntityId(bot.to_string()), || run.clone(), || key.clone());
+    if jojobot.run_opened(&key).is_none() {
+        note_run(&jojobot.session_log, &run, bot, &key);
     }
     key
 }
@@ -193,7 +263,7 @@ impl Served {
     /// build left with [`crate::session::testing::import_legacy_run`] and completes it.
     pub(crate) fn before_the_sessions_import() -> Served {
         use jojobot_adapters::testing::log_harness::LogHarness;
-        Served::of(std::thread::scope(|scope| {
+        Served::noting_no_run(std::thread::scope(|scope| {
             scope
                 .spawn(|| {
                     tokio::runtime::Builder::new_current_thread()
@@ -223,9 +293,19 @@ impl Served {
     }
 
     pub(crate) fn of(harness: jojobot_adapters::testing::log_harness::LogHarness) -> Served {
+        note_run(&harness.sessions, TEST_RUN, "bot:otto", TEST_SID);
+        Served::noting_no_run(harness)
+    }
+
+    fn noting_no_run(harness: jojobot_adapters::testing::log_harness::LogHarness) -> Served {
+        let drawn = || {
+            NEXT_ID
+                .take()
+                .unwrap_or_else(|| jojobot_domain::handle::draw(16))
+        };
         Served {
             reads: harness.reads.clone(),
-            writes: harness.writes.clone(),
+            writes: harness.writes.clone().drawing(Arc::new(drawn)),
             mail: harness.mail.clone(),
             sessions: harness.sessions.clone(),
             counting: harness.counting.clone(),
@@ -264,6 +344,13 @@ impl Served {
             .expect("the indexes are not poisoned")
             .push(indexed.clone());
         indexed
+    }
+
+    /// What each run was taught, as this world's log holds it.
+    pub(crate) fn teachings(&self) -> Arc<dyn jojobot_domain::teaching::Teachings> {
+        Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(
+            self.writer(),
+        ))
     }
 
     /// The two handles a handler is built over: this world's reads and writes.
@@ -798,74 +885,36 @@ impl jojobot_domain::log::projection::FamilyPort for FailsFromCommit {
     }
 }
 
-/// **Which role releases a [`FailsRoleRelease`] port refuses.**
-#[derive(Clone, Copy)]
-pub(crate) enum ReleasesRefused {
-    /// Every release of a role.
-    All,
-    /// Every release but the one of the role named.
-    Except(&'static str),
-    /// Only the release of the role named.
-    Only(&'static str),
-}
-
 /// **A port that fails the commit that releases a role**, and passes the rest. A release is
-/// the write that blanks the holder of a role; the role it frees is the one the commit's
-/// subject answers to, so a holder of two roles can lose one and keep the other. A refused
-/// commit tells its reservation, as the seam's port does.
+/// the write that blanks the holder of a role. A refused commit tells its reservation, as the
+/// seam's port does.
 pub(crate) struct FailsRoleRelease {
     inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-    refused: ReleasesRefused,
 }
 
 impl FailsRoleRelease {
     pub(crate) fn wrapping(
-        refused: ReleasesRefused,
-    ) -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+        inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
     ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
-        move |inner| Arc::new(FailsRoleRelease { inner, refused })
+        Arc::new(FailsRoleRelease { inner })
     }
+}
 
-    /// The slug of each role the commit's events release.
-    fn released_by(&self, members: &[jojobot_domain::log::projection::Member]) -> Vec<String> {
-        use jojobot_domain::log::claims::{ClaimEvent, FieldValue};
-        let mut released = Vec::new();
-        for member in members {
-            if let jojobot_domain::log::projection::Member::Claims(event) = member
-                && let ClaimEvent::FieldWritten {
-                    subject,
-                    key,
-                    write,
-                    ..
-                } = &event.payload
-                && key.0 == jojobot_domain::session::ROLE_HOLDER
-                && match write {
-                    FieldValue::Clear => true,
-                    FieldValue::Set(value) => value.is_empty(),
-                    FieldValue::Removed => false,
-                }
-            {
-                jojobot_domain::log::projection::FamilyLender::lend_claims(
-                    self.inner.as_ref(),
-                    &mut |state| {
-                        if let Some(handle) = state.handle(subject) {
-                            released.push(handle.slug().to_string());
-                        }
-                    },
-                );
-            }
-        }
-        released
-    }
-
-    fn refuses(&self, role: &str) -> bool {
-        match self.refused {
-            ReleasesRefused::All => true,
-            ReleasesRefused::Except(kept) => role != kept,
-            ReleasesRefused::Only(held) => role == held,
-        }
-    }
+/// Whether the event blanks the holder of a role.
+fn releases_a_role(member: &jojobot_domain::log::projection::Member) -> bool {
+    use jojobot_domain::log::claims::{ClaimEvent, FieldValue};
+    let jojobot_domain::log::projection::Member::Claims(event) = member else {
+        return false;
+    };
+    let ClaimEvent::FieldWritten { key, write, .. } = &event.payload else {
+        return false;
+    };
+    let blank = match write {
+        FieldValue::Clear => true,
+        FieldValue::Set(value) => value.is_empty(),
+        FieldValue::Removed => false,
+    };
+    blank && key.0 == jojobot_domain::session::ROLE_HOLDER
 }
 
 impl jojobot_domain::log::projection::FamilyLender for FailsRoleRelease {
@@ -890,11 +939,7 @@ impl jojobot_domain::log::projection::FamilyPort for FailsRoleRelease {
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
-        if self
-            .released_by(&members)
-            .iter()
-            .any(|role| self.refuses(role))
-        {
+        if members.iter().any(releases_a_role) {
             if let Some((reservation, _)) = receipt {
                 reservation.failed();
             }
@@ -909,18 +954,7 @@ impl jojobot_domain::log::projection::FamilyPort for FailsRoleRelease {
 /// **A plain handler over a world a case holds**, so a second connection to the same store
 /// can differ from the first only by the port it commits through ([`Served::over`]).
 pub(crate) fn handler_on(served: &Served) -> Jojobot {
-    Jojobot::new(
-        crate::MemoryPorts {
-            reads: served.reads.clone(),
-            writes: served.writes.clone(),
-            sessions: served.sessions.clone(),
-            counting: served.counting.clone(),
-        },
-        Arc::new(SpySearch::default()),
-        served.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
+    handler_over(&served, Arc::new(SpySearch::default()), seeded_registry())
 }
 
 /// [`handler_on`] over the registry the case gives it, so two connections that share one
@@ -929,16 +963,20 @@ pub(crate) fn handler_on_registry(
     served: &Served,
     registry: Arc<crate::sid::SessionRegistry>,
 ) -> Jojobot {
+    handler_over(&served, Arc::new(SpySearch::default()), registry)
+}
+
+/// A handler over a world: its log, its mail and what it taught.
+fn handler_over(
+    served: &Served,
+    search: Arc<dyn jojobot_domain::memory::search::Search>,
+    registry: Arc<sid::SessionRegistry>,
+) -> Jojobot {
     Jojobot::new(
-        crate::MemoryPorts {
-            reads: served.reads.clone(),
-            writes: served.writes.clone(),
-            sessions: served.sessions.clone(),
-            counting: served.counting.clone(),
-        },
-        Arc::new(SpySearch::default()),
+        served.ports(),
+        search,
         served.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
+        served.teachings(),
         registry,
     )
 }
@@ -946,18 +984,7 @@ pub(crate) fn handler_on_registry(
 /// [`handler_on`] with the search port a case gives it, so a type-only question is answered
 /// by the port with the hits the case chose.
 pub(crate) fn handler_on_searching(served: &Served, search: Arc<SpySearch>) -> Jojobot {
-    Jojobot::new(
-        crate::MemoryPorts {
-            reads: served.reads.clone(),
-            writes: served.writes.clone(),
-            sessions: served.sessions.clone(),
-            counting: served.counting.clone(),
-        },
-        search,
-        served.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
+    handler_over(served, search, seeded_registry())
 }
 
 /// Run `future` to its end on a thread of its own, so a synchronous test constructor can
@@ -981,35 +1008,13 @@ pub(crate) fn on_a_runtime<T: Send>(future: impl std::future::Future<Output = T>
 /// refuse to write ([`Served::fields_past_the_guard`]) and read it back through the handler.
 pub(crate) fn handler_staged() -> (Jojobot, Served) {
     let served = Served::plain();
-    let jojobot = Jojobot::new(
-        crate::MemoryPorts {
-            reads: served.reads.clone(),
-            writes: served.writes.clone(),
-            sessions: served.sessions.clone(),
-            counting: served.counting.clone(),
-        },
-        Arc::new(SpySearch::default()),
-        served.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    );
+    let jojobot = handler_over(&served, Arc::new(SpySearch::default()), seeded_registry());
     (jojobot, served)
 }
 
 pub(crate) fn handler() -> Jojobot {
-    let served = served(&jojobot_domain::memory::owned::Provisions::default());
-    Jojobot::new(
-        crate::MemoryPorts {
-            reads: served.reads,
-            writes: served.writes,
-            sessions: served.sessions,
-            counting: served.counting,
-        },
-        Arc::new(SpySearch::default()),
-        served.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
+    let served = Served::plain();
+    handler_over(&served, Arc::new(SpySearch::default()), seeded_registry())
 }
 
 /// **A handler over a store that declares no keys for the shipped kinds** — the
@@ -1017,19 +1022,8 @@ pub(crate) fn handler() -> Jojobot {
 /// it is for a case that is not about one and that a seeded store cannot hold
 /// for a stated reason. Name that reason where it is used.
 pub(crate) fn handler_bare() -> Jojobot {
-    let served = served_declaring(&jojobot_domain::memory::owned::Provisions::default(), &[]);
-    Jojobot::new(
-        crate::MemoryPorts {
-            reads: served.reads,
-            writes: served.writes,
-            sessions: served.sessions,
-            counting: served.counting,
-        },
-        Arc::new(SpySearch::default()),
-        served.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
+    let served = Served::bare();
+    handler_over(&served, Arc::new(SpySearch::default()), seeded_registry())
 }
 
 /// **A handler over a world that declares `shipped` and nothing else.** A type named for a
@@ -1038,22 +1032,9 @@ pub(crate) fn handler_bare() -> Jojobot {
 pub(crate) fn handler_declaring(
     shipped: &[jojobot_domain::memory::types::DeclaredType],
 ) -> Jojobot {
-    let served = served_declaring(
-        &jojobot_domain::memory::owned::Provisions::default(),
-        shipped,
-    );
-    Jojobot::new(
-        crate::MemoryPorts {
-            reads: served.reads,
-            writes: served.writes,
-            sessions: served.sessions,
-            counting: served.counting,
-        },
-        Arc::new(SpySearch::default()),
-        served.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
+    let supplied = jojobot_domain::memory::owned::Provisions::default();
+    let served = Served::of(served_declaring(&supplied, shipped));
+    handler_over(&served, Arc::new(SpySearch::default()), seeded_registry())
 }
 
 /// **A handler over a store with the mention layer in front of it**, which is how
@@ -1075,19 +1056,8 @@ pub(crate) fn handler_with_mentions() -> Jojobot {
 /// `shows` key nobody meant to ship, would still pass every case built on
 /// [`handler`]. This is the one seam that can go red on the data.
 pub(crate) fn handler_shipped() -> Jojobot {
-    let served = served(&crate::provisions());
-    Jojobot::new(
-        crate::MemoryPorts {
-            reads: served.reads,
-            writes: served.writes,
-            sessions: served.sessions,
-            counting: served.counting,
-        },
-        Arc::new(SpySearch::default()),
-        served.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
+    let served = Served::of(served(&crate::provisions()));
+    handler_over(&served, Arc::new(SpySearch::default()), seeded_registry())
 }
 
 /// **[`handler_shipped`] over a store that already holds a row at each of these
@@ -1144,16 +1114,9 @@ pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobo
             .expect("the shipped keys are not blocked");
     }
     let harness = LogHarness::boot_over(first.log().clone(), &crate::provisions(), &shipped).await;
-    Jojobot::new(
-        crate::MemoryPorts {
-            reads: harness.reads,
-            writes: harness.writes,
-            sessions: harness.sessions,
-            counting: harness.counting,
-        },
+    handler_over(
+        &Served::of(harness),
         Arc::new(SpySearch::default()),
-        harness.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
 }
@@ -1210,19 +1173,8 @@ pub(crate) fn handler_field_provisioned(at: EntityId, key: &str, value: &str) ->
     let supplied = jojobot_domain::memory::owned::Provisions::new(vec![
         jojobot_domain::memory::owned::Provision::field(at, key, value),
     ]);
-    let served = served(&supplied);
-    Jojobot::new(
-        crate::MemoryPorts {
-            reads: served.reads,
-            writes: served.writes,
-            sessions: served.sessions,
-            counting: served.counting,
-        },
-        Arc::new(SpySearch::default()),
-        served.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
+    let served = Served::of(served(&supplied));
+    handler_over(&served, Arc::new(SpySearch::default()), seeded_registry())
 }
 
 /// [`handler_indexed_on`] reading through `reads`, a wrapped copy of the world's reads.
@@ -1295,7 +1247,7 @@ fn indexed_over_reads(
         },
         search,
         served.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
+        served.teachings(),
         seeded_registry(),
         carriers,
     )
@@ -1303,19 +1255,8 @@ fn indexed_over_reads(
 
 /// A handler whose search port is a spy the test keeps a handle on.
 pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
-    let served = served(&jojobot_domain::memory::owned::Provisions::default());
-    Jojobot::new(
-        crate::MemoryPorts {
-            reads: served.reads,
-            writes: served.writes,
-            sessions: served.sessions,
-            counting: served.counting,
-        },
-        spy,
-        served.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    )
+    let served = Served::plain();
+    handler_over(&served, spy, seeded_registry())
 }
 
 /// **A tool called by its name with JSON.** A case here names the tool and the
@@ -1327,6 +1268,45 @@ pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
 /// it is not handed the raw input, so its receipt is not narrowed to it, and the
 /// layers the dispatch adds are not there. A case about those sends a whole request.
 impl Jojobot {
+    /// **The receipt a caller is served, with what the call wrote beside it as the store holds
+    /// it.** A caller reads it back with `recall`; a case asks both at once.
+    async fn with_what_it_wrote(
+        &self,
+        verb: &str,
+        arguments: serde_json::Value,
+    ) -> Result<Answer, McpError> {
+        use jojobot_domain::memory::{EntityId, FactAddress};
+        let sent = arguments.as_object().cloned().unwrap_or_default();
+        let answer = Box::pin(self.call_with_input(verb, arguments, sent)).await?;
+        let (body, mut beside) = (answer.core(), serde_json::json!({}));
+        let address = body["address"]
+            .as_str()
+            .and_then(|named| FactAddress::parse(named).ok());
+        let held = address.and_then(|named| {
+            let held = self.reads.recall(&named.home).ok()?;
+            held.into_iter().find(|fact| fact.id == named.local)
+        });
+        let today = self.clock().today_in(&jiff::tz::TimeZone::UTC);
+        let claim = held.map(|fact| stored_claim(&fact, today));
+        let part = match verb {
+            "add_entity" => Some("first_claim"),
+            "update_entity" => Some("claim"),
+            _ => None,
+        };
+        if let (Some(_), Some(id)) = (part, body["id"].as_str()) {
+            let held = self.reads.scan_entity(&EntityId(id.into())).ok().flatten();
+            if let Some(entity) = held.and_then(|held| held.entity) {
+                beside = crate::memory::wire::entity_json(&entity);
+            }
+        }
+        match (part, claim) {
+            (Some(part), Some(claim)) => beside[part] = claim,
+            (None, Some(claim)) => beside = claim,
+            _ => {}
+        }
+        Ok(answer.beside(beside))
+    }
+
     /// One of the four writes that narrow their receipt, with the raw input
     /// the router records beside the decoded arguments.
     pub(crate) async fn call_with_input(
@@ -1344,18 +1324,16 @@ impl Jojobot {
                 Box::pin(self.add_entity(args)).await
             }
             "capture" => {
-                let mut args: rmcp::handler::server::wrapper::Parameters<
+                let args: rmcp::handler::server::wrapper::Parameters<
                     crate::memory::capture::CaptureArgs,
                 > = decoded(verb, arguments);
-                args.0.receipt_input = Some(input);
-                Box::pin(self.capture(args)).await
+                crate::memory::Halt::settle(Box::pin(self.say(args.0, input)).await)
             }
             "update_fact" => {
-                let mut args: rmcp::handler::server::wrapper::Parameters<
+                let args: rmcp::handler::server::wrapper::Parameters<
                     crate::memory::update_fact::UpdateFactArgs,
                 > = decoded(verb, arguments);
-                args.0.receipt_input = Some(input);
-                Box::pin(self.update_fact(args)).await
+                crate::memory::Halt::settle(Box::pin(self.edit(args.0, input)).await)
             }
             "update_entity" => {
                 let mut args: rmcp::handler::server::wrapper::Parameters<
@@ -1388,18 +1366,25 @@ impl Jojobot {
         match verb {
             "ping" => Box::pin(self.ping(decoded("ping", arguments))).await,
             "start_here" => Box::pin(self.start_here(decoded("start_here", arguments))).await,
-            "add_entity" => Box::pin(self.add_entity(decoded("add_entity", arguments))).await,
-            "capture" => Box::pin(self.capture(decoded("capture", arguments))).await,
+            "add_entity" if arguments["kind"] == "bot" => {
+                let handle = arguments["handle"].as_str().unwrap_or_default().trim();
+                let bot = EntityId::new(EntityKind::BOT, handle.trim_start_matches("bot:"));
+                let made = self.with_what_it_wrote(verb, arguments);
+                match ran_before_it_was_made(self, &bot) {
+                    true => made_by_its_handle(&bot, made).await,
+                    false => made.await,
+                }
+            }
+            "add_entity" => self.with_what_it_wrote(verb, arguments).await,
+            "capture" => self.with_what_it_wrote(verb, arguments).await,
             "recall" => Box::pin(self.recall(decoded("recall", arguments))).await,
             "search" => Box::pin(self.search(decoded("search", arguments))).await,
-            "update_fact" => Box::pin(self.update_fact(decoded("update_fact", arguments))).await,
+            "update_fact" => self.with_what_it_wrote(verb, arguments).await,
             "retract" => Box::pin(self.retract(decoded("retract", arguments))).await,
             "list_entities" => {
                 Box::pin(self.list_entities(decoded("list_entities", arguments))).await
             }
-            "update_entity" => {
-                Box::pin(self.update_entity(decoded("update_entity", arguments))).await
-            }
+            "update_entity" => self.with_what_it_wrote(verb, arguments).await,
             "archive_entity" => {
                 Box::pin(self.archive_entity(decoded("archive_entity", arguments))).await
             }
@@ -1521,6 +1506,41 @@ pub(crate) fn text_of(result: &impl TestReply) -> String {
     result.text()
 }
 
+/// A claim as the store holds it, its words cut and its keys counted.
+fn stored_claim(
+    fact: &jojobot_domain::memory::Fact,
+    as_of: jiff::civil::Date,
+) -> serde_json::Value {
+    const HOW: &str = "you wrote this claim. recall the subject to read it back, with its \
+                       records and their addresses.";
+    let mut body = crate::memory::wire::fact_json(fact, as_of, None);
+    crate::answer::elide_prose(&mut body, "content", &fact.content, HOW);
+    if let Some(details) = &fact.details {
+        crate::answer::elide_prose(&mut body, "details", details, HOW);
+    }
+    if let Some(fields) = body.as_object_mut() {
+        fields.insert("fields".into(), serde_json::Value::Null);
+        fields.insert("fields_elided".into(), true.into());
+        let set_count = fact
+            .fields
+            .keys()
+            .filter(|key| fact.sets.contains(*key))
+            .count();
+        let own_count = fact
+            .fields
+            .keys()
+            .filter(|key| !fact.sets.contains(*key))
+            .count();
+        fields.insert("fields_count".into(), own_count.into());
+        if set_count > 0 {
+            fields.insert("sets".into(), serde_json::Value::Null);
+            fields.insert("sets_elided".into(), true.into());
+            fields.insert("sets_count".into(), set_count.into());
+        }
+    }
+    body
+}
+
 /// The JSON body of a tool result.
 pub(crate) fn json_of(result: &impl TestReply) -> serde_json::Value {
     serde_json::from_str(&text_of(result)).expect("tool results carry a JSON body")
@@ -1609,12 +1629,7 @@ pub(crate) fn assert_error_word(label: &str, error: &McpError, word: Option<&str
 /// Memory first, which moves the entity counts other specs assert on and
 /// would make these mailbox specs pay for an identity they never look at.
 pub(crate) fn as_bot(jojobot: &Jojobot, bot: &str) -> String {
-    jojobot
-        .registry
-        .mint(&EntityId::new(EntityKind::BOT, bot))
-        .expect("a free handle")
-        .as_str()
-        .to_string()
+    key_of_a_run(jojobot, EntityId::new(EntityKind::BOT, bot).as_str())
 }
 
 /// Stand up a bot the way an operator would: an entity of kind `bot`, its
@@ -1668,13 +1683,9 @@ pub(crate) async fn make_bot(jojobot: &Jojobot, slug: &str) {
 /// to be.
 /// Memory only: these callers are session tests and never touch a box.
 pub(crate) async fn seed_bot_in(served: &Served, slug: &str) {
-    served
-        .writes
-        .add_entity(jojobot_domain::memory::NewEntity::new(
-            EntityId::new(EntityKind::BOT, slug),
-            slug,
-            "test-fixture",
-        ))
+    let bot = EntityId::new(EntityKind::BOT, slug);
+    let new = jojobot_domain::memory::NewEntity::new(bot.clone(), slug, "test-fixture");
+    made_by_its_handle(&bot, served.writes.add_entity(new))
         .await
         .expect("add_entity ok")
         .written()
@@ -1741,9 +1752,9 @@ pub(crate) async fn boot_answering(
 /// answer (`new`, a name, a wrap code) goes through as it is.
 fn resume_answer(jojobot: &Jojobot, answer: &str) -> String {
     if jojobot_domain::session::is_key(answer)
-        && let Some(held) = jojobot.registry.lookup_key(answer)
+        && let Some(held) = jojobot.run_opened(answer)
     {
-        return held.name.as_str().to_string();
+        return held.sid.as_str().to_string();
     }
     answer.to_string()
 }

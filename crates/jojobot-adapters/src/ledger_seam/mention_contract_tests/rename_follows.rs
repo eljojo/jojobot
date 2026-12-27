@@ -327,11 +327,11 @@ async fn a_reference_typed_field_value_resolves_in_thing_scope_after_a_rename() 
         },
         follow: None,
         history: None,
-        masked: Default::default(),
     };
-    let found_by_new = graph::walk(&harness.reads, &[], &query(now.as_str()))
-        .await
-        .expect("a thing-scope filter on a reference key must resolve");
+    let found_by_new =
+        jojobot_domain::memory::testing::walked::walk(&harness.reads, &query(now.as_str()))
+            .await
+            .expect("a thing-scope filter on a reference key must resolve");
     assert_eq!(
         found_by_new
             .objects
@@ -341,9 +341,10 @@ async fn a_reference_typed_field_value_resolves_in_thing_scope_after_a_rename() 
         vec![pet.clone()],
         "the pet does not come back under today's owner handle, in thing scope: {found_by_new:?}",
     );
-    let found_by_old = graph::walk(&harness.reads, &[], &query(was.as_str()))
-        .await
-        .expect("a thing-scope filter on a reference key must resolve");
+    let found_by_old =
+        jojobot_domain::memory::testing::walked::walk(&harness.reads, &query(was.as_str()))
+            .await
+            .expect("a thing-scope filter on a reference key must resolve");
     assert!(
         found_by_old.objects.is_empty(),
         "the pet still comes back under the owner's stale handle, in thing scope: {found_by_old:?}",

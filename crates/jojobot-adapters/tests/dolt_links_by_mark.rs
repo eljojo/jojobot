@@ -390,7 +390,7 @@ async fn a_bare_id_under_a_declared_key_links_at_the_write() {
     let alpha_badge = reads
         .at(|state| {
             let object = state.resolve(alpha.as_str()).expect("the target is held");
-            jojobot_domain::log::claims::patch_write::storage_key_in(state, object).to_string()
+            jojobot_domain::log::claims::lease_home::storage_key_in(state, object).to_string()
         })
         .expect("the target key reads");
     let held = writes

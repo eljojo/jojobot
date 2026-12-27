@@ -82,42 +82,31 @@ async fn a_list_with_a_refused_handle_marks_none_and_a_list_that_passes_marks_al
     }
 }
 
-/// **A list cut partway is finished by sending it again under its `request_id`**,
-/// and no thing is marked twice. The second mark fails to commit once; the first
-/// stands, and the resend marks the rest and says how many it found marked.
+/// **A list whose save fails marks nothing**, and the same call sent again under its
+/// `request_id` marks every thing, once each.
 #[tokio::test]
-async fn a_cut_list_is_finished_by_the_same_call_under_its_request_id() {
+async fn a_list_whose_save_fails_marks_nothing_and_the_same_call_marks_all() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:homer", "Homer").await;
     s.add("person:bart", "Bart").await;
     s.add("person:lisa", "Lisa").await;
+    let people = ["person:homer", "person:bart", "person:lisa"].map(str::to_string);
     let defrag = story.as_bot("bot:defrag").await;
-    let call = json!({"handle": "person:homer,person:bart,person:lisa",
-                      "reviewed": true, "request_id": "mark-three"});
+    let call = json!({"handle": people.join(","), "reviewed": true, "request_id": "mark-three"});
 
-    story.fails_the_next_commit_of("mark-1");
+    story.fails_the_next_whole_commit();
     defrag.refused("update_entity", call.clone()).await;
     let waiting = queue(&defrag).await;
     assert!(
-        !waiting.contains(&"person:homer".to_string()),
-        "the first mark stands: {waiting:?}"
+        people.iter().all(|one| waiting.contains(one)),
+        "{waiting:?}"
     );
-    assert!(waiting.contains(&"person:bart".to_string()), "{waiting:?}");
 
-    let finished: Value = defrag.call("update_entity", call).await.json();
-    assert_eq!(
-        finished["finished_a_cut_list"]["already_marked"], 1,
-        "{finished}"
-    );
-    assert_eq!(
-        finished["finished_a_cut_list"]["marked_now"], 2,
-        "{finished}"
-    );
+    let marked: Value = defrag.call("update_entity", call).await.json();
+    assert_eq!(marked["reviewed"]["count"], 3, "{marked}");
     let waiting = queue(&defrag).await;
-    for handle in ["person:homer", "person:bart", "person:lisa"] {
-        assert!(
-            !waiting.contains(&handle.to_string()),
-            "{handle}: {waiting:?}"
-        );
-    }
+    assert!(
+        !people.iter().any(|one| waiting.contains(one)),
+        "{waiting:?}"
+    );
 }

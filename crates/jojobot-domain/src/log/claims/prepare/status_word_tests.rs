@@ -4,7 +4,7 @@
 
 use super::super::tests::{apply, body, claim, created, object, shipped_state, write};
 use super::super::{ClaimEvent, ObjectBody, State};
-use super::{CaptureRequest, Refusal, prepare};
+use super::{CaptureRequest, prepare};
 use crate::memory::MemoryError;
 use crate::memory::kinds::WORK_STATUSES;
 
@@ -107,7 +107,7 @@ fn a_list_that_drops_a_shipped_status_and_a_bad_mapping_are_refused() {
         &[],
         &sent(subject, &[(key, value)]),
     ) {
-        Err(Refusal::BreaksKind(refused)) => refused,
+        Err(refused) => refused,
         other => panic!("{subject} {key}={value}: {other:?}"),
     };
     let names_the_five = |wanted: &str| {

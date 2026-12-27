@@ -87,18 +87,12 @@ impl Jojobot {
         // which runs, in what state on the caller's day, and two numbers about their
         // beats. The shared reader says who may read a bot's runs (rule 444).
         // Run totals reflect the last count flush.
-        let read = match crate::memory::view_run::read_runs(
-            &self.session_log,
-            &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
-            &jojobot_query_api::RunsAsk {
-                bot: Some(caller.bot.clone()),
-                day: caller.day,
-                ..Default::default()
-            },
-            self.clock().now(),
-        )
-        .await
-        {
+        let now = self
+            .reads
+            .moment(self.clock().now(), caller.day)
+            .map_err(crate::answer::lane_error)?;
+        let asker = jojobot_domain::actor::Actor::Bot(caller.bot.clone());
+        let read = match jojobot_query_api::runs_of(&now, &asker, &caller.bot, 0) {
             Ok(read) => read,
             Err(jojobot_query_api::RunsFailed::Unreadable(e)) => {
                 return Err(crate::answer::lane_error(e));
@@ -124,17 +118,14 @@ impl Jojobot {
 
         // **What each run on the page called and was refused**, in one read of the
         // runs on it.
-        let calls = self
-            .session_log
-            .ask(|view| {
-                page.iter()
-                    .filter_map(|listed| match listed {
-                        Listed::Run(run) => Some(run),
-                        Listed::Damaged(_) => None,
-                    })
-                    .map(|run| jojobot_domain::log::sessions::run_calls(view.sessions, &run.run))
-                    .collect::<Result<Vec<_>, _>>()
+        let calls = page
+            .iter()
+            .filter_map(|listed| match listed {
+                Listed::Run(run) => Some(run),
+                Listed::Damaged(_) => None,
             })
+            .map(|run| jojobot_domain::log::sessions::run_calls(now.view().sessions, &run.run))
+            .collect::<Result<Vec<_>, _>>()
             .map_err(crate::answer::lane_error)?
             .concat();
 
@@ -438,12 +429,8 @@ mod tests {
                 .expect("list_runs ok"),
         );
         assert_eq!(body["count"], 0, "{body}");
-        assert_eq!(
-            jojobot
-                .session_log
-                .read(|view| jojobot_domain::log::sessions::run_counts(view.sessions).len())
-                .expect("the State is lent"),
-            0,
+        assert!(
+            runs_of(&jojobot, "gamma").is_empty(),
             "reading what has run must not be the thing that starts one"
         );
     }

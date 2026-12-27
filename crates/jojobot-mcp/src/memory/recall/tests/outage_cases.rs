@@ -33,7 +33,7 @@ async fn a_cycle_is_blocked_on_both_sides() {
         },
         Arc::new(SpySearch::default()),
         world.mail.clone(),
-        Arc::new(InMemoryTeachings::new()),
+        world.teachings(),
         seeded_registry(),
     );
     work_with(&jojobot, "work:phi", &[("status", "next")]).await;
@@ -314,6 +314,14 @@ async fn ready_and_plan_views_accept_absent_and_mapped_instance_words() {
     assert_eq!(listed(&mapped), vec!["work:gamma".to_string()], "{mapped}");
 }
 
+impl Jojobot {
+    /// The plan of one day, over the memory as it stands.
+    fn plan_on(&self, day: jiff::civil::Date) -> Result<serde_json::Value, MemoryError> {
+        let now = self.reads.moment(self.clock().now(), None)?;
+        crate::memory::list_plan::plan_of(&now, &day.to_string(), (day, day))
+    }
+}
+
 /// A period plan carries the start of the period it was asked for.
 #[tokio::test]
 async fn a_period_plan_names_its_start() {
@@ -321,13 +329,7 @@ async fn a_period_plan_names_its_start() {
     let _ = writing_as(&healthy);
     let day = jiff::civil::date(2026, 10, 20);
     let plan = healthy
-        .plan_of_period(
-            "2026-10-20",
-            day,
-            day,
-            &mut crate::memory::list_plan::OwedWork::by(day),
-        )
-        .await
+        .plan_on(day)
         .expect("the healthy handler works the plan out");
     assert_eq!(plan["from"], "2026-10-20", "{plan}");
 }
@@ -349,15 +351,7 @@ async fn a_plan_section_over_its_room_counts_what_it_left_out() {
             .expect("add ok");
     }
     let day = jiff::civil::date(2026, 10, 20);
-    let plan = healthy
-        .plan_of_period(
-            "2026-10-20",
-            day,
-            day,
-            &mut crate::memory::list_plan::OwedWork::by(day),
-        )
-        .await
-        .expect("the plan is worked out");
+    let plan = healthy.plan_on(day).expect("the plan is worked out");
     assert_eq!(plan["due"].as_array().map(Vec::len), Some(25), "{plan}");
     assert_eq!(plan["due_left_out"]["count"], 2, "{plan}");
     assert!(
@@ -390,25 +384,13 @@ async fn a_plan_whose_owed_work_cannot_be_scanned_names_it_and_plans_the_rest() 
     }
     let day = jiff::civil::date(2026, 10, 20);
     let plan = healthy
-        .plan_of_period(
-            "2026-10-20",
-            day,
-            day,
-            &mut crate::memory::list_plan::OwedWork::by(day),
-        )
-        .await
+        .plan_on(day)
         .expect("the healthy handler works the plan out");
     assert!(plan.to_string().contains("work:gamma"), "{plan}");
     assert!(plan.get("unreadable").is_none(), "{plan}");
     world.damage_the_merge_chain_of("work:gamma");
     let served = healthy
-        .plan_of_period(
-            "2026-10-20",
-            day,
-            day,
-            &mut crate::memory::list_plan::OwedWork::by(day),
-        )
-        .await
+        .plan_on(day)
         .expect("a plan over work that cannot be scanned is still served");
     let text = served["due"].to_string();
     assert!(text.contains("work:alpha"), "{served}");
@@ -518,121 +500,35 @@ async fn set_status(jojobot: &Jojobot, work: &str, word: &str) -> serde_json::Va
     .await
 }
 
-/// **A write over an instance record that cannot be read lands, and a word the instance may have
-/// mapped stores no day and takes none off** (rule 130). On the healthy handler `shipped` means
-/// done, so the stored due day comes off. On the blind one the same write lands, the status is
-/// the word written and the due day stays, because whether the word finishes the work is not
-/// known. The receipt names the due-day calculation it left under `reads_left`.
-/// Sabotage: judge the unread word as the shipped five do (take the day off).
+/// **A word only the instance can explain refuses the write while its record cannot be read**
+/// (rule 130), and nothing is written. A shipped word means itself, so it lands and takes the due
+/// day off.
+/// Sabotage: judge the unread word as an unmapped one (the write lands and the day stays).
 #[tokio::test]
-async fn a_finishing_word_over_an_unreadable_instance_record_stores_no_due_day() {
-    // The world that declares the shipped kinds with their keys: a decision day is derived only
-    // from the keys a kind declares.
+async fn a_word_the_unread_instance_may_map_refuses_the_write_and_a_shipped_word_lands() {
     let (healthy, world) = crate::harness::handler_staged();
     an_instance_mapping_shipped_and_doing(&healthy).await;
-    work_with(&healthy, "work:delta", &[("decide_by", "2031-11-01")]).await;
-    work_with(&healthy, "work:gamma", &[("decide_by", "2031-11-01")]).await;
     for work in ["work:delta", "work:gamma"] {
-        assert_eq!(fields_of(&healthy, work).await["due_on"], "2031-11-01");
+        work_with(&healthy, work, &[("decide_by", "2031-11-01")]).await;
     }
-
-    let landed = set_status(&healthy, "work:delta", "shipped").await;
-    assert!(landed.get("reads_left").is_none(), "{landed}");
+    set_status(&healthy, "work:delta", "shipped").await;
     assert!(fields_of(&healthy, "work:delta").await["due_on"].is_null());
 
     world.damage_the_merge_chain_of("topic:instance");
-    let blind_landed = set_status(&healthy, "work:gamma", "shipped").await;
-    assert!(
-        blind_landed["address"].is_string(),
-        "the write landed: {blind_landed}"
-    );
-    assert!(
-        blind_landed["reads_left"]["not_worked_out"]
-            .as_array()
-            .is_some_and(|left| {
-                left.contains(&serde_json::json!({"what": "due_on", "read": "instance_fields"}))
-            }),
-        "the unread due-day calculation is named: {blind_landed}"
-    );
-    assert_eq!(fields_of(&healthy, "work:gamma").await["status"], "shipped");
-    assert_eq!(
-        fields_of(&healthy, "work:gamma").await["due_on"],
-        "2031-11-01",
-        "a word the instance may have mapped takes no day off"
-    );
+    let before = fields_of(&healthy, "work:gamma").await;
+    let shipped = json!({"sets": {"status": "shipped"}});
+    let refused = with_args(capture_args("work:gamma", "moves the status"), shipped);
+    refuses(&healthy, "capture", refused).await;
+    assert_eq!(fields_of(&healthy, "work:gamma").await, before);
+    set_status(&healthy, "work:gamma", "done").await;
+    assert!(fields_of(&healthy, "work:gamma").await["due_on"].is_null());
 }
 
-/// **A status word the instance maps is not called unmapped because the record could not be
-/// read.** The healthy write of `shipped` carries no `status_word_note`, and neither does the
-/// blind one. The blind receipt names the note it could not work out under `reads_left`.
-/// Sabotage: call the word unmapped when the record cannot be read.
-#[tokio::test]
-async fn a_mapped_word_over_an_unreadable_instance_record_is_not_called_unmapped() {
-    let (healthy, world) = crate::harness::handler_staged();
-    an_instance_mapping_shipped_and_doing(&healthy).await;
-    work_with(&healthy, "work:delta", &[("status", "next")]).await;
-    work_with(&healthy, "work:gamma", &[("status", "next")]).await;
-
-    let landed = set_status(&healthy, "work:delta", "shipped").await;
-    assert!(landed["status_word_note"].is_null(), "{landed}");
-    assert!(landed.get("reads_left").is_none(), "{landed}");
-
-    world.damage_the_merge_chain_of("topic:instance");
-    let blind_landed = set_status(&healthy, "work:gamma", "shipped").await;
-    assert!(blind_landed["status_word_note"].is_null(), "{blind_landed}");
-    assert!(
-        blind_landed["reads_left"]["not_worked_out"]
-            .as_array()
-            .is_some_and(|left| {
-                left.contains(
-                    &serde_json::json!({"what": "status_word_note", "read": "instance_fields"}),
-                )
-            }),
-        "the unread status-word note is named: {blind_landed}"
-    );
-    assert_eq!(fields_of(&healthy, "work:gamma").await["status"], "shipped");
-}
-
-/// **Owned work moved to a mapped `now` word fills the bot's `working_on` on the healthy
-/// handler, and the blind write leaves it where it was.** The healthy write of `doing` points
-/// `bot:otto` at the work; the blind write of `doing` on other work lands and leaves
-/// `working_on` unchanged, because whether the word is `now` is not known.
-/// Sabotage: fill `working_on` from a word the unread record may have mapped.
-#[tokio::test]
-async fn owned_work_moved_to_now_over_an_unreadable_instance_record_does_not_fill_working_on() {
-    let (healthy, world) = crate::harness::handler_staged();
-    an_instance_mapping_shipped_and_doing(&healthy).await;
-    ensure(&healthy, "bot:otto").await;
-    for work in ["work:delta", "work:gamma"] {
-        work_with(&healthy, work, &[("status", "next"), ("owner", "bot:otto")]).await;
+/// `jojobot` does not land `args`.
+async fn refuses(jojobot: &Jojobot, verb: &str, args: serde_json::Value) {
+    if let Ok(answered) = jojobot.call(verb, args).await {
+        assert_eq!(json_of(&answered)["wrote"], false, "{answered:?}");
     }
-    let working_on = || async {
-        healthy
-            .reads
-            .fields(&EntityId("bot:otto".into()))
-            .expect("the bot reads")
-            .get("working_on")
-            .cloned()
-    };
-
-    let landed = set_status(&healthy, "work:delta", "doing").await;
-    assert!(landed.get("reads_left").is_none(), "{landed}");
-    assert_eq!(working_on().await.as_deref(), Some("work:delta"));
-
-    world.damage_the_merge_chain_of("topic:instance");
-    let blind_landed = set_status(&healthy, "work:gamma", "doing").await;
-    assert!(blind_landed["address"].is_string(), "{blind_landed}");
-    assert!(
-        blind_landed["reads_left"]["not_worked_out"]
-            .as_array()
-            .is_some_and(|left| {
-                left.contains(
-                    &serde_json::json!({"what": "working_on_fill", "read": "instance_fields"}),
-                )
-            }),
-        "the unread working_on fill is named: {blind_landed}"
-    );
-    assert_eq!(working_on().await.as_deref(), Some("work:delta"));
 }
 
 /// An edit of the claim at `address` that sets the status to `word`, through `jojobot`.
@@ -667,22 +563,13 @@ async fn relabelled_status(jojobot: &Jojobot, work: &str, word: &str) -> serde_j
     )
 }
 
-/// **An edit that finishes a thing over an unreadable instance record names the due day it left
-/// undone, on both edit verbs** (rule 130). The healthy edit of `shipped` takes the stored day off
-/// and carries no `reads_left`; the blind one lands, keeps the day, and names `due_on` read from
-/// `instance_fields`, as a capture of the same word does.
-/// Sabotage: record no entry for the due day when the instance record cannot be read.
+/// **An edit to a word only the instance can explain is refused while its record cannot be read,
+/// on both edit verbs** (rule 130), and the thing holds what it held.
+/// Sabotage: judge the unread word as an unmapped one.
 #[tokio::test]
-async fn an_edit_over_an_unreadable_instance_record_names_the_due_day_it_left() {
+async fn an_edit_to_a_word_the_unread_instance_may_map_is_refused() {
     let (healthy, world) = crate::harness::handler_staged();
     an_instance_mapping_shipped_and_doing(&healthy).await;
-    let due_on = serde_json::json!({"what": "due_on", "read": "instance_fields"});
-    let named = |receipt: &serde_json::Value| {
-        receipt["reads_left"]["not_worked_out"]
-            .as_array()
-            .is_some_and(|left| left.contains(&due_on))
-    };
-
     // The edit of a claim.
     for work in ["work:delta", "work:gamma"] {
         work_with(&healthy, work, &[("decide_by", "2031-11-01")]).await;
@@ -706,27 +593,24 @@ async fn an_edit_over_an_unreadable_instance_record_names_the_due_day_it_left() 
     assert!(landed.get("reads_left").is_none(), "{landed}");
     assert!(fields_of(&healthy, "work:omega").await["due_on"].is_null());
     world.damage_the_merge_chain_of("topic:instance");
-    let blind_landed = edited_status(&healthy, &gamma, "shipped").await;
-    assert!(
-        blind_landed["address"].is_string(),
-        "the edit landed: {blind_landed}"
-    );
-    assert!(
-        named(&blind_landed),
-        "the due day left undone is named: {blind_landed}"
-    );
+    let sets = json!({"sets": {"status": "shipped"}});
+    refuses(
+        &healthy,
+        "update_fact",
+        with_args(update_args(&gamma), sets),
+    )
+    .await;
+    let held = fields_of(&healthy, "work:gamma").await;
     assert_eq!(
-        fields_of(&healthy, "work:gamma").await["due_on"],
-        "2031-11-01"
+        (&held["status"], &held["due_on"]),
+        (&json!("next"), &json!("2031-11-01"))
     );
 
-    let blind_landed = relabelled_status(&healthy, "work:kappa", "shipped").await;
-    assert!(
-        named(&blind_landed),
-        "the due day left undone is named: {blind_landed}"
-    );
+    let sets = json!({"handle": "work:kappa", "sets": {"status": "shipped"}, "sid": TEST_SID});
+    refuses(&healthy, "update_entity", sets).await;
+    let held = fields_of(&healthy, "work:kappa").await;
     assert_eq!(
-        fields_of(&healthy, "work:kappa").await["due_on"],
-        "2031-11-01"
+        (&held["status"], &held["due_on"]),
+        (&json!(null), &json!("2031-11-01"))
     );
 }

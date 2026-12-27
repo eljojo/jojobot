@@ -9,8 +9,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use jojobot_domain::attention;
-use jojobot_domain::memory::graph::Object;
 use jojobot_domain::memory::{Entity, EntityId, Fact, FactStatus, FieldBacking, kinds};
+
+use jojobot_query_api::{Board, Moment, Thing};
 
 use crate::PageState;
 use crate::{pages, shell, tree};
@@ -34,22 +35,26 @@ fn linked(handle: &str, by_id: &HashMap<&EntityId, &Entity>) -> String {
 /// the build ships, then the words the instance and the project list), and after
 /// them a column for each word its work holds that nobody listed, so no piece of
 /// work is dropped. A card names the work and says what it needs and who owns it.
-pub async fn board(
+pub fn board(
     state: &PageState,
-    queries: &jojobot_query_api::QueryHandle,
+    now: &Moment,
     project: &Entity,
-    _held: &BTreeMap<String, String>,
     by_id: &HashMap<&EntityId, &Entity>,
 ) -> String {
     let inputs = BTreeMap::from([("project".to_string(), project.id.to_string())]);
-    let answer = match pages::answer_named_view_with(state, queries, BOARD_VIEW, &inputs).await {
+    let answer = match pages::answer_named_view(state, now, BOARD_VIEW, &inputs) {
         Ok(answer) => answer,
         Err(page) => return page,
     };
-    let board = answer
-        .board
-        .as_ref()
-        .expect("the board view carries its status metadata");
+    let things: Vec<_> = answer
+        .found
+        .iter()
+        .map(|found| found.thing.object.clone())
+        .collect();
+    let board = match Board::of(now, Some(&project.id), &things) {
+        Ok(board) => board,
+        Err(error) => return pages::blind("Board", "the status words", &error.to_string()),
+    };
     let words = &board.status_words;
     let done = board.done;
     let columns: String = words
@@ -58,18 +63,16 @@ pub async fn board(
             let cards: Vec<String> = answer
                 .found
                 .iter()
-                .filter(|object| {
-                    object.fields.get(kinds::STATUS).map_or("", String::as_str) == word
-                })
+                .filter(|object| object.holds.get(kinds::STATUS).map_or("", String::as_str) == word)
                 .map(|object| {
-                    let finished = board.finished.contains(&object.entity.id);
+                    let finished = board.finished.contains(&object.thing.object);
                     let mut card = format!(
                         "<div class=\"card{}\">{}",
                         if finished { " done" } else { "" },
-                        linked(object.entity.id.as_str(), by_id)
+                        linked(object.thing.row.id.as_str(), by_id)
                     );
                     if let Some(needs) = object
-                        .fields
+                        .holds
                         .get("depends_on")
                         .filter(|n| !n.trim().is_empty())
                     {
@@ -84,7 +87,7 @@ pub async fn board(
                             links.join(", ")
                         ));
                     }
-                    if let Some(owner) = object.fields.get("owner").filter(|o| !o.trim().is_empty())
+                    if let Some(owner) = object.holds.get("owner").filter(|o| !o.trim().is_empty())
                     {
                         card.push_str(&format!(
                             "<span class=\"m\">{}</span>",
@@ -185,102 +188,44 @@ pub fn work(
     )
 }
 
-/// **A rhythm as a loop**: how often it comes round, when it was last checked in,
-/// when it falls due next, and how late it is. The due day is the query API's mark,
-/// the one `recall` serves a bot, and today is the day in the instance's zone.
-pub async fn rhythm(
-    state: &PageState,
-    queries: &jojobot_query_api::QueryHandle,
-    rhythm: &Entity,
-    held: &BTreeMap<String, String>,
-) -> String {
-    // **A record that cannot be read falls back to UTC**, as every unzoned read
-    // does; the boot says so.
-    let frame = jojobot_query_api::words::frame_of_fields(
-        &pages::instance_fields(queries).await.unwrap_or_default(),
-    );
-    let today = state.clock.today_in(&frame);
-    // **The due day is the owed pass's mark**, the one `recall` and the due view
-    // work their order and lateness from, kept for a loop the pass drops as
-    // not yet due.
-    let mut asked = jojobot_query_api::Question::about(rhythm.id.clone(), None, None);
-    asked.asks.overdue = Some(today);
-    let (owed, read_error) = match queries
-        .ask(&jojobot_domain::actor::Actor::Operator, asked)
-        .await
-    {
-        Ok(answered) => (answered.narrowed.owed, None),
-        Err(
-            jojobot_query_api::Failed::Selection(error)
-            | jojobot_query_api::Failed::Readiness(error)
-            | jojobot_query_api::Failed::Preparation(_, error),
-        ) => (None, Some(error.to_string())),
+/// **A loop**: how often it comes round, when it was last done, and when it is due, by the
+/// question the due view asks.
+pub fn rhythm(state: &PageState, rhythm: &Thing<'_>, held: &BTreeMap<String, String>) -> String {
+    let today = state.clock.today_in(&rhythm.now.frame());
+    let owes = match rhythm.owes(held) {
+        Ok(owes) => owes,
+        Err(error) => return pages::blind("Rhythm", "the status words", &error.to_string()),
     };
-    let marked = owed
-        .as_ref()
-        .and_then(|pass| pass.marks.get(&rhythm.id).copied())
-        .map(|mark| (mark.due, mark.days_overdue));
-    rhythm_box_with_error(rhythm, held, marked, read_error.as_deref())
-}
-
-/// **The box of a rhythm from its keys and its due mark**: the mark is the due
-/// day and how many days late, and none when the answer could not be read.
-#[cfg(feature = "testing")]
-fn rhythm_box(
-    rhythm: &Entity,
-    held: &BTreeMap<String, String>,
-    marked: Option<(attention::Due, Option<i64>)>,
-) -> String {
-    rhythm_box_with_error(rhythm, held, marked, None)
-}
-
-/// **The box of a rhythm, with the reason the due day could not be read**: a
-/// failed read marks only the due row, so the cadence and the last check-in
-/// still show.
-fn rhythm_box_with_error(
-    rhythm: &Entity,
-    held: &BTreeMap<String, String>,
-    marked: Option<(attention::Due, Option<i64>)>,
-    read_error: Option<&str>,
-) -> String {
-    let (next, late) = if let Some(error) = read_error {
-        (format!("next due could not be read: {error}"), None)
-    } else {
-        match marked {
-            Some((attention::Due::On(day), overdue)) => (
-                format!("next due {day}"),
-                overdue
-                    .filter(|days| *days > 0)
-                    .map(|days| format!("{days} days overdue (fell due {day})")),
-            ),
-            Some((attention::Due::NotYetOpened, _)) => ("not checked in yet".to_string(), None),
-            Some((attention::Due::Never, _)) => ("nothing falls due".to_string(), None),
-            // A mark that cannot say, or an answer that could not be read, is said so.
-            Some((attention::Due::Unreadable, _)) | None => (
-                "next due cannot be worked out from its keys".to_string(),
-                None,
-            ),
+    let next = match owes {
+        attention::Owes::Due(attention::Due::On(day)) => format!("next due {day}"),
+        attention::Owes::Due(attention::Due::NotYetOpened) => "not checked in yet".to_string(),
+        attention::Owes::Due(attention::Due::Unreadable) => {
+            "next due cannot be worked out from its keys".to_string()
+        }
+        attention::Owes::Due(attention::Due::Never) | attention::Owes::Finished => {
+            "nothing falls due".to_string()
         }
     };
-    let is_late = late.is_some();
-    let due_marker = if read_error.is_some() {
-        " id=\"unreadable-the-due-day\""
-    } else {
-        ""
+    let late = match owes {
+        attention::Owes::Due(due @ attention::Due::On(day)) => due
+            .days_overdue(today)
+            .filter(|days| *days > 0)
+            .map(|days| format!("{days} days overdue (fell due {day})")),
+        _ => None,
     };
     let mut rows = format!(
-        "<dt>cadence</dt><dd>{}</dd><dt>last check-in</dt><dd>{}</dd><dd{due_marker}>{}</dd>",
+        "<dt>cadence</dt><dd>{}</dd><dt>last check-in</dt><dd>{}</dd><dd>{}</dd>",
         attention::cadence_in_words(held).map_or("—".to_string(), |said| pages::escape(&said)),
         held_value(held, "last_check_in").map_or("—".to_string(), pages::escape),
         pages::escape(&next),
     );
-    if let Some(late) = late {
-        rows.push_str(&format!("<dd class=\"late\">{}</dd>", pages::escape(&late)));
+    if let Some(late) = &late {
+        rows.push_str(&format!("<dd class=\"late\">{}</dd>", pages::escape(late)));
     }
     shell::boxed_as(
         "rhythm",
-        is_late,
-        &pages::escape(&rhythm.name),
+        late.is_some(),
+        &pages::escape(&rhythm.row.name),
         "",
         &format!("<dl class=\"kv\">{rows}</dl>"),
     )
@@ -290,14 +235,15 @@ fn rhythm_box_with_error(
 /// thing it says: the children of the thread that are decisions and are not
 /// archived. A decision that was replaced is archived with its reason, so it is
 /// not among them.
-pub fn decisions(decisions: &[Object], by_id: &HashMap<&EntityId, &Entity>) -> String {
+pub fn decisions(decisions: &[Thing<'_>], by_id: &HashMap<&EntityId, &Entity>) -> String {
     if decisions.is_empty() {
         return String::new();
     }
-    let standing: Vec<&Entity> = decisions.iter().map(|object| &object.entity).collect();
     let mut list = String::from("<ul>");
-    for (decision, object) in standing.iter().zip(decisions) {
-        let said = latest_claim(&object.facts).unwrap_or_default();
+    for thing in decisions {
+        // One that cannot be read keeps its line, with no words.
+        let said = latest_claim(&thing.claims().unwrap_or_default()).unwrap_or_default();
+        let decision = &thing.row;
         list.push_str(&format!(
             "<li><span class=\"t\"><a href=\"{}\">{}</a> {}</span></li>",
             pages::escape(&tree::canonical_path(decision, by_id)),
@@ -310,7 +256,7 @@ pub fn decisions(decisions: &[Object], by_id: &HashMap<&EntityId, &Entity>) -> S
         "decisions",
         false,
         "decisions",
-        &standing.len().to_string(),
+        &decisions.len().to_string(),
         &list,
     )
 }
@@ -477,13 +423,5 @@ pub mod testing {
 
     pub fn contents(children: &[&Entity], by_id: &HashMap<&EntityId, &Entity>) -> String {
         super::contents(children, by_id)
-    }
-
-    pub fn rhythm_box(
-        rhythm: &Entity,
-        held: &BTreeMap<String, String>,
-        marked: Option<(attention::Due, Option<i64>)>,
-    ) -> String {
-        super::rhythm_box(rhythm, held, marked)
     }
 }

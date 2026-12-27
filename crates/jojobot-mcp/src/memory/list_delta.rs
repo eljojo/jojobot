@@ -13,90 +13,81 @@
 //! request id see nothing different.
 
 use super::*;
+use jojobot_domain::log::claims::{Reads, State};
 
 use std::collections::BTreeMap;
 
-impl Jojobot {
-    /// **Whether this call changes a list by item**, and so must hold the thing's
-    /// lock before it resolves anything.
-    pub(crate) fn changes_a_list_by_item(
-        add: &Option<BTreeMap<String, String>>,
-        remove: &Option<BTreeMap<String, String>>,
-    ) -> bool {
-        add.as_ref().is_some_and(|keys| !keys.is_empty())
-            || remove.as_ref().is_some_and(|keys| !keys.is_empty())
-    }
+impl Jojobot {}
 
-    /// **Put the whole value of every key a delta names into `sets`.** The thing's
-    /// current value is read from its fold, so a key another record wrote is
-    /// changed as it stands and not as this record last saw it.
-    ///
-    /// Refused, with nothing written: a key declared no list, a key named in
-    /// `sets` as well (two answers), and a thing that does not exist.
-    pub(crate) async fn resolve_list_deltas(
-        &self,
-        thing: &EntityId,
-        add: Option<BTreeMap<String, String>>,
-        remove: Option<BTreeMap<String, String>>,
-        sets: &mut BTreeMap<String, String>,
-    ) -> Result<(), MemoryError> {
-        let (add, remove) = (add.unwrap_or_default(), remove.unwrap_or_default());
-        let keys: std::collections::BTreeSet<&String> = add.keys().chain(remove.keys()).collect();
-        if keys.is_empty() {
-            return Ok(());
+/// **Put the whole value of every key a delta names into `sets`.** The thing's
+/// current value is read from its fold, so a key another record wrote is
+/// changed as it stands and not as this record last saw it.
+///
+/// Refused, with nothing written: a key declared no list, a key named in
+/// `sets` as well (two answers), and a thing that does not exist.
+pub(crate) fn resolve_list_deltas(
+    state: &State,
+    thing: &EntityId,
+    add: Option<BTreeMap<String, String>>,
+    remove: Option<BTreeMap<String, String>>,
+    sets: &mut BTreeMap<String, String>,
+) -> Result<(), MemoryError> {
+    let (add, remove) = (add.unwrap_or_default(), remove.unwrap_or_default());
+    let keys: std::collections::BTreeSet<&String> = add.keys().chain(remove.keys()).collect();
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let declared = state.declared_types();
+    let kinds = state.kind_set();
+    let kind = thing.kind().map(|kind| kind.as_token());
+    for key in &keys {
+        if sets.contains_key(*key) {
+            return Err(MemoryError::InvalidFact(format!(
+                "'{key}' is named in `sets` and in `sets_add` or `sets_remove`. They are \
+                 two answers for one key: send the whole value under `sets`, or the items \
+                 to add and take off, not both"
+            )));
         }
-        let declared = self.reads.declared_types();
-        let kinds = self.reads.kind_set();
-        let kind = thing.kind().map(|kind| kind.as_token());
-        for key in &keys {
-            if sets.contains_key(*key) {
-                return Err(MemoryError::InvalidFact(format!(
-                    "'{key}' is named in `sets` and in `sets_add` or `sets_remove`. They are \
-                     two answers for one key: send the whole value under `sets`, or the items \
-                     to add and take off, not both"
-                )));
-            }
-            if !jojobot_domain::memory::filter::declares_a_list(&kinds, &declared, kind, key) {
-                return Err(MemoryError::InvalidFact(format!(
-                    "'{key}' is not declared a list on {thing}, so `sets_add` and \
-                     `sets_remove` do not take it. Send its whole value under `sets`, or \
-                     declare the key as a list (declare_type, list:text or list:reference) \
-                     and send the items again"
-                )));
-            }
+        if !jojobot_domain::memory::filter::declares_a_list(&kinds, &declared, kind, key) {
+            return Err(MemoryError::InvalidFact(format!(
+                "'{key}' is not declared a list on {thing}, so `sets_add` and \
+                 `sets_remove` do not take it. Send its whole value under `sets`, or \
+                 declare the key as a list (declare_type, list:text or list:reference) \
+                 and send the items again"
+            )));
         }
-        let held = self.reads.fields(thing)?;
-        for key in keys {
-            let items = |from: &BTreeMap<String, String>| -> Vec<String> {
-                from.get(key)
-                    .map(|value| {
-                        jojobot_domain::memory::types::list_items(value)
-                            .into_iter()
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            };
-            let (adding, mut removing) = (items(&add), items(&remove));
-            // **An item to take off names the thing it names now.** The list
-            // serves each reference under the handle its thing wears today, and a
-            // caller may still hold the one it wore. An item that names nothing
-            // stays as sent, which is how a reference to a thing that is gone
-            // comes off.
-            if jojobot_domain::memory::filter::declares_a_reference_list(
-                &kinds, &declared, kind, key,
-            ) {
-                for item in removing.iter_mut() {
-                    *item = self.current_handle(&EntityId(item.clone())).await?.0;
+    }
+    let held = Reads::fields_from(state, thing)?;
+    for key in keys {
+        let items = |from: &BTreeMap<String, String>| -> Vec<String> {
+            from.get(key)
+                .map(|value| {
+                    jojobot_domain::memory::types::list_items(value)
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let (adding, mut removing) = (items(&add), items(&remove));
+        // **An item to take off names the thing it names now.** The list
+        // serves each reference under the handle its thing wears today, and a
+        // caller may still hold the one it wore. An item that names nothing
+        // stays as sent, which is how a reference to a thing that is gone
+        // comes off.
+        if jojobot_domain::memory::filter::declares_a_reference_list(&kinds, &declared, kind, key) {
+            for item in removing.iter_mut() {
+                if let Some(now) = state.canonical_handle(item) {
+                    *item = now.0;
                 }
             }
-            let whole = jojobot_domain::memory::types::apply_list_delta(
-                held.get(key).map(String::as_str),
-                &adding.iter().map(String::as_str).collect::<Vec<_>>(),
-                &removing.iter().map(String::as_str).collect::<Vec<_>>(),
-            );
-            sets.insert(key.clone(), whole);
         }
-        Ok(())
+        let whole = jojobot_domain::memory::types::apply_list_delta(
+            held.get(key).map(String::as_str),
+            &adding.iter().map(String::as_str).collect::<Vec<_>>(),
+            &removing.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        sets.insert(key.clone(), whole);
     }
+    Ok(())
 }

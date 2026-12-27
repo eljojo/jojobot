@@ -69,6 +69,41 @@ async fn a_session_that_closed_properly_is_what_the_next_one_is_handed() {
     );
 }
 
+/// "The last sitting wrote about somebody. Can the next one read who?" A story that names a thing
+/// is handed over with the name the thing wears now, and so is what the run was working on.
+#[tokio::test]
+async fn a_handover_names_a_thing_by_the_name_it_wears_now() {
+    let (story, first) = Story::begin_with_session("bot:otto").await;
+    first.add("thing:kettle", "The kettle").await;
+    first
+        .call(
+            "journal",
+            json!({"entry": "began", "focus": "mending @thing:kettle"}),
+        )
+        .await;
+    first.wrap("left @thing:kettle on the stove").await;
+    let next = story.session().await;
+    next.call(
+        "rename_entity",
+        json!({"handle": "thing:kettle", "to": "thing:teapot"}),
+    )
+    .await;
+
+    let (door, _) = story
+        .call("start_here", json!({"bot": "otto", "brief": true}))
+        .await;
+    let answered = door.json();
+    let handover = &answered["session"]["handover"];
+    assert_eq!(
+        handover["story"], "left @thing:teapot on the stove",
+        "{answered}"
+    );
+    assert_eq!(
+        handover["working_on"], "mending @thing:teapot",
+        "{answered}"
+    );
+}
+
 /// "I stopped twice without wrapping. Which one do I pick up?" The offer a boot
 /// hands back names every run it offers, each by the name that `resume` takes,
 /// beside what the run was working on. Resuming by one of those names lands on

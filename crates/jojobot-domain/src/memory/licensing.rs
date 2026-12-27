@@ -460,21 +460,6 @@ pub fn needs_the_chart(
     chart_wanted(subject, &guarded_keys_in(fields), fields)
 }
 
-/// **Whether a change to the fold needs the chart read first**: some key whose
-/// relation needs it is a key the change touches. The manager named is the one
-/// the fold will hold afterwards.
-pub fn chart_wanted_by_change(
-    subject: &EntityId,
-    before: &BTreeMap<String, String>,
-    after: &BTreeMap<String, String>,
-) -> Option<Option<EntityId>> {
-    let touched: Vec<&GuardedKey> = GUARDED_KEYS
-        .iter()
-        .filter(|rule| before.get(rule.key) != after.get(rule.key))
-        .collect();
-    chart_wanted(subject, &touched, after)
-}
-
 /// **The things folded into `survivor`, directly or through other folds.** Their
 /// rows stay and forward, and their names are carried onto the survivor, so they
 /// are the survivor's own earlier selves. A screen of a rename against other
@@ -802,12 +787,6 @@ pub(super) fn refusal(
     }
 }
 
-/// **Whether a write's own fields name a guarded key.** The cheap question a
-/// caller asks before it spends a read on resolving who the write is about.
-pub fn names_a_guarded_key(fields: &BTreeMap<String, String>) -> bool {
-    !guarded_keys_in(fields).is_empty()
-}
-
 /// **The guarded keys a bag of fields names**, in the table's order.
 pub fn guarded_keys_in(fields: &BTreeMap<String, String>) -> Vec<&'static GuardedKey> {
     GUARDED_KEYS
@@ -816,94 +795,18 @@ pub fn guarded_keys_in(fields: &BTreeMap<String, String>) -> Vec<&'static Guarde
         .collect()
 }
 
-/// **A key may only be written by whom it declares.**
-///
-/// `subject` is who the write is about; `caller` is who is making it. A write
-/// naming a guarded key in its own fields, from a caller its declaration does
-/// not license, is refused — never a kind question, because the field is
-/// freeform on every subject already and the only fact that matters is who is
-/// setting it.
-///
-/// `None` is not "allowed" so much as "not this write's business": a write
-/// naming no guarded key, or one its declaration licenses, has nothing here to
-/// refuse.
-pub fn refuses_unlicensed_write(
+/// **A key may only be moved by whom it declares.** `moved` is the guarded keys the write moves on
+/// `subject`, and `caller` is who moves them.
+pub fn refuses_unlicensed(
+    moved: &[&GuardedKey],
     subject: &EntityId,
     caller: &EntityId,
-    fields: &BTreeMap<String, String>,
     lineage: Managers,
 ) -> Option<MemoryError> {
-    refuses_unlicensed_write_by(&GUARDED_KEYS, subject, caller, fields, lineage)
-}
-
-/// [`refuses_unlicensed_write`] against a table of the caller's choosing, so a
-/// case can hold every relation without the build declaring a key for each.
-pub fn refuses_unlicensed_write_by(
-    table: &[GuardedKey],
-    subject: &EntityId,
-    caller: &EntityId,
-    fields: &BTreeMap<String, String>,
-    lineage: Managers,
-) -> Option<MemoryError> {
-    table
-        .iter()
-        .filter(|rule| fields.contains_key(rule.key))
-        .find_map(|rule| {
-            licensed(rule.may, rule.key, subject, caller, lineage)
-                .err()
-                .map(|why| refusal(why, rule, subject, lineage))
-        })
-}
-
-/// **The edit-and-retraction twin of [`refuses_unlicensed_write`].**
-///
-/// A fresh capture either names a guarded key in its own fields or it does not,
-/// so reading the raw write is enough to judge it. An edit or a retraction is
-/// different: what binds is the FOLD — the newest write of the key among active
-/// records — and a write can change that without ever spelling the key in what
-/// it sends. Clearing the key, writing it with surrounding whitespace the fold
-/// trims away, or moving the record that carried the newest write out of the
-/// fold (archiving it, retracting it) all change the fold identically to a
-/// write that named the key outright, and a guard reading only the raw write
-/// cannot tell any of them apart from an edit that never touched the key.
-///
-/// So this reads the fold on both sides of the write instead: `before` is what
-/// `subject` folds to now, `after` is what it would fold to once this write
-/// lands — [`stood_after`] for an edit, the same shape built by hand for a
-/// retraction, since a retraction carries no [`FactPatch`] of its own. A write
-/// that leaves the two answers equal is not this guard's business, whatever it
-/// changed to get there.
-pub fn refuses_unlicensed_change(
-    subject: &EntityId,
-    caller: &EntityId,
-    before: &BTreeMap<String, String>,
-    after: &BTreeMap<String, String>,
-    lineage: Managers,
-) -> Option<MemoryError> {
-    refuses_unlicensed_change_by(&GUARDED_KEYS, subject, caller, before, after, lineage)
-}
-
-/// [`refuses_unlicensed_change`] against a table of the caller's choosing.
-pub fn refuses_unlicensed_change_by(
-    table: &[GuardedKey],
-    subject: &EntityId,
-    caller: &EntityId,
-    before: &BTreeMap<String, String>,
-    after: &BTreeMap<String, String>,
-    lineage: Managers,
-) -> Option<MemoryError> {
-    table
-        .iter()
-        // **The generation moves with every change of a request's spec**, written
-        // by jojobot in the same edit, so the fold changing is not a caller's
-        // write of it. The edit decision refuses a caller's own copy before applying it.
-        .filter(|rule| rule.may != MayWrite::RequestGeneration)
-        .filter(|rule| before.get(rule.key) != after.get(rule.key))
-        .find_map(|rule| {
-            licensed(rule.may, rule.key, subject, caller, lineage)
-                .err()
-                .map(|why| refusal(why, rule, subject, lineage))
-        })
+    moved.iter().find_map(|rule| {
+        let why = licensed(rule.may, rule.key, subject, caller, lineage).err()?;
+        Some(refusal(why, rule, subject, lineage))
+    })
 }
 
 /// **A merge cannot carry a guarded key onto a thing the caller may not write

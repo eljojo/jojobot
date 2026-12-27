@@ -7,6 +7,8 @@ pub(crate) mod descriptions;
 
 use super::*;
 use crate::answer::compose::Layer;
+use crate::changed::{Changed, ENTRY, STATE};
+use jojobot_domain::log::claims::turn::{Refused, Told, Turn, Wrapped};
 
 /// Arguments to `wrap_session`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -38,282 +40,80 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<WrapSessionArgs>,
     ) -> Result<Answer, McpError> {
-        let gate = self.registry.gate(&self.gate_key(Some(&args.sid)));
-        let _serialized = gate.lock().await;
         let caller = match self.identified(Some(&args.sid)) {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
-        if let Some(card) = caller.card.as_ref()
-            && let Err(refused) = self.end_a_lapsed_window(card).await
-        {
-            return Ok(refused);
-        }
-        // A run that never wrote anything can still tell its story: the card is
-        // created here, exactly as a first journal entry would create it, so
-        // "I booted, did the work elsewhere, and I am done" is not a dead end.
-        let record_is_new = caller.card.is_none();
-        let session = self
-            .session_for(&_serialized, &caller, None, Some(&args.story))
-            .await?;
-
-        // **A retry must not tell the story twice.** The order below is the
-        // right one — the story reaches the session's own record before
-        // anything else, so a failure anywhere after it leaves the story safe
-        // and the session open — but the step most likely to fail transiently is
-        // the LAST one, the close. After that failure the story is already in
-        // both places and the only move left is to wrap again, which without
-        // this would append it to both a second time. So each write is guarded
-        // by whether its own half is already done, and a retry finishes what the
-        // first attempt started rather than repeating it.
-        let story = jojobot_domain::session::normalize_entry(&args.story);
-        // **The run's own focus rides beside the story, as a FIELD, never
-        // glued onto its front as text.** A session's focus is a machine
-        // label — set as a side effect by several verbs, "posted to
-        // mailboxes", "wrote charters for" — not prose a reader with no
-        // context should meet as the opening line of the one entry written
-        // for them. The story is the text exactly as written; what the run
-        // was doing at the close rides on `closing_focus` instead.
-        //
-        // Read before the guard below, so the retry looks for the story alone
-        // — which is now the whole of what a retry could have written twice.
-        let before = self.run_of_card(&session).ok();
-        let focus = match &before {
-            Some(read) => jojobot_domain::session::normalize_entry(&read.focus),
-            // Unreadable is not "no focus", but the append below fails in that
-            // verb's own words; guessing an empty one here only risks losing a
-            // line, never duplicating the story.
-            None => String::new(),
+        let (bot, story, day) = (caller.bot.clone(), args.story.clone(), caller.day);
+        let code = jojobot_domain::session::mint_wrap_code();
+        let (headline, handed) = (display_line(&args.story), code.clone());
+        let job = crate::memory::capture_job::engine_capture_job(self.clock());
+        let decide = move |turn: &mut Turn<'_>| {
+            let wrapped = turn.wrap(&bot, &story, &headline, day, &handed)?;
+            Ok::<_, Refused>((wrapped, String::new()))
         };
-        // **A wrap on a run whose window is open is the SECOND wrap**: it adds
-        // its closing entry beside the first and ends the window. It mints no
-        // code, because the one the first wrap handed back is spent by it. The
-        // close that wraps a run retires its key in the same batch, so a wrapped
-        // run whose window is not open holds no key and no call reaches it: the
-        // window is the one thing that tells a second wrap from a first.
-        let second_wrap = before
-            .as_ref()
-            .is_some_and(|read| read.state == SessionState::Wrapped && read.takes_writes());
-        // **A focus DERIVED from this same story carries nothing new.** A
-        // wrap that is the session's first write creates the card with a
-        // focus made out of the story itself (`display_line`), so keeping it
-        // as a field would say, in other words, exactly what the story
-        // already says — and it would not compare equal on the nose, because
-        // the derived form is flattened to one display line. Compared through
-        // the same derivation, which is the only form the two can meet in.
-        // Either way, `None` adds no field, rather than one that repeats the
-        // entry it sits on.
-        // **The story as the chronology will read it back**: the entry comes back
-        // through the mention wrapper, which renders a handle that names nothing
-        // as other words. A story is the same story told whichever way it is
-        // spelled. A read that fails (kinds not loaded, a store error) falls back
-        // to the story as sent, and the guard below then compares as it did
-        // before this existed.
-        let story_as_read = jojobot_domain::session::mention::as_read(&self.reads, &story)
-            .unwrap_or_else(|_| story.clone());
-        let closing_focus = if focus.is_empty() || display_line(&story) == focus {
-            None
-        } else {
-            Some(focus)
-        };
-        // **Anywhere in the chronology, not just at its tail.** The retry is the
-        // move left after a failed close, and the natural thing to write between
-        // the two is a beat saying the wrap failed — which made the story no
-        // longer the newest entry, and the retry told it again.
-        // **Only a CLOSING entry counts as the story told.** A journal entry that
-        // happens to carry the same words is not the wrap's one closing entry, so
-        // matching it would leave the run with no closing entry and lose the
-        // focus that rides on it.
-        let already = match self.run_of_card(&session) {
-            Ok(read) => read
-                .entries
-                .iter()
-                .rev()
-                .find(|e| e.closing && !e.is_auto() && (e.text == story || e.text == story_as_read))
-                .cloned(),
-            // Not fatal: an unreadable session fails the append below, in that
-            // verb's own words rather than this guard's.
-            Err(_) => None,
-        };
-        let story_is_new = already.is_none();
-        let entry = match already {
-            Some(told) => told,
-            None => {
-                let (new, closing) = (
-                    NewEntry::manual(&story, self.clock().now(), caller.day).closing(closing_focus),
-                    fresh_entry_id(),
-                );
-                let id = closing.clone();
-                if let Err(e) = self
-                    .session_log
-                    .journal(
-                        &self.run_for_card(&session),
-                        closing,
-                        new,
-                        self.clock().now(),
-                    )
-                    .await
-                {
-                    return session_declined(e, caller.sid.as_str());
-                }
-                match self
-                    .run_of_card(&session)
-                    .ok()
-                    .and_then(|run| run.entries.into_iter().find(|held| held.id == id))
-                {
-                    Some(entry) => entry,
-                    None => {
-                        return session_declined(
-                            SessionError::Unreadable {
-                                what: "the entry just written".into(),
-                            },
-                            caller.sid.as_str(),
-                        );
-                    }
-                }
-            }
-        };
-
-        // **A wrap ends every voucher its run holds, and fails closed.** Done
-        // before the run closes: a listing, a read or a write that fails stops
-        // the wrap with the step named, the run stays active, and a retry with
-        // the same story finishes it without telling the story twice.
-        let vouchers_voided = match self
-            .void_vouchers_held_by(caller.sid.as_str(), &caller.bot)
-            .await
-        {
-            Ok(voided) => voided,
-            Err(failure) => {
-                return Ok(crate::answer::refuse(
-                    "WrapSession",
-                    WayForward::retry(format!(
-                        "The wrap was stopped: the {} of this run's vouchers failed, so it could not \
-                     be shown that none is still held. The run is still active and your story is \
-                     recorded. Call wrap_session again with the same story to finish.",
-                        failure.step
-                    )),
-                    Some(serde_json::json!(caller.sid.as_str())),
-                    serde_json::json!({
-                        "wrote": true,
-                        "recorded": {"story_entry": entry.id.as_str()},
-                        "revocation": {
-                            "failed": failure.step,
-                            "voided_before_failing": failure.voided,
-                        },
-                    }),
-                ));
-            }
-        };
-        let ended_at = self.clock().now();
-        // **A wrap takes the run's key away in the same batch that closes it**, so a
-        // restart cannot bring a closed run's key back.
-        if let Err(e) = self
-            .session_log
-            .close(
-                &self.run_for_card(&session),
-                SessionState::Wrapped,
-                self.clock().now(),
-            )
-            .await
-        {
-            return session_declined(e, caller.sid.as_str());
-        }
-        let wrapped = match self.run_of_card(&session) {
+        let wrapped = self.decided(job, Some(caller.run.clone()), decide).await;
+        let Wrapped {
+            story,
+            told_before,
+            roles,
+            vouchers_voided,
+        } = match wrapped {
             Ok(wrapped) => wrapped,
-            Err(e) => return session_declined(e, caller.sid.as_str()),
+            Err(refused) => return self.run_declined("wrap_session", refused, &caller),
         };
-        self.registry.set_key(
-            &caller.sid,
-            sid::KeyState::Void,
-            Some((ended_at, sid::RetiredBy::Wrapped)),
-        );
-        // **A wrapped session releases every role it held.** After the close:
-        // the wrap itself already landed, so a release that fails does not undo
-        // it, and the answer says which roles are still held (rule 345).
-        let released = self
-            .release_role_claims(&caller.bot, caller.sid.as_str())
-            .await;
-
-        // **The handle outlives the run it named, and stops addressing it.** The
-        // registry keeps the mapping — re-issuing a wrapped run's handle would
-        // send somebody's next call into an archive — so nothing is removed
-        // here. What changes is what the store will accept: `wrapped` is the
-        // last word, and every later write on this handle comes back blocked in
-        // those words.
-        //
-        // A bot continues after a wrap through a new runtime agent, which boots
-        // fresh and reads the story. The wrapped agent cannot boot again.
+        let Told {
+            before,
+            after,
+            entry,
+        } = story;
         let receipt = serde_json::json!({
-            "session": session_json(&wrapped, &caller.bot),
+            "session": session_json(&after, &caller.bot),
             "entry": entry_receipt_json(&entry),
         });
-        // **Only what this call did.** A retry that finds the story already
-        // told adds no entry, and one that finds the run already closed moves
-        // no state.
-        let mut changed = if record_is_new {
-            crate::changed::Changed::created(session.as_str())
-        } else {
-            crate::changed::Changed::default()
+        let (session, state) = (after.id.0.as_str(), after.state.as_token());
+        let mut changed = match &before {
+            Some(_) => Changed::default(),
+            None => Changed::created(session),
         };
-        if story_is_new {
-            changed = changed.and(crate::changed::Changed::value(
-                session.as_str(),
-                crate::changed::ENTRY,
+        if !told_before {
+            changed = changed.and(Changed::value(
+                session,
+                ENTRY,
                 None,
                 Some(entry.id.as_str()),
             ));
         }
-        changed = changed.and(match &before {
-            Some(read) => crate::changed::Changed::value(
-                session.as_str(),
-                crate::changed::STATE,
-                Some(read.state.as_token()),
-                Some(wrapped.state.as_token()),
-            ),
-            None => crate::changed::Changed::not_read(),
-        });
+        let was = before
+            .as_ref()
+            .map_or(SessionState::Active, |run| run.state);
+        changed = changed.and(Changed::value(
+            session,
+            STATE,
+            Some(was.as_token()),
+            Some(state),
+        ));
         let mut layers = changed.layers();
-        layers.extend(crate::session::journal::roles_layers(&released));
-        if vouchers_voided > 0 {
-            layers.push(Layer::core(
-                "trust",
-                serde_json::json!({ "vouchers_voided": vouchers_voided }),
-            ));
+        if !roles.is_empty() {
+            let released = roles
+                .iter()
+                .map(|role| serde_json::json!({ "role": role.slug(), "released": true }));
+            layers.push(Layer::core("roles", released.collect()));
         }
-        // **The first wrap hands back the code that reopens this run for one
-        // last change.** Best-effort: the wrap has landed, and a store that
-        // cannot keep the window costs the caller the code, not the wrap.
-        if !second_wrap {
-            let code = jojobot_domain::session::mint_wrap_code();
-            match self
-                .session_log
-                .offer_window(&self.run_for_card(&session), &code, self.clock().now())
-                .await
-            {
-                Ok(()) => {
-                    let window = match self.run_of_card(&session) {
-                        Ok(read) => match read.window_ends_at() {
-                            Some(ends) => self.window_sentence(&read, ends).await,
-                            None => String::new(),
-                        },
-                        Err(_) => String::new(),
-                    };
-                    layers.push(Layer::core("wrap_code", code.into()));
-                    layers.push(Layer::core(
-                        "reopen",
-                        format!(
-                            "To reopen this run, call start_here with bot set to this bot \
-                             and resume set to the wrap_code. {window}"
-                        )
-                        .into(),
-                    ));
-                }
-                Err(e) => tracing::warn!(
-                    error = %e, %session,
-                    "a wrapped run's window could not be stored — the wrap landed and the \
-                     caller was handed no code"
-                ),
-            }
+        if vouchers_voided > 0 {
+            let voided = serde_json::json!({ "vouchers_voided": vouchers_voided });
+            layers.push(Layer::core("trust", voided));
+        }
+        // **The code is handed out once, on the wrap that opens a window.** A second wrap closes
+        // the window the first one opened.
+        if let Some(ends) = after.window_ends_at() {
+            let window = self.window_sentence(&after, ends).await;
+            layers.push(Layer::core("wrap_code", code.into()));
+            let reopen = format!(
+                "To reopen this run, call start_here with bot set to this bot and resume set to \
+                 the wrap_code. {window}"
+            );
+            layers.push(Layer::core("reopen", reopen.into()));
         }
         Ok(crate::memory::receipt::composed_receipt(receipt, layers))
     }
@@ -326,8 +126,9 @@ mod tests {
     use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::{add_args, capture_args, recall_args, update_args};
-    use crate::session::probes::{all_runs, runs_of};
+    use crate::session::probes::runs_of;
     use crate::session::testing::*;
+    use jojobot_domain::session::{EntryId, NewEntry};
     use serde_json::json;
 
     /// **A wrap names the state the run left, the closing entry it added and,
@@ -603,29 +404,6 @@ mod tests {
         Some(entries.iter().filter(|e| e.closing && !e.is_auto()).count())
     }
 
-    /// **A retry whose story cannot be read back tells the story a second time.**
-    /// Told once when the State answers; told twice when the read of the story fails,
-    /// because the entry cannot be matched. The port read failed the same way and fell
-    /// back the same way: the fallback is the story as sent, and the cost is one more
-    /// closing entry on a failure of that read only. The retry makes other reads (the
-    /// vouchers it ends) whose failure refuses the wrap, so the failing read is found by
-    /// counting: the one count at which the wrap lands is the story's own read.
-    #[tokio::test]
-    async fn a_retry_that_cannot_read_its_story_back_tells_it_a_second_time() {
-        assert_eq!(closing_entries_after_a_retry(None).await, Some(1));
-        let mut told_twice = false;
-        for read in 0..64 {
-            if closing_entries_after_a_retry(Some(read)).await == Some(2) {
-                told_twice = true;
-                break;
-            }
-        }
-        assert!(
-            told_twice,
-            "no failing read of the retry makes it tell its story a second time"
-        );
-    }
-
     /// **A wrapped run whose wrap window is open takes `journal`,
     /// `amend_journal` and a second `wrap_session`**; once the second wrap ends
     /// the window, all three are blocked. The served sentences about a closed
@@ -698,7 +476,7 @@ mod tests {
         let told = NewEntry::manual(text, at, None).closing(None);
         jojobot
             .session_log
-            .append(&run, fresh_entry_id(), told, at)
+            .append(&run, EntryId::drawn(), told, at)
             .await
             .expect("the first attempt told the story");
     }
@@ -716,7 +494,7 @@ mod tests {
         let at = jiff::Timestamp::now();
         jojobot
             .session_log
-            .append(run, fresh_entry_id(), NewEntry::manual(text, at, None), at)
+            .append(run, EntryId::drawn(), NewEntry::manual(text, at, None), at)
             .await
             .expect("the beat is appended");
     }
@@ -914,12 +692,6 @@ mod tests {
                 .await
                 .expect("an answer"),
         ));
-        assert!(
-            all_runs(&jojobot)
-                .iter()
-                .all(|run| run.window == jojobot_domain::log::sessions::Window::Closed),
-            "the next write found the window run out and ended it"
-        );
         blocked(json_of(
             &later
                 .call(
@@ -938,109 +710,6 @@ mod tests {
                 .await
                 .expect("an answer"),
         ));
-        assert_eq!(
-            what_the_run_wrote(&jojobot),
-            written,
-            "nothing was written after the window ran out"
-        );
-    }
-
-    /// **A lapsed window the store will not end refuses the write, with retry.**
-    /// The store here cannot clear a window. A run reopened with its code
-    /// writes inside the window; a server two days later refuses the journal, the
-    /// amend, a second wrap and a capture, each with retry, and nothing is
-    /// written. Letting them through would land them after the window closed.
-    #[tokio::test]
-    async fn a_lapsed_window_the_store_cannot_end_refuses_every_write_with_retry() {
-        let (jojobot, memory) = with_sessions_port_and_memory();
-        let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
-        make_bot(&jojobot, "gamma").await;
-        let first_key = booted(&jojobot, "gamma").await;
-        journal_entry(&jojobot, &first_key, "started").await;
-        let first = json_of(
-            &jojobot
-                .call(
-                    "wrap_session",
-                    json!({"story": "first story","sid": first_key}),
-                )
-                .await
-                .expect("wrap answers"),
-        );
-        let code = first["wrap_code"].as_str().expect("a code").to_string();
-        let reopened = boot_answering(&jojobot, "gamma", &code).await;
-        let key = reopened["session"]["sid"]
-            .as_str()
-            .unwrap_or_else(|| panic!("the code reopens the run: {reopened}"))
-            .to_string();
-        journal_entry(&jojobot, &key, "inside the window").await;
-        let written = what_the_run_wrote(&jojobot);
-        // The State will not end a window from here on.
-        faults.refuse(crate::session::faults::ends_a_window);
-
-        // A stated day's clock starts at its midnight, so only the day after
-        // tomorrow is always more than two hours after a wrap made now.
-        let two_days_on = jiff::Timestamp::now()
-            .to_zoned(jiff::tz::TimeZone::UTC)
-            .date()
-            .tomorrow()
-            .and_then(|day| day.tomorrow())
-            .expect("a day");
-        let later = jojobot
-            .clone()
-            .on_clock(jojobot_domain::clock::Clock::stating(two_days_on));
-        let retry = |answer: serde_json::Value, verb: &str| {
-            assert_eq!(answer["status"], "blocked", "{verb}: {answer}");
-            assert_eq!(answer["wrote"], false, "{verb}: {answer}");
-            assert_eq!(answer["fix_by"], "retry", "{verb}: {answer}");
-        };
-        retry(
-            json_of(
-                &later
-                    .call("journal", json!({"entry": "too late","sid": key.clone()}))
-                    .await
-                    .expect("an answer"),
-            ),
-            "journal",
-        );
-        retry(
-            json_of(
-                &later
-                    .call(
-                        "amend_journal",
-                        json!({"entry": "too late, amended","sid": key.clone()}),
-                    )
-                    .await
-                    .expect("an answer"),
-            ),
-            "amend_journal",
-        );
-        retry(
-            json_of(
-                &later
-                    .call(
-                        "wrap_session",
-                        json!({"story": "a second story, too late","sid": key.clone()}),
-                    )
-                    .await
-                    .expect("an answer"),
-            ),
-            "wrap_session",
-        );
-        retry(
-            json_of(
-                &later
-                    .call(
-                        "capture",
-                        with_args(
-                            capture_args("bot:gamma", "too late"),
-                            json!({"sid": key.clone()}),
-                        ),
-                    )
-                    .await
-                    .expect("an answer"),
-            ),
-            "capture",
-        );
         assert_eq!(
             what_the_run_wrote(&jojobot),
             written,
@@ -2054,40 +1723,6 @@ mod tests {
                 .entries
                 .iter()
                 .filter(|e| e.text.contains(story))
-                .count(),
-            1,
-            "the story is told once in the chronology: {:?}",
-            live[0].entries
-        );
-    }
-
-    /// **A retry tells a story that names nothing once.** The sessions port is
-    /// wrapped in the mention wrapper, as the served stack wraps it, so a handle
-    /// that names nothing reads back as `@thing:omega (no such handle)` and is
-    /// not equal to the story as it was sent. The guard looked for the story as
-    /// sent, did not find it, and told it a second time.
-    #[tokio::test]
-    async fn a_wrap_retried_over_a_mention_that_names_nothing_tells_the_story_once() {
-        let (jojobot, faults, _memory, sid) = refusing_close_on_the_log().await;
-        journal_entry(&jojobot, &sid, "read the hand-off").await;
-
-        let story = "looked at @thing:omega and found nothing";
-        let wrap = || jojobot.call("wrap_session", json!({"story": story,"sid": sid.clone()}));
-        assert!(
-            wrap().await.is_err(),
-            "the close refused, so the wrap failed"
-        );
-
-        faults.lift();
-        let second = json_of(&wrap().await.expect("the retry must land"));
-        assert_eq!(second["session"]["state"], "wrapped");
-
-        let live = runs_of(&jojobot, "bot:gamma");
-        assert_eq!(
-            live[0]
-                .entries
-                .iter()
-                .filter(|e| e.closing && e.text.contains("found nothing"))
                 .count(),
             1,
             "the story is told once in the chronology: {:?}",

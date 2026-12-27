@@ -7,7 +7,7 @@ use super::*;
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::mail::{BoxId, MailEvent, PushEnd, Sender, State};
 use jojobot_domain::log::sessions as family;
-use jojobot_domain::memory::{EntityId, entity_wearing, mention, resolve_handle};
+use jojobot_domain::memory::{EntityId, mention, resolve_handle};
 use sqlx::{Column, Row};
 use std::collections::BTreeMap;
 
@@ -341,7 +341,9 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
         );
     }
     let source_object = |raw: &str| {
-        jojobot_domain::memory::entity_wearing(raw, &known)
+        known
+            .iter()
+            .find(|row| row.badge.as_deref() == Some(raw))
             .or_else(|| {
                 jojobot_domain::memory::resolve_handle(
                     &jojobot_domain::memory::EntityId(raw.into()),
@@ -993,7 +995,9 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
     assert_eq!(family::all_sessions(&state).unwrap().len(), before.len());
     let object = |raw: &str| {
         jojobot_domain::log::ObjectId(
-            entity_wearing(raw, &known)
+            known
+                .iter()
+                .find(|row| row.badge.as_deref() == Some(raw))
                 .or_else(|| resolve_handle(&EntityId(raw.into()), &known, &former))
                 .unwrap()
                 .badge

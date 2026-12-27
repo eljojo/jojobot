@@ -11,6 +11,7 @@
 //! Called from every context that writes, which is why it is not in one.
 
 use super::*;
+use jojobot_domain::log::claims::turn::{Refused, Turn};
 
 impl Jojobot {
     /// Record one coarse beat for a verb class — **at most one per class per
@@ -53,7 +54,7 @@ impl Jojobot {
         // as journal's renewal runs after its own append succeeds.
         self.renew_role_claims(&caller.bot, caller.sid.as_str(), self.clock().now())
             .await;
-        let Some((_, phrase)) = BEAT_CLASSES.iter().find(|(known, _)| *known == class) else {
+        let Some(&(_, phrase)) = BEAT_CLASSES.iter().find(|(known, _)| *known == class) else {
             // **Every caller of `beat` is this crate's own code**, so a class
             // with no phrase is a programming error, not live data — a new
             // call site landed without its entry in `BEAT_CLASSES`. Loud in
@@ -73,67 +74,19 @@ impl Jojobot {
             );
             return;
         };
-        let gate = self.registry.gate(&self.gate_key(sid));
-        let _serialized = gate.lock().await;
-        // Re-read the caller inside the gate: a racing write may have
-        // materialized the card since, and beginning a second one here is the
-        // fork this lock exists to prevent.
-        let Ok(Some(caller)) = self.caller(sid) else {
-            return;
+        // **It is one line for a class, read and rewritten in the writer**, so two calls at once
+        // are two of a count and no second line.
+        let (run, day, example) = (caller.run.clone(), caller.day, example.to_string());
+        let job = crate::memory::capture_job::engine_capture_job(self.clock());
+        let tally = move |turn: &mut Turn<'_>| {
+            turn.tally((class, phrase), &example, day)?;
+            Ok::<_, Refused>(((), String::new()))
         };
-        let Ok(session) = self
-            // **`None`, so jojobot's own vocabulary cannot name a session.**
-            // A card is minted lazily by its first write and takes its focus
-            // from what that write carried; a tally is a write, so passing the
-            // class phrase here made a sitting whose first act was a capture
-            // be called "captured facts about" for the rest of its life. That
-            // name is what the boot door offers the next sitting.
-            .session_for(&_serialized, &caller, None, None)
-            .await
-        else {
-            return;
-        };
-
-        // The tally is read back off the session, never cached: caching it
-        // on the connection would let a reconnect append a second beat for a
-        // class that already has one.
-        let held = match self.run_of_card(&session) {
-            Ok(read) => beats_of(&read.entries).get(class).cloned(),
-            Err(e) => {
-                tracing::warn!(error = %e, class, "a session could not be read for its tally");
-                return;
-            }
-        };
-        let (run, at) = (self.run_for_card(&session), self.clock().now());
-        let outcome = match held {
-            Some(mut beat) => {
-                beat.count += 1;
-                if beat.examples.len() < BEAT_EXAMPLES
-                    && !beat.examples.iter().any(|e| e == example)
-                {
-                    beat.examples.push(example.to_string());
-                }
-                let text = beat_text(phrase, &beat);
-                self.session_log
-                    .amend_beat(&run, beat.entry, text, at)
-                    .await
-            }
-            None => {
-                let beat = Beat {
-                    entry: EntryId(String::new()),
-                    count: 1,
-                    examples: vec![example.to_string()],
-                };
-                let text = beat_text(phrase, &beat);
-                let new = NewEntry::beat(class, text, at, caller.day);
-                self.session_log
-                    .append(&run, fresh_entry_id(), new, at)
-                    .await
-            }
-        };
-        if let Err(e) = outcome {
+        // Not the call's own write, so it spends no request id.
+        let tallied = self.writes.decide(job.actor.clone(), Some(run.0), tally);
+        if let Err(error) = Box::pin(tallied).await {
             tracing::warn!(
-                error = %e, class, session = %session,
+                %error, class, run = %caller.sid,
                 "a session beat could not be written — the verb it is about still succeeded"
             );
         }
@@ -403,11 +356,16 @@ mod tests {
         // Somebody edits that comment on the board, in their own words.
         let theirs = "I checked these myself — they are right";
         let now = jiff::Timestamp::now();
-        first
-            .session_log
-            .amend_beat(&live[0].run, beat.id.clone(), theirs.into(), now)
-            .await
-            .expect("amend ok");
+        let (run, line) = (live[0].run.clone(), beat.id.clone());
+        on_a_turn(&first, move |turn| {
+            let edited = |runs: &_| {
+                jojobot_domain::log::sessions::prepare_amend_beat(runs, &run, &line, theirs, now)
+            };
+            turn.to_runs(edited)
+                .map_err(|e| jojobot_domain::memory::MemoryError::Store(e.to_string()))
+        })
+        .await
+        .expect("amend ok");
 
         let after_the_edit = runs_of(&first, "bot:gamma");
         assert!(

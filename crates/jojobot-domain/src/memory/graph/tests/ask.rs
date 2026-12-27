@@ -33,24 +33,6 @@ impl GraphQuery {
         self
     }
 
-    /// Asks for facts, or for none.
-    pub(super) fn facts(mut self, on: bool) -> Self {
-        self.include.facts = on;
-        self
-    }
-
-    /// Asks for the records with this status only.
-    pub(super) fn listing(mut self, status: Option<FactStatus>) -> Self {
-        self.include.status = status;
-        self
-    }
-
-    /// Serves a shape's sources beside it.
-    pub(super) fn with_sources(mut self) -> Self {
-        self.include.stood_for = true;
-        self
-    }
-
     /// Asks for the objects that hold what these filters say.
     pub(super) fn filtering(mut self, fields: Vec<FieldFilter>) -> Self {
         self.select.fields = fields;
@@ -72,12 +54,6 @@ impl GraphQuery {
     /// Replaces the whole `Include`.
     pub(super) fn including(mut self, include: Include) -> Self {
         self.include = include;
-        self
-    }
-
-    /// Asks as this identity.
-    pub(super) fn by(mut self, who: impl AsRef<str>) -> Self {
-        self.select.asked_by = Some(EntityId(who.as_ref().to_string()));
         self
     }
 

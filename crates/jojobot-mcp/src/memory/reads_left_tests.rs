@@ -95,8 +95,8 @@ async fn defrags_queue_counts_a_readable_store() {
     assert!(well.get("unread").is_none(), "{well}");
 }
 
+/// **A boot over a damaged bot starts nothing**, and names the damage.
 /// Judge PORT: a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role.
-/// Sabotage: let admission proceed after the bot fields read fails.
 #[tokio::test]
 async fn a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role() {
     let boot = || json!({"bot": "gamma","brief": true});
@@ -121,34 +121,19 @@ async fn a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role() {
     assert!(well.get("reads_left").is_none(), "{well}");
     assert!(well["identity"].get("reads_left").is_none(), "{well}");
 
-    let runs_before = healthy
-        .registry
-        .held_runs_of(&EntityId("bot:gamma".into()))
-        .len();
+    let runs_before = held_runs(&healthy, &EntityId("bot:gamma".into())).len();
     world.damage_the_merge_chain_of("bot:gamma");
-    let told = json_of(
-        &healthy
-            .call("start_here", boot())
-            .await
-            .expect("the boot answers"),
-    );
-    assert_eq!(told["session"]["available"], false, "{told}");
-    assert_eq!(told["session"]["claim"]["status"], "unavailable", "{told}");
-    assert_eq!(told["session"]["claim"]["fix_by"], "retry", "{told}");
-    assert!(told["session"]["sid"].is_null(), "{told}");
-    assert!(told["identity"].is_null(), "no assumed seats: {told}");
+    let refused = healthy
+        .call("start_here", boot())
+        .await
+        .expect_err("damage is no boot");
+    let data = refused.data.expect("the refusal is coded");
+    assert_eq!(data["refusal_code"], "StoredDamage", "{data}");
+    assert_eq!(data["fix_by"], "person", "{data}");
     assert_eq!(
-        healthy
-            .registry
-            .held_runs_of(&EntityId("bot:gamma".into()))
-            .len(),
+        held_runs(&healthy, &EntityId("bot:gamma".into())).len(),
         runs_before
     );
-    let note = told["session"]["claim"]["note"]
-        .as_str()
-        .expect("the failed read is named");
-    assert!(note.contains("required-agent"), "{told}");
-    assert!(!note.contains("  ") && !note.contains('\n'), "{note:?}");
 }
 
 /// **One damaged request stops every named start**, a bot it does not target
@@ -160,13 +145,23 @@ async fn one_damaged_request_stops_every_named_start() {
     ensure(&healthy, "bot-request:theta").await;
     let boot = || json!({"bot": "gamma","brief": true});
     assert!(healthy.call("start_here", boot()).await.is_ok());
-    let gamma = EntityId("bot:gamma".into());
-    let runs_before = healthy.registry.held_runs_of(&gamma).len();
+    let runs = || crate::session::testing::runs_of(&healthy, "gamma").len();
+    let runs_before = runs();
 
     world.damage_the_merge_chain_of("bot-request:theta");
 
-    assert!(healthy.call("start_here", boot()).await.is_err());
-    assert_eq!(healthy.registry.held_runs_of(&gamma).len(), runs_before);
+    let stopped = json_of(
+        &healthy
+            .call("start_here", boot())
+            .await
+            .expect("start_here answers"),
+    );
+    assert_eq!(stopped["fix_by"], "person", "{stopped}");
+    assert!(
+        stopped.to_string().contains("bot-request:theta"),
+        "{stopped}"
+    );
+    assert_eq!(runs(), runs_before);
     assert!(healthy.call("start_here", json!({})).await.is_ok());
 }
 
@@ -445,76 +440,6 @@ async fn a_borrow_whose_receipt_cannot_read_the_claims_names_what_it_left_off() 
             .contains("emergency reserve"),
         "{said}"
     );
-}
-
-/// **A boot over a State that cannot answer says what it did not do.** The bot
-/// carries twenty seats and a role to claim. Admission stops before it can assume
-/// that the bot needs no agent. Paired with the healthy boot, which claims the
-/// role and carries no block.
-#[tokio::test]
-async fn a_boot_over_a_state_that_cannot_answer_stops_before_creating_a_run() {
-    let boot = || json!({"bot": "gamma","brief": true});
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
-    // The State cannot answer for the second handler: its rail is uncertain and
-    // unfilled.
-    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        std::sync::Arc::new(|| {
-            Err(jojobot_domain::memory::MemoryError::Store(
-                "the rail is uncertain".into(),
-            ))
-        }),
-    ));
-    make_bot(&healthy, "gamma").await;
-    capture_ok(
-        &healthy,
-        with_args(
-            capture_args("bot:gamma", "twenty seats and a role"),
-            json!({"sets": {"rule_seats": "20", "claims_role": "dev-dispatch"}}),
-        ),
-    )
-    .await;
-
-    let well = json_of(
-        &healthy
-            .call("start_here", boot())
-            .await
-            .expect("the boot answers"),
-    );
-    assert_eq!(well["session"]["claim"]["status"], "taken", "{well}");
-    assert!(well.get("reads_left").is_none(), "{well}");
-    assert!(well["identity"].get("reads_left").is_none(), "{well}");
-
-    let runs_before = healthy
-        .registry
-        .held_runs_of(&EntityId("bot:gamma".into()))
-        .len();
-    let told = json_of(
-        &blind
-            .call("start_here", boot())
-            .await
-            .expect("the boot answers"),
-    );
-    assert_eq!(told["session"]["available"], false, "{told}");
-    assert_eq!(told["session"]["claim"]["status"], "unavailable", "{told}");
-    assert_eq!(told["session"]["claim"]["fix_by"], "retry", "{told}");
-    assert!(told["session"]["sid"].is_null(), "{told}");
-    assert!(told["identity"].is_null(), "no assumed seats: {told}");
-    assert_eq!(
-        healthy
-            .registry
-            .held_runs_of(&EntityId("bot:gamma".into()))
-            .len(),
-        runs_before
-    );
-    let note = told["session"]["claim"]["note"]
-        .as_str()
-        .expect("the failed read is named");
-    assert!(note.contains("required-agent"), "{told}");
-    assert!(!note.contains("  ") && !note.contains('\n'), "{note:?}");
 }
 
 /// **Two collectors that name one pair put it on a receipt once.** `left_for` holds

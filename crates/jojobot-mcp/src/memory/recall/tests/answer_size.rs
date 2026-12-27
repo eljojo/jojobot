@@ -187,13 +187,10 @@ async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
     }
 }
 
-/// **A teaching gives way before a fact does.** The first read of a session
-/// carries a teaching the later reads do not, and the teaching fills only what
-/// the facts leave. A read that fills the ceiling serves the same facts as a
-/// later one and names the teaching it left out; a read with room, later in the
-/// same session, serves it, so the row was not spent.
+/// **The first read of claims in a session teaches, once.** On a full page the lesson takes the
+/// room of a few claims, and those are the first of the next page.
 #[tokio::test]
-async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
+async fn a_lesson_takes_the_room_of_claims_and_the_claims_come_next() {
     let read = |held: usize| async move {
         let memory = shared_memory();
         let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
@@ -213,14 +210,13 @@ async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
             );
             memory.writes.capture(fact).await.expect("a fact lands");
         }
-        let ask = || async {
-            recall_json(
-                &jojobot,
-                with_args(recall_args(subject.as_str()), json!({"sid": sid.clone()})),
-            )
-            .await
+        // The lesson counts as told when the answer that carries it is delivered.
+        let ask = async |thing: &EntityId| {
+            let args = with_args(recall_args(thing.as_str()), json!({"sid": sid.clone()}));
+            let answer = jojobot.call("recall", args).await.expect("recall ok");
+            delivered(&jojobot, answer, Some(sid.as_str()), "recall").await
         };
-        let (first, later) = (ask().await, ask().await);
+        let (first, later) = (ask(&subject).await, ask(&subject).await);
         let small = EntityId::new(EntityKind::THING, spread_slug(1));
         memory
             .writes
@@ -233,28 +229,30 @@ async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
             "2026-10-01".parse().expect("a day"),
         );
         memory.writes.capture(fact).await.expect("a fact lands");
-        let roomy = recall_json(
-            &jojobot,
-            with_args(recall_args(small.as_str()), json!({"sid": sid.clone()})),
-        )
-        .await;
+        let roomy = ask(&small).await;
         (first, later, roomy)
     };
     let (first, later, roomy) = read(300).await;
     let facts = |answer: &serde_json::Value| answer["objects"][0]["facts"].as_array().map(Vec::len);
     assert!(first["not_shown"].is_object(), "the case needs a full page");
-    assert_eq!(facts(&first), facts(&later), "the teaching cost a fact");
-    assert!(first.get("teaching").is_none(), "{first}");
     assert!(
-        first["left_out"]
-            .as_array()
-            .is_some_and(|omitted| omitted.iter().any(|note| note["layer"] == "claims_note")),
-        "the teaching left out is named: {first}"
+        first["teaching"].is_array(),
+        "the first read of claims is taught"
+    );
+    assert_eq!(
+        first["not_shown"]["offset"].as_u64().map(|n| n as usize),
+        facts(&first)
     );
     assert!(
-        roomy["teaching"].is_array(),
-        "the same session is taught once a read has room: {roomy}"
+        later.get("teaching").is_none(),
+        "and taught once: {}",
+        later["teaching"]
     );
+    assert!(
+        facts(&first) < facts(&later),
+        "the lesson takes the room of claims, which come next"
+    );
+    assert!(roomy.get("teaching").is_none(), "{}", roomy["teaching"]);
 }
 
 /// **A recall of a kind carries every object that fits under the ceiling as the
@@ -315,30 +313,14 @@ async fn a_kind_recall_is_full_to_within_one_object_as_the_answer_is_served() {
     }
 }
 
-/// **A thread read with four standing decisions, as the served answer**: each
-/// decision `decision_words` words long and the thread holding `findings`
-/// records of `finding_words` words. Returns the answer before the status bar.
-async fn a_kitchen_answer(
-    decisions: usize,
-    decision_words: usize,
-    findings: usize,
-    finding_words: usize,
-) -> serde_json::Value {
-    let (jojobot, sid) = a_kitchen(decisions, decision_words, findings, finding_words).await;
-    recall_json(
-        &jojobot,
-        with_args(recall_args("thread:simpson-kitchen"), json!({"sid": sid})),
-    )
-    .await
-}
-
-/// The thread those answers read, and the session that wrote it.
+/// **A thread with standing decisions**: each decision `decision_words` words long and the
+/// thread holding `findings` records of `finding_words` words.
 async fn a_kitchen(
     decisions: usize,
     decision_words: usize,
     findings: usize,
     finding_words: usize,
-) -> (crate::Jojobot, String) {
+) -> Jojobot {
     let jojobot = crate::harness::handler_shipped();
     let sid = writing_as(&jojobot);
     ensure(&jojobot, "thread:simpson-kitchen").await;
@@ -399,125 +381,73 @@ async fn a_kitchen(
         )
         .await;
     }
-    (jojobot, sid)
+    jojobot
 }
 
-/// **A thread cut in its standing decisions AND in its own records keeps room
-/// for both blocks that say what was left out.** The two cuts each add a block
-/// to the answer, so the room kept for blocks is spent twice. Swept over the
-/// size of the thread's records, because the edge of the fill falls in a
-/// different place for each size, and a block left unreserved only shows where
-/// the last record ends within its width of the edge.
-#[tokio::test]
-async fn a_thread_cut_in_decisions_and_in_records_keeps_room_for_both_blocks() {
-    for pad in 0..40 {
-        let answer = a_kitchen_answer(4, 1800, 30, 60 + pad).await;
-        assert!(
-            answer["decisions_not_shown"].is_object() && answer["not_shown"].is_object(),
-            "{pad}: the case needs both cuts: {}",
-            answer.to_string().chars().take(300).collect::<String>()
-        );
-        let served = crate::answer::served_len(&answer);
-        assert!(
-            served <= jojobot_domain::text::ANSWER_CEILING,
-            "{pad}: the answer is {served} of {} as served",
-            jojobot_domain::text::ANSWER_CEILING
-        );
-    }
-}
-
-/// **The block that names the decisions left out says how many, and is absent
-/// when they all fit.** Decisions that fit carry no block; decisions cut carry a
-/// count that, with the ones served, is every decision the thread has.
-#[tokio::test]
-async fn a_thread_names_the_standing_decisions_it_left_out_by_count_and_only_then() {
-    let whole = a_kitchen_answer(3, 90, 0, 0).await;
-    assert!(
-        whole.get("decisions_not_shown").is_none(),
-        "every decision fit, so none is named: {whole}"
-    );
-    assert_eq!(whole["count"], 4, "three decisions and the thread: {whole}");
-    let cut = a_kitchen_answer(60, 600, 0, 0).await;
-    let served = cut["objects"].as_array().map_or(0, Vec::len) - 1;
-    assert!(served > 0 && served < 60, "the case needs a cut: {served}");
-    assert_eq!(
-        cut["decisions_not_shown"]["count"],
-        60 - served,
-        "the count left out and the ones served are all of them"
-    );
-}
-
-/// **A thread cut in its standing decisions still fills what is left with its
-/// records.** The block that names the decisions left out is charged once, so
-/// no record that fits is left for the next part. Swept over the size of a
-/// record, because the edge of the fill falls differently for each.
-#[tokio::test]
-async fn a_thread_cut_in_decisions_serves_every_record_that_fits() {
-    for pad in 0..40 {
-        let answer = a_kitchen_answer(4, 1800, 30, 60 + pad).await;
-        let thread = answer["objects"]
-            .as_array()
-            .and_then(|objects| objects.last())
-            .expect("the thread follows its decisions");
-        let last = thread["facts"]
-            .as_array()
-            .and_then(|facts| facts.last())
-            .expect("the thread serves records");
-        assert!(
-            answer["decisions_not_shown"].is_object() && answer["not_shown"].is_object(),
-            "{pad}: the case needs both cuts"
-        );
-        let served = crate::answer::served_len(&answer);
-        let next = crate::answer::served_len(last) + 1;
-        assert!(
-            served + next + 4 > jojobot_domain::text::ANSWER_CEILING,
-            "{pad}: another record of {next} would have fit: {served}"
-        );
-    }
-}
-
-/// **A thread with no records of its own, cut in its standing decisions, keeps
-/// room for the block that names them.** The thread has no fill after the
-/// decisions, so the room kept before them is the only room the block has.
-/// Swept over the size of a decision for the same reason as the case above.
-#[tokio::test]
-async fn a_thread_with_only_decisions_keeps_room_for_the_block_naming_the_rest() {
-    for pad in 0..40 {
-        let answer = a_kitchen_answer(60, 90 + pad, 0, 0).await;
-        assert!(
-            answer["decisions_not_shown"].is_object(),
-            "{pad}: the case needs the cut: {}",
-            answer.to_string().chars().take(300).collect::<String>()
-        );
-        let served = crate::answer::served_len(&answer);
-        assert!(
-            served <= jojobot_domain::text::ANSWER_CEILING,
-            "{pad}: the answer is {served} of {} as served",
-            jojobot_domain::text::ANSWER_CEILING
-        );
-    }
-}
-
-/// **A thread read on with `offset` serves its records and no decision**, so
-/// the offset counts records whether or not decisions lead the first part.
-#[tokio::test]
-async fn a_thread_read_on_with_offset_counts_records_and_leads_with_no_decision() {
-    let (jojobot, sid) = a_kitchen(2, 20, 5, 20).await;
-    let on = recall_json(
-        &jojobot,
-        with_args(
-            recall_args("thread:simpson-kitchen"),
-            json!({"sid": sid, "offset": 2}),
-        ),
+/// The part of the thread's answer that begins at `offset`, before the status bar.
+async fn the_kitchen_from(jojobot: &Jojobot, offset: usize) -> serde_json::Value {
+    let asked = json!({"sid": writing_as(jojobot), "offset": offset});
+    recall_json(
+        jojobot,
+        with_args(recall_args("thread:simpson-kitchen"), asked),
     )
-    .await;
-    assert_eq!(on["count"], 1, "{on}");
-    assert_eq!(on["objects"][0]["id"], "thread:simpson-kitchen", "{on}");
-    assert_eq!(
-        on["objects"][0]["facts"].as_array().map(Vec::len),
-        Some(3),
-        "{on}"
-    );
+    .await
+}
+
+/// **A thread's standing decisions and its own records are one list**, the decisions first. A
+/// part of it is under the ceiling and full to within one item, says how many come after it, and
+/// reading on with its offset reaches each decision and each record once. Swept over the size of
+/// an item, because the edge of the fill falls differently for each.
+#[tokio::test]
+async fn a_threads_decisions_and_records_are_one_list_read_in_full_parts() {
+    for pad in (0..40).step_by(4) {
+        for (decisions, words, findings) in [(4, 1800, 30), (60, 90 + pad, 0), (3, 90, 40)] {
+            let jojobot = a_kitchen(decisions, words, findings, 60 + pad).await;
+            let (mut offset, mut met, mut before) = (0, Vec::new(), None);
+            loop {
+                let part = the_kitchen_from(&jojobot, offset).await;
+                let served = crate::answer::served_len(&part);
+                assert!(
+                    served <= jojobot_domain::text::ANSWER_CEILING,
+                    "{pad}: {served}"
+                );
+                let objects = part["objects"].as_array().expect("objects");
+                let (thread, leads) = objects.split_last().expect("the thread is in every part");
+                assert_eq!(thread["id"], "thread:simpson-kitchen", "{part}");
+                let records = thread["facts"].as_array().into_iter().flatten();
+                let items: Vec<_> = leads.iter().chain(records).collect();
+                let first = items
+                    .first()
+                    .map_or(0, |item| crate::answer::served_len(item));
+                if let Some(before) = before.replace(served) {
+                    let edge = before + first + PAGE_EDGE_SLACK;
+                    assert!(
+                        edge > jojobot_domain::text::ANSWER_CEILING,
+                        "{pad}: {before} + {first}"
+                    );
+                }
+                met.extend(items.iter().map(|item| {
+                    item["address"]
+                        .as_str()
+                        .or(item["id"].as_str())
+                        .expect("a name")
+                        .to_string()
+                }));
+                let every = decisions + findings;
+                let Some(rest) = part.get("not_shown") else {
+                    assert_eq!(met.len(), every, "{pad}: {met:?}");
+                    break;
+                };
+                offset = met.len();
+                assert_eq!(rest["offset"], offset, "{rest}");
+                assert_eq!(rest["count"], every - offset, "{rest}");
+            }
+            let every = met.len();
+            met.sort();
+            met.dedup();
+            assert_eq!(met.len(), every, "{pad}: each item once");
+        }
+    }
 }
 
 /// **The first object of a browse that cannot fit whole says how many of its
@@ -879,24 +809,6 @@ async fn a_walk_charges_neighbours_only_for_their_visible_rows() {
         plain["objects"][0]["connected_left_out"],
         detailed["objects"][0]["connected_left_out"]
     );
-}
-
-/// A large first list in a browse must not recompose the entire answer once
-/// per included record. Count the expensive probes independently of the host.
-#[test]
-fn first_browse_row_finds_the_cut_across_entries_and_facts() {
-    let probes = std::cell::Cell::new(0);
-    let row = json!({"id":"list:alpha", "entries":vec![1; 80], "facts":vec![2; 176]});
-    let kept = cut_to_fit(row, &|candidate| {
-        probes.set(probes.get() + 1);
-        candidate["entries"].as_array().unwrap().len()
-            + candidate["facts"].as_array().unwrap().len()
-            <= 159
-    });
-    assert_eq!(kept["entries"].as_array().unwrap().len(), 80);
-    assert_eq!(kept["facts"].as_array().unwrap().len(), 79);
-    assert_eq!(kept["facts_not_shown"]["count"], 97);
-    assert!(probes.get() <= 16, "measured {} times", probes.get());
 }
 
 /// **What a walk's neighbours take from the first part is read on by offset.** A

@@ -177,7 +177,6 @@ async fn merging_the_only_other_bot_can_shrink_a_full_boot() {
                 Some(&bot),
                 super::Answering::Nothing,
                 jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
-                super::identity::Repair::No,
             )
             .await
             .unwrap()
@@ -535,7 +534,7 @@ async fn a_capture_measures_the_starred_rule_its_companion_rewrites() {
 #[tokio::test]
 async fn a_short_purpose_does_not_exempt_a_growing_companion() {
     use jojobot_domain::actor::Actor;
-    use jojobot_domain::log::claims::{ChunkPatch, Companions, job};
+    use jojobot_domain::log::claims::job;
     use jojobot_domain::memory::MemoryError;
     use std::sync::Arc;
 
@@ -563,19 +562,14 @@ async fn a_short_purpose_does_not_exempt_a_growing_companion() {
     let before = jojobot.reads.recall(&bot).unwrap();
     let refused = job::within(
         task(),
-        jojobot.writes.update_fact_with_companions(
-            &rules[0],
-            filing,
-            &caller,
-            Companions {
-                chunks: vec![ChunkPatch {
-                    address: rules[1].clone(),
-                    patch: build_fact_patch().with_content(Some("x".repeat(1_000))),
-                    caller: caller.clone(),
-                }],
-                ..Default::default()
-            },
-        ),
+        jojobot
+            .writes
+            .decide(Actor::Bot(caller.clone()), None, move |turn| {
+                turn.edit(&rules[0], filing)?;
+                let grown = build_fact_patch().with_content(Some("x".repeat(1_000)));
+                turn.edit(&rules[1], grown)?;
+                Ok::<_, MemoryError>(((), String::new()))
+            }),
     )
     .await;
     assert!(

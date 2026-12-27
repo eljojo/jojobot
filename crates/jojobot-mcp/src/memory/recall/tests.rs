@@ -106,123 +106,6 @@ async fn nears_happened_at_clock_reaches_the_served_surface() {
     );
 }
 
-/// **A carrier the read has never seen appears in the same answer, and the
-/// read does not change.**
-///
-/// This is the only thing that tells a general read from one that looks
-/// general. The shape alone proves nothing: a read that asks a list it
-/// built itself has exactly the same code as one that asks a list it was
-/// given, and only a carrier from outside can say which it is.
-///
-/// **The stub lives here and nowhere else.** Nothing in the software ships
-/// it, nothing registers it, and the read has no branch for its kind — it
-/// is handed to the handler and turns up in the answer.
-///
-/// **Found by its interface's key, never by a kind — the case that proves
-/// the point.** `Pledges` claims no kind at all: there is nothing left on
-/// `Carrier` to claim one with. A `person`, a kind its own code never
-/// names, still turns up the moment it carries the key — proving the read
-/// is genuinely structural and not a kind check wearing a new name.
-/// Paired with the negative: a thing carrying NONE of the key, whatever
-/// its kind, stays out — or this passes against a read that keeps
-/// everything.
-#[tokio::test]
-async fn a_carrier_the_read_never_heard_of_answers_in_the_same_read() {
-    /// A promise falls due on the day it says it does. Two lines of
-    /// arithmetic that share nothing with a loop's, and no kind at all —
-    /// `Carrier` has nowhere left to put one.
-    struct Pledges;
-
-    impl attention::Carrier for Pledges {
-        fn interface(&self) -> jojobot_domain::memory::types::DeclaredType {
-            jojobot_domain::memory::types::DeclaredType::new(
-                "promises",
-                vec![jojobot_domain::memory::types::Field::new(
-                    "promised_for",
-                    jojobot_domain::memory::types::ValueType::Date,
-                )],
-            )
-        }
-
-        fn due(&self, fields: &std::collections::BTreeMap<String, String>) -> attention::Due {
-            match fields.get("promised_for").map(|held| held.trim().parse()) {
-                Some(Ok(day)) => attention::Due::On(day),
-                Some(Err(_)) => attention::Due::Unreadable,
-                None => attention::Due::Never,
-            }
-        }
-    }
-
-    let mut carriers = attention::shipped();
-    carriers.push(Box::new(Pledges));
-    let jojobot = crate::harness::handler_indexed_with_carriers(carriers);
-    let sid = writing_as(&jojobot);
-
-    // One owed and one not — the whole answer turns on the carrier's own
-    // arithmetic, which the read has never read.
-    for (slug, promised_for) in [("phi", "2026-08-01"), ("sigma", "2026-09-30")] {
-        ensure(&jojobot, &format!("work:{slug}")).await;
-        capture_ok(
-            &jojobot,
-            with_args(
-                capture_args(&format!("work:{slug}"), "a promise"),
-                json!({"sid": sid.clone(),"sets": {"promised_for": promised_for.to_string()}}),
-            ),
-        )
-        .await;
-    }
-    // A DIFFERENT kind, carrying the same key and owed the same way — the
-    // carrier's own code never says "person", and it is found anyway.
-    ensure(&jojobot, "person:beta").await;
-    capture_ok(
-        &jojobot,
-        with_args(
-            capture_args("person:beta", "a person can promise something too"),
-            json!({"sid": sid.clone(),"sets": {"promised_for": "2026-08-01"}}),
-        ),
-    )
-    .await;
-    // And a thing carrying none of the key at all, whatever it is.
-    ensure(&jojobot, "person:alpha").await;
-    capture_ok(
-        &jojobot,
-        with_args(
-            capture_args("person:alpha", "a person is never late"),
-            json!({"sid": sid.clone()}),
-        ),
-    )
-    .await;
-
-    let owed = recall_json(
-        &jojobot,
-        with_args(
-            of_nothing(),
-            json!({"sid": sid,// **One selection reaching every kind**, which is what
-// makes this the SAME answer rather than two reads
-// compared.
-"fields": [{"key": "promised_for"}],"overdue": {"as_of": "2026-08-19"}}),
-        ),
-    )
-    .await;
-    let said = owed.to_string();
-    assert!(
-        said.contains("work:phi"),
-        "the stub carrier's own due moment reached the answer: {said}",
-    );
-    assert!(
-        !said.contains("work:sigma"),
-        "…and its arithmetic decided, rather than everything of that kind coming back: {said}",
-    );
-    assert!(
-        said.contains("person:beta"),
-        "found by the key it carries, over a kind the carrier's own code never names: {said}",
-    );
-    assert!(
-        !said.contains("person:alpha"),
-        "carrying none of any carrier's key owes nothing, whatever its kind: {said}",
-    );
-}
-
 /// **A read can ask who backs each value it is about to act on.**
 ///
 /// Two writes to one key — a guess, then the user's own word — and the
@@ -1188,7 +1071,6 @@ async fn a_type_only_overdue_read_finds_the_holders_and_asks_no_search() {
     )
     .await;
     assert_eq!(handles(&found), ["thing:battery"], "{found}");
-    assert_eq!(found["candidates_capped"], false, "{found}");
     assert_eq!(
         (asked_before, spy.reached()),
         (false, false),

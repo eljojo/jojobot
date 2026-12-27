@@ -12,11 +12,8 @@
 //! is one store call as before.
 
 use crate::Answer;
-use jojobot_domain::log::claims::{Companions, WithCompanions, Writes};
 use jojobot_domain::memory::done_gate::{Override, unmet_needs_token};
-use jojobot_domain::memory::{
-    EntityId, Fact, FactAddress, FactPatch, Guarded, MemoryError, NewFact,
-};
+use jojobot_domain::memory::{EntityId, MemoryError};
 use rmcp::ErrorData as McpError;
 
 use super::declined::{TokenSlot, blocked_body, memory_declined};
@@ -29,7 +26,7 @@ pub(crate) const NEEDS_OVERRIDDEN: &str = "must_overridden";
 /// and the token answers for the unmet needs the store refused: the override the
 /// store judges, and the label the claim keeps. The store matches the token again,
 /// so a token for other needs lifts nothing.
-fn lifting(
+pub(super) fn lifting(
     token: Option<&str>,
     reason: Option<&str>,
     refused: &MemoryError,
@@ -48,72 +45,6 @@ fn lifting(
             format!("needs: {reason}"),
         )
     })
-}
-
-/// **`capture` with its companions, asking again with the token and the written
-/// reason** when the first answer is an unmet-needs refusal the call's token answers
-/// for. The companions commit in the claim's append.
-pub(crate) async fn capture_with_companions_lifting(
-    writes: &Writes,
-    new: NewFact,
-    companions: Companions,
-    token: Option<&str>,
-    reason: Option<&str>,
-) -> Result<Guarded<WithCompanions<Fact>>, MemoryError> {
-    capture_deciding(new, token, reason, |fact| {
-        writes.capture_with_companions(fact, companions.clone())
-    })
-    .await
-}
-
-async fn capture_deciding<T, F, Fut>(
-    new: NewFact,
-    token: Option<&str>,
-    reason: Option<&str>,
-    decide: F,
-) -> Result<Guarded<T>, MemoryError>
-where
-    F: Fn(NewFact) -> Fut,
-    Fut: std::future::Future<Output = Result<Guarded<T>, MemoryError>>,
-{
-    let first = decide(new.clone()).await;
-    let Err(refused) = &first else {
-        return first;
-    };
-    let Some((insisting, label)) = lifting(token, reason, refused) else {
-        return first;
-    };
-    let mut again = new;
-    again.needs_override = Some(insisting);
-    again.fields.insert(NEEDS_OVERRIDDEN.to_string(), label);
-    decide(again).await
-}
-
-/// **`update_fact`, asking again with the token and the written reason**, as
-/// [`capture_with_companions_lifting`].
-pub(crate) async fn update_fact_lifting(
-    writes: &Writes,
-    address: &FactAddress,
-    patch: FactPatch,
-    caller: &EntityId,
-    companions: Companions,
-    token: Option<&str>,
-    reason: Option<&str>,
-) -> Result<Guarded<WithCompanions<Fact>>, MemoryError> {
-    let write = |patch: FactPatch| {
-        writes.update_fact_with_companions(address, patch, caller, companions.clone())
-    };
-    let first = write(patch.clone()).await;
-    let Err(refused) = &first else {
-        return first;
-    };
-    let Some((insisting, label)) = lifting(token, reason, refused) else {
-        return first;
-    };
-    let mut again = patch;
-    again.needs_override = Some(insisting);
-    again.fields.insert(NEEDS_OVERRIDDEN.to_string(), label);
-    write(again).await
 }
 
 /// **The answer to a refused write**: an unmet-needs refusal names the way through

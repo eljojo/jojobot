@@ -365,30 +365,24 @@ async fn has_a_box(story: &Story, name: &str) -> bool {
 }
 
 #[tokio::test]
-async fn a_bot_whose_box_failed_to_open_is_finished_by_sending_it_again() {
+async fn a_bot_whose_save_failed_is_made_whole_by_sending_it_again() {
     let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     let args = json!({
         "kind": "bot", "handle": "delta", "name": "Delta", "source": "user-named",
         "request_id": "bot-1",
     });
 
-    // ── the bot is made, and its box does not open ──────────────────────────
-    story.fails_the_next_commit_of("box");
+    // ── the save fails, and neither the bot nor its box is there ────────────
+    story.fails_the_next_whole_commit();
     let first = gamma.refused("add_entity", args.clone()).await;
     first.holds_at("/fix_by", "retry");
-    // The positive the negative rests on: the first part is there.
-    gamma.recall("bot:delta").await.says("Delta");
+    gamma.list("bot").await.never_says("bot:delta");
     assert!(!has_a_box(&story, "delta").await, "the box did not open");
 
-    // ── the same call again opens the box, and makes the bot once ───────────
-    let finished = gamma.call("add_entity", args.clone()).await.json();
-    assert_eq!(finished["repeat"], true, "{finished}");
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["entity"]),
-        "{finished}"
-    );
-    assert_eq!(finished["mailbox"], "delta", "{finished}");
+    // ── the same call again makes both, once ────────────────────────────────
+    let made = gamma.call("add_entity", args.clone()).await.json();
+    assert!(made.get("repeat").is_none(), "{made}");
+    assert_eq!(made["mailbox"], "delta", "{made}");
     assert!(has_a_box(&story, "delta").await);
     assert_eq!(
         row_versions(&gamma, "bot:delta").await,
@@ -873,75 +867,50 @@ async fn a_section_moved_with_its_cut_pieces_lands_whole_when_the_resend_follows
     assert!(third.get("parts_already_written").is_none(), "{third}");
 }
 
+/// **An entry, the focus it moves and what the bot says it works on are one save.** One that
+/// fails writes none of the three, and the same call sent again writes them once.
 #[tokio::test]
-async fn a_beat_whose_focus_failed_is_finished_by_sending_it_again_and_the_entry_lands_once() {
+async fn a_beat_whose_save_failed_wrote_nothing_and_the_same_call_writes_it_whole() {
     let (story, s) = Story::begin_with_session("bot:gamma").await;
+    s.add("work:sigma", "Sigma").await;
     s.journal("opened the run").await;
+    let reader = story.as_bot("bot:assistant").await;
     let handle = format!("session:{}", s.run());
     let args = json!({
-        "entry": "found the cause", "focus": "writing the fix", "request_id": "beat-1",
+        "entry": "found the cause", "focus": "writing the fix", "working_on": "work:sigma",
+        "request_id": "beat-1",
     });
-    let beats =
-        || async { s.recall(&handle).await.json()["objects"][0]["fields"]["beats"].clone() };
-
-    // ── the entry lands, and the focus does not move ────────────────────────
-    story.fails_the_next_commit_of("focus");
-    let first = s.refused("journal", args.clone()).await;
-    first.holds_at("/fix_by", "retry");
-    // The positive the negative rests on: the first part is there.
-    assert_eq!(beats().await, "2", "the entry landed");
-    s.recall(&handle).await.never_says("writing the fix");
-
-    // ── the same call again moves the focus, and writes no second entry ─────
-    let finished = s.call("journal", args.clone()).await.json();
-    assert_eq!(finished["repeat"], true, "{finished}");
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["entry"]),
-        "{finished}"
-    );
-    assert_eq!(finished["focus"], "writing the fix", "{finished}");
-    assert_eq!(beats().await, "2", "the entry was written once");
-    s.recall(&handle).await.says("writing the fix");
-
-    // ── a third send answers from the finished write ────────────────────────
-    let third = s.call("journal", args).await.json();
-    assert_eq!(third["repeat"], true, "{third}");
-    assert!(third.get("parts_already_written").is_none(), "{third}");
-}
-
-#[tokio::test]
-async fn a_beat_whose_working_on_failed_is_finished_by_sending_it_again() {
-    let (story, otto) = Story::begin_with_session("bot:otto").await;
-    otto.add("work:sigma", "Sigma").await;
-    let reader = story.as_bot("bot:assistant").await;
+    let run = || async { s.recall(&handle).await.json()["objects"][0]["fields"].clone() };
     let working_on = || async {
         reader
-            .call("recall", json!({"subject": "bot:otto"}))
+            .call("recall", json!({"subject": "bot:gamma"}))
             .await
             .json()["objects"][0]["fields"]["working_on"]
             .clone()
     };
-    let args = json!({
-        "entry": "picked up sigma", "working_on": "work:sigma", "request_id": "beat-2",
-    });
 
-    story.fails_the_next_commit_of("working_on");
-    let first = otto.refused("journal", args.clone()).await;
-    first.holds_at("/fix_by", "retry");
-    assert!(working_on().await.is_null(), "nothing set yet");
+    let before = run().await;
+    story.fails_the_next_whole_commit();
+    s.refused("journal", args.clone())
+        .await
+        .holds_at("/fix_by", "retry");
+    assert_eq!(run().await, before, "no part of it landed");
+    assert!(working_on().await.is_null());
 
-    let finished = otto.call("journal", args).await.json();
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["entry"]),
-        "{finished}"
-    );
+    let landed = s.call("journal", args.clone()).await.json();
+    assert!(landed.get("repeat").is_none(), "{landed}");
+    assert_eq!(landed["focus"], "writing the fix", "{landed}");
+    assert_ne!(run().await["beats"], before["beats"], "the entry landed");
     assert_eq!(working_on().await, "work:sigma");
+
+    let after = run().await;
+    let again = s.call("journal", args).await.json();
+    assert_eq!(again["repeat"], true, "{again}");
+    assert_eq!(run().await, after, "and it landed once");
 }
 
 #[tokio::test]
-async fn a_compaction_report_whose_total_failed_is_sent_again_and_marks_the_run_once() {
+async fn a_compaction_report_whose_save_failed_is_sent_again_and_marks_the_run_once() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:gamma", "Gamma").await;
     let run = story.as_bot("bot:gamma").await;
@@ -958,13 +927,12 @@ async fn a_compaction_report_whose_total_failed_is_sent_again_and_marks_the_run_
     };
     let args = json!({ "compacted": true, "brief": true, "request_id": "compaction-1" });
 
-    // ── the mark is written, and the total does not restart ─────────────────
-    story.fails_the_next_commit_of("total");
-    let first = run.refused("start_here", args.clone()).await;
-    first.holds_at("/fix_by", "retry");
-    assert_eq!(marks().await, 1, "the mark landed");
+    story.fails_the_next_whole_commit();
+    run.refused("start_here", args.clone())
+        .await
+        .holds_at("/fix_by", "retry");
+    assert_eq!(marks().await, 0, "no part of the report landed");
 
-    // ── the same call again restarts it, and writes no second mark ──────────
     let finished = run.call("start_here", args.clone()).await.json();
     assert!(
         finished["orientation"]
@@ -1118,25 +1086,23 @@ async fn an_entity_edit_that_ends_what_is_owed_is_written_whole_by_sending_it_ag
 #[tokio::test]
 async fn another_bot_reusing_an_id_leaves_a_half_written_call_to_its_owner() {
     let (story, gamma) = Story::begin_with_session("bot:gamma").await;
-    gamma.add("bot:delta", "Delta").await;
+    for bot in ["bot:delta", "bot:krusty", "bot:moe"] {
+        gamma.add(bot, bot).await;
+    }
     let delta = story.as_bot("bot:delta").await;
-    gamma.journal("opened the run").await;
-    delta.journal("opened the run").await;
-    let args = |entry: &str| json!({ "entry": entry, "focus": entry, "request_id": "shared-1" });
+    let args = |bot: &str| json!({ "bot": bot, "prose": CHARTER, "request_id": "shared-1" });
 
-    story.fails_the_next_commit_of("focus");
-    gamma.refused("journal", args("found the cause")).await;
+    story.fails_the_next_commit_of("charter_change");
+    gamma.refused("set_charter", args("bot:krusty")).await;
 
-    let other = delta.call("journal", args("wrote the fix")).await.json();
+    let other = delta.call("set_charter", args("bot:moe")).await.json();
     assert!(other.get("repeat").is_none(), "{other}");
     assert!(other.get("parts_already_written").is_none(), "{other}");
-    assert_eq!(other["focus"], "wrote the fix", "{other}");
 
-    let finished = gamma.call("journal", args("found the cause")).await.json();
+    let finished = gamma.call("set_charter", args("bot:krusty")).await.json();
     assert_eq!(
         finished["parts_already_written"],
-        json!(["entry"]),
+        json!(["charter"]),
         "{finished}"
     );
-    assert_eq!(finished["focus"], "found the cause", "{finished}");
 }

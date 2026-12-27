@@ -521,13 +521,6 @@ pub(super) fn validate_new_fact_with(
     kinds: &kinds::KindSet,
 ) -> Result<(), MemoryError> {
     let subject_check = |subject: &EntityId| validate_write_subject_in(kinds, subject);
-    if !fact.also_written.is_empty() {
-        return Err(MemoryError::InvalidFact(
-            "records written in the same act belong to the creation of a thing; no other \
-             write takes them"
-                .into(),
-        ));
-    }
     subject_check(&fact.subject)?;
     validate_content(&fact.content)?;
     if let Some(edge) = &fact.edge {

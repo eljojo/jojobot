@@ -2,12 +2,9 @@ use crate::html_assertions::element;
 use crate::support;
 use crate::support::ui_board::*;
 use crate::support::{browser, log_in, spawn_idp};
-use crate::ui_home::page_through;
 use crate::ui_views::memory_with_a_board;
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::testing::*;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[tokio::test]
 async fn a_pieces_of_work_page_leads_with_its_status_needs_owner_and_history() {
@@ -174,49 +171,4 @@ async fn a_work_page_names_the_run_that_declared_it() {
         "the declaring run is linked on the work page: {page}"
     );
     ct.cancel();
-}
-
-/// **A work page lists the things once, however many bots there are.** It reads
-/// every bot's declarations in one question; a question for each bot listed every
-/// thing again for each one. The lists are counted and the page is not timed.
-#[tokio::test]
-async fn a_work_page_lists_the_things_no_more_often_for_more_bots() {
-    let board = seeded_log_board().await;
-    let writes = &board.stack.harness.writes;
-    writes
-        .add_entity(NewEntity::new(
-            EntityId("work:sigma".into()),
-            "Sigma",
-            "the fixture roster",
-        ))
-        .await
-        .expect("the work is written");
-    let listed = Arc::new(AtomicUsize::new(0));
-    let counted = listed.clone();
-    let reads = board.reads().with_subject_fault(move |read, _| {
-        if read == "list_entities" {
-            counted.fetch_add(1, Ordering::Relaxed);
-        }
-        Ok(())
-    });
-    let queries = jojobot_mcp::memory::view_run::handle(
-        reads,
-        board.stack.harness.sessions.clone(),
-        board.stack.search.clone(),
-    );
-    page_through(&board, queries.clone(), "/work:sigma/").await;
-    let before = listed.swap(0, Ordering::Relaxed);
-    for (handle, name) in [("bot:milhouse", "Milhouse"), ("bot:nelson", "Nelson")] {
-        writes
-            .add_entity(NewEntity::new(
-                EntityId(handle.into()),
-                name,
-                "the fixture roster",
-            ))
-            .await
-            .expect("the bot is written");
-    }
-    page_through(&board, queries, "/work:sigma/").await;
-
-    assert_eq!(listed.load(Ordering::Relaxed), before);
 }

@@ -90,15 +90,12 @@ impl Jojobot {
         result.into()
     }
 
+    /// Keep the moment `caller` was handed its charter, which a charter change is told against.
     async fn acknowledge_charter(&self, caller: &Caller, at: jiff::Timestamp) {
-        self.registry.note_charter_told(caller.sid.as_str(), at);
-        if let Some(card) = &caller.card
-            && let Some(run) = self.run_id_of_card(card)
-            && let Err(error) = self
-                .session_log
-                .charter_told(&run, at, self.clock().now())
-                .await
-        {
+        let told = self
+            .session_log
+            .charter_told(&caller.run, at, self.clock().now());
+        if let Err(error) = told.await {
             tracing::warn!(%error, "the moment a charter was read could not be kept");
         }
     }

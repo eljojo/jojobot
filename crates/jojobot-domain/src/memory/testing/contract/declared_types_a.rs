@@ -1,5 +1,6 @@
 use super::support::{add, capture, ensure, state};
 use super::*;
+use crate::memory::testing::walked::walk;
 use crate::testing::*;
 
 // --- declared types ------------------------------------------------------
@@ -35,9 +36,8 @@ pub async fn a_graph_query_selects_a_kind_and_returns_its_prose(store: &LogMemor
         .await
         .expect("set_prose should succeed");
 
-    let found = graph::walk(
+    let found = walk(
         &crate::memory::testing::reads_of(store),
-        &[],
         &graph::GraphQuery {
             select: graph::Selection {
                 kind: Some(EntityKind::BOT),
@@ -52,7 +52,6 @@ pub async fn a_graph_query_selects_a_kind_and_returns_its_prose(store: &LogMemor
             },
             follow: None,
             history: None,
-            masked: Default::default(),
         },
     )
     .await
@@ -119,9 +118,8 @@ pub async fn a_graph_query_filters_on_a_stored_value_and_walks_an_edge(store: &L
     let selected = |answer: &str| {
         let answer = answer.to_string();
         async move {
-            let found = graph::walk(
+            let found = walk(
                 &crate::memory::testing::reads_of(store),
-                &[],
                 &graph::GraphQuery {
                     select: graph::Selection {
                         fields: vec![graph::FieldFilter::holding("answer", &answer)],
@@ -156,9 +154,8 @@ pub async fn a_graph_query_filters_on_a_stored_value_and_walks_an_edge(store: &L
 
     // The edge, walked back from the thing both records point at. The
     // guests were never named in this query: they are reached.
-    let walked = graph::walk(
+    let walked = walk(
         &crate::memory::testing::reads_of(store),
-        &[],
         &graph::GraphQuery {
             select: graph::Selection {
                 subject: Some(gathering.clone()),
@@ -173,7 +170,6 @@ pub async fn a_graph_query_filters_on_a_stored_value_and_walks_an_edge(store: &L
                 fits_type: None,
             }),
             history: None,
-            masked: Default::default(),
         },
     )
     .await
@@ -311,9 +307,8 @@ pub async fn a_relation_walk_reads_what_a_thing_holds_now(store: &LogMemory) {
     let reached = |subject: &EntityId, direction: graph::Direction| {
         let subject = subject.clone();
         async move {
-            let walked = graph::walk(
+            let walked = walk(
                 &crate::memory::testing::reads_of(store),
-                &[],
                 &graph::GraphQuery {
                     select: graph::Selection {
                         subject: Some(subject),
@@ -332,7 +327,6 @@ pub async fn a_relation_walk_reads_what_a_thing_holds_now(store: &LogMemory) {
                         ..graph::Follow::hop()
                     }),
                     history: None,
-                    masked: Default::default(),
                 },
             )
             .await
@@ -530,9 +524,8 @@ pub async fn a_thing_reads_back_as_its_fields_folded(store: &LogMemory) {
         .await;
     }
 
-    let dense = graph::walk(
+    let dense = walk(
         &crate::memory::testing::reads_of(store),
-        &[],
         &graph::GraphQuery {
             select: graph::Selection {
                 subject: Some(subject.clone()),
@@ -547,7 +540,6 @@ pub async fn a_thing_reads_back_as_its_fields_folded(store: &LogMemory) {
             },
             follow: None,
             history: None,
-            masked: Default::default(),
         },
     )
     .await
@@ -573,9 +565,8 @@ pub async fn a_thing_reads_back_as_its_fields_folded(store: &LogMemory) {
 
     // The other half, and the positive the negative above rests on: asking
     // for the records still gets every one of them, each addressed.
-    let whole = graph::walk(
+    let whole = walk(
         &crate::memory::testing::reads_of(store),
-        &[],
         &graph::GraphQuery {
             select: graph::Selection {
                 subject: Some(subject.clone()),
@@ -590,7 +581,6 @@ pub async fn a_thing_reads_back_as_its_fields_folded(store: &LogMemory) {
             },
             follow: None,
             history: None,
-            masked: Default::default(),
         },
     )
     .await

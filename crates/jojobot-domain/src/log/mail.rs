@@ -17,7 +17,7 @@ pub use events::{
     BoxId, Cause, Imported, ImportedState, ImportedStep, MailEvent, Posted, PushEnd, PushOutcome,
     RawCell, Sender, To, Transition, Unreadable,
 };
-pub use handle::{Mail, Processing, PushStart, render_messages};
+pub use handle::{Letter, Mail, Processing, PushStart, render_messages};
 pub use handles::{Handles, Party};
 pub use prepare::{
     Due, NotClosed, Post, Posting, Prepared, mailbox_view, message_view, prepare_create,

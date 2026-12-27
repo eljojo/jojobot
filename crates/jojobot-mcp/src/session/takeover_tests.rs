@@ -1,6 +1,5 @@
-//! **A same-bot claim takes a role over from a run that no longer works.**
-//! A run that wrapped but could not release its role is such a run: its key is
-//! void and its lease is the only thing that holds the role.
+//! **A claim that takes a role over from another run of the bot**, at the operator's word or because
+//! that run went quiet, and one that does not.
 
 use super::*;
 use crate::harness::*;
@@ -89,39 +88,6 @@ async fn wrapped(jojobot: &Jojobot, sid: String) -> serde_json::Value {
     )
 }
 
-/// **A run that wrapped with its role release failing no longer blocks a claim
-/// by the next run of its bot**, which takes the role at once and names the
-/// wrapped run it took it from. The pair is a wrap whose release landed: the
-/// next claim finds nothing to take over.
-#[tokio::test]
-async fn a_wrapped_run_whose_release_failed_is_taken_over_like_an_open_one() {
-    let (healthy, blind) = healthy_and_down(Down::RoleRelease);
-    make_bot(&healthy, "gamma").await;
-
-    let first = claiming(&blind, "gamma", "dev-dispatch").await;
-    let first_run = run_of(&first).expect("a run");
-    let wrap = wrapped(&blind, sid_of(&first).expect("a handle")).await;
-    assert_eq!(
-        wrap["roles"][0]["released"], false,
-        "the release failed: {wrap}"
-    );
-
-    let second = claiming(&healthy, "gamma", "dev-dispatch").await;
-    assert_eq!(second["session"]["claim"]["status"], "taken", "{second}");
-    assert_eq!(
-        second["session"]["claim"]["took_over_from"], first_run,
-        "{second}"
-    );
-
-    let (healthy, _) = healthy_and_down(Down::RoleRelease);
-    make_bot(&healthy, "gamma").await;
-    let first = claiming(&healthy, "gamma", "dev-dispatch").await;
-    let wrap = wrapped(&healthy, sid_of(&first).expect("a handle")).await;
-    assert_eq!(wrap["roles"][0]["released"], true, "{wrap}");
-    let second = claiming(&healthy, "gamma", "dev-dispatch").await;
-    assert_lease_had_lapsed(&second);
-}
-
 /// One journal beat by the run behind `sid`.
 async fn journalled(jojobot: &Jojobot, sid: &str) -> serde_json::Value {
     json_of(
@@ -176,30 +142,6 @@ async fn a_swept_run_is_refused_naming_no_displacing_run() {
     );
 }
 
-/// **A holder is told it was displaced only when its role moved.** The release of
-/// the holder's role fails, so the claimant is refused and the role stays where it
-/// was: the holder is not closed, and its next verb lands and is not told another
-/// run took its role. The pair is the case above, where the release lands.
-#[tokio::test]
-async fn a_holder_is_not_displaced_when_the_claimants_release_of_its_role_fails() {
-    let (healthy, blind) = healthy_and_down(Down::RoleRelease);
-    make_bot(&healthy, "gamma").await;
-
-    let first = claiming(&healthy, "gamma", "dev-dispatch").await;
-    let first_sid = sid_of(&first).expect("a handle");
-    let second = claiming_at_the_operators_word(&blind, "gamma", "dev-dispatch").await;
-    assert_eq!(
-        second["session"]["claim"]["status"], "refused",
-        "the role did not move, so the claim is refused: {second}"
-    );
-
-    let still_working = journalled(&healthy, &first_sid).await;
-    assert_ne!(
-        still_working["status"], "blocked",
-        "the holder was closed as displaced though its role never moved: {still_working}"
-    );
-}
-
 /// The run behind `sid` claims one more role, by its live handle.
 async fn claiming_more(jojobot: &Jojobot, bot: &str, sid: &str, role: &str) -> serde_json::Value {
     json_of(
@@ -210,361 +152,52 @@ async fn claiming_more(jojobot: &Jojobot, bot: &str, sid: &str, role: &str) -> s
     )
 }
 
-/// **A holder that lost the claimed role is told, though another role of its own
-/// stayed held.** The holder has two roles and the release of one of them fails.
-/// The claimed role moved, so the claim is taken in the same call and the holder
-/// is closed as displaced at once: it is never left running on a role the
-/// claimant now owns. The case before it is the pair: no role moved, so the claim
-/// is refused and the holder is not told.
+/// **A takeover the store refuses changes nothing.** The release of the holder's role fails, so no
+/// run starts, the holder keeps its role and goes on writing, and the operator's code still stands:
+/// the same call takes the role once the store answers.
 #[tokio::test]
-async fn a_holder_that_lost_only_the_claimed_role_is_told_at_once() {
-    let (healthy, blind) = healthy_and_down(Down::RoleReleaseExcept("dev-dispatch"));
+async fn a_takeover_the_store_refuses_leaves_the_holder_as_it_was() {
+    let (healthy, blind) = healthy_and_down(Down::RoleRelease);
     make_bot(&healthy, "gamma").await;
-
     let first = claiming(&healthy, "gamma", "dev-dispatch").await;
-    let first_sid = sid_of(&first).expect("a handle");
-    let more = claiming_more(&healthy, "gamma", &first_sid, "dev-review").await;
-    assert_eq!(more["session"]["claim"]["status"], "taken", "{more}");
+    let (first_sid, first_run) = (
+        sid_of(&first).expect("a handle"),
+        run_of(&first).expect("a run"),
+    );
+    let args = claim_args_at_the_operators_word(&healthy, "gamma", "dev-dispatch").await;
 
-    let second = claiming_at_the_operators_word(&blind, "gamma", "dev-dispatch").await;
+    let refused = json_of(
+        &blind
+            .call("start_here", args.clone())
+            .await
+            .expect("start_here answers"),
+    );
+    assert_eq!(refused["session"]["available"], false, "{refused}");
+    assert!(refused["session"]["sid"].is_null(), "{refused}");
+    let still = journalled(&healthy, &first_sid).await;
+    assert_ne!(still["status"], "blocked", "the holder was closed: {still}");
+    let role = healthy
+        .reads
+        .fields(&EntityId("role:dev-dispatch".into()))
+        .expect("the role reads");
+    assert_eq!(role.get("holder"), Some(&first_run), "{role:?}");
+
+    let taken = json_of(
+        &healthy
+            .call("start_here", args)
+            .await
+            .expect("start_here answers"),
+    );
+    assert_eq!(taken["session"]["claim"]["status"], "taken", "{taken}");
     assert_eq!(
-        second["session"]["claim"]["status"], "taken",
-        "the claimed role moved, so it is taken: {second}"
+        taken["session"]["claim"]["took_over_from"], first_run,
+        "{taken}"
     );
     let told = journalled(&healthy, &first_sid).await;
     assert_eq!(
         told["status"], "blocked",
-        "the holder lost the role the claimant owns and was not told: {told}"
+        "the holder that lost its role was not told: {told}"
     );
-    // The role whose release failed is the one the holder kept.
-    let kept = healthy
-        .reads
-        .fields(&EntityId("role:dev-review".into()))
-        .expect("the role reads");
-    assert!(
-        kept.get("holder").is_some_and(|holder| !holder.is_empty()),
-        "dev-review is still held: {kept:?}"
-    );
-}
-
-/// **A displaced close that cannot be kept is told to the claimant and does not
-/// refuse it.** Every role of the holder was released, so the role is free and
-/// the claim lands. The holder could not be marked displaced, and the answer says
-/// so, because the holder still runs and has no other way to learn it.
-#[tokio::test]
-async fn a_holder_whose_close_cannot_be_kept_is_named_to_the_claimant() {
-    let (jojobot, world) = crate::session::testing::with_sessions_port_and_memory();
-    let (jojobot, faults) = crate::session::faults::SessionFaults::over(&world, jojobot);
-    make_bot(&jojobot, "gamma").await;
-
-    let first = claiming(&jojobot, "gamma", "dev-dispatch").await;
-    let first_run = run_of(&first).expect("a run");
-    faults.refuse(|event| {
-        matches!(
-            event,
-            jojobot_domain::log::sessions::SessionEvent::SessionChanged {
-                change: jojobot_domain::log::sessions::Change::State {
-                    displaced_by: Some(_),
-                    ..
-                },
-                ..
-            }
-        )
-    });
-    let second = claiming_at_the_operators_word(&jojobot, "gamma", "dev-dispatch").await;
-    assert_eq!(
-        second["session"]["claim"]["status"], "taken",
-        "every role was released, so the role is free and the claim lands: {second}"
-    );
-    assert_eq!(
-        second["session"]["claim"]["holder_still_active"], first_run,
-        "the answer names the holder that could not be closed: {second}"
-    );
-    assert!(
-        second["session"]["claim"]["note"]
-            .as_str()
-            .is_some_and(|note| note.contains(&first_run)),
-        "a taken role carries a note that names the holder: {second}"
-    );
-    assert!(
-        !second["session"]["claim"]["note"]
-            .as_str()
-            .is_some_and(|note| note.contains("is now abandoned")),
-        "the note does not call a holder abandoned that is still active: {second}"
-    );
-}
-
-/// **A holder keeps the claimed role when only another role of its own was
-/// released.** The release of `dev-review` lands and the release of the claimed
-/// `dev-dispatch` fails, so the claimant is refused and the holder is not closed
-/// as displaced: it still holds what the claimant asked for. The case before it is
-/// the pair, where the claimed role is the one that moves.
-#[tokio::test]
-async fn a_holder_that_kept_the_claimed_role_is_not_closed_when_another_role_moved() {
-    let (healthy, blind) = healthy_and_down(Down::RoleReleaseOnly("dev-dispatch"));
-    make_bot(&healthy, "gamma").await;
-
-    let first = claiming(&healthy, "gamma", "dev-dispatch").await;
-    let first_sid = sid_of(&first).expect("a handle");
-    let more = claiming_more(&healthy, "gamma", &first_sid, "dev-review").await;
-    assert_eq!(more["session"]["claim"]["status"], "taken", "{more}");
-
-    let second = claiming_at_the_operators_word(&blind, "gamma", "dev-dispatch").await;
-    assert_eq!(
-        second["session"]["claim"]["status"], "refused",
-        "the claimed role did not move, so the claim is refused: {second}"
-    );
-    assert_eq!(second["session"]["claim"]["wrote"], true, "{second}");
-    assert_eq!(
-        second["session"]["claim"]["refusal_code"], "HandleDeclined",
-        "{second}"
-    );
-    assert_eq!(
-        second["session"]["claim"]["released_roles"],
-        serde_json::json!(["role:dev-review"]),
-        "{second}"
-    );
-    assert!(
-        second["session"]["claim"].get("abandoned_run").is_none(),
-        "{second}"
-    );
-    let still = journalled(&healthy, &first_sid).await;
-    assert_ne!(
-        still["status"], "blocked",
-        "the holder still holds the claimed role and was closed as displaced: {still}"
-    );
-}
-
-#[tokio::test]
-async fn s3_a_refused_takeover_reports_the_roles_and_run_it_changed() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering::SeqCst},
-    };
-    let healthy = with_sessions();
-    make_bot(&healthy, "gamma").await;
-    let first = claiming(&healthy, "gamma", "dev-dispatch").await;
-    assert_eq!(first["session"]["claim"]["status"], "taken", "{first}");
-    let first_sid = sid_of(&first).expect("the holder's key");
-    let first_run = run_of(&first).expect("the holder's run");
-    let winner = boot_new(&healthy, "gamma", None).await;
-    let winner_run = run_of(&winner).expect("the concurrent run");
-    let won = Arc::new(AtomicBool::new(false));
-    // Before each write of the claim, until the takeover has closed the holder and released its
-    // role: the concurrent claim then wins the released role ahead of the claim's retry.
-    let writes = healthy.writes.clone().with_before_write({
-        let healthy = healthy.clone();
-        let won = won.clone();
-        let first_run = first_run.clone();
-        let winner_run = winner_run.clone();
-        move || {
-            let healthy = healthy.clone();
-            let won = won.clone();
-            let first_run = first_run.clone();
-            let winner_run = winner_run.clone();
-            async move {
-                if won.load(SeqCst) {
-                    return;
-                }
-                let closed = crate::session::probes::runs_of(&healthy, "bot:gamma")
-                    .into_iter()
-                    .any(|run| {
-                        run.sid.as_deref() == Some(first_run.as_str())
-                            && run.state == SessionState::Abandoned
-                    });
-                if !closed {
-                    return;
-                }
-                let role = EntityId("role:dev-dispatch".into());
-                let fields = healthy
-                    .reads
-                    .fields(&role)
-                    .expect("the actual released role");
-                if fields
-                    .get("holder")
-                    .is_some_and(|holder| !holder.is_empty())
-                {
-                    return;
-                }
-                if won.swap(true, SeqCst) {
-                    return;
-                }
-                let now = healthy.clock().now();
-                healthy
-                    .write_role_keys(
-                        &EntityId("bot:gamma".into()),
-                        "dev-dispatch",
-                        crate::session::role_write::RoleWrite::Claim {
-                            claimant: &winner_run,
-                            now,
-                            agent: None,
-                            runs_agent: None,
-                        },
-                        healthy.clock().today_in(&jiff::tz::TimeZone::UTC),
-                    )
-                    .await
-                    .expect("the concurrent claim wins the real released role");
-            }
-        }
-    });
-    let claimant = healthy.clone().with_writes(writes);
-    let second = claiming_at_the_operators_word(&claimant, "gamma", "dev-dispatch").await;
-    assert!(
-        won.load(SeqCst),
-        "the takeover must reach the concurrent winner"
-    );
-    let held = healthy
-        .reads
-        .fields(&EntityId("role:dev-dispatch".into()))
-        .unwrap();
-    assert_eq!(held.get("holder"), Some(&winner_run), "{held:?}");
-    assert_eq!(second["session"]["claim"]["status"], "refused", "{second}");
-    assert_eq!(second["session"]["claim"]["holder"], winner_run, "{second}");
-    let old = journalled(&healthy, &first_sid).await;
-    assert_eq!(
-        old["status"], "blocked",
-        "the original holder was closed: {old}"
-    );
-    let claim = &second["session"]["claim"];
-    assert_eq!(
-        claim["wrote"], true,
-        "a refused retry must account for its takeover writes: {second}"
-    );
-    assert_eq!(claim["refusal_code"], "HandleDeclined", "{second}");
-    assert_eq!(
-        claim["released_roles"],
-        serde_json::json!(["role:dev-dispatch"]),
-        "{second}"
-    );
-    assert_eq!(claim["abandoned_run"], first_run, "{second}");
-}
-
-/// A claim of the released role meets the caller's typed conflict; other writes land.
-struct ConflictsRoleClaim {
-    inner: std::sync::Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-    hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-}
-
-impl jojobot_domain::log::projection::FamilyLender for ConflictsRoleClaim {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
-    }
-}
-
-#[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for ConflictsRoleClaim {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        self.inner.settle().await
-    }
-
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
-    }
-
-    async fn submit(
-        &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        members: Vec<jojobot_domain::log::projection::Member>,
-        at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::log::LogError> {
-        use jojobot_domain::log::claims::{ClaimEvent, FieldValue};
-
-        let mut retry = false;
-        for member in &members {
-            if let jojobot_domain::log::projection::Member::Claims(event) = member
-                && let ClaimEvent::FieldWritten {
-                    subject,
-                    key,
-                    write: FieldValue::Set(holder),
-                    ..
-                } = &event.payload
-                && key.0 == jojobot_domain::session::ROLE_HOLDER
-                && !holder.is_empty()
-            {
-                jojobot_domain::log::projection::FamilyLender::lend_claims(
-                    self.inner.as_ref(),
-                    &mut |state| {
-                        retry |= state
-                            .handle(subject)
-                            .is_some_and(|handle| handle.as_str() == "role:dev-dispatch");
-                    },
-                );
-            }
-        }
-        if retry {
-            self.hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if let Some((reservation, _)) = receipt {
-                reservation.failed();
-            }
-            return Err(jojobot_domain::log::LogError::Conflict);
-        }
-        self.inner.submit(receipt, members, at).await
-    }
-}
-
-#[tokio::test]
-async fn s3_a_conflicted_takeover_reports_the_roles_and_run_it_changed() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering::SeqCst},
-    };
-
-    let world = Served::bare();
-    let healthy = handler_on(&world);
-    make_bot(&healthy, "gamma").await;
-    let first = claiming(&healthy, "gamma", "dev-dispatch").await;
-    assert_eq!(first["session"]["claim"]["status"], "taken", "{first}");
-    let first_sid = sid_of(&first).expect("the holder's key");
-    let first_run = run_of(&first).expect("the holder's run");
-    let args = claim_args_at_the_operators_word(&healthy, "gamma", "dev-dispatch").await;
-    let hits = Arc::new(AtomicUsize::new(0));
-    let conflicting_world = world.over({
-        let hits = hits.clone();
-        move |inner| Arc::new(ConflictsRoleClaim { inner, hits })
-    });
-    let conflicting = healthy
-        .clone()
-        .with_writes(conflicting_world.writes.clone());
-    let second = json_of(
-        &conflicting
-            .call("start_here", args)
-            .await
-            .expect("the boot reports the conflict"),
-    );
-    let claim = &second["session"]["claim"];
-    assert!(
-        hits.load(SeqCst) > 0,
-        "the retry reaches the typed conflict"
-    );
-    assert_eq!(claim["status"], "conflict", "{second}");
-    assert_eq!(claim["fix_by"], "retry", "{second}");
-    let fields = healthy
-        .reads
-        .fields(&EntityId("role:dev-dispatch".into()))
-        .expect("the released role remains readable");
-    assert!(
-        fields.get("holder").is_none_or(String::is_empty),
-        "{fields:?}"
-    );
-    assert!(
-        crate::session::probes::runs_of(&healthy, "bot:gamma")
-            .iter()
-            .any(|run| run.sid.as_deref() == Some(first_run.as_str())
-                && run.state == SessionState::Abandoned),
-        "the takeover closed the original holder"
-    );
-    let old = journalled(&healthy, &first_sid).await;
-    assert_eq!(old["status"], "blocked", "{old}");
-    assert_eq!(
-        claim["wrote"], true,
-        "a conflicted retry must account for its takeover writes: {second}"
-    );
-    assert_eq!(
-        claim["released_roles"],
-        serde_json::json!(["role:dev-dispatch"]),
-        "{second}"
-    );
-    assert_eq!(claim["abandoned_run"], first_run, "{second}");
 }
 
 /// A boot of `bot` that claims `role`, in the day `today` when one is named, and as the
@@ -576,6 +209,30 @@ fn claim_args(
     today: Option<&str>,
 ) -> serde_json::Value {
     json!({"claim": role,"bot": bot,"resume": sid.is_none().then_some("new"),"sid": sid,"today": today})
+}
+
+/// `run` holds the role `dev-dispatch` of gamma.
+async fn role_claimed_by(jojobot: &Jojobot, run: &str, now: jiff::Timestamp) {
+    use jojobot_domain::session::role_write::RoleWrite;
+    let (run, day) = (
+        run.to_string(),
+        jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
+    );
+    on_a_turn(jojobot, move |turn| {
+        let (bot, role) = (
+            EntityId("bot:gamma".into()),
+            EntityId("role:dev-dispatch".into()),
+        );
+        let claim = RoleWrite::Claim {
+            claimant: &run,
+            now,
+            agent: None,
+            runs_agent: None,
+        };
+        turn.lease(&bot, &role, claim, day)
+    })
+    .await
+    .expect("the run holds the role");
 }
 
 /// **A run already running that claims a role over a quiet holder is told the holder is
@@ -595,21 +252,7 @@ async fn a_running_run_that_claims_over_a_quiet_holder_is_not_told_it_is_still_a
         jiff::Timestamp::now() - jiff::SignedDuration::from_hours(30),
     )
     .await;
-    let bot = jojobot_domain::memory::EntityId("bot:gamma".into());
-    jojobot
-        .write_role_keys(
-            &bot,
-            "dev-dispatch",
-            crate::session::role_write::RoleWrite::Claim {
-                claimant: &quiet.0,
-                now: jojobot.clock().now(),
-                agent: None,
-                runs_agent: None,
-            },
-            jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
-        )
-        .await
-        .expect("the quiet run holds the role");
+    role_claimed_by(&jojobot, &quiet.0, jojobot.clock().now()).await;
 
     let answer = json_of(
         &jojobot
@@ -691,20 +334,7 @@ async fn a_claim_that_states_a_later_day_takes_a_role_from_a_holder_quiet_by_tha
 async fn a_holder_that_is_not_a_run_of_the_bot_keeps_the_role_and_the_code_is_spent() {
     let jojobot = with_sessions();
     make_bot(&jojobot, "gamma").await;
-    jojobot
-        .write_role_keys(
-            &EntityId("bot:gamma".into()),
-            "dev-dispatch",
-            crate::session::role_write::RoleWrite::Claim {
-                claimant: "t999",
-                now: jojobot.clock().now(),
-                agent: None,
-                runs_agent: None,
-            },
-            jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
-        )
-        .await
-        .expect("the holder is written");
+    role_claimed_by(&jojobot, "t999", jojobot.clock().now()).await;
 
     let args = claim_args_at_the_operators_word(&jojobot, "gamma", "dev-dispatch").await;
     let challenge = EntityId(args["challenge"].as_str().expect("a challenge").to_string());
@@ -748,20 +378,7 @@ async fn a_holder_that_cannot_be_read_keeps_the_role() {
         jiff::Timestamp::now() - jiff::SignedDuration::from_hours(30),
     )
     .await;
-    jojobot
-        .write_role_keys(
-            &EntityId("bot:gamma".into()),
-            "dev-dispatch",
-            crate::session::role_write::RoleWrite::Claim {
-                claimant: &quiet.0,
-                now: jojobot.clock().now(),
-                agent: None,
-                runs_agent: None,
-            },
-            jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
-        )
-        .await
-        .expect("the quiet run holds the role");
+    role_claimed_by(&jojobot, &quiet.0, jojobot.clock().now()).await;
 
     // The first read of the sessions State on this path is the holder's.
     faults.fail_after_reads(1);

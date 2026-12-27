@@ -358,9 +358,8 @@ async fn a_relation_walk_reads_older_own_fields_by_what_the_thing_holds_over_the
     let reached = |subject: EntityId, direction| {
         let reads = &world.reads;
         async move {
-            let answer = graph::walk(
+            let answer = jojobot_domain::memory::testing::walked::walk(
                 reads,
-                &[],
                 &graph::GraphQuery {
                     select: graph::Selection {
                         subject: Some(subject),
@@ -379,7 +378,6 @@ async fn a_relation_walk_reads_older_own_fields_by_what_the_thing_holds_over_the
                         ..graph::Follow::hop()
                     }),
                     history: None,
-                    masked: Default::default(),
                 },
             )
             .await

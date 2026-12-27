@@ -166,11 +166,6 @@ pub fn claim_landed(address: &str, handle: Option<&str>) -> String {
     format!("{{{handle}\"address\":{}}}", json_text(address))
 }
 
-/// The same receipt for a write that also edits the entity's metadata.
-pub fn entity_claim_landed(entity: &crate::memory::Entity, fact: &crate::memory::Fact) -> String {
-    claim_landed(&fact.address().to_string(), Some(entity.id.as_str()))
-}
-
 /// A digest of the canonical text of a call's arguments.
 pub fn digest_of(canonical: &str) -> String {
     let mut hasher = Sha256::new();

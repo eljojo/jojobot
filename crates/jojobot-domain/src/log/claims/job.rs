@@ -17,99 +17,29 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use super::{CaptureRequest, ClaimSize, Door, Measures, State};
+use super::{ClaimSize, State};
 use crate::actor::Actor;
 use crate::log::RunId;
 use crate::log::projection::FamilyView;
-use crate::memory::{EntityId, Fact, MemoryError, NewFact, types::DeclaredType};
-
-/// Fills the door for `fact` from the held State and the declarations in force.
-pub type FillDoor =
-    dyn Fn(&State, &[DeclaredType], &NewFact) -> Result<Door, MemoryError> + Send + Sync;
-
-/// Renders the sizes of the request for `fact` as an answer would carry them.
-pub type Measure = dyn Fn(FamilyView<'_>, &NewFact, &CaptureRequest) -> Measures + Send + Sync;
+use crate::memory::{EntityId, Fact, MemoryError};
 
 /// A boot rendered from the writer's held families, with no reads outside them.
 pub type BootMeasure = dyn Fn(FamilyView<'_>, &EntityId) -> Option<super::BootSize> + Send + Sync;
 
-/// **The size of a claim as a read would serve it, and the room one answer has for
-/// it**, or `None` for a thing the State does not hold. Pure. It is the answer's
+/// **The size of a claim on a thing as a read would serve it, and the room one answer has for
+/// it**: with no claim, of the thing's own row. `None` for a thing the State does not hold. Pure. It is the answer's
 /// arithmetic, so the layer that renders answers supplies it. A capture and an edit
 /// ask the same measure, so the two are held to one limit.
-pub type SizeMeasure = dyn Fn(&State, SizeOf<'_>) -> Option<ClaimSize> + Send + Sync;
+pub type SizeMeasure = dyn Fn(&State, &EntityId, Option<&Fact>) -> Option<ClaimSize> + Send + Sync;
 
-/// **The claim [`SizeMeasure`] is asked of.**
-#[derive(Clone, Copy)]
-pub enum SizeOf<'a> {
-    /// A claim a capture is about to create.
-    New(&'a NewFact),
-    /// A claim the State holds, as it stands or as an edit would leave it.
-    Held(&'a Fact),
-}
-
-/// The functions of one capture call.
+/// **What a call hands the writer**: who writes, and the two sizes only the layer that renders
+/// answers can measure.
 #[derive(Clone)]
 pub struct CaptureJob {
     /// Who the call is written by: the entity paths take it from here.
     pub actor: Actor,
-    pub door: Arc<FillDoor>,
-    /// The size measure the job was built with: an edit asks it directly.
     pub size: Arc<SizeMeasure>,
-    pub measure: Arc<Measure>,
     pub boot: Option<Arc<BootMeasure>>,
-    /// **Whether the sessions State is read for the bot of each run the write
-    /// needs.** When false, none is read and the door carries no runs, so no run's
-    /// bot judges or files the record and a failed sessions read cannot refuse it.
-    /// An engine job reads none: a record jojobot writes inside a bot's run stays
-    /// jojobot's own.
-    pub reads_run_bots: bool,
-}
-
-impl CaptureJob {
-    /// **This job as jojobot's own**: no run's bot is read, so the actor named here
-    /// stays the writer.
-    pub fn reading_no_run_bot(self) -> Self {
-        Self {
-            reads_run_bots: false,
-            ..self
-        }
-    }
-
-    /// **The job of the captures one call makes**, written by `actor`.
-    ///
-    /// **The door names no owned key and no revoked owner**, because no stored row
-    /// binds an object to an app yet; the build that adds the rows (9.3.3 to
-    /// 9.3.5) fills both here. The ageing cutoff the caller worked out is carried
-    /// on the claim. The
-    /// default measure weighs no boot: a write that stars a rule or sets a seat
-    /// count is the verb's, and the engine's own writes are neither.
-    pub fn new(actor: &Actor, size: Arc<SizeMeasure>, measure: Option<Arc<Measure>>) -> Self {
-        let door_actor = actor.clone();
-        Self {
-            actor: actor.clone(),
-            door: Arc::new(move |_state, _declared, fact| {
-                Ok(Door {
-                    actor: door_actor.clone(),
-                    owned_keys: Default::default(),
-                    owner_revoked: false,
-                    measures: Measures::default(),
-                    runs: Default::default(),
-                    run: fact.session.clone().map(RunId),
-                    aged_before: fact.aged_before,
-                    creating: false,
-                })
-            }),
-            reads_run_bots: true,
-            boot: None,
-            size: Arc::clone(&size),
-            measure: measure.unwrap_or_else(|| {
-                Arc::new(move |view, new, _request| Measures {
-                    claim: size(view.claims, SizeOf::New(new)),
-                })
-            }),
-        }
-    }
 }
 
 /// **Which bot each run belongs to, read from the sessions State** at the position
@@ -182,137 +112,15 @@ pub use testing::test_job;
 
 #[cfg(test)]
 mod tests {
-    use super::super::BootSize;
     use super::*;
     use crate::request::context::Context;
-    use crate::testing::*;
-
-    fn measured(
-        job: &CaptureJob,
-        state: &State,
-        new: &NewFact,
-        request: &CaptureRequest,
-    ) -> Measures {
-        let image = crate::log::projection::State {
-            claims: state.clone(),
-            ..Default::default()
-        };
-        (job.measure)(image.family_view(crate::log::Position(0)), new, request)
-    }
 
     fn job() -> CaptureJob {
         CaptureJob {
-            reads_run_bots: true,
             boot: None,
             actor: Actor::System("a case".into()),
-            door: Arc::new(|_, _, _| Err(MemoryError::Store("no door in this case".into()))),
-            size: Arc::new(|_, _| None),
-            measure: Arc::new(|_, _, _| Measures::default()),
+            size: Arc::new(|_, _, _| None),
         }
-    }
-
-    fn fact() -> NewFact {
-        let mut fact = build_new_fact(
-            crate::memory::EntityId("person:homer".into()),
-            "a claim",
-            jiff::civil::date(2026, 4, 19),
-        );
-        fact.session = Some("run-a".into());
-        fact.aged_before = Some(jiff::Timestamp::UNIX_EPOCH);
-        fact
-    }
-
-    /// **The constructor builds the door from the call**: the actor it was given,
-    /// the run and the ageing of the claim, and no owned key or revoked owner.
-    #[test]
-    fn a_job_from_the_constructor_fills_the_door_from_the_call() {
-        let job = CaptureJob::new(&Actor::Operator, Arc::new(|_, _| None), None);
-        let door = (job.door)(&State::default(), &[], &fact()).expect("a door");
-        assert_eq!(door.actor, Actor::Operator);
-        assert_eq!(door.run, Some(RunId("run-a".into())));
-        assert_eq!(door.aged_before, Some(jiff::Timestamp::UNIX_EPOCH));
-        assert!(door.owned_keys.is_empty() && !door.owner_revoked);
-    }
-
-    /// **The two parts passed in are the job's measure and boot**, and a job with
-    /// no boot weighs nothing.
-    #[test]
-    fn the_parts_passed_in_are_what_the_job_measures_and_weighs() {
-        let size = ClaimSize {
-            size: 7,
-            room: 9,
-            row: None,
-        };
-        let wanted = size.clone();
-        let heavy = BootSize {
-            total: 3,
-            parts: Vec::new(),
-        };
-        let weight = heavy.clone();
-        let mut job = CaptureJob::new(
-            &Actor::Operator,
-            Arc::new(move |_, _| Some(wanted.clone())),
-            Some(Arc::new(move |_, _, _| Measures {
-                claim: Some(ClaimSize {
-                    size: 7,
-                    room: 9,
-                    row: None,
-                }),
-            })),
-        );
-        job.boot = Some(Arc::new(move |_, _| Some(weight.clone())));
-        let image = crate::log::projection::State::default();
-        let weighed = |job: &CaptureJob| {
-            job.boot.as_ref().and_then(|measure| {
-                measure(image.family_view(crate::log::Position(0)), &fact().subject)
-            })
-        };
-        let door = (job.door)(&State::default(), &[], &fact()).expect("a door");
-        let request = CaptureRequest::of_fact(
-            &fact(),
-            crate::log::RecordId("r1".into()),
-            super::super::Route::Verb,
-            door,
-        );
-        let measures = measured(&job, &State::default(), &fact(), &request);
-        assert_eq!(measures.claim, Some(size));
-        assert_eq!(weighed(&job), Some(heavy));
-        let bare = CaptureJob::new(&Actor::Operator, Arc::new(|_, _| None), None);
-        assert_eq!(weighed(&bare), None);
-    }
-
-    /// **The test job says every claim fits on a thing the State holds**, and
-    /// measures nothing for a thing it does not.
-    #[test]
-    fn the_test_job_says_every_claim_fits() {
-        let job = test_job(&Actor::Operator);
-        let request = CaptureRequest::of_fact(
-            &fact(),
-            crate::log::RecordId("r1".into()),
-            super::super::Route::Verb,
-            (job.door)(&State::default(), &[], &fact()).expect("a door"),
-        );
-        assert_eq!(
-            measured(&job, &State::default(), &fact(), &request).claim,
-            None,
-            "a thing the State does not hold has no size"
-        );
-        use super::super::ClaimEvent;
-        use super::super::tests::{body, object, replay};
-        let held = replay(&[
-            ClaimEvent::ObjectCreated {
-                object: object("k1"),
-                body: body("person", "person:homer"),
-            },
-            ClaimEvent::AddressBound {
-                object: object("k1"),
-                address: "person:homer".into(),
-            },
-        ]);
-        let claim = measured(&job, &held, &fact(), &request)
-            .claim
-            .expect("a thing the State holds has a size");
-        assert!(claim.size <= claim.room, "every claim fits: {claim:?}");
     }
 
     /// **The job travels with a write onto its owned task**, as the request

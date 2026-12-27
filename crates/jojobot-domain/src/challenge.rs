@@ -150,6 +150,15 @@ pub enum Redemption {
     Void,
 }
 
+/// Whether two hashes are one, in a time that does not tell how much of them agrees.
+pub fn same(a: &str, b: &str) -> bool {
+    let differ = a
+        .bytes()
+        .zip(b.bytes())
+        .fold(0, |differ, (x, y)| differ | (x ^ y));
+    a.len() == b.len() && differ == 0
+}
+
 /// **The one decision on presenting a code.** A challenge that is not `issued`
 /// answers for its state whatever the code is, so a spent or replaced challenge
 /// cannot be told from a wrong guess by timing or by text. The window is read
@@ -178,6 +187,23 @@ mod tests {
 
     fn at(s: &str) -> Timestamp {
         s.parse().expect("a fixed instant")
+    }
+
+    /// **The comparison finds every difference**: in the first, a middle or the last byte, and in
+    /// the length.
+    #[test]
+    fn two_hashes_match_only_when_every_byte_does() {
+        let base = "0123456789abcdef";
+        assert!(same(base, base));
+        for differing in [
+            "x123456789abcdef",
+            "01234567x9abcdef",
+            "0123456789abcdex",
+            "0123456789abcde",
+            "0123456789abcdef0",
+        ] {
+            assert!(!same(base, differing), "{differing}");
+        }
     }
 
     fn live() -> Challenge {

@@ -12,6 +12,12 @@
 //! through here.
 
 use super::*;
+use jojobot_domain::log::RunId;
+use jojobot_domain::log::sessions::{
+    Held, State as Runs, closed_to, handle_of, held_named, offered_to, opened_by, state_read,
+    takes_writes,
+};
+use jojobot_domain::session::{RetiredBy, Sid};
 
 /// **Who is calling**, resolved from the handle they carry.
 ///
@@ -25,7 +31,9 @@ pub(crate) struct Caller {
     /// **The run's public name**, never the key the caller sent. The key proved
     /// who is calling and is not kept: everything this call records, repeats or
     /// compares names the run by this.
-    pub(crate) sid: sid::Sid,
+    pub(crate) sid: Sid,
+    /// The run itself, as the log keeps it.
+    pub(crate) run: RunId,
     /// The identity it belongs to. **Bound at boot and never switched**, which
     /// is what makes naming somebody else's session a refusal rather than a
     /// thing jojobot quietly honours.
@@ -41,6 +49,8 @@ pub(crate) struct Caller {
     /// **The day this run says it is in**, from the card the boot wrote. It is
     /// what a beat is stamped with and what the sweep reads.
     pub(crate) day: Option<jiff::civil::Date>,
+    /// The moment it was last handed its charter.
+    pub(crate) charter_told: jiff::Timestamp,
 }
 
 impl Caller {
@@ -85,7 +95,7 @@ pub(crate) struct CallContext {
 }
 
 impl CallContext {
-    /// The caller, when the key opens a run.
+    /// Who called, when a key said so.
     pub(crate) fn caller(&self) -> Option<&Caller> {
         self.resolved.as_ref().ok()?.as_ref()
     }
@@ -178,22 +188,18 @@ pub(crate) fn finished_session_declined(run: &str, at: jiff::Timestamp) -> Answe
     )
 }
 
-/// **The refusal for a key that stopped opening its run**, in the words of what
-/// ended it. It names the run by its public name and says when, and never
-/// repeats the key.
-pub(crate) fn retired_key_declined(retired: &sid::Retired) -> Answer {
-    let run = retired.name.as_str();
-    let at = retired.at;
-    let refusal = match retired.by {
-        sid::RetiredBy::Resumed => handle_declined(
+/// **A key that opened a run until it was taken away**, refused by naming the run and the moment.
+pub(crate) fn retired_key_declined(run: &Caller, by: RetiredBy, at: jiff::Timestamp) -> Answer {
+    let refusal = match by {
+        RetiredBy::Resumed => handle_declined(
             "",
             format!(
-                "{NOTHING_RAN}. Run {run} was resumed at {at} as {}, and its key was replaced. Boot again with \
-             start_here to begin a run of your own.",
-                retired.bot
+                "{NOTHING_RAN}. Run {} was resumed at {at} as {}, and its key was replaced. Boot \
+                 again with start_here to begin a run of your own.",
+                run.sid, run.bot
             ),
         ),
-        sid::RetiredBy::Wrapped => finished_session_declined(run, at),
+        RetiredBy::Wrapped => finished_session_declined(run.sid.as_str(), at),
     };
     // **Marked so `finish` lists what is in flight**: the bot is known, and the
     // refusal says nothing a bare `start_here` with that bot would not.
@@ -237,42 +243,14 @@ impl Jojobot {
         if tokens.is_empty() {
             return None;
         }
-        let mut leaked: Option<(String, &'static str)> = None;
-        for token in &tokens {
-            if jojobot_domain::session::is_key(token)
-                && let Some(held) = self.registry.lookup_key(token)
-            {
-                leaked = Some((held.name.as_str().to_string(), "key"));
-                break;
-            }
-        }
-        if leaked.is_none()
-            && tokens
-                .iter()
-                .any(|t| jojobot_domain::session::is_wrap_code(t))
-        {
-            // The codes a wrap handed out and nobody has used. A read that
-            // fails here lets the call through rather than inventing a refusal.
-            if let Ok(runs) = self.session_log.all() {
-                'runs: for run in &runs {
-                    if let jojobot_domain::log::sessions::Window::Offered(held) = &run.window
-                        && tokens
-                            .iter()
-                            .any(|t| held.as_str() == jojobot_domain::session::hash_key(t).as_str())
-                    {
-                        leaked = Some((
-                            run.sid.as_deref().unwrap_or(run.id.0.as_str()).to_string(),
-                            "wrap code",
-                        ));
-                        break 'runs;
-                    }
-                }
-            }
-        }
-        let (name, what) = leaked?;
-        // **Each credential has one argument**: a key is sent as `sid`, and sent as
-        // `resume` it is refused; a wrap code is sent as `resume`.
-        let argument = if what == "key" { "sid" } else { "resume" };
+        // Only a token of the shape is looked up: among the keys that open a run, and among the
+        // codes a wrap handed out and nobody has used.
+        let (run, what, argument) = tokens.iter().find_map(|token| {
+            let code = || self.run_found(|runs, now| offered_to(runs, token, now));
+            let key = self.run_opened(token).map(|run| (run, "key", "sid"));
+            key.or_else(|| code().map(|run| (run, "wrap code", "resume")))
+        })?;
+        let name = run.sid;
         Some(handle_declined(
             "",
             format!(
@@ -281,39 +259,6 @@ impl Jojobot {
                  a credential: it belongs in `{argument}` and nowhere else."
             ),
         ))
-    }
-
-    /// **What this call serializes on: the IDENTITY, not the handle.**
-    ///
-    /// The handle looks like the right key — it names exactly the run this call
-    /// will write to, and two writes on one handle are the pair the gate was
-    /// first built for. It is too narrow by one caller. A boot resolves the
-    /// whole bot's board, so it can only key on the bot; a write knows its
-    /// handle and nothing else; and the two are about the same run whenever
-    /// that run's card does not exist yet. Keyed separately they queue apart,
-    /// and the boot reads the board inside the gap between the write committing
-    /// its card and the registry being told which handle it landed on — finding
-    /// a live run no handle addresses, and minting a second one for it.
-    ///
-    /// The identity is the only name both callers hold, so it is the key. It
-    /// serializes two writes on one handle exactly as before (same bot, same
-    /// key) and two runs of one bot besides, which is a cost bounded by how many
-    /// identities this operator has.
-    ///
-    /// A handle this process is not holding keys on itself, and a call carrying
-    /// none keys on the empty string rather than skipping the lock, so there is
-    /// exactly one code path; both are refused downstream anyway.
-    pub(crate) fn gate_key(&self, sid: Option<&str>) -> String {
-        let Some(raw) = sid.map(str::trim).filter(|s| !s.is_empty()) else {
-            return String::new();
-        };
-        // **A value that opens nothing keys on the empty string**, the one slot
-        // a call with no key shares. Keying it on itself would make a stranger's
-        // guess a map entry that is never removed.
-        match self.registry.lookup_key(raw) {
-            Some(held) => held.bot.as_str().to_string(),
-            None => String::new(),
-        }
     }
 
     /// The context of a call that carries this key, whose body rides as text.
@@ -335,67 +280,80 @@ impl Jojobot {
         }
     }
 
-    /// **Who is calling.** `None` is an anonymous caller, which is a legitimate
-    /// thing to be: a reader, or a poster who has not booted.
+    /// The run `find` finds, as a caller of it.
+    fn run_found(
+        &self,
+        find: impl FnOnce(&Runs, jiff::Timestamp) -> Option<Held>,
+    ) -> Option<Caller> {
+        let now = self.clock().now();
+        self.session_log.read(|view| {
+            let held = find(view.sessions, now)?;
+            Some(Caller {
+                sid: Sid(held.name),
+                bot: handle_of(view.claims, &held.bot),
+                card: held.card.map(|card| SessionId(card.0)),
+                run: held.run,
+                zone: held.zone,
+                day: held.day,
+                charter_told: held.charter_told,
+            })
+        })?
+    }
+
+    /// The run `key` opens.
+    pub(crate) fn run_opened(&self, key: &str) -> Option<Caller> {
+        self.run_found(|runs, now| opened_by(runs, key.trim(), now))
+    }
+
+    /// The run others call `name`.
+    pub(crate) fn run_called(&self, name: &str) -> Option<Caller> {
+        self.run_found(|runs, now| held_named(runs, name, now))
+    }
+
+    /// The run `key` opened until it was taken away, how, and when.
+    pub(crate) fn run_closed_to(&self, key: &str) -> Option<(Caller, RetiredBy, jiff::Timestamp)> {
+        let mut ended = None;
+        let run = self.run_found(|runs, now| {
+            let (held, by, at) = closed_to(runs, key.trim(), now)?;
+            ended = Some((by, at));
+            Some(held)
+        })?;
+        ended.map(|(by, at)| (run, by, at))
+    }
+
+    /// The caller a `sid` names, or why it names none.
     pub(crate) fn caller(&self, sid: Option<&str>) -> Result<Option<Caller>, Answer> {
         let Some(raw) = sid.map(str::trim).filter(|s| !s.is_empty()) else {
             return Ok(None);
         };
-        // **Nothing the caller sent is repeated in any refusal here**, and nothing
-        // is allocated for it: a refusal names no session, and a value that
-        // opens nothing leaves no entry behind.
-        if !jojobot_domain::session::is_key(raw) {
-            let how = if sid::is_readable(raw) {
-                "That is a session's name, and a name is not a key: it names a run and cannot \
-                 act as one. The key is the longer value start_here handed back in `sid`."
-            } else {
-                "That is not a key jojobot mints. The key is the value start_here handed back \
-                 in `sid`. jojobot will not correct one, because correcting it means guessing \
-                 whose session you meant."
-            };
-            return Err(handle_declined(
-                "",
-                format!("{NOTHING_RAN}. {how} {ROUTE_TO_A_SID}"),
-            ));
+        if let Some(run) = self.run_opened(raw) {
+            return Ok(Some(run));
         }
-        let Some(held) = self.registry.lookup_key(raw) else {
-            // **A key that used to open a run is told why it does not**, naming
-            // the run by its public name and the moment it stopped. A key this
-            // process never held is told only that it opens nothing.
-            if let Some(retired) = self.registry.retired(raw) {
-                return Err(retired_key_declined(&retired));
-            }
-            return Err(handle_declined(
-                "",
-                format!(
-                    "{NOTHING_RAN}. That key opens no session: jojobot is not holding it. \
-                 {ROUTE_TO_A_SID} The work on the board is untouched, and it will be offered \
-                 back by what it was working on."
-                ),
-            ));
+        if self.session_log.read(|_| ()).is_none() {
+            let unread = format!(
+                "{NOTHING_RAN}. jojobot could not read its log, so it cannot say which run this key \
+                 opens. Send the same call again."
+            );
+            return Err(handle_declined("", WayForward::retry(unread)));
+        }
+        // **Nothing the caller sent is repeated in any refusal here**: a refusal names no session.
+        if let Some((run, by, at)) = self.run_closed_to(raw) {
+            return Err(retired_key_declined(&run, by, at));
+        }
+        let how = if jojobot_domain::session::is_key(raw) {
+            "That key opens no session: jojobot is not holding it."
+        } else if sid::is_readable(raw) {
+            "That is a session's name, and a name is not a key: it names a run and cannot \
+             act as one. The key is the longer value start_here handed back in `sid`."
+        } else {
+            "That is not a key jojobot mints. The key is the value start_here handed back \
+             in `sid`. jojobot will not correct one, because correcting it means guessing \
+             whose session you meant."
         };
-        Ok(Some(Caller {
-            sid: held.name,
-            bot: held.bot,
-            card: held.card,
-            zone: held.zone,
-            day: held.day,
-        }))
-    }
-
-    /// **The caller a run's public name stands for**, for a call that knows the
-    /// run by its name and holds no key. A name is not a credential and opens
-    /// nothing: this is only for attributing a call to the run its answer names.
-    /// `None` for a name this process does not hold.
-    pub(crate) fn caller_of_run(&self, name: &str) -> Option<Caller> {
-        let held = self.registry.lookup_name(name)?;
-        Some(Caller {
-            sid: held.name,
-            bot: held.bot,
-            card: held.card,
-            zone: held.zone,
-            day: held.day,
-        })
+        Err(handle_declined(
+            "",
+            format!("{NOTHING_RAN}. {how} {ROUTE_TO_A_SID}"),
+        ))
     }
 
     /// **Which day this call is about**, in the caller's own frame: the date
@@ -481,59 +439,30 @@ impl Jojobot {
         self.caller(sid).map(|_| ())
     }
 
-    /// **Whether this caller's session is wrapped, and the refusal if it is.**
-    ///
-    /// One check, called from both [`Jojobot::identified_for_write`] and
-    /// [`Jojobot::attributable_for_write`] rather than written twice: a
-    /// wrapped session is the last word (rule: wrap folds the still-open
-    /// focus into the closing story as one final entry), so a write that
-    /// still lands after it is a write the story never told. Only a card
-    /// that already exists can be wrapped — a lazy handle with no card yet
-    /// has nothing to check — and a store read that fails refuses the write
-    /// with `retry`, because a wrapped run whose window the clock ended would
-    /// otherwise take it.
-    async fn write_refused_if_wrapped(&self, caller: &Caller) -> Option<Answer> {
+    /// **Whether this caller's run takes no more writes, and the refusal if it does not.** A
+    /// wrapped run told its story, so a write that lands after it is a write the story never told;
+    /// one that stopped or went quiet is taken up again first. A run with no record yet has
+    /// nothing to check.
+    fn write_refused_if_wrapped(&self, caller: &Caller) -> Option<Answer> {
+        let now = self.clock().now();
         let card = caller.card.as_ref()?;
-        // **A run that went quiet is abandoned for this write as for a read**, so its old key
-        // is refused as the session verbs refuse it; the way back is a resume. The one read of
-        // the run answers that and the wrap window both.
-        let (session, lapsed) = match self.run_for_write(card, Some(caller.day)).await {
-            Ok(crate::session::window::ForWrite::Run(Some(wrapped))) => wrapped,
-            Ok(crate::session::window::ForWrite::Run(None)) => return None,
-            Ok(crate::session::window::ForWrite::Quiet) => {
-                return Some(
-                    session_declined(
-                        SessionError::Closed {
-                            attempted: caller.sid.as_str().to_string(),
-                            state: SessionState::Abandoned,
-                            displaced_by: None,
-                        },
-                        caller.sid.as_str(),
-                    )
-                    .expect("SessionError::Closed always answers blocked, never McpError"),
-                );
+        match self
+            .session_log
+            .read(|view| takes_writes(view.sessions, &caller.run, now))
+        {
+            Some(Ok(())) => None,
+            Some(Err(SessionError::Unreadable { what })) => {
+                Some(crate::session::window::run_unreadable(card, &what))
             }
-            Err(refused) => return Some(refused),
-        };
-        // **A wrapped run whose wrap window is open takes writes**, exactly as
-        // the session store's own check says, until the clock ends the window:
-        // it is still `wrapped`, and a wrap code reopens it as a normal session.
-        // A run that cannot be read, or a lapsed window that cannot be ended,
-        // refuses the write rather than letting it land after the window.
-        if session.takes_writes() && !lapsed {
-            return None;
-        }
-        Some(
-            session_declined(
-                SessionError::Closed {
-                    attempted: caller.sid.as_str().to_string(),
-                    state: SessionState::Wrapped,
-                    displaced_by: None,
-                },
+            Some(Err(refused)) => session_declined(refused, caller.sid.as_str()).ok(),
+            None => Some(handle_declined(
                 caller.sid.as_str(),
-            )
-            .expect("SessionError::Closed always answers blocked, never McpError"),
-        )
+                WayForward::memory_store_failure(
+                    "Nothing was written: whether this run still takes writes could not be read. \
+                     Send the same call again.",
+                ),
+            )),
+        }
     }
 
     /// **The caller, required, refused if their session is wrapped** — the
@@ -545,7 +474,7 @@ impl Jojobot {
     /// landing on a session whose story was already told.
     pub(crate) async fn identified_for_write(&self, sid: Option<&str>) -> Result<Caller, Answer> {
         let caller = self.identified(sid)?;
-        match self.write_refused_if_wrapped(&caller).await {
+        match self.write_refused_if_wrapped(&caller) {
             Some(refused) => Err(refused),
             None => Ok(caller),
         }
@@ -562,7 +491,7 @@ impl Jojobot {
         let Some(caller) = self.caller(sid)? else {
             return Ok(None);
         };
-        match self.write_refused_if_wrapped(&caller).await {
+        match self.write_refused_if_wrapped(&caller) {
             Some(refused) => Err(refused),
             None => Ok(Some(caller)),
         }
@@ -598,39 +527,28 @@ impl Jojobot {
     /// still addresses a live session once the string is fixed. Answering that
     /// one `gone` abandons a run the caller could have walked back into.
     pub(crate) async fn standing(&self, sid: Option<&str>) -> crate::answer::compose::Layer {
-        let body: serde_json::Value = async {
-            let Some(raw) = sid.map(str::trim).filter(|s| !s.is_empty()) else {
-                return serde_json::Value::Null;
-            };
+        let raw = sid.map(str::trim).filter(|s| !s.is_empty());
+        let standing = |raw: &str| {
             if !jojobot_domain::session::is_key(raw) {
-                return "malformed".into();
+                return "malformed";
             }
-            let Some(handle) = self.registry.lookup_key(raw) else {
-                // A wrap takes the key away, so a wrapped run's key finds no run:
-                // the registry's record of why is what lets the probe still say
-                // the run is over rather than that the key never was.
-                return match self.registry.retired(raw) {
-                    Some(retired) if retired.by == sid::RetiredBy::Wrapped => "wrapped".into(),
-                    _ => "gone".into(),
+            let Some(run) = self.run_opened(raw) else {
+                return match self.run_closed_to(raw) {
+                    Some((_, RetiredBy::Wrapped, _)) => "wrapped",
+                    _ => "gone",
                 };
             };
-            // A lazy handle has no card yet — nothing has been written, so there
-            // is no run state to report beyond "still addresses a session".
-            let Some(card) = handle.card else {
-                return "held".into();
-            };
-            // A card that failed to read back is an inconsistency this probe must
-            // not invent an opinion about — falling back to `held` is the
-            // existing, conservative answer rather than a new failure mode.
-            match self.run_of_card(&card) {
-                Ok(session) => match session.read_state(self.clock().now(), None) {
-                    state if state.is_terminal() => state.as_token().into(),
-                    _ => "held".into(),
-                },
-                _ => "held".into(),
+            // A run that has not written has no state beyond "still addresses a session".
+            let now = self.clock().now();
+            let state = self
+                .session_log
+                .read(|view| state_read(view.sessions, &run.run.0, now));
+            match state.flatten() {
+                Some(state) if state.is_terminal() => state.as_token(),
+                _ => "held",
             }
-        }
-        .await;
+        };
+        let body = raw.map_or(serde_json::Value::Null, |raw| standing(raw).into());
         crate::answer::compose::Layer::new(
             "carried_session",
             crate::answer::compose::Kind::Core,
@@ -648,113 +566,27 @@ impl Jojobot {
         }
     }
 
-    /// Mint a run (its name and its key), or turn the one failure into an answer
-    /// rather than a 500.
+    /// **The run's record, made by its first write** where it has none, as its start noted the run.
     ///
-    /// **`charter_told` is the moment a boot handed the run its charter**, and
-    /// `None` when none did. A first boot ships the charter, so it is now. An
-    /// answer to an offer ships none: the offering call did, at the moment of
-    /// the offer, and an answer that carries no live offer code has no moment
-    /// at all. A run never handed the charter is not stamped as if it had been.
-    pub(crate) fn mint_or_say_why(
-        &self,
-        bot: &EntityId,
-        charter_told: Option<jiff::Timestamp>,
-    ) -> Result<sid::Minted, Answer> {
-        let minted = self.registry.mint(bot).inspect(|run| {
-            let now = self.clock().now();
-            if let Some(told) = charter_told {
-                self.registry.note_charter_told(run.name.as_str(), told);
-            }
-            self.registry.note_began(run.name.as_str(), now);
-        });
-        minted.map_err(|_| {
-            handle_declined(
-                "",
-                "No session was started. jojobot could not mint a free session handle, which \
-             means this process is holding a great many of them. Nothing is wrong with your \
-             call and nothing on the board was touched — a restart clears the handles it is \
-             holding."
-                    .to_string(),
-            )
-        })
-    }
-
-    /// **The session this call writes to, resolved from the handle it carries.**
-    ///
-    /// One address, and no ladder. The old resolver had three — an explicit
-    /// session id, a bot name resolved against the board, and the connection's
-    /// binding — because none of them worked everywhere: the binding died with
-    /// the connection, and a session id could not be used before the first write
-    /// had minted one. The handle has neither problem. It exists from the moment
-    /// the door hands it over, it rides every call, and it names exactly one
-    /// run.
-    ///
-    /// **The card is still lazy.** A handle with no card behind it gets one
-    /// here, on the first real write and never before, so a boot that does
-    /// nothing still leaves nothing behind.
+    /// The focus is DERIVED from what the caller wrote: an entry is prose of many lines, and a
+    /// focus is one line of display text.
     pub(crate) async fn session_for(
         &self,
-        // **Proof the gate is held.** This reads the registry, awaits a store
-        // call and writes the registry back; two calls inside that span would
-        // both find no card and both begin one. Taking the guard by reference
-        // makes the requirement impossible to forget rather than a comment
-        // somebody has to read.
-        _serialized: &tokio::sync::MutexGuard<'_, ()>,
         caller: &Caller,
-        explicit_focus: Option<&str>,
         derive_from: Option<&str>,
     ) -> Result<SessionId, McpError> {
         if let Some(card) = &caller.card {
             return Ok(card.clone());
         }
-        // **The focus is DERIVED, and the entry is not touched.** A first write
-        // is prose — a multi-line entry, a story, a line naming code in
-        // backticks — and a focus is one line of display text. Feeding the one
-        // to the other applied the focus's rules to text nobody offered as a
-        // focus: the write failed with `invalid entry`, naming a parameter the
-        // caller never passed, and the entry it was carrying was dropped.
-        let focus = match explicit_focus.map(str::trim).filter(|f| !f.is_empty()) {
-            Some(theirs) => theirs.to_string(),
-            None => display_line(derive_from.unwrap_or(FRESH_FOCUS)),
-        };
-        // **The name the boot minted is the run's name and its card's id**, and the key the
-        // boot handed it was noted on the log when it was minted. The charter this run was
-        // handed before it had a card is kept on the card, so that a restart does not forget
-        // it. **A run no call handed it to is kept as never told**: left empty, the card would
-        // read as one of an older build and be compared from its start.
-        let now = self.clock().now();
-        let began = self
-            .registry
-            .began_at(caller.sid.as_str())
-            .map_or_else(|| now, |began| began.min(now));
-        let told = self
-            .registry
-            .charter_told_at(caller.sid.as_str())
-            .unwrap_or(jojobot_domain::session::NEVER_TOLD);
-        let begin = jojobot_domain::log::sessions::Begin {
-            run: jojobot_domain::log::RunId(caller.sid.as_str().to_string()),
-            bot: caller.bot.clone(),
-            focus,
-            // **The run begins when it was minted, not when its first write made the record.**
-            // The write that makes the record is stamped before the record exists, so a start
-            // taken here would fall after that write and a thought it kept would read as older
-            // than the run that kept it.
-            started_at: began,
-            timezone: caller.zone.clone(),
-            started_on: caller.day,
-            charter_told: Some(told),
-        };
-        self.session_log
-            .begin(begin, now)
-            .await
-            .map_err(crate::answer::lane_error)?;
-        // The registry learns the card here — this is the moment one exists.
-        let card = SessionId(caller.sid.as_str().to_string());
-        self.registry.attach_card(&caller.sid, card.clone());
-        // A key the boot could not keep is kept now. A kept key writes nothing.
-        self.note_minted(&caller.sid).await;
-        Ok(card)
+        let (run, focus) = (
+            caller.run.clone(),
+            display_line(derive_from.unwrap_or(FRESH_FOCUS)),
+        );
+        let made = self
+            .session_log
+            .first_write(&run, focus, self.clock().now());
+        made.await.map_err(crate::answer::lane_error)?;
+        Ok(SessionId(run.0))
     }
 }
 
@@ -1259,42 +1091,6 @@ mod tests {
         let live = runs_of(&jojobot, "bot:gamma");
         assert_eq!(live.len(), 1, "and no second card was minted: {live:?}");
         assert_eq!(live[0].entries.len(), 2);
-    }
-
-    /// **A value that opens nothing leaves no gate slot behind.** The write
-    /// verbs queue on a slot keyed by the caller, and a key taken from the
-    /// caller's own string would turn every guess into an entry that is never
-    /// removed. A guess shaped like a key, a name that is real, a name that is
-    /// not and plain garbage all key on the one shared slot, so the five of
-    /// them add one entry between them, and the entry is what shows the counter
-    /// can move at all.
-    #[tokio::test]
-    async fn a_value_that_opens_nothing_leaves_no_gate_slot_behind() {
-        let jojobot = handler();
-        make_bot(&jojobot, "gamma").await;
-        let key = booted(&jojobot, "gamma").await;
-        let name = run_name(&jojobot, &key);
-        let before = jojobot.registry.gates_held();
-        for guess in [
-            jojobot_domain::session::mint_key(),
-            jojobot_domain::session::mint_key(),
-            name,
-            "zz9z".to_string(),
-            "garbage".to_string(),
-        ] {
-            let refused = json_of(
-                &jojobot
-                    .call("journal", json!({"entry": "x","sid": guess}))
-                    .await
-                    .expect("journal answers"),
-            );
-            assert_eq!(refused["status"], "blocked", "{refused}");
-        }
-        assert_eq!(
-            jojobot.registry.gates_held(),
-            before + 1,
-            "the guesses share one slot between them"
-        );
     }
 
     /// **A handle jojobot is not holding is refused by the write verbs, not

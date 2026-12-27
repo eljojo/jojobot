@@ -27,7 +27,7 @@ fn native_parts(
         .collect::<Vec<_>>();
     answer = answer.with_layers(&layers);
     if let Some(possible) = possible {
-        answer = possible.on_answer(answer);
+        answer = crate::memory::possible_subject::PossibleSubject::told(vec![possible], answer);
     }
     answer
 }
@@ -52,11 +52,13 @@ async fn capture_body(jojobot: &crate::Jojobot, args: serde_json::Value) -> Valu
 
 fn the_caller() -> crate::caller::Caller {
     crate::caller::Caller {
-        sid: crate::sid::Sid(TEST_RUN.into()),
+        sid: jojobot_domain::session::Sid(TEST_RUN.into()),
+        run: jojobot_domain::log::RunId(TEST_RUN.into()),
         bot: jojobot_domain::memory::EntityId("bot:gamma".into()),
         card: None,
         zone: None,
         day: None,
+        charter_told: jiff::Timestamp::UNIX_EPOCH,
     }
 }
 

@@ -20,14 +20,17 @@ async fn a_runs_charter_history_names_never_told_and_then_the_reading_time() {
             .expect("the charter is written"),
     );
     assert_ne!(written["status"], "blocked", "{written}");
-    let journal = journal_with_focus(&jojobot, &sid, "before the charter", "reading").await;
-    let handle = format!("session:{}", journal["session"].as_str().unwrap());
-    // Delivery persists an acknowledgement only for a handle bound to its run card.
-    let sid = crate::session::testing::as_run(
-        &jojobot,
-        "otto",
-        &jojobot_domain::session::SessionId(journal["session"].as_str().unwrap().into()),
+    // A run started as new is not handed its charter.
+    let begun = boot_answering(&jojobot, "otto", "new").await;
+    let sid = sid_of(&begun).expect("a key");
+    let entry = json!({"entry": "before the charter", "sid": sid.clone()});
+    let journal = json_of(
+        &jojobot
+            .call("journal", entry)
+            .await
+            .expect("the entry is written"),
     );
+    let handle = format!("session:{}", journal["session"].as_str().unwrap());
     let history = |sid: String| {
         with_args(
             recall_args(&handle),
@@ -294,13 +297,14 @@ async fn a_long_history_is_capped_on_the_wire_and_says_what_it_left_out() {
         (6..=written).map(|nth| nth.to_string()).collect::<Vec<_>>(),
         "the whole window is in order, oldest first"
     );
-    let older = history["older"]
-        .as_str()
-        .expect("a cut answer says it was cut");
-    assert!(
-        older.split_whitespace().next() == Some("5") && older.contains("history_most"),
-        "…how many are missing, and the way to them: {older}"
+    let older = &history["not_shown"];
+    assert_eq!(
+        (&older["count"], &older["offset"]),
+        (&5.into(), &20.into()),
+        "{history}"
     );
+    let how = older["how_to_proceed"].as_str().expect("the way to them");
+    assert!(how.contains("older") && how.contains("offset: 20"), "{how}");
 
     // A history inside the window comes back whole under the same default, and
     // says nothing was left out.
@@ -534,13 +538,13 @@ async fn recall_answers_with_the_writes_behind_a_thing_when_its_handle_is_the_hi
     assert_eq!(versions[1]["aliases"], serde_json::json!(["Ted"]));
     assert_eq!(versions[2]["archived_reason"], "entered twice");
     assert!(
-        versions[3].get("archived_reason").is_none(),
-        "a key the row held nothing for is left out, not null: {chain}"
+        versions[3]["archived_reason"].is_null(),
+        "the second write of the row took the reason off: {chain}"
     );
     assert_eq!(versions[4]["name"], "Theodore");
     assert!(versions[0]["written_at"].is_string());
     assert!(
-        chain.get("values_not_kept").is_none() && chain.get("older").is_none(),
+        chain.get("values_not_kept").is_none() && chain.get("not_shown").is_none(),
         "a history that came back whole carries no elision noise: {chain}"
     );
 
@@ -553,7 +557,7 @@ async fn recall_answers_with_the_writes_behind_a_thing_when_its_handle_is_the_hi
     let newest = &cut["objects"][0]["entity_history"];
     assert_eq!(newest["shown"], 2);
     assert_eq!(newest["versions"][0]["nth"], 4, "the newest two: {newest}");
-    assert!(newest["older"].is_string(), "a cut says so: {newest}");
+    assert_eq!(newest["not_shown"]["count"], 3, "a cut says so: {newest}");
 
     // **A subject beside the handle has to be the same thing.**
     let refused = recall_json(
@@ -817,11 +821,7 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
     // value of any kind is in the answer. Read by a second run of the same bot,
     // because the wrapped run's own key is gone.
     seeded_wrap(&jojobot, &sid).await;
-    let reader = jojobot
-        .registry
-        .mint(&EntityId("bot:otto".into()))
-        .expect("a second run of the same bot")
-        .to_string();
+    let reader = key_of_a_run(&jojobot, "bot:otto");
     let keyed = recall_json(
         &jojobot,
         with_args(
@@ -943,11 +943,7 @@ async fn a_large_journal_history_reads_back_in_parts_and_a_small_one_whole() {
     }
 
     // A small entry on a second run comes back whole, with no paging block.
-    let other = jojobot
-        .registry
-        .mint(&EntityId("bot:otto".into()))
-        .expect("a second run of the same bot")
-        .to_string();
+    let other = key_of_a_run(&jojobot, "bot:otto");
     let small = journal_with_focus(&jojobot, &other, "a short beat", "a small run").await;
     amend_newest(&jojobot, &other, "a short beat, said again").await;
     let small_handle = format!(
@@ -1006,114 +1002,6 @@ async fn a_large_journal_history_reads_back_in_parts_and_a_small_one_whole() {
     every.sort_unstable();
     assert_eq!(reached, every, "each wording once");
     assert_eq!(reached.len(), 2, "{reached:?}");
-}
-
-/// **A part of a run's journal that the ceiling cuts keeps the wording written
-/// last, and the pointer it leaves counts what was read.** Entry `b` is earlier
-/// in the run and was rewritten after `c`, so its second wording is the newest;
-/// the room holds one wording, so that is the one kept, and the next part starts
-/// after it.
-#[test]
-fn a_part_the_ceiling_cuts_keeps_the_wording_written_last() {
-    let big = "k".repeat(15_000);
-    let wording = |revision: usize, text: &str, written_at: &str| {
-        serde_json::json!({
-            "revision": revision,
-            "text": format!("{text} {big}"),
-            "written_at": written_at,
-        })
-    };
-    let mut body = serde_json::json!({
-        "objects": [{
-            "id": "abcdef",
-            "history": {
-                "count": 4,
-                "entries": [
-                    {"entry": "000001", "count": 2, "wordings": [
-                        wording(1, "b-one", "2026-10-15T01:00:00Z"),
-                        wording(2, "b-two", "2026-10-15T05:00:00Z"),
-                    ]},
-                    {"entry": "000002", "count": 2, "wordings": [
-                        wording(1, "c-one", "2026-10-15T02:00:00Z"),
-                        wording(2, "c-two", "2026-10-15T03:00:00Z"),
-                    ]},
-                ],
-            },
-        }]
-    });
-    fit_run_histories(&mut body, "journal", Some(0), &crate::answer::served_len);
-    let history = &body["objects"][0]["history"];
-    let kept: Vec<&str> = history["entries"]
-        .as_array()
-        .expect("entries")
-        .iter()
-        .flat_map(|entry| entry["wordings"].as_array().expect("wordings"))
-        .map(|w| {
-            w["text"]
-                .as_str()
-                .expect("text")
-                .split(' ')
-                .next()
-                .expect("word")
-        })
-        .collect();
-    assert_eq!(kept, ["b-two"], "{history}");
-    assert_eq!(history["shown"], 1, "{history}");
-    assert_eq!(history["not_shown"]["offset"], 1, "{history}");
-    assert_eq!(history["not_shown"]["count"], 3, "{history}");
-}
-
-/// **Two wordings written within one second are ordered by the instant, not by
-/// the text of the moment.** A moment prints its fraction only when it is not
-/// zero, so `…:04Z` sorts after `…:04.5Z` as text and is the earlier of the two.
-/// The wording written at `…:04.5Z` is the newer, and it is the one the part the
-/// ceiling cuts keeps. The older sits later in the run's order, so the run's
-/// order cannot be what keeps the right one.
-#[test]
-fn a_part_the_ceiling_cuts_orders_two_wordings_in_one_second_by_the_instant() {
-    let big = "k".repeat(15_000);
-    let wording = |text: &str, written_at: &str| {
-        serde_json::json!({
-            "revision": 1,
-            "text": format!("{text} {big}"),
-            "written_at": written_at,
-        })
-    };
-    let mut body = serde_json::json!({
-        "objects": [{
-            "id": "abcdef",
-            "history": {
-                "count": 2,
-                "entries": [
-                    {"entry": "000001", "count": 1, "wordings": [
-                        wording("later", "2026-10-15T04:00:04.5Z"),
-                    ]},
-                    {"entry": "000002", "count": 1, "wordings": [
-                        wording("earlier", "2026-10-15T04:00:04Z"),
-                    ]},
-                ],
-            },
-        }]
-    });
-    fit_run_histories(&mut body, "journal", Some(0), &crate::answer::served_len);
-    let history = &body["objects"][0]["history"];
-    let kept: Vec<&str> = history["entries"]
-        .as_array()
-        .expect("entries")
-        .iter()
-        .flat_map(|entry| entry["wordings"].as_array().expect("wordings"))
-        .map(|w| {
-            w["text"]
-                .as_str()
-                .expect("text")
-                .split(' ')
-                .next()
-                .expect("word")
-        })
-        .collect();
-    assert_eq!(kept, ["later"], "{history}");
-    assert_eq!(history["shown"], 1, "{history}");
-    assert_eq!(history["not_shown"]["count"], 1, "{history}");
 }
 
 #[tokio::test]

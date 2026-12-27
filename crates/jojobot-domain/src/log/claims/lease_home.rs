@@ -24,8 +24,7 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use super::capture_write::StateView;
-use super::patch_write::storage_key_in;
+use super::capture_write::Lent;
 use super::{ClaimEvent, FieldValue};
 use crate::log::Event;
 use crate::memory::{
@@ -64,7 +63,7 @@ pub trait LeaseHome: Send + Sync {
 /// heartbeat against the key's write age without changing the served State.
 pub async fn check_claim(
     home: &dyn LeaseHome,
-    view: &impl StateView,
+    view: &Lent<'_>,
     subject: &EntityId,
     fields: &std::collections::BTreeMap<String, String>,
 ) -> Result<(), MemoryError> {
@@ -117,7 +116,7 @@ pub fn renewal_moment(patch: &FactPatch) -> Option<String> {
 /// hook's to report: the call has landed and is not failed.
 pub async fn after_append(
     home: &dyn LeaseHome,
-    view: &impl StateView,
+    view: &Lent<'_>,
     events: &[Event<ClaimEvent>],
     renewal: Option<&str>,
 ) {
@@ -168,7 +167,7 @@ pub async fn after_append(
 /// because the home write is the whole write.
 pub async fn renew_in_place(
     home: &dyn LeaseHome,
-    view: &impl StateView,
+    view: &Lent<'_>,
     address: &FactAddress,
     patch: &FactPatch,
 ) -> Result<Option<Fact>, MemoryError> {
@@ -223,4 +222,17 @@ pub async fn renew_in_place(
         subject: handle,
         ..fact
     }))
+}
+
+/// **The key the rows file a State object under.** A stored thing is filed under its
+/// own id. A record the build supplies has no row, so the rows file it by the handle
+/// it answers to; the State names it by its permanent supply identity, which no row
+/// reader looks for.
+pub fn storage_key_in(state: &super::State, object: &crate::log::ObjectId) -> EntityId {
+    match object.0.strip_prefix(super::import::SUPPLY_PREFIX) {
+        Some(first_handle) => state
+            .handle(object)
+            .unwrap_or_else(|| EntityId(first_handle.to_string())),
+        None => EntityId(object.0.clone()),
+    }
 }

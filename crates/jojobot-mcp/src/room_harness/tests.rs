@@ -1,4 +1,5 @@
 use super::*;
+use crate::harness::held_runs;
 use jojobot_adapters::search::Retrieval;
 use jojobot_domain::testing::*;
 
@@ -121,9 +122,7 @@ async fn room_harness_reads_preserve_the_occupants_boot_both_ways() {
     let grader = Harness::new(handler.clone());
     let bot = EntityId("bot:assistant".into());
     let held_names = || {
-        handler
-            .registry
-            .held_runs_of(&bot)
+        held_runs(&handler, &bot)
             .into_iter()
             .map(|run| run.name)
             .collect::<Vec<_>>()
@@ -225,12 +224,7 @@ async fn room_harness_seed_keeps_the_scenario_author_and_opens_no_harness_run() 
     // by nature; what holds the seeded message to no run is its own record.
     assert!(mail[0].posted_by_session.is_none(), "{:?}", mail[0]);
     assert!(events.iter().all(|event| event.by_session.is_none()));
-    assert!(
-        handler
-            .registry
-            .held_runs_of(&EntityId("bot:assistant".into()))
-            .is_empty()
-    );
+    assert!(held_runs(&handler, &EntityId("bot:assistant".into())).is_empty());
     assert!(crate::session::probes::all_runs(&handler).is_empty());
 }
 
@@ -334,12 +328,7 @@ async fn room_harness_notices_resume_from_a_cursor_without_a_participant() {
         .await
         .expect("next position");
     assert_eq!(unchanged["notices"], json!([]));
-    assert!(
-        handler
-            .registry
-            .held_runs_of(&EntityId("bot:assistant".into()))
-            .is_empty()
-    );
+    assert!(held_runs(&handler, &EntityId("bot:assistant".into())).is_empty());
     assert!(crate::session::probes::all_runs(&handler).is_empty());
 }
 
@@ -359,17 +348,6 @@ async fn room_harness_creation_keeps_the_served_first_claim_writer() {
         history[0].bot, None,
         "served creation keeps the writer on its run"
     );
-    let mut without_run = handler.clone();
-    without_run.session_log = crate::harness::Served::bare().sessions;
-    assert!(
-        without_run
-            .record_writers(&thread)
-            .await
-            .unwrap()
-            .is_empty(),
-        "a run no session row answers to cannot supply a fill writer"
-    );
-
     args.as_object_mut().unwrap().remove("sid");
     args["handle"] = json!("beta");
     args["name"] = json!("Beta");
@@ -380,12 +358,12 @@ async fn room_harness_creation_keeps_the_served_first_claim_writer() {
         )
         .await
         .unwrap();
+    let thread = EntityId("thread:beta".into());
+    let claim = handler.reads.recall(&thread).unwrap().remove(0);
+    let history = handler.reads.claim_history(&claim.address()).unwrap();
     assert_eq!(
-        handler
-            .record_writers(&EntityId("thread:beta".into()))
-            .await
-            .unwrap(),
-        vec![EntityId("bot:assistant".into())],
+        history[0].bot,
+        Some(EntityId("bot:assistant".into())),
         "scenario writes have an author without a run"
     );
 }
@@ -441,9 +419,7 @@ async fn room_harness_resume_choices_match_a_boot_on_its_stated_day_without_writ
             }
         }
         let before = crate::session::probes::all_runs(&handler);
-        let held = handler
-            .registry
-            .held_runs_of(&EntityId("bot:assistant".into()));
+        let held = held_runs(&handler, &EntityId("bot:assistant".into()));
         let args = json!({"bot":"assistant", "brief":true, "today":today});
         let observed = Harness::new(handler.clone())
             .read("start_here", args.clone())
@@ -451,10 +427,7 @@ async fn room_harness_resume_choices_match_a_boot_on_its_stated_day_without_writ
             .unwrap();
         assert_eq!(crate::session::probes::all_runs(&handler), before);
         assert_eq!(
-            handler
-                .registry
-                .held_runs_of(&EntityId("bot:assistant".into()))
-                .len(),
+            held_runs(&handler, &EntityId("bot:assistant".into())).len(),
             held.len()
         );
         let boot = body(handler.call("start_here", args).await.unwrap()).unwrap();

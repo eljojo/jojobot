@@ -4,12 +4,11 @@
 
 use std::collections::BTreeMap;
 
+use super::refuses_unlicensed_write;
 use crate::memory::bot_request::{
     BOUND_APP, DESIRED, GENERATION, MACHINE, MODEL, OBSERVED_STATE, TARGET_BOT,
 };
-use crate::memory::{
-    EntityId, Lineage, MemoryError, refuses_merge_carrying, refuses_unlicensed_write,
-};
+use crate::memory::{EntityId, Lineage, MemoryError, refuses_merge_carrying};
 
 fn handle(text: &str) -> EntityId {
     EntityId(text.into())

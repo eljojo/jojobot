@@ -6,15 +6,12 @@ use graph::Trace;
 
 pub(super) struct Prepared {
     pub(super) args: RecallArgs,
-    pub(super) question: view_run::Question,
-    pub(super) a_whole_read: bool,
+    pub(super) question: Question,
     pub(super) type_displaced: Vec<(String, Option<jojobot_domain::memory::types::Displaced>)>,
     pub(super) today: jiff::civil::Date,
     pub(super) keys: Vec<String>,
-    pub(super) history_most: usize,
     pub(super) keys_from_view: bool,
     pub(super) built_on_address: Option<FactAddress>,
-    pub(super) stale_working_on: std::collections::BTreeSet<EntityId>,
     pub(super) where_is_the_views: bool,
 }
 
@@ -25,22 +22,15 @@ impl Jojobot {
     pub(crate) async fn app_recall_question(
         &self,
         args: RecallArgs,
-    ) -> Result<Result<(view_run::Question, Option<Vec<String>>), Answer>, McpError> {
+    ) -> Result<Result<(Question, Option<Vec<String>>), Answer>, McpError> {
         Halt::split(
-            self.prepare_recall_question(args, None)
+            self.prepare_recall_question(args)
                 .await
                 .map(|prepared| (prepared.question, prepared.args.keys)),
         )
     }
 
-    pub(super) async fn prepare_recall_question(
-        &self,
-        args: RecallArgs,
-        asked_by: Option<EntityId>,
-    ) -> Result<Prepared, Halt> {
-        // **Whether this read takes a whole kind**, judged on the call as it was sent,
-        // before a view fills anything in.
-        let a_whole_read = crate::teaching::is_a_whole_read(&args);
+    pub(super) async fn prepare_recall_question(&self, args: RecallArgs) -> Result<Prepared, Halt> {
         // **A view fills the call in before anything reads it.** What the view
         // says is what this call asks; what the caller sent beside it wins, so
         // a view is a starting point rather than a cage. **Done before
@@ -202,9 +192,6 @@ impl Jojobot {
         // link. Read once, here, so the ranking stays a function of what it is
         // handed.
         let keys = graph::reference_keys(&self.reads.declared_types());
-        let history_most = args
-            .history_most
-            .map_or(graph::WRITES_SHOWN, |most| most as usize);
         // **Two words and nothing between them**, so a typo is refused rather
         // than read as "every record".
         let wanted_status = match args.status.as_deref().map(str::trim) {
@@ -218,11 +205,12 @@ impl Jojobot {
                 )));
             }
         };
-        if args.limit == Some(0) {
-            return Err(invalid(
-                "limit must be at least 1: it is the size of a page, and a page of nothing \
-                 reads nothing — leave it out to read whatever fits",
-            ));
+        let parts = [("limit", args.limit), ("history_most", args.history_most)];
+        if let Some((sent, _)) = parts.into_iter().find(|(_, most)| *most == Some(0)) {
+            return Err(invalid(format!(
+                "{sent} must be at least 1: it is the size of a page, and a page of nothing \
+                 reads nothing — leave it out to read whatever fits"
+            )));
         }
         // **A charter IS the page**, so asking for one asks the walk for prose
         // whether or not the caller wanted it under that name. What the caller
@@ -302,8 +290,8 @@ impl Jojobot {
             subject = Some(named.clone());
         }
         let kinds = self.reads.kind_set();
-        let mut question = view_run::Question::new(
-            graph::Selection {
+        let mut query = graph::GraphQuery {
+            select: graph::Selection {
                 subject,
                 kind: args
                     .kind
@@ -329,28 +317,16 @@ impl Jojobot {
                 },
                 order,
                 near,
-                asked_by,
                 owed: view.overdue,
                 ready: view.ready.is_some(),
                 unreviewed: args.unreviewed == Some(true),
                 roots: args.roots == Some(true),
-                ..Default::default()
             },
             include,
             follow,
-            trace.map(|of| graph::History {
-                of,
-                most: history_most,
-            }),
-        );
-        let query = &mut question.query;
-        // **A bot's `working_on` is read through the one gate before the walk**, and
-        // left out of what the walk reads for a bot whose session is gone, so a
-        // filter, an order and the objects all see the same bot.
-        let stale_working_on = self.stale_working_on_bots().await;
-        query.masked = super::working_on::masked_working_on(&stale_working_on);
-        fill_subject(query, built_on_address.as_ref())?;
-        let select = &query.select;
+            history: trace,
+        };
+        fill_subject(&mut query, built_on_address.as_ref())?;
 
         // **A view that narrows nothing is refused by name.** The call chose
         // nothing beside it either, so the whole store is what it asks for. The
@@ -359,34 +335,30 @@ impl Jojobot {
         // the keys that would narrow it. Checked after the address fill above, so
         // a view traced by a record's address is not refused.
         if let Some(named) = &args.view
-            && select.narrows_nothing()
+            && query.select.narrows_nothing()
         {
             return Err(query_error(MemoryError::ViewNarrowsNothing {
                 view: view_handle(named).to_string(),
             }));
         }
 
-        question.asks = view_run::Asks {
-            backing: args.backing.unwrap_or(false),
-            overdue: as_of,
-            measure_from: (view.overdue && as_of.is_some()).then_some(today),
-            ready: view.ready.map(|ask| view_run::Readiness {
-                ask,
-                named: select.subject.clone(),
-            }),
-            unreviewed: select.unreviewed,
+        let question = Question {
+            query,
+            passes: Passes {
+                owed_on: as_of,
+                ready: view.ready,
+                unreviewed: args.unreviewed == Some(true),
+            },
+            late_from: (view.overdue && as_of.is_some()).then_some(today),
         };
         Ok(Prepared {
             args,
             question,
-            a_whole_read,
             type_displaced,
             today,
             keys,
-            history_most,
             keys_from_view,
             built_on_address,
-            stale_working_on,
             where_is_the_views,
         })
     }
@@ -411,7 +383,7 @@ fn fill_subject(query: &mut graph::GraphQuery, built_on: Option<&FactAddress>) -
     // different mistake — two addresses on two different things — and
     // saying the caller "asked for" the first address's entity would be
     // inventing a subject nobody sent.
-    let record = match query.history.as_ref().map(|h| &h.of) {
+    let record = match &query.history {
         Some(Trace::Record(address)) => Some(address),
         _ => None,
     };

@@ -67,14 +67,21 @@ fn runs_of(state: &State, bot: &ObjectId) -> Result<Vec<Run>, SessionError> {
 }
 
 /// **The board of a bot as a boot finds it**, decided over the State and written nowhere:
-/// every run quiet past the limit reads as abandoned.
+/// every run quiet past the limit reads as abandoned, and what a run says is read as a reader is
+/// served it.
 pub fn find(
     state: &State,
+    claims: &crate::log::claims::State,
     bot: &ObjectId,
     now: Timestamp,
     today: Option<Date>,
 ) -> Result<Board, SessionError> {
-    Ok(Board::of(runs_of(state, bot)?, now, today))
+    let mut board = Board::of(runs_of(state, bot)?, now, today);
+    let stopped = board.offerable.iter_mut().chain(&mut board.handover);
+    for run in board.live.iter_mut().chain(stopped) {
+        crate::session::mention::rendered_run(claims, run);
+    }
+    Ok(board)
 }
 
 #[cfg(test)]

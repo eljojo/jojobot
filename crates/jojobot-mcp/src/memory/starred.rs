@@ -3,7 +3,6 @@
 //! edit alike, so nothing here asks about seats.
 
 use super::*;
-use jojobot_domain::memory::seats;
 
 /// **What a record is told when it lands beside three or more unstars and
 /// stands for nothing.** An unstarred rule is kept but no longer rides the boot,
@@ -18,19 +17,6 @@ pub(crate) const UNSTARS_WITHOUT_A_SUMMARY: &str = "The rules you unstarred this
 const UNSTARS_BEFORE_TEACHING: usize = 3;
 
 impl Jojobot {
-    /// **Count this write if it unstarred a rule, and say whether it did**: a bot's
-    /// own claim that was starred and no longer is. `was_starred` is read before the
-    /// write; the claim's fields after it say whether the star is still there.
-    pub(crate) fn note_unstarred(&self, fact: &Fact, was_starred: bool, sid: &str) -> bool {
-        let unstarred = was_starred
-            && fact.subject.kind() == Some(EntityKind::BOT)
-            && !seats::is_starred(&fact.fields);
-        if unstarred {
-            self.registry.note_unstar(sid, fact.subject.as_str());
-        }
-        unstarred
-    }
-
     /// **Teach, on the receipt of a record that is not itself an unstar, that
     /// the rules this session unstarred are not reachable from it.** Only for a
     /// bot's own record that stands for nothing, once the session has unstarred

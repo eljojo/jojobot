@@ -144,7 +144,6 @@ setters!(NewFactSetters for NewFact {
     with_sets => sets: BTreeSet<String>,
     with_derived => derived: BTreeSet<String>,
     with_verb_labels => verb_labels: BTreeSet<String>,
-    with_also_written => also_written: Vec<NewFact>,
     with_needs_override => needs_override: Option<Override>,
 });
 
@@ -222,7 +221,6 @@ setters!(FactPatchSetters for FactPatch {
     with_sets => sets: BTreeSet<String>,
     with_derived => derived: BTreeSet<String>,
     with_expected_revision => expected_revision: Option<usize>,
-    with_must_back => must_back: BTreeSet<String>,
     with_needs_override => needs_override: Option<Override>,
 });
 

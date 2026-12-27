@@ -235,6 +235,9 @@ impl Jojobot {
                 ),
             ));
         }
+        if !written.is_empty() && !finishes_parts(verb, &written) {
+            return Begun::Refused(unfinished_by_former_writer(verb));
+        }
         let request = Request {
             bot: caller.bot,
             id,
@@ -328,22 +331,6 @@ impl Jojobot {
     }
 }
 
-impl Jojobot {
-    /// The thing under `id` as it stands now, read from what this process holds.
-    /// A call that finishes a write an earlier call began builds its answer from
-    /// it.
-    pub(crate) async fn entity_now(
-        &self,
-        id: &jojobot_domain::memory::EntityId,
-    ) -> Option<jojobot_domain::memory::Entity> {
-        self.reads
-            .list_entities(None)
-            .ok()?
-            .into_iter()
-            .find(|entity| &entity.id == id)
-    }
-}
-
 /// **The receipt of a finished write reads as the write, not as the call that
 /// finished it**: the marks of [`resumed_layers`] are taken off before it is
 /// stored, and a repeat adds its own.
@@ -391,23 +378,31 @@ fn drop_key(body: &mut Value) -> bool {
         .is_some()
 }
 
-/// **The answer to a call whose id holds parts the former writer left.** A claim, its
-/// schedule and its taking off of the due moment now commit in one append, so no part
-/// of them is finished by a later call. `None` when the id holds none of `parts`.
-pub(crate) fn unfinished_by_former_writer(verb: &str, parts: &[&str]) -> Option<crate::Answer> {
-    parts
-        .iter()
-        .any(|part| jojobot_domain::request::recorded(part).is_some())
-        .then(|| {
-            crate::caller::handle_declined(
-                verb,
-                crate::answer::WayForward::person(
-                    "This request_id holds a write the former writer began in parts and did not \
-                     finish. Read the thing back to see which parts landed, then send only what \
-                     is missing under a new request_id.",
-                ),
-            )
-        })
+/// The verbs that still write in parts, which the same call sent again finishes. A capture of many
+/// claims is one of them by the name of its part.
+const IN_PARTS: [&str; 5] = [
+    "archive_entity",
+    "post_message",
+    "put_document",
+    "rename_entity",
+    "set_charter",
+];
+
+fn finishes_parts(verb: &str, written: &[jojobot_domain::request::PartRow]) -> bool {
+    IN_PARTS.contains(&verb) || written.iter().all(|row| row.part.starts_with("chunk-"))
+}
+
+/// **The answer to a call whose id holds parts a former build left.** What was written in parts is
+/// one save now, so no later call finishes them.
+fn unfinished_by_former_writer(verb: &str) -> crate::Answer {
+    handle_declined(
+        verb,
+        WayForward::person(
+            "This request_id holds a write the former writer began in parts and did not finish. \
+             Read the thing back to see which parts landed, then send only what is missing under \
+             a new request_id.",
+        ),
+    )
 }
 
 /// **The marks of an answer built by a call that skipped parts an earlier call

@@ -3,21 +3,22 @@
 //! Position is not readiness: a list never skips a blocked entry or promotes a
 //! ready one, and ticking an entry says the list item is done and not that the
 //! work is. So the entry shows the work's own state next to it, read from the
-//! work each time and stored nowhere. The verdict is [`ready::verdicts_of`], the
+//! work each time and stored nowhere. The verdict is [`ready::verdict_of`], the
 //! one question the ready view asks, so the two cannot part.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::memory::ready;
-use jojobot_domain::memory::readiness::Blocker;
+use jojobot_domain::log::claims::{Moment, Thing};
+use jojobot_domain::memory::{entries, readiness::Blocker};
 
 /// **One piece of work as a linked entry shows it.**
 pub(crate) struct Linked {
     handle: EntityId,
     status: Option<String>,
     owner: Option<String>,
-    verdict: ready::Verdict,
+    blockers: Vec<Blocker>,
     /// Whether its status means done, archived or not. The verdict never says
     /// finished for archived work, so this is read from the status itself.
     status_finished: bool,
@@ -27,7 +28,6 @@ impl Linked {
     /// **Whether the work is still to be done**: neither finished nor archived.
     pub(crate) fn is_open(&self) -> bool {
         !self
-            .verdict
             .blockers
             .iter()
             .any(|blocker| matches!(blocker, Blocker::Finished | Blocker::Archived))
@@ -40,7 +40,6 @@ impl Linked {
     pub(crate) fn left_the_bundle(&self) -> bool {
         !self.status_finished
             && self
-                .verdict
                 .blockers
                 .iter()
                 .any(|blocker| matches!(blocker, Blocker::Archived))
@@ -62,7 +61,7 @@ impl Linked {
         if let Some(owner) = &self.owner {
             block["owner"] = owner.as_str().into();
         }
-        ready::render(&mut block, &self.verdict);
+        ready::render(&mut block, &self.blockers, ready::BLOCKED_BY_ROOM);
         block
     }
 
@@ -132,83 +131,51 @@ impl Progress {
     }
 }
 
-impl Jojobot {
-    /// **One row for each list standing directly under `bundle` whose entries link
-    /// work**, by handle. An archived list is no part of the bundle, and a list
-    /// that links no work has no row. Each row counts with the two calls the read
-    /// of the list makes, [`entries::counted_links`] and [`Progress::of`], so the
-    /// two cannot part. **A read that fails is an error** (rule 130): a bundle that
-    /// dropped the list it could not read would read further along than it is.
-    pub(crate) async fn progress_rows(
-        &self,
-        bundle: &EntityId,
-    ) -> Result<Vec<serde_json::Value>, MemoryError> {
-        let lists = self.reads.list_entities(Some(EntityKind::LIST))?;
-        let mut under: Vec<&Entity> = jojobot_domain::memory::children_in(&lists, bundle)
-            .into_iter()
-            .filter(|list| list.archived.is_none())
-            .collect();
-        under.sort_by(|a, b| a.id.cmp(&b.id));
-        let mut rows = Vec::new();
-        for list in under {
-            let (held, setting) = self.list_as_held(&list.id).await?;
-            let counted = jojobot_domain::memory::entries::counted_links(&held, setting);
-            let linked = self.linked_state(&counted).await?;
-            if let Some(progress) = Progress::of(&counted, &linked) {
-                rows.push(progress.as_row(&list.id));
-            }
+/// **One row for each list standing directly under a piece of work whose entries link
+/// work**, by handle. A list that links no work has no row. **A read that fails is an error**
+/// (rule 130): a bundle that dropped the list it could not read would read further along
+/// than it is.
+pub(crate) fn progress_under(bundle: &Thing<'_>) -> Result<Vec<serde_json::Value>, MemoryError> {
+    let mut rows = Vec::new();
+    for list in bundle.children(EntityKind::LIST) {
+        if list.row.archived.is_some() {
+            continue;
         }
-        Ok(rows)
+        let setting = entries::Setting::of(&list.fields()?);
+        let links = entries::counted_links(&list.claims()?, setting);
+        let progress = Progress::of(&links, &linked_in(bundle.now, &links)?);
+        rows.extend(progress.map(|progress| progress.as_row(&list.row.id)));
     }
+    Ok(rows)
+}
 
-    /// **The state of each piece of work among `handles`**, by handle. A handle
-    /// that is not a piece of work or a project (a person, a place) has no state
-    /// and is left out. **A read that fails is an error**, never a handle left
-    /// out: a list that dropped the work it could not read would count the rest
-    /// as the whole and read further along than it is.
-    pub(crate) async fn linked_state(
-        &self,
-        handles: &BTreeSet<EntityId>,
-    ) -> Result<BTreeMap<EntityId, Linked>, MemoryError> {
-        let mut found = Vec::new();
-        for handle in handles {
-            if !matches!(handle.kind(), Some(EntityKind::WORK | EntityKind::PROJECT)) {
-                continue;
-            }
-            if let Some(entity) = self.reads.at(|state| state.entity(handle))? {
-                let fields = self.reads.fields(&entity.id)?;
-                found.push((entity, fields));
-            }
-        }
-        let asked: Vec<ready::Asked<'_>> = found
-            .iter()
-            .map(|(entity, fields)| ready::Asked {
-                kind: entity.kind.as_token(),
-                fields,
-                archived: entity.archived.is_some(),
-            })
-            .collect();
-        let verdicts = ready::verdicts_of(&self.reads, &asked).await?;
-        let instance = self.instance_fields().await?;
-        Ok(found
-            .iter()
-            .zip(verdicts)
-            .map(|((entity, fields), verdict)| {
-                (
-                    entity.id.clone(),
-                    Linked {
-                        handle: entity.id.clone(),
-                        status: fields.get("status").cloned(),
-                        owner: fields.get("owner").cloned(),
-                        verdict,
-                        status_finished: jojobot_domain::memory::completion::is_met(
-                            entity.kind.as_token(),
-                            fields,
-                            &instance,
-                        ),
-                    },
-                )
-            })
-            .collect())
+/// **The state of each piece of work among `handles`**, by handle. A handle that is not a
+/// piece of work or a project has no state and is left out. **A read that fails is an
+/// error**, never a handle left out: the rest would then count as the whole.
+pub(crate) fn linked_in(
+    now: &Moment,
+    handles: &BTreeSet<EntityId>,
+) -> Result<BTreeMap<EntityId, Linked>, MemoryError> {
+    let mut linked = BTreeMap::new();
+    let work =
+        |handle: &&EntityId| matches!(handle.kind(), Some(EntityKind::WORK | EntityKind::PROJECT));
+    for handle in handles.iter().filter(work) {
+        let Some(thing) = now.found(handle)? else {
+            continue;
+        };
+        let (kind, fields) = (thing.row.kind.as_token(), thing.fields()?);
+        let state = Linked {
+            handle: thing.row.id.clone(),
+            status: fields.get("status").cloned(),
+            owner: fields.get("owner").cloned(),
+            blockers: thing.blockers(&fields)?,
+            status_finished: jojobot_domain::memory::completion::is_met(
+                kind,
+                &fields,
+                now.instance()?,
+            ),
+        };
+        linked.insert(thing.row.id, state);
     }
+    Ok(linked)
 }

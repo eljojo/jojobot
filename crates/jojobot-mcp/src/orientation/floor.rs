@@ -258,40 +258,26 @@ pub(super) mod tests {
     use serde_json::json;
 
     use jojobot_domain::actor::Actor;
-    use jojobot_domain::log::claims::{
-        self, BootFloor, CaptureRequest, ClaimEvent, ClaimSize, Measures, Route, State, job,
-    };
+    use jojobot_domain::log::claims::{self, BootFloor, ClaimEvent, State, job};
     use jojobot_domain::memory::rules_in_force;
 
     fn capture_plan(
         state: &State,
         new: &NewFact,
         caller: &EntityId,
-        stamp: Option<jiff::Timestamp>,
+        at: Option<jiff::Timestamp>,
     ) -> Result<Vec<ClaimEvent>, MemoryError> {
-        let fact = new.clone().with_subject(
-            state
-                .canonical_handle(new.subject.as_str())
-                .unwrap_or_else(|| new.subject.clone()),
+        let (by, now) = (
+            Actor::Bot(caller.clone()),
+            at.unwrap_or(jiff::Timestamp::UNIX_EPOCH),
         );
-        let new = &fact;
-        let task = claims::capture_write::jobless_job(&Actor::Bot(caller.clone()));
-        let declared = state.declared_types();
-        let mut request = CaptureRequest::of_fact(
-            new,
-            job::fresh_record(),
-            Route::Verb,
-            (task.door)(state, &declared, new)?,
-        );
-        request.door.measures = Measures {
-            claim: Some(ClaimSize {
-                size: 0,
-                room: usize::MAX,
-                row: None,
-            }),
-        };
-        request.draft.moment = stamp;
-        claims::prepare(state, &declared, &request).map_err(|refused| refused.error(state))
+        let mut events = claims::tried(state, by, now, |turn| turn.capture(new.clone()))?;
+        for event in &mut events {
+            if let ClaimEvent::RecordCreated { claim, .. } = event {
+                claim.inserted_at = at;
+            }
+        }
+        Ok(events)
     }
 
     impl Jojobot {
@@ -404,14 +390,12 @@ pub(super) mod tests {
                 return Some(error);
             }
             self.boot_events(caller, &address.home, reads, |state| {
-                let request = claims::patch_write::request_of(
-                    address,
-                    patch.clone(),
-                    caller,
-                    Default::default(),
-                );
-                claims::prepare_patch(state, &state.declared_types(), &request)
-                    .map_err(|refused| refused.error(state))
+                claims::tried(
+                    state,
+                    Actor::Bot(caller.clone()),
+                    self.clock().now(),
+                    |turn| turn.edit(address, patch.clone()),
+                )
             })
             .0
         }

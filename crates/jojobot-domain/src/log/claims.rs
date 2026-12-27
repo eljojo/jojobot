@@ -1752,8 +1752,6 @@ impl State {
         &'a self,
         subject: &'a ObjectId,
     ) -> impl Iterator<Item = (&'a KeyId, &'a SharedList<Write>)> {
-        #[cfg(any(test, feature = "testing"))]
-        State::note_read_walk(0);
         self.streams
             .range((subject.clone(), KeyId(String::new()))..)
             // Counted where a stream is first looked at, before any filter, so
@@ -1768,8 +1766,6 @@ impl State {
 
     /// The writes of one key of a subject, as [`Self::key_writes`] reads them.
     fn key_writes_of(&self, subject: &ObjectId, key: &KeyId) -> Vec<KeyWrite> {
-        #[cfg(any(test, feature = "testing"))]
-        State::note_read_walk(0);
         let mut out = Vec::new();
         if let Some(stream) = self
             .streams
@@ -2043,30 +2039,29 @@ mod lease;
 pub mod lease_home;
 #[cfg(test)]
 mod lease_tests;
-pub mod patch_write;
+mod moment;
 mod prepare;
 mod reads;
 mod reads_handle;
 mod writes_handle;
+pub use moment::{Dropped, LeftOut, Moment, Passes, Picked, Reached, Thing, Unlicensed};
 pub use reads::Written;
 pub(crate) use reads_handle::stored_chain_in;
 pub use reads_handle::{ClaimHeld, EntityHeld, ReadGate, Reads};
-pub use writes_handle::{
-    ChunkPatch, ClearDue, CompanionOutcome, CompanionOutcomes, Companions, ReviewMark, Serial,
-    WithCompanions, Writes,
-};
+#[cfg(any(test, feature = "testing"))]
+pub use writes_handle::tried;
+pub use writes_handle::{Refuses, Serial, Writes};
 mod rules;
 mod stored;
+pub mod turn;
 pub use stored::is_unreadable_token;
 pub mod supplied;
 pub mod type_change;
 pub use indexes::Located;
 pub use prepare::{
-    Admitted, BootFloor, BootSize, CaptureRequest, ClaimSize, Door, Draft, Measures, MergePlan,
-    MergeRequest, PURPOSE_FILING_MAX, PatchRequest, Refusal, RenameInputs, RenameRequest, Route,
-    merge_staged_events, prepare, prepare_account_after_edit, prepare_merge, prepare_patch,
-    prepare_patch_sized, prepare_rename, refuses_boot, retraction_account, server_written_error,
-    server_written_key, widest_stamp,
+    Admitted, BootFloor, BootSize, ClaimSize, MergePlan, MergeRequest, PURPOSE_FILING_MAX,
+    RenameInputs, RenameRequest, merge_staged_events, prepare_merge, prepare_rename, refuses_boot,
+    server_written_error, server_written_key, widest_stamp,
 };
 pub use rules::HeldRecord;
 

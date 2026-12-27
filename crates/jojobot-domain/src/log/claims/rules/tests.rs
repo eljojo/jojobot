@@ -131,8 +131,6 @@ fn prepared(before: &[ClaimEvent], record: &str, at: &str) -> Vec<ClaimEvent> {
         Route::Verb,
         Door {
             actor: Actor::Operator,
-            owned_keys: BTreeSet::new(),
-            owner_revoked: false,
             measures: Measures {
                 claim: Some(ClaimSize {
                     size: 1,

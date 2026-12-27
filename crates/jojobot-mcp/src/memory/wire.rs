@@ -210,11 +210,7 @@ pub(crate) fn listed_json(
     // attention saying nothing, and absence must not read as staleness.
     if fact.is_stale(as_of) {
         rendered["stale"] = serde_json::json!(true);
-        rendered["stale_note"] = serde_json::json!(
-            "this reading is past the day its writer said it stays good. It is not false — it is \
-             unverified, and NOTHING IS COMING TO CHECK IT: no sweep and no reminder. Confirm it \
-             before acting on it"
-        );
+        rendered["stale_note"] = STALE.into();
     }
     // **Only when there is more than one, and only when the count was read at
     // all.** A claim written once is silent here, exactly as an unstale claim
@@ -297,17 +293,6 @@ pub(crate) fn prose_note(count: usize) -> serde_json::Value {
     })
 }
 
-/// **The line an answer carries once when the memory could not say whether some
-/// pages hold prose.** Those pages are not in the count of `prose_left_out`:
-/// whether they have prose is not known.
-pub(crate) fn prose_unread_note(handles: &std::collections::BTreeSet<String>) -> serde_json::Value {
-    serde_json::json!({
-        "handles": handles,
-        "how_to_ask": "the store could not say whether these pages hold prose; ask again, or \
-                       recall each with prose: true",
-    })
-}
-
 /// What one selected root (including its kept walk) would leave out.
 /// A page adds the accounts of exactly the rows that fit. No private
 /// metadata contributes to the space charged for the reader's words.
@@ -317,7 +302,6 @@ pub(crate) struct Omissions {
     pub named: Vec<String>,
     pub keys: std::collections::BTreeSet<String>,
     pub prose: usize,
-    pub unread: std::collections::BTreeSet<String>,
 }
 
 impl Omissions {
@@ -337,7 +321,6 @@ impl Omissions {
         self.details += other.details;
         self.prose += other.prose;
         self.keys.extend(other.keys.iter().cloned());
-        self.unread.extend(other.unread.iter().cloned());
         self.named.extend(
             other
                 .named
@@ -347,7 +330,7 @@ impl Omissions {
         );
     }
 
-    fn notes(&self) -> [(&'static str, Option<serde_json::Value>); 4] {
+    fn notes(&self) -> [(&'static str, Option<serde_json::Value>); 3] {
         [
             (
                 "records_narrowed",
@@ -360,10 +343,6 @@ impl Omissions {
             (
                 "prose_left_out",
                 (self.prose > 0).then(|| prose_note(self.prose)),
-            ),
-            (
-                "prose_unread",
-                (!self.unread.is_empty()).then(|| prose_unread_note(&self.unread)),
             ),
         ]
     }
@@ -387,86 +366,6 @@ impl<'a> std::iter::Sum<&'a Self> for Omissions {
             total
         })
     }
-}
-
-/// **The receipt for a record somebody just wrote**: the same record with the
-/// prose and the keys they sent replaced by what they do not have.
-///
-/// **What the read-back proved is untouched.** The store is still read before
-/// a write is called a success, so a claim that did not survive storage is an
-/// error rather than a success with mangled bytes. The proof happens
-/// server-side; shipping the evidence to the author of the claim is what stops
-/// here.
-///
-/// **Everything jojobot decided stays.** The address, without which the record
-/// cannot be edited. The subject as it was qualified. The date, the provenance
-/// and the standing — a caller that named none of those learns here what was
-/// recorded, which is not an echo but the only way it finds out.
-pub(crate) fn fact_receipt_json(
-    kinds: &jojobot_domain::memory::kinds::KindSet,
-    fact: &Fact,
-    as_of: jiff::civil::Date,
-    single_receipt: bool,
-    layers: &mut Vec<crate::answer::compose::Layer>,
-) -> serde_json::Value {
-    const HOW: &str = "you wrote this claim. recall the subject to read it back, with its \
-                       records and their addresses.";
-    // **A write does not check its own claim's history.** The count belongs to
-    // reading a claim, not to writing one — the caller that just wrote it
-    // already knows whether it was a correction, and recall is where the
-    // signal lives.
-    let mut body = fact_json(fact, as_of, None);
-    if single_receipt {
-        let mentions = jojobot_domain::memory::mention::served_names(
-            kinds,
-            &fact.content,
-            fact.details.as_deref(),
-        );
-        if !mentions.is_empty() {
-            body["derived"] = serde_json::json!({"mentions": mentions});
-        }
-    }
-    elide_prose(&mut body, "content", &fact.content, HOW);
-    if let Some(details) = &fact.details {
-        elide_prose(&mut body, "details", details, HOW);
-    }
-    if let Some(fields) = body.as_object_mut() {
-        // **A count rather than the keys.** The keys and their values are what
-        // the caller sent; how many landed is what says the write took them.
-        fields.insert("fields".into(), serde_json::Value::Null);
-        fields.insert("fields_elided".into(), true.into());
-        // **Each count is the keys held in that bag, counted on its own.** A key is
-        // a setting when the claim holds it and names it in `sets`, and an own field
-        // when it holds it and does not. Neither count is the other taken away from
-        // the total, so a `sets` naming a key the claim no longer holds can neither
-        // panic here nor count a key that is not there.
-        let set_count = fact
-            .fields
-            .keys()
-            .filter(|key| fact.sets.contains(*key))
-            .count();
-        let own_count = fact
-            .fields
-            .keys()
-            .filter(|key| !fact.sets.contains(*key))
-            .count();
-        fields.insert("fields_count".into(), own_count.into());
-        // The same count for what the record set on its thing, only when it set
-        // something, as `sets` itself is.
-        if set_count > 0 {
-            fields.insert("sets".into(), serde_json::Value::Null);
-            fields.insert("sets_elided".into(), true.into());
-            fields.insert("sets_count".into(), set_count.into());
-        }
-    }
-    if single_receipt {
-        for name in ["how_to_read", "stale_note"] {
-            if let Some(note) = body.as_object_mut().expect("a claim receipt").remove(name) {
-                layers.push(crate::answer::receipt_note(name, note));
-            }
-        }
-    }
-    body
 }
 
 /// A handle the reader can act on **and** understand: the id, the kind, and the
@@ -750,9 +649,7 @@ pub(crate) fn settling_receipt_json(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::with_args;
     use jojobot_domain::testing::*;
-    use serde_json::json;
 
     /// **A rule a stored type holds reads back as it was declared**, and a type with
     /// none says nothing about one.
@@ -762,49 +659,6 @@ mod tests {
         assert!(plain["must"].is_null(), "{plain}");
         let held = declared_type_json(&DeclaredType::new("pet", Vec::new()).with_must("owner"));
         assert_eq!(held["must"], "owner", "{held}");
-    }
-
-    /// 🚨 **A receipt never takes the number of settings from the number of
-    /// keys.** A claim whose `sets` names keys it no longer holds, which an
-    /// edit that cleared a setting once answered with, panicked the server on a
-    /// subtraction. The counts are the keys held in each bag, by membership, so
-    /// the answer is the same whatever a stale `sets` names.
-    ///
-    /// **Both halves**: the keys the claim holds are counted where they belong, and
-    /// the keys it does not hold are counted nowhere.
-    #[tokio::test]
-    async fn a_receipt_counts_the_bags_by_membership_when_sets_names_a_key_that_is_gone() {
-        use crate::memory::testing::{capture_args, capture_ok};
-        let (jojobot, served) = crate::harness::handler_staged();
-        capture_ok(
-            &jojobot,
-            with_args(
-                capture_args("person:alpha", "at the party"),
-                json!({"fields": {"mood": "x"},"sets": {"hat": "red"}}),
-            ),
-        )
-        .await;
-        let mut fact = served
-            .reads
-            .recall(&EntityId::person("person:alpha"))
-            .expect("recall")
-            .pop()
-            .expect("the claim");
-        assert_eq!(fact.sets.len(), 1, "{fact:?}");
-        // The state a stale answer had: a setting gone from the fields and still
-        // named in `sets`, and a key that was never there.
-        fact.fields.remove("hat");
-        fact.sets.insert("ghost".to_string());
-        let day = jiff::civil::date(2026, 10, 11);
-        let kinds = jojobot_domain::memory::kinds::KindSet::shipped();
-        let receipt = fact_receipt_json(&kinds, &fact, day, false, &mut Vec::new());
-        assert_eq!(receipt["fields_count"], 1, "{receipt}");
-        assert!(receipt.get("sets_count").is_none(), "{receipt}");
-        // …and one that does hold a setting counts it.
-        fact.fields.insert("hat".to_string(), "red".to_string());
-        let held = fact_receipt_json(&kinds, &fact, day, false, &mut Vec::new());
-        assert_eq!(held["fields_count"], 1, "{held}");
-        assert_eq!(held["sets_count"], 1, "{held}");
     }
 
     /// **The response vocabulary, whole.** Every kind renders its schema.org
@@ -1041,3 +895,8 @@ mod tests {
         assert!(served["fields"].get("recorded_by").is_none());
     }
 }
+
+/// What a reading past its day tells its reader.
+pub(crate) const STALE: &str = "this reading is past the day its writer said it stays good. It is \
+    not false — it is unverified, and NOTHING IS COMING TO CHECK IT: no sweep and no reminder. \
+    Confirm it before acting on it";

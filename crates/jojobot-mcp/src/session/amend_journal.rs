@@ -4,6 +4,8 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::*;
+use crate::changed::{Changed, WORDS};
+use jojobot_domain::log::claims::turn::{Refused, Told, Turn};
 
 /// Arguments to `amend_journal`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -50,91 +52,36 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<AmendJournalArgs>,
     ) -> Result<Answer, McpError> {
-        let gate = self.registry.gate(&self.gate_key(Some(&args.sid)));
-        let _serialized = gate.lock().await;
         let caller = match self.identified(Some(&args.sid)) {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
-        if let Some(card) = caller.card.as_ref()
-            && let Err(refused) = self.end_a_lapsed_window(card).await
-        {
-            return Ok(refused);
-        }
         // **No lazy begin here, deliberately.** There is nothing to amend in a
-        // session that has not been written yet, and minting a card to hold a
-        // correction would be a card created by the one verb whose whole job is
-        // to add nothing. A handle with no card behind it is told exactly that,
-        // rather than "no such session" — the handle is real, the run simply has
-        // not started writing.
-        let Some(session) = caller.card.clone() else {
+        // session that has not been written yet, and the handle is told exactly that
+        // rather than "no such session": it is real, the run simply has not started writing.
+        if caller.card.is_none() {
             return Ok(session_nothing_to_amend());
-        };
-        // The guard exists to be held across the amend, not merely taken.
-        let _ = &_serialized;
-        // **The newest entry as it stands, read before the rewrite**, so the
-        // receipt can name its size on each side.
-        let before = newest_entry(self.run_of_card(&session).ok());
-        let text = args.entry.clone();
-        let amended = async {
-            let amended = self
-                .session_log
-                .amend_last(&self.run_for_card(&session), text, self.clock().now())
-                .await?;
-            self.run_of_card(&session)?
-                .entries
-                .into_iter()
-                .find(|held| held.id == amended)
-                .ok_or_else(|| SessionError::Unreadable {
-                    what: "the entry just amended".into(),
-                })
-        };
-        match amended.await {
-            Ok(entry) => {
-                // **An amend is a write, and a write renews the caller's claim**,
-                // as the beat it corrects does.
-                self.renew_role_claims(&caller.bot, caller.sid.as_str(), self.clock().now())
-                    .await;
-                let body = serde_json::json!({
-                    "session": session.as_str(),
-                    "entry": entry_receipt_json(&entry),
-                });
-                let changed = match before {
-                    Some(before) => crate::changed::Changed::text(
-                        session.as_str(),
-                        crate::changed::WORDS,
-                        Some(entry.id.as_str()),
-                        Some(before.as_str()),
-                        Some(entry.text.as_str()),
-                    ),
-                    None => crate::changed::Changed::not_read(),
-                };
-                let mut layers = changed.layers();
-                if self
-                    .untaught(crate::teaching::SESSION_ID_DOMAIN, &caller)
-                    .await
-                {
-                    layers.push(crate::teaching::session_id_layer(
-                        caller.sid.as_str(),
-                        session.as_str(),
-                    ));
-                }
-                Ok(crate::memory::receipt::composed_receipt(body, layers))
-            }
-            Err(e) => session_declined(e, caller.sid.as_str()),
         }
+        let amend =
+            move |turn: &mut Turn<'_>| Ok::<_, Refused>((turn.amend(&args.entry)?, String::new()));
+        let Told {
+            before,
+            after,
+            entry,
+        } = match self.in_the_run(&caller, amend).await {
+            Ok(told) => told,
+            Err(refused) => return self.run_declined("amend_journal", refused, &caller),
+        };
+        let (session, said) = (after.id.0.as_str(), entry.text.as_str());
+        let before =
+            before.and_then(|run| run.entries.into_iter().find(|held| held.id == entry.id));
+        let body = serde_json::json!({ "session": session, "entry": entry_receipt_json(&entry) });
+        let was = before.as_ref().map(|held| held.text.as_str());
+        let changed = Changed::text(session, WORDS, Some(entry.id.as_str()), was, Some(said));
+        let mut layers = changed.layers();
+        layers.extend(self.run_and_key(&caller, session).await);
+        Ok(crate::memory::receipt::composed_receipt(body, layers))
     }
-}
-
-/// **The words of the newest entry the session wrote itself**, the one an amend
-/// rewrites, or nothing when the record could not be read or holds none.
-fn newest_entry(read: Option<Run>) -> Option<String> {
-    read?
-        .entries
-        .iter()
-        .rev()
-        .find(|entry| !entry.is_auto())
-        .map(|entry| entry.text.clone())
 }
 
 #[cfg(test)]

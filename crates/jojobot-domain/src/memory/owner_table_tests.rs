@@ -705,13 +705,11 @@ fn a_retraction_account_names_its_target_and_carries_the_reason_or_its_absence()
 }
 
 /// **The checks a new claim faces, in the order they are made.** One fault at
-/// a time names its own variant; two faults name the earlier. Records written
-/// beside the claim are refused first, then the subject, the content, the edge,
-/// the span, the fields, and last the source an observation owes.
+/// a time names its own variant; two faults name the earlier. The subject
+/// is first, then the content, the edge, the span, the fields, and last the source an
+/// observation owes.
 #[test]
 fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
-    let mut beside = claim("keeps the ledger");
-    beside.also_written = vec![claim("another")];
     let session = build_new_fact(who("session:alpha"), "keeps the ledger", day(0));
     let blank = claim("   ");
     let two_lines = claim("one\ntwo");
@@ -742,19 +740,14 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     span_then_fields
         .fields
         .insert(RETRACTS.into(), "person:milhouse#f1".into());
-    let mut beside_then_content = claim("   ");
-    beside_then_content.also_written = vec![claim("another")];
     // The adjacent pair the table lacked: a bad edge before an orphan span end. They
     // refuse as different variants, so the table tells them apart. Content before
     // the span follows from content before the edge and the edge before the span.
     let mut edge_then_span = claim("keeps the ledger");
     edge_then_span.edge = Some(Edge::new(EdgeShape::Location, who("person:homer")));
     edge_then_span.attributes.happened_through = Some(day(2));
-    // The two adjacent pairs of different variants no other row holds: records
-    // written beside the claim before the subject, and bad fields before the
-    // source an observation owes.
-    let mut beside_then_subject = build_new_fact(who("session:alpha"), "keeps the ledger", day(0));
-    beside_then_subject.also_written = vec![claim("another")];
+    // The adjacent pair of different variants no other row holds: bad fields before the source an
+    // observation owes.
     let mut fields_then_source = claim("keeps the ledger");
     fields_then_source
         .fields
@@ -762,9 +755,7 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     fields_then_source.provenance = Provenance::Observation;
     // The faults alone, to tell which clause decided a refusal of one variant.
     let (span_alone, fields_alone) = (orphan_end.clone(), reserved.clone());
-    let (beside_alone, content_alone) = (beside.clone(), blank.clone());
-    let (two_span_fields, two_beside_content) =
-        (span_then_fields.clone(), beside_then_content.clone());
+    let two_span_fields = span_then_fields.clone();
 
     #[derive(Debug)]
     enum Refused {
@@ -778,7 +769,6 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     let table = [
         (claim("keeps the ledger"), Refused::Nothing),
         (sourced, Refused::Nothing),
-        (beside, Refused::Fact),
         (session, Refused::Subject),
         (blank, Refused::Fact),
         (two_lines, Refused::Fact),
@@ -791,7 +781,6 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
         (content_then_edge, Refused::Fact),
         (edge_then_source, Refused::Edge),
         (span_then_fields, Refused::Fact),
-        (beside_then_subject, Refused::Fact),
         (fields_then_source, Refused::Fact),
         (edge_then_span, Refused::Edge),
     ];
@@ -810,10 +799,7 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     // **Faults of one variant are told apart by the refusal each makes alone**:
     // two faults must come back as the earlier clause's refusal, and that
     // refusal must differ from the later clause's, or the pair proves nothing.
-    for (both, earlier, later) in [
-        (two_span_fields, span_alone, fields_alone),
-        (two_beside_content, beside_alone, content_alone),
-    ] {
+    for (both, earlier, later) in [(two_span_fields, span_alone, fields_alone)] {
         let (first, second) = (validate_new_fact(&earlier), validate_new_fact(&later));
         assert!(first.is_err() && second.is_err() && first != second);
         assert_eq!(validate_new_fact(&both), first, "{both:?}");

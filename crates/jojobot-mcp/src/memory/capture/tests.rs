@@ -2676,8 +2676,8 @@ async fn a_bot_with_an_ageing_setting_ages_a_thought_on_that_value() {
 #[tokio::test]
 async fn a_bot_with_no_ageing_setting_ages_on_twenty_runs_and_not_before() {
     let (jojobot, bot, old_address) = a_full_room_of_one_old_thought(None).await;
-    // The bot's own run, which wrote the old thought, is the first of the twenty.
-    seed_runs(&jojobot, bot, 0, 18).await;
+    // The run that wrote the old thought began with it, and is not one of the twenty.
+    seed_runs(&jojobot, bot, 0, 19).await;
 
     let refused = a_second_thought(&jojobot, bot).await;
     assert_eq!(refused["status"], "blocked", "{refused}");
@@ -2692,7 +2692,7 @@ async fn a_bot_with_no_ageing_setting_ages_on_twenty_runs_and_not_before() {
     );
     assert_eq!(refused["ageing"]["default"], 20, "{refused}");
 
-    seed_runs(&jojobot, bot, 18, 1).await;
+    seed_runs(&jojobot, bot, 19, 1).await;
     let landed = a_second_thought(&jojobot, bot).await;
     assert_ne!(
         landed["status"], "blocked",

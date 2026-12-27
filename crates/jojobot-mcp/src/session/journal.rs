@@ -6,19 +6,11 @@
 pub(crate) mod descriptions;
 
 use super::*;
+use crate::answer::compose::Layer;
+use crate::changed::{Changed, ENTRY, FOCUS};
 use crate::memory::receipt::composed_receipt;
-
-/// **What a takeover found and did to the run holding the role.**
-pub(crate) struct HolderTakenOver {
-    /// The state the run was in when it was found.
-    pub(crate) was: SessionState,
-    /// Set when the run lost a role and could not be closed as displaced, so it is
-    /// still active.
-    pub(crate) left_open: bool,
-    pub(crate) released_roles: Vec<String>,
-    pub(crate) abandoned: bool,
-    pub(crate) write_unknown: bool,
-}
+use jojobot_domain::actor::Actor;
+use jojobot_domain::log::claims::turn::{Refused, Said, Told, Turn};
 
 /// Arguments to `journal`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -48,7 +40,7 @@ pub struct JournalArgs {
     pub(crate) working_on: Option<String>,
     #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(), " A session is bound to the bot that booted it; there is no way to write into another one."))]
     pub(crate) sid: String,
-    #[schemars(description = concat!(crate::arguments::clauses::request_id_clause!(), " The parts are the entry, the focus it moves and the thing you say you are working on. Landed parts are not written again and the rest are written."))]
+    #[schemars(description = crate::arguments::clauses::request_id_clause!())]
     // Read by the dispatch from the raw arguments, before the verb runs; the field
     // is here so the verb publishes the argument.
     #[allow(dead_code)]
@@ -69,406 +61,147 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<JournalArgs>,
     ) -> Result<Answer, McpError> {
-        let focus = args.focus.as_deref();
-        let gate = self.registry.gate(&self.gate_key(Some(&args.sid)));
-        let _serialized = gate.lock().await;
-        // Resolved inside the gate: a racing write may have materialized this
-        // session's card since, and beginning a second one is the fork the lock
-        // exists to prevent.
         let caller = match self.identified(Some(&args.sid)) {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
-        if let Some(card) = caller.card.as_ref()
-            && let Err(refused) = self.end_a_lapsed_window(card).await
-        {
-            return Ok(refused);
-        }
-        // **Screened here so the refusal is an ANSWER, and before anything is
-        // written.** A focus the record cannot carry is a caller mistake, and
-        // it reaches the store by two paths: the call that OPENS a session, and
-        // the one that moves the focus of a session already open. The first
-        // came back as a protocol error, which is a failure where the caller
-        // needs a next move (rule 68); the second came back as a partial answer
-        // saying jojobot's storage failed, which is not true of a bad argument
-        // (rule 130). One screen closes both, and it runs before the entry is
-        // appended, so nothing is written and the whole call can simply be sent
-        // again.
-        // **A blank focus is screened too**: the store refuses it after the entry
-        // is appended, and that was told as a fault of its own.
-        // **A blank one says what to do instead**: a client that fills every
-        // optional string with "" is told to leave the argument out.
-        if focus.map(str::trim).is_some_and(str::is_empty) {
+        let focus = args.focus.as_deref().map(str::trim);
+        if focus.is_some_and(str::is_empty) {
             return Ok(crate::caller::handle_declined(
                 caller.sid.as_str(),
                 "Nothing was written: a focus is empty. Omit `focus` to keep the current one, \
                  or send one line saying what you are working on now.",
             ));
         }
-        if let Some(theirs) = focus.map(str::trim)
-            && let Err(e) = jojobot_domain::session::validate_focus(theirs)
+        if let Some(Err(refused)) = focus.map(jojobot_domain::session::validate_focus) {
+            return session_declined(refused, caller.sid.as_str());
+        }
+        let pointed = args
+            .working_on
+            .as_deref()
+            .map(str::trim)
+            .map(str::to_string);
+        if let Some(handle) = pointed
+            .as_ref()
+            .filter(|at| !at.is_empty() && !at.contains(':'))
         {
-            return session_declined(e, caller.sid.as_str());
+            let how = format!(
+                "'{handle}' is no handle: `working_on` takes kind:slug, for example work:sigma"
+            );
+            return memory_declined("journal", MemoryError::InvalidSubject(how));
         }
-        // **Screened here for the reason the focus is**: a handle that names
-        // nothing is refused before the entry is appended, so the whole call can
-        // simply be sent again.
-        let declared = match args.working_on.as_deref().map(str::trim) {
-            None => None,
-            Some("") => Some(crate::memory::working_on::Declared::Nothing),
-            Some(handle) => {
-                let thing = jojobot_domain::memory::EntityId(handle.to_string());
-                if !handle.contains(':') {
-                    return memory_declined(
-                        "journal",
-                        MemoryError::InvalidSubject(format!(
-                            "'{handle}' is no handle: `working_on` takes kind:slug, for example \
-                             work:sigma"
-                        )),
-                    );
-                }
-                if let Err(e) = self.reads.recall(&thing) {
-                    return memory_declined("journal", e);
-                }
-                Some(crate::memory::working_on::Declared::At(thing))
-            }
+        let today = self.dated_as(Some(&caller), None).await?;
+        let (moved, headline) = (focus.map(str::to_string), display_line(&args.entry));
+        let said = Said {
+            entry: args.entry,
+            focus: moved.clone(),
+            headline,
+            day: caller.day,
         };
-        // **What the receipt's `changed` needs from before the write.** Whether
-        // this beat brings the record into being, and the focus it holds now: a
-        // focus is read only when the call sends one, because only then can it
-        // move.
-        let record_is_new = caller.card.is_none();
-        let focus_was: Result<Option<String>, ()> = match (&caller.card, focus) {
-            (Some(card), Some(_)) => self
-                .run_of_card(card)
-                .map(|read| Some(read.focus))
-                .map_err(|_| ()),
-            _ => Ok(None),
+        let bot = caller.bot.clone();
+        // **The entry, the focus it moves and the thing its bot works on are one save.**
+        let journal = move |turn: &mut Turn<'_>| {
+            let told = turn.journal(said)?;
+            if let Some(at) = pointed {
+                let at = Some(EntityId(at)).filter(|at| !at.0.is_empty());
+                at.as_ref().map(|at| turn.thing(at)).transpose()?;
+                crate::memory::working_on::point(turn, &bot, at.as_ref(), today)?;
+            }
+            let entry = jojobot_domain::request::json_text(told.entry.id.as_str());
+            Ok::<_, Refused>((told, format!("{{\"entry\":{entry}}}")))
         };
-        let session = self
-            .session_for(&_serialized, &caller, focus, Some(&args.entry))
-            .await?;
-        // **The beat is made of up to three parts under a `request_id`**: the
-        // entry, the focus it moves, and the thing the bot says it is working on.
-        // A resend finds the parts that landed and writes the rest.
-        use jojobot_domain::request::{Part, part};
-        let run_id = self.run_for_card(&session);
-        let new_entry = NewEntry::manual(args.entry, self.clock().now(), caller.day);
-        let appending = async {
-            let entry_id = fresh_entry_id();
-            let written = self
-                .session_log
-                .journal(&run_id, entry_id, new_entry, self.clock().now())
-                .await?;
-            self.run_of_card(&session)?
-                .entries
-                .into_iter()
-                .find(|held| held.id == written)
-                .ok_or_else(|| SessionError::Unreadable {
-                    what: "the entry just written".into(),
-                })
+        let Told {
+            before,
+            after,
+            entry,
+        } = match self.in_the_run(&caller, journal).await {
+            Ok(told) => told,
+            Err(refused) => return self.run_declined("journal", refused, &caller),
         };
-        let appended = part("entry", None, appending).await;
-        let entry = match appended {
-            Part::Ran(Ok(entry)) => entry,
-            // **An earlier call wrote the entry**; it is read back by the id it
-            // left in `landed`.
-            Part::Recorded(recorded) => {
-                let wanted = serde_json::from_str::<serde_json::Value>(&recorded.landed)
-                    .ok()
-                    .and_then(|landed| landed.get("entry")?.as_str().map(str::to_string));
-                let found = match (wanted, self.run_of_card(&session)) {
-                    (Some(wanted), Ok(read)) => {
-                        read.entries.into_iter().find(|e| e.id.as_str() == wanted)
-                    }
-                    _ => None,
-                };
-                match found {
-                    Some(entry) => entry,
-                    None => {
-                        return Ok(crate::caller::handle_declined(
-                            "journal",
-                            crate::answer::WayForward::person(
-                                "The entry was written under this request_id, but it cannot be \
-                                 read back, so the rest of the beat cannot be finished.",
-                            ),
-                        ));
-                    }
-                }
-            }
-            // **An append can fail with its write already on the page** — a
-            // reread that failed after the entry landed, or a rollback that
-            // failed too. A flat error reads as "nothing was written", and the
-            // natural next move is the retry that appends a second entry
-            // beside the first. That is the same hazard the focus case below
-            // fixes, one call earlier.
-            //
-            // Uncertain rather than partial: unlike the focus, nothing here
-            // knows whether the entry landed. So the answer says that plainly
-            // and sends the caller to look, which is the conservative reading
-            // and the only honest one.
-            // **Only a STORE failure can have written before it failed.**
-            // Every other variant is a clean refusal decided before anything
-            // was touched — a closed run, an unknown session, a malformed
-            // entry — and dressing those as uncertain would send a caller to
-            // go and look for a write that provably never happened.
-            Part::Ran(Err(e)) if !matches!(e, SessionError::Store(_)) => {
-                return session_declined(e, caller.sid.as_str());
-            }
-            Part::Ran(Err(e)) => {
-                tracing::error!(error = %e, "store failure left an append uncertain");
-                // **With an id the question has an answer**: the entry was claimed in
-                // its own transaction, so the same call sent again writes it only if
-                // it is not there.
-                if jojobot_domain::request::carries_an_id() {
-                    return Ok(crate::caller::handle_declined(
-                        "journal",
-                        crate::answer::WayForward::retry(
-                            "jojobot's own storage failed, and the entry may or may not have \
-                             been recorded. Send the same call again with the same request_id: \
-                             the entry lands once either way.",
-                        ),
-                    ));
-                }
-                return Ok(composed_receipt(
-                    serde_json::json!({
-                        "status": "uncertain",
-                        "wrote": "unknown",
-                        "session": session.as_str(),
-                        "why": "jojobot's own storage failed",
-                        "how_to_proceed": "The entry may or may not have been recorded — this \
-                                           failure cannot tell you which. Do NOT send it again \
-                                           blind: read the session back first, and re-send only if \
-                                           your entry is not the newest one in its chronology.",
-                    }),
-                    Vec::new(),
-                ));
-            }
-        };
-        // **The claim renews on the beat that was just written — no second
-        // mechanism.** Best-effort: a renewal failure is logged and never
-        // turns a landed beat into a failed call.
-        self.renew_role_claims(&caller.bot, caller.sid.as_str(), entry.at)
-            .await;
-        // The focus moves only once the beat is recorded: a session whose focus
-        // says it is doing something its chronology never mentions is a record
-        // that disagrees with itself.
-        let moved = match focus {
-            None => None,
-            Some(focus) => {
-                let moving = async {
-                    self.session_log
-                        .focus(&run_id, focus.to_string(), self.clock().now())
-                        .await?;
-                    self.run_of_card(&session)
-                };
-                match part("focus", None, moving).await {
-                    Part::Ran(Ok(session)) => Some(session),
-                    // An earlier call moved the focus: the session reads as it stands.
-                    Part::Recorded(_) => self.run_of_card(&session).ok(),
-                    // **The entry is already recorded, so this is not a failed
-                    // call — it is a call that half succeeded.**
-                    //
-                    // A flat error here reads as "nothing was written", which is
-                    // the safe assumption for every other failure on this surface
-                    // and the dangerous one here: the caller's natural next move is
-                    // to repeat the whole call, and repeating it appends the entry
-                    // a second time beside the one already recorded. That is not
-                    // hypothetical — it is what a session did after exactly this
-                    // failure, and it only avoided the duplicate because the error
-                    // happened to carry enough of the record to see the entry in.
-                    //
-                    // So the answer says what LANDED first and what did not, and
-                    // the way forward names the smaller call rather than the one
-                    // just made.
-                    // **The entry is already recorded, so this is not a failed
-                    // call — it is a call that half succeeded.**
-                    //
-                    // A flat error here reads as "nothing was written", which is
-                    // the safe assumption for every other failure on this surface
-                    // and the dangerous one here: the caller's natural next move is
-                    // to repeat the whole call, and repeating it appends the entry
-                    // a second time beside the one already recorded. That is not
-                    // hypothetical — it is what a session met after exactly this
-                    // failure, and the duplicate was avoided only because the error
-                    // happened to carry enough of the record to see the entry in.
-                    //
-                    // So the answer says what LANDED first, and the way forward
-                    // names the smaller call rather than the one just made.
-                    Part::Ran(Err(e)) => {
-                        tracing::error!(
-                            error = %e,
-                            "store failure left the focus unmoved after the entry landed"
-                        );
-                        if jojobot_domain::request::carries_an_id() {
-                            return Ok(crate::caller::handle_declined(
-                                "journal",
-                                crate::stopped::Stopped::of_lane(&e).unfinished(
-                                    "The entry is recorded, and the focus did not move.",
-                                    "Send the same call again with the same request_id: the \
-                                     entry is not written twice and the focus moves.",
-                                ),
-                            ));
-                        }
-                        return Ok(composed_receipt(
-                            serde_json::json!({
-                                "status": "partial",
-                                "wrote": true,
-                                "recorded": "entry",
-                                "not_recorded": "focus",
-                                "session": session.as_str(),
-                                "entry": entry_receipt_json(&entry),
-                                "why": "jojobot's own storage failed",
-                                "how_to_proceed": "The entry IS recorded — do not send this call again, \
-                                                   or the entry lands twice. Only the focus did not move. \
-                                                   Set it with the `focus` of your next journal beat, or \
-                                                   leave it: the chronology is what outlives the \
-                                                   session, and the focus is overwritten by the next \
-                                                   beat anyway.",
-                            }),
-                            Vec::new(),
-                        ));
-                    }
-                }
-            }
-        };
-        // **Written once the beat is recorded**, as the focus is, and answered
-        // the same way when only this part fails.
-        if let Some(what) = declared {
-            let today = self.dated(None, Some(&args.sid)).await?;
-            let marked = part(
-                "working_on",
-                None,
-                self.set_working_on(&caller, what, today),
-            )
-            .await;
-            if let Part::Ran(Err(e)) = marked {
-                tracing::error!(error = %e, "the entry landed and working_on did not");
-                if jojobot_domain::request::carries_an_id() {
-                    return Ok(crate::caller::handle_declined(
-                        "journal",
-                        crate::stopped::Stopped::of_lane(&e).unfinished(
-                            "The entry is recorded, and the thing you are working on was not \
-                             set.",
-                            "Send the same call again with the same request_id: the entry is \
-                             not written twice and the work is set.",
-                        ),
-                    ));
-                }
-                return Ok(composed_receipt(
-                    serde_json::json!({
-                        "status": "partial",
-                        "wrote": true,
-                        "recorded": "entry",
-                        "not_recorded": "working_on",
-                        "session": session.as_str(),
-                        "entry": entry_receipt_json(&entry),
-                        "why": e.to_string(),
-                        "how_to_proceed": "The entry IS recorded — do not send this call again, or \
-                                           the entry lands twice. Send working_on again on your next \
-                                           journal beat.",
-                    }),
-                    Vec::new(),
-                ));
-            }
-        }
-        jojobot_domain::request::finished();
-        let focus_now = moved.map(|s| s.focus);
+        let (session, now) = (after.id.0.as_str(), after.focus.as_str());
         let body = serde_json::json!({
-            "session": session.as_str(),
+            "session": session,
             "entry": entry_receipt_json(&entry),
-            "focus": focus_now,
+            "focus": moved.as_ref().map(|_| now),
         });
-        let mut changed = if record_is_new {
-            crate::changed::Changed::created(session.as_str())
-        } else {
-            crate::changed::Changed::default()
+        let mut changed = match &before {
+            Some(_) => Changed::default(),
+            None => Changed::created(session),
         }
-        .and(crate::changed::Changed::value(
-            session.as_str(),
-            crate::changed::ENTRY,
+        .and(Changed::value(
+            session,
+            ENTRY,
             None,
             Some(entry.id.as_str()),
         ));
-        // **A first beat that sends no focus still gives the record one**,
-        // derived from the entry, so the focus moved from nothing to that line.
-        let derived_focus = match (focus_now.as_deref(), record_is_new) {
-            (None, true) => Some(self.run_of_card(&session).map(|read| read.focus)),
-            _ => None,
-        };
-        if let Some(derived) = derived_focus {
-            changed = changed.and(match derived {
-                Ok(now) => crate::changed::Changed::value(
-                    session.as_str(),
-                    crate::changed::FOCUS,
-                    None,
-                    Some(now.as_str()),
-                ),
-                Err(_) => crate::changed::Changed::not_read(),
-            });
+        if moved.is_some() || before.is_none() {
+            let was = before.as_ref().map(|run| run.focus.as_str());
+            changed = changed.and(Changed::value(session, FOCUS, was, Some(now)));
         }
-        if let Some(now) = focus_now.as_deref() {
-            changed = changed.and(match &focus_was {
-                Ok(was) => crate::changed::Changed::value(
-                    session.as_str(),
-                    crate::changed::FOCUS,
-                    was.as_deref(),
-                    Some(now),
-                ),
-                Err(()) => crate::changed::Changed::not_read(),
-            });
-        }
-        // **A beat finished by a resend cannot say what it changed**: it did not
-        // read the record before the parts an earlier call wrote.
-        let mut layers = crate::request::resumed_layers();
-        let changed = match layers.is_empty() {
-            true => changed,
-            false => crate::changed::Changed::not_read(),
-        };
-        layers.extend(changed.layers());
-        layers.extend(crate::answer::postcondition_layers(
-            self.what_a_beat_left_standing(&session).await,
-        ));
-        if self
-            .untaught(crate::teaching::SESSION_ID_DOMAIN, &caller)
-            .await
-        {
-            layers.push(crate::teaching::session_id_layer(
-                caller.sid.as_str(),
-                session.as_str(),
-            ));
-        }
+        let mut layers = changed.layers();
+        let entries = crate::answer::counted(after.entries.len(), "entry", "entries");
+        layers.extend(crate::answer::postcondition_layers(format!(
+            "Recorded as a new entry at the end of this session's chronology. Its chronology is \
+             now {entries} long. No earlier entry was rewritten; only the newest one can be amended."
+        )));
+        layers.extend(self.run_and_key(&caller, session).await);
         Ok(composed_receipt(body, layers))
+    }
+
+    /// **One write of a run's own chronology.** It renews the leases its run holds, as every write
+    /// does.
+    pub(crate) async fn in_the_run<T: Send + 'static>(
+        &self,
+        caller: &Caller,
+        say: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), Refused> + Send + 'static,
+    ) -> Result<T, Refused> {
+        let job = self.capture_job(&Actor::Bot(caller.bot.clone()), Default::default());
+        let said = self.decided(job, Some(caller.run.clone()), say).await?;
+        self.renew_role_claims(&caller.bot, caller.sid.as_str(), self.clock().now())
+            .await;
+        Ok(said)
+    }
+
+    /// Why a run's own write was refused.
+    pub(crate) fn run_declined(
+        &self,
+        verb: &'static str,
+        refused: Refused,
+        caller: &Caller,
+    ) -> Result<Answer, McpError> {
+        match refused {
+            Refused::Run(refused) => session_declined(refused, caller.sid.as_str()),
+            Refused::Memory(refused) => memory_declined(verb, refused),
+            other => Err(crate::answer::lane_error(SessionError::Store(
+                other.to_string(),
+            ))),
+        }
+    }
+
+    /// **That the `sid` and the `session` are one run**, told until it is taught.
+    pub(crate) async fn run_and_key(&self, caller: &Caller, session: &str) -> Option<Layer> {
+        let untaught = self
+            .untaught(crate::teaching::SESSION_ID_DOMAIN, caller)
+            .await;
+        untaught.then(|| crate::teaching::session_id_layer(caller.sid.as_str(), session))
     }
 }
 
 impl Jojobot {
-    /// **Renew every role this session's own claimant holds, on the write it
-    /// just made — no second mechanism, no cheap-renew path.**
-    ///
-    /// Called from here AND from [`crate::beat`], which is what makes this
-    /// "every write carrying the holder's sid", not only a journal beat: a
-    /// journal entry is not one of jojobot's own automatic beats, so it
-    /// renews here directly, while every write class `beat` covers (capture,
-    /// add_entity, post_message, and the rest) renews there instead — one
-    /// mechanism, called from the two places a write actually lands.
-    ///
-    /// A role claim lives on the role's own object, a child of the bot (see
-    /// the boot door's `decide_role_claim`). This asks the store which roles
-    /// that bot holds rather than tracking a claimed role on the session
-    /// record: a second place to remember what is claimed is a second place
-    /// for the two to disagree. The write goes through `write_role_keys`.
-    ///
-    /// Best-effort: a read or write failure here is logged and never turns a
-    /// write that landed into a failed call — renewing a lease is not what a
-    /// caller who made an ordinary write asked for.
+    /// **Renew the lease of every role this run holds.** Best-effort: the write it rides on has
+    /// landed, so a renewal that fails is logged and the lease ends when it would have.
     pub(crate) async fn renew_role_claims(
         &self,
         bot: &EntityId,
         claimant: &str,
         now: jiff::Timestamp,
     ) {
-        self.write_role_claims(bot, claimant, now, "renew").await;
+        let job = crate::memory::capture_job::engine_capture_job(self.clock());
+        let renewed = self.writes.renew_leases(claimant, now);
+        let renewed = Box::pin(jojobot_domain::log::claims::job::within(job, renewed)).await;
+        if let Err(error) = renewed {
+            tracing::warn!(%error, %bot, "a role's lease could not be renewed");
+        }
     }
 
     /// **The renewal a write makes, for the run behind `sid`**: every write
@@ -517,312 +250,6 @@ impl Jojobot {
             }
             drop(running);
         });
-    }
-
-    /// **Release every role this session's own claimant holds, on wrap.**
-    ///
-    /// A role's holder is a session id, not a bot handle, and a session
-    /// belongs to one bot for its whole life — the same bot `decide_role_claim`
-    /// records the claim on — so this reads that bot's own fields, exactly as
-    /// [`Jojobot::renew_role_claims`] does, rather than a graph-wide search
-    /// for the sid.
-    ///
-    /// **The holder is cleared** on the role's object, through
-    /// `write_role_keys`, and the moment is written as the epoch. A write of this session's that was in flight when the wrap
-    /// landed then finds no holder to renew: the store applies a renewal only
-    /// while its own sid still holds the role.
-    ///
-    /// A read or write failure here never turns a wrap that landed into a
-    /// failed call. It is logged and returned, one outcome per role, so the
-    /// wrap's answer says which roles are still held (rule 345).
-    pub(crate) async fn release_role_claims(
-        &self,
-        bot: &EntityId,
-        claimant: &str,
-    ) -> Vec<RoleRelease> {
-        match self
-            .write_role_claims(bot, claimant, jiff::Timestamp::UNIX_EPOCH, "release")
-            .await
-        {
-            None => vec![RoleRelease::NotRead],
-            Some(written) => written
-                .into_iter()
-                .map(|(held, outcome)| {
-                    let wrote = outcome.is_ok();
-                    match outcome {
-                        Ok(())
-                        | Err(MemoryError::RoleTaken { .. } | MemoryError::RoleNotHeld { .. }) => {
-                            RoleRelease::Released {
-                                role: held.role,
-                                wrote,
-                            }
-                        }
-                        Err(error) => RoleRelease::NotReleased {
-                            until: held
-                                .claimed_at
-                                .map(|at| at + jojobot_domain::session::LEASE_FRESHNESS),
-                            role: held.role,
-                            write_unknown: matches!(error, MemoryError::Indeterminate),
-                        },
-                    }
-                })
-                .collect(),
-        }
-    }
-
-    /// **Abandon the run of `bot` named `run`, because the run `displaced_by`
-    /// claimed its role, and release every role it held.** The close records
-    /// the displacing run, so a later refusal of the displaced run can say it.
-    /// An abandoned run holds no lease: the release is part of the abandon, so
-    /// a role never waits out the lease of a run that is over. Best-effort in
-    /// the release, as a wrap's is; the close is what the caller is told about.
-    ///
-    /// **A wrapped run is not closed again, and its roles are released all the
-    /// same**: a wrap whose release failed leaves the role held for a run whose
-    /// key is void, and a claim by the next run of the bot must not wait out
-    /// that lease (rules 277, 345). A release that has nothing to release is no
-    /// harm.
-    ///
-    /// `role` is the role the claim is for. Returns the state the run was in when
-    /// it was found and whether it was left open, or `None` when the bot has no such run.
-    pub(crate) async fn abandon_run_and_release(
-        &self,
-        bot: &EntityId,
-        run: &str,
-        displaced_by: &str,
-        role: &str,
-        now: jiff::Timestamp,
-        stated: Option<jiff::civil::Date>,
-    ) -> Result<Option<HolderTakenOver>, SessionError> {
-        let mut runs = self.session_log.summaries_of(bot)?.into_iter();
-        let Some(found) = runs.find(|held| held.sid.as_deref() == Some(run)) else {
-            return Ok(None);
-        };
-        // **The holder is closed as displaced once it has lost the CLAIMED role.**
-        // A holder whose claimed role stayed held keeps it, the claimant is
-        // refused, and the holder is not told another run took it, though a
-        // release of another role of its own may have landed. A holder that lost
-        // the claimed role is told at once, and a role it still holds beside it is
-        // released at its lease.
-        let released = self.release_role_claims(bot, run).await;
-        let lost_a_role = released.iter().any(
-            |outcome| matches!(outcome, RoleRelease::Released { role: freed, .. } if freed == role),
-        );
-        let released_roles = released
-            .iter()
-            .filter_map(|outcome| match outcome {
-                RoleRelease::Released { role, wrote: true } => Some(format!("role:{role}")),
-                _ => None,
-            })
-            .collect();
-        let mut write_unknown = released.iter().any(|outcome| {
-            matches!(
-                outcome,
-                RoleRelease::NotReleased {
-                    write_unknown: true,
-                    ..
-                }
-            )
-        });
-        // **A holder stored active that already reads abandoned is not closed**: the
-        // close is refused for a quiet run, and the claimant is told what every
-        // reader reads.
-        let read = found.read_state(now, stated);
-        let mut abandoned = false;
-        let mut left_open = false;
-        if found.state == SessionState::Active && read == SessionState::Active && lost_a_role {
-            // **A close that fails after the release does not undo it**: the
-            // role is free and stays free. The failure is returned, so the claim
-            // goes on and tells the claimant which holder is still active.
-            let displacing = jojobot_domain::log::RunId(displaced_by.to_string());
-            let closed = self
-                .session_log
-                .close_displaced(&found.run, displacing, self.clock().now())
-                .await;
-            match closed {
-                Ok(()) => abandoned = true,
-                // The write path reads the run as closed already, however the two reads framed
-                // the day: nothing was written and nothing is left open.
-                Err(SessionError::Closed { .. }) => {}
-                Err(e) => {
-                    tracing::warn!(error = %e, %bot, run, "the run that lost its role could not be closed");
-                    left_open = true;
-                    write_unknown = true;
-                }
-            }
-        }
-        Ok(Some(HolderTakenOver {
-            was: read,
-            left_open,
-            released_roles,
-            abandoned,
-            write_unknown,
-        }))
-    }
-
-    /// **The one mechanism behind renew and release: a move the store
-    /// applies only while this sid still holds the role.** A renewal writes
-    /// the holder and `now`; a release clears the holder and writes the UNIX
-    /// epoch. Both carry a [`RoleMove`], which is what tells the store they
-    /// are not claims: a claim may take a role nobody holds, so a renewal
-    /// decided as a claim would lease the role again to a session whose
-    /// release landed an instant earlier.
-    ///
-    /// **Both are compare-and-write, not read-then-write.** The store checks
-    /// the holder in the same act as the write, so a rival that took over, or
-    /// a release that landed, between this function's own pre-read and its
-    /// write is protected by that check, not by the pre-read, which exists
-    /// only to find which roles are worth attempting.
-    ///
-    /// **A `RoleTaken` or `RoleNotHeld` refusal here is success, not
-    /// failure**: it is exactly "apply only while the holder is still this
-    /// sid; otherwise change nothing", so it is not logged as an error. A
-    /// `Conflict` is
-    /// retried once — the store's own optimistic concurrency caught a
-    /// genuine simultaneous write, and retrying the same call is the
-    /// documented, correct response to it, not a guess.
-    ///
-    /// Best-effort throughout: a read or write failure here is logged and
-    /// never turns the write this was called from into a failed call. It
-    /// answers each role it wrote and whether the write held, or `None` when
-    /// the roles could not be read.
-    async fn write_role_claims(
-        &self,
-        bot: &EntityId,
-        claimant: &str,
-        at: jiff::Timestamp,
-        verb: &'static str,
-    ) -> Option<
-        Vec<(
-            crate::session::role_write::HeldRole,
-            Result<(), MemoryError>,
-        )>,
-    > {
-        let held_roles = match self.roles_held_by(bot, claimant).await {
-            Ok(roles) => roles,
-            Err(e) => {
-                tracing::warn!(error = %e, %bot, verb, "could not read the bot's roles");
-                return None;
-            }
-        };
-        let mut written = Vec::new();
-        let today = at.to_zoned(jiff::tz::TimeZone::UTC).date();
-        for held in held_roles {
-            // **A renewal that would barely move the expiry writes nothing.**
-            // The moment read with the held roles decides it, so a write
-            // inside the renewal age costs no store write. A release is never
-            // skipped, and a moment that does not parse is due.
-            if verb == "renew" && !jojobot_domain::session::renewal_is_due(held.claimed_at, at) {
-                continue;
-            }
-            let role = held.role.as_str();
-            let write = || {
-                if verb == "release" {
-                    crate::session::role_write::RoleWrite::Release { claimant }
-                } else {
-                    crate::session::role_write::RoleWrite::Renew { claimant, at }
-                }
-            };
-            let mut outcome = self.write_role_keys(bot, role, write(), today).await;
-            if matches!(outcome, Err(MemoryError::Conflict)) {
-                outcome = self.write_role_keys(bot, role, write(), today).await;
-            }
-            if let Err(error) = &outcome
-                && !matches!(
-                    error,
-                    MemoryError::RoleTaken { .. } | MemoryError::RoleNotHeld { .. }
-                )
-            {
-                tracing::warn!(%error, %bot, role, verb, "a role claim write failed");
-            }
-            written.push((held, outcome));
-        }
-        Some(written)
-    }
-}
-
-/// **What a wrap's release did to one role its run held.**
-pub(crate) enum RoleRelease {
-    /// The run no longer holds it, so a fresh session may claim it now.
-    Released { role: String, wrote: bool },
-    /// The release failed. `write_unknown` marks an uncertain commit; otherwise
-    /// the run still holds the role until `until`, when the claim moment reads.
-    NotReleased {
-        role: String,
-        until: Option<jiff::Timestamp>,
-        write_unknown: bool,
-    },
-    /// The roles could not be read, so which of them the run still holds is not
-    /// known.
-    NotRead,
-}
-
-/// **The one place a release's outcome becomes an answer**: one line per role
-/// the run held, or nothing when it held none.
-pub(crate) fn roles_layers(released: &[RoleRelease]) -> Vec<crate::answer::compose::Layer> {
-    if released.is_empty() {
-        return Vec::new();
-    }
-    let lines = released
-        .iter()
-        .map(|outcome| match outcome {
-            RoleRelease::Released { role, .. } => {
-                serde_json::json!({ "role": role, "released": true })
-            }
-            RoleRelease::NotReleased { role, until, .. } => {
-                let mut line = serde_json::json!({
-                    "role": role,
-                    "released": false,
-                    "reason": "the store did not take the release, so this run still holds \
-                               the role and a new claim on it is refused until its lease \
-                               runs out",
-                });
-                if let Some(until) = until {
-                    line["held_until"] = until.to_string().into();
-                }
-                line
-            }
-            RoleRelease::NotRead => serde_json::json!({
-                "released": false,
-                "reason": "the store could not say which roles this run held, so any it \
-                           held stays held until its lease runs out",
-            }),
-        })
-        .collect();
-    vec![crate::answer::compose::Layer::new(
-        "roles",
-        crate::answer::compose::Kind::Core,
-        crate::answer::compose::Tier::High,
-        "wrap_session",
-        serde_json::Value::Array(lines),
-    )]
-}
-
-impl Jojobot {
-    /// **What a caller's own beat did to its chronology.**
-    ///
-    /// A chronology is append-only and only its newest entry can be amended,
-    /// so a beat adds and never thins out. Saying so is the same work the
-    /// memory writes do: a session that suspects a write replaces what it
-    /// already recorded writes less than it knows, and a chronology is the one
-    /// record whose whole worth is that nothing was left out of it.
-    ///
-    /// The length is read for this line and left out when the store cannot
-    /// answer, since a number nothing backs is worse than the sentence alone.
-    async fn what_a_beat_left_standing(&self, session: &SessionId) -> String {
-        let length = self
-            .run_of_card(session)
-            .ok()
-            .map_or_else(String::new, |run| {
-                format!(
-                    " Its chronology is now {} long.",
-                    crate::answer::counted(run.entries.len(), "entry", "entries")
-                )
-            });
-        format!(
-            "Recorded as a new entry at the end of this session's chronology.{length} No earlier \
-             entry was rewritten; only the newest one can be amended."
-        )
     }
 }
 
@@ -1021,52 +448,6 @@ mod tests {
         );
     }
 
-    /// **A failure that cannot say whether the write landed says THAT.**
-    ///
-    /// An append can fail with its entry already on the page — a reread that
-    /// failed after it landed, or a rollback that failed too. A flat error
-    /// reads as nothing-happened, and the retry it invites appends a second
-    /// entry. Nothing here knows which state it is in, so the answer says so
-    /// and sends the caller to look rather than guessing for them.
-    #[tokio::test]
-    async fn a_journal_whose_entry_fails_says_it_cannot_tell() {
-        let (jojobot, memory) = with_sessions_port_and_memory();
-        let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
-        make_bot(&jojobot, "gamma").await;
-        let sid = booted(&jojobot, "gamma").await;
-        faults.refuse(crate::session::faults::writes_an_entry);
-
-        let body = json_of(
-            &jojobot
-                .call(
-                    "journal",
-                    json!({"entry": "set out to read the box","sid": sid.clone()}),
-                )
-                .await
-                .expect("an uncertain outcome is an answer, not a protocol failure"),
-        );
-
-        assert_eq!(body["status"], "uncertain", "{body}");
-        assert_eq!(
-            body["wrote"], "unknown",
-            "neither true nor false: nothing here knows: {body}"
-        );
-        let how = body["how_to_proceed"].as_str().expect("advice");
-        assert!(
-            how.contains("Do NOT send it again blind"),
-            "the blind retry is the danger: {how}"
-        );
-        assert!(
-            how.contains("read the session back"),
-            "…and the way out is to look, not to guess: {how}"
-        );
-
-        assert!(
-            !body.to_string().contains("the entry row on the page"),
-            "the adapter's own words crossed: {body}"
-        );
-    }
-
     /// **A call that half succeeded says so, and says which half.**
     ///
     /// One journal call carries an entry and a focus. In production the entry
@@ -1139,68 +520,6 @@ mod tests {
             how.contains("start_here"),
             "eliding is never silent — it names the call that returns it: {how}"
         );
-    }
-
-    #[tokio::test]
-    async fn a_journal_whose_focus_fails_says_the_entry_landed() {
-        let (jojobot, memory) = with_sessions_port_and_memory();
-        let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
-        make_bot(&jojobot, "gamma").await;
-        let sid = booted(&jojobot, "gamma").await;
-        faults.refuse(crate::session::faults::moves_focus);
-
-        let body = json_of(
-            &jojobot
-                .call("journal", json!({"entry": "set out to read the box","focus": "reading the box","sid": sid.clone()}))
-                .await
-                .expect("a half-success is an answer, not a protocol failure"),
-        );
-
-        assert_eq!(body["status"], "partial", "{body}");
-        assert_eq!(
-            body["wrote"], true,
-            "the default reading must be that something LANDED: {body}"
-        );
-        assert_eq!(body["recorded"], "entry");
-        assert_eq!(body["not_recorded"], "focus");
-        assert_eq!(
-            body["entry"]["text"],
-            serde_json::Value::Null,
-            "the entry that landed is receipted rather than read back: {body}"
-        );
-        assert!(
-            body["entry"]["id"].is_string() && body["entry"]["text_elided"] == true,
-            "…and the receipt is what says it landed, which is the whole point of this \
-             half-success: {body}"
-        );
-
-        let how = body["how_to_proceed"].as_str().expect("advice");
-        assert!(
-            how.contains("do not send this call again"),
-            "the retry is the danger, so the advice has to forbid it: {how}"
-        );
-
-        assert!(
-            how.contains("`focus`") && !how.contains("no entry"),
-            "the advice must name a call that exists, and `entry` is required: {how}"
-        );
-
-        assert!(
-            !body.to_string().contains("the focus cell on the page"),
-            "the adapter's own words crossed: {body}"
-        );
-
-        // The entry really is on the record, which is what makes a repeat a
-        // duplicate rather than a retry.
-        let session = jojobot
-            .run_of_card(&SessionId(
-                body["session"]
-                    .as_str()
-                    .expect("the answer names it")
-                    .into(),
-            ))
-            .expect("the session reads");
-        assert_eq!(session.entries.len(), 1, "{session:?}");
     }
 
     /// Writing to a closed run must say something different depending on
@@ -1455,10 +774,7 @@ mod tests {
             )
             .await
             .expect("rename answers");
-        let run = run_named(
-            &jojobot,
-            &jojobot.registry.lookup_key(&sid).expect("the run").name.0,
-        );
+        let run = run_named(&jojobot, &jojobot.run_opened(&sid).expect("the run").sid.0);
         let recalled = json_of(
             &jojobot
                 .call(
@@ -1505,10 +821,7 @@ mod tests {
             )
             .await
             .expect("rename answers");
-        let run = run_named(
-            &jojobot,
-            &jojobot.registry.lookup_key(&sid).expect("the run").name.0,
-        );
+        let run = run_named(&jojobot, &jojobot.run_opened(&sid).expect("the run").sid.0);
         let history = json_of(
             &jojobot
                 .call("recall", json!({"subject": format!("session:{}", run.id.0),"history": "journal","sid": sid}))
@@ -1586,11 +899,6 @@ mod tests {
         assert!(
             !body.to_string().contains(&sid),
             "…and never repeat the key it was sent: {body}"
-        );
-        assert_ne!(
-            body["attempted"],
-            told.as_str(),
-            "…and not the store's internal session id, which the caller never carries: {body}"
         );
     }
 

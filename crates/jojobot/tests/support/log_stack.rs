@@ -41,7 +41,7 @@ impl Opened {
     /// registry, the shipped identities with their boxes, the instance record and the
     /// shipped types.
     pub async fn start(self, clock: Clock, mailboxes: &Arc<Mail>) -> LogStack {
-        let registry = jojobot::wiring::run_startup_passes(
+        jojobot::wiring::run_startup_passes(
             &self.harness.writes,
             &self.harness.reads,
             mailboxes,
@@ -52,7 +52,7 @@ impl Opened {
             harness: self.harness,
             indexed: self.indexed,
             search: self.search,
-            registry,
+            registry: Default::default(),
         }
     }
 }
@@ -120,7 +120,9 @@ impl LogStack {
                 jojobot_domain::clock::Clock::Real,
             )),
             mailboxes,
-            teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+            teachings: Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(
+                self.harness.writer(),
+            )),
             requests: None,
             registry: self.registry.clone(),
             ui: None,

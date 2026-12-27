@@ -567,5 +567,5 @@ async fn a_spent_id_is_not_replayed_once_a_claim_cannot_be_read() {
 
     let repeat = s.refused("capture", capture("wears glasses", "r1")).await;
     assert!(repeat.json().get("repeat").is_none(), "{}", repeat.raw());
-    repeat.says("request ids");
+    repeat.says("could not read its log");
 }

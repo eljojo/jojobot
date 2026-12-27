@@ -51,9 +51,14 @@ async fn a6b_each_served_call_reads_one_teaching_snapshot() {
             .with_writer(stack.harness.writer()),
         ),
     ));
-    let run = stack
-        .registry
-        .mint(&EntityId("bot:assistant".into()))
+    let key = "sk-alpha";
+    let run = jojobot_domain::log::RunId("aaaaaa".into());
+    let hash = jojobot_domain::session::hash_key(key);
+    let bot = EntityId("bot:assistant".into());
+    let sessions = &stack.harness.sessions;
+    sessions
+        .issue_key(run, bot, hash, (None, None), jiff::Timestamp::now())
+        .await
         .unwrap();
     let handler = jojobot_mcp::Jojobot::new(
         jojobot_mcp::MemoryPorts {
@@ -82,7 +87,7 @@ async fn a6b_each_served_call_reads_one_teaching_snapshot() {
         ),
     ] {
         teachings.calls.reset();
-        let body = call(&handler, &run.key, verb, args).await;
+        let body = call(&handler, key, verb, args).await;
         assert_eq!(
             teachings.calls.reads(),
             1,

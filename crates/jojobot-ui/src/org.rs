@@ -5,14 +5,14 @@
 //! view's page runs it ([`pages::answer_view`]), so the chart means what the
 //! view means and a bot is shown where `recall` of the view would put it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use axum::{extract::State, http::StatusCode, response::Response};
-use jojobot_domain::memory::{Entity, EntityId, MemoryError};
-use jojobot_query_api::QueryHandle;
+use axum::{extract::State, response::Response};
+use jojobot_domain::memory::{Entity, EntityId};
+use jojobot_query_api::Moment;
 
 use crate::PageState;
-use crate::{pages, shell, tree};
+use crate::{pages, shell};
 
 /// The address of the org chart. It is no entity's path, so the gate knows it
 /// by name ([`crate::require_browser`]).
@@ -29,20 +29,18 @@ pub struct Colleague {
 
 /// **Every bot the colleagues view lists**, or the page text saying why it could
 /// not be run.
-async fn colleagues(state: &PageState, queries: &QueryHandle) -> Result<Vec<Colleague>, String> {
-    let answered =
-        pages::answer_named_view_with(state, queries, VIEW, &std::collections::BTreeMap::new())
-            .await?;
+fn colleagues(state: &PageState, now: &Moment) -> Result<Vec<Colleague>, String> {
+    let answered = pages::answer_named_view(state, now, VIEW, &BTreeMap::new())?;
     Ok(answered
         .found
         .into_iter()
-        .map(|object| Colleague {
-            reports_to: object
-                .fields
+        .map(|found| Colleague {
+            reports_to: found
+                .holds
                 .get("reports_to")
                 .filter(|boss| !boss.trim().is_empty())
                 .map(|boss| EntityId(boss.trim().to_string())),
-            entity: object.entity,
+            entity: found.thing.row,
         })
         .collect())
 }
@@ -123,39 +121,23 @@ fn forest(all: &[Colleague]) -> Vec<(usize, &Colleague)> {
     out
 }
 
-/// **Where each of these bots lives**, as a URL path.
-async fn paths(
-    queries: &QueryHandle,
-    of: &[&Colleague],
-) -> Result<HashMap<EntityId, String>, MemoryError> {
-    let bots: Vec<EntityId> = of.iter().map(|c| c.entity.id.clone()).collect();
-    tree::paths(queries, &bots).await
-}
-
 /// **The org chart section of a bot's page**: the chain it reports through, a
 /// link to the whole chart, and the bots that report to it. A bot that reports
 /// to nobody is a chain of one, which is a root and not an error.
-pub async fn bot_section(state: &PageState, queries: &QueryHandle, bot: &EntityId) -> String {
-    let all = match colleagues(state, queries).await {
+pub fn bot_section(state: &PageState, now: &Moment, bot: &EntityId) -> String {
+    let all = match colleagues(state, now) {
         Ok(all) => all,
         Err(page) => return page,
     };
     let up = chain(bot, &all);
     let under = reports(bot, &all);
-    let shown: Vec<&Colleague> = up.iter().copied().chain(under.iter().copied()).collect();
-    let by_id = match paths(queries, &shown).await {
-        Ok(by_id) => by_id,
-        Err(failed) => {
-            return pages::blind("Org chart", "where the bots live", &failed.to_string());
-        }
-    };
     let steps: Vec<String> = up
         .iter()
         .map(|colleague| {
             if &colleague.entity.id == bot {
                 pages::escape(bot.as_str())
             } else {
-                pages::link_to(&by_id, &colleague.entity.id)
+                pages::link_to(now, &colleague.entity.id)
             }
         })
         .collect();
@@ -174,7 +156,7 @@ pub async fn bot_section(state: &PageState, queries: &QueryHandle, bot: &EntityI
         for colleague in under {
             out.push_str(&format!(
                 "<li>{}</li>\n",
-                pages::link_to(&by_id, &colleague.entity.id)
+                pages::link_to(now, &colleague.entity.id)
             ));
         }
         out.push_str("</ul>\n");
@@ -184,28 +166,19 @@ pub async fn bot_section(state: &PageState, queries: &QueryHandle, bot: &EntityI
 
 /// `/ui/org/` — every bot, each under the bot it reports to.
 pub(crate) async fn chart(State(state): State<PageState>) -> Response {
-    let queries = state.queries.clone();
-    let content = match colleagues(&state, &queries).await {
+    let now = match state.queries.moment() {
+        Ok(now) => now,
+        Err(err) => return pages::unreadable(err),
+    };
+    let content = match colleagues(&state, &now) {
         Err(page) => page,
         Ok(all) => {
-            let placed = forest(&all);
-            let listed: Vec<&Colleague> = placed.iter().map(|(_, c)| *c).collect();
-            let by_id = match paths(&queries, &listed).await {
-                Ok(by_id) => by_id,
-                Err(failed) => {
-                    tracing::warn!(error = %failed, "the org chart could not read where the bots live");
-                    return crate::refuse(
-                        StatusCode::BAD_GATEWAY,
-                        "jojobot could not read where its bots live, so this page would be empty rather than accurate.",
-                    );
-                }
-            };
             let mut lines = String::from("<ul class=\"org\" style=\"list-style:none\">\n");
-            for (depth, colleague) in placed {
+            for (depth, colleague) in forest(&all) {
                 lines.push_str(&format!(
                     "<li data-depth=\"{depth}\" style=\"margin-left:{}em\">{} <span class=\"m\">{}</span></li>\n",
                     depth * 2,
-                    pages::link_to(&by_id, &colleague.entity.id),
+                    pages::link_to(&now, &colleague.entity.id),
                     pages::escape(&colleague.entity.name)
                 ));
             }

@@ -244,7 +244,7 @@ async fn calls_racing_on_one_attempt_land_one_event() {
 }
 
 mod capture_done_gate {
-    //! The checklist contract through the capture job used by the served verb.
+    //! The checklist contract through the job a served verb hands the writer.
     use jojobot_domain::testing::*;
 
     use std::sync::Arc;
@@ -252,35 +252,21 @@ mod capture_done_gate {
     use jiff::civil::date;
     use jojobot_adapters::testing::{booted, shared_database};
     use jojobot_domain::actor::Actor;
+    use jojobot_domain::log::claims::ClaimSize;
     use jojobot_domain::log::claims::job::{CaptureJob, within};
-    use jojobot_domain::log::claims::{ClaimSize, Door, Measures};
     use jojobot_domain::memory::{EntityId, MemoryError, NewFact, document};
 
     fn job() -> CaptureJob {
         CaptureJob {
-            reads_run_bots: true,
-            boot: None,
             actor: Actor::Operator,
-            door: Arc::new(|_, _, _| {
-                Ok(Door {
-                    actor: Actor::Operator,
-                    owned_keys: Default::default(),
-                    owner_revoked: false,
-                    measures: Measures::default(),
-                    runs: Default::default(),
-                    run: None,
-                    aged_before: None,
-                    creating: false,
-                })
-            }),
-            size: Arc::new(|_, _| None),
-            measure: Arc::new(|_, _, _| Measures {
-                claim: Some(ClaimSize {
+            size: Arc::new(|_, _, _| {
+                Some(ClaimSize {
                     size: 1,
                     room: 100,
                     row: None,
-                }),
+                })
             }),
+            boot: None,
         }
     }
 

@@ -66,7 +66,7 @@ async fn row_counts(pool: &MySqlPool) -> Vec<(String, i64)> {
 }
 
 /// A first claim that sets the thing's ceiling to `ceiling`, and one companion.
-fn creation(thing: &EntityId, ceiling: &str) -> (NewEntity, NewFact) {
+fn creation(thing: &EntityId, ceiling: &str) -> (NewEntity, [NewFact; 2]) {
     let mut first = build_new_fact(thing.clone(), "the first claim", date(2026, 10, 7));
     first.provenance = Provenance::Testimony;
     first
@@ -75,11 +75,29 @@ fn creation(thing: &EntityId, ceiling: &str) -> (NewEntity, NewFact) {
     first.sets.insert("record_capacity".to_string());
     let mut companion = build_new_fact(thing.clone(), "the companion", date(2026, 10, 7));
     companion.provenance = Provenance::Testimony;
-    first.also_written.push(companion);
     (
         NewEntity::new(thing.clone(), "Companion", "contract-fixture"),
-        first,
+        [first, companion],
     )
+}
+
+/// Make a thing with these claims, in one change.
+async fn made_with(
+    memory: &Store,
+    new: NewEntity,
+    claims: [NewFact; 2],
+) -> Result<(), MemoryError> {
+    let make = move |turn: &mut jojobot_domain::log::claims::turn::Turn<'_>| {
+        turn.make(&new)?;
+        claims
+            .into_iter()
+            .try_for_each(|claim| turn.first(claim).map(|_| ()))?;
+        Ok::<_, MemoryError>(((), String::new()))
+    };
+    memory
+        .writes
+        .decide(jojobot_domain::actor::Actor::Operator, None, make)
+        .await
 }
 
 #[tokio::test]
@@ -101,12 +119,9 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
     // is well formed, so only the batch's own read of the thing's records can
     // refuse it, after the thing and the first claim are in the batch.
     let thing = EntityId("work:theta".to_string());
-    let (entity, first) = creation(&thing, "1");
+    let (entity, claims) = creation(&thing, "1");
     let before = row_counts(&pool).await;
-    let refused = memory
-        .writes
-        .add_entity_with_first_claim(entity, first)
-        .await;
+    let refused = made_with(&memory, entity, claims).await;
     assert!(
         matches!(
             &refused,
@@ -131,14 +146,10 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
     // **The same creation with room for the companion makes all three**, so the
     // miss above is the refusal and not a handle this store turns away.
     let roomy = EntityId("work:iota".to_string());
-    let (entity, first) = creation(&roomy, "2");
-    memory
-        .writes
-        .add_entity_with_first_claim(entity, first)
+    let (entity, claims) = creation(&roomy, "2");
+    made_with(&memory, entity, claims)
         .await
-        .expect("the creation is allowed")
-        .written()
-        .expect("nothing collides with it");
+        .expect("the creation is allowed");
     // The same reading sees the rows a creation makes, so the equality above is
     // no reading that cannot move. The claims are events of the log.
     let after = row_counts(&pool).await;

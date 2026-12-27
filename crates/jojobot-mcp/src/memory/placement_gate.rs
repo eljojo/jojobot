@@ -10,9 +10,10 @@
 //! domain owns which read keys are copied and which section keys stay refused.
 
 use super::*;
+use jojobot_domain::log::claims::{Reads, State};
 use jojobot_domain::memory::{FactAddress, FactId, document, entries};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct DroppedKeys(std::collections::BTreeSet<String>);
 
 impl DroppedKeys {
@@ -36,8 +37,8 @@ impl Jojobot {
     /// edited, else of the handle the thing answers to now. A new claim is a section
     /// when it carries `order`; an edited claim is one when the store holds it as
     /// one. A store that cannot answer refuses rather than passes.
-    pub(super) async fn drop_read_keys<'a>(
-        &self,
+    pub(super) fn drop_read_keys<'a>(
+        state: &State,
         thing: &EntityId,
         record: Option<&FactId>,
         bags: impl IntoIterator<Item = &'a mut std::collections::BTreeMap<String, String>>,
@@ -60,7 +61,7 @@ impl Jojobot {
             .iter()
             .any(|key| entries::is_minted_key(key) || key.trim() == document::EDGES)
         {
-            self.stored_kind(thing, record).await?
+            Self::stored_kind(state, thing, record)?
         } else {
             (None, None)
         };
@@ -95,19 +96,18 @@ impl Jojobot {
     /// addressed to, never "not one": the edit that follows will say the claim is
     /// missing, and a gate that guessed the other way would let an injection through
     /// on every address it could not read.
-    async fn stored_kind(
-        &self,
+    fn stored_kind(
+        state: &State,
         thing: &EntityId,
         record: Option<&FactId>,
     ) -> Result<(Option<EntityKind>, Option<bool>), MemoryError> {
         let Some(local) = record else {
-            let now = self.current_handle(thing).await?;
-            return Ok((now.kind(), None));
+            let now = state.canonical_handle(thing.as_str());
+            return Ok((now.unwrap_or_else(|| thing.clone()).kind(), None));
         };
-        let served = self
-            .served_address(&FactAddress::new(thing.clone(), local.clone()))
-            .await?;
-        let carried = match self.reads.recall(&served.home) {
+        let served = FactAddress::new(thing.clone(), local.clone());
+        let served = Reads::served_address_in(state, &served)?;
+        let carried = match Reads::recall_from(state, &served.home) {
             Ok(carried) => carried,
             Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
             Err(e) => return Err(e),

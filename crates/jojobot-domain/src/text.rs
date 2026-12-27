@@ -221,6 +221,11 @@ impl Capped {
 }
 
 impl Capped {
+    /// The characters it has, for a caller that stops making items once they are spent.
+    pub fn room(&self) -> usize {
+        self.budget
+    }
+
     /// The **best-ranked** end of `all` that fits this budget, sized by `size`.
     ///
     /// The head rather than the tail: this is for a collection somebody has

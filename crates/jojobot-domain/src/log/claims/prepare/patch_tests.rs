@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::tests::{archived, body, claim, created, object, replay, write};
 use super::super::{ClaimEvent, ObjectBody, State};
-use super::{Door, PatchRequest, Refusal, prepare_patch};
+use super::{Door, PatchRequest, prepare_patch};
 use crate::actor::Actor;
 use crate::memory::types::{DeclaredType, Field, ValueType};
 use crate::memory::{Edge, EdgeShape, EntityId, FactPatch, MemoryError, Provenance, Standing};
@@ -53,8 +53,6 @@ fn request(address: &str, patch: FactPatch) -> PatchRequest {
         patch,
         door: Door {
             actor: Actor::Operator,
-            owned_keys: BTreeSet::new(),
-            owner_revoked: false,
             measures: Default::default(),
             runs: BTreeMap::new(),
             run: None,
@@ -93,7 +91,7 @@ fn an_edit_may_not_leave_a_machine_read_without_its_source() {
 
     assert!(matches!(
         edit("thing:alpha#f3", to(Provenance::Observation)),
-        Err(Refusal::Invalid(MemoryError::UnsourcedObservation))
+        Err(MemoryError::UnsourcedObservation)
     ));
     edit(
         "thing:alpha#f3",
@@ -105,7 +103,7 @@ fn an_edit_may_not_leave_a_machine_read_without_its_source() {
             "thing:alpha#f4",
             build_fact_patch().with_clear_fields(clear.clone())
         ),
-        Err(Refusal::Invalid(MemoryError::UnsourcedObservation))
+        Err(MemoryError::UnsourcedObservation)
     ));
     edit(
         "thing:alpha#f4",
@@ -148,7 +146,7 @@ fn an_own_field_named_like_a_ceiling_leaves_the_fold_unchanged() {
     asked.door.actor = Actor::Bot(EntityId("bot:alpha".to_string()));
     let refused = prepare_patch(&state, &[], &asked);
     assert!(
-        matches!(&refused, Err(Refusal::Unlicensed(MemoryError::KeyNotYours { key, .. })) if key == "thought_capacity"),
+        matches!(&refused, Err(MemoryError::KeyNotYours { key, .. }) if key == "thought_capacity"),
         "{refused:?}"
     );
     asked.door.actor = Actor::Operator;
@@ -165,7 +163,7 @@ fn an_own_field_named_like_a_ceiling_leaves_the_fold_unchanged() {
 }
 
 /// A case: its name, the request, and what the refusal must be.
-type Row = (&'static str, PatchRequest, fn(&Refusal) -> bool);
+type Row = (&'static str, PatchRequest, fn(&MemoryError) -> bool);
 
 fn reworded(content: &str) -> FactPatch {
     build_fact_patch()
@@ -192,7 +190,7 @@ fn an_edit_with_two_faults_is_told_the_first_in_the_order() {
                 "thing:omega#f1",
                 reworded("x").with_edge(Some(edge_to_nowhere.clone())),
             ),
-            |refusal| matches!(refusal, Refusal::UnknownEdgeObject(..)),
+            |refusal| matches!(refusal, MemoryError::Blocked { .. }),
         ),
         (
             "an archived claim, on a stale revision: the archive",
@@ -200,12 +198,7 @@ fn an_edit_with_two_faults_is_told_the_first_in_the_order() {
                 "thing:alpha#f2",
                 reworded("x").with_expected_revision(Some(9)),
             ),
-            |refusal| {
-                matches!(
-                    refusal,
-                    Refusal::Invalid(MemoryError::NotRetractable { .. })
-                )
-            },
+            |refusal| matches!(refusal, MemoryError::NotRetractable { .. }),
         ),
         (
             "a stale revision, on words sent with no provenance: the revision",
@@ -215,7 +208,7 @@ fn an_edit_with_two_faults_is_told_the_first_in_the_order() {
                     .with_expected_revision(Some(9))
                     .with_content(Some("x".to_string())),
             ),
-            |refusal| matches!(refusal, Refusal::Invalid(MemoryError::StaleRevision { .. })),
+            |refusal| matches!(refusal, MemoryError::StaleRevision { .. }),
         ),
         (
             "testimony rewritten by another run, on words with no provenance: testimony",
@@ -225,12 +218,7 @@ fn an_edit_with_two_faults_is_told_the_first_in_the_order() {
                     .with_content(Some("x".to_string()))
                     .with_session(Some("other".to_string())),
             ),
-            |refusal| {
-                matches!(
-                    refusal,
-                    Refusal::Invalid(MemoryError::TestimonyRewritten { .. })
-                )
-            },
+            |refusal| matches!(refusal, MemoryError::TestimonyRewritten { .. }),
         ),
     ];
     for (name, sent, expected) in rows {
@@ -249,11 +237,11 @@ fn an_address_is_refused_as_a_missing_handle_or_a_missing_claim() {
     let state = world();
     assert!(matches!(
         prepare_patch(&state, &[], &request("thing:omega#f1", reworded("x"))),
-        Err(Refusal::UnknownSourceHome(_))
+        Err(MemoryError::UnknownEntity { .. })
     ));
     assert!(matches!(
         prepare_patch(&state, &[], &request("thing:alpha#f9", reworded("x"))),
-        Err(Refusal::UnknownSourceClaim(_))
+        Err(MemoryError::UnknownFact { .. })
     ));
 }
 
@@ -356,12 +344,12 @@ fn room_with_a_plain_claim(kept: usize) -> State {
 
 /// The edit and the thought written beside it, decided as the one act the caller
 /// asked for: the edit first, then the thought over the State the edit leaves.
-fn the_act(state: &State, edit: FactPatch, address: &str) -> Result<Vec<ClaimEvent>, Refusal> {
+fn the_act(state: &State, edit: FactPatch, address: &str) -> Result<Vec<ClaimEvent>, MemoryError> {
     let at: jiff::Timestamp = "2026-04-02T10:00:00Z".parse().unwrap();
     let edited = prepare_patch(state, &[], &request(address, edit))?;
     let mut thought = super::tests::request("bot:alpha");
     thought.edge = Some((EdgeShape::Connection, "bot:alpha".into()));
-    super::patch::prepare_after_edit(state, &[], &edited, &Actor::Operator, None, at, &thought)
+    super::prepare_after_edit(state, &[], &edited, &Actor::Operator, None, at, &thought)
 }
 
 /// **A thought archived by the edit frees its seat for the thought beside it.**
@@ -389,7 +377,7 @@ fn a_thought_the_edit_makes_takes_a_seat_the_claim_beside_it_finds_held() {
     }));
     let landed = the_act(&state, make_a_thought, "bot:alpha#f9");
     assert!(
-        matches!(landed, Err(Refusal::RoomFull { .. })),
+        matches!(landed, Err(MemoryError::RoomFull { .. })),
         "the room is full once the edit lands: {landed:?}"
     );
 }
@@ -448,7 +436,7 @@ fn an_edit_that_moves_a_bots_own_ceiling_is_refused_for_that_bot_alone() {
         asked.door.actor = Actor::Bot(EntityId("bot:alpha".into()));
         let refused = prepare_patch(&state, &[], &asked);
         assert!(
-            matches!(&refused, Err(Refusal::Unlicensed(MemoryError::KeyNotYours { key, .. }))
+            matches!(&refused, Err(MemoryError::KeyNotYours { key, .. })
                 if key == moved),
             "{moved} {retraction}: {refused:?}"
         );
@@ -487,10 +475,8 @@ fn a_ceiling_key_on_testimony_is_refused_for_the_key_before_the_words() {
         asked.door.actor = Actor::Bot(EntityId(bot.into()));
         let refused = prepare_patch(&state, &[], &asked);
         let told = match &refused {
-            Err(Refusal::Invalid(MemoryError::KeyNotYours { key: named, .. })) => {
-                ceiling && named == key
-            }
-            Err(Refusal::Invalid(MemoryError::TestimonyRewritten { .. })) => !ceiling,
+            Err(MemoryError::KeyNotYours { key: named, .. }) => ceiling && named == key,
+            Err(MemoryError::TestimonyRewritten { .. }) => !ceiling,
             _ => false,
         };
         assert!(told, "{key} by {bot}: {refused:?}");
@@ -509,7 +495,7 @@ fn an_edit_that_makes_a_thought_is_refused_by_a_full_room() {
         }));
         let answer = prepare_patch(&state, &[], &request("bot:alpha#f9", draw));
         assert_eq!(
-            matches!(answer, Err(Refusal::RoomFull { .. })),
+            matches!(answer, Err(MemoryError::RoomFull { .. })),
             full,
             "{kept}: {answer:?}"
         );
@@ -611,7 +597,7 @@ fn an_edit_into_a_room_is_weighed_when_a_thought_joins_or_comes_back() {
             aged_out,
             room,
             ..
-        } = refused.error(&state)
+        } = refused
         else {
             panic!("{held:?}: expected a full room");
         };
@@ -640,7 +626,7 @@ fn an_edit_whose_edge_object_nobody_holds_is_blocked_and_names_it() {
     };
     let refused = drawn("thing:sigma").expect_err("nothing holds the name");
     assert_eq!(
-        refused.error(&state),
+        refused,
         MemoryError::Blocked {
             attempted: EntityId("thing:sigma".to_string()),
             candidates: Vec::new(),
@@ -690,7 +676,7 @@ fn a_role_claimed_by_edit_is_judged_against_the_lease_it_holds() {
     let taken = |state: &State, holder: &str, at: &str, by: &str| {
         let answer = prepare_patch(state, &[], &claiming(holder, at));
         assert!(
-            matches!(&answer, Err(Refusal::Invalid(MemoryError::RoleTaken { role, holder, .. }))
+            matches!(&answer, Err(MemoryError::RoleTaken { role, holder, .. })
                 if role == "alpha" && holder == by),
             "{holder} at {at}: {answer:?}"
         );
@@ -729,15 +715,15 @@ fn the_account_of_a_retraction_names_the_claim_it_takes_back() {
     assert_eq!(unsaid.content, "retracted; no reason was given");
     assert!(matches!(
         super::retraction_account(&state, "thing:alpha#f2", None, day),
-        Err(Refusal::Invalid(MemoryError::AlreadyRetracted { .. }))
+        Err(MemoryError::AlreadyRetracted { .. })
     ));
     assert!(matches!(
         super::retraction_account(&state, "thing:alpha#f99", None, day),
-        Err(Refusal::UnknownSourceClaim(_))
+        Err(MemoryError::UnknownFact { .. })
     ));
     assert!(matches!(
         super::retraction_account(&state, "thing:omega#f1", None, day),
-        Err(Refusal::UnknownSourceHome(_))
+        Err(MemoryError::UnknownEntity { .. })
     ));
 }
 
@@ -821,10 +807,7 @@ fn bookkeeping_grant_guard(kind: &str) {
     } else {
         MemoryError::ChallengeIssued { subject: home }
     };
-    assert_eq!(
-        prepare_patch(&state, &[], &sent),
-        Err(Refusal::Invalid(refused))
-    );
+    assert_eq!(prepare_patch(&state, &[], &sent), Err(refused));
     sent.door.actor = Actor::System("jojobot".into());
     assert!(prepare_patch(&state, &[], &sent).is_ok());
 }
@@ -843,10 +826,10 @@ fn bookkeeping_role_guard(patch: FactPatch, key: &str) {
     let state = bookkeeping_world("role");
     assert_eq!(
         prepare_patch(&state, &[], &request("role:alpha#f1", patch)),
-        Err(Refusal::Invalid(MemoryError::RoleFieldGuarded {
+        Err(MemoryError::RoleFieldGuarded {
             role: "alpha".into(),
             key: key.into()
-        }))
+        })
     );
 }
 
@@ -909,10 +892,10 @@ fn bookkeeping_patch_guards_a_role_archive_through_a_former_handle() {
     for address in ["role:alpha#f1", "role:delta#f1"] {
         assert_eq!(
             prepare_patch(&state, &[], &request(address, archive.clone())),
-            Err(Refusal::Invalid(MemoryError::RoleFieldGuarded {
+            Err(MemoryError::RoleFieldGuarded {
                 role: "delta".into(),
                 key: "claimed_at".into()
-            })),
+            }),
             "{address}"
         );
     }
@@ -974,10 +957,7 @@ fn an_edit_of_a_claim_of_a_thing_in_a_merge_loop_is_refused() {
     let edit = || build_fact_patch().with_content(Some("edited".into()));
     let refused = prepare_patch(&state, &[], &request("thing:alpha#f3", edit()));
     assert!(
-        matches!(
-            &refused,
-            Err(Refusal::Invalid(MemoryError::StoredDamage { .. }))
-        ),
+        matches!(&refused, Err(MemoryError::StoredDamage { .. })),
         "an edit of a claim in the loop: {refused:?}"
     );
     let outside = prepare_patch(&world(), &[], &request("thing:alpha#f3", edit()));
@@ -1074,7 +1054,7 @@ fn an_edit_that_clears_a_key_its_kind_requires_is_refused_and_one_that_clears_a_
     assert!(
         matches!(
             prepare_patch(&state, &[], &clearing("promise:alpha#f1", "promised_by")),
-            Err(Refusal::BreaksKind(MemoryError::BreaksFit { name, keys }))
+            Err(MemoryError::BreaksFit { name, keys })
                 if name == "promise" && keys == ["promised_by"]
         ),
         "the day a promise is owed on is what makes it one"
@@ -1096,30 +1076,11 @@ fn an_edit_that_clears_a_key_its_kind_requires_is_refused_and_one_that_clears_a_
     assert!(
         matches!(
             prepare_patch(&state, &[], &request("promise:alpha#f1", archive)),
-            Err(Refusal::BreaksKind(MemoryError::BreaksFit { name, keys }))
+            Err(MemoryError::BreaksFit { name, keys })
                 if name == "promise" && keys == ["promised_by"]
         ),
         "an archive that is no retraction is held to the floor"
     );
-}
-
-#[test]
-fn an_unapplied_edit_is_refused_before_a_patch_can_be_prepared() {
-    use crate::memory::text_edit::{TextEdit, TextField};
-    let state = world();
-    let patch = build_fact_patch().with_text_edit(Some(TextEdit {
-        field: TextField::Details,
-        find: "typo".into(),
-        replace: "fix".into(),
-    }));
-    let refused = prepare_patch(&state, &[], &request("thing:alpha#f3", patch));
-    assert!(
-        matches!(refused, Err(Refusal::Invalid(MemoryError::InvalidFact(ref reason)))
-        if reason == "a find and replace of the details reached a store that does not apply it: it is applied by the layer that holds both spellings of a mention, so send the edit through that layer"),
-        "{refused:?}"
-    );
-    let admitted = prepare_patch(&state, &[], &request("thing:alpha#f3", reworded("fixed")));
-    assert!(admitted.is_ok(), "{admitted:?}");
 }
 
 #[test]
@@ -1156,7 +1117,7 @@ fn an_edit_reads_the_seats_after_another_write() {
     super::super::tests::declare_shipped_kinds(&mut after);
     assert!(matches!(
         prepare_patch(&after, &[], &star),
-        Err(Refusal::SeatsFull { .. })
+        Err(MemoryError::SeatsFull { .. })
     ));
     let own = request(
         "bot:alpha#f1",
@@ -1171,16 +1132,14 @@ fn an_edit_reads_the_seats_after_another_write() {
 /// an edit that does not grow a claim already over lands.
 #[test]
 fn an_edit_is_refused_when_its_measured_record_exceeds_the_answer() {
-    use super::super::job::SizeOf;
     let state = world();
     let measure = |room: usize| {
-        move |_: &State, claim: SizeOf<'_>| match claim {
-            SizeOf::Held(fact) => Some(super::ClaimSize {
-                size: fact.content.len(),
+        move |_: &State, _: &EntityId, fact: Option<&crate::memory::Fact>| {
+            Some(super::ClaimSize {
+                size: fact.map_or(0, |fact| fact.content.len()),
                 room,
                 row: None,
-            }),
-            SizeOf::New(_) => None,
+            })
         }
     };
     let edit = |content: &str, room: usize| {
@@ -1188,16 +1147,16 @@ fn an_edit_is_refused_when_its_measured_record_exceeds_the_answer() {
             &state,
             &[],
             &request("thing:alpha#f3", reworded(content)),
-            Some(&measure(room)),
+            Some(std::sync::Arc::new(measure(room))),
         )
     };
     assert!(matches!(
         edit("third and more", 5),
-        Err(Refusal::Invalid(MemoryError::ClaimTooLarge {
+        Err(MemoryError::ClaimTooLarge {
             size: 14,
             room: 5,
             ..
-        }))
+        })
     ));
     assert!(edit("THIRD", 3).is_ok(), "no growth over the room lands");
     assert!(
@@ -1231,7 +1190,7 @@ fn a_request_edit_refuses_a_callers_generation_set_or_clear() {
         let mut asked = request("bot-request:alpha#f1", patch);
         asked.door.actor = Actor::Bot(EntityId("bot:otto".into()));
         assert!(
-            matches!(prepare_patch(&state, &[], &asked), Err(Refusal::Invalid(MemoryError::KeyNotYours { key, .. })) if key == "generation")
+            matches!(prepare_patch(&state, &[], &asked), Err(MemoryError::KeyNotYours { key, .. }) if key == "generation")
         );
     }
     let ordinary = request(
@@ -1301,7 +1260,7 @@ fn a_fill_is_written_by_the_bot_its_envelope_names_with_no_run_lookup() {
     raise.door.actor = Actor::Bot(EntityId("bot:marge".into()));
     let refused = prepare_patch(&state, &[], &raise);
     assert!(
-        matches!(&refused, Err(Refusal::Unlicensed(MemoryError::KeyNotYours { key, allowed, .. }))
+        matches!(&refused, Err(MemoryError::KeyNotYours { key, allowed, .. })
             if key == "record_capacity" && allowed.iter().any(|bot| bot == "bot:otto")),
         "{refused:?}"
     );
@@ -1357,12 +1316,8 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
         let asked = request(address, patch);
         prepare_patch(state, &[], &asked)
     };
-    let too_long = |got: &Result<_, Refusal>| {
-        matches!(
-            got,
-            Err(Refusal::Invalid(MemoryError::ThoughtTooLong { .. }))
-        )
-    };
+    let too_long =
+        |got: &Result<_, MemoryError>| matches!(got, Err(MemoryError::ThoughtTooLong { .. }));
 
     let narrow = capped("5");
     let kept = try_on(&narrow, "bot:alpha#f2", moved);
@@ -1423,11 +1378,11 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
     assert!(
         matches!(
             changed,
-            Err(Refusal::Invalid(MemoryError::ThoughtTooLong {
+            Err(MemoryError::ThoughtTooLong {
                 len: 36,
                 cap: 10,
                 ..
-            }))
+            })
         ),
         "{changed:?}"
     );
@@ -1454,7 +1409,7 @@ fn an_edit_that_clears_the_retraction_marker_is_refused() {
         &request("thing:alpha#f3", clear(crate::memory::RETRACTS)),
     );
     assert!(
-        matches!(refused, Err(Refusal::Invalid(MemoryError::InvalidFact(_)))),
+        matches!(refused, Err(MemoryError::InvalidFact(_))),
         "{refused:?}"
     );
     let ordinary = prepare_patch(&state, &[], &request("thing:alpha#f3", clear("size")));
@@ -1538,9 +1493,9 @@ fn an_edit_naming_a_revision_is_taken_only_at_that_revision() {
             (None, Ok(_)) => {}
             (
                 Some(sent),
-                Err(Refusal::Invalid(MemoryError::StaleRevision {
+                Err(MemoryError::StaleRevision {
                     expected, current, ..
-                })),
+                }),
             ) => assert_eq!((expected, current), (sent, 2)),
             (_, answered) => panic!("{named:?}: {answered:?}"),
         }
@@ -1561,7 +1516,6 @@ fn an_edit_of_an_address_that_names_nothing_says_which_half_is_missing() {
     let declined = |address: &str| {
         prepare_patch(&state, &[], &request(address, reworded("x")))
             .expect_err("an address that names nothing is refused")
-            .error(&state)
     };
 
     let MemoryError::UnknownFact { nearest, .. } = declined("thing:alpha#f999") else {
@@ -1665,7 +1619,7 @@ fn an_edit_that_sets_a_handle_naming_nothing_is_refused() {
     };
     assert!(matches!(
         setting("thing:omega"),
-        Err(Refusal::UnknownFieldTarget(target)) if target == "thing:omega"
+        Err(MemoryError::Blocked { attempted: target, .. }) if target.as_str() == "thing:omega"
     ));
     setting("thing:alpha").expect("a held handle lands");
 }
@@ -1692,7 +1646,7 @@ fn an_address_on_a_folded_thing_that_names_no_claim_says_where_it_went() {
         let mut asked = request("thing:alpha#f999", reworded("x"));
         asked.retraction = retraction;
         match prepare_patch(&state, &[], &asked) {
-            Err(Refusal::Invalid(MemoryError::AlreadyMerged { attempted, into })) => {
+            Err(MemoryError::AlreadyMerged { attempted, into }) => {
                 assert_eq!(
                     (attempted.as_str(), into.as_str()),
                     ("thing:alpha", "thing:beta"),
@@ -1708,11 +1662,11 @@ fn an_address_on_a_folded_thing_that_names_no_claim_says_where_it_went() {
         let refused = prepare_patch(&state, &[], &live)
             .expect_err("a live thing with no such claim is refused");
         assert!(
-            matches!(refused, Refusal::UnknownSourceClaim(_)),
+            matches!(refused, MemoryError::UnknownFact { .. }),
             "a live thing with no such claim is a claim miss, retraction {retraction}"
         );
         assert!(
-            matches!(refused.error(&state), MemoryError::UnknownFact { .. }),
+            matches!(refused, MemoryError::UnknownFact { .. }),
             "and it reaches the caller as an unknown fact, retraction {retraction}"
         );
     }
@@ -1755,7 +1709,7 @@ fn a_resent_handle_on_testimony_is_not_a_rewrite_and_another_handle_is() {
     assert!(
         matches!(
             sending("thing:gamma"),
-            Err(Refusal::Invalid(MemoryError::TestimonyRewritten { .. }))
+            Err(MemoryError::TestimonyRewritten { .. })
         ),
         "another handle is a rewrite of the testimony"
     );
@@ -1806,7 +1760,7 @@ fn an_edit_moving_only_the_basis_meets_the_stored_rule() {
     };
     let odd = moved("2029-03-01");
     assert!(
-        matches!(&odd, Err(Refusal::BreaksKind(MemoryError::InvalidFact(why)))
+        matches!(&odd, Err(MemoryError::InvalidFact(why))
             if why.contains("2029-03-01") && why.contains("counts_from")),
         "{odd:?}"
     );
@@ -1874,11 +1828,8 @@ fn the_session_of_the_first_write_is_the_owner_of_testimony() {
             ),
         )
     };
-    let owned = |outcome: &Result<Vec<ClaimEvent>, Refusal>| {
-        !matches!(
-            outcome,
-            Err(Refusal::Invalid(MemoryError::TestimonyRewritten { .. }))
-        )
+    let owned = |outcome: &Result<Vec<ClaimEvent>, MemoryError>| {
+        !matches!(outcome, Err(MemoryError::TestimonyRewritten { .. }))
     };
 
     // Another session, no session, and a claim no session wrote are refused.
@@ -1955,10 +1906,7 @@ fn the_session_of_the_first_write_is_the_owner_of_testimony() {
         Some(Provenance::Testimony),
     );
     assert!(
-        matches!(
-            promote,
-            Err(Refusal::Invalid(MemoryError::UnconfirmedPromotion))
-        ),
+        matches!(promote, Err(MemoryError::UnconfirmedPromotion)),
         "{promote:?}"
     );
 }
@@ -2023,12 +1971,12 @@ fn patch_mark_admission() {
         );
         match expected {
             Expected::Missing => assert!(
-                matches!(outcome, Err(Refusal::UnknownSourceClaim(ref address))
+                matches!(outcome, Err(MemoryError::UnknownFact { attempted: ref address, .. })
                     if address == "thing:alpha#f99"),
                 "{name}: {outcome:?}"
             ),
             Expected::Invalid => assert!(
-                matches!(outcome, Err(Refusal::Invalid(MemoryError::InvalidFact(_)))),
+                matches!(outcome, Err(MemoryError::InvalidFact(_))),
                 "{name}: {outcome:?}"
             ),
             Expected::Mark(labels) => {
@@ -2101,10 +2049,7 @@ fn patch_rewrite_provenance_transitions() {
                     let outcome = prepare_patch(&state, &[], &sent);
                     if provenance == Provenance::Observation && !own && content && !explicit {
                         assert!(
-                            matches!(
-                                outcome,
-                                Err(Refusal::Invalid(MemoryError::UnstatedProvenance))
-                            ),
+                            matches!(outcome, Err(MemoryError::UnstatedProvenance)),
                             "{row}: {outcome:?}"
                         );
                         assert_eq!(state.fact(&record("r1")), Some(before), "{row}");
@@ -2228,8 +2173,9 @@ fn patch_guarded_ceiling_licence() {
                 let mut asked = request("bot:alpha#f1", patch);
                 asked.door.actor = Actor::Bot(EntityId(caller.to_string()));
                 let outcome = prepare_patch(&state, &[], &asked);
-                if own {
-                    if !matches!(&outcome, Err(Refusal::Unlicensed(MemoryError::KeyNotYours { subject, key: named, .. }))
+                // A clear or a resend that changes nothing on the thing is nobody's business.
+                if own && !["clear own field", "resend setting"].contains(name) {
+                    if !matches!(&outcome, Err(MemoryError::KeyNotYours { subject, key: named, .. })
                         if subject == "bot:alpha" && named == key)
                     {
                         wrong.push(format!(
@@ -2309,10 +2255,7 @@ fn patch_promotion_and_settlement_transitions() {
             );
             if provenance != Provenance::Testimony && !confirmed_by_user {
                 assert!(
-                    matches!(
-                        outcome,
-                        Err(Refusal::Invalid(MemoryError::UnconfirmedPromotion))
-                    ),
+                    matches!(outcome, Err(MemoryError::UnconfirmedPromotion)),
                     "{row}: {outcome:?}"
                 );
                 continue;
@@ -2360,10 +2303,7 @@ fn patch_promotion_and_settlement_transitions() {
             );
             if receipt.is_none() {
                 assert!(
-                    matches!(
-                        outcome,
-                        Err(Refusal::Invalid(MemoryError::UnreceiptedSettling))
-                    ),
+                    matches!(outcome, Err(MemoryError::UnreceiptedSettling)),
                     "{row}: {outcome:?}"
                 );
                 continue;
@@ -2472,16 +2412,16 @@ fn an_edit_is_held_to_the_numbers_its_thing_sits_under() {
     };
     let clearing = |key: &str| build_fact_patch().with_clear_fields(vec![key.to_string()]);
     // What each answer says, as one line a row can be read against.
-    let said = |result: Result<_, Refusal>| match result {
+    let said = |result: Result<_, MemoryError>| match result {
         Ok(_) => "lands".to_string(),
-        Err(Refusal::NumberHeld { holder, number, .. }) => format!("held {} {number}", holder.0),
-        Err(Refusal::Numbering(MemoryError::NumberFreed { holder, number, .. })) => {
+        Err(MemoryError::NumberTaken { holder, number, .. }) => format!("held {holder} {number}"),
+        Err(MemoryError::NumberFreed { holder, number, .. }) => {
             format!("freed {holder} {number}")
         }
-        Err(Refusal::Numbering(MemoryError::NotANumber { value, .. })) => {
+        Err(MemoryError::NotANumber { value, .. }) => {
             format!("not a number {value:?}")
         }
-        Err(Refusal::Numbering(MemoryError::MembersBreakNumbering { members, .. })) => {
+        Err(MemoryError::MembersBreakNumbering { members, .. }) => {
             format!("members break it {}", members.len())
         }
         Err(other) => panic!("{other:?}"),

@@ -288,19 +288,15 @@ async fn a_page_with_only_unlisted_hits_does_not_say_nothing_found_or_name_mail(
 
 async fn searched(words: &str) -> jojobot_query_api::Searched {
     let board = seeded_log_board().await;
-    jojobot_mcp::memory::view_run::handle(
-        board.reads(),
-        board.stack.harness.sessions.clone(),
-        board.stack.search.clone(),
-    )
-    .search(
-        &Actor::Operator,
-        SearchQuestion {
-            words: words.to_string(),
-        },
-    )
-    .await
-    .expect("the search is answered")
+    jojobot_mcp::memory::view_run::handle(board.reads(), board.stack.search.clone())
+        .search(
+            &Actor::Operator,
+            SearchQuestion {
+                words: words.to_string(),
+            },
+        )
+        .await
+        .expect("the search is answered")
 }
 
 #[tokio::test]

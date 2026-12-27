@@ -61,14 +61,13 @@ pub(crate) enum Pickup {
 /// stopped is free to a name.
 pub(crate) fn pickup_of(
     session: &Run,
-    taken_at: Option<Timestamp>,
     now: Timestamp,
     quiet_after: jiff::SignedDuration,
 ) -> Pickup {
     if session.state != SessionState::Active {
         return Pickup::Now;
     }
-    let wrote = session.last_beat().max(taken_at.unwrap_or(Timestamp::MIN));
+    let wrote = session.last_beat();
     if now.duration_since(wrote) < quiet_after {
         Pickup::From {
             wrote,
@@ -122,14 +121,16 @@ impl Jojobot {
         Some(InFlight { bot, listed })
     }
 
-    /// The bot a dead key belonged to, and whether its run was wrapped.
+    /// The bot an ended key was for, and whether its run wrapped.
     fn bot_of_ended_key(&self, raw: &str, ended: &str) -> Option<(EntityId, bool)> {
         if ended == "retired" {
-            let retired = self.registry.retired(raw)?;
-            return Some((retired.bot, retired.by == sid::RetiredBy::Wrapped));
+            let (run, by, _) = self.run_closed_to(raw)?;
+            return Some((run.bot, by == jojobot_domain::session::RetiredBy::Wrapped));
         }
-        let held = self.registry.lookup_key(raw)?;
-        Some((held.bot, ended == SessionState::Wrapped.as_token()))
+        Some((
+            self.run_opened(raw)?.bot,
+            ended == SessionState::Wrapped.as_token(),
+        ))
     }
 
     /// **The bot's runs as the door would offer them, read without a sweep**,
@@ -150,8 +151,7 @@ impl Jojobot {
         for session in board.live.iter().chain(board.offerable.iter()) {
             let mut run = choice_json(session);
             let name = run["run"].as_str().unwrap_or_default().to_string();
-            let taken_at = self.registry.lookup_name(&name).and_then(|h| h.taken_at);
-            match pickup_of(session, taken_at, now, self.quiet_after) {
+            match pickup_of(session, now, self.quiet_after) {
                 Pickup::Now => {
                     next.get_or_insert(name);
                 }

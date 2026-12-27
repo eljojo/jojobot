@@ -18,10 +18,9 @@ mod archive_mark;
 #[cfg(test)]
 mod archive_mark_tests;
 pub mod capture;
+#[cfg(test)]
 mod capture_batch;
 pub(crate) mod capture_job;
-mod capture_schedule;
-mod capture_standing;
 pub mod claim_room;
 pub(crate) mod clauses;
 #[cfg(test)]
@@ -36,9 +35,7 @@ pub mod documents;
 pub mod due;
 #[cfg(test)]
 mod due_unread;
-mod fillers;
-#[cfg(test)]
-mod fillers_tests;
+mod edit;
 #[cfg(test)]
 mod former_parts_tests;
 #[cfg(test)]
@@ -56,6 +53,8 @@ pub mod list_ticks;
 pub mod merge_entities;
 pub mod needs;
 pub(crate) mod needs_override;
+#[cfg(test)]
+mod padded_key_tests;
 pub mod parse;
 mod placement_gate;
 pub mod possible_subject;
@@ -77,7 +76,6 @@ mod recall_members;
 #[cfg(test)]
 mod recall_stored_types;
 pub mod receipt;
-mod receipt_core;
 #[cfg(test)]
 mod receipt_core_tests;
 pub mod rename_entity;
@@ -89,6 +87,7 @@ pub(crate) mod room;
 mod rotation;
 #[cfg(test)]
 mod rotation_tests;
+mod say;
 pub mod search;
 #[cfg(test)]
 mod server_written_keys_tests;
@@ -100,6 +99,7 @@ pub mod starred;
 pub mod status_words;
 #[cfg(test)]
 pub mod testing;
+mod thing;
 pub mod unlocks;
 pub mod update_entity;
 pub mod update_fact;
@@ -109,6 +109,7 @@ pub mod working_on;
 #[cfg(test)]
 mod working_on_unread_status_tests;
 pub(crate) mod writing;
+mod written;
 
 // **Re-exported for the verb files, which reach them through `use super::*`.**
 // Named modules, so a reader asking "where does `blocked_result` live" gets an
@@ -159,17 +160,6 @@ pub(crate) fn router() -> ToolRouter<Jojobot> {
 }
 
 impl Jojobot {
-    /// **How many runs a thought of this bot may go untouched before it ages
-    /// out of the count**: the bot's own setting, else the default.
-    ///
-    /// Read by the two verbs that compute a cutoff before they write, so the
-    /// number a write is judged on is the one a later read reports.
-    pub(crate) async fn ages_after_runs_of(&self, bot: &EntityId) -> Result<usize, MemoryError> {
-        Ok(jojobot_domain::memory::ages_after_runs_of(
-            &self.reads.fields(bot)?,
-        ))
-    }
-
     /// **The handle a thing answers to now, for a name it may have worn once.**
     ///
     /// A guard that compares who a write is about with who is making it must
@@ -240,25 +230,6 @@ impl Jojobot {
             held.push(self.registry.hold_placing(&key).await);
         }
         Ok(held)
-    }
-
-    /// **The address a write of one claim is judged under**: where a merge moved
-    /// the claim, with its home under the handle its thing wears now. An address
-    /// that no merge moved is kept as sent, so a write that costs one targeted
-    /// read still costs one. The request tests and the generation a withdrawal makes
-    /// read the home of this address, so a claim merged into a request is judged
-    /// as the request's own however it is named.
-    pub(crate) async fn address_a_write_is_judged_under(
-        &self,
-        address: jojobot_domain::memory::FactAddress,
-    ) -> Result<jojobot_domain::memory::FactAddress, MemoryError> {
-        match self.reads.moved_address(&address)? {
-            Some(moved) => Ok(jojobot_domain::memory::FactAddress::new(
-                self.current_handle(&moved.home).await?,
-                moved.local,
-            )),
-            None => Ok(address),
-        }
     }
 
     /// The key a thing's placement lock is held under.

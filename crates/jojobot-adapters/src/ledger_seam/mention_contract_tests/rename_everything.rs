@@ -38,7 +38,6 @@ fn walk_from(subject: &EntityId, facts: bool) -> graph::GraphQuery {
         },
         follow: None,
         history: None,
-        masked: Default::default(),
     }
 }
 
@@ -144,15 +143,18 @@ async fn a_rename_moves_the_handle_and_every_reference_still_resolves() {
     );
 
     // The same three tiers through the graph walk, which is what a served caller reaches.
-    let walked_by_old_name = graph::walk(&harness.reads, &[], &walk_from(&was, true))
-        .await
-        .expect("a walk from a stale-but-renamed handle must still resolve");
+    let walked_by_old_name =
+        jojobot_domain::memory::testing::walked::walk(&harness.reads, &walk_from(&was, true))
+            .await
+            .expect("a walk from a stale-but-renamed handle must still resolve");
     assert_eq!(
         walked_by_old_name.objects.first().map(|o| &o.entity.id),
         Some(&now),
         "the walk resolved the old handle to the wrong thing, or not at all",
     );
-    let walked_never = graph::walk(&harness.reads, &[], &walk_from(&never, false)).await;
+    let walked_never =
+        jojobot_domain::memory::testing::walked::walk(&harness.reads, &walk_from(&never, false))
+            .await;
     assert!(
         walked_never.is_err(),
         "a walk from a handle nothing ever answered to must still miss: {walked_never:?}",
@@ -316,9 +318,10 @@ async fn a_former_handle_reused_after_a_rename_resolves_to_the_newest_event() {
     let second_gone = EntityId("work:contract-reused-former-second-gone".into());
     rename(&harness, &shared, &second_gone, date(2026, 6, 21)).await;
 
-    let walked = graph::walk(&harness.reads, &[], &walk_from(&shared, false))
-        .await
-        .expect("a walk from a former handle carrying two events must still resolve");
+    let walked =
+        jojobot_domain::memory::testing::walked::walk(&harness.reads, &walk_from(&shared, false))
+            .await
+            .expect("a walk from a former handle carrying two events must still resolve");
     assert_eq!(
         walked.objects.first().map(|o| &o.entity.id),
         Some(&second_gone),

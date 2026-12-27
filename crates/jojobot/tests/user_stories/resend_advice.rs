@@ -13,7 +13,7 @@
 //! A document put is one atomic group. A refusal of its commit is still change,
 //! but the page stays empty on every attempt.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::dsl::{Answer, Story};
 
@@ -256,35 +256,6 @@ async fn sealed_batch_story_a_refused_document_group_is_change_and_keeps_the_pag
         .await
         .json();
     assert_eq!(still_empty["markdown"], "", "{still_empty}");
-}
-
-#[tokio::test]
-async fn a_beat_whose_focus_was_refused_is_told_to_change() {
-    let (story, s) = Story::begin_with_session("bot:gamma").await;
-    s.journal("opened the run").await;
-    let handle = format!("session:{}", s.run());
-    let args = json!({
-        "entry": "found the cause", "focus": "writing the fix", "request_id": "beat-9",
-    });
-
-    story.refuses_every_commit_of("focus", RULE);
-    change_naming_the_rule(&s.refused("journal", args.clone()).await);
-    let beats: Value = s.recall(&handle).await.json()["objects"][0]["fields"]["beats"].clone();
-    assert_eq!(beats, "2", "the entry landed");
-    change_naming_the_rule(&s.refused("journal", args).await);
-}
-
-#[tokio::test]
-async fn a_beat_whose_working_on_was_refused_is_told_to_change() {
-    let (story, otto) = Story::begin_with_session("bot:otto").await;
-    otto.add("work:sigma", "Sigma").await;
-    let args = json!({
-        "entry": "picked up sigma", "working_on": "work:sigma", "request_id": "beat-8",
-    });
-
-    story.refuses_every_commit_of("working_on", RULE);
-    change_naming_the_rule(&otto.refused("journal", args.clone()).await);
-    change_naming_the_rule(&otto.refused("journal", args).await);
 }
 
 /// A paragraph long enough that a section of sixty of them is cut into pieces.

@@ -83,6 +83,15 @@ impl State {
         rows
     }
 
+    /// The row of one object under the handle it wears itself, folded away or not.
+    pub(super) fn row_worn_by(&self, object: &ObjectId) -> Option<memory::Entity> {
+        let body = self.objects.get(object)?;
+        match self.redirects.contains_key(object) {
+            true => self.named_rows([(object, body)]).pop(),
+            false => self.entity_of(object, body),
+        }
+    }
+
     /// **A supplied record as the build ships it**, with no overlay laid over it,
     /// and the keys the overlay is stored under as the State holds them.
     pub(super) fn supplied_row(
@@ -281,16 +290,24 @@ impl State {
                 None => return Vec::new(),
             },
         };
-        let mut facts: Vec<(&str, memory::Fact)> = named
+        let mut facts = self.served(named);
+        facts.retain(|fact| {
+            folded.is_none() || fact.fields.contains_key(memory::capacity::ENGINE_RECORD)
+        });
+        facts
+    }
+
+    /// **The claims as they are served, by holder**: the holders in the order of the key their
+    /// records are filed under, and a holder's claims in the order it serves them.
+    pub(super) fn served<'r>(
+        &'r self,
+        records: impl IntoIterator<Item = &'r RecordId>,
+    ) -> Vec<memory::Fact> {
+        let mut facts: Vec<(&str, memory::Fact)> = records
             .into_iter()
             .filter(|record| self.has_served_address(record))
             .filter_map(|record| Some((self.filed_under(record)?, self.fact(record)?)))
-            .filter(|(_, fact)| {
-                folded.is_none() || fact.fields.contains_key(memory::capacity::ENGINE_RECORD)
-            })
             .collect();
-        // The holders in the order of the key their records are filed under, and a
-        // holder's claims in the order it serves them.
         facts.sort_by(|a, b| {
             memory::referring_holder_order(a.0, b.0)
                 .then_with(|| memory::claim_label_order(a.1.id.as_str(), b.1.id.as_str()))
@@ -326,8 +343,6 @@ impl State {
         subject: &ObjectId,
         declared: &[DeclaredType],
     ) -> BTreeMap<String, FieldBacking> {
-        #[cfg(any(test, feature = "testing"))]
-        State::note_read_walk(1);
         let mut backing = memory::folded_backing(&self.key_writes(subject), declared);
         backing.retain(|key, _| !memory::owned::is_overlay_key(key));
         backing
@@ -587,20 +602,6 @@ impl State {
         })
     }
 
-    /// **Whether a claim the thing serves as its own was recorded on a day `holds`
-    /// accepts.** It reads the claim bodies and builds no claim.
-    pub(super) fn holds_a_claim_recorded(
-        &self,
-        subject: &ObjectId,
-        holds: impl Fn(jiff::civil::Date) -> bool,
-    ) -> bool {
-        let subject = self.survivor(subject);
-        self.records_homed_on(subject)
-            .into_iter()
-            .filter_map(|id| self.records.get(id))
-            .any(|held| held.claim.home == *subject && holds(held.claim.recorded_at))
-    }
-
     fn ordered_claims<'a>(
         &'a self,
         records: impl IntoIterator<Item = &'a RecordId>,
@@ -788,8 +789,6 @@ impl State {
     pub fn claim_history(&self, record: &RecordId) -> &super::SharedList<Revision> {
         static EMPTY: std::sync::LazyLock<super::SharedList<Revision>> =
             std::sync::LazyLock::new(Default::default);
-        #[cfg(any(test, feature = "testing"))]
-        State::note_read_walk(2);
         self.records
             .get(record)
             .map_or(&*EMPTY, |held| &held.history)

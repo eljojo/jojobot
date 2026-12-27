@@ -67,80 +67,12 @@ fn ending(list: &str, id: &str) -> Value {
            "entries": CHORES, "sets": {"ended": "kept"}})
 }
 
-/// **A batch that ends what a list owes, whose last step fails, says every item
-/// landed.** The step that takes the stored due moment off fails once. The three
-/// chores are written, and the answer names all three with `wrote` true and asks
-/// for the same call again, which finishes the step and writes no chore twice.
-/// The pair is the same batch on another list with nothing failing.
+/// **A batch that ends what a list owes takes its due day off**, in the save that lands its items.
 #[tokio::test]
-async fn a_batch_whose_ending_step_fails_names_every_item_landed_and_a_resend_finishes_it() {
+async fn a_batch_that_ends_what_a_list_owes_takes_the_day_off() {
     let story = Story::begin("bot:gamma").await;
-    // Reads the list's due moment again after the failed ending step, unchanged since the last read.
     let s = story.session().await.asking_whole();
-    a_list_on_the_trip(
-        &s,
-        "homer-chores",
-        json!({"tick": "sink", "runs_out": "2099-12-01"}),
-    )
-    .await;
-    assert_eq!(
-        due_on(&s, "list:homer-chores").await.as_deref(),
-        Some("2099-12-01")
-    );
-
-    story.fails_the_next_commit_of("clear_due");
-    let stopped = s
-        .refused("capture", ending("list:homer-chores", "r1"))
-        .await
-        .json();
-    assert_eq!(stopped["wrote"], true, "{stopped}");
-    assert_eq!(stopped["fix_by"], "retry", "{stopped}");
-    let landed: Vec<&str> = stopped["landed"]
-        .as_array()
-        .expect("the items that landed")
-        .iter()
-        .map(|item| item["item"].as_str().expect("the item's words"))
-        .collect();
-    assert_eq!(landed, CHORES, "every item is named as landed: {stopped}");
-    assert_eq!(
-        read_states(&s, "list:homer-chores").await,
-        [
-            "mow the lawn:active",
-            "wash the car:active",
-            "fix the kettle:active"
-        ]
-    );
-    assert_eq!(
-        due_on(&s, "list:homer-chores").await.as_deref(),
-        Some("2099-12-01"),
-        "the step that failed has not run"
-    );
-
-    let finished = s
-        .call("capture", ending("list:homer-chores", "r1"))
-        .await
-        .json();
-    assert_eq!(
-        finished["finished_a_cut_batch"]["already_written"], 3,
-        "{finished}"
-    );
-    assert_eq!(finished["finished_a_cut_batch"]["written_now"], 0);
-    assert_eq!(
-        read_states(&s, "list:homer-chores").await,
-        [
-            "mow the lawn:active",
-            "wash the car:active",
-            "fix the kettle:active"
-        ],
-        "each chore once"
-    );
-    assert_eq!(
-        due_on(&s, "list:homer-chores").await,
-        None,
-        "the resend took the stored due moment off"
-    );
-
-    // The pair: nothing fails, and the batch ends what is owed once.
+    a_list_on_the_trip(&s, "homer-chores", json!({"tick": "sink"})).await;
     s.call(
         "add_entity",
         json!({"kind": "list", "handle": "marge-errands", "name": "Errands",
@@ -168,7 +100,7 @@ async fn sealed_batch_story_a_failed_ending_group_keeps_the_list_owed_until_retr
         json!({"tick": "sink", "runs_out": "2099-12-01"}),
     )
     .await;
-    story.fails_the_next_commit_of("captures");
+    story.fails_the_next_whole_commit();
     let stopped = s
         .refused("capture", ending("list:homer-chores", "r1"))
         .await

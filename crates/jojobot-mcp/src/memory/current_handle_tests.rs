@@ -210,46 +210,32 @@ async fn a_handle_folded_away_counts_none_of_its_survivors_children() {
 }
 
 /// **Finding the thing or the parent a read names lists nothing**, here by a name it
-/// wore. A read of one thing lists every thing once, for its answer. A read of one kind
-/// lists that kind alone.
+/// wore, and neither does the read itself.
 #[tokio::test]
 async fn a_read_of_a_named_thing_lists_no_second_time_to_find_it() {
-    use jojobot_domain::memory::graph::{GraphQuery, Selection, walk_in_window};
     let handler = handler();
     ensure(&handler, "topic:lambda").await;
     member(&handler, "topic:lambda", "thing:gamma", "2").await;
     rename(&handler, "topic:lambda", "topic:omicron").await;
-    let named = Some(EntityId("topic:lambda".into()));
-    let of_thing = Selection {
-        subject: named.clone(),
-        ..Default::default()
-    };
-    let of_parent = Selection {
-        parent: named,
+    let now = handler
+        .reads
+        .moment(jiff::Timestamp::now(), None)
+        .expect("a moment");
+    State::reset_listings_examined();
+    let former = EntityId("topic:lambda".into());
+    assert_eq!(
+        now.thing(&former).expect("it answers").row.id.as_str(),
+        "topic:omicron"
+    );
+    let under = jojobot_domain::memory::graph::Selection {
+        parent: Some(former),
         kind: Some(EntityKind::THING),
         ..Default::default()
     };
-    for (select, found, listings) in [
-        (of_thing, "topic:omicron", 1),
-        (of_parent, "thing:gamma", 0),
-    ] {
-        let query = GraphQuery {
-            select,
-            ..Default::default()
-        };
-        State::reset_listings_examined();
-        let walked = walk_in_window(&handler.reads, &[], &query, None, None)
-            .await
-            .expect("the read answers");
-        let listed = State::listings_examined();
-        let roots: Vec<&str> = walked
-            .objects
-            .iter()
-            .map(|o| o.entity.id.as_str())
-            .collect();
-        assert_eq!(roots, [found]);
-        assert_eq!(listed, listings, "{found}: the name adds no listing");
-    }
+    let picked = now.pick(&under).expect("the read answers");
+    let found = now.one_of(&picked.things[0]).expect("the thing").row.id;
+    assert_eq!((picked.things.len(), found.as_str()), (1, "thing:gamma"));
+    assert_eq!(State::listings_examined(), 0, "the name adds no listing");
 }
 
 #[tokio::test]
@@ -355,7 +341,7 @@ async fn fields_from_apply_named_view_offsets_keep_the_deferred_object_window() 
         }
         assert_eq!(pages[0]["count"], 1, "{view}: {}", pages[0]);
         assert_eq!(pages[0]["objects"][0]["id"], "work:kappa");
-        assert_eq!(pages[1]["count"], 0, "{view}: {}", pages[1]);
+        assert!(pages[1].get("not_shown").is_none(), "{view}: {}", pages[1]);
     }
 }
 
@@ -400,7 +386,6 @@ async fn a_recall_through_a_view_lists_no_more_than_the_same_recall_without_it()
 /// item is sent by the handle its thing wore, and it still comes off.
 #[tokio::test]
 async fn a_list_delta_and_a_bots_working_on_resolve_names_without_listing() {
-    use crate::memory::working_on::{WorkingOn, working_on_of};
     let handler = handler();
     for handle in ["work:alpha", "work:gamma", "work:delta", "bot:beta"] {
         ensure(&handler, handle).await;
@@ -419,27 +404,28 @@ async fn a_list_delta_and_a_bots_working_on_resolve_names_without_listing() {
     let mut sets = std::collections::BTreeMap::new();
     State::reset_listings_examined();
     handler
-        .resolve_list_deltas(
-            &EntityId("work:delta".into()),
-            None,
-            Some(remove),
-            &mut sets,
-        )
-        .await
+        .session_log
+        .read(|view| {
+            super::list_delta::resolve_list_deltas(
+                view.claims,
+                &EntityId("work:delta".into()),
+                None,
+                Some(remove),
+                &mut sets,
+            )
+        })
+        .expect("the memory answers")
         .expect("the delta resolves");
     assert_eq!(sets["depends_on"], "work:gamma");
     assert_eq!(State::listings_examined(), 0, "the item adds no listing");
 
     let bot = EntityId("bot:beta".into());
-    let working = working_on_of(
-        &handler.reads,
-        &handler.session_log,
-        &bot,
-        jiff::Timestamp::now(),
-    )
-    .await
-    .expect("the read answers");
-    assert_ne!(working, WorkingOn::Unset);
+    let now = handler
+        .reads
+        .moment(jiff::Timestamp::now(), None)
+        .expect("a moment");
+    let bot = now.thing(&bot).expect("the bot answers");
+    assert!(bot.hides_working_on() || bot.fields().expect("its keys").contains_key("working_on"));
     assert_eq!(State::listings_examined(), 0, "the bot adds no listing");
 }
 

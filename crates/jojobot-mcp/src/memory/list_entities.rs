@@ -117,7 +117,7 @@ impl Jojobot {
         let offset = args.offset.map_or(0, |o| o as usize);
         // **The final selection spends the ceiling in this order**, whole
         // entities only, with the status bar and held effects measured too.
-        let mut room = jojobot_domain::memory::graph::Room::new(crate::settings::budget().ceiling);
+        let mut room = crate::settings::budget().ceiling;
         // Held rows can collapse before composition; their id is a lower bound.
         let may_collapse = args.sid.is_some() && !args.reship.unwrap_or(false);
         let mut rendered = Vec::new();
@@ -129,8 +129,9 @@ impl Jojobot {
                 crate::answer::served_len(&item)
             };
             rendered.push(PageItem::new(item));
-            if room.takes(size) {
-                break;
+            match room.checked_sub(size) {
+                Some(left) => room = left,
+                None => break,
             }
         }
         let mut core = serde_json::json!({

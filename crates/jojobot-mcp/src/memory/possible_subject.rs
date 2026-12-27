@@ -64,27 +64,33 @@ pub(crate) struct PossibleSubject {
 }
 
 impl PossibleSubject {
-    pub(crate) fn on_answer(self, answer: crate::Answer) -> crate::Answer {
+    /// The notes of one answer, each without the things this session was told of already or an
+    /// earlier note of the answer names.
+    pub(crate) fn told(all: Vec<Self>, answer: crate::Answer) -> crate::Answer {
         use crate::answer::compose::{Kind, Layer, Tier};
 
-        let domains = self.keys().map(str::to_string).collect();
-        answer.with_gated_layers(domains, move |taught| {
-            let lost = taught.iter().map(|key| key.to_string()).collect();
-            self.clone()
-                .without(&lost)
-                .into_iter()
-                .map(|possible| {
-                    let domains = possible.keys().map(str::to_string).collect();
-                    Layer::new(
-                        "possible_subject_note",
-                        Kind::Suggestion,
-                        Tier::High,
-                        "recall",
-                        possible.note().into(),
-                    )
-                    .with_domains(domains)
-                })
+        let keys = |all: &[Self]| {
+            all.iter()
+                .flat_map(Self::keys)
+                .map(str::to_string)
                 .collect()
+        };
+        if all.is_empty() {
+            return answer;
+        }
+        answer.with_gated_layers(keys(&all), move |taught| {
+            let mut said = taught.iter().map(|key| key.to_string()).collect();
+            let left = all.iter().filter_map(|one| {
+                let left = one.clone().without(&said)?;
+                said.extend(left.keys().map(str::to_string));
+                Some(left)
+            });
+            let left: Vec<_> = left.collect();
+            let notes: Vec<_> = left.iter().map(Self::note).collect();
+            let (name, note) = ("possible_subject_note", notes.join("\n\n").into());
+            let layer = Layer::new(name, Kind::Suggestion, Tier::High, "recall", note);
+            let told = (!notes.is_empty()).then(|| layer.with_domains(keys(&left)));
+            told.into_iter().collect()
         })
     }
 

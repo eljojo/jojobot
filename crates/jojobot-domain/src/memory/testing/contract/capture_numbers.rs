@@ -62,36 +62,11 @@ pub async fn a_write_after_a_merge_is_the_newest_of_its_key(store: &LogMemory) {
     // **The key's history lists the writes in the order they were numbered**, so
     // a number that collided with a folded write would show here as an order that
     // is not the order of writing.
-    let found = graph::walk(
-        &crate::memory::testing::reads_of(store),
-        &[],
-        &graph::GraphQuery {
-            select: graph::Selection {
-                subject: Some(survivor.clone()),
-                ..graph::Selection::default()
-            },
-            include: graph::Include {
-                facts: false,
-                prose: false,
-                stood_for: false,
-                counted: false,
-                status: None,
-            },
-            follow: None,
-            history: Some(graph::History::of("numbers_key")),
-            masked: Default::default(),
-        },
-    )
-    .await
-    .expect("a handle is a selection")
-    .objects;
-    let history = found[0]
-        .history
-        .as_ref()
-        .expect("the query named a key, so the object carries its writes");
+    let writes = crate::memory::testing::reads_of(store)
+        .history(&survivor, "numbers_key")
+        .expect("the writes of a key are read");
     assert_eq!(
-        history
-            .writes
+        writes
             .iter()
             .map(|w| w.value.as_deref())
             .collect::<Vec<_>>(),

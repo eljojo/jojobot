@@ -73,6 +73,11 @@ fn writable<'a>(
     Ok(row)
 }
 
+/// Whether `run` takes a write now, or why it does not.
+pub fn takes_writes(state: &State, run: &RunId, now: Timestamp) -> Result<(), SessionError> {
+    writable(state, run, now).map(drop)
+}
+
 fn changed(run: &RunId, change: Change, at: Timestamp) -> Prepared<()> {
     Prepared {
         events: vec![SessionEvent::SessionChanged {
@@ -334,7 +339,9 @@ pub fn prepare_charter_told(
     told: Timestamp,
 ) -> Result<Prepared<()>, SessionError> {
     ready(state)?;
-    held(state, run)?;
+    if !state.keys.contains_key(run) {
+        held(state, run)?;
+    }
     Ok(changed(run, Change::CharterTold(told), told))
 }
 
@@ -814,4 +821,33 @@ pub fn prepare_begin(
         });
     }
     Ok(decided)
+}
+
+/// **The record of a run, begun by its first write** as its start noted the run. The record says
+/// the run began then, and not at the write, so nothing it keeps reads as older than the run. A
+/// run that has its record keeps it.
+pub fn prepare_first_write(
+    state: &State,
+    run: &RunId,
+    focus: &str,
+) -> Result<Prepared<()>, SessionError> {
+    if state.runs.contains_key(run) {
+        return Ok(Prepared::nothing(()));
+    }
+    let key = state
+        .keys
+        .get(run)
+        .ok_or_else(|| super::reads::missing(run))?;
+    let started = Started {
+        run: run.clone(),
+        card: crate::log::SessionCardId(run.0.clone()),
+        bot: key.bot.clone(),
+        focus: focus.into(),
+        started_at: key.minted_at,
+        timezone: key.timezone.clone(),
+        started_on: key.day,
+    };
+    let told = key.charter_told.unwrap_or(key.minted_at);
+    let Prepared { events, .. } = prepare_begin(state, started, told)?;
+    Ok(Prepared { events, answer: () })
 }

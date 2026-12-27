@@ -305,13 +305,6 @@ pub(crate) enum Down {
     /// **A role cannot be released**: an edit that carries a release move fails
     /// with a store error, and every other read and write answers.
     RoleRelease,
-    /// **Every role but the one named cannot be released**: an edit that carries
-    /// a release move for any other role fails with a store error, so a holder of
-    /// two roles loses only the named one.
-    RoleReleaseExcept(&'static str),
-    /// **Only the role named cannot be released**: the release of any other role
-    /// lands, so a holder of two roles keeps just the named one.
-    RoleReleaseOnly(&'static str),
     /// **Nothing fails.** The healthy half of a pair that needs both halves to
     /// be the same kind of store.
     Nothing,
@@ -342,7 +335,7 @@ type Wrapper = Box<
 >;
 
 pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
-    use crate::harness::{FailsFromCommit, FailsRoleRelease, ReleasesRefused, Served};
+    use crate::harness::{FailsFromCommit, FailsRoleRelease, Served};
     // The faults a log commit can express run over a world: nothing down is a second
     // connection to the same world, every write failing is a port that refuses every commit,
     // and writes failing after some number of claims is a port that refuses the commits after.
@@ -361,15 +354,7 @@ pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
         Down::WritesAfter(allowed, cause) => over_a_world(Some(Box::new(
             FailsFromCommit::wrapping_for(allowed + 1, cause),
         ))),
-        Down::RoleRelease => over_a_world(Some(Box::new(FailsRoleRelease::wrapping(
-            ReleasesRefused::All,
-        )))),
-        Down::RoleReleaseExcept(kept) => over_a_world(Some(Box::new(FailsRoleRelease::wrapping(
-            ReleasesRefused::Except(kept),
-        )))),
-        Down::RoleReleaseOnly(held) => over_a_world(Some(Box::new(FailsRoleRelease::wrapping(
-            ReleasesRefused::Only(held),
-        )))),
+        Down::RoleRelease => over_a_world(Some(Box::new(FailsRoleRelease::wrapping))),
     }
 }
 
@@ -380,7 +365,7 @@ fn pair_over(
     second: &crate::harness::Served,
 ) -> (Jojobot, Jojobot) {
     let boxes = first.mail.clone();
-    let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
+    let teachings = first.teachings();
     let registry = seeded_registry();
     let on = |world: &crate::harness::Served| {
         Jojobot::new(

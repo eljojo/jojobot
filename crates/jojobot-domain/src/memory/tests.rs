@@ -8,6 +8,44 @@ use super::*;
 
 mod ids;
 
+/// The licence of a write that names `fields`, against `table`.
+pub(super) fn refuses_unlicensed_write_by(
+    table: &[GuardedKey],
+    subject: &EntityId,
+    caller: &EntityId,
+    fields: &BTreeMap<String, String>,
+    lineage: Managers,
+) -> Option<MemoryError> {
+    let named: Vec<_> = table
+        .iter()
+        .filter(|rule| fields.contains_key(rule.key))
+        .collect();
+    refuses_unlicensed(&named, subject, caller, lineage)
+}
+
+pub(super) fn refuses_unlicensed_write(
+    subject: &EntityId,
+    caller: &EntityId,
+    fields: &BTreeMap<String, String>,
+    lineage: Managers,
+) -> Option<MemoryError> {
+    refuses_unlicensed_write_by(&GUARDED_KEYS, subject, caller, fields, lineage)
+}
+
+/// The licence of a write that moves the thing from `before` to `after`, against `table`.
+fn refuses_unlicensed_change_by(
+    table: &[GuardedKey],
+    subject: &EntityId,
+    caller: &EntityId,
+    before: &BTreeMap<String, String>,
+    after: &BTreeMap<String, String>,
+    lineage: Managers,
+) -> Option<MemoryError> {
+    let moved = |rule: &&GuardedKey| before.get(rule.key) != after.get(rule.key);
+    let moved: Vec<_> = table.iter().filter(moved).collect();
+    refuses_unlicensed(&moved, subject, caller, lineage)
+}
+
 fn thing(handle: &str, badge: Option<&str>) -> Entity {
     Entity {
         folded_names: Vec::new(),
@@ -561,7 +599,8 @@ fn a_record_ceiling_refused_on_the_assistant_does_not_name_it() {
         ..Lineage::default()
     };
     let after = BTreeMap::from([(capacity::RECORD_CAPACITY.to_string(), "3".to_string())]);
-    let allowed = |subject: &str| match refuses_unlicensed_change(
+    let allowed = |subject: &str| match refuses_unlicensed_change_by(
+        &GUARDED_KEYS,
         &handle(subject),
         &caller,
         &BTreeMap::new(),

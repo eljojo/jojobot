@@ -379,22 +379,6 @@ async fn recall_cost_by_shape_on_a_production_sized_world() {
             hasher.finish()
         ));
     }
-    let mut times = Vec::with_capacity(RUNS);
-    for _ in 0..RUNS {
-        let began = Instant::now();
-        let stale = jojobot.stale_working_on_bots().await;
-        times.push(began.elapsed());
-        assert_eq!(
-            stale.into_iter().map(|id| id.0).collect::<Vec<_>>(),
-            vec![world.held_bot.clone()]
-        );
-    }
-    times.sort();
-    lines.push(format!(
-        "  stale working_on p50 {:.1} ms p95 {:.1} ms",
-        quantile(&times, 0.5).as_secs_f64() * 1e3,
-        quantile(&times, 0.95).as_secs_f64() * 1e3
-    ));
     record(&lines.join("\n"));
 }
 
@@ -416,33 +400,6 @@ fn record(text: &str) {
 }
 
 #[tokio::test]
-async fn stale_working_on_read_builds_stay_constant_when_the_world_doubles() {
-    use jojobot_domain::log::claims::State;
-    let mut costs = Vec::new();
-    for size in [16, 32] {
-        let memory = Served::plain();
-        let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
-        writing_as(&jojobot);
-        let world = seed(&memory, size).await;
-        State::reset_read_builds();
-        State::reset_read_walks();
-        let stale = jojobot.stale_working_on_bots().await;
-        costs.push(State::read_builds());
-        assert_eq!(
-            State::read_walks(),
-            [0, 0, 0],
-            "stale working_on reads no key streams, backing or history per request"
-        );
-        assert_eq!(
-            stale.into_iter().map(|id| id.0).collect::<Vec<_>>(),
-            vec![world.held_bot]
-        );
-    }
-    assert_eq!(costs[0], costs[1], "stale working_on reads only its bots");
-    assert!(costs.iter().all(|cost| *cost <= BOTS * 4), "{costs:?}");
-}
-
-#[tokio::test]
 async fn linked_list_read_builds_stay_constant_when_unrelated_work_doubles() {
     use jojobot_domain::log::claims::State;
     let mut costs = Vec::new();
@@ -461,10 +418,12 @@ async fn linked_list_read_builds_stay_constant_when_unrelated_work_doubles() {
             })
             .collect();
         State::reset_read_builds();
-        let linked = jojobot
-            .linked_state(&handles)
-            .await
-            .expect("linked work answers");
+        let now = memory
+            .reads
+            .moment(jiff::Timestamp::now(), None)
+            .expect("a moment");
+        let linked =
+            crate::memory::list_linked::linked_in(&now, &handles).expect("linked work answers");
         costs.push(State::read_builds());
         assert_eq!(linked.len(), ENTRIES_PER_LIST);
         assert_eq!(

@@ -1,26 +1,25 @@
 use super::*;
-use crate::log::claims::tests::{Thing, state_of};
-use crate::memory::{Boot, ClaimAttributes, Edge, FactId, FactStatus, Provenance, Standing};
+use crate::log::claims::Moment;
+use crate::log::claims::tests::{Thing, state_from, state_of};
+use crate::memory::search::DocScan;
+use crate::memory::testing::walked::{Object, Selected, walked};
+use crate::memory::{
+    Boot, ClaimAttributes, Edge, Entity, FactId, FactStatus, Provenance, Standing,
+};
 use crate::testing::*;
 
-/// [`super::resolve`] against the shipped kinds, the kinds these cases declare.
+/// What a question finds in the memory these documents describe.
 fn resolve(
     scanned: &[DocScan],
     declarations: &[types::DeclaredType],
     query: &GraphQuery,
 ) -> Result<Selected, MemoryError> {
-    super::resolve(
-        &crate::memory::kinds::KindSet::shipped(),
-        scanned,
-        declarations,
-        query,
-    )
+    walked(&Moment::of_state(state_from(scanned, declarations)), query)
 }
 
 mod ask;
 mod fixtures;
 mod roots;
-mod unreadable;
 use ask::*;
 use fixtures::*;
 
@@ -435,398 +434,6 @@ fn a_view_narrows_by_the_keys_the_one_list_spells() {
 // B. Who may read: the owner check, `withheld`, `readable_for_screen`
 // ---------------------------------------------------------------------------
 
-/// **An owned object comes back to its owner and to nobody else.**
-///
-/// Both halves in one read: the caller finds its own, and does not find
-/// another's. A third identity is asked the same question, so this is a
-/// filter rather than a list of one bot's things.
-///
-/// ⚠️ **The withheld COUNT is not here yet, and until it is these two
-/// answers are the same empty list to a caller** — one that may not read a
-/// thing, and one for which there is nothing. Nothing declares an owner
-/// yet, so no caller meets that today.
-///
-/// The unowned object is here because it is the whole rest of the store:
-/// nothing that exists today declares an owner, and a filter that hid
-/// unowned things would empty every instance.
-#[test]
-fn an_owned_object_answers_its_owner_and_nobody_else() {
-    let scanned = vec![
-        owned_by(entity("bot:gamma", "Gamma"), "bot:gamma", ""),
-        owned_by(entity("bot:delta", "Delta"), "bot:delta", ""),
-        doc(entity("bot:otto", "Otto"), "", Vec::new()),
-    ];
-    let asking = |who: Option<&str>| {
-        selecting(Selection {
-            kind: Some(EntityKind::BOT),
-            asked_by: who.map(|w| EntityId(w.to_string())),
-            ..Selection::default()
-        })
-        .bare()
-    };
-
-    let mine = resolved(&scanned, &[], &asking(Some("bot:gamma"))).expect("a kind selects");
-    assert_eq!(
-        handles(&mine),
-        vec!["bot:gamma", "bot:otto"],
-        "the caller's own owned object, and everything owned by nobody",
-    );
-
-    let theirs = resolved(&scanned, &[], &asking(Some("bot:delta"))).expect("a kind selects");
-    assert_eq!(
-        handles(&theirs),
-        vec!["bot:delta", "bot:otto"],
-        "…and another identity sees its own instead, so this is a filter rather than a \
-             list of one bot's things",
-    );
-
-    let anonymous = resolved(&scanned, &[], &asking(None)).expect("a kind selects");
-    assert_eq!(
-        handles(&anonymous),
-        vec!["bot:otto"],
-        "a caller with no identity reaches everything unowned and nothing owned",
-    );
-}
-
-/// **What was withheld is counted, so a refusal cannot read as an empty
-/// store.**
-///
-/// 🚨 **This is the whole reason the axis exists.** A bot that may not read
-/// something and a bot for which there is nothing both get an empty list,
-/// and the first reads as the second — so a session searching its own past
-/// concludes there is nothing rather than that it was not allowed.
-///
-/// **A TOTAL and never a breakdown.** How many is work status; which
-/// colleague holds them is a directory of who is busy, and the caller named
-/// no handle to earn that.
-///
-/// Both halves: the caller's own are returned AND the rest are counted.
-/// Without the count this passes on a build that filters silently.
-#[test]
-fn what_a_selection_withheld_is_counted_rather_than_dropped_in_silence() {
-    let scanned = vec![
-        owned_by(entity("bot:gamma", "Gamma"), "bot:gamma", ""),
-        owned_by(entity("bot:delta", "Delta"), "bot:delta", ""),
-        owned_by(entity("bot:epsilon", "Epsilon"), "bot:epsilon", ""),
-        doc(entity("bot:otto", "Otto"), "", Vec::new()),
-    ];
-    let query = browse(EntityKind::BOT).by("bot:gamma").bare();
-
-    let answer = resolve(&scanned, &[], &query).expect("a kind selects");
-
-    assert_eq!(
-        handles(&answer.objects),
-        vec!["bot:gamma", "bot:otto"],
-        "the caller's own, and everything owned by nobody",
-    );
-    assert_eq!(
-        answer.withheld, 2,
-        "…and the two belonging to other identities are counted rather than vanishing",
-    );
-}
-
-/// **Naming another identity's object is refused, and the refusal is not
-/// the one a typo gets.**
-///
-/// ⚠️ **Selecting by kind filters; naming a handle does not.** A named
-/// subject returns that object before any filter runs, which is right for
-/// every reason it was written — and wrong the moment an object has an
-/// owner, because the filter is what keeps it private.
-///
-/// ⛔️ **It must not answer "no such thing" either.** The caller is holding
-/// the handle, so denying the object exists hides nothing and only makes
-/// the answer untrustworthy — the defect closed on the write path at
-/// `c733f74`, arriving on the read path.
-///
-/// Both halves: the owner still reads it by name.
-#[test]
-fn naming_another_identitys_object_is_refused_and_its_owner_still_reads_it() {
-    let scanned = vec![owned_by(
-        entity("bot:gamma", "Gamma"),
-        "bot:gamma",
-        "what gamma is for",
-    )];
-    let naming = |who: &str| about("bot:gamma").by(who).bare().with_prose();
-
-    let refused = resolve(&scanned, &[], &naming("bot:delta"));
-    match refused {
-        Err(MemoryError::NotYours { attempted, .. }) => {
-            assert_eq!(attempted, "bot:gamma");
-        }
-        other => panic!(
-            "another identity's object is refused as somebody else's, never as absent \
-                 and never returned: {other:?}"
-        ),
-    }
-
-    let mine = resolved(&scanned, &[], &naming("bot:gamma")).expect("its owner reads it");
-    assert_eq!(handles(&mine), vec!["bot:gamma"]);
-    assert_eq!(
-        mine[0].prose.as_deref(),
-        Some("what gamma is for"),
-        "…and reads it whole, so this is a refusal of others rather than of everyone",
-    );
-}
-
-/// 🚨 **The owner-scoping mechanism already covers a run, on the exact
-/// shape [`crate::session::projected`] already produces — this is what
-/// makes widening the fetch to every bot's runs safe.** Nothing here is
-/// new: `resolve`'s owner check reads `DocScan::owner`
-/// (`Ctx::of`, `readable_by`, `withheld`), and a run's projection
-/// already sets it. This proves the mechanism BEFORE anything fetches a
-/// run that is not the caller's own, on purpose — landed first, so an
-/// interruption after this commit changes no caller's exposure.
-///
-/// Three things in one case, because a real caller meets all three at
-/// once: naming another bot's run by handle is refused as `NotYours`
-/// (never `UnknownEntity` — the caller is holding a real handle);
-/// browsing by kind returns only the caller's own and counts the rest as
-/// `withheld`, never silently; and the caller's own run still reads
-/// whole, prose included, so protecting a run never breaks reading it.
-#[test]
-fn a_runs_owner_scoping_already_works_on_its_projected_shape() {
-    let mine = a_run(
-        "bot:gamma",
-        "contract-gamma-run",
-        "gamma's own",
-        "gamma's own beat",
-    );
-    let theirs = a_run(
-        "bot:delta",
-        "contract-delta-run",
-        "delta's own",
-        "delta's own beat",
-    );
-    let scanned = vec![mine.clone(), theirs.clone()];
-
-    // Naming the other bot's run: refused as theirs, not as absent.
-    let naming = about("session:contract-delta-run")
-        .by("bot:gamma")
-        .bare()
-        .with_prose();
-    match resolve(&scanned, &[], &naming) {
-        Err(MemoryError::NotYours { attempted }) => {
-            assert_eq!(attempted, "session:contract-delta-run");
-        }
-        other => panic!(
-            "another bot's run must be refused as somebody else's, never as absent and \
-                 never returned: {other:?}"
-        ),
-    }
-
-    // Browsing by kind: only the caller's own comes back, and the rest
-    // is counted rather than vanishing.
-    let browsing = browse(EntityKind::SESSION)
-        .by("bot:gamma")
-        .bare()
-        .with_prose();
-    let browsed = resolve(&scanned, &[], &browsing).expect("a kind selects");
-    assert_eq!(
-        handles(&browsed.objects),
-        vec!["session:contract-gamma-run"],
-        "a bot must find its own past runs and not another's"
-    );
-    assert_eq!(
-        browsed.withheld, 1,
-        "the other bot's run is counted as withheld, not dropped in silence — an empty \
-             withheld total here would be indistinguishable from an index holding nothing"
-    );
-
-    // The caller's own still reads whole — protecting is not the same
-    // defect the projection trap would be.
-    let mine_query = about("session:contract-gamma-run")
-        .by("bot:gamma")
-        .bare()
-        .with_prose();
-    let mine_read = resolved(&scanned, &[], &mine_query).expect("its own bot reads it");
-    assert_eq!(handles(&mine_read), vec!["session:contract-gamma-run"]);
-    assert_eq!(
-        mine_read[0].prose.as_deref(),
-        Some("gamma's own beat"),
-        "a run selectable to its own bot must also read whole, never with empty prose"
-    );
-}
-
-/// **A near-miss screen is never offered another bot's run**, for a subject's
-/// miss and a parent's alike: both build their candidates through this one
-/// function. Paired in the same read: the caller's own run and a place stay.
-#[test]
-fn the_screen_is_offered_the_callers_own_run_and_never_another_bots() {
-    let own = a_run("bot:gamma", "contract-gamma-run", "gamma's own", "a beat");
-    let theirs = a_run("bot:delta", "contract-delta-run", "delta's own", "a beat");
-    let mut entities = vec![entity("place:springfield", "Springfield")];
-    entities.extend(own.entity.clone());
-    entities.extend(theirs.entity.clone());
-    let select = Selection {
-        asked_by: Some(EntityId("bot:gamma".into())),
-        ..Selection::default()
-    };
-    let offered: Vec<String> = readable_for_screen(&entities, &[own, theirs], &select)
-        .iter()
-        .map(|e| e.id.to_string())
-        .collect();
-    assert!(
-        offered.contains(&"session:contract-gamma-run".to_string()),
-        "{offered:?}"
-    );
-    assert!(
-        offered.contains(&"place:springfield".to_string()),
-        "{offered:?}"
-    );
-    assert!(
-        !offered.contains(&"session:contract-delta-run".to_string()),
-        "another bot's run is not offered: {offered:?}"
-    );
-}
-
-/// 🚨 **A walk never lands in another identity's object, at any hop.**
-///
-/// The owner check guards where a walk starts; the objects it reaches by an
-/// edge, a mention, a ref or a field link are served by the same walk, and an
-/// owned object reached that way was served whatever its owner. A run is such
-/// an object: owned by its bot, named for its focus, holding its beats as
-/// prose. A record that points at a run therefore handed the run to whoever
-/// walked out from the record.
-///
-/// Both halves in one read, and the owner's own walk as the control: the
-/// owner reaches the run from the thing, so a walk that reached nothing would
-/// pass the negative on a build that never follows an edge.
-#[test]
-fn a_walk_does_not_land_in_another_identitys_object() {
-    let scanned = vec![
-        a_thing_pointing_at(
-            "thing:torque-wrench",
-            "The Torque Wrench",
-            "session:bart-run",
-        ),
-        a_run(
-            "bot:bart",
-            "bart-run",
-            "the donut heist",
-            "bart's secret beat",
-        ),
-    ];
-
-    let owner = resolved(
-        &scanned,
-        &[],
-        &walking_out_of("thing:torque-wrench", "bot:bart", 1),
-    )
-    .expect("a subject with a walk");
-    assert_eq!(
-        handles(&owner[0].connected),
-        vec!["session:bart-run"],
-        "the owner reaches his own run from the thing"
-    );
-    assert!(
-        format!("{owner:?}").contains("secret beat"),
-        "and reads it whole: {owner:?}"
-    );
-
-    let other = resolved(
-        &scanned,
-        &[],
-        &walking_out_of("thing:torque-wrench", "bot:lisa", 1),
-    )
-    .expect("a subject with a walk");
-    assert_eq!(
-        handles(&other),
-        vec!["thing:torque-wrench"],
-        "lisa reaches the thing"
-    );
-    assert!(
-        other[0].connected.is_empty(),
-        "and no run comes back with it: {other:?}"
-    );
-    assert!(
-        other[0].unwalked,
-        "the thing says an edge of its own was not followed: {other:?}"
-    );
-    let everything = format!("{other:?}");
-    assert!(
-        !everything.contains("donut heist") && !everything.contains("secret beat"),
-        "the words of another bot's run reached lisa: {everything}"
-    );
-}
-
-/// **The check holds at every hop, not only the first.** The run is two hops
-/// from the root, behind a thing the caller may read, so a check that guarded
-/// only the first step would pass the case above and fail this one.
-#[test]
-fn a_walk_checks_the_owner_at_every_hop() {
-    let scanned = vec![
-        a_thing_pointing_at(
-            "thing:marge-wrench",
-            "The Marge Wrench",
-            "thing:torque-wrench",
-        ),
-        a_thing_pointing_at(
-            "thing:torque-wrench",
-            "The Torque Wrench",
-            "session:bart-run",
-        ),
-        a_run(
-            "bot:bart",
-            "bart-run",
-            "the donut heist",
-            "bart's secret beat",
-        ),
-    ];
-    let other = resolved(
-        &scanned,
-        &[],
-        &walking_out_of("thing:marge-wrench", "bot:lisa", 2),
-    )
-    .expect("a subject with a walk");
-    assert_eq!(
-        handles(&other[0].connected),
-        vec!["thing:torque-wrench"],
-        "the second thing is reached: the walk went past the first hop"
-    );
-    assert!(
-        other[0].connected[0].connected.is_empty(),
-        "and the run behind it is not: {other:?}"
-    );
-    let everything = format!("{other:?}");
-    assert!(
-        !everything.contains("donut heist") && !everything.contains("secret beat"),
-        "the words of another bot's run reached lisa two hops out: {everything}"
-    );
-}
-
-/// **What the walk did not follow is counted.** A walk from a kind starts in no
-/// run, so the count a selection keeps for its own roots says nothing about a
-/// run the walk left out at a hop; the answer's count has to include it, once
-/// however many hops pointed at it.
-#[test]
-fn a_walk_counts_the_objects_it_did_not_follow() {
-    let scanned = vec![
-        a_thing_pointing_at(
-            "thing:torque-wrench",
-            "The Torque Wrench",
-            "session:bart-run",
-        ),
-        a_thing_pointing_at("thing:marge-wrench", "The Marge Wrench", "session:bart-run"),
-        a_run(
-            "bot:bart",
-            "bart-run",
-            "the donut heist",
-            "bart's secret beat",
-        ),
-    ];
-    let query = browse(EntityKind::THING).by("bot:lisa").walking();
-    let answer = resolve(&scanned, &[], &query).expect("a kind selects");
-    assert_eq!(
-        handles(&answer.objects),
-        vec!["thing:marge-wrench", "thing:torque-wrench"],
-        "lisa reaches both things"
-    );
-    assert_eq!(
-        answer.withheld, 1,
-        "the one run two things point at is counted once: {answer:?}"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // C. Near a day: `Nearness`, `Clock`, `unplaced`
 // ---------------------------------------------------------------------------
@@ -1085,7 +692,7 @@ fn a_clock_that_cannot_place_a_record_counts_it_rather_than_dropping_it() {
 
     let by_day = resolve(&scanned, &[], &asking(Clock::RecordedOn)).expect("a read");
     assert_eq!(
-        by_day.unplaced, 0,
+        by_day.picked.unplaced, 0,
         "the claim's own date is never absent, so nothing can be unplaceable on it",
     );
     assert_eq!(
@@ -1102,7 +709,7 @@ fn a_clock_that_cannot_place_a_record_counts_it_rather_than_dropping_it() {
         "a record with no stamp was placed on a clock that cannot place it",
     );
     assert_eq!(
-        by_stamp.unplaced, 2,
+        by_stamp.picked.unplaced, 2,
         "the read came back empty and said nothing about what it could not look at, which \
              reads exactly like a day with nothing around it",
     );
@@ -1170,13 +777,13 @@ fn the_unplaceable_count_is_narrowed_the_way_the_selection_is() {
         "his records are placeable and near the day"
     );
     assert_eq!(
-        his.unplaced, 0,
+        his.picked.unplaced, 0,
         "every record he has was placed, so the read that named him has nothing to report \
              about records it could not look at",
     );
 
     let theirs = read(Selection {
-        subject: Some(EntityId("place:moes".to_string())),
+        kind: Some(EntityKind::PLACE),
         ..Selection::default()
     });
     assert_eq!(
@@ -1185,7 +792,7 @@ fn the_unplaceable_count_is_narrowed_the_way_the_selection_is() {
         "no record of the tavern's can be placed"
     );
     assert_eq!(
-        theirs.unplaced, 2,
+        theirs.picked.unplaced, 2,
         "the tavern's own records are the ones this clock cannot look at, and a narrowed \
              count must still report them",
     );
@@ -1200,7 +807,7 @@ fn the_unplaceable_count_is_narrowed_the_way_the_selection_is() {
         "the kind reaches the same placed records"
     );
     assert_eq!(
-        people.unplaced, 0,
+        people.picked.unplaced, 0,
         "a kind narrows the count the way a handle does",
     );
 
@@ -1209,7 +816,7 @@ fn the_unplaceable_count_is_narrowed_the_way_the_selection_is() {
         ..Selection::default()
     });
     assert_eq!(
-        places.unplaced, 2,
+        places.picked.unplaced, 2,
         "the tavern drops out of the answer entirely because none of its records could be \
              placed, which is exactly why the count cannot be taken over the answer",
     );
@@ -1261,52 +868,6 @@ fn a_kind_selects_its_objects_and_prose_comes_back_whole() {
         unasked[1].prose, None,
         "prose that was not asked for is absent rather than empty: {:?}",
         unasked[1],
-    );
-}
-
-/// **A claim the thing cannot serve is named on the object that asked for its
-/// claims**, with the reason and the address that reads it, and an object with
-/// none names none. **Paired with the same object asked without its claims**,
-/// where nothing is said about claims at all: a note about a listing that was
-/// not asked for would be about nothing.
-#[test]
-fn an_unmapped_claim_is_named_on_the_object_that_asked_for_its_claims() {
-    use crate::memory::unmapped::UnmappedClaim;
-    let stray = UnmappedClaim {
-        address: FactAddress::new(EntityId("person:bart".into()), FactId("f9".into())),
-        merge_no: 3,
-    };
-    let mut milhouse = doc(
-        entity("person:milhouse", "Milhouse"),
-        "",
-        vec![fact("person:milhouse", "f1", "plays the cornet")],
-    );
-    milhouse.unmapped = vec![stray.clone()];
-    let scanned = vec![
-        milhouse,
-        doc(
-            entity("person:nelson", "Nelson"),
-            "",
-            vec![fact("person:nelson", "f1", "laughs")],
-        ),
-    ];
-    let asking = |facts: bool| browse(EntityKind::PERSON).facts(facts);
-
-    let with_facts = resolved(&scanned, &[], &asking(true)).expect("a kind selects");
-    let of = |objects: &[Object], handle: &str| -> Vec<UnmappedClaim> {
-        objects
-            .iter()
-            .find(|o| o.entity.id.as_str() == handle)
-            .unwrap_or_else(|| panic!("{handle} is in the answer"))
-            .unmapped
-            .clone()
-    };
-    assert_eq!(of(&with_facts, "person:milhouse"), vec![stray]);
-    assert!(of(&with_facts, "person:nelson").is_empty());
-    let without = resolved(&scanned, &[], &asking(false)).expect("a kind selects");
-    assert!(
-        of(&without, "person:milhouse").is_empty(),
-        "claims were not asked for, so none are named left out"
     );
 }
 
@@ -1710,28 +1271,6 @@ fn the_type_question_reads_what_the_thing_holds() {
     );
 }
 
-/// **A fact homed on one page and about another belongs to both.** The
-/// rule `recall` already answers by, kept here so one record does not
-/// belong to an entity through one verb and not the other.
-#[test]
-fn a_fact_belongs_to_its_subject_and_to_the_page_it_sits_on() {
-    let mut scanned = store();
-    let visiting = fact("event:birthday-party", "f2", "brings the pudding")
-        .with_subject(EntityId("person:ralph".into()));
-    scanned[0].facts.push(visiting);
-
-    let says = |handle: &str| {
-        resolved(&scanned, &[], &GraphQuery::subject(EntityId(handle.into())))
-            .expect("a subject")
-            .swap_remove(0)
-            .facts
-            .iter()
-            .any(|f| f.content == "brings the pudding")
-    };
-    assert!(says("person:ralph"), "it is about her");
-    assert!(says("event:birthday-party"), "and it sits on the party");
-}
-
 /// **A named subject comes back even when the filters keep none of its
 /// facts** — naming a handle asks for that object, and a filter asks which
 /// objects. Paired with the miss it must not be confused with.
@@ -1772,72 +1311,6 @@ fn a_named_subject_is_not_filtered_away_and_an_unknown_one_is_a_miss() {
         }
         other => panic!("a miss must name the handle and its candidates: {other:?}"),
     }
-}
-
-/// **A read of a topic that holds decisions puts them in front of it, and the
-/// subject's object is found by its id.** Three branches of `subject_object`,
-/// each by the fixture line that fires it: the id match (the topic named by its
-/// handle, with two decisions ahead of it), the fallback (a subject id that
-/// matches no object, so the first object that is not a decision is taken) and
-/// the empty answer (a subject nothing holds).
-#[test]
-fn the_subjects_own_object_is_found_by_id_when_decisions_lead_the_answer() {
-    let scanned = a_topic_with_decisions();
-    let ask = |subject: &str| {
-        resolve(
-            &scanned,
-            &[],
-            &GraphQuery::subject(EntityId(subject.to_string())),
-        )
-        .expect("a subject is a selection")
-    };
-
-    // The positive: the decisions really do lead, so a first-object reader is wrong.
-    let answer = ask("topic:rules-springfield");
-    assert_eq!(
-        answer
-            .objects
-            .iter()
-            .map(|o| o.entity.id.as_str())
-            .collect::<Vec<_>>(),
-        [
-            "decision:cabinets-oak",
-            "decision:floor-tile",
-            "topic:rules-springfield"
-        ],
-        "the decisions lead the topic"
-    );
-
-    // The id match.
-    let found = answer
-        .subject_object(&EntityId("topic:rules-springfield".into()))
-        .expect("the topic is in its own answer");
-    assert_eq!(found.entity.id.as_str(), "topic:rules-springfield");
-
-    // The id decides, not the position: a browse of the kind holds both topics,
-    // and the second is found as itself.
-    let browse = resolve(&scanned, &[], &browse(EntityKind::TOPIC)).expect("a kind selects");
-    let second = browse
-        .subject_object(&EntityId("topic:rules-shelbyville".into()))
-        .expect("the second topic is in the browse");
-    assert_eq!(second.entity.id.as_str(), "topic:rules-shelbyville");
-
-    // The fallback: an id that matches no object takes the first that is no decision.
-    let fallback = ask("topic:rules-springfield")
-        .subject_object(&EntityId("topic:widgets".into()))
-        .expect("the first object that is not a decision");
-    assert_eq!(fallback.entity.id.as_str(), "topic:rules-springfield");
-
-    // The empty answer: nothing named, so nothing found.
-    let empty = Selected {
-        objects: Vec::new(),
-        ..ask("topic:rules-springfield")
-    };
-    assert!(
-        empty
-            .subject_object(&EntityId("topic:rules-springfield".into()))
-            .is_none()
-    );
 }
 
 /// **The narrows-nothing refusal names every way forward, including the
@@ -2042,6 +1515,7 @@ fn an_ordering_reads_the_key_the_way_it_was_declared() {
     );
     assert!(
         as_number
+            .picked
             .ordered
             .is_some_and(|o| !o.read_as_text_though_it_looks_otherwise)
     );
@@ -2053,6 +1527,7 @@ fn an_ordering_reads_the_key_the_way_it_was_declared() {
     );
     assert!(
         as_text
+            .picked
             .ordered
             .is_some_and(|o| o.read_as_text_though_it_looks_otherwise),
         "and the answer owes the caller the line saying so"
@@ -2169,16 +1644,24 @@ fn a_call_naming_no_kind_asks_each_objects_own_kind() {
         ["work:gamma"],
         "the thing's number-valued due and the place's undeclared one do not match"
     );
-    let left_out: Vec<(&str, usize)> = answer
-        .unlicensed
-        .iter()
-        .map(|u| (u.kind.as_str(), u.count))
-        .collect();
-    assert_eq!(left_out, [("place", 1), ("thing", 1)]);
+    let left_out = |found: &Selected| -> Vec<(String, usize)> {
+        let kinds = found.picked.unlicensed.iter();
+        kinds
+            .map(|(kind, (things, _))| (kind.as_token().to_string(), things.len()))
+            .collect()
+    };
+    assert_eq!(
+        left_out(&answer),
+        [("place".into(), 1), ("thing".into(), 1)]
+    );
     assert!(
-        answer.unlicensed.iter().all(|u| u.because.contains("due")),
+        answer
+            .picked
+            .unlicensed
+            .values()
+            .all(|(_, because)| because.contains("due")),
         "each says which key its kind does not license: {:?}",
-        answer.unlicensed
+        answer.picked.unlicensed
     );
     // **A type under no kind's name is vocabulary**: the place's kind is silent
     // about `due`, so the vocabulary type licenses it. The thing's kind spoke
@@ -2191,12 +1674,8 @@ fn a_call_naming_no_kind_asks_each_objects_own_kind() {
     let widened = resolve(&due_on_three_kinds(), &with_vocabulary, &query).expect("licensed");
     assert_eq!(handles(&widened.objects), ["place:gamma", "work:gamma"]);
     assert_eq!(
-        widened
-            .unlicensed
-            .iter()
-            .map(|u| (u.kind.as_str(), u.count))
-            .collect::<Vec<_>>(),
-        [("thing", 1)],
+        left_out(&widened),
+        [("thing".into(), 1)],
         "the kind's own declaration wins over the vocabulary type"
     );
     // The same call naming the kind that licenses it has nothing to leave out.
@@ -2206,7 +1685,7 @@ fn a_call_naming_no_kind_asks_each_objects_own_kind() {
     });
     let work = resolve(&due_on_three_kinds(), &declared, &named).expect("work licenses it");
     assert_eq!(handles(&work.objects), ["work:gamma"]);
-    assert!(work.unlicensed.is_empty());
+    assert!(work.picked.unlicensed.is_empty());
 }
 
 /// **A term on a key that nothing holds is refused**, naming the key and the
@@ -3514,229 +2993,6 @@ fn a_walks_filter_is_asked_of_the_thing_or_of_one_record() {
 }
 
 // ---------------------------------------------------------------------------
-// F. Shapes and status: the fold of a shape's sources
-// ---------------------------------------------------------------------------
-
-/// **A shape's sources are left off the listing that also carries the
-/// shape.** The shape already speaks for them in its own words, so
-/// serving both would say the same thing twice. Three cases in one,
-/// because each alone passes on a build that answers nothing: the count
-/// says how many were left out, clearing the mark serves everything
-/// again (the sabotage this case is built to catch), and asking for the
-/// sources back with `stood_for: true` serves them beside the shape.
-#[test]
-fn a_shapes_sources_are_folded_out_of_the_facts_listing() {
-    let leaf = fact("person:contract-graph-fold", "f1", "the first claim");
-    let shape = fact(
-        "person:contract-graph-fold",
-        "f2",
-        "the newest claim, standing for the first",
-    )
-    .with_stands_for(vec![FactAddress::new(
-        EntityId("person:contract-graph-fold".into()),
-        FactId("f1".into()),
-    )]);
-    let query = about("person:contract-graph-fold");
-    fn ids(object: &Object) -> Vec<&str> {
-        object.facts.iter().map(|f| f.id.as_str()).collect()
-    }
-
-    let marked = vec![doc(
-        entity("person:contract-graph-fold", "Fold Case"),
-        "The page.",
-        vec![leaf.clone(), shape.clone()],
-    )];
-    let found = resolved(&marked, &[], &query).expect("a named subject always comes back");
-    assert_eq!(
-        ids(&found[0]),
-        vec!["f2"],
-        "the shape is served and its source is not: {:?}",
-        found[0].facts,
-    );
-    assert_eq!(
-        found[0].facts_folded, 1,
-        "the count says how many were left out: {:?}",
-        found[0],
-    );
-    assert_eq!(
-        found[0].facts_held, 2,
-        "the held count is the true total, unaffected by elision: {:?}",
-        found[0],
-    );
-
-    // Sabotage: clear the mark and the same read must return everything —
-    // a case that stayed green with the mark gone was never about the mark.
-    let unmarked = vec![doc(
-        entity("person:contract-graph-fold", "Fold Case"),
-        "The page.",
-        vec![leaf.clone(), shape.clone().with_stands_for(Vec::new())],
-    )];
-    let found = resolved(&unmarked, &[], &query).expect("a named subject always comes back");
-    assert_eq!(
-        ids(&found[0]),
-        vec!["f1", "f2"],
-        "with the mark gone, the same read returns everything: {:?}",
-        found[0].facts,
-    );
-    assert_eq!(found[0].facts_folded, 0);
-
-    // The other argument: asking for the sources back serves both.
-    let with_sources = query.clone().with_sources();
-    let found = resolved(&marked, &[], &with_sources).expect("a named subject always comes back");
-    assert_eq!(
-        ids(&found[0]),
-        vec!["f1", "f2"],
-        "stood_for: true serves the sources alongside the shape: {:?}",
-        found[0].facts,
-    );
-    assert_eq!(
-        found[0].facts_folded, 0,
-        "nothing was left out when the sources were asked for: {:?}",
-        found[0],
-    );
-}
-
-/// **Only a shape the call lists folds its sources out, and only a source the
-/// call lists is folded.** An archived shape under a call for the claims that
-/// stand is not listed, so its active source stays in the listing and nothing
-/// is counted as folded; with no status the same shape is listed and folds its
-/// source as before.
-#[test]
-fn a_shape_the_call_does_not_list_folds_nothing_out() {
-    let leaf = fact("person:contract-graph-status", "f1", "the first claim");
-    let shape = fact(
-        "person:contract-graph-status",
-        "f2",
-        "the archived claim, standing for the first",
-    )
-    .with_stands_for(vec![FactAddress::new(
-        EntityId("person:contract-graph-status".into()),
-        FactId("f1".into()),
-    )])
-    .with_status(FactStatus::Archived);
-    let docs = vec![doc(
-        entity("person:contract-graph-status", "Status Case"),
-        "The page.",
-        vec![leaf.clone(), shape.clone()],
-    )];
-    let asked = |status: Option<FactStatus>| about("person:contract-graph-status").listing(status);
-    let read = |status: Option<FactStatus>| {
-        let found = resolved(&docs, &[], &asked(status)).expect("a named subject comes back");
-        let ids: Vec<String> = found[0].facts.iter().map(|f| f.id.to_string()).collect();
-        (ids, found[0].facts_folded)
-    };
-
-    // The claims that stand: the archived shape is not listed, so its source is.
-    let (ids, folded) = read(Some(FactStatus::Active));
-    assert_eq!(
-        folded, 0,
-        "nothing is folded under a shape that is not listed"
-    );
-    assert!(
-        ids.contains(&"f1".to_string()),
-        "the active source stays in the listing: {ids:?}"
-    );
-    // No status: the shape is listed, so it folds its source as it always did.
-    let (ids, folded) = read(None);
-    assert_eq!((ids, folded), (vec!["f2".to_string()], 1));
-    // The archived records: the shape is listed, the source is not an archived
-    // record, so it is not counted as folded.
-    let (ids, folded) = read(Some(FactStatus::Archived));
-    assert_eq!(
-        (ids, folded),
-        (vec!["f1".to_string(), "f2".to_string()], 0),
-        "the shape is listed, and a source the call does not list is not counted"
-    );
-    // The claims that stand, by id: both records are listed and none is folded.
-    let (ids, _) = read(Some(FactStatus::Active));
-    assert_eq!(ids, vec!["f1".to_string(), "f2".to_string()]);
-}
-
-/// **A status asked of a call binds the object it named and not the objects the
-/// walk reaches.** Ralph holds an archived shape standing for Ralph's active claim.
-/// Read by name under the claims that stand, the shape folds nothing out. Reached
-/// by a walk under the same call, the walked object takes no status, so the shape
-/// folds its source out of the listing.
-#[test]
-fn a_status_binds_the_named_object_and_not_the_walked_one() {
-    let mut scanned = store();
-    let ralph = scanned
-        .iter_mut()
-        .find(|d| d.doc_id == "person:ralph")
-        .expect("the store holds Ralph");
-    let source = ralph.facts[1].id.clone();
-    let source_home = ralph.facts[1].home.clone();
-    ralph.facts.push(
-        fact(
-            "person:ralph",
-            "f9",
-            "an archived shape for the vegetarian claim",
-        )
-        .with_stands_for(vec![FactAddress::new(source_home, source.clone())])
-        .with_status(FactStatus::Archived),
-    );
-    let ids_of = |object: &Object| -> Vec<String> {
-        object.facts.iter().map(|f| f.id.to_string()).collect()
-    };
-
-    let named = resolved(
-        &scanned,
-        &[],
-        &about("person:ralph").listing(Some(FactStatus::Active)),
-    )
-    .expect("a named subject comes back");
-    assert_eq!(ids_of(&named[0]), vec!["f1", "f2", "f9"], "{named:?}");
-    assert_eq!(named[0].facts_folded, 0);
-
-    let walked = resolved(
-        &scanned,
-        &[],
-        &about("event:birthday-party")
-            .listing(Some(FactStatus::Active))
-            .walk(Along::Edge(EdgeShape::Attendance))
-            .going(Direction::In),
-    )
-    .expect("a subject with a walk");
-    let reached = walked[0]
-        .connected
-        .iter()
-        .find(|o| o.entity.id.as_str() == "person:ralph")
-        .expect("the walk reaches Ralph");
-    assert_eq!(ids_of(reached), vec!["f1", "f9"], "{reached:?}");
-    assert_eq!(reached.facts_folded, 1, "{reached:?}");
-}
-
-// ---------------------------------------------------------------------------
-// G. The room: `window_bounds`
-// ---------------------------------------------------------------------------
-
-/// **The window's arithmetic: one room, spent by the walk and by a cut over sizes.**
-/// Each row is `(sizes, offset, budget)` and the `(skipped, served up to)` bounds
-/// it gives: everything that fits is served; an offset skips objects before the
-/// room is counted; an offset past the end skips all and serves nothing; a room
-/// smaller than one object still serves that object; and the object that takes
-/// the total past the room is served and is the last.
-#[test]
-fn a_window_spends_one_room_over_the_sizes_it_is_given() {
-    for (sizes, offset, budget, bounds) in [
-        (&[10, 10, 10][..], 0, 30, (0, 3)),
-        (&[][..], 0, 30, (0, 0)),
-        // Two objects stand before the window; the room is spent on the rest.
-        (&[50, 50, 10, 10, 10][..], 2, 15, (2, 4)),
-        (&[10, 10][..], 9, 100, (2, 2)),
-        (&[40, 40][..], 0, 5, (0, 1)),
-        // 10 + 10 = 20 fits in 25; the third takes it to 30 and is served.
-        (&[10, 10, 10, 10][..], 0, 25, (0, 3)),
-    ] {
-        assert_eq!(
-            window_bounds(sizes, offset, budget),
-            bounds,
-            "sizes {sizes:?}, offset {offset}, budget {budget}"
-        );
-    }
-}
-
-// ---------------------------------------------------------------------------
 // H. The order a container's decisions read in
 // ---------------------------------------------------------------------------
 
@@ -3825,9 +3081,8 @@ async fn a_walk_reading_everyone_keeps_the_linked_entities_in_order() {
             .written()
             .unwrap();
     }
-    let found = super::walk(
+    let found = crate::memory::testing::walked::walk(
         &reads,
-        &[],
         &about("thing:alpha").bare().walking().going(Direction::In),
     )
     .await
@@ -3906,9 +3161,8 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
         .written()
         .unwrap();
 
-    let found = super::walk(
+    let found = crate::memory::testing::walked::walk(
         &reads,
-        &[],
         &about("event:birthday-party")
             .walk(Along::Edge(EdgeShape::Attendance))
             .going(Direction::In),
@@ -3926,24 +3180,6 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
             .expect("a reached object says how the walk got to it")
             .retracted
     };
-    // A walk with facts says how many writes stand behind each of them.
-    let written = |who: &str| {
-        let object = reached
-            .iter()
-            .find(|object| object.entity.id.as_str() == who)
-            .expect("reached");
-        object.fact_revisions.get(&claims[who].id).copied()
-    };
-    assert_eq!(
-        written("person:ralph"),
-        Some(1),
-        "written once: {reached:?}"
-    );
-    assert_eq!(
-        written("person:ned-flanders"),
-        Some(2),
-        "archived by an edit: {reached:?}"
-    );
     assert!(!marked("person:ralph"), "a claim that stands: {reached:?}");
     assert!(marked("person:barney-gumble"), "retracted: {reached:?}");
     assert!(
@@ -3955,28 +3191,9 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
         "nobody linked her: {reached:?}"
     );
 
-    // The same walk, asked for no facts, counts no writes.
-    let unasked = super::walk(
-        &reads,
-        &[],
-        &about("event:birthday-party")
-            .walk(Along::Edge(EdgeShape::Attendance))
-            .going(Direction::In)
-            .bare(),
-    )
-    .await
-    .unwrap();
-    let guests = &unasked.objects[0].connected;
-    assert!(!guests.is_empty(), "the walk still reaches: {guests:?}");
-    assert!(
-        guests.iter().all(|guest| guest.fact_revisions.is_empty()),
-        "no facts, no revision counts: {guests:?}"
-    );
-
     // The same edge read from the guest's end.
-    let went = super::walk(
+    let went = crate::memory::testing::walked::walk(
         &reads,
-        &[],
         &about("person:ralph")
             .walk(Along::Edge(EdgeShape::Attendance))
             .going(Direction::Out),
@@ -3990,9 +3207,8 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
     );
 
     // An event nobody came to reads back as itself and reaches nobody.
-    let lone = super::walk(
+    let lone = crate::memory::testing::walked::walk(
         &reads,
-        &[],
         &about("event:omega")
             .walk(Along::Edge(EdgeShape::Attendance))
             .going(Direction::In),
@@ -4005,33 +3221,4 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
         "nobody is reached from it: {:?}",
         lone.objects[0]
     );
-}
-
-#[test]
-fn a_thread_with_no_decisions_answers_alone() {
-    let scanned = vec![
-        doc(
-            entity("thread:milhouse-moves", "Milhouse moves"),
-            "",
-            vec![],
-        ),
-        doc(entity("project:atlas", "Atlas"), "", vec![]),
-        doc(
-            Entity {
-                parent: Some(EntityId("project:atlas".into())),
-                ..entity("decision:alpha", "Alpha")
-            },
-            "",
-            vec![],
-        ),
-    ];
-    for subject in ["thread:milhouse-moves", "project:atlas"] {
-        let found = resolved(
-            &scanned,
-            &[],
-            &GraphQuery::subject(EntityId(subject.into())),
-        )
-        .unwrap();
-        assert_eq!(handles(&found), vec![subject]);
-    }
 }

@@ -367,6 +367,9 @@ async fn creating_a_bot_names_a_bot_only_the_second_measure_could_not_read() {
             let saw_before = saw_before.clone();
             let did_damage = did_damage.clone();
             async move {
+                if did_damage.load(Ordering::SeqCst) {
+                    return;
+                }
                 world
                     .reads
                     .recall(&gamma())

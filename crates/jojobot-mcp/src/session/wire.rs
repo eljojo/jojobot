@@ -3,11 +3,6 @@
 
 use super::*;
 
-/// **A fresh id for a journal entry**, drawn as every other record id is.
-pub(crate) fn fresh_entry_id() -> EntryId {
-    EntryId(jojobot_domain::handle::draw(12))
-}
-
 /// Prose reduced to one line a display field can carry.
 ///
 /// **A cut, never a refusal.** This is what a focus is derived from when the

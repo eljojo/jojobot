@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use jiff::civil::date;
 
-use super::super::{CaptureRequest, Refusal, prepare};
+use super::super::{CaptureRequest, prepare};
 use super::{MergeRequest, prepare_merge};
 use crate::actor::Actor;
 use crate::log::claims::tests::{
@@ -386,7 +386,7 @@ fn a_merge_of_numbered_collections_lands_when_no_number_was_issued_by_both() {
     assert!(
         matches!(
             refusal,
-            Err(Refusal::NumberRetired {
+            Err(MemoryError::NumberRetired {
                 number: 3,
                 next: 6,
                 ..
@@ -1582,10 +1582,10 @@ fn every_pointer_at_a_folded_thing_is_served_as_its_survivor() {
     assert_eq!(fact("r-alone").derived_from, None, "no source");
 
     let listing = state.listing();
-    let children: Vec<&EntityId> = crate::memory::children_in(&listing, &handle("beta"))
-        .into_iter()
-        .map(|row| &row.id)
-        .collect();
+    let under = |row: &&crate::memory::Entity| {
+        row.parent == Some(handle("beta")) && row.merged_into.is_none()
+    };
+    let children: Vec<&EntityId> = listing.iter().filter(under).map(|row| &row.id).collect();
     assert_eq!(children, vec![&handle("child")], "parent");
 
     for (holder, key, served) in [
@@ -1793,17 +1793,14 @@ fn a_folded_things_child_is_held_to_the_survivors_numbers() {
     assert!(
         matches!(
             prepare(&state, &[], &writing(&[("num", "5")])),
-            Err(Refusal::NumberHeld { number: 5, holder, .. }) if holder == object("thing:beta")
+            Err(MemoryError::NumberTaken { number: 5, holder, .. }) if holder == "thing:beta"
         ),
         "a number the collection holds is refused on the child"
     );
     assert!(
         matches!(
             prepare(&state, &[], &writing(&[("num", "13")])),
-            Err(Refusal::Numbering(MemoryError::NumberFreed {
-                number: 12,
-                ..
-            }))
+            Err(MemoryError::NumberFreed { number: 12, .. })
         ),
         "the number the child holds cannot be freed"
     );

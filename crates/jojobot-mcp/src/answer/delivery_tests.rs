@@ -98,14 +98,14 @@ async fn a_served_handler_panic_fails_at_the_reply_wait() {
     use std::time::Duration;
 
     let handler = crate::harness::handler();
-    ensure(&handler, "thing:alpha").await;
+    ensure(&handler, "document:alpha").await;
     let reached = Arc::new(AtomicBool::new(false));
     let saw_read = reached.clone();
     let reads = handler
         .reads
         .clone()
         .with_subject_fault(move |read, subject| {
-            if read == "recall" && subject == "thing:alpha" {
+            if read == "scan_entity" && subject == "document:alpha" {
                 saw_read.store(true, Ordering::SeqCst);
                 panic!("SERVED-HANDLER-PANIC");
             }
@@ -115,8 +115,8 @@ async fn a_served_handler_panic_fails_at_the_reply_wait() {
     let mut call = tokio::spawn(async move {
         served(
             &handler,
-            "recall",
-            json!({"subject":"thing:alpha", "facts":true}),
+            "put_document",
+            json!({"document": "document:alpha", "markdown": "words"}),
         )
         .await
     });
@@ -1748,7 +1748,7 @@ async fn charter_selection(keep: bool) {
     )
     .await;
     let caller = handler.caller(Some(&reader)).unwrap().unwrap();
-    let before = handler.registry.charter_told_at(caller.sid.as_str());
+    let before = caller.charter_told;
     let mut budget = Budget::of_setting(false);
     if !keep {
         budget.ceiling = 1;
@@ -1783,7 +1783,7 @@ async fn charter_selection(keep: bool) {
         .charter_read_at
         .expect("the charter candidate's read time");
     assert_eq!(
-        handler.registry.charter_told_at(caller.sid.as_str()),
+        handler.run_opened(&reader).unwrap().charter_told,
         before,
         "a native handler does not acknowledge an unselected candidate"
     );
@@ -1807,8 +1807,8 @@ async fn charter_selection(keep: bool) {
         "{body}"
     );
     assert_eq!(
-        handler.registry.charter_told_at(caller.sid.as_str()),
-        if keep { Some(read_at) } else { before },
+        handler.run_opened(&reader).unwrap().charter_told,
+        if keep { read_at } else { before },
         "{body}"
     );
     let next = served(&handler, "ping", json!({"sid": reader})).await;

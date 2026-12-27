@@ -34,6 +34,9 @@ pub(super) struct Key {
     pub taken_on: Option<Date>,
     pub timezone: Option<String>,
     pub day: Option<Date>,
+    /// When a run that has not written yet was handed its charter.
+    #[serde(default)]
+    pub charter_told: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -78,6 +81,7 @@ pub struct State {
     pub(super) runs: SharedMap<RunId, Row>,
     pub(super) cards: SharedMap<SessionCardId, RunId>,
     pub(super) keys: SharedMap<RunId, Key>,
+    /// Every key a run ever had. The one its row names opens it, and the others are told why not.
     pub(super) verifiers: SharedMap<Verifier, RunId>,
     pub(super) agents: SharedMap<String, BTreeSet<RunId>>,
     pub(super) charters: SharedMap<ObjectId, (ObjectId, Timestamp)>,
@@ -253,6 +257,7 @@ impl State {
                             taken_on: None,
                             timezone: None,
                             day: None,
+                            charter_told: None,
                         },
                     );
                 }
@@ -277,7 +282,6 @@ impl State {
                 {
                     return Err(ApplyError::IdentityHeld);
                 }
-                self.verifiers.remove(verifier);
                 if let Some(next) = replaced_by {
                     self.verifiers.insert(next.clone(), run.clone());
                 }
@@ -488,6 +492,7 @@ impl State {
             match change {
                 Change::Timezone(zone) => key.timezone = zone.clone(),
                 Change::StatedDay(day) => key.day = *day,
+                Change::CharterTold(told) => key.charter_told = Some(*told),
                 Change::TakenOn(_) => {}
                 _ => return Err(ApplyError::UnknownRun(run.clone())),
             }

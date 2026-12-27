@@ -119,33 +119,27 @@ pub async fn keys_holding_finds_the_decisions_that_name_a_handle(store: &LogMemo
     );
 }
 
-/// What a read of the decision `id` says replaced it, through the walk.
-async fn replaced_by(store: &LogMemory, id: EntityId) -> Option<graph::ReplacedBy> {
-    graph::walk(
-        &crate::memory::testing::reads_of(store),
-        &[],
-        &graph::GraphQuery {
-            select: graph::Selection {
-                subject: Some(id),
-                ..graph::Selection::default()
-            },
-            include: graph::Include {
-                facts: false,
-                prose: false,
-                stood_for: false,
-                counted: false,
-                status: None,
-            },
-            follow: None,
-            history: None,
-            masked: Default::default(),
-        },
-    )
-    .await
-    .expect("a handle is a selection")
-    .objects
-    .first()
-    .and_then(|object| object.replaced_by.clone())
+/// The decision that replaced `id`, and the one that stands at the end when that one does not.
+struct Replaced {
+    handle: EntityId,
+    standing: Option<EntityId>,
+}
+
+async fn replaced_by(store: &LogMemory, id: EntityId) -> Option<Replaced> {
+    let now = crate::memory::testing::reads_of(store).moment(jiff::Timestamp::now(), None);
+    let now = now.expect("a moment of the memory");
+    let old = now.thing(&id).expect("the decision is there");
+    let direct = old.replacer()?;
+    let standing = direct
+        .row
+        .archived
+        .is_some()
+        .then(|| old.standing_replacer())
+        .flatten();
+    Some(Replaced {
+        handle: direct.row.id,
+        standing: standing.map(|end| end.row.id),
+    })
 }
 
 /// **A name that resembles no other decision's.** The creation screen refuses
@@ -269,11 +263,7 @@ pub async fn a_retired_chain_of_decisions_reads_on_to_the_one_that_stands(store:
     let end = oldest
         .standing
         .expect("the chain ends at a standing decision");
-    assert_eq!(end.handle, third);
-    assert_eq!(
-        end.words,
-        vec!["the words of contract-lineage-gale".to_string()]
-    );
+    assert_eq!(end, third);
     let middle = replacement_of(&second)
         .await
         .expect("the middle is replaced");
@@ -343,10 +333,7 @@ pub async fn two_replacers_are_chosen_by_standing_then_by_handle(store: &LogMemo
     .await;
     let read = replaced_by(store, nettle.clone()).await.expect("replaced");
     assert_eq!(read.handle, clover, "of two retired, the lower handle");
-    assert_eq!(
-        read.standing.expect("clover leads to zephyr").handle,
-        zephyr
-    );
+    assert_eq!(read.standing.expect("clover leads to zephyr"), zephyr);
 
     // The same with the lower handle written first.
     let (heather, dahlia, willow, quince) =
@@ -364,10 +351,7 @@ pub async fn two_replacers_are_chosen_by_standing_then_by_handle(store: &LogMemo
     .await;
     let read = replaced_by(store, heather.clone()).await.expect("replaced");
     assert_eq!(read.handle, dahlia, "the same answer in the other order");
-    assert_eq!(
-        read.standing.expect("dahlia leads to quince").handle,
-        quince
-    );
+    assert_eq!(read.standing.expect("dahlia leads to quince"), quince);
 }
 
 /// **A chain of replacements is followed as far as the bound and no further.**
@@ -396,11 +380,11 @@ pub async fn a_chain_of_replacements_is_followed_to_its_bound_and_no_further(sto
         let read = replaced_by(store, ids[0].clone()).await.expect("replaced");
         assert_eq!(read.handle, ids[1], "the direct replacer, {steps} steps");
         match (followed, read.standing) {
-            (true, Some(end)) => assert_eq!(end.handle, ids[steps]),
+            (true, Some(end)) => assert_eq!(end, ids[steps]),
             (false, None) => {}
             (followed, end) => panic!(
                 "a chain {steps} steps long: followed {followed}, standing {:?}",
-                end.map(|end| end.handle)
+                end
             ),
         }
     }

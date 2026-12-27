@@ -8,7 +8,7 @@ impl SessionRegistry {
         name: &str,
         values: Vec<(crate::seen::Held, crate::seen::PartValues)>,
     ) {
-        if values.is_empty() || !self.holds(name) {
+        if values.is_empty() {
             return;
         }
         self.seen

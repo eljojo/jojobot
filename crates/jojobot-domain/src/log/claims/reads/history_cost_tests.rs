@@ -231,9 +231,8 @@ fn every_claims_chains_build_one_chain_each_and_no_scan() {
 }
 
 #[tokio::test]
-async fn one_position_counted_rows_are_built_once() {
-    use crate::memory::{EntityId, EntityKind, graph};
-    use std::sync::{Arc, Mutex};
+async fn what_sits_under_a_thing_is_counted_without_a_listing() {
+    use crate::memory::EntityId;
     let slugs = [
         "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta",
     ];
@@ -267,215 +266,49 @@ async fn one_position_counted_rows_are_built_once() {
     {
         state.apply(&event);
     }
-    let reads = crate::log::claims::Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())));
-    let mut query = graph::GraphQuery::default();
-    query.select.kind = Some(EntityKind::WORK);
-    State::reset_folds_counted();
+    let now = crate::log::claims::Moment::of_state(state);
     State::reset_listings_examined();
-    let plain = graph::walk(&reads, &[], &query).await.unwrap();
-    assert_eq!(plain.objects.len(), slugs.len());
-    let plain_builds = State::builds_counted();
-    let plain_listings = State::listings_examined();
-    query.include.counted = true;
-    State::reset_folds_counted();
-    State::reset_listings_examined();
-    let counted = graph::walk(&reads, &[], &query).await.unwrap();
-    let extra_builds = State::builds_counted().saturating_sub(plain_builds);
-    let extra_listings = State::listings_examined().saturating_sub(plain_listings);
-    assert!(
-        extra_builds <= slugs.len(),
-        "counting rebuilds at most one row per selected thing, not every subtree: {extra_builds}"
-    );
-    assert!(
-        extra_listings <= 1,
-        "at most one fresh count inventory: {extra_listings}"
-    );
-    assert_eq!(counted.objects.len(), slugs.len());
     for (index, slug) in slugs.iter().enumerate() {
-        let id = EntityId(format!("work:{slug}"));
-        let object = counted
-            .objects
-            .iter()
-            .find(|object| object.entity.id == id)
-            .unwrap();
+        let thing = now.thing(&EntityId(format!("work:{slug}"))).unwrap();
         assert_eq!(
-            object
-                .children
-                .as_ref()
+            thing
+                .counts()
                 .map(|counts| (counts.live, counts.archived, counts.subtree)),
             (index + 1 < slugs.len()).then_some((1, 0, slugs.len() - index - 1)),
-            "{id}"
+            "{slug}"
         );
     }
+    assert_eq!(State::listings_examined(), 0, "a count lists nothing");
 }
 
-/// **The counts of named things build no document**: the newest write and the child
-/// counts a counted walk gives the same things, where the walk scans each one.
+/// **What a thing holds is read without its claims, and its claims without their history.**
 #[tokio::test]
-async fn the_counts_of_named_things_scan_none_and_match_the_counted_walk() {
-    use crate::memory::{EntityId, graph};
-    use std::sync::{Arc, Mutex};
+async fn what_a_thing_holds_is_read_without_its_claims_and_a_claim_without_its_history() {
+    use crate::memory::EntityId;
     let mut state = a_thing_of_two_thousand_claims();
-    // One write that carries a moment, so the newest write is one both read.
-    let moment = "2026-04-02T00:00:00Z".parse().ok();
-    state.apply(&stamped(
-        moment,
-        None,
-        write("r1", "work:alpha", "k", CLAIMS as u64 + 1, "last"),
-    ));
-    for event in [
-        ClaimEvent::ObjectCreated {
-            object: object("work:beta"),
-            body: super::super::ObjectBody {
-                parent: Some(object("work:alpha")),
-                ..body("work", "Beta")
-            },
-        },
-        ClaimEvent::AddressBound {
-            object: object("work:beta"),
-            address: "work:beta".to_string(),
-        },
-    ] {
-        state.apply(&stamped(None, None, event));
-    }
     for event in
         crate::log::claims::import::reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[])
     {
         state.apply(&event);
     }
-    let reads = crate::log::claims::Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())));
-    let things: Vec<EntityId> = ["work:alpha", "work:beta"]
-        .iter()
-        .map(|handle| EntityId(handle.to_string()))
-        .collect();
-    let mut query = graph::GraphQuery::default();
-    query.select.candidates = Some(things.clone());
-    query.include.counted = true;
-
+    let now = crate::log::claims::Moment::of_state(state);
     State::reset_folds_counted();
-    let walked = graph::walk(&reads, &[], &query).await.unwrap();
-    assert_eq!(walked.objects.len(), things.len());
+    let thing = now.thing(&EntityId("work:alpha".into())).unwrap();
+    assert_eq!(thing.fields().unwrap()["k"], "2000");
+    assert_eq!(State::facts_counted(), 0, "no claim was asked for");
+    let claims = thing.claims().unwrap();
+    assert_eq!(claims.len(), CLAIMS + 1);
     assert!(
-        State::scans_counted() >= things.len(),
-        "the walk scans every thing it answers: {}",
-        State::scans_counted()
+        claims
+            .iter()
+            .all(|claim| thing.times_written(claim).unwrap() == 1)
     );
-
-    State::reset_folds_counted();
-    let counted = reads.counted(&things);
-    assert_eq!(State::scans_counted(), 0, "no document is scanned");
-    assert_eq!(counted.len(), things.len());
     assert_eq!(
-        counted[&things[0]].0, moment,
-        "the write that carries a moment is the newest"
+        State::chains_counted(),
+        0,
+        "a count of writes words none of them"
     );
-    for object in walked.objects {
-        let (newest, children) = &counted[&object.entity.id];
-        assert_eq!(
-            *newest,
-            object.ages.and_then(|ages| ages.newest),
-            "{}",
-            object.entity.id
-        );
-        assert_eq!(*children, object.children, "{}", object.entity.id);
-    }
-    assert_eq!(
-        counted[&things[0]]
-            .1
-            .as_ref()
-            .map(|counts| (counts.live, counts.subtree)),
-        Some((1, 1))
-    );
-}
-
-/// Graph answers retain their fields and requested claims while building one document.
-#[tokio::test]
-async fn a_graph_read_builds_one_document_and_keeps_its_answer() {
-    use crate::memory::{EntityId, graph};
-    use std::sync::{Arc, Mutex};
-    let mut state = a_thing_of_two_thousand_claims();
-    for event in
-        crate::log::claims::import::reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[])
-    {
-        state.apply(&event);
-    }
-    let reads = crate::log::claims::Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())));
-    for facts in [false, true] {
-        State::reset_folds_counted();
-        let answer = graph::walk(
-            &reads,
-            &[],
-            &graph::GraphQuery {
-                select: graph::Selection {
-                    subject: Some(EntityId("work:alpha".into())),
-                    ..Default::default()
-                },
-                include: graph::Include {
-                    facts,
-                    prose: false,
-                    stood_for: false,
-                    counted: false,
-                    status: None,
-                },
-                follow: None,
-                history: None,
-                masked: Default::default(),
-            },
-        )
-        .await
-        .expect("the graph reads");
-        assert_eq!(answer.objects.len(), 1);
-        assert_eq!(answer.objects[0].entity.id.as_str(), "work:alpha");
-        assert_eq!(answer.objects[0].fields["k"], "2000");
-        assert_eq!(answer.objects[0].facts.len(), if facts { 2001 } else { 0 });
-        assert_eq!(answer.objects[0].facts_held, 2001);
-        if !facts {
-            assert_eq!(State::facts_counted(), 0, "facts were not requested");
-        }
-        assert_eq!(State::scans_counted(), 1, "one document, facts={facts}");
-
-        State::reset_folds_counted();
-        reads
-            .entity_held(&EntityId("work:alpha".into()))
-            .expect("a held version");
-        assert_eq!(
-            State::facts_counted(),
-            0,
-            "held dependencies do not project claims"
-        );
-        assert_eq!(
-            State::scans_counted(),
-            0,
-            "held dependencies do not build documents"
-        );
-    }
-}
-
-/// **A read of a thing's claims counts their writes and renders none**: the
-/// revision count beside each claim is a length, and no wording is built for it.
-#[tokio::test]
-async fn a_graph_read_of_claims_builds_no_claim_chain() {
-    use crate::memory::{EntityId, graph};
-    use std::sync::{Arc, Mutex};
-    let mut state = a_thing_of_two_thousand_claims();
-    for event in
-        crate::log::claims::import::reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[])
-    {
-        state.apply(&event);
-    }
-    let reads = crate::log::claims::Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())));
-    State::reset_folds_counted();
-    let answer = graph::walk(
-        &reads,
-        &[],
-        &graph::GraphQuery::subject(EntityId("work:alpha".into())),
-    )
-    .await
-    .expect("the graph reads");
-    let revisions = &answer.objects[0].fact_revisions;
-    assert_eq!(revisions.len(), CLAIMS + 1);
-    assert!(revisions.values().all(|written| *written == 1));
-    assert_eq!(State::chains_counted(), 0);
+    assert_eq!(State::scans_counted(), 0, "no document is built");
 }
 
 /// **A walk into a thing renders only the words that can name something**: a
@@ -503,12 +336,22 @@ fn a_link_lookup_renders_only_words_that_can_name_a_thing() {
     }
     State::reset_folds_counted();
 
-    let found = state.linked(
-        &object("work:alpha"),
+    let now = crate::log::claims::Moment::of_state(state);
+    let inward = crate::memory::graph::Follow {
+        direction: Some(crate::memory::graph::Direction::In),
+        ..crate::memory::graph::Follow::hop()
+    };
+    let alpha = now
+        .thing(&crate::memory::EntityId("work:alpha".into()))
+        .unwrap();
+    let found = alpha
+        .neighbours(&[], &inward, &mut Default::default())
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].1.row.id.as_str(), "work:beta", "the mention links");
+    assert_eq!(
+        State::facts_counted(),
         1,
-        crate::memory::graph::Direction::In,
+        "two thousand claims are looked through and one is read"
     );
-
-    assert!(found.contains(&object("work:beta")), "the mention links");
-    assert_eq!(State::words_counted(), 1);
 }

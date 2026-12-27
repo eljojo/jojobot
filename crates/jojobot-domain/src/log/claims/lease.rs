@@ -70,7 +70,7 @@ impl State {
     /// **Drop every renewal held** and keep `rows` instead, for the boot's load of the
     /// heartbeat home. A row is `(key, moment, kept_at, changed_at)`: the key it is filed
     /// under, which names its object
-    /// ([`object_filed_under`](super::patch_write::object_filed_under)). A row naming no
+    /// ([`object_filed_under`](object_filed_under)). A row naming no
     /// object is skipped. **A row filed under the key of a folded thing is skipped too**:
     /// after a merge the survivor answers for the folded role, and a merge whose clear of
     /// the home was lost leaves the row there, which would serve the survivor as renewed at
@@ -81,7 +81,7 @@ impl State {
     ) {
         self.leases.0.write().expect("lease overlay lock").clear();
         for (key, moment, kept_at, changed_at) in rows {
-            let Some(object) = super::patch_write::object_filed_under(self, key) else {
+            let Some(object) = object_filed_under(self, key) else {
                 continue;
             };
             if self.survivor(&object) != &object {
@@ -154,4 +154,17 @@ impl State {
         }
         fields
     }
+}
+
+/// **The object a row is filed under**, the inverse of [`storage_key_in`](super::lease_home::storage_key_in). A key with no
+/// supply prefix is the object's own id when the State holds that object. Any other key is
+/// read as a spelling: a supplied record's handle, and a row a handle once filed. **A merge
+/// is not followed**, so the caller sees the object the key named and can tell a folded
+/// object from its survivor.
+pub fn object_filed_under(state: &super::State, key: &str) -> Option<crate::log::ObjectId> {
+    let own = crate::log::ObjectId(key.to_string());
+    if !key.starts_with(super::import::SUPPLY_PREFIX) && state.holds_object(&own) {
+        return Some(own);
+    }
+    state.address_object(key).cloned()
 }

@@ -434,40 +434,53 @@ mod tests {
     /// inside that window, so the length of a body is swept in steps finer than
     /// the window. Both shapes of listing are swept: with bodies, and with the
     /// receipts that carry the pointer to them.
-    #[tokio::test]
-    async fn a_listing_counts_the_block_it_adds_when_it_cuts_at_every_size_of_message() {
-        let sent = 200;
-        for (bodies, lengths) in [(true, 100..=260), (false, 1..=200)] {
-            for body_len in lengths {
-                let jojobot = mailbox_handler();
-                make_box(&jojobot, "pm").await;
-                for _ in 0..sent {
-                    send(&jojobot, "pm", "otto", &"x".repeat(body_len)).await;
-                }
-                let body = json_of(
-                    &jojobot
-                        .call("list_sent", json!({"limit": 1_000,"sender": "bot:otto","include_bodies": bodies,"sid": as_bot(&jojobot, "otto")}))
-                        .await
-                        .expect("list_sent ok"),
-                );
-                let size = crate::answer::served_len(&body);
-                assert!(
-                    size <= jojobot_domain::text::ANSWER_CEILING,
-                    "bodies {bodies}, {body_len} long: the answer is {size} characters"
-                );
-                let carried = body["messages"].as_array().expect("messages").len();
-                let left = body["not_shown"]["count"].as_u64().unwrap_or(0) as usize;
-                assert_eq!(
-                    carried + left,
-                    sent,
-                    "bodies {bodies}, {body_len} long: {body}"
-                );
-                assert!(
-                    left > 0,
-                    "bodies {bodies}, {body_len} long did not make the fill cut"
-                );
+    #[test]
+    fn a_listing_counts_the_block_it_adds_when_it_cuts_at_every_size_of_message() {
+        let with = (100..=260).map(|len| (true, len));
+        let sizes: Vec<_> = with.chain((1..=200).map(|len| (false, len))).collect();
+        // Every size has a world of its own, so eight of them are swept at a time.
+        std::thread::scope(|scope| {
+            for part in 0..8 {
+                let sizes = sizes.iter().skip(part).step_by(8).copied();
+                scope.spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build();
+                    let runtime = runtime.expect("a runtime");
+                    sizes.for_each(|(bodies, len)| runtime.block_on(listed_at(bodies, len)));
+                });
             }
+        });
+    }
+
+    async fn listed_at(bodies: bool, body_len: usize) {
+        let sent = 200;
+        let jojobot = mailbox_handler();
+        make_box(&jojobot, "pm").await;
+        for _ in 0..sent {
+            send(&jojobot, "pm", "otto", &"x".repeat(body_len)).await;
         }
+        let args = json!({
+            "limit": 1_000, "sender": "bot:otto", "include_bodies": bodies,
+            "sid": as_bot(&jojobot, "otto"),
+        });
+        let body = json_of(&jojobot.call("list_sent", args).await.expect("list_sent ok"));
+        let size = crate::answer::served_len(&body);
+        assert!(
+            size <= jojobot_domain::text::ANSWER_CEILING,
+            "bodies {bodies}, {body_len} long: the answer is {size} characters"
+        );
+        let carried = body["messages"].as_array().expect("messages").len();
+        let left = body["not_shown"]["count"].as_u64().unwrap_or(0) as usize;
+        assert_eq!(
+            carried + left,
+            sent,
+            "bodies {bodies}, {body_len} long: {body}"
+        );
+        assert!(
+            left > 0,
+            "bodies {bodies}, {body_len} long did not make the fill cut"
+        );
     }
 
     /// **A page builds the messages it shows and no others**, so its cost does not

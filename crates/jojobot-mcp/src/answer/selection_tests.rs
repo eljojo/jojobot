@@ -831,14 +831,14 @@ async fn s6_ended_key_floor() {
     .unwrap();
     let written = json_of(&handler.call("journal", entry).await.unwrap());
     assert_ne!(written["status"], "blocked", "{written}");
-    let run = handler.registry.lookup_key(&old).unwrap().name;
+    let run = handler.run_opened(&old).unwrap().sid;
     let resume = serde_json::from_value(json!({
         "bot": "epsilon", "resume": run.as_str(), "brief": true,
     }))
     .unwrap();
     let resumed = json_of(&handler.call("start_here", resume).await.unwrap());
     assert_eq!(resumed["session"]["resumed"], true, "{resumed}");
-    assert!(handler.registry.retired(&old).is_some());
+    assert!(handler.run_closed_to(&old).is_some());
 
     let request: CallToolRequestParams = serde_json::from_value(json!({
         "name": "read_mailbox", "arguments": {"sid": old},

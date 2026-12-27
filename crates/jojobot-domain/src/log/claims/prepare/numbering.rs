@@ -2,8 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::{ClaimEvent, ObjectId, State};
-use super::Refusal;
+use super::super::{ObjectId, State};
 use crate::memory::numbered::{Member, Numbered, refuses_numbering};
 use crate::memory::{EntityId, MemoryError, types::DeclaredType};
 
@@ -46,56 +45,6 @@ fn collection_named(
     }
 }
 
-/// A write without a numbering effect uses the original view on both sides.
-pub(super) fn refuses_write(
-    state: &State,
-    declared: &[DeclaredType],
-    home: &ObjectId,
-    events: &[ClaimEvent],
-    written: &BTreeMap<String, String>,
-) -> Option<Refusal> {
-    let mut keys: BTreeSet<String> = state
-        .numbering_scopes(home)
-        .into_iter()
-        .map(|(_, key)| key)
-        .collect();
-    keys.insert(crate::memory::numbered::NUMBERS_BY.to_string());
-    let changes = events.iter().any(|event| match event {
-        ClaimEvent::FieldWritten { key, class, .. } => {
-            keys.contains(key.0.trim()) && crate::memory::reaches_the_thing(*class)
-        }
-        ClaimEvent::RecordRevised { record, claim } => {
-            state
-                .record(record)
-                .is_some_and(|held| held.claim.status != claim.status)
-                && state
-                    .streams_written_by(record)
-                    .iter()
-                    .any(|(subject, key)| {
-                        subject == home
-                            && keys.contains(key.0.trim())
-                            && state
-                                .newest_write(record, subject, key)
-                                .is_some_and(|write| crate::memory::reaches_the_thing(write.class))
-                    })
-        }
-        _ => false,
-    });
-    let after = changes.then(|| {
-        crate::log::projection::stage_claims(
-            state,
-            events.iter().cloned().map(super::super::import::plain),
-        )
-    });
-    refuses(
-        state,
-        after.as_ref().unwrap_or(state),
-        declared,
-        home,
-        written,
-    )
-}
-
 /// Compare one unchanged collection using the same names on both sides of a rename.
 pub(super) fn compare(
     before: &State,
@@ -125,15 +74,15 @@ pub(super) fn compare(
 }
 
 /// A capture or edit can also change the collection's own numbering key.
-pub(super) fn refuses(
+pub(in crate::log::claims) fn refuses(
     before: &State,
     after: &State,
     declared: &[DeclaredType],
     home: &ObjectId,
     written: &BTreeMap<String, String>,
-) -> Option<Refusal> {
+) -> Option<MemoryError> {
     if let Some(refused) = own_change(before, after, declared, home) {
-        return Some(as_refusal(before, refused));
+        return Some(refused);
     }
     for (container, key) in before.numbering_scopes(home) {
         if let Some(mut refused) = compare(
@@ -146,7 +95,7 @@ pub(super) fn refuses(
             written,
         ) {
             written_words(&mut refused, written, declared);
-            return Some(as_refusal(before, refused));
+            return Some(refused);
         }
     }
     None
@@ -202,41 +151,5 @@ fn written_words(
         } else {
             String::new()
         };
-    }
-}
-
-fn as_refusal(state: &State, refused: MemoryError) -> Refusal {
-    let container_of = |name: &str| {
-        state
-            .resolve(name)
-            .cloned()
-            .unwrap_or_else(|| ObjectId(name.to_string()))
-    };
-    match refused {
-        MemoryError::NumberTaken {
-            collection,
-            key,
-            number,
-            holder,
-            next,
-        } => Refusal::NumberHeld {
-            container: container_of(&collection),
-            key,
-            number,
-            holder: container_of(&holder),
-            next,
-        },
-        MemoryError::NumberRetired {
-            collection,
-            key,
-            number,
-            next,
-        } => Refusal::NumberRetired {
-            container: container_of(&collection),
-            key,
-            number,
-            next,
-        },
-        other => Refusal::Numbering(other),
     }
 }

@@ -87,6 +87,7 @@ const RECEIPT: &[&str] = &[
     "address",
     "derived",
     "possible_subject_note",
+    "revision",
     "teaching",
 ];
 

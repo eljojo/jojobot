@@ -1,144 +1,59 @@
 //! The run's runtime agent, kept before a boot can claim a role.
 
 use super::*;
+use jojobot_domain::log::sessions;
+use jojobot_domain::session::RetiredBy;
 
 impl Jojobot {
-    pub(crate) async fn finished_boot_refusal(
+    /// **A session that is over boots no other**, whether its key says so or the agent that hosted
+    /// it does.
+    pub(crate) fn finished_boot_refusal(
         &self,
         args: &OrientArgs,
-    ) -> Result<Option<Answer>, McpError> {
+        bot: Option<&EntityId>,
+    ) -> Option<Answer> {
+        let sent = |arg: &Option<String>| {
+            arg.as_deref()
+                .map(str::trim)
+                .filter(|sent| !sent.is_empty())
+                .map(str::to_string)
+        };
         // A wrap code is the existing correction route, not another boot.
-        if args
-            .resume
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(jojobot_domain::session::is_wrap_code)
+        if sent(&args.resume).is_some_and(|code| jojobot_domain::session::is_wrap_code(&code)) {
+            return None;
+        }
+        let (key, agent, now) = (sent(&args.sid), sent(&args.agent), self.clock().now());
+        if let Some(key) = &key
+            && let Some((run, by @ RetiredBy::Wrapped, at)) = self.run_closed_to(key)
         {
-            return Ok(None);
+            return Some(crate::caller::retired_key_declined(&run, by, at));
         }
-        if let Some(key) = args.sid.as_deref() {
-            if let Some(retired) = self.registry.retired(key)
-                && retired.by == sid::RetiredBy::Wrapped
-            {
-                return Ok(Some(crate::caller::retired_key_declined(&retired)));
-            }
-            if let Some(handle) = self.registry.lookup_key(key)
-                && let Some(id) = handle.card
-                // As in standing, an unreadable live card supplies no new
-                // state. A probe must not turn a recoverable boot into an error.
-                && let Ok(run) = self.session_log.by_card(&id)
-                && run.state == jojobot_domain::session::SessionState::Wrapped
-                && (!run.takes_writes() || run.window_lapsed_at(self.clock().now()))
-            {
-                return Ok(Some(crate::caller::finished_session_declined(
-                    handle.name.as_str(),
-                    run.wrapped_at(),
-                )));
-            }
-        }
-        if let Some(agent) = args
-            .agent
-            .as_deref()
-            .map(str::trim)
-            .filter(|a| !a.is_empty())
-            && !self.compaction_by_the_live_run_of(args, agent).await?
-            && let Some(run) = self
-                .session_log
-                .read(|view| jojobot_domain::log::sessions::wrapped_by_agent(view.sessions, agent))
-                .transpose()
-                .map_err(crate::answer::lane_error)?
-                .flatten()
-        {
-            let name = run.sid.as_deref().unwrap_or(run.id.0.as_str());
-            return Ok(Some(crate::caller::finished_session_declined(
-                name,
-                run.wrapped_at(),
-            )));
-        }
-        Ok(None)
-    }
-
-    /// **Whether this is a compaction report that the agent's live run answers**, so a run
-    /// the agent hosted that wrapped does not make it finished. It holds only for a call with
-    /// no key that names a bot whose one live run, the run the report would select, is the
-    /// run the agent hosts. Any other call keeps the refusal, so a report is never made about
-    /// a run the agent does not host.
-    async fn compaction_by_the_live_run_of(
-        &self,
-        args: &OrientArgs,
-        agent: &str,
-    ) -> Result<bool, McpError> {
-        let keyless = args.sid.as_deref().is_none_or(|sid| sid.trim().is_empty());
-        if args.compacted != Some(true) || !keyless {
-            return Ok(false);
-        }
-        let Some(named) = named_bot(args.bot.as_deref())? else {
-            return Ok(false);
-        };
-        let Some(live) = self
-            .session_log
-            .read(|view| {
-                jojobot_domain::log::sessions::live_by_agent(
-                    view.sessions,
-                    agent,
-                    self.clock().now(),
-                )
-            })
-            .transpose()
-            .map_err(crate::answer::lane_error)?
-            .flatten()
-        else {
-            return Ok(false);
-        };
-        Ok(self.sole_live_run(&named).await.is_ok_and(|selected| {
-            selected.card.as_ref().map(SessionId::as_str) == Some(live.id.0.as_str())
-        }))
-    }
-
-    pub(crate) async fn record_boot_agent(
-        &self,
-        session: &mut serde_json::Value,
-        agent: Option<&str>,
-    ) -> Result<Option<Answer>, McpError> {
-        let Some(agent) = agent else {
-            return Ok(None);
-        };
-        let Some(sid) = session
-            .get("sid")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
-        else {
-            return Ok(None);
-        };
-        let gate = self.registry.gate(&self.gate_key(Some(&sid)));
-        let held = gate.lock().await;
-        let caller = match self.identified(Some(&sid)) {
-            Ok(caller) => caller,
-            Err(refused) => return Ok(Some(refused)),
-        };
-        let card = self.session_for(&held, &caller, None, None).await?;
-        self.session_log
-            .agent(
-                &jojobot_domain::log::RunId(caller.sid.as_str().to_string()),
-                agent.to_string(),
-                self.clock().now(),
-            )
-            .await
-            .map_err(crate::answer::lane_error)?;
-        let recorded = self
-            .session_log
-            .by_card(&card)
-            .map_err(crate::answer::lane_error)?;
-        if session
-            .get("session")
-            .is_some_and(serde_json::Value::is_null)
-        {
-            session["session"] = crate::session::session_json(&recorded, &caller.bot);
-            session["note"] = "A fresh session. Its runtime agent is recorded on the run. \
-                `sid` is its key: send it on every call and tell it to nobody. \
-                `run` is its public name and opens nothing."
-                .into();
-        }
-        Ok(None)
+        let run = self.session_log.read(|view| {
+            let runs = view.sessions;
+            let over = |run: &Run| {
+                let open = run.takes_writes() && !run.window_lapsed_at(now);
+                run.state == SessionState::Wrapped && !open
+            };
+            let own = key
+                .as_deref()
+                .and_then(|key| sessions::opened_by(runs, key, now));
+            let own = own
+                .and_then(|held| sessions::session(runs, &held.run).ok())
+                .filter(over);
+            // An agent whose run lost its key reports a compaction by its bot, and hosts it still.
+            let hosts = |agent: &&String| {
+                let reports = key.is_none() && args.compacted == Some(true);
+                let bot = bot.and_then(|bot| view.claims.resolve(bot.as_str()));
+                let live = sessions::live_by_agent(runs, agent, now).ok().flatten();
+                !reports || live.is_none_or(|live| Some(&live.bot) != bot)
+            };
+            let hosted = agent.as_ref().filter(hosts);
+            own.or_else(|| sessions::wrapped_by_agent(runs, hosted?).ok()?)
+        })??;
+        let name = run.sid.as_deref().unwrap_or(run.id.0.as_str());
+        Some(crate::caller::finished_session_declined(
+            name,
+            run.wrapped_at(),
+        ))
     }
 }

@@ -6,7 +6,7 @@
 use super::support::{add, capture, state};
 use super::*;
 use crate::memory::filter::{Filter, Test};
-use crate::memory::testing::LogMemory;
+use crate::memory::testing::{LogMemory, walked::walk};
 use crate::testing::*;
 use std::collections::BTreeMap;
 
@@ -106,15 +106,10 @@ async fn holding(store: &LogMemory, id: &EntityId, held: &[(&str, &str)]) {
 
 /// **The case's things, made.** The candidates are the first read of the call
 /// and none of them holds the release key; the holder is beyond them.
-async fn a_selection_with_a_holder_beyond_its_candidates(
-    store: &LogMemory,
-    case: &Case,
-) -> Vec<EntityId> {
+async fn a_selection_with_a_holder_beyond_its_candidates(store: &LogMemory, case: &Case) {
     let handle = |text: &str| EntityId(text.to_string());
-    let mut candidates = Vec::new();
     for queued in case.queued {
         holding(store, &handle(queued), &[("queue", "waiting")]).await;
-        candidates.push(handle(queued));
     }
     holding(store, &handle(case.holder), &[(case.release, "nine")]).await;
     if case.archived {
@@ -126,10 +121,9 @@ async fn a_selection_with_a_holder_beyond_its_candidates(
     for plain in case.plain {
         holding(store, &handle(plain), &[("shade", "deep")]).await;
     }
-    candidates
 }
 
-fn asking(candidates: &[EntityId], key: &str) -> graph::GraphQuery {
+fn asking(key: &str) -> graph::GraphQuery {
     let kept = Filter::All(vec![
         Filter::leaf(Some("queue"), Test::Equals("waiting".into())),
         Filter::leaf(Some(key), Test::Equals("nine".into())),
@@ -137,8 +131,6 @@ fn asking(candidates: &[EntityId], key: &str) -> graph::GraphQuery {
     graph::GraphQuery {
         select: graph::Selection {
             kind: Some(EntityKind::THING),
-            candidates: Some(candidates.to_vec()),
-            candidates_exact: false,
             fields: vec![graph::FieldFilter::expression(kept, graph::Scope::Thing)],
             ..graph::Selection::default()
         },
@@ -151,11 +143,10 @@ fn asking(candidates: &[EntityId], key: &str) -> graph::GraphQuery {
 /// call answers that none does. Refusing it as held by none would send the
 /// caller to a spelling that is right.
 pub async fn a_where_on_a_key_held_beyond_the_candidates_is_answered(store: &LogMemory) {
-    let candidates = a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_A_THING).await;
-    let answer = graph::walk(
+    a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_A_THING).await;
+    let answer = walk(
         &crate::memory::testing::reads_of(store),
-        &[],
-        &asking(&candidates, HELD_BY_A_THING.release),
+        &asking(HELD_BY_A_THING.release),
     )
     .await
     .expect("a key a selected thing holds is asked, not refused");
@@ -174,11 +165,10 @@ pub async fn a_where_on_a_key_held_beyond_the_candidates_is_answered(store: &Log
 /// the case above: the refusal names the keys the whole selection holds, the one
 /// that sits outside the candidates among them.
 pub async fn a_where_on_a_key_nobody_holds_is_refused_beyond_the_candidates(store: &LogMemory) {
-    let candidates = a_selection_with_a_holder_beyond_its_candidates(store, &MISSPELT).await;
-    let refused = graph::walk(
+    a_selection_with_a_holder_beyond_its_candidates(store, &MISSPELT).await;
+    let refused = walk(
         &crate::memory::testing::reads_of(store),
-        &[],
-        &asking(&candidates, "reelase_b"),
+        &asking("reelase_b"),
     )
     .await
     .expect_err("a key no selected thing holds is a misspelling");
@@ -193,8 +183,8 @@ pub async fn a_where_on_a_key_nobody_holds_is_refused_beyond_the_candidates(stor
 /// **A walk's `keeping` is judged against every thing the world holds**, not the
 /// candidates alone: the holder of the key is one the candidates leave out.
 pub async fn a_keeping_on_a_key_held_beyond_the_candidates_is_answered(store: &LogMemory) {
-    let candidates = a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_A_TOPIC).await;
-    let mut query = asking(&candidates, "queue");
+    a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_A_TOPIC).await;
+    let mut query = asking("queue");
     query.select.fields.clear();
     query.follow = Some(graph::Follow {
         along: graph::Along::Edge(EdgeShape::Connection),
@@ -206,7 +196,7 @@ pub async fn a_keeping_on_a_key_held_beyond_the_candidates_is_answered(store: &L
         )],
         fits_type: None,
     });
-    graph::walk(&crate::memory::testing::reads_of(store), &[], &query)
+    walk(&crate::memory::testing::reads_of(store), &query)
         .await
         .expect("a key some thing holds is kept by, not refused");
 }
@@ -214,9 +204,8 @@ pub async fn a_keeping_on_a_key_held_beyond_the_candidates_is_answered(store: &L
 /// **A key only an ARCHIVED thing of the world holds is held.** The index lists
 /// what stands and does not see the holder, so the key is read out of the world.
 pub async fn a_keeping_on_a_key_only_an_archived_thing_holds_is_answered(store: &LogMemory) {
-    let candidates =
-        a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_AN_ARCHIVED_TOPIC).await;
-    let mut query = asking(&candidates, "queue");
+    a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_AN_ARCHIVED_TOPIC).await;
+    let mut query = asking("queue");
     query.select.fields.clear();
     query.follow = Some(graph::Follow {
         along: graph::Along::Edge(EdgeShape::Connection),
@@ -228,7 +217,7 @@ pub async fn a_keeping_on_a_key_only_an_archived_thing_holds_is_answered(store: 
         )],
         fits_type: None,
     });
-    graph::walk(&crate::memory::testing::reads_of(store), &[], &query)
+    walk(&crate::memory::testing::reads_of(store), &query)
         .await
         .expect("a key an archived thing holds is kept by, not refused");
 
@@ -238,7 +227,7 @@ pub async fn a_keeping_on_a_key_only_an_archived_thing_holds_is_answered(store: 
         Filter::leaf(Some("reelase_d"), Test::Equals("nine".into())),
         graph::Scope::Thing,
     )];
-    let refused = graph::walk(&crate::memory::testing::reads_of(store), &[], &query)
+    let refused = walk(&crate::memory::testing::reads_of(store), &query)
         .await
         .expect_err("a key no thing of the world holds is a misspelling");
     assert!(
@@ -250,12 +239,10 @@ pub async fn a_keeping_on_a_key_only_an_archived_thing_holds_is_answered(store: 
 /// **A key only an ARCHIVED thing of the selection holds is held.** The index
 /// does not see it, so the key is read out of the selection.
 pub async fn a_where_on_a_key_only_an_archived_thing_holds_is_answered(store: &LogMemory) {
-    let candidates =
-        a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_AN_ARCHIVED_THING).await;
-    graph::walk(
+    a_selection_with_a_holder_beyond_its_candidates(store, &HELD_BY_AN_ARCHIVED_THING).await;
+    walk(
         &crate::memory::testing::reads_of(store),
-        &[],
-        &asking(&candidates, HELD_BY_AN_ARCHIVED_THING.release),
+        &asking(HELD_BY_AN_ARCHIVED_THING.release),
     )
     .await
     .expect("a key an archived thing of the selection holds is asked, not refused");

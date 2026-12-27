@@ -57,33 +57,9 @@ pub(super) async fn thing_fields(
     store: &LogMemory,
     id: &EntityId,
 ) -> std::collections::BTreeMap<String, String> {
-    graph::walk(
-        &crate::memory::testing::reads_of(store),
-        &[],
-        &graph::GraphQuery {
-            select: graph::Selection {
-                subject: Some(id.clone()),
-                ..graph::Selection::default()
-            },
-            include: graph::Include {
-                facts: false,
-                prose: false,
-                stood_for: false,
-                counted: false,
-                status: None,
-            },
-            follow: None,
-            history: None,
-            masked: Default::default(),
-        },
-    )
-    .await
-    .expect("a handle is a selection")
-    .objects
-    .first()
-    .unwrap_or_else(|| panic!("a walk from {id} must answer with the thing itself"))
-    .fields
-    .clone()
+    crate::memory::testing::reads_of(store)
+        .fields(id)
+        .expect("a handle answers with what it holds")
 }
 
 /// One entity out of the store's own listing — the read path for entities.
@@ -379,7 +355,6 @@ macro_rules! all_cases {
         $m!(capture_writes_an_edge_that_reads_back($store));
         $m!(reading_a_bots_thoughts_never_touches_their_history($store));
         $m!(field_ages_say_when_each_key_was_taken_in_and_when_anything_was($store));
-        $m!(a_creation_writes_the_records_beside_its_first_claim_in_one_act($store));
         $m!(a_refused_capture_does_not_drop_the_thought_it_named($store));
         $m!(a_full_rooms_refusal_serves_each_thought_whole($store));
         $m!(a_claim_made_after_a_merge_gets_an_id_nobody_holds($store));

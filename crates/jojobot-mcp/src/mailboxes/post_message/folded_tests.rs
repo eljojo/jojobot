@@ -203,17 +203,21 @@ async fn mail_to_a_folded_bot_lands_in_the_survivors_box_and_the_receipt_names_t
         &jojobot
             .call("read_message", json!({"message_id": retained["id"].as_str().expect("a retained message"),"sid": lisa}))
             .await
-            .expect("the old owner can still read the retained mail"),
+            .expect("an answer"),
     );
-    assert_eq!(retained["body"], "retentionneedle");
-    assert_eq!(retained["mailbox"], "lisa");
+    // A run of a folded bot acts as the bot it was folded into, which owns another box.
+    assert_eq!(retained["status"], "blocked", "{retained}");
 
     let receipt = send(&jojobot, "bot:lisa", "bart", "your turn on the damper").await;
     assert_eq!(receipt["mailbox"], "delta", "{receipt}");
     assert_eq!(receipt["folded"]["sent_to"], "bot:lisa", "{receipt}");
     assert_eq!(receipt["folded"]["folded_into"], "bot:delta", "{receipt}");
     assert_eq!(waiting(&counts(&jojobot, "delta").await), 1);
-    assert_eq!(waiting(&counts(&jojobot, "lisa").await), 0);
+    assert_eq!(
+        waiting(&counts(&jojobot, "lisa").await),
+        1,
+        "only the mail from before the fold"
+    );
 
     let direct = send(&jojobot, "bot:delta", "bart", "and again").await;
     assert_eq!(direct["mailbox"], "delta", "{direct}");

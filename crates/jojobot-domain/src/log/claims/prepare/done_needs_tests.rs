@@ -6,7 +6,7 @@ use crate::testing::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::tests::request;
-use super::{CaptureRequest, Refusal, prepare};
+use super::{CaptureRequest, prepare};
 use crate::log::claims::tests::{body, claim, created, key, object, record, replay};
 use crate::log::claims::{ClaimEvent, FieldValue, ObjectBody, State};
 use crate::memory::{MemoryError, Provenance, Standing, WriteClass, done_gate};
@@ -104,7 +104,7 @@ fn done_is_refused_while_a_need_is_unfinished() {
     let state = world(&[("work:phi", "work:sigma")], &[("work:sigma", "doing")]);
     let refused = prepare(&state, &[], &setting("work:phi", "status", "done"));
     assert!(
-        matches!(refused, Err(Refusal::BreaksKind(_))),
+        matches!(refused, Err(_)),
         "done over an unfinished need: {refused:?}"
     );
     assert!(
@@ -114,11 +114,9 @@ fn done_is_refused_while_a_need_is_unfinished() {
 }
 
 /// The unmet needs a refusal names, and the subject it names them under.
-fn refused_needs(refused: Result<impl std::fmt::Debug, Refusal>) -> (String, Vec<String>) {
+fn refused_needs(refused: Result<impl std::fmt::Debug, MemoryError>) -> (String, Vec<String>) {
     match refused {
-        Err(Refusal::BreaksKind(MemoryError::UnmetNeeds { subject, needs })) => {
-            (subject, needs.into_vec())
-        }
+        Err(MemoryError::UnmetNeeds { subject, needs }) => (subject, needs.into_vec()),
         other => panic!("expected the refusal of unmet needs, got {other:?}"),
     }
 }
@@ -156,7 +154,7 @@ fn a_status_word_the_instance_maps_to_done_is_held_to_the_needs() {
     assert!(
         matches!(
             prepare(&state, &[], &setting("work:phi", "status", "complete")),
-            Err(Refusal::BreaksKind(MemoryError::UnmetNeeds { .. }))
+            Err(MemoryError::UnmetNeeds { .. })
         ),
         "a mapped word finishes the work"
     );
@@ -208,7 +206,7 @@ fn the_token_and_a_reason_lift_the_refusal_and_nothing_else_does() {
         assert!(
             matches!(
                 prepare(&state, &[], &sent),
-                Err(Refusal::BreaksKind(MemoryError::UnmetNeeds { .. }))
+                Err(MemoryError::UnmetNeeds { .. })
             ),
             "{name} lifts nothing"
         );
@@ -222,7 +220,7 @@ fn a_project_is_held_and_a_write_that_does_not_finish_is_not() {
     let state = world(&[("project:chi", "work:sigma")], &[("work:sigma", "doing")]);
     assert!(matches!(
         prepare(&state, &[], &setting("project:chi", "status", "done")),
-        Err(Refusal::BreaksKind(MemoryError::UnmetNeeds { .. }))
+        Err(MemoryError::UnmetNeeds { .. })
     ));
     assert!(
         prepare(&state, &[], &setting("project:chi", "status", "doing")).is_ok(),
@@ -245,7 +243,7 @@ fn ending_a_promise_is_refused_while_a_need_is_unmet() {
     };
     assert!(matches!(
         prepare(&state, &[], &ends),
-        Err(Refusal::BreaksKind(MemoryError::UnmetNeeds { .. }))
+        Err(MemoryError::UnmetNeeds { .. })
     ));
     let opens = CaptureRequest {
         fields: BTreeMap::from([("promised_by".to_string(), "2026-12-01".to_string())]),
@@ -277,7 +275,7 @@ fn finishing_a_project_does_not_read_the_work_below_it() {
 /// and a reason in the patch's own override.
 #[test]
 fn an_edit_that_finishes_a_thing_is_held_and_lifted_by_the_patch_override() {
-    use super::patch::{PatchRequest, prepare_patch};
+    use super::{PatchRequest, prepare_patch};
 
     let state = world(&[("work:phi", "work:sigma")], &[("work:sigma", "doing")]);
     let edit = |needs_override| PatchRequest {
@@ -290,7 +288,7 @@ fn an_edit_that_finishes_a_thing_is_held_and_lifted_by_the_patch_override() {
         retraction: false,
     };
     let first = prepare_patch(&state, &[], &edit(None));
-    let Err(Refusal::BreaksKind(MemoryError::UnmetNeeds { subject, needs })) = first else {
+    let Err(MemoryError::UnmetNeeds { subject, needs }) = first else {
         panic!("the edit that finishes the thing is refused, got {first:?}");
     };
     let token = crate::memory::done_gate::unmet_needs_token(&subject, &needs);

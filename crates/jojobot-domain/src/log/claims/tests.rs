@@ -108,6 +108,124 @@ pub(crate) fn state_of(things: &[Thing<'_>]) -> State {
     state
 }
 
+/// **A State that holds what these documents say**, for a case that writes its things as
+/// documents. A key of a claim is on the thing when the document says the thing holds it. The keys
+/// a thing holds and no claim shows are on one claim more.
+pub(crate) fn state_from(
+    scanned: &[crate::memory::search::DocScan],
+    declared: &[DeclaredType],
+) -> State {
+    let mut state = shipped_state();
+    for declaration in declared {
+        let (kind, declaration) = (object(&declaration.name), declaration.clone());
+        apply(&mut state, &ClaimEvent::TypeDeclared { kind, declaration });
+    }
+    let mut writes = 0;
+    let mut wrote = |id: &str,
+                     on: &str,
+                     k: &str,
+                     value: &str,
+                     named: Option<&Vec<crate::memory::EntityId>>,
+                     sets| {
+        writes += 1;
+        ClaimEvent::FieldWritten {
+            record: record(id),
+            subject: object(on),
+            key: key(k),
+            ordinal: writes,
+            class: if sets {
+                WriteClass::Sets
+            } else {
+                WriteClass::Stays
+            },
+            write: FieldValue::Set(value.to_string()),
+            targets: named
+                .into_iter()
+                .flatten()
+                .map(|target| object(target.as_str()))
+                .collect(),
+        }
+    };
+    let entities = || {
+        scanned
+            .iter()
+            .filter_map(|doc| Some((doc, doc.entity.as_ref()?)))
+    };
+    for (doc, entity) in entities() {
+        let id = entity.id.as_str();
+        let mut held = ObjectBody {
+            parent: entity.parent.as_ref().map(|parent| object(parent.as_str())),
+            aliases: entity.aliases.clone(),
+            archived: entity.archived.is_some(),
+            ..body(entity.kind.as_token(), &entity.name)
+        };
+        held.metadata.insert("prose".into(), doc.prose.clone());
+        apply(
+            &mut state,
+            &ClaimEvent::ObjectCreated {
+                object: object(id),
+                body: held,
+            },
+        );
+        apply(
+            &mut state,
+            &ClaimEvent::AddressBound {
+                object: object(id),
+                address: id.into(),
+            },
+        );
+    }
+    for (doc, entity) in entities() {
+        let mut shown = std::collections::BTreeSet::new();
+        for fact in &doc.facts {
+            let (home, id) = (fact.home.as_str(), format!("{}/{}", fact.home, fact.id));
+            let mut said = claim(fact.id.as_str(), home, &fact.content, 1);
+            said.details = fact.details.clone();
+            (said.provenance, said.standing, said.status) =
+                (fact.provenance, fact.standing, fact.status);
+            (said.recorded_at, said.inserted_at) = (fact.recorded_at, fact.inserted_at);
+            said.attributes = fact.attributes.clone();
+            said.refs = fact
+                .refs
+                .iter()
+                .map(|named| object(named.as_str()))
+                .collect();
+            said.edge = fact.edge.as_ref().map(|edge| {
+                (
+                    edge.shape.as_token().to_string(),
+                    object(edge.object.as_str()),
+                )
+            });
+            apply(&mut state, &created(&id, said));
+            for (k, value) in &fact.fields {
+                let on_thing = home == entity.id.as_str() && doc.fields.get(k) == Some(value);
+                shown.extend(on_thing.then(|| k.clone()));
+                let named = fact.field_links.get(k);
+                apply(&mut state, &wrote(&id, home, k, value, named, on_thing));
+            }
+        }
+        let unshown: Vec<_> = doc
+            .fields
+            .iter()
+            .filter(|(k, _)| !shown.contains(*k))
+            .collect();
+        let (home, id) = (entity.id.as_str(), format!("{}/unshown", entity.id));
+        if !unshown.is_empty() {
+            apply(
+                &mut state,
+                &created(&id, claim("unshown", home, "what no claim shows", 1)),
+            );
+        }
+        for (k, value) in unshown {
+            apply(
+                &mut state,
+                &wrote(&id, home, k, value, doc.field_links.get(k), true),
+            );
+        }
+    }
+    state
+}
+
 pub(super) fn object(name: &str) -> ObjectId {
     ObjectId(name.to_string())
 }

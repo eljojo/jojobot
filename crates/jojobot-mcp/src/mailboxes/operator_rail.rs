@@ -155,11 +155,11 @@ impl Commands {
 }
 
 fn operator_job() -> jojobot_domain::log::claims::job::CaptureJob {
-    jojobot_domain::log::claims::job::CaptureJob::new(
-        &jojobot_domain::actor::Actor::Operator,
-        Arc::new(|_, _| None),
-        None,
-    )
+    jojobot_domain::log::claims::job::CaptureJob {
+        actor: jojobot_domain::actor::Actor::Operator,
+        size: Arc::new(|_, _, _| None),
+        boot: None,
+    }
 }
 
 #[async_trait::async_trait]

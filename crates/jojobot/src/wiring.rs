@@ -532,7 +532,7 @@ pub async fn boot_store_observed(
         .writes(clock, &heartbeat)
         .watched_by(observation.clone());
 
-    let registry = timed(
+    timed(
         "startup-passes",
         run_startup_passes(&writes, &served.reads(), &mailboxes, &clock),
     )
@@ -575,7 +575,7 @@ pub async fn boot_store_observed(
         mailboxes,
         counting: wired.counting.clone(),
         teachings,
-        registry,
+        registry: Arc::default(),
         requests: Arc::new(
             served
                 .writer()
@@ -589,8 +589,7 @@ pub async fn boot_store_observed(
 }
 
 /// **The passes that run after the stores are wired and before anything
-/// serves**: the handle registry is filled from the board, the default identity,
-/// the instance record and the shipped types are seeded. The binary's boot and
+/// serves**: the default identity, the instance record and the shipped types are seeded. The binary's boot and
 /// the story harness both call this, so breaking a pass here reddens a story. A
 /// pass that cannot read its store logs what it cost and does not stop the boot.
 ///
@@ -601,55 +600,7 @@ pub async fn run_startup_passes(
     reads: &jojobot_domain::log::claims::Reads,
     mailboxes: &Arc<Mail>,
     clock: &Clock,
-) -> Arc<jojobot_mcp::sid::SessionRegistry> {
-    // **The handle registry, filled from the board before anything is served.**
-    // Eagerly rather than on first miss: a lazy rebuild would hand the first
-    // caller after a restart a different answer from the second, and that is the
-    // class of difference nobody can reproduce.
-    //
-    // A failed read is not fatal, for the same reason a failed index scan is
-    // not. What it costs is stated rather than hidden: handles minted before the
-    // restart come back "that session is gone", the work on the board is
-    // untouched, and booting again offers it back by what it was working on.
-    let registry = Arc::new(jojobot_mcp::sid::SessionRegistry::new());
-    // **The runs a boot handed a key and that have not written yet** come back in the same
-    // read: their key is an event of the log, and one past its keep window opens nothing.
-    match mailboxes
-        .sessions()
-        .read(|view| registry.rebuild_from_log(&view, clock.now()))
-    {
-        Some(Ok(rebuilt)) => {
-            tracing::info!(
-                recovered = rebuilt.recovered,
-                "sessions: handle registry rebuilt from the log"
-            );
-            // **Only when there is something to say.** A clean rebuild reports nothing
-            // further: a line that fired on every boot would stop meaning anything the day
-            // it fired on one that mattered.
-            if rebuilt.unreadable > 0 {
-                tracing::warn!(
-                    unreadable = rebuilt.unreadable,
-                    "SESSION HANDLE UNREADABLE — a stored sid failed the shape check and was \
-                     not put back into the registry. Nothing this process writes produces one, \
-                     so this names damage on the board rather than the ordinary pre-handle gap. \
-                     The session itself is untouched; only its handle is gone, and booting its \
-                     bot again offers the run back by what it was working on."
-                );
-            }
-        }
-        Some(Err(e)) => tracing::warn!(
-            error = %e,
-            "SESSION HANDLES NOT RECOVERED — the runs could not be read at startup, so every \
-             handle issued before this restart now answers 'that session is gone'. Nothing on the \
-             board was lost: booting an identity still offers its runs back by what they were \
-             working on. Restart once the store is reachable to recover the handles."
-        ),
-        None => tracing::warn!(
-            "SESSION HANDLES NOT RECOVERED — the sessions State could not be lent at startup, \
-             so every handle issued before this restart now answers 'that session is gone'."
-        ),
-    }
-
+) {
     // **There is never a jojobot with no bot.** The default identity arrives
     // with the software, before anything serves — which is what makes the
     // write gate shippable at all: an identity IS a bot, so a server with none
@@ -719,8 +670,6 @@ pub async fn run_startup_passes(
              write by it. Nothing was lost; the rules stay stored."
         );
     }
-
-    registry
 }
 
 /// **The kinds are declared in the log once per boot, before any pass that reads them.** The

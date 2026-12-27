@@ -10,11 +10,10 @@ use axum::{
     response::Response,
 };
 use jojobot_domain::actor::Actor;
-use jojobot_domain::memory::EntityId;
 use jojobot_domain::memory::search::Hit;
 use jojobot_query_api::SearchQuestion;
 
-use crate::{pages, shell, tree};
+use crate::{pages, shell};
 
 /// Where the box sends its words.
 pub const PATH: &str = "/ui/search";
@@ -52,17 +51,8 @@ pub(crate) async fn results(
         Err(err) => return pages::unreadable(err),
     };
     let unseen = (&searched.index_note, &searched.matching_note);
-    let about: Vec<EntityId> = searched
-        .hits
-        .iter()
-        .filter_map(|hit| match hit {
-            Hit::Entity { entity, .. } => Some(entity.id.clone()),
-            Hit::Fact { subject, .. } => Some(subject.id.clone()),
-            _ => None,
-        })
-        .collect();
-    let paths = match tree::paths(&queries, &about).await {
-        Ok(paths) => paths,
+    let now = match queries.moment() {
+        Ok(now) => now,
         Err(err) => return pages::unreadable(err),
     };
     let mut rows = String::new();
@@ -71,7 +61,7 @@ pub(crate) async fn results(
         match hit {
             Hit::Entity { entity, .. } => {
                 rows.push_str(&row(
-                    &pages::link_to(&paths, &entity.id),
+                    &pages::link_to(&now, &entity.id),
                     &pages::escape(&entity.name),
                     entity.id.as_str(),
                 ));
@@ -79,7 +69,7 @@ pub(crate) async fn results(
             Hit::Fact { fact, subject, .. } => {
                 let claim: String = fact.content.chars().take(CLAIM_CHARS).collect();
                 rows.push_str(&row(
-                    &pages::link_to(&paths, &subject.id),
+                    &pages::link_to(&now, &subject.id),
                     &pages::escape(&claim),
                     &fact.address().to_string(),
                 ));
@@ -123,67 +113,4 @@ fn row(link: &str, what: &str, address: &str) -> String {
         "<tr><td>{link}</td><td>{what}</td><td>{}</td></tr>\n",
         pages::escape(address)
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use jojobot_domain::memory::{Entity, MemoryError};
-    use jojobot_query_api::{Answered, Answerer, Counts, Failed, QueryHandle, Question, Searched};
-    use std::collections::HashMap;
-    use std::sync::Arc;
-
-    fn down<T>() -> Result<T, MemoryError> {
-        Err(MemoryError::Store("the store is down".into()))
-    }
-
-    /// A handle whose every read fails, as it does while the State is not filled.
-    struct Failing;
-
-    #[async_trait::async_trait]
-    impl Answerer for Failing {
-        async fn ask(&self, _: &Actor, _: Question) -> Result<Answered, Failed> {
-            down().map_err(Failed::Selection)
-        }
-
-        async fn search(&self, _: &Actor, _: SearchQuestion) -> Result<Searched, MemoryError> {
-            down()
-        }
-
-        async fn entity_index(&self, _: &Actor) -> Result<Vec<Entity>, MemoryError> {
-            down()
-        }
-
-        async fn counted(
-            &self,
-            _: &Actor,
-            _: &[EntityId],
-        ) -> Result<HashMap<EntityId, Counts>, MemoryError> {
-            down()
-        }
-
-        async fn ancestries(
-            &self,
-            _: &Actor,
-            _: &[EntityId],
-        ) -> Result<HashMap<EntityId, Vec<EntityId>>, MemoryError> {
-            down()
-        }
-    }
-
-    #[tokio::test]
-    async fn a_failed_read_of_a_hits_path_is_an_error_and_an_unknown_thing_has_none() {
-        let id = EntityId("work:sigma".into());
-        let queries = QueryHandle::from(Arc::new(Failing) as Arc<dyn Answerer>);
-        let failed = tree::paths(&queries, std::slice::from_ref(&id)).await;
-        assert!(
-            matches!(failed, Err(MemoryError::Store(_))),
-            "a failed read is the page's failure: {failed:?}"
-        );
-        assert_eq!(
-            pages::link_to(&HashMap::new(), &id),
-            "work:sigma",
-            "a thing nobody answers to is its handle and no link"
-        );
-    }
 }

@@ -12,10 +12,13 @@
 //! envelope, the first-read teaching, and the record rendered at its widest.
 
 use super::*;
-use crate::memory::recall::record_room;
 use crate::orientation::floor::{prospective_fact, widest_stamp};
-use jojobot_domain::log::claims::job::SizeOf;
-use jojobot_domain::memory::{EntityPatch, Fact, FactStatus, NewFact, Provenance, Standing};
+use jojobot_domain::memory::{Fact, FactStatus, NewFact, Provenance, Standing};
+
+/// The room a record has in one answer beside the rest of it and the pointer to what is left.
+fn record_room(rest: usize, skeleton: usize, widest_pointer: usize) -> usize {
+    jojobot_domain::text::ANSWER_CEILING.saturating_sub(rest + skeleton + widest_pointer)
+}
 
 /// A thing's folded fields, one value per key.
 pub(crate) type Fold = std::collections::BTreeMap<String, String>;
@@ -51,99 +54,31 @@ struct Measured {
 }
 
 impl Jojobot {
-    /// **The refusal for a record too big to be read back whole**, or `None`.
-    ///
-    /// `fact` is the record as the write would leave it. `creating` is the
-    /// thing when the same call makes it. An edit is measured in the writer's
-    /// job instead ([`Jojobot::measure_claim`]).
-    ///
-    /// A thing this cannot find is not a thing known to be over, so it passes. **A
-    /// read that fails is not a thing this cannot find**: an outage, stored damage or
-    /// a thing the State does not serve is the refusal, never a pass (rule 130).
-    pub(crate) async fn refuses_a_claim_too_big_to_read(
-        &self,
-        fact: &Fact,
-        creating: Option<&Entity>,
-    ) -> Option<MemoryError> {
-        let after = match self.measured_claim(fact, creating).await {
-            Ok(Some(after)) => after,
-            Ok(None) => return None,
-            Err(failed) => return Some(failed),
-        };
-        Self::refusal_for(fact, after)
-    }
-
-    /// The decision over a record already measured: refused when it does not fit.
-    fn refusal_for(fact: &Fact, after: Measured) -> Option<MemoryError> {
-        if after.size <= after.room {
-            return None;
-        }
-        // **The cause is named.** A row already over leaves no room for any record,
-        // and telling the caller to shorten the record would send it the wrong way.
-        if let Some((row, row_room)) = after.row_over {
-            return Some(MemoryError::ThingTooLarge {
-                subject: fact.home.to_string(),
-                size: row,
-                room: row_room,
-            });
-        }
-        Some(MemoryError::ClaimTooLarge {
-            subject: fact.home.to_string(),
-            size: after.size,
-            room: after.room,
-        })
-    }
-
-    /// **The same check for a record that is about to be created**: the
-    /// prospective record is built the way a store builds it, stamped as the
-    /// widest the store can stamp it.
-    pub(crate) async fn refuses_a_new_claim_too_big_to_read(
-        &self,
-        new: &NewFact,
-        creating: Option<&Entity>,
-    ) -> Option<MemoryError> {
-        let held = match creating {
-            Some(_) => 0,
-            None => match self.recall_for_a_refusal(&new.subject).await {
-                Ok(held) => held.len(),
-                Err(refusal) => return refusal,
-            },
-        };
-        let fact = prospective_fact(new, held + 1, Some(widest_stamp(self.clock().now())));
-        self.refuses_a_claim_too_big_to_read(&fact, creating).await
-    }
-
-    /// **The size of a claim about to be created, or of a held claim as an edit
-    /// leaves it, read from the claims State**: the same arithmetic as
-    /// [`Self::refuses_a_new_claim_too_big_to_read`] on the thing as the State
-    /// holds it. Pure: it reads the State it is given and nothing else, so the
-    /// writer's job can call it against the State the batch is staged on. `None`
-    /// for a thing the State does not hold.
+    /// **The size of a claim on a thing as a read of `state` serves it**, stamped as the widest the
+    /// store can stamp it, and with no claim the size of the thing's own row. `None` for a thing
+    /// the State does not hold.
     pub(crate) fn measure_claim(
         state: &jojobot_domain::log::claims::State,
-        claim: SizeOf<'_>,
+        thing: &EntityId,
+        claim: Option<&Fact>,
         now: jiff::Timestamp,
     ) -> Option<jojobot_domain::log::claims::ClaimSize> {
-        let home = match claim {
-            SizeOf::New(new) => &new.subject,
-            SizeOf::Held(held) => &held.home,
+        let home = state.canonical_handle(&thing.0)?;
+        let (entity, folded, _) = state.thing_as_read(&home.0, &state.declared_types())?;
+        let Some(claim) = claim else {
+            let (size, rest, widest) = read_of_a_thing(&entity, &folded);
+            let room = record_room(rest, 0, widest);
+            return Some(jojobot_domain::log::claims::ClaimSize {
+                size,
+                room,
+                row: None,
+            });
         };
-        // **The record is served under the handle the thing wears now**, whichever
-        // spelling the caller typed, so it is read and measured wearing that one.
-        let subject = state.canonical_handle(&home.0)?;
-        let (entity, folded, held) = state.thing_as_read(&subject.0, &state.declared_types())?;
-        let fact = match claim {
-            SizeOf::New(new) => {
-                let served = NewFact {
-                    subject,
-                    ..new.clone()
-                };
-                prospective_fact(&served, held + 1, Some(widest_stamp(now)))
-            }
-            SizeOf::Held(fact) => Fact {
-                home: subject,
-                ..fact.clone()
-            },
+        let inserted_at = Some(widest_stamp(now));
+        let fact = Fact {
+            home,
+            inserted_at,
+            ..claim.clone()
         };
         let measured = measure_record(&fact, &entity, folded, now);
         Some(jojobot_domain::log::claims::ClaimSize {
@@ -163,7 +98,7 @@ impl Jojobot {
         subject: &EntityId,
     ) -> Result<Option<RecordRoom>, MemoryError> {
         Ok(self
-            .thing_as_read(subject, None)
+            .thing_as_read(subject)
             .await?
             .map(|(entity, folded)| RecordRoom { entity, folded }))
     }
@@ -191,47 +126,6 @@ impl Jojobot {
         (measured.size, measured.room)
     }
 
-    async fn measured_claim(
-        &self,
-        fact: &Fact,
-        creating: Option<&Entity>,
-    ) -> Result<Option<Measured>, MemoryError> {
-        Ok(self
-            .thing_as_read(&fact.home, creating)
-            .await?
-            .map(|(entity, folded)| self.measured_beside(fact, &entity, folded)))
-    }
-
-    /// **The records of a thing, for a guard that refuses.** `Err(None)` is a thing
-    /// this cannot measure, which no guard refuses; `Err(Some(_))` is a read that
-    /// failed, which is the refusal. See [`refuses_on`].
-    async fn recall_for_a_refusal(
-        &self,
-        subject: &EntityId,
-    ) -> Result<Vec<Fact>, Option<MemoryError>> {
-        match self.reads.recall(subject) {
-            Ok(held) => Ok(held),
-            Err(failed) if refuses_on(&failed) => Err(Some(failed)),
-            Err(unserved) => {
-                passes_unmeasured(subject, &unserved);
-                Err(None)
-            }
-        }
-    }
-
-    /// **The thing as a read serves it, for a guard that refuses**, in the same two
-    /// answers as [`Self::recall_for_a_refusal`].
-    async fn thing_for_a_refusal(
-        &self,
-        id: &EntityId,
-    ) -> Result<(Entity, Fold), Option<MemoryError>> {
-        match self.thing_as_read(id, None).await {
-            Ok(Some(thing)) => Ok(thing),
-            Ok(None) => Err(None),
-            Err(failed) => Err(Some(failed)),
-        }
-    }
-
     /// **The record measured beside a thing the caller supplies**, as the thing
     /// will read once the write has landed.
     fn measured_beside(&self, fact: &Fact, entity: &Entity, folded: Fold) -> Measured {
@@ -252,14 +146,7 @@ impl Jojobot {
     ///
     /// `Ok(None)` is a thing nobody holds. `Err` is a read that failed: an outage,
     /// stored damage or a thing the State does not serve.
-    async fn thing_as_read(
-        &self,
-        id: &EntityId,
-        creating: Option<&Entity>,
-    ) -> Result<Option<(Entity, Fold)>, MemoryError> {
-        if let Some(entity) = creating {
-            return Ok(Some((entity.clone(), Fold::new())));
-        }
+    async fn thing_as_read(&self, id: &EntityId) -> Result<Option<(Entity, Fold)>, MemoryError> {
         let missed = |e: MemoryError| {
             if refuses_on(&e) {
                 Err(e)
@@ -291,160 +178,6 @@ impl Jojobot {
         };
         Ok(scanned.entity.map(|entity| (entity, scanned.fields)))
     }
-
-    /// **The refusal for a thing whose own row cannot be read back whole**, or
-    /// `None`. The row is its name, its aliases and its folded fields; a read of
-    /// the thing serves all of them whatever else it was asked for, so a row
-    /// that does not fit one answer leaves no room for any record on it.
-    ///
-    /// `before` is the thing as it stands when the write is an edit. As with a
-    /// record, an edit that does not make the row bigger is never refused.
-    pub(crate) fn refuses_a_thing_too_big_to_read(
-        after: (&Entity, &Fold),
-        before: Option<(&Entity, &Fold)>,
-    ) -> Option<MemoryError> {
-        let (skeleton, rest, widest) = read_of_a_thing(after.0, after.1);
-        let room = record_room(rest, 0, widest);
-        if skeleton <= room {
-            return None;
-        }
-        if let Some(before) = before {
-            let (was, ..) = read_of_a_thing(before.0, before.1);
-            if skeleton <= was {
-                return None;
-            }
-        }
-        Some(MemoryError::ThingTooLarge {
-            subject: after.0.id.to_string(),
-            size: skeleton,
-            room,
-        })
-    }
-
-    /// **The same check for a thing about to be made.** It holds no keys yet.
-    pub(crate) fn refuses_a_new_thing_too_big_to_read(creating: &Entity) -> Option<MemoryError> {
-        Self::refuses_a_thing_too_big_to_read((creating, &Fold::new()), None)
-    }
-
-    /// **The same check for a relabelling**: the thing as the new name and
-    /// aliases would leave it, against the thing as it stands.
-    pub(crate) async fn refuses_a_relabelling_too_big_to_read(
-        &self,
-        handle: &EntityId,
-        patch: &EntityPatch,
-    ) -> Option<MemoryError> {
-        if patch.name.is_none() && patch.aliases.is_none() {
-            return None;
-        }
-        let (current, fold) = match self.thing_for_a_refusal(handle).await {
-            Ok(thing) => thing,
-            Err(refusal) => return refusal,
-        };
-        let mut after = current.clone();
-        if let Some(name) = &patch.name {
-            after.name = name.clone();
-        }
-        if let Some(aliases) = &patch.aliases {
-            after.aliases = aliases.clone();
-        }
-        Self::refuses_a_thing_too_big_to_read((&after, &fold), Some((&current, &fold)))
-    }
-
-    /// **The same check for one edit that relabels a thing and sets keys on it.**
-    /// The record is measured beside the thing the whole call would leave: the new
-    /// name and aliases, and the keys the record sets in its folded fields.
-    /// Measured beside the thing as it stands, a list of aliases and a note that
-    /// each fit can together leave a row that does not. A row that is over after
-    /// the call is the cause named, as for any record.
-    pub(crate) async fn refuses_a_relabelling_with_a_claim_too_big_to_read(
-        &self,
-        handle: &EntityId,
-        patch: &EntityPatch,
-        new: &NewFact,
-    ) -> Option<MemoryError> {
-        let (current, fold) = match self.thing_for_a_refusal(handle).await {
-            Ok(thing) => thing,
-            Err(refusal) => return refusal,
-        };
-        let mut after = current.clone();
-        if let Some(name) = &patch.name {
-            after.name = name.clone();
-        }
-        if let Some(aliases) = &patch.aliases {
-            after.aliases = aliases.clone();
-        }
-        let held = match self.recall_for_a_refusal(&new.subject).await {
-            Ok(held) => held.len(),
-            Err(refusal) => return refusal,
-        };
-        let fact = prospective_fact(new, held + 1, Some(widest_stamp(self.clock().now())));
-        let measured = self.measured_beside(&fact, &after, fold);
-        Self::refusal_for(&fact, measured)
-    }
-
-    /// **The same check for a merge.** The survivor is named the duplicate's name
-    /// and aliases, as the names of what was folded in, and takes the duplicate's
-    /// keys under its own, so the row is measured with both folded in, and the
-    /// account the merge writes is measured as a record on the survivor.
-    pub(crate) async fn refuses_a_merge_too_big_to_read(
-        &self,
-        duplicate: &EntityId,
-        survivor: &EntityId,
-        reason: Option<&str>,
-        date: jiff::civil::Date,
-    ) -> Option<MemoryError> {
-        let (kept, was) = match self.thing_for_a_refusal(survivor).await {
-            Ok(thing) => thing,
-            Err(refusal) => return refusal,
-        };
-        let (folded, folded_fields) = match self.thing_for_a_refusal(duplicate).await {
-            Ok(thing) => thing,
-            Err(refusal) => return refusal,
-        };
-        let after = survivor_after_a_merge(&kept, &folded);
-        let mut now = was.clone();
-        for (key, value) in folded_fields {
-            now.entry(key).or_insert(value);
-        }
-        if let Some(refused) =
-            Self::refuses_a_thing_too_big_to_read((&after, &now), Some((&kept, &was)))
-        {
-            return Some(refused);
-        }
-        // **The account is read beside the merged thing**, with the duplicate's
-        // names and keys on it, because that is the thing a read finds once the
-        // merge has landed.
-        let new = jojobot_domain::memory::merge_account(duplicate, survivor, reason, date).ok()?;
-        let held = match self.recall_for_a_refusal(survivor).await {
-            Ok(held) => held.len(),
-            Err(refusal) => return refusal,
-        };
-        let account = prospective_fact(&new, held + 1, Some(widest_stamp(self.clock().now())));
-        let measured = self.measured_beside(&account, &after, now);
-        Self::refusal_for(&account, measured)
-    }
-}
-
-/// **The survivor as a read serves it once a merge has landed**: the aliases a
-/// caller wrote are as they were, and the duplicate's name, its aliases and the
-/// names folded into it join the names of what was folded in, each once and
-/// none that the survivor already answers to. The row a read finds is the row
-/// this measures.
-pub(crate) fn survivor_after_a_merge(kept: &Entity, folded: &Entity) -> Entity {
-    let mut after = kept.clone();
-    let named = std::iter::once(&folded.name)
-        .chain(folded.aliases.iter())
-        .chain(folded.folded_names.iter());
-    for label in named {
-        let held = after
-            .labels()
-            .iter()
-            .any(|known| known.to_lowercase() == label.to_lowercase());
-        if !held {
-            after.folded_names.push(label.clone());
-        }
-    }
-    after
 }
 
 /// **A read of one thing with facts asked for, before any fact is added**: the
@@ -483,7 +216,6 @@ pub(crate) fn read_envelope(kind: &str) -> serde_json::Value {
         "overdue_excluded_because": crate::memory::left_out::widest_overdue_excluded_because(kind),
         "ready_note": crate::memory::left_out::widest_ready_note(),
         "ready_left_out": crate::memory::left_out::widest_ready_left_out(),
-        "candidates_capped": false,
         "near_day": null,
         "near_within_days": null,
         "near_clock": null,
@@ -738,7 +470,8 @@ mod tests {
     /// still served under the ceiling beside the note.
     #[test]
     fn the_envelope_holds_room_for_the_notes_about_what_a_read_left_out() {
-        use crate::memory::{left_out, view_run::LeftOut};
+        use crate::memory::left_out;
+        use jojobot_domain::log::claims::LeftOut;
         use jojobot_domain::memory::readiness::Ask;
 
         let envelope = read_envelope("work");
@@ -767,76 +500,5 @@ mod tests {
             let note = left_out::ready_left_out(250, ask).expect("a note");
             assert!(held("ready_left_out") >= note.to_string().chars().count());
         }
-    }
-
-    /// **The row a merge is measured as is the row a read serves after it.** The
-    /// estimate is compared with the survivor the fake lists once the merge has
-    /// really landed, through the wire shape, so a difference in where a name is
-    /// carried would show as a different size.
-    #[tokio::test]
-    async fn the_merged_row_measured_is_the_merged_row_served() {
-        let memory = crate::harness::Served::bare();
-        let handle = |slug: &str| EntityId(format!("org:{slug}"));
-        let (kept, spare, older) = (handle("kept"), handle("spare"), handle("older"));
-        for (id, name, aliases) in [
-            (&kept, "Kept", vec!["The Keeper".to_string()]),
-            (
-                &spare,
-                "Spare",
-                vec!["The Spare".to_string(), "Extra".to_string()],
-            ),
-            (&older, "Older", vec!["Ancient".to_string()]),
-        ] {
-            memory
-                .writes
-                .add_entity(NewEntity {
-                    aliases,
-                    ..NewEntity::new(id.clone(), name, "the roster")
-                })
-                .await
-                .expect("add ok")
-                .written()
-                .expect("not blocked");
-        }
-        let caller = EntityId("bot:sigma".into());
-        let date = jiff::civil::date(2026, 10, 14);
-        memory
-            .writes
-            .merge(&older, &spare, None, date, &caller, None)
-            .await
-            .expect("the first fold lands");
-        async fn roster(memory: &crate::harness::Served, id: &EntityId) -> Entity {
-            memory
-                .reads
-                .list_entities(None)
-                .expect("the roster reads")
-                .into_iter()
-                .find(|entity| &entity.id == id)
-                .expect("the thing is listed")
-        }
-        let kept_before = roster(&memory, &kept).await;
-        let spare_before = roster(&memory, &spare).await;
-        let estimate = survivor_after_a_merge(&kept_before, &spare_before);
-        memory
-            .writes
-            .merge(&spare, &kept, None, date, &caller, None)
-            .await
-            .expect("the second fold lands");
-        let served = roster(&memory, &kept).await;
-        // **The order of the folded names is the store's own** and does not change
-        // how big the row is, so the two are compared once the names are in one.
-        let mut estimate = estimate;
-        let mut served_names = served.clone();
-        estimate.folded_names.sort();
-        served_names.folded_names.sort();
-        assert_eq!(
-            crate::memory::wire::entity_json(&estimate),
-            crate::memory::wire::entity_json(&served_names),
-            "the estimate is not the row a read serves"
-        );
-        assert!(
-            estimate.aliases == kept_before.aliases,
-            "the aliases a caller wrote are not touched: {estimate:?}"
-        );
     }
 }

@@ -8,20 +8,16 @@ use super::*;
 /// would refuse every capture onto a held thing. A case about a refusal the size,
 /// the seats or the boot makes opens its own scope with its own measure.
 pub fn test_job(actor: &Actor) -> CaptureJob {
-    CaptureJob::new(
-        actor,
-        Arc::new(|state, claim| {
-            let home = match claim {
-                SizeOf::New(new) => &new.subject,
-                SizeOf::Held(held) => &held.home,
-            };
-            state.thing_as_read(&home.0, &[])?;
+    CaptureJob {
+        actor: actor.clone(),
+        size: Arc::new(|state, thing, _| {
+            state.thing_as_read(&thing.0, &[])?;
             Some(ClaimSize {
                 size: 1,
                 room: usize::MAX,
                 row: None,
             })
         }),
-        None,
-    )
+        boot: None,
+    }
 }

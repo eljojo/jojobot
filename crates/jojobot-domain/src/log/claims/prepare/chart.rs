@@ -38,7 +38,7 @@ impl<'a> Chart<'a> {
     /// **The one handle an identity answers to**: whichever spelling it was
     /// reached by, a thing and the thing it was merged into give one answer. A
     /// spelling nothing holds is its own.
-    pub(super) fn canonical(&self, spelling: &EntityId) -> EntityId {
+    pub(in crate::log::claims) fn canonical(&self, spelling: &EntityId) -> EntityId {
         self.state
             .resolve(spelling.as_str())
             .and_then(|object| self.state.handle_of(object))
@@ -62,7 +62,7 @@ impl<'a> Chart<'a> {
 
     /// **What a thing holds, with its manager and operator as the handles they answer
     /// to now**: a value filed as an id is served as the handle behind it.
-    pub(super) fn held_by(&self, object: &ObjectId) -> BTreeMap<String, String> {
+    pub(in crate::log::claims) fn held_by(&self, object: &ObjectId) -> BTreeMap<String, String> {
         memory::with_manager_served(&self.state.fields_served(object, self.declared), |stored| {
             self.state
                 .handle(&ObjectId(stored.to_string()))
@@ -206,7 +206,7 @@ impl<'a> Chart<'a> {
     }
 
     /// **The lineage of a write about `subject`** that names `named` as manager.
-    pub(super) fn lineage(
+    pub(in crate::log::claims) fn lineage(
         &self,
         subject: &EntityId,
         home: &ObjectId,

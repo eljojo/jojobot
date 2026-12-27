@@ -1,6 +1,5 @@
-//! **What `walk` and `walk_in_window` answer over the State the seam holds, and how much
-//! of it a window reads.** The things are written through the seam and the walk reads
-//! them back through `Reads`, as a served view does.
+//! **What a question finds over the State the seam holds.** The things are written through the
+//! seam, and the question reads them back through `Reads`, as a served view does.
 
 use jojobot_domain::testing::*;
 use std::sync::Arc;
@@ -9,15 +8,12 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::filter::{Direction, Order};
-use jojobot_domain::memory::graph::{
-    Follow, GraphQuery, Object, Selected, Selection, Window, walk, walk_in_window,
-};
+use jojobot_domain::memory::graph::{Follow, GraphQuery, Selection};
 use jojobot_domain::memory::guard::override_token;
 use jojobot_domain::memory::owned::Provisions;
-use jojobot_domain::memory::search::DocScan;
+use jojobot_domain::memory::testing::walked::{Object, walk};
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityId, EntityKind, Guarded, NewEntity};
-use jojobot_domain::session::{EntryId, JournalEntry, SessionState};
 
 use super::Seam;
 use super::logstore_tests::{booted, reads_of};
@@ -85,49 +81,8 @@ fn handles(found: &[Object]) -> Vec<&str> {
     found.iter().map(|o| o.entity.id.as_str()).collect()
 }
 
-/// A minimal run, projected as the sessions a caller hands a walk are.
-fn a_run(bot: &str, id: &str, focus: &str, text: &str) -> DocScan {
-    use jojobot_domain::log::sessions::{KeyTrail, Run, Window};
-    jojobot_domain::session::projected(
-        &Run {
-            run: jojobot_domain::log::RunId(id.into()),
-            id: jojobot_domain::log::SessionCardId(id.into()),
-            sid: None,
-            bot: jojobot_domain::log::ObjectId(bot.into()),
-            agent: None,
-            focus: focus.into(),
-            started_at: "2026-07-24T09:00:00Z".parse().expect("a timestamp"),
-            state: SessionState::Active,
-            timezone: None,
-            started_on: None,
-            stated_day: None,
-            served_chars: 0,
-            window: Window::Closed,
-            charter_told_at: None,
-            key_trail: KeyTrail {
-                retired: None,
-                taken_at: None,
-                taken_on: None,
-                displaced_by: None,
-            },
-            entries: vec![JournalEntry {
-                id: EntryId("e1".into()),
-                at: "2026-07-24T09:05:00Z".parse().expect("a timestamp"),
-                on: None,
-                text: text.into(),
-                touched: None,
-                beat: None,
-                closing_focus: None,
-                closing: false,
-            }],
-        },
-        &EntityId(bot.into()),
-    )
-}
-
 /// **A browse by one kind answers that kind alone.** The objects, what archival and a
-/// fold left out, what another identity's runs were counted as, and the children of
-/// one parent all come back as the fixture holds them. The cases that need the whole
+/// fold left out, and the children of one parent all come back as the fixture holds them. The cases that need the whole
 /// listing still answer: a named handle, a walk and a query naming no kind.
 #[tokio::test]
 async fn a_kind_only_walk_answers_that_kind_and_what_it_counted() {
@@ -171,7 +126,6 @@ async fn a_kind_only_walk_answers_that_kind_and_what_it_counted() {
         )
         .await
         .expect("the place is folded");
-    let strangers_run = a_run("bot:delta", "contract-delta-run", "delta's own", "a beat");
 
     let asked = |select: Selection, follow: Option<Follow>| {
         let mut query = selecting(select);
@@ -180,19 +134,14 @@ async fn a_kind_only_walk_answers_that_kind_and_what_it_counted() {
     };
     let places = || Selection {
         kind: Some(EntityKind::PLACE),
-        asked_by: Some(EntityId("bot:gamma".into())),
         ..Selection::default()
     };
 
     let reads = reads_of(&seam);
     // The browse: that kind alone is answered.
-    let browsed = walk(
-        &reads,
-        std::slice::from_ref(&strangers_run),
-        &asked(places(), None),
-    )
-    .await
-    .expect("a kind selects");
+    let browsed = walk(&reads, &asked(places(), None))
+        .await
+        .expect("a kind selects");
     assert_eq!(
         handles(&browsed.objects),
         vec![
@@ -203,20 +152,12 @@ async fn a_kind_only_walk_answers_that_kind_and_what_it_counted() {
         ],
         "every browsable place and no person, no run"
     );
-    assert_eq!(
-        browsed.archived_excluded, 1,
-        "the archived place is counted"
-    );
-    assert_eq!(browsed.merged_excluded, 1, "the folded place is counted");
-    assert_eq!(
-        browsed.withheld, 0,
-        "another bot's run is no place, so it is not counted against a place browse"
-    );
+    assert_eq!(browsed.picked.archived, 1, "the archived place is counted");
+    assert_eq!(browsed.picked.merged, 1, "the folded place is counted");
 
     // The parent narrows the same set.
     let children = walk(
         &reads,
-        &[],
         &asked(
             Selection {
                 parent: Some(EntityId("place:springfield".into())),
@@ -229,29 +170,6 @@ async fn a_kind_only_walk_answers_that_kind_and_what_it_counted() {
     .expect("a kind and a parent select");
     assert_eq!(handles(&children.objects), vec!["place:gorge-spot"]);
 
-    // The sessions the caller hands in join the listing, and a run is found by its own
-    // kind: the run the caller owns is there while the other bot's is counted.
-    let own_run = a_run("bot:gamma", "contract-gamma-run", "gamma's own", "a beat");
-    let runs = walk(
-        &reads,
-        &[own_run, strangers_run.clone()],
-        &asked(
-            Selection {
-                kind: Some(EntityKind::SESSION),
-                asked_by: Some(EntityId("bot:gamma".into())),
-                ..Selection::default()
-            },
-            None,
-        ),
-    )
-    .await
-    .expect("runs select");
-    assert_eq!(handles(&runs.objects), vec!["session:contract-gamma-run"]);
-    assert_eq!(
-        runs.withheld, 1,
-        "the other bot's run is counted, not shown"
-    );
-
     // The whole listing, wherever the walk may reach past one kind.
     let named = Selection {
         subject: Some(EntityId("place:springfield".into())),
@@ -259,7 +177,6 @@ async fn a_kind_only_walk_answers_that_kind_and_what_it_counted() {
     };
     let unkinded = Selection {
         parent: Some(EntityId("place:springfield".into())),
-        asked_by: Some(EntityId("bot:gamma".into())),
         ..Selection::default()
     };
     for (what, query) in [
@@ -267,99 +184,14 @@ async fn a_kind_only_walk_answers_that_kind_and_what_it_counted() {
         ("a walk", asked(places(), Some(Follow::hop()))),
         ("a query naming a parent and no kind", asked(unkinded, None)),
     ] {
-        walk(&reads, &[], &query).await.expect(what);
+        walk(&reads, &query).await.expect(what);
     }
 }
 
-/// **A browse reads the objects its window will serve and stops there.** Sixty places
-/// each hold a record; the room has space for 35 of them at 100 apiece. The read takes
-/// the 36th, the first that overflows, and not the 24 behind it. What it did not read
-/// is counted: none before the window and 24 after it.
-///
-/// Paired with the same browse read in full: the objects it did read are the ones the
-/// full read has in the same places, field for field, so reading less never meant
-/// reading differently. And with an offset the objects before it are not read at all.
+/// **A browse in order places the whole selection.** Sixty places each hold a size; many tie, one
+/// holds a word where a number goes, and one holds none.
 #[tokio::test]
-async fn a_windowed_browse_reads_what_fits_and_counts_what_it_did_not() {
-    let (seam, writes) = an_empty_seam().await;
-    let names: Vec<EntityId> = (0..60)
-        .map(|i| EntityId::new(EntityKind::PLACE, format!("window-{i:02}")))
-        .collect();
-    for (i, id) in names.iter().enumerate() {
-        staged(&writes, id, i).await;
-        writes
-            .capture(build_new_fact(
-                id.clone(),
-                "was visited",
-                jiff::civil::date(2026, 10, 1),
-            ))
-            .await
-            .expect("the record is written");
-    }
-    let query = selecting(Selection {
-        kind: Some(EntityKind::PLACE),
-        ..Selection::default()
-    });
-    let cost = |_: &Object| 100usize;
-    let window = |offset: usize| Window {
-        offset,
-        budget: 3_500,
-        size_of: &cost,
-    };
-
-    let reads = reads_of(&seam);
-    let read = walk_in_window(&reads, &[], &query, Some(window(0)), None)
-        .await
-        .expect("a kind selects");
-    assert_eq!(
-        read.objects.len(),
-        36,
-        "the 35 that fit and the one that overflowed are read, and no other"
-    );
-    assert_eq!((read.skipped, read.left_over), (0, 24));
-    assert_eq!(
-        handles(&read.objects)[..2],
-        [names[0].as_str(), names[1].as_str()]
-    );
-
-    let full = walk(&reads, &[], &query).await.expect("a kind selects");
-    assert_eq!(
-        full.objects.len(),
-        60,
-        "the read in full answers every object, which is what the window saves"
-    );
-    assert_eq!((full.skipped, full.left_over), (0, 0));
-    for (windowed, whole) in read.objects.iter().zip(&full.objects) {
-        assert_eq!(
-            format!("{windowed:?}"),
-            format!("{whole:?}"),
-            "an object read in a window is the object the full read has"
-        );
-    }
-    assert_eq!(
-        (read.withheld, read.archived_excluded, read.merged_excluded),
-        (full.withheld, full.archived_excluded, full.merged_excluded),
-        "what the selection counted does not depend on what was read"
-    );
-
-    let later = walk_in_window(&reads, &[], &query, Some(window(10)), None)
-        .await
-        .expect("a kind selects");
-    assert_eq!(
-        later.objects.len(),
-        36,
-        "the ten before the offset are not read"
-    );
-    assert_eq!((later.skipped, later.left_over), (10, 14));
-    assert_eq!(handles(&later.objects)[0], names[10].as_str());
-}
-
-/// **A windowed browse in order reads the objects of the window and no more.** Sixty
-/// places each hold a size; many tie, one holds a word where a number goes, and one
-/// holds none. Every window, the front, one far behind it and the whole, is the part
-/// of the full read's order that stands in its place.
-#[tokio::test]
-async fn an_ordered_window_is_the_full_order_in_its_place() {
+async fn a_browse_in_order_places_ties_words_and_missing_values() {
     let harness = LogHarness::boot(
         &Provisions::default(),
         &[DeclaredType::new(
@@ -390,7 +222,7 @@ async fn an_ordered_window_is_the_full_order_in_its_place() {
         order: Some(Order::new("size", Direction::Ascending)),
         ..Selection::default()
     });
-    let full = walk(reads, &[], &query).await.expect("a kind selects");
+    let full = walk(reads, &query).await.expect("a kind selects");
     assert_eq!(full.objects.len(), 60);
     assert_eq!(
         handles(&full.objects)[..3],
@@ -402,53 +234,13 @@ async fn an_ordered_window_is_the_full_order_in_its_place() {
         [names[13].as_str(), names[41].as_str()],
         "a word where a number goes and no value at all come last"
     );
-    let cost = |_: &Object| 100usize;
-    let window = |offset: usize, budget: usize| Window {
-        offset,
-        budget,
-        size_of: &cost,
-    };
-    let same_as_full = |served: &Selected, from: usize| {
-        let served: Vec<&str> = handles(&served.objects);
-        let whole: Vec<&str> = handles(&full.objects[from..from + served.len()]);
-        assert_eq!(served, whole, "the objects from {from}, in order");
-    };
-
-    // Five fit, and the sixth is the one that overflows.
-    let inside = walk_in_window(reads, &[], &query, Some(window(0, 500)), None)
-        .await
-        .expect("a kind selects");
-    assert_eq!(
-        inside.objects.len(),
-        6,
-        "the five that fit and the one that overflowed, and no other"
-    );
-    assert_eq!((inside.skipped, inside.left_over), (0, 54));
-    same_as_full(&inside, 0);
-
-    for (offset, budget, read, left_over) in [(0, 4_000, 41, 19), (30, 500, 6, 24)] {
-        let served = walk_in_window(reads, &[], &query, Some(window(offset, budget)), None)
-            .await
-            .expect("a kind selects");
-        assert_eq!(served.objects.len(), read, "the window from {offset}");
-        assert_eq!((served.skipped, served.left_over), (offset, left_over));
-        same_as_full(&served, offset);
-    }
-
-    let all = walk_in_window(reads, &[], &query, Some(window(0, 100_000)), None)
-        .await
-        .expect("a kind selects");
-    assert_eq!(all.objects.len(), 60);
-    same_as_full(&all, 0);
 }
 
-/// 🚨 **A roots question over candidates the caller decided still asks whether the
-/// parent stands, whether or not the parent is a candidate.** The index chose the
-/// children of a standing parent that is not itself among the candidates: those
-/// children are not roots, and the thing with no parent beside them is. Paired in one
-/// answer so an empty answer cannot pass.
+/// 🚨 **A roots question over one kind still asks whether a parent of another kind stands.** The
+/// child of a standing project is no root, and the work with no parent beside it is. Paired in
+/// one answer so an empty answer cannot pass.
 #[tokio::test]
-async fn a_roots_question_over_decided_candidates_finds_a_parent_outside_them() {
+async fn a_roots_question_over_one_kind_finds_a_parent_of_another() {
     let (seam, writes) = an_empty_seam().await;
     writes
         .add_entity(NewEntity::new(
@@ -472,26 +264,13 @@ async fn a_roots_question_over_decided_candidates_finds_a_parent_outside_them() 
     }
     let query = selecting(Selection {
         roots: true,
-        candidates: Some(vec![
-            EntityId("work:beta".into()),
-            EntityId("work:gamma".into()),
-        ]),
-        candidates_exact: true,
+        kind: Some(EntityKind::WORK),
         ..Selection::default()
     });
-    let cost = |_: &Object| 100usize;
-    let window = Window {
-        offset: 0,
-        budget: 10_000,
-        size_of: &cost,
-    };
-
-    let found = walk_in_window(&reads_of(&seam), &[], &query, Some(window), None)
-        .await
-        .expect("roots select");
+    let found = walk(&reads_of(&seam), &query).await.expect("roots select");
     assert_eq!(
         handles(&found.objects),
         vec!["work:gamma"],
-        "the child of a standing parent outside the candidates is not a root"
+        "the child of a standing parent of another kind is not a root"
     );
 }

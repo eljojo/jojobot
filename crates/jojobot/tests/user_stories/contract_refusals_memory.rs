@@ -419,6 +419,8 @@ fn marge_is_folded() -> Call {
 }
 
 fn shape_rows() -> Vec<Row> {
+    // Each alias is one the thing may wear, and together they are past one answer.
+    let aliases: Vec<String> = (0..150).map(|n| format!("{n:0>190}")).collect();
     vec![
         row(
             "BootTooHeavy",
@@ -435,7 +437,7 @@ fn shape_rows() -> Vec<Row> {
             first(
                 "add_entity",
                 json!({"kind": "bot", "handle": "gamma", "name": "Gamma",
-                       "source": "user-named", "aliases": ["x".repeat(28_000)]}),
+                       "source": "user-named", "aliases": aliases}),
             ),
             Some(json!("bot:gamma")),
         ),

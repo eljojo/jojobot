@@ -14,6 +14,11 @@ use crate::session::{EntryId, RetiredBy, SessionState};
 pub struct Verifier(String);
 
 impl Verifier {
+    /// What the log keeps of `secret`, a key or a wrap code.
+    pub fn of(secret: &str) -> Self {
+        Self(crate::session::hash_key(secret))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

@@ -5,7 +5,10 @@
 
 mod descriptions;
 
+use super::written::scan;
 use super::*;
+use jojobot_domain::log::claims::{Reads, turn::Turn};
+use serde_json::json;
 
 /// Arguments to `retract`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -82,88 +85,38 @@ impl Jojobot {
     }
 
     async fn retract_call(&self, args: RetractArgs) -> Result<Answer, Halt> {
-        let mut call = self.writing("retract", args.sid.as_deref()).await?;
+        let call = self.writing("retract", args.sid.as_deref()).await?;
         let address = match FactAddress::parse(&args.address) {
             Ok(address) => address,
             Err(e) => {
-                // **A message id is not an address, and a sent message is not
-                // taken back.** The way to replace or withdraw one is on the
-                // verb that sends.
-                if let Some(refused) = self.refuses_a_message_id(&args.address).await {
-                    return Err(refused.into());
-                }
-                return Err(crate::answer::lane_error(e).into());
+                let refused = self.refuses_a_message_id(&args.address).await;
+                return Err(refused.map_or_else(|| crate::answer::lane_error(e).into(), Halt::from));
             }
         };
-        let address = self
-            .address_a_write_is_judged_under(address)
-            .await
-            .map_err(|e| call.declined(e))?;
         let date = call.day(args.recorded_at.as_deref()).await?;
-
-        let carried = match self.reads.recall(&address.home) {
-            Ok(carried) => carried,
-            Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
-            Err(e) => return Err(call.declined(e)),
+        let (named, reason) = (address.clone(), args.reason.clone());
+        let decide = move |turn: &mut Turn<'_>| {
+            let home = Reads::served_address_in(&turn.now, &named)?.home;
+            let before = scan(&turn.now, &home)?;
+            let (retracted, record) = turn.retract(&named, reason.as_deref(), date)?;
+            let after = scan(&turn.now, &home)?;
+            let facts = [turn.fact(&retracted)?, turn.fact(&record)?];
+            let built_on = Reads::built_on_from(&turn.now, &facts[0].address())?;
+            let landed = json!({"address": named.to_string()}).to_string();
+            Ok(((facts, before, after, built_on), landed))
         };
-        let record = carried.iter().find(|fact| fact.id == address.local);
-        // What the thing holds before the record comes off it, for the receipt's
-        // account of the keys that left.
-        let held_before = match record {
-            Some(record) => Some((record.subject.clone(), self.held_by(&record.subject).await)),
-            None => None,
-        };
-
-        call.watch(&address.home).await;
-        // **Taking back a claim of a bot request that changes its folded spec
-        // makes the next generation in the store**, on a claim of its own written
-        // in the same act. The verb sends no number.
-        let taken_back = Box::pin(jojobot_domain::log::claims::job::within(
-            self.capture_job(
-                &jojobot_domain::actor::Actor::Bot(call.caller.bot.clone()),
-                std::sync::Arc::clone(&call.reads),
-            ),
-            jojobot_domain::request::armed(self.writes.retract(
-                &address,
-                args.reason.as_deref(),
-                date,
-                &call.caller.bot,
-                Some(call.caller.sid.as_str()),
-            )),
-        ))
-        .await
-        .map_err(|e| call.declined(e))?;
-        // **What was built on it, said at the moment it is taken back.** That
-        // is when the question is asked and it is the moment a caller can still
-        // act on the answer — nothing here changes those claims, because what
-        // to do about a claim resting on a withdrawn one is a judgement.
-        //
-        // **The retraction landed, so a failed read of what rests on it is not a
-        // failed retraction** (rule 130): it is named in `reads_left` and the
-        // list is empty because it was not read.
-        let standing_on = match self.reads.built_on(&address) {
-            Ok(standing_on) => standing_on,
-            Err(e) => {
-                call.reads
-                    .left(super::reads_left::BUILT_ON_THIS, &address, &e);
-                Vec::new()
-            }
-        };
-        let mut layers = call
-            .landed(&address.to_string(), &[&taken_back.retracted.subject])
-            .await;
-        let body = serde_json::json!({
-            // **Both rows, because both were written.** The mark alone would
-            // leave a caller holding a record it could not explain, and the
-            // account alone would not prove the mark landed.
-            "retracted": fact_json(&taken_back.retracted, date, None),
-            "retraction": fact_json(&taken_back.record, date, None),
-            // **Empty is the ordinary case and it is still here**, so a caller
-            // reads "nothing rests on this" rather than inferring it from a
-            // missing key.
-            "built_on_this": standing_on
+        let slot = super::declined::TokenSlot::default();
+        let done = self.in_a_turn(&call, decide).await;
+        let ([retracted, record], before, after, built_on) =
+            done.map_err(|refused| refused.halt(call.verb, &slot))?;
+        let address = retracted.address();
+        call.beat(&address.to_string()).await;
+        let body = json!({
+            "retracted": fact_json(&retracted, date, None),
+            "retraction": fact_json(&record, date, None),
+            "built_on_this": built_on
                 .iter()
-                .map(|fact| serde_json::json!({
+                .map(|fact| json!({
                     "address": fact.address().to_string(),
                     "subject": fact.subject.as_str(),
                     "content": fact.content,
@@ -171,13 +124,14 @@ impl Jojobot {
                 }))
                 .collect::<Vec<_>>(),
         });
-        if let Some((subject, before)) = held_before {
-            let left = self.what_left_layers(&subject, before, &call.reads).await;
-            layers.extend(left);
-        }
-        layers.extend(crate::answer::postcondition_layers(
-            what_a_retraction_left_standing(&address, &standing_on),
-        ));
+        let mut layers =
+            crate::changed::Changed::of_thing(before.as_ref(), after.as_ref()).layers();
+        let has = after.map(|scan| scan.fields).unwrap_or_default();
+        let had = before.into_iter().flat_map(|scan| scan.fields.into_keys());
+        let gone = had.filter(|key| !has.contains_key(key)).collect();
+        layers.extend(crate::answer::left_the_thing_layers(gone));
+        let line = what_a_retraction_left_standing(&address, &built_on);
+        layers.extend(crate::answer::postcondition_layers(line));
         layers.extend(call.claims_taught().await);
         Ok(call.receipt(body, layers))
     }
@@ -608,6 +562,25 @@ mod tests {
         // go on passing if retraction stopped hiding anything at all. It lives
         // in the search contract instead, where the index is real:
         // `search_excludes_a_retracted_record_by_default`.
+    }
+
+    /// **A reason too long to be read back takes nothing back**: the account it would make is held
+    /// to the size every claim is.
+    #[tokio::test]
+    async fn a_reason_past_one_answer_takes_nothing_back() {
+        let jojobot = handler();
+        let address = a_record(&jojobot, "moved to the 14th").await;
+        let long = "it was rebooked ".repeat(4_000);
+        let refused = jojobot.call("retract", retract_args(&address, &long)).await;
+        let refused = json_of(&refused.expect("a refusal is an answer"));
+        assert_eq!(refused["refusal_code"], "ClaimTooLarge", "{refused}");
+        let again = jojobot
+            .call("retract", retract_args(&address, "rebooked"))
+            .await;
+        assert_eq!(
+            json_of(&again.expect("retract ok"))["retracted"]["status"],
+            "archived"
+        );
     }
 
     /// **Any record can be taken back**, because there is one class of record.

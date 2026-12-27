@@ -703,7 +703,6 @@ mod tests {
                     None,
                     super::super::Answering::Nothing,
                     jiff::civil::date(2026, 6, 1),
-                    super::super::identity::Repair::No,
                 )
                 .await
                 .unwrap()

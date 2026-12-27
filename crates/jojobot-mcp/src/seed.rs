@@ -34,9 +34,11 @@
 use jojobot_domain::log::mail::Mail;
 use std::sync::Arc;
 
+use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::mailbox::MailboxName;
+use jojobot_domain::memory::guard;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
     EntityId, EntityKind, Guarded, INSTANCE_RECORD, MemoryError, NewEntity, NewFact,
@@ -339,57 +341,31 @@ async fn ensure_identity(
         Err(e) => return Seeded::Unreachable(e.to_string()),
     }
 
-    // The box opens with the bot, inside the same act — the one place a
-    // mailbox comes into being, and the reason this cannot be two calls a
-    // caller could interleave.
-    match writes
-        .add_entity(NewEntity::new(id.clone(), name, "jojobot"))
-        .await
-    {
-        Ok(Guarded::Written(_)) => {}
-        Ok(Guarded::Blocked { candidates, .. }) => {
-            if let Err(why) = create_past_the_screen(writes, clock, &id, name, &candidates).await {
-                return Seeded::Unreachable(why);
-            }
+    // The box opens with the bot, inside the same act, and a name near a shipped one is no
+    // question here: the software makes the handles it ships.
+    let new = NewEntity::new(id.clone(), name, "jojobot");
+    let day = clock.today_in(&jiff::tz::TimeZone::UTC);
+    let made = writes.decide(Actor::System("jojobot".into()), None, move |turn| {
+        if turn.make(&new).is_err() {
+            turn.insist(&new, SHIPPED_REASON)?;
+            let told = guard::TOLD_APART_BY.to_string();
+            turn.first(NewFact {
+                sets: [told.clone()].into(),
+                fields: [(told, SHIPPED_REASON.to_string())].into(),
+                ..NewFact::about(new.id.clone(), new.name.clone(), day)
+            })?;
         }
-        Err(e) => return Seeded::Unreachable(e.to_string()),
+        turn.open_box(&new.id)?;
+        Ok::<_, MemoryError>(((), String::new()))
+    });
+    match made.await {
+        Ok(()) => Seeded::Created,
+        Err(e) => Seeded::Unreachable(e.to_string()),
     }
-    open_box(mailboxes, &box_name, &id, Seeded::Created).await
 }
 
 /// The reason a shipped handle is created over a resemblance.
 const SHIPPED_REASON: &str = "a handle the software ships, created by the software itself";
-
-/// Create a shipped bot with the token its own refusal minted.
-async fn create_past_the_screen(
-    writes: &Writes,
-    clock: &Clock,
-    id: &EntityId,
-    name: &str,
-    candidates: &[jojobot_domain::memory::guard::EntityMatch],
-) -> Result<(), String> {
-    use jojobot_domain::memory::guard;
-    let mut new = NewEntity::new(id.clone(), name, "jojobot");
-    new.override_token = Some(guard::override_token(id, candidates));
-    new.override_reason = Some(SHIPPED_REASON.to_string());
-    let mut first = NewFact::about(id.clone(), name, clock.today_in(&jiff::tz::TimeZone::UTC));
-    first
-        .fields
-        .insert(guard::TOLD_APART_BY.to_string(), SHIPPED_REASON.to_string());
-    first.sets.insert(guard::TOLD_APART_BY.to_string());
-    match writes.add_entity_with_first_claim(new, first).await {
-        Ok(Guarded::Written(_)) => Ok(()),
-        Ok(Guarded::Blocked { candidates, .. }) => Err(format!(
-            "{id} was refused even with the screen's own token, and the screen named {}",
-            candidates
-                .iter()
-                .map(|c| c.handle.to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
-        Err(e) => Err(e.to_string()),
-    }
-}
 
 /// Open a bot's box. The bot may have landed without its box; the next boot
 /// finds that and comes here again.
@@ -799,48 +775,6 @@ mod tests {
         );
     }
 
-    /// **A creation refused even with the token the screen's own refusal minted is
-    /// reported, naming what the screen found, and no bot is written.** The token fits
-    /// the candidates it was minted from; handed the candidates the screen found at
-    /// an earlier moment, it no longer fits the ones the decision finds now, and the
-    /// decision refuses. The report is the one a boot logs as unreachable, so the
-    /// person who reads it sees the thing that holds the handle's name.
-    #[tokio::test]
-    async fn a_creation_the_screen_still_refuses_with_its_token_is_named_and_writes_no_bot() {
-        let (memory, _) = ports();
-        memory
-            .writes
-            .add_entity(NewEntity::new(
-                EntityId("topic:rules-springfield".into()),
-                "Defrag",
-                "test",
-            ))
-            .await
-            .expect("add ok")
-            .written()
-            .expect("an empty store blocks nothing");
-        let id = EntityId(DEFRAG_BOT.to_string());
-
-        // The candidates the earlier refusal named: none of the thing the screen finds now.
-        let why =
-            create_past_the_screen(&writes_for(&memory), &Clock::default(), &id, "Defrag", &[])
-                .await
-                .expect_err("the token of another refusal lifts nothing");
-        assert!(
-            why.contains("refused even with the screen's own token"),
-            "{why}"
-        );
-        assert!(why.contains("topic:rules-springfield"), "{why}");
-        let bots = memory
-            .reads
-            .list_entities(Some(EntityKind::BOT))
-            .expect("list ok");
-        assert!(
-            !bots.iter().any(|b| b.id.as_str() == DEFRAG_BOT),
-            "nothing was written for the bot: {bots:?}"
-        );
-    }
-
     /// **A bot that exists, over a box listing that fails, is reported as
     /// unreachable and gets no box; the same bot over a healthy listing gets
     /// it.** A failed listing is not "no box": reading it so would open a second
@@ -1221,126 +1155,5 @@ mod tests {
                 "the seed wrote a {kind:?} over reads that could not answer"
             );
         }
-    }
-    struct ResemblerBeforeOverride {
-        inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-        harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
-        calls: Arc<std::sync::atomic::AtomicUsize>,
-    }
-
-    impl jojobot_domain::log::projection::FamilyLender for ResemblerBeforeOverride {
-        fn lend(
-            &self,
-            read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
-        ) -> bool {
-            jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl jojobot_domain::log::projection::FamilyPort for ResemblerBeforeOverride {
-        async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-            if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
-                use jojobot_domain::log::claims::import::live;
-                use jojobot_domain::log::claims::{ClaimEvent, KindId, ObjectBody};
-                let object = jojobot_domain::log::ObjectId("resembler".into());
-                let at = jiff::Timestamp::now();
-                self.harness
-                    .submit_events(vec![
-                        live(
-                            ClaimEvent::ObjectCreated {
-                                object: object.clone(),
-                                body: ObjectBody {
-                                    kind: KindId("topic".into()),
-                                    parent: None,
-                                    name: "Defrag".into(),
-                                    source: "test".into(),
-                                    aliases: vec![],
-                                    boot: Some("on-demand".into()),
-                                    metadata: Default::default(),
-                                    archived: false,
-                                    bound_to: None,
-                                },
-                            },
-                            at,
-                            None,
-                        ),
-                        live(
-                            ClaimEvent::AddressBound {
-                                object,
-                                address: "topic:rules-shelbyville".into(),
-                            },
-                            at,
-                            None,
-                        ),
-                    ])
-                    .await;
-            }
-            self.inner.settle().await
-        }
-
-        fn needs_the_writer(&self) -> bool {
-            self.inner.needs_the_writer()
-        }
-
-        async fn submit(
-            &self,
-            receipt: Option<(jojobot_domain::request::Reservation, String)>,
-            members: Vec<jojobot_domain::log::projection::Member>,
-            at: jiff::Timestamp,
-        ) -> Result<(), jojobot_domain::log::LogError> {
-            self.inner.submit(receipt, members, at).await
-        }
-    }
-
-    #[tokio::test]
-    async fn a_resembler_that_lands_after_the_screens_refusal_is_named_and_no_bot_is_made() {
-        let harness = Arc::new(crate::harness::served(&Default::default()));
-        let neighbour = EntityId("topic:rules-springfield".into());
-        harness
-            .writes
-            .add_entity(NewEntity::new(neighbour, "Defrag", "test"))
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
-        assert!(matches!(
-            harness
-                .writes
-                .add_entity(NewEntity::new(
-                    EntityId(DEFRAG_BOT.into()),
-                    "Defrag",
-                    "jojobot"
-                ))
-                .await
-                .unwrap(),
-            Guarded::Blocked { .. }
-        ));
-        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let writes = Writes::over_log(
-            Arc::new(ResemblerBeforeOverride {
-                inner: harness.port(),
-                harness: harness.clone(),
-                calls: calls.clone(),
-            }),
-            Clock::default(),
-        )
-        .serialised_by(harness.writer().serial());
-        let boxes = harness.mail.clone();
-        let seeded =
-            ensure_shipped_identities(&writes, &harness.reads, &boxes, &Clock::default()).await;
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
-        let Some((_, Seeded::Unreachable(why))) =
-            seeded.iter().find(|(handle, _)| *handle == DEFRAG_BOT)
-        else {
-            panic!("the changed screen must refuse the override: {seeded:?}");
-        };
-        assert!(why.contains("topic:rules-springfield"), "{why}");
-        assert!(why.contains("topic:rules-shelbyville"), "{why}");
-        let bots = harness.reads.list_entities(Some(EntityKind::BOT)).unwrap();
-        assert!(
-            !bots.iter().any(|bot| bot.id.as_str() == DEFRAG_BOT),
-            "{bots:?}"
-        );
     }
 }

@@ -5,20 +5,19 @@
 //! answers with.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 use super::super::{KeyId, ObjectBody, State};
 use crate::log::ObjectId;
 use crate::memory::filter::{Filter, Leaf, Test};
 use crate::memory::readiness::{DEPENDS_ON, NEEDED_BY, needed_by_words};
-use crate::memory::{Entity, EntityId, EntityKind};
+use crate::memory::{EntityId, EntityKind};
 
 impl State {
     /// **The things a browse offers, borrowed**: every thing that is not archived and
     /// not folded into another, wears a handle of a kind the process knows, and is
     /// of `kind` when one is named. Each is its object and the handle it wears.
     /// Nothing is built.
-    pub(super) fn browse(
+    pub(in crate::log::claims) fn browse(
         &self,
         kind: Option<EntityKind>,
     ) -> impl Iterator<Item = (&ObjectId, &str)> + '_ {
@@ -52,7 +51,7 @@ impl State {
     /// They answer a value, one of several and that a key is there. The other tests keep
     /// most of what holds the key, and a key the build supplies or a lease overlays has
     /// values no posting holds: those are a pass over the things.
-    fn narrowed(&self, tree: &Filter) -> Option<Vec<&ObjectId>> {
+    pub(in crate::log::claims) fn narrowed(&self, tree: &Filter) -> Option<Vec<&ObjectId>> {
         match tree {
             Filter::Leaf(Leaf {
                 key: Some(key),
@@ -97,7 +96,11 @@ impl State {
     /// **The value a thing holds under a key, as a read serves it**, looked up in
     /// the held fold and copied only when a mark of a stored handle has to be
     /// composed to the handle. `None` for a key the thing does not hold.
-    pub(super) fn served_value(&self, object: &ObjectId, key: &str) -> Option<Cow<'_, str>> {
+    pub(in crate::log::claims) fn served_value(
+        &self,
+        object: &ObjectId,
+        key: &str,
+    ) -> Option<Cow<'_, str>> {
         // The overlay's keys are shown through the record's name and aliases and
         // never as a field, so no read of a key serves them (rule 498).
         if crate::memory::owned::is_overlay_key(key) {
@@ -217,26 +220,5 @@ impl State {
         kept.sort();
         kept.dedup();
         (kept, exact)
-    }
-
-    pub(in crate::log::claims) fn held_among(
-        &self,
-        key: &str,
-        entities: &[Entity],
-    ) -> HashMap<EntityId, String> {
-        entities
-            .iter()
-            .filter_map(|entity| {
-                let object = self.addresses.get(entity.id.as_str())?;
-                let (_, handle) = self.offered(object, self.objects.get(object)?, None)?;
-                if handle != entity.id.as_str() {
-                    return None;
-                }
-                Some((
-                    entity.id.clone(),
-                    self.served_value(object, key)?.into_owned(),
-                ))
-            })
-            .collect()
     }
 }

@@ -69,14 +69,14 @@ async fn a_topic_of_sixty_decisions_stays_under_the_ceiling_and_says_how_to_read
         shown > 1 && shown < 61,
         "some decisions lead, not all: {shown}"
     );
-    let left = read["decisions_not_shown"]["count"]
+    let left = read["not_shown"]["count"]
         .as_u64()
         .unwrap_or_else(|| panic!("the rest are counted: {read}"));
     assert_eq!(left as usize + shown - 1, 60, "{read}");
     assert!(
-        read["decisions_not_shown"]["how_to_proceed"]
+        read["not_shown"]["how_to_proceed"]
             .as_str()
-            .is_some_and(|how| how.contains("recall")),
+            .is_some_and(|how| how.contains("offset")),
         "never a bare count: {read}"
     );
 }
@@ -120,7 +120,7 @@ async fn research_past_the_ceiling_leaves_the_decisions_in_and_counts_the_resear
     let (next, size) = s
         .answer_and_size(
             "recall",
-            json!({"subject": KITCHEN, "facts": true, "offset": shown}),
+            json!({"subject": KITCHEN, "facts": true, "offset": answer["not_shown"]["offset"]}),
         )
         .await;
     assert!(
@@ -173,7 +173,7 @@ async fn decisions_past_the_ceiling_are_counted_and_a_browse_returns_them() {
         (1..4).contains(&led),
         "some decisions lead and some do not fit: {ids:?}"
     );
-    let left = answer["decisions_not_shown"]["count"]
+    let left = answer["not_shown"]["count"]
         .as_u64()
         .unwrap_or_else(|| panic!("the answer counts the decisions it left out: {answer}"));
     assert_eq!(led as u64 + left, 4, "{answer}");

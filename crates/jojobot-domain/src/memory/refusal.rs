@@ -1100,3 +1100,21 @@ impl From<crate::log::LogError> for MemoryError {
         }
     }
 }
+
+/// The things an answer could not read, each with the reason. The rest of it is served
+/// (rule 130).
+pub type Damaged = std::collections::BTreeMap<EntityId, MemoryError>;
+
+impl MemoryError {
+    /// **What to name for a read that met this at `met`**: the things stored damage says are
+    /// damaged, or `met` itself when it names none.
+    pub fn named_from(self, met: EntityId) -> Damaged {
+        match &self {
+            MemoryError::StoredDamage { things, .. } if !things.is_empty() => things
+                .iter()
+                .map(|thing| (thing.clone(), self.clone()))
+                .collect(),
+            _ => Damaged::from([(met, self)]),
+        }
+    }
+}

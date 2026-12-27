@@ -8,6 +8,8 @@ mod imported;
 mod prepare;
 mod reads;
 mod state;
+#[cfg(any(test, feature = "testing"))]
+mod testing;
 
 pub use board::*;
 pub use events::*;
@@ -16,6 +18,8 @@ pub use imported::*;
 pub use prepare::*;
 pub use reads::*;
 pub use state::{ApplyError, State};
+#[cfg(any(test, feature = "testing"))]
+pub use testing::*;
 
 impl From<crate::log::LogError> for crate::session::SessionError {
     fn from(error: crate::log::LogError) -> Self {

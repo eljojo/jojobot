@@ -491,7 +491,7 @@ async fn an_entity_keeps_its_badge_through_every_rewrite() {
                             .resolve(&handle)
                             .expect("the State holds the entity")
                             .clone();
-                        jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
+                        jojobot_domain::log::claims::lease_home::storage_key_in(state, &object)
                     })
                     .expect("the State is read")
                     .as_str()
@@ -2286,7 +2286,7 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
                 .resolve(role.as_str())
                 .expect("the State holds the role")
                 .clone();
-            jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
+            jojobot_domain::log::claims::lease_home::storage_key_in(state, &object)
         })
         .expect("the State is read");
     let homes: Vec<(String, String)> =
@@ -4247,6 +4247,11 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         build_new_fact(on.clone(), words, date(2026, 10, 1))
             .with_edge(Some(Edge::new(EdgeShape::Connection, EntityId(to.into()))))
             .with_session(run.map(str::to_string))
+            .with_written_by_bot(match run {
+                Some("sa01") => Some(milhouse.clone()),
+                Some("sb01") => Some(lisa.clone()),
+                _ => None,
+            })
     };
 
     memory
@@ -4467,9 +4472,14 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
         build_new_fact(milhouse.clone(), words, date(2026, 10, 1))
             .with_edge(Some(Edge::new(EdgeShape::Connection, thread.clone())))
             .with_session(Some(run.to_string()))
+            .with_written_by_bot(Some(if run == "sa01" {
+                milhouse.clone()
+            } else {
+                EntityId("bot:lisa".into())
+            }))
     };
 
-    // lisa's claim on milhouse is judged by its run, which is lisa's: milhouse writes nothing here.
+    // lisa writes a claim on milhouse: milhouse writes nothing here.
     memory
         .writes
         .capture(points_at_the_thread("the move is on for spring", "sb01"))

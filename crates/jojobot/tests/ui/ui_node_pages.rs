@@ -918,26 +918,6 @@ async fn a_page_over_the_log_board_shows_a_thing_written_after_the_server_starte
 // Declared type fit is retired from the node page under rule 742, while the
 // folded fields remain readable.
 
-fn question() -> jojobot_query_api::Question {
-    let mut question = jojobot_query_api::Question::new(
-        jojobot_query_api::Selection {
-            subject: Some(EntityId("topic:widgets".into())),
-            ..Default::default()
-        },
-        jojobot_query_api::Include {
-            facts: true,
-            prose: true,
-            stood_for: true,
-            counted: false,
-            status: None,
-        },
-        None,
-        None,
-    );
-    question.asks.backing = true;
-    question
-}
-
 #[tokio::test]
 async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_renderer() {
     use jojobot_domain::memory::NewEntity;
@@ -966,11 +946,7 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
         .await
         .unwrap();
     let reads = board.reads();
-    let queries = jojobot_mcp::memory::view_run::handle(
-        reads.clone(),
-        board.stack.harness.sessions.clone(),
-        board.stack.search.clone(),
-    );
+    let queries = jojobot_mcp::memory::view_run::handle(reads.clone(), board.stack.search.clone());
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
     let (addr, ct) = spawn_log_jojobot_clocked(
@@ -994,25 +970,13 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
                 .damage_the_merge_chain_of(&EntityId("topic:widgets".into()))
                 .await;
         }
-        let shared = queries
-            .ask(&jojobot_domain::actor::Actor::Operator, question())
-            .await
-            .unwrap_or_else(|_| panic!("the shared answer keeps unreadability, damaged {damaged}"));
-        assert_eq!(
-            shared
-                .selected
-                .unreadable_scans
-                .contains_key(&EntityId("topic:widgets".into())),
-            damaged
-        );
-        if !damaged {
-            let object = shared
-                .selected
-                .subject_object(&EntityId("topic:widgets".into()))
-                .unwrap();
-            assert_eq!(object.fields.get("pitch").map(String::as_str), Some("14"));
-            assert_eq!(object.prose.as_deref(), Some("alpha"));
-            assert!(!object.facts.is_empty());
+        let now = queries.moment().expect("a moment of the memory");
+        let shared = now.thing(&EntityId("topic:widgets".into()));
+        assert_eq!(shared.is_err(), damaged);
+        if let Ok(thing) = shared {
+            assert_eq!(thing.fields().unwrap()["pitch"], "14");
+            assert_eq!(thing.prose().unwrap(), "alpha");
+            assert!(!thing.claims().unwrap().is_empty());
             let page = read(&client, addr, "/person:alpha/topic:widgets/", &cookie).await;
             assert_eq!(page.status().as_u16(), 200);
             assert!(page.text().await.unwrap().contains("<pre>alpha</pre>"));
@@ -1027,14 +991,18 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
         );
         let listing_body = listing.text().await.unwrap();
         assert_eq!(
-            listing_body.contains("id=\"unreadable-the-records-it-selects\""),
+            listing_body.contains("id=\"unreadable-things\""),
             damaged,
             "view page, damaged {damaged}: {listing_body}"
         );
         assert_eq!(
-            listing_body.contains("topic:widgets"),
+            listing_body.contains("topic:widgets/\""),
             !damaged,
-            "the view's answer lists the topic only when its records read, damaged {damaged}"
+            "the view's answer links the topic only when its records read, damaged {damaged}"
+        );
+        assert!(
+            listing_body.contains("topic:widgets"),
+            "a damaged thing is named: {listing_body}"
         );
         for view in [None, Some("bare-listing")] {
             let recall = recall_body(addr, view).await;
@@ -1142,19 +1110,14 @@ async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cle
                 .address(),
         );
     }
-    let queries = jojobot_mcp::memory::view_run::handle(
-        board.reads(),
-        board.stack.harness.sessions.clone(),
-        board.stack.search.clone(),
-    );
-    let read = queries
-        .ask(&jojobot_domain::actor::Actor::Operator, question())
-        .await
-        .unwrap_or_else(|_| panic!("the read succeeds"));
-    assert_eq!(
-        read.backing[&id].as_ref().unwrap()["price"].fact,
-        addresses[1].local
-    );
+    let reads = board.reads();
+    let moment = || {
+        reads
+            .moment(jiff::Timestamp::now(), None)
+            .expect("a moment of the memory")
+    };
+    let backing = moment().thing(&id).unwrap().backing().unwrap();
+    assert_eq!(backing["price"].fact, addresses[1].local);
     memory
         .update_fact(
             &addresses[0],
@@ -1176,24 +1139,18 @@ async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cle
         )
         .await
         .unwrap();
-    let read = queries
-        .ask(&jojobot_domain::actor::Actor::Operator, question())
-        .await
-        .unwrap_or_else(|_| panic!("the read succeeds"));
+    let now = moment();
+    let thing = now.thing(&id).unwrap();
+    let backing = thing.backing().unwrap();
+    assert_eq!(backing["price"].fact, addresses[0].local);
+    assert_eq!(backing["price"].provenance, Provenance::Testimony);
+    assert!(!backing.contains_key("donuts") && !backing.contains_key("cleared"));
+    let holds = thing.fields().unwrap();
     assert_eq!(
-        read.backing[&id].as_ref().unwrap()["price"].fact,
-        addresses[0].local
+        (holds["price"].as_str(), holds["donuts"].as_str()),
+        ("6", "3")
     );
-    assert_eq!(
-        read.backing[&id].as_ref().unwrap()["price"].provenance,
-        Provenance::Testimony
-    );
-    assert!(!read.backing[&id].as_ref().unwrap().contains_key("donuts"));
-    assert!(!read.backing[&id].as_ref().unwrap().contains_key("cleared"));
-    let object = read.selected.subject_object(&id).unwrap();
-    assert_eq!(object.fields.get("price").map(String::as_str), Some("6"));
-    assert_eq!(object.fields.get("donuts").map(String::as_str), Some("3"));
-    assert!(!object.fields.contains_key("cleared"));
+    assert!(!holds.contains_key("cleared"));
 }
 
 #[tokio::test]

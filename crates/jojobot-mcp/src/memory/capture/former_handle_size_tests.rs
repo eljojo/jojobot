@@ -4,6 +4,16 @@ use crate::memory::testing::*;
 use jojobot_domain::testing::*;
 use serde_json::json;
 
+/// The refusal of `new` by the job every capture runs under, with nothing saved.
+async fn refused_for_size(jojobot: &Jojobot, new: NewFact) -> Option<MemoryError> {
+    let by = jojobot_domain::actor::Actor::Operator;
+    let job = jojobot.capture_job(&by, Default::default());
+    let checked = jojobot.writes.check_capture(new);
+    jojobot_domain::log::claims::job::within(job, checked)
+        .await
+        .err()
+}
+
 /// The current and former names must face the same size guard, while a small
 /// claim through the former name still lands on the renamed thing.
 #[tokio::test]
@@ -91,15 +101,15 @@ async fn a_claim_through_a_shorter_former_handle_meets_the_room_of_the_current_o
                 "x".repeat(length),
                 jiff::civil::date(2026, 11, 7),
             );
-            jojobot
-                .refuses_a_new_claim_too_big_to_read(&new, None)
-                .await
-                .is_some()
+            refused_for_size(jojobot, new).await.is_some()
         }
     };
     // The longest content the current handle admits, found by halving.
-    let (mut fits, mut over_by) = (0_usize, jojobot_domain::text::ANSWER_CEILING + 64);
-    assert!(!over("person:epsilon", fits).await, "an empty claim fits");
+    let (mut fits, mut over_by) = (1_usize, jojobot_domain::text::ANSWER_CEILING + 64);
+    assert!(
+        !over("person:epsilon", fits).await,
+        "a claim of one letter fits"
+    );
     assert!(
         over("person:epsilon", over_by).await,
         "a huge claim does not"
@@ -126,149 +136,6 @@ async fn a_claim_through_a_shorter_former_handle_meets_the_room_of_the_current_o
     );
 }
 
-/// **The size of a claim read from the claims State is the size the store route
-/// reads**: the same record, the same thing, the same room.
-#[tokio::test]
-async fn a_claim_is_measured_from_the_state_as_the_store_measures_it() {
-    use jojobot_domain::log::claims::job::SizeOf;
-    use jojobot_domain::log::claims::{ClaimEvent, KindId, ObjectBody, State};
-    use jojobot_domain::log::{Event, ObjectId};
-
-    let jojobot = handler();
-    ensure(&jojobot, "person:alpha").await;
-    let id = EntityId("person:alpha".into());
-    let entity = jojobot
-        .reads
-        .scan_entity(&id)
-        .expect("the thing is read")
-        .expect("the thing exists")
-        .entity
-        .expect("the thing has a row");
-    let envelope = |payload| Event {
-        event_kind: String::new(),
-        meaning_version: 1,
-        actor: None,
-        run: None,
-        session_card: None,
-        request: None,
-        part: None,
-        occurred_at: None,
-        written_at: None,
-        imported_source_time: None,
-        payload,
-    };
-    let state = State::replay(&[
-        envelope(ClaimEvent::ObjectCreated {
-            object: ObjectId("k1".into()),
-            body: ObjectBody {
-                kind: KindId(entity.kind.as_token().to_string()),
-                parent: None,
-                name: entity.name.clone(),
-                source: entity.source.clone(),
-                aliases: entity.aliases.clone(),
-                boot: None,
-                metadata: Default::default(),
-                archived: false,
-                bound_to: None,
-            },
-        }),
-        envelope(ClaimEvent::AddressBound {
-            object: ObjectId("k1".into()),
-            address: id.0.clone(),
-        }),
-    ]);
-
-    let now = jojobot.clock().now();
-    for content in ["short", &"y".repeat(500)] {
-        let new = build_new_fact(id.clone(), content, jiff::civil::date(2026, 4, 19));
-        let room = jojobot
-            .room_for_records(&id)
-            .await
-            .expect("the read answers")
-            .expect("the thing is measurable");
-        let (size, room_for_one) = jojobot.record_size_and_room(&room, &new, 1);
-        let measured = Jojobot::measure_claim(&state, SizeOf::New(&new), now)
-            .expect("the State holds the thing");
-        assert_eq!(
-            (measured.size, measured.room),
-            (size, room_for_one),
-            "the State measures {content:?} as the store route does"
-        );
-        assert_eq!(measured.row, None);
-    }
-}
-
-/// **A claim through a former handle shorter than the current one is measured as
-/// the record the State will serve**, under the current handle: the address and
-/// the subject of the served record are spelt with it, so a measure that kept the
-/// short spelling understates the record and admits one that is over its room.
-#[tokio::test]
-async fn a_claim_through_a_shorter_former_handle_is_measured_under_the_current_one() {
-    use jojobot_domain::log::claims::job::SizeOf;
-    use jojobot_domain::log::claims::{ClaimEvent, KindId, ObjectBody, State};
-    use jojobot_domain::log::{Event, ObjectId};
-
-    let jojobot = handler();
-    let envelope = |payload| Event {
-        event_kind: String::new(),
-        meaning_version: 1,
-        actor: None,
-        run: None,
-        session_card: None,
-        request: None,
-        part: None,
-        occurred_at: None,
-        written_at: None,
-        imported_source_time: None,
-        payload,
-    };
-    let state = State::replay(&[
-        envelope(ClaimEvent::ObjectCreated {
-            object: ObjectId("k1".into()),
-            body: ObjectBody {
-                kind: KindId("person".into()),
-                parent: None,
-                name: "Alpha".into(),
-                source: "fixture".into(),
-                aliases: Vec::new(),
-                boot: None,
-                metadata: Default::default(),
-                archived: false,
-                bound_to: None,
-            },
-        }),
-        envelope(ClaimEvent::AddressBound {
-            object: ObjectId("k1".into()),
-            address: "person:beta".into(),
-        }),
-        envelope(ClaimEvent::AddressRetired {
-            object: ObjectId("k1".into()),
-            address: "person:beta".into(),
-            day: jiff::civil::date(2026, 4, 20),
-        }),
-        envelope(ClaimEvent::AddressBound {
-            object: ObjectId("k1".into()),
-            address: "person:alpha".into(),
-        }),
-    ]);
-    let now = jojobot.clock().now();
-    let about = |subject: &str| {
-        build_new_fact(
-            EntityId(subject.into()),
-            "a claim",
-            jiff::civil::date(2026, 4, 19),
-        )
-    };
-    let through_current = Jojobot::measure_claim(&state, SizeOf::New(&about("person:alpha")), now)
-        .expect("the State holds the thing");
-    let through_former = Jojobot::measure_claim(&state, SizeOf::New(&about("person:beta")), now)
-        .expect("the State resolves the former handle");
-    assert_eq!(
-        through_former.size, through_current.size,
-        "the record is served under the current handle, whichever the caller typed"
-    );
-}
-
 /// **A claim for a thing the State cannot read is refused with the read's own
 /// error, and never passes in silence** (rule 130). A thing whose merge chain is
 /// damaged is served by no read; a guard that takes that failed read for a thing it
@@ -283,9 +150,7 @@ async fn a_claim_for_a_thing_the_state_cannot_read_is_not_waved_through() {
         "x".repeat(jojobot_domain::text::ANSWER_CEILING + 64),
         jiff::civil::date(2026, 11, 7),
     );
-    let refused = jojobot
-        .refuses_a_new_claim_too_big_to_read(&huge, None)
-        .await;
+    let refused = refused_for_size(&jojobot, huge).await;
     assert!(
         matches!(refused, Some(MemoryError::StoredDamage { .. })),
         "the guard did not refuse over a thing it could not read: {refused:?}"

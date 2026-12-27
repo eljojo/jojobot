@@ -283,29 +283,9 @@ pub struct FactPatch {
     /// difference is [`MemoryError::StaleRevision`] with nothing written.
     /// `None` is the edit as it always was.
     pub expected_revision: Option<usize>,
-    /// **The keys this claim must still back** when the edit is written, checked
-    /// whether or not `expected_revision` is named, because that counts this
-    /// claim's writes only ([`refuses_a_displaced_backing`]). Empty is the edit as it
-    /// always was.
-    pub must_back: std::collections::BTreeSet<String>,
     /// **The token and written reason of a caller who insists on an edit that
     /// finishes a thing while a need is unmet**, as [`NewFact::needs_override`].
     pub needs_override: Option<done_gate::Override>,
-}
-
-/// **A find and replace reaches a store only after the mention layer applied
-/// it.** That layer turns the edit into the stored text and clears the field, so
-/// a store that still holds one was handed an edit nothing applied. Writing the
-/// claim without the change would look like a success, so it is refused.
-pub fn refuses_an_unapplied_text_edit(patch: &FactPatch) -> Option<MemoryError> {
-    patch.text_edit.as_ref().map(|edit| {
-        MemoryError::InvalidFact(format!(
-            "a find and replace of the {} reached a store that does not apply it: it is applied \
-             by the layer that holds both spellings of a mention, so send the edit through \
-             that layer",
-            edit.field.as_str()
-        ))
-    })
 }
 
 /// **The role an entity IS, when it is a role object**: the slug of its handle.
@@ -925,10 +905,25 @@ pub const MAX_SLUG_CHARS: usize = 64;
 pub fn settle_rewrite(
     address: &FactAddress,
     fact: &Fact,
-    mut patch: FactPatch,
+    patch: FactPatch,
     written_in: Option<&str>,
     declared: &[types::DeclaredType],
 ) -> Result<FactPatch, MemoryError> {
+    match settled_rewrite(address, fact, patch, written_in, declared) {
+        (patch, None) => Ok(patch),
+        (_, Some(refused)) => Err(refused),
+    }
+}
+
+/// [`settle_rewrite`], with the refusal of a rewrite beside the patch it is about, for a caller
+/// that has another rule to ask first.
+pub fn settled_rewrite(
+    address: &FactAddress,
+    fact: &Fact,
+    mut patch: FactPatch,
+    written_in: Option<&str>,
+    declared: &[types::DeclaredType],
+) -> (FactPatch, Option<MemoryError>) {
     // **An archive's reason is not the claim's details.** Details sent with a move
     // to archived are the reason: they go to the record's own `archive_reason`
     // field and the details the claim holds stay. Details the claim already holds,
@@ -997,49 +992,23 @@ pub fn settle_rewrite(
                 && held(key) != value
         });
     if !rewrites_words && !rewrites_details && !rewrites_values {
-        return Ok(patch);
+        return (patch, None);
     }
     let own = matches!(
         (patch.session.as_deref(), written_in),
         (Some(caller), Some(writer)) if caller == writer
     );
+    let address = address.to_string();
     if fact.app_stamp.is_some() {
-        return Err(MemoryError::AppClaimRewritten {
-            address: address.to_string(),
-        });
+        return (patch, Some(MemoryError::AppClaimRewritten { address }));
     }
     if fact.provenance == Provenance::Testimony && !own {
-        return Err(MemoryError::TestimonyRewritten {
-            address: address.to_string(),
-        });
+        return (patch, Some(MemoryError::TestimonyRewritten { address }));
     }
     if rewrites_words {
         receipt::keep_on_rewrite(fact, &mut patch, own);
     }
-    Ok(patch)
-}
-
-/// **This patch's field edits laid over the fold a thing holds now**: each key the
-/// patch sets takes the patch's value, and each key it clears goes. It is the
-/// cheap answer to "would this patch change a guarded key", asked before the patch
-/// has been applied to its record, and it picks which refusal is worded.
-///
-/// **It is not the fold the thing will hold.** A clear here removes a key even
-/// when another record still holds it, and a set wins even when a newer record
-/// writes the same key. Nothing that writes may read it as the next fold; that is
-/// what [`stood_after`] answers.
-pub fn fold_after_field_edits(
-    before: &BTreeMap<String, String>,
-    patch: &FactPatch,
-) -> BTreeMap<String, String> {
-    let mut after = before.clone();
-    for (key, value) in &patch.fields {
-        after.insert(key.trim().to_string(), value.clone());
-    }
-    for key in &patch.clear_fields {
-        after.remove(key.trim());
-    }
-    after
+    (patch, None)
 }
 
 /// Apply an in-place edit to a fact — **the** definition of what an update
@@ -1382,13 +1351,6 @@ pub struct NewFact {
     /// claim and never reach the thing, as `derived` keys do, and a decision on
     /// the verb route does not take them for keys a caller sent.
     pub verb_labels: std::collections::BTreeSet<String>,
-    /// **Records the engine writes in the same act as this one, about the same
-    /// thing** — the records of its own that a new thing is born with. Only the
-    /// creation that writes a first claim honours it
-    /// ([`Memory::add_entity_with_first_claim`]); every other write refuses a list
-    /// that is not empty ([`validate_new_fact`]), so a record is never dropped
-    /// without a word.
-    pub also_written: Vec<NewFact>,
     /// **The token and written reason of a caller who insists on a claim that
     /// finishes a thing while a need is unmet** (see [`done_gate`]). The store
     /// matches the token against the refusal it would mint, and the claim lands. A
@@ -1425,7 +1387,6 @@ impl NewFact {
             sets: std::collections::BTreeSet::new(),
             derived: std::collections::BTreeSet::new(),
             verb_labels: std::collections::BTreeSet::new(),
-            also_written: Vec::new(),
             needs_override: None,
         }
     }

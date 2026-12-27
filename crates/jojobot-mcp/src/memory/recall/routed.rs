@@ -265,10 +265,8 @@ fn of_everyone(shape: &Value) -> Value {
 /// **A routed answer is the answer the read of everyone gives, on every page.**
 /// The store is the same; the reference question is [`of_everyone`].
 ///
-/// **What is compared**: the objects both answers show, in order (one answer may
-/// show one more than the other, because a routed answer says
-/// `candidates_capped` and a few bytes of that move the cut at the ceiling), and
-/// how many things the call selected in all: the objects before the page, the
+/// **What is compared**: the objects both answers show, in order, and how many
+/// things the call selected in all: the objects before the page, the
 /// objects on it and the objects left. Each page is asked at an offset the
 /// reference named.
 async fn one_routed_shape_answers_as_the_read_of_everyone_does(index: usize) {

@@ -85,38 +85,6 @@ impl Jojobot {
             Vec::new()
         };
 
-        // **A merge that would leave the survivor, or the account it writes, too
-        // big to be read back whole is refused before anything moves.**
-        if let Some(refused) = self
-            .refuses_a_merge_too_big_to_read(&duplicate, &survivor, args.reason.as_deref(), date)
-            .await
-        {
-            return Err(call.declined(refused));
-        }
-        // **A merge carries the duplicate's record number onto the survivor, so it
-        // asks the question an edit of that number asks**, through the one helper
-        // every verb that sets the number reaches: a bot that filled the survivor
-        // is not licensed to raise it, whether it wrote a thought or only notes.
-        let carried = self
-            .reads
-            .fields(&duplicate)
-            .map_err(|e| call.declined(e))?;
-        let capacity = jojobot_domain::memory::capacity::RECORD_CAPACITY;
-        if let Some(number) = carried.get(capacity) {
-            let sent = [(capacity.to_string(), number.clone())].into();
-            if let Some(refused) = self
-                .refuses_a_filler_widening(
-                    "merge_entities",
-                    &survivor,
-                    &call.caller.bot,
-                    &sent,
-                    &[],
-                )
-                .await?
-            {
-                return Err(refused.into());
-            }
-        }
         // **A merge into the caller's own bot carries the duplicate's ceiling
         // onto it, and the store decides that in the same act as the merge.**
         // A check made here, before the merge, left a gap a second session of

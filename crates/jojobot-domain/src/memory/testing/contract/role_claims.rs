@@ -65,33 +65,9 @@ pub(super) async fn folded_fields_of(
     store: &LogMemory,
     id: &EntityId,
 ) -> std::collections::BTreeMap<String, String> {
-    graph::walk(
-        &crate::memory::testing::reads_of(store),
-        &[],
-        &graph::GraphQuery {
-            select: graph::Selection {
-                subject: Some(id.clone()),
-                ..graph::Selection::default()
-            },
-            include: graph::Include {
-                facts: false,
-                prose: false,
-                stood_for: false,
-                counted: false,
-                status: None,
-            },
-            follow: None,
-            history: None,
-            masked: Default::default(),
-        },
-    )
-    .await
-    .expect("a handle is a selection")
-    .objects
-    .first()
-    .unwrap_or_else(|| panic!("a walk from {id} must answer with the thing itself"))
-    .fields
-    .clone()
+    crate::memory::testing::reads_of(store)
+        .fields(id)
+        .expect("a handle answers with what it holds")
 }
 
 /// **A second `capture` naming the same role, while the first claim is

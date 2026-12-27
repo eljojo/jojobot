@@ -482,13 +482,14 @@ fn refuses_what_the_merge_leaves(
         &emit::Origin::default(),
     ));
     let survivor = &plan.survivor;
+    let holds = after.fields_served(survivor, declared);
     if let Some(refused) = super::kind::refuses_a_kind_change(
         &after,
         declared,
         survivor,
         &state.fields_served(survivor, declared),
-        &after.fields_served(survivor, declared),
-        true,
+        &holds,
+        &holds,
         None,
     ) {
         return Err(refused);

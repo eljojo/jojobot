@@ -12,10 +12,9 @@ async fn a_compaction_restarts_the_total_after_the_answers_queued_before_it() {
     let sid = booted(&jojobot, "gamma").await;
     journal_entry(&jojobot, &sid, "working").await;
     let run = jojobot
-        .registry
-        .lookup_key(&sid)
+        .run_opened(&sid)
         .expect("the key opens the run")
-        .name
+        .sid
         .0;
     let held = HeldUntilSettled::over(&mut jojobot);
     let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
@@ -45,7 +44,7 @@ async fn count_reads_show_the_last_flush_without_settling_pending_calls() {
     make_bot(&jojobot, "gamma").await;
     let sid = booted(&jojobot, "gamma").await;
     journal_entry(&jojobot, &sid, "working").await;
-    let run = jojobot.registry.lookup_key(&sid).unwrap().name.0;
+    let run = jojobot.run_opened(&sid).unwrap().sid.0;
     let held = HeldUntilSettled::over(&mut jojobot);
     let day =
         jojobot_domain::usage::CountDay::Known(jojobot.clock().today_in(&jiff::tz::TimeZone::UTC));

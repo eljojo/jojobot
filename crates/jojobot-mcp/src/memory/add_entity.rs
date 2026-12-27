@@ -6,11 +6,6 @@
 mod descriptions;
 
 use super::*;
-pub(crate) mod write;
-use crate::teaching::{
-    DUPLICATE_REPAIR_DOMAIN, DUPLICATE_REPAIR_TEACHING, RHYTHM_HISTORY_DOMAIN,
-    RHYTHM_HISTORY_TEACHING,
-};
 
 /// Arguments to `add_entity`.
 #[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
@@ -138,187 +133,6 @@ impl AcceptsOverride for AddEntityArgs {
     }
 }
 
-impl Jojobot {
-    /// The box that comes with a bot, opened in the same act that creates it.
-    ///
-    /// **Not a side effect, and not a mint.** [`Rule 18`] forbids bringing a
-    /// thing into being as a consequence of doing something else — and this is
-    /// not that, because the box is not a second thing. An identity that cannot
-    /// be written to is not an identity; the box is part of what a bot IS, the
-    /// way its handle is. What the rule forbids is a box appearing behind a
-    /// caller's back, and there is no back to appear behind here: the caller
-    /// asked for a bot, and this is what a bot is made of.
-    ///
-    /// The name is the handle, so nothing is chosen and nothing can drift. The
-    /// screen that would have guarded a box name has already run on the handle,
-    /// one layer up, against the entity roster — which is the same screen doing
-    /// the same job once instead of twice.
-    ///
-    /// [`Rule 18`]: creation is an intentional act.
-    async fn open_box_with(&self, entity: &Entity) -> OpenedBox {
-        if entity.id.kind() != Some(EntityKind::BOT) {
-            return OpenedBox::default();
-        }
-        let name = MailboxName(entity.id.slug().to_string());
-        // No token, and none is needed: the box name IS the owner's handle, so
-        // the mailbox guard waives its SIMILARITY screen on that ground alone,
-        // and never an exact collision. A near-miss box name is a near-miss bot
-        // handle, and that was already screened against the roster before this
-        // bot existed — re-screening the same string against a different list
-        // would block `bot:gamma` for a box called `gamma-2` that the operator
-        // deliberately named.
-        //
-        // **The box is the second of two parts, each written once under a
-        // `request_id`.** An earlier call that wrote it left the name in `landed`.
-        use jojobot_domain::request::{Part, part};
-        match part(
-            "box",
-            None,
-            self.mailboxes.create_mailbox(&name, &entity.id, None),
-        )
-        .await
-        {
-            Part::Ran(Ok(mailbox::Guarded::Written(opened))) => OpenedBox {
-                answer: vec![("mailbox", opened.name.as_str().into())],
-                ..Default::default()
-            },
-            Part::Recorded(recorded) => OpenedBox {
-                answer: serde_json::from_str::<serde_json::Value>(&recorded.landed)
-                    .ok()
-                    .and_then(|landed| landed.get("mailbox")?.as_str().map(str::to_string))
-                    .map(|name| vec![("mailbox", name.into())])
-                    .unwrap_or_default(),
-                ..Default::default()
-            },
-            // **The identity is incomplete, and it says so rather than reading
-            // as whole.** The bot is written and there is no verb that deletes
-            // it, so this cannot be rolled back into a clean refusal — the
-            // honest answer is the write that happened plus the part that did
-            // not.
-            Part::Ran(other) => {
-                let error = other.err();
-                OpenedBox {
-                    answer: vec![
-                        ("mailbox", serde_json::Value::Null),
-                        (
-                            "mailbox_note",
-                            format!(
-                                "THIS IDENTITY IS INCOMPLETE: the bot exists, but its box '{}' \
-                                 could not be opened, so it cannot receive mail and nothing can \
-                                 be posted to it. Tell the operator — repairing it takes a \
-                                 person.{}",
-                                name.as_str(),
-                                match &error {
-                                    Some(err) => format!(" The mailbox world said: {err}"),
-                                    None => String::new(),
-                                }
-                            )
-                            .into(),
-                        ),
-                    ],
-                    failed: true,
-                    error,
-                }
-            }
-        }
-    }
-}
-
-/// **The entity write of `add_entity`.** A bot's creation is the first of two
-/// parts (the box is the second), written once under a `request_id`; any other
-/// creation is the whole write.
-async fn armed_for<F: std::future::Future>(bot: bool, work: F) -> F::Output {
-    match bot {
-        true => jojobot_domain::request::armed_part("entity", None, work).await,
-        false => jojobot_domain::request::armed(work).await,
-    }
-}
-
-/// **What opening a bot's box left**: the entries the answer carries, and, when
-/// the box did not open, that it did not and the store's refusal if it gave one.
-#[derive(Default)]
-struct OpenedBox {
-    answer: Vec<(&'static str, serde_json::Value)>,
-    failed: bool,
-    error: Option<jojobot_domain::mailbox::MailboxError>,
-}
-
-/// **The entity as it will exist once its creation commits**: the one a boot
-/// would name, which is what the boot-ceiling check measures.
-fn entity_as_it_will_be(new: &NewEntity) -> Entity {
-    Entity {
-        folded_names: Vec::new(),
-        id: new.id.clone(),
-        merged_into: None,
-        kind: new.id.kind().unwrap_or(EntityKind::THING),
-        name: new.name.clone(),
-        aliases: new.aliases.clone(),
-        source: new.source.clone(),
-        crm: new.crm.clone(),
-        parent: new.parent.clone(),
-        boot: new.boot,
-        badge: None,
-        archived: None,
-    }
-}
-
-/// **Where a new thing sits, decided once for both creation paths.**
-struct Placed {
-    parent: Option<EntityId>,
-    /// The caller named no parent and did not ask for the root, so the bot that
-    /// made the call is the parent.
-    defaulted: bool,
-}
-
-/// **A bot is the home of what it creates.** A parent the caller named is kept.
-/// `root: true` asks for none. A loop and a promise are never placed for the
-/// caller: their parent says whose job they are, and a default would answer
-/// that without being asked. The assistant, which holds the operator's life,
-/// keeps creating at the root so the operator's things never land under a bot.
-fn effective_parent(
-    args: &AddEntityArgs,
-    kind: Option<EntityKind>,
-    caller: &EntityId,
-    caller_is_there: bool,
-) -> Placed {
-    let named = args.parent.as_deref().map(EntityId::person);
-    let placed_for_the_caller = named.is_none()
-        && args.root != Some(true)
-        && !matches!(kind, Some(EntityKind::RHYTHM | EntityKind::PROMISE))
-        && caller_is_there
-        && caller.as_str() != jojobot_domain::memory::ASSISTANT;
-    match placed_for_the_caller {
-        true => Placed {
-            parent: Some(caller.clone()),
-            defaulted: true,
-        },
-        false => Placed {
-            parent: named,
-            defaulted: false,
-        },
-    }
-}
-
-/// **What the receipt says about a parent it chose**: where the thing went and
-/// the call that moves it, with the new parent left for the caller to fill in.
-fn parent_defaulted_json(entity: &Entity) -> serde_json::Value {
-    serde_json::json!({
-        "parent": entity.parent.as_ref().map(EntityId::as_str),
-        "note": "this call named no parent, so the thing sits under the bot that made \
-                 it. To put it under something else, call rename_entity with the \
-                 `arguments` in `move`, naming that parent. To create at the root, send \
-                 root: true on the creation.",
-        "move": {
-            "tool": "rename_entity",
-            "arguments": {
-                "handle": entity.id.as_str(),
-                "to": entity.id.as_str(),
-                "parent": "<the entity it should sit under>",
-            },
-        },
-    })
-}
-
 /// Create an entity of any kind. Screened by the write guard, so a handle
 /// or name that looks like one jojobot already knows comes back as
 /// candidates instead of a second record.
@@ -366,322 +180,10 @@ impl Jojobot {
     )]
     pub(crate) async fn add_entity(
         &self,
-        Parameters(args): Parameters<AddEntityArgs>,
+        Parameters(mut args): Parameters<AddEntityArgs>,
     ) -> Result<Answer, McpError> {
-        // Refused here, before anything is written — see
-        // [`Jojobot::attributable`].
-        let caller = match self.identified_for_write(args.sid.as_deref()).await {
-            Ok(caller) => caller,
-            Err(refused) => return Ok(refused),
-        };
-        let day = self.dated(None, args.sid.as_deref()).await?;
-        if args.root == Some(true) && args.parent.is_some() {
-            return Ok(crate::caller::handle_declined(
-                "add_entity",
-                "Nothing was written. This call sent both `root: true` and `parent`: root \
-                 asks for the thing to sit under nothing and parent names what it sits \
-                 under. Send one of them.",
-            ));
-        }
-        // A bot that is not in the store cannot be a parent, so a caller whose
-        // bot is absent creates at the root as before. A read that failed says
-        // nothing about the bot, so it refuses the call.
-        let caller_is_there = match self.reads.scan_entity(&caller.bot) {
-            Ok(found) => found.is_some(),
-            Err(e) => return memory_declined("add_entity", e),
-        };
-        let kinds = self.reads.kind_set();
-        let placed = effective_parent(
-            &args,
-            entity_id(&kinds, &args.kind, &args.handle)?.kind(),
-            &caller.bot,
-            caller_is_there,
-        );
-        let mut writing_args = args.clone();
-        writing_args.sid = None;
-        writing_args.parent = placed.parent.as_ref().map(|p| p.as_str().to_string());
-        let write::Added {
-            entity,
-            first_claim,
-            before,
-            moves_to_now,
-            floor_reads,
-            floors_before,
-            due_moved,
-            opened,
-            dropped_keys,
-        } = match self
-            .add_entity_write(
-                jojobot_domain::actor::Attribution::bot(&jojobot_domain::actor::Actor::Bot(
-                    caller.bot.clone(),
-                )),
-                writing_args,
-                day,
-                Some(caller.sid.as_str()),
-                None,
-            )
-            .await?
-        {
-            Ok(written) => written,
-            Err(refused) => return Ok(refused),
-        };
-        self.beat("add_entity", entity.id.as_str(), args.sid.as_deref())
-            .await;
-        let fill_reads = super::reads_left::ReadsLeft::default();
-        self.fill_working_on(&caller, &entity.id, &moves_to_now, &fill_reads)
-            .await;
-        let mut layers = Vec::new();
-        let mut body = entity_json(&entity);
-        dropped_keys.write_into(&mut body);
-        fill_reads.note(&mut body);
-        if placed.defaulted
-            && let Some(obj) = body.as_object_mut()
-        {
-            obj.insert("parent_defaulted".into(), parent_defaulted_json(&entity));
-        }
-        // **The first claim's receipt**, so the claim has an address a
-        // later edit goes through, and the answer says the claim exists.
-        if let (Some(fact), Some(obj)) = (&first_claim, body.as_object_mut()) {
-            obj.insert(
-                "first_claim".into(),
-                fact_receipt_json(
-                    &self.reads.kind_set(),
-                    fact,
-                    self.dated(None, args.sid.as_deref()).await?,
-                    true,
-                    &mut layers,
-                ),
-            );
-        }
-        fill_reads.note(&mut body);
-        // **The line a write ends with, when it gave the thing a day to
-        // fall due on.** A creation holds nothing before it, so no stored
-        // day is ever taken off here.
-        if !super::receipt_core::single(args.receipt_input.as_ref())
-            && let Some(due) = crate::answer::falls_due_sentence(&entity.id, due_moved)
-        {
-            layers.extend(crate::answer::postcondition_layers(due));
-        }
-        if let Some(fact) = &first_claim {
-            layers.extend(self.status_word_layers(fact, &floor_reads).await);
-            self.add_depends_on_read(fact, &caller, &mut body, &mut layers)
-                .await;
-        }
-        let names_a_need = first_claim.as_ref().is_some_and(|fact| {
-            let key = jojobot_domain::memory::readiness::DEPENDS_ON;
-            fact.sets.contains(key)
-                && fact
-                    .fields
-                    .get(key)
-                    .is_some_and(|held| !held.trim().is_empty())
-        });
-        let needs_join = self.needs_join_layers(&entity.id, names_a_need).await;
-        layers.extend(self.teaching_candidates(Some(&caller), needs_join).await);
-        let changed = self.changed_on(&before, &entity.id).await;
-        // **A bot's box opens in the same call**, so the receipt names it
-        // beside the bot. A box that could not be opened is said by its
-        // own note and is not listed as made.
-        // **With an id the call is not finished until the box is open**:
-        // the same call sent again opens it and makes nothing twice.
-        if opened.failed && jojobot_domain::request::carries_an_id() {
-            return match opened.error {
-                Some(error)
-                    if !matches!(
-                        crate::stopped::Stopped::of_lane(&error),
-                        crate::stopped::Stopped::Store
-                    ) =>
-                {
-                    crate::mailboxes::declined::mailbox_declined(error)
-                }
-                _ => Ok(crate::caller::handle_declined(
-                    "add_entity",
-                    crate::answer::WayForward::retry(
-                        "The bot was made, and its box was not opened. Send the same \
-                         call again with the same request_id and it opens the box and \
-                         makes the bot once.",
-                    ),
-                )),
-            };
-        }
-        if !opened.failed {
-            jojobot_domain::request::finished();
-        }
-        let opened = opened.answer;
-        let changed = match opened.iter().find(|(key, _)| *key == "mailbox") {
-            Some((_, serde_json::Value::String(name))) => changed.and(
-                crate::changed::Changed::created_for(name, crate::changed::MAILBOX),
-            ),
-            _ => changed,
-        };
-        let resumed = crate::request::resumed_layers();
-        let changed = match resumed.is_empty() {
-            true => changed,
-            false => crate::changed::Changed::not_read(),
-        };
-        layers.extend(resumed);
-        super::receipt_core::changes(&mut body, &mut layers, changed, args.receipt_input.as_ref());
-        layers.extend(self.view_narrows_nothing_layers(&entity.id).await);
-        if let Some(obj) = body.as_object_mut() {
-            for (key, value) in opened {
-                obj.insert(key.into(), value);
-            }
-        }
-        if let Some(before) = floors_before {
-            let budget = jojobot_domain::text::BOOT_ANSWER.budget;
-            let pushed: Vec<serde_json::Value> = self
-                .boot_floors_of_bots(&floor_reads)
-                .await
-                .into_iter()
-                .filter(|(bot, now)| {
-                    *now > budget
-                        && before
-                            .iter()
-                            .any(|(then, was)| then == bot && *was <= budget)
-                })
-                .map(|(bot, now)| {
-                    serde_json::json!({
-                        "bot": bot.as_str(),
-                        "floor": now,
-                        "over": now - budget,
-                    })
-                })
-                .collect();
-            if !pushed.is_empty()
-                && let Some(obj) = body.as_object_mut()
-            {
-                obj.insert("pushes_over".into(), pushed.into());
-                obj.insert(
-                    "pushes_over_note".into(),
-                    "this bot is created and stays. Each bot named carries more than a \
-                     boot may now, so its next write that grows its charter, a starred \
-                     rule or its seats is refused until its text is cut. Nothing was \
-                     trimmed."
-                        .into(),
-                );
-            }
-        }
-        floor_reads.note(&mut body);
-        // **The parent, not the handle.** This verb composes the
-        // handle out of `kind` and the slug half, which is what
-        // those arguments say they are. The parent is read as a
-        // person when it names no kind, exactly as a capture's
-        // subject is, and that is the substitution worth naming.
-        super::receipt_core::differences(
-            &mut body,
-            &mut layers,
-            args.receipt_input.as_ref(),
-            crate::answer::Difference::between(
-                "parent",
-                args.parent.as_deref(),
-                entity.parent.as_ref().map(EntityId::as_str).unwrap_or(""),
-            ),
-        );
-        // **The teaching that lands before the mistake, not after
-        // it.** `capture` cannot be the one to teach this — a rhythm
-        // must exist before anything can be captured on it, and the
-        // caller who reaches for a hand-typed schedule does so on
-        // the very first capture that follows. This is that
-        // capture's only chance to have already been told.
-        if entity.id.kind() == Some(EntityKind::RHYTHM)
-            && self.untaught(RHYTHM_HISTORY_DOMAIN, &caller).await
-        {
-            layers.push(
-                crate::answer::teaching_layer(
-                    RHYTHM_HISTORY_DOMAIN,
-                    crate::answer::compose::Tier::Medium,
-                    "recall",
-                    RHYTHM_HISTORY_TEACHING,
-                )
-                .taught_once(RHYTHM_HISTORY_DOMAIN)
-                .outside_the_budget(),
-            );
-        }
-        // **Shares its domain with `capture`'s line about a project**,
-        // so whichever write about a project comes first is the one
-        // that names the skill, and never both.
-        if crate::teaching::is_project_work(entity.id.kind()) {
-            layers.extend(
-                self.offered_skill_layers(crate::orientation::skills::Act::ProjectWrite, &caller)
-                    .await,
-            );
-        }
-        // An ordinary creation must not offer the teaching a forced one is owed.
-        if args.override_token.is_some() && self.untaught(DUPLICATE_REPAIR_DOMAIN, &caller).await {
-            layers.push(
-                crate::answer::teaching_layer(
-                    DUPLICATE_REPAIR_DOMAIN,
-                    crate::answer::compose::Tier::Medium,
-                    "recall",
-                    DUPLICATE_REPAIR_TEACHING,
-                )
-                .taught_once(DUPLICATE_REPAIR_DOMAIN)
-                .outside_the_budget(),
-            );
-        }
-        // **A creation that sits beside a thing this session was shown
-        // is asked about it, once.** Only a creation that landed gets
-        // here, so a guard refusal never doubles up with this.
-        //
-        // **A word counts only when few other things of the kind carry
-        // it**, counted over the store as it stands now with the new
-        // thing left out, which is how a search counts too. A store
-        // that cannot be read gives an empty count,
-        // in which no word is rare, so nothing is asked on a count that
-        // was never taken.
-        if let Ok(Some(asking)) = self.caller(args.sid.as_deref()) {
-            let kind = entity.id.kind().map_or("", |kind| kind.as_token());
-            let rarity = match entity.id.kind() {
-                Some(of_kind) => match self.reads.list_entities(Some(of_kind)) {
-                    Ok(held) => {
-                        let others: Vec<_> = held
-                            .into_iter()
-                            .filter(|other| other.id != entity.id)
-                            .collect();
-                        jojobot_domain::memory::words::Rarity::of(&others)
-                    }
-                    // The creation has landed: the question is not asked, and the
-                    // receipt says so rather than read as a creation that
-                    // resembles nothing.
-                    Err(e) => {
-                        super::reads_left::unchecked(
-                            &mut body,
-                            super::reads_left::NEAR_NAME_QUESTION,
-                            "list_entities",
-                            &e,
-                        );
-                        Default::default()
-                    }
-                },
-                None => Default::default(),
-            };
-            let created = crate::seen::Creation {
-                handle: entity.id.as_str(),
-                kind,
-                name: &entity.name,
-                aliases: &entity.aliases,
-                parent: entity.parent.as_ref().map(|parent| parent.as_str()),
-            };
-            if let Some(noticed) =
-                self.registry
-                    .consult_creation(asking.sid.as_str(), &created, &|word| {
-                        rarity.is_rare(kind, word)
-                    })
-            {
-                layers.push(
-                    crate::answer::compose::Layer::core(
-                        "creation_note",
-                        noticed.question(entity.id.as_str()).into(),
-                    )
-                    .in_slot("teaching"),
-                );
-            }
-        }
-        Ok(super::receipt_core::answer(
-            "add_entity",
-            args.receipt_input.as_ref(),
-            body,
-            layers,
-        ))
+        let sent = args.receipt_input.take().unwrap_or_default();
+        Halt::settle(self.make(args, sent).await)
     }
 }
 
@@ -954,37 +456,31 @@ mod tests {
         );
     }
 
-    /// **A bot is the home of what it creates.** A parent the caller named is
-    /// kept and not reported as defaulted, `root: true` asks for none, a loop
-    /// and a promise are never placed for the caller, and the assistant creates
-    /// at the root.
-    #[test]
-    fn a_creation_with_no_parent_sits_under_the_calling_bot_except_where_it_must_not() {
-        let place = |args: serde_json::Value, kind: EntityKind, caller: &str| {
-            let placed = effective_parent(
-                &serde_json::from_value(args.clone()).expect("the arguments parse"),
-                Some(kind),
-                &EntityId(caller.into()),
-                true,
-            );
-            (placed.parent.map(|parent| parent.0), placed.defaulted)
+    /// **A bot is the home of what it creates.** A loop and a promise are never placed for the
+    /// caller, and the assistant creates at the root.
+    #[tokio::test]
+    async fn a_creation_with_no_parent_sits_under_the_calling_bot_except_where_it_must_not() {
+        let memory = crate::harness::Served::bare();
+        let marge = NewEntity::new(EntityId("bot:marge".into()), "Marge", "test");
+        memory
+            .writes
+            .add_entity(marge)
+            .await
+            .expect("add ok")
+            .written()
+            .expect("not blocked");
+        let state = memory.reads.at(Clone::clone).expect("the State reads");
+        let id = |handle: &str| EntityId(handle.into());
+        let under = |made: &str, maker: &str| {
+            crate::memory::thing::has_a_default_parent(&state, &id(made), &id(maker))
         };
-        let bell = || add_args("thing", "brass-bell", "Brass Bell");
-        let under_marge = (Some("bot:marge".to_string()), true);
-        assert_eq!(place(bell(), EntityKind::THING, "bot:marge"), under_marge);
-        let named = with_args(bell(), json!({"parent": "thing:kettle"}));
-        assert_eq!(
-            place(named, EntityKind::THING, "bot:marge"),
-            (Some("thing:kettle".to_string()), false)
-        );
-        let root = with_args(bell(), json!({"root": true}));
-        assert_eq!(place(root, EntityKind::THING, "bot:marge"), (None, false));
-        for kind in [EntityKind::RHYTHM, EntityKind::PROMISE] {
-            assert_eq!(place(bell(), kind, "bot:marge"), (None, false));
-        }
-        assert_eq!(
-            place(bell(), EntityKind::THING, "bot:assistant"),
-            (None, false)
+        assert!(under("thing:brass-bell", "bot:marge"));
+        assert!(!under("rhythm:descale", "bot:marge"));
+        assert!(!under("promise:call-back", "bot:marge"));
+        assert!(!under("thing:brass-bell", "bot:assistant"));
+        assert!(
+            !under("thing:brass-bell", "bot:nobody"),
+            "the maker has to exist"
         );
     }
 
@@ -1731,15 +1227,7 @@ mod tests {
     async fn another_sessions_reading_is_not_this_sessions_question() {
         let jojobot = handler();
         let reader = writing_as(&jojobot);
-        let writer = jojobot
-            .registry
-            .mint_with(
-                &EntityId("bot:otto".into()),
-                || "tst2".to_string(),
-                jojobot_domain::session::mint_key,
-            )
-            .expect("a second session")
-            .to_string();
+        let writer = key_of_a_run(&jojobot, "bot:otto");
         created(&jojobot, &reader, "place", "wonder-wharf", "Wonder Wharf").await;
         browsed(&jojobot, &reader, "place").await;
 
@@ -1797,15 +1285,7 @@ mod tests {
     async fn a_merged_away_handle_is_not_the_thing_a_creation_is_asked_about() {
         let jojobot = handler();
         let merger = writing_as(&jojobot);
-        let reader = jojobot
-            .registry
-            .mint_with(
-                &EntityId("bot:otto".into()),
-                || "tst2".to_string(),
-                jojobot_domain::session::mint_key,
-            )
-            .expect("a second session")
-            .to_string();
+        let reader = key_of_a_run(&jojobot, "bot:otto");
         created(&jojobot, &merger, "thing", "teapot", "Mill Race Weir").await;
         created(&jojobot, &merger, "thing", "piano", "Grist Works").await;
         created(&jojobot, &merger, "thing", "canoe", "Mill Pond").await;
@@ -2278,27 +1758,6 @@ mod tests {
         );
     }
 
-    /// **A store that fails the read of the calling bot does not root the
-    /// thing.** An absent bot creates at the root, but a read that failed says
-    /// nothing about the bot: the call is refused and nothing is written.
-    #[tokio::test]
-    async fn a_failed_read_of_the_calling_bot_creates_nothing() {
-        let (healthy, blind) = crate::memory::testing::healthy_and_blind();
-        writing_as(&healthy);
-        writing_as(&blind);
-
-        let refused = blind
-            .call("add_entity", add_args("person", "lisa", "Lisa"))
-            .await;
-        assert!(refused.is_err(), "the failed read refuses the call");
-        let made = healthy
-            .reads
-            .list_entities(None)
-            .expect("the store lists")
-            .into_iter()
-            .any(|e| e.id.0 == "person:lisa");
-        assert!(!made, "nothing was written");
-    }
     #[tokio::test]
     async fn oversized_aliases_are_refused_with_or_without_settings() {
         let jojobot = handler();

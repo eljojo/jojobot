@@ -381,14 +381,6 @@ pub(crate) struct IdentityParts<'a> {
     pub(crate) owned_mailbox: Vec<crate::answer::compose::Layer>,
 }
 
-/// **Whether reading a bot's box may repair it.** Only the boot repairs; a
-/// write that measures the boot reads the same block and changes nothing.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Repair {
-    Yes,
-    No,
-}
-
 /// Said beside the rules an answer to the offer carries.
 const RULES_SINCE_THE_OFFER: &str = "These rules were written or rewritten after the offer was \
      made. The rules the offer carried, and the map of those at home, are left out of this \
@@ -584,17 +576,6 @@ impl Jojobot {
     pub(crate) async fn owned_mailbox(
         &self,
         entity: &Entity,
-    ) -> Result<Vec<crate::answer::compose::Layer>, McpError> {
-        Ok(vec![self.box_block(entity, Repair::Yes).await?])
-    }
-
-    /// The box block as one core layer under `owned_mailbox`, whole: every nested
-    /// field, the repair notes, the unavailable answer and the null of a bot that
-    /// owns no box.
-    async fn box_block(
-        &self,
-        entity: &Entity,
-        repair: Repair,
     ) -> Result<crate::answer::compose::Layer, McpError> {
         let bot = &entity.id;
         // The mailbox half degrades on its own, exactly as the snapshot's does.
@@ -649,8 +630,7 @@ impl Jojobot {
                 let mut mailbox = owned.remove(0);
                 // Mail owns the stable object, so a claims rename changes the owner
                 // it reports before the follow-up changes the box's stored name.
-                let unfinished = repair == Repair::Yes
-                    && mailbox.name != MailboxName::named_for(bot)
+                let unfinished = mailbox.name != MailboxName::named_for(bot)
                     && self.reads.former_handles().iter().any(|former| {
                         Some(&former.badge) == entity.badge.as_ref()
                             && MailboxName::named_for(&former.former) == mailbox.name
@@ -693,7 +673,6 @@ impl Jojobot {
                 }
                 Ok(box_layer(body))
             }
-            0 if repair == Repair::No => Ok(Self::owned_box(&[])),
             0 => match self.box_under_a_former_handle(entity).await? {
                 Some(found) => Ok(found),
                 // **A bot folded into another is no identity** (rule 466), so a
@@ -1565,7 +1544,6 @@ mod tests {
             jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3),
         )
         .await;
-        rebuild_registry(&jojobot);
 
         // The boot that makes the offer carries the charter whole — the
         // positive the elision below depends on.
@@ -1780,7 +1758,6 @@ mod tests {
                 Some(&entity.id),
                 Answering::Nothing,
                 jiff::civil::date(2026, 9, 1),
-                Repair::No,
             )
             .await
             .expect("read ok")
@@ -2141,7 +2118,6 @@ mod tests {
                 Some(&EntityId("bot:nobody".into())),
                 Answering::Nothing,
                 day,
-                Repair::No,
             )
             .await
             .expect("a read");

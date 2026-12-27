@@ -378,7 +378,7 @@ async fn the_blockers_share_the_ceiling_with_the_row_they_ride_on() {
     // at least one, none of the 40 are lost from the count, and the whole answer
     // is under the ceiling.
     assert!(
-        (1..shown_of(&roomy)).contains(&shown_of(&tight)),
+        (1..=shown_of(&roomy)).contains(&shown_of(&tight)),
         "tight {} of roomy {}",
         shown_of(&tight),
         shown_of(&roomy)

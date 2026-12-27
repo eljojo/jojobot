@@ -344,29 +344,16 @@ impl Jojobot {
         // record is made lazily by its first write, and a post can BE that
         // first write: stamping before the record existed left the message
         // with no run, so `written_by_other_run` stayed silent for exactly the
-        // message a fresh run opened with. The record is made here, under the
-        // same gate a beat takes, when the caller has none yet.
+        // message a fresh run opened with.
         //
         // A post the store then refuses (a reply naming nothing) has still
         // opened the run's record. The record carries no claim about the post:
         // it is the run, which exists because the caller is writing.
-        let posted_by_session = match caller.card.as_ref() {
-            Some(card) => Some(card.as_str().to_string()),
-            None => {
-                let gate = self.registry.gate(&self.gate_key(Some(&sid)));
-                let serialized = gate.lock().await;
-                // Re-read inside the gate: a racing write may have made the
-                // record since, and a second one is the fork the gate prevents.
-                match self.caller(Some(&sid)) {
-                    Ok(Some(inside)) => self
-                        .session_for(&serialized, &inside, None, None)
-                        .await
-                        .ok()
-                        .map(|card| card.as_str().to_string()),
-                    _ => None,
-                }
-            }
-        };
+        let posted_by_session = self
+            .session_for(&caller, None)
+            .await
+            .ok()
+            .map(|card| card.0);
         match self
             .post_message_write(
                 &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),

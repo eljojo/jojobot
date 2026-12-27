@@ -113,8 +113,7 @@ pub fn classes_for_write(
         if types::fold_of(key, declared) == types::Fold::Describes {
             return Err(MemoryError::InvalidFact(format!(
                 "'{key}' describes the record that carries it and is never a property of its \
-                 thing, so it cannot be set on the thing. Write it as one of the record's own \
-                 fields"
+                 thing, so it cannot be set on the thing. Send it in the `fields` of a capture"
             )));
         }
     }
@@ -208,128 +207,6 @@ pub fn writes_of(
                 .map(|(key, value)| (key.trim().to_string(), Some(value.clone()))),
         )
         .collect()
-}
-
-/// **The thing's fields as they will stand once this edit lands** — what
-/// [`guard_fit`] weighs the write against.
-///
-/// Built over the substrate rather than over the records, because that is the
-/// only place the answer is: the patch's own writes take the newest ordinals of
-/// their keys, so a set replaces the thing's value whichever record held it —
-/// and a clear of a key the addressed record carries takes it off the thing when
-/// the record is the one holding it, and withdraws only the record's own write
-/// when another record holds it. A clear the record does not need writes
-/// nothing, so it costs the thing nothing ([`writes_of`]).
-///
-/// **A status is a write's standing, so an edit that moves the record past
-/// re-weighs every key it wrote.** Only writes carried by an active record
-/// fold, and the key falls back to the newest write that still counts — which
-/// is why this restates the standing of this record's writes rather than only
-/// laying the new ones on top.
-///
-/// `edited` is the record as the patch leaves it: its id says which writes are
-/// its, and its status is the standing its writes — old and new — will have.
-/// `carried` is that same record as it reads BEFORE the patch, which is what
-/// decides whether each clear is a write at all.
-pub fn stood_after(
-    writes: &[KeyWrite],
-    edited: &Fact,
-    patch: &FactPatch,
-    carried: &BTreeMap<String, String>,
-    classes: &BTreeMap<String, WriteClass>,
-    declared: &[types::DeclaredType],
-) -> BTreeMap<String, String> {
-    let mut next: Vec<KeyWrite> = writes
-        .iter()
-        .map(|write| KeyWrite {
-            status: if write.fact == edited.id {
-                edited.status
-            } else {
-                write.status
-            },
-            ..write.clone()
-        })
-        .collect();
-    // In [`writes_of`]'s order and taking the ordinals an append would take, so
-    // the guard cannot judge a result the substrate would not produce.
-    for (key, value) in writes_of(patch, carried) {
-        if !reaches_the_thing(classes.get(&key).copied().unwrap_or(WriteClass::Own)) {
-            continue;
-        }
-        let ordinal = next
-            .iter()
-            .filter(|w| w.key == key)
-            .map(|w| w.ordinal)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        next.push(KeyWrite {
-            removed: false,
-            key,
-            ordinal,
-            value,
-            fact: edited.id.clone(),
-            status: edited.status,
-            provenance: edited.provenance,
-            standing: edited.standing,
-            note: edited.details.clone(),
-            recorded_by: edited.app_stamp.clone(),
-            writer: None,
-            run: None,
-            // A write that has not happened has no moment, and the guard that
-            // reads this judges values, not ages.
-            written_at: None,
-        });
-    }
-    folded_fields(&next, declared)
-}
-
-/// **The parts of a new record that the write of its keys carries**: what
-/// [`stood_after_record`] reads, so a caller that holds no [`Fact`] can ask.
-pub struct NewRecord<'a> {
-    pub id: &'a FactId,
-    pub fields: &'a BTreeMap<String, String>,
-    pub status: FactStatus,
-    pub provenance: Provenance,
-    pub standing: Standing,
-    pub note: Option<&'a String>,
-    pub recorded_by: Option<&'a crate::app::AppStamp>,
-}
-
-/// **The thing's fields as they will stand once this new record lands** — the
-/// capture-side twin of [`stood_after`], and what [`guard_fit`] weighs a new
-/// record against.
-pub fn stood_after_record(
-    writes: &[KeyWrite],
-    captured: &NewRecord<'_>,
-    declared: &[types::DeclaredType],
-) -> BTreeMap<String, String> {
-    let mut next = writes.to_vec();
-    for (key, value) in captured.fields {
-        let ordinal = next
-            .iter()
-            .filter(|w| &w.key == key)
-            .map(|w| w.ordinal)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        next.push(KeyWrite {
-            removed: false,
-            key: key.clone(),
-            ordinal,
-            value: Some(value.clone()),
-            fact: captured.id.clone(),
-            status: captured.status,
-            note: captured.note.cloned(),
-            recorded_by: captured.recorded_by.cloned(),
-            writer: None,
-            run: None,
-            provenance: captured.provenance,
-            standing: captured.standing,
-            written_at: None,
-        });
-    }
-    folded_fields(&next, declared)
 }
 
 /// **A write may not drop a thing below its kind's required keys, and may not

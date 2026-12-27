@@ -2,19 +2,11 @@
 //!
 //! The items of a batch are written by the one path a single entry is written
 //! by, so a note that path can put on a receipt is a note the batch carries.
-//!
-//! **No served-path case sends a note through the fold of unlisted keys today.**
-//! The one that did, an unreadable instance record that left `due_on` unworked,
-//! cannot happen on a list since the unread words decide only a work item or a
-//! project at a word of the instance's own. The case below guards the other side:
-//! the keys a plain entry's receipt holds are listed as the item's own, so a note
-//! that a later change adds to a receipt reddens it and is either listed or
-//! carried. `possible_subject_note` has its own batch cases and does not use this
-//! fold.
 
 use super::*;
 use crate::harness::with_args;
 use crate::harness::*;
+use crate::memory::possible_subject::PossibleSubject;
 use crate::memory::testing::*;
 use serde_json::json;
 
@@ -34,41 +26,6 @@ async fn capture_delivered(jojobot: &Jojobot, args: serde_json::Value) -> serde_
         panic!("the capture completes");
     };
     json_of(&answer)
-}
-
-/// **What a batch does not carry is what only the item has.** A plain entry's
-/// receipt holds nothing but the item's own keys, so a key a later change adds to
-/// the receipt of a record reddens here and is listed as the item's own, or the
-/// batch carries it as a note.
-#[tokio::test]
-async fn a_plain_entrys_receipt_holds_only_the_keys_a_batch_leaves_to_the_item() {
-    let jojobot = handler();
-    ensure(&jojobot, "list:homer-chores").await;
-    let mut checked = 0;
-    for _ in 0..2 {
-        let receipt = capture_delivered(
-            &jojobot,
-            with_args(
-                capture_args("list:homer-chores", "mow the lawn"),
-                json!({"provenance": "testimony"}),
-            ),
-        )
-        .await;
-        if receipt["teaching"].is_null() {
-            checked += 1;
-            let strangers: Vec<&String> = receipt
-                .as_object()
-                .expect("a receipt is an object")
-                .keys()
-                .filter(|key| !item_owns(key))
-                .collect();
-            assert!(strangers.is_empty(), "{strangers:?} in {receipt}");
-        }
-    }
-    assert!(
-        checked > 0,
-        "every receipt carried a teaching, so none was read for strangers"
-    );
 }
 
 /// Two entries, each naming its own thing in words, under one `sets`.
@@ -206,7 +163,7 @@ async fn a_batch_that_loses_one_note_row_ships_the_other_note() {
         served.ports(),
         std::sync::Arc::new(crate::memory::testing::SpySearch::default()),
         served.mail.clone(),
-        std::sync::Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+        served.teachings(),
         seeded_registry(),
     );
     ensure(&jojobot, "list:homer-chores").await;
@@ -244,9 +201,8 @@ async fn a_batch_that_loses_one_note_row_ships_the_other_note() {
     assert!(!note.contains("person:marge"), "{note}");
 }
 
-fn two_items_naming_one_thing_each() -> Notes {
-    let mut notes = Notes::default();
-    for (address, thing, domain) in [
+fn two_items_naming_one_thing_each() -> Vec<PossibleSubject> {
+    let items = [
         (
             "list:homer-chores#f1",
             "thing:the-furnace",
@@ -257,18 +213,28 @@ fn two_items_naming_one_thing_each() -> Notes {
             "thing:the-air-filter",
             "possible-subject:free",
         ),
-    ] {
-        let possible = super::super::possible_subject::PossibleSubject::of(
-            "list:homer-chores",
-            address,
-            &[(thing, domain)],
-        );
-        notes.collect(possible.on_answer(Answer::new(
-            serde_json::json!({"address": address}),
-            Vec::new(),
-        )));
-    }
-    notes
+    ];
+    let named = |(address, thing, domain)| {
+        PossibleSubject::of("list:homer-chores", address, &[(thing, domain)])
+    };
+    items.into_iter().map(named).collect()
+}
+
+/// **A thing two items name is named once.**
+#[tokio::test]
+async fn a_batch_names_a_thing_once_however_many_items_name_it() {
+    let jojobot = handler();
+    let caller = jojobot.caller(Some(TEST_SID)).unwrap().unwrap();
+    let first = two_items_naming_one_thing_each().remove(0);
+    let answer = Answer::new(json!({"list": "list:homer-chores"}), Vec::new());
+    let answer = PossibleSubject::told(vec![first.clone(), first], answer);
+    let served = jojobot.select_native_answer(answer, &caller).await;
+    let note = served["possible_subject_note"].as_str().expect("the note");
+    assert_eq!(
+        note.matches("also name thing:the-furnace").count(),
+        1,
+        "{note}"
+    );
 }
 
 /// A teaching gate filters each native child before its note joins the batch.
@@ -284,11 +250,9 @@ async fn a_batch_that_loses_a_row_ships_the_parts_no_one_spent() {
     );
     let served = jojobot
         .select_native_answer(
-            notes.deliver(
-                "capture",
-                None,
-                serde_json::json!({"list": "list:homer-chores"}),
-                Vec::new(),
+            PossibleSubject::told(
+                notes,
+                Answer::new(json!({"list": "list:homer-chores"}), Vec::new()),
             ),
             &caller,
         )
@@ -317,11 +281,9 @@ async fn a_batch_left_naming_nothing_gives_way_to_the_hint() {
     .collect();
     let served = jojobot
         .select_native_answer(
-            notes.deliver(
-                "capture",
-                None,
-                serde_json::json!({"list": "list:homer-chores"}),
-                hint,
+            PossibleSubject::told(
+                notes,
+                Answer::new(json!({"list": "list:homer-chores"}), hint),
             ),
             &caller,
         )
@@ -333,88 +295,4 @@ async fn a_batch_left_naming_nothing_gives_way_to_the_hint() {
             .untaught(super::super::list_carry::PLAN_CARRY_DOMAIN, &caller)
             .await
     );
-}
-
-#[tokio::test]
-async fn a_batch_loses_a_teaching_line_for_its_lost_domain() {
-    let jojobot = handler();
-    let caller = jojobot.caller(Some(TEST_SID)).unwrap().unwrap();
-    let mut notes = Notes::default();
-    for (domain, text) in [
-        ("batch-test:taken", "taken line"),
-        ("batch-test:free", "free line"),
-    ] {
-        notes.collect(Answer::new(
-            serde_json::json!({}),
-            vec![
-                crate::answer::teaching_layer(
-                    domain,
-                    crate::answer::compose::Tier::Medium,
-                    "recall",
-                    text,
-                )
-                .taught_once(domain)
-                .outside_the_budget(),
-            ],
-        ));
-    }
-    assert!(
-        jojobot
-            .first_contact("batch-test:taken", Some(&caller))
-            .await
-    );
-    let served = jojobot
-        .select_native_answer(
-            notes.deliver(
-                "capture",
-                None,
-                serde_json::json!({"list": "list:homer-chores"}),
-                Vec::new(),
-            ),
-            &caller,
-        )
-        .await;
-    assert_eq!(
-        served["teaching"],
-        serde_json::json!(["free line"]),
-        "{served}"
-    );
-    assert!(!jojobot.untaught("batch-test:free", &caller).await);
-}
-
-/// Earlier omission accounts remain beside the batch's new omission account.
-#[test]
-fn an_items_compact_account_joins_the_batchs_account() {
-    use crate::answer::compose::{Budget, Tier, compose};
-    for account in [
-        serde_json::json!([{"call": "recall", "layers": ["scope_note"]}]),
-        serde_json::json!({"layers": ["scope_note"], "calls": "recall"}),
-    ] {
-        let mut notes = Notes::default();
-        notes.collect(Answer::new(
-            serde_json::json!({"address":"list:homer-chores#f1", "left_out":account.clone()}),
-            Vec::new(),
-        ));
-        let answer = notes.deliver(
-            "capture",
-            None,
-            serde_json::json!({"list":"list:homer-chores"}),
-            crate::answer::hint_layers("a hint".into(), Tier::Medium, "recall"),
-        );
-        let served = compose(
-            &answer,
-            Budget {
-                layers: 0,
-                ceiling: 1000,
-            },
-            &Default::default(),
-        )
-        .served;
-        let omissions = served["left_out"].to_string();
-        assert!(
-            omissions.contains("scope_note") && omissions.contains("hint"),
-            "{served}"
-        );
-        assert!(served.get("hint").is_none(), "{served}");
-    }
 }

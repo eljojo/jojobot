@@ -392,8 +392,7 @@ mod tests {
             "the positive the refusal rests on"
         );
         let card = jojobot
-            .registry
-            .lookup_key(&live)
+            .run_opened(&live)
             .and_then(|held| held.card)
             .expect("the run has a card");
         crate::session::testing::close_seeded(

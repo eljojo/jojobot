@@ -8,7 +8,7 @@
 use jiff::civil::date;
 use jojobot_domain::log::claims::State;
 use jojobot_domain::log::{LogStore, Position};
-use jojobot_domain::memory::mention::{MARK, followable_words, rendered_facts_in};
+use jojobot_domain::memory::mention::{MARK, followable_words, rendered_fact_after};
 use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
 use jojobot_domain::memory::text_edit::{TextEdit, TextField};
 use jojobot_domain::memory::{EntityId, FactAddress, Guarded, MemoryError, Override};
@@ -37,9 +37,8 @@ fn words_in(edition: &State, address: &FactAddress) -> (String, String) {
     let located = edition
         .claim_at(&address.to_string())
         .expect("the edition holds the claim");
-    let mut facts = [edition.fact(&located.record).expect("the claim is served")];
-    rendered_facts_in(edition, &mut facts).expect("the edition renders");
-    let [fact] = facts;
+    let mut fact = edition.fact(&located.record).expect("the claim is served");
+    rendered_fact_after(edition, &mut fact).expect("the edition renders");
     (fact.content, fact.details.expect("the claim has details"))
 }
 

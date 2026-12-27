@@ -9,27 +9,6 @@
 
 use super::*;
 use jojobot_domain::attention;
-use jojobot_domain::memory::kinds;
-use std::collections::BTreeMap;
-
-fn projected_due_fields(
-    held: &BTreeMap<String, String>,
-    incoming: &BTreeMap<String, String>,
-    cleared: &[String],
-) -> BTreeMap<String, String> {
-    let mut projected = held.clone();
-    for key in cleared {
-        projected.remove(key);
-    }
-    for (key, value) in incoming {
-        if jojobot_domain::memory::types::holds_a_value(value) {
-            projected.insert(key.clone(), value.clone());
-        } else {
-            projected.remove(key);
-        }
-    }
-    projected
-}
 
 /// **Which keys make a thing fall due, in words**, built from the carriers so a
 /// carrier added later is named with no edit here.
@@ -171,310 +150,7 @@ pub(crate) struct Reach {
     pub(crate) unread: bool,
 }
 
-/// What the claim part of a write keeps in its note when the write will take the
-/// stored due moment off the thing it finished.
-pub(crate) const CLEARS_DUE_ON: &str = "clears_due_on";
-
 impl Jojobot {
-    /// **The keys of a clear that leave the thing without them.** A clear is an
-    /// event about one claim's write: it takes a key off the thing only when that
-    /// claim holds the key, and otherwise withdraws that claim's write alone. The
-    /// holder is asked of the same [`holder_after`](jojobot_domain::memory::holder_after)
-    /// the fold uses (rule 498). A key no claim holds leaves, as it always did.
-    ///
-    /// **A holder that cannot be read is an error, and both callers refuse the
-    /// write with it.** Guessing either way names a state that is not the one
-    /// held: a spec the generation did not follow, or a due moment kept or taken
-    /// off wrongly. Taking the due moment off needs the same backing read, so
-    /// treating every clear as leaving would not take it off either.
-    pub(crate) async fn clears_that_leave_the_thing(
-        &self,
-        address: &FactAddress,
-        cleared: &[String],
-    ) -> Result<Vec<String>, MemoryError> {
-        use jojobot_domain::memory::{KeyEffect, holder_after};
-        if cleared.is_empty() {
-            return Ok(Vec::new());
-        }
-        let backing = self.reads.backing(&address.home)?;
-        Ok(cleared
-            .iter()
-            .filter(|key| {
-                let held = backing.get(key.trim()).map(|held| &held.fact);
-                holder_after(held, &address.local, KeyEffect::Clears).is_none()
-            })
-            .cloned()
-            .collect())
-    }
-
-    /// **The keys jojobot computes on a write and adds to it**, the one step
-    /// every write of `sets` takes after its guards: the moved due moment and
-    /// the stamp of a write by defrag. They reach the thing: they are its own
-    /// arithmetic on the thing, not words a caller wrote on a record, so each
-    /// joins `derived` as well as `fields`.
-    ///
-    /// **Only what reaches the thing moves the due moment**: a key in
-    /// `set_keys` or already in `derived`. A key the caller sent as the claim's
-    /// own field stays on the claim. `leaving` is the clears that take a key
-    /// off the thing.
-    ///
-    /// The answer is the move, which the caller still acts on when it is a
-    /// clear, and whether a set day is jojobot's arithmetic rather than a copy
-    /// of a date the caller wrote.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn derive_keys(
-        &self,
-        subject: &EntityId,
-        fields: &mut BTreeMap<String, String>,
-        derived: &mut std::collections::BTreeSet<String>,
-        set_keys: &std::collections::BTreeSet<String>,
-        leaving: &[String],
-        today: jiff::civil::Date,
-        reads: &super::reads_left::ReadsLeft,
-        stamp: Option<(String, String)>,
-    ) -> (attention::DueMove, bool) {
-        let reaching: BTreeMap<String, String> = fields
-            .iter()
-            .filter(|(key, _)| set_keys.contains(*key) || derived.contains(*key))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        let (moved, computed) = self
-            .moved_due_moment(subject, &reaching, leaving, today, reads)
-            .await;
-        if let attention::DueMove::Set(due_on) = moved {
-            fields.insert(attention::DUE_ON.to_string(), due_on.to_string());
-            derived.insert(attention::DUE_ON.to_string());
-        }
-        if let Some((key, moment)) = stamp {
-            fields.insert(key.clone(), moment);
-            derived.insert(key);
-        }
-        let set = matches!(moved, attention::DueMove::Set(_)) && computed;
-        (moved, set)
-    }
-
-    /// **What this write should do to the stored due moment.**
-    /// [`attention::DueMove::Unchanged`] covers both "this write cannot move
-    /// anything" (skipped before any read) and "it would not move it",
-    /// since neither has anything for a caller to add or take off.
-    ///
-    /// **The second answer is whether the moved day is jojobot's arithmetic**
-    /// rather than a copy of a date the caller wrote: only then does the record
-    /// carrying it stop being the caller's word.
-    ///
-    /// A read failure of the thing answers `Unchanged` too: this is jojobot's
-    /// own bookkeeping riding along on somebody else's write, and it must never
-    /// be the reason that write fails.
-    pub(crate) async fn moved_due_moment(
-        &self,
-        subject: &EntityId,
-        incoming: &std::collections::BTreeMap<String, String>,
-        cleared: &[String],
-        today: jiff::civil::Date,
-        reads: &super::reads_left::ReadsLeft,
-    ) -> (attention::DueMove, bool) {
-        // **The keys as the store keeps them**: it trims a key on write, so a
-        // padded spelling moves the stored moment like the plain one.
-        let incoming: std::collections::BTreeMap<String, String> = incoming
-            .iter()
-            .map(|(k, v)| (k.trim().to_string(), v.clone()))
-            .collect();
-        let incoming = &incoming;
-        let cleared: Vec<String> = cleared.iter().map(|k| k.trim().to_string()).collect();
-        let cleared = cleared.as_slice();
-        let carriers = self.carriers();
-        // **The keys a carrier's answer reads, not only the ones that make a
-        // thing its business** — see `Carrier::also_reads`.
-        let watched = |c: &dyn attention::Carrier, key: &str| {
-            c.interface().fields.iter().any(|f| f.key == key) || c.also_reads().contains(&key)
-        };
-        // **A work item or a project is finished at `done`**, so its status is
-        // watched too: a write that moves it into or out of `done` moves the
-        // stored moment off or back.
-        let kind = subject
-            .kind()
-            .map(|kind| kind.as_token().to_string())
-            .unwrap_or_default();
-        let finishes = kinds::holds_columns(&kind);
-        let status = kinds::STATUS;
-        let touches_incoming = carriers
-            .iter()
-            .any(|c| incoming.keys().any(|key| watched(*c, key)))
-            || (finishes && incoming.contains_key(status));
-        let touches_cleared = carriers
-            .iter()
-            .any(|c| cleared.iter().any(|key| watched(*c, key)))
-            || (finishes && cleared.iter().any(|key| key == status));
-        if !touches_incoming && !touches_cleared {
-            return (attention::DueMove::Unchanged, false);
-        }
-        let held = match self.reads.fields(subject) {
-            Ok(fields) => fields,
-            // **A thing that does not exist yet holds nothing**, so the first claim
-            // of a creation is worked out over what it sends alone. A capture on a
-            // handle nobody holds is refused by the store, so this changes no
-            // answer there.
-            Err(jojobot_domain::memory::MemoryError::UnknownEntity { .. }) => {
-                std::collections::BTreeMap::new()
-            }
-            // **A read that failed is not a thing that holds nothing.** The moment is
-            // left as it was, because this bookkeeping never fails the write it rides
-            // on, and the failure is logged with its own error: an outage, stored
-            // damage or a thing the State does not serve.
-            Err(failed) => {
-                tracing::warn!(
-                    error = %failed,
-                    %subject,
-                    "the due moment of a thing could not be worked out, so none was stored or taken off",
-                );
-                return (attention::DueMove::Unchanged, false);
-            }
-        };
-        let existing_due_on = held
-            .get(attention::DUE_ON)
-            .and_then(|v| v.trim().parse().ok());
-        let projected = projected_due_fields(&held, incoming, cleared);
-        let derived = attention::due_is_derived(&carriers, &projected);
-        let instance = match self.instance_fields().await {
-            Ok(instance) => instance,
-            // **A write is never refused for a record it could not read** (rule 130, rule 598). A
-            // word the instance may have mapped to `done` stores no day and takes none off.
-            Err(error)
-                if finishes
-                    && projected.get(status).is_some_and(|word| {
-                        kinds::meaning_of(word, &Default::default()).is_none()
-                    }) =>
-            {
-                reads.left(super::reads_left::DUE_ON, "instance_fields", &error);
-                return (attention::DueMove::Unchanged, derived);
-            }
-            // A shipped word, or no status, means the same whatever the instance maps.
-            Err(_) => Default::default(),
-        };
-        let moved = attention::moved_due_moment_as(
-            &kind,
-            &carriers,
-            existing_due_on,
-            &held,
-            &projected,
-            &instance,
-            today,
-        );
-        (moved, derived)
-    }
-
-    /// **The end of a write that finished a thing: the stored due moment comes
-    /// off, and a call under a `request_id` is not finished until it has.** The
-    /// one place a capture, an edit of a claim and an edit of a thing end this
-    /// way (rule 498). `Some` is the answer the call ends with: the claim is
-    /// written, the moment is still on the thing, and the same call sent again
-    /// takes it off and writes nothing twice. A call with no id only logs the
-    /// failure, as it always did.
-    pub(crate) async fn end_what_is_owed(
-        &self,
-        verb: &str,
-        subject: &EntityId,
-        caller: &crate::caller::Caller,
-    ) -> Option<Answer> {
-        self.end_what_is_owed_by(verb, subject, &caller.bot, Some(caller.sid.as_str()))
-            .await
-    }
-
-    async fn end_what_is_owed_by(
-        &self,
-        verb: &str,
-        subject: &EntityId,
-        author: &EntityId,
-        by_session: Option<&str>,
-    ) -> Option<Answer> {
-        let cleared = self
-            .clear_stored_due_moment(subject, author, by_session)
-            .await;
-        if let Err(cause) = &cleared
-            && jojobot_domain::request::carries_an_id()
-        {
-            return Some(crate::caller::handle_declined(
-                verb,
-                cause.unfinished(
-                    "The claim was written, and the stored due moment was not taken off the \
-                     thing it finished.",
-                    "Send the same call again with the same request_id and it takes it off \
-                     and writes the claim nothing twice.",
-                ),
-            ));
-        }
-        jojobot_domain::request::finished();
-        None
-    }
-
-    /// **Take the stored due moment off a thing, through the edit path's own
-    /// `clear_fields`**, on the active record that carries it.
-    ///
-    /// A clear is scoped to the record it addresses, and a capture's own record
-    /// does not carry the key, so the clear goes to the record that does. A fold
-    /// keeps the newest write of a key and a clear is a write, so the moment is
-    /// off the thing from this one on while every earlier write of it stays
-    /// readable. **It never fails the capture that asked for it**: the capture
-    /// has landed, and this is jojobot's own bookkeeping riding along on
-    /// somebody else's write, as `moved_due_moment` is. A failure is logged.
-    pub(crate) async fn clear_stored_due_moment(
-        &self,
-        subject: &EntityId,
-        bot: &EntityId,
-        session: Option<&str>,
-    ) -> Result<(), crate::stopped::Stopped> {
-        // The clear goes to the record that backs the moment: a thing that moved
-        // its due day has several carriers, and a clear sent to an older one is
-        // refused.
-        let found = async {
-            let backing = self.reads.backing(subject)?;
-            let Some(held) = backing.get(attention::DUE_ON) else {
-                return Ok(None);
-            };
-            Ok(self.reads.recall(subject)?.into_iter().find(|fact| {
-                fact.status == FactStatus::Active
-                    && fact.id == held.fact
-                    && fact.fields.contains_key(attention::DUE_ON)
-            }))
-        }
-        .await;
-        let carrier = match found {
-            Ok(carrier) => carrier,
-            Err::<_, jojobot_domain::memory::MemoryError>(e) => {
-                tracing::warn!(error = %e, %subject, "the stored due moment could not be found");
-                return Err(crate::stopped::Stopped::of_lane(&e));
-            }
-        };
-        let Some(carrier) = carrier else {
-            return Ok(());
-        };
-        let patch = FactPatch {
-            clear_fields: vec![attention::DUE_ON.to_string()],
-            session: session.map(str::to_string),
-            ..Default::default()
-        };
-        // **The second part of a capture that finishes a thing**, written once
-        // under a `request_id`.
-        use jojobot_domain::request::{Part, part};
-        match part(
-            "clear_due",
-            None,
-            self.writes.update_fact(&carrier.address(), patch, bot),
-        )
-        .await
-        {
-            Part::Ran(Err(e)) => {
-                tracing::warn!(
-                    error = %e,
-                    address = %carrier.address(),
-                    "the stored due moment could not be taken off a finished thing",
-                );
-                Err(crate::stopped::Stopped::of_lane(&e))
-            }
-            Part::Ran(Ok(_)) | Part::Recorded(_) => Ok(()),
-        }
-    }
-
     /// **What a write's receipt says about reach.** The keys of the claim that
     /// reached the thing it is about, told apart from the ones that stayed on the
     /// record because they only describe it or were sent as its own fields; and,
@@ -583,55 +259,6 @@ impl Jojobot {
         )]
     }
 
-    /// **What a thing holds right now**, read before a record is taken off it so
-    /// [`Jojobot::what_left_layers`] can say what the taking-off cost. A read that
-    /// fails is the error, never an empty list: an empty list would claim that no
-    /// key left.
-    pub(crate) async fn held_by(
-        &self,
-        subject: &EntityId,
-    ) -> Result<std::collections::BTreeMap<String, String>, jojobot_domain::memory::MemoryError>
-    {
-        self.reads.fields(subject)
-    }
-
-    /// **The keys the thing held before a record was archived or retracted and
-    /// does not hold now.** A key the record shared with an earlier one goes back
-    /// to that record's value and has not left; a key the record alone set is
-    /// gone; a key that stayed on the record was never on the thing.
-    pub(crate) async fn what_left_layers(
-        &self,
-        subject: &EntityId,
-        before: Result<
-            std::collections::BTreeMap<String, String>,
-            jojobot_domain::memory::MemoryError,
-        >,
-        reads: &super::reads_left::ReadsLeft,
-    ) -> Vec<crate::answer::compose::Layer> {
-        // **A read that failed is named, never an empty account**: a list of no keys
-        // would claim that none left the thing.
-        let before = match before {
-            Ok(before) => before,
-            Err(e) => {
-                reads.left(super::reads_left::KEYS_LEFT_NOTE, subject, &e);
-                return Vec::new();
-            }
-        };
-        let after = match self.held_by(subject).await {
-            Ok(after) => after,
-            Err(e) => {
-                reads.left(super::reads_left::KEYS_LEFT_NOTE, subject, &e);
-                return Vec::new();
-            }
-        };
-        let left = before
-            .keys()
-            .filter(|key| !after.contains_key(*key))
-            .cloned()
-            .collect();
-        crate::answer::left_the_thing_layers(left)
-    }
-
     /// **Where each key of a record went**, from what the store kept rather than a
     /// list of names: the keys that only describe the record, the keys the store
     /// holds off the thing because they were written as its own fields, and the
@@ -717,14 +344,13 @@ impl Jojobot {
     /// moment is a leftover of a write the deployed code once allowed, and the
     /// advice would loop. A write of it is refused either way. A store that
     /// cannot be read answers as before, with the refusal.
-    pub(crate) async fn refuses_a_hand_written_due_moment(
+    pub(crate) fn refuses_a_hand_written_due_moment(
         &self,
         subject: &EntityId,
+        held: Option<std::collections::BTreeMap<String, String>>,
         sent: &std::collections::BTreeMap<String, String>,
         cleared: &[String],
     ) -> Option<Answer> {
-        // **The keys as the store keeps them**: it trims a key on write, so a
-        // padded spelling is the same key here.
         let sent: std::collections::BTreeMap<String, String> = sent
             .iter()
             .map(|(k, v)| (k.trim().to_string(), v.clone()))
@@ -734,19 +360,6 @@ impl Jojobot {
         if !writes && !cleared.iter().any(|k| k.trim() == key) {
             return None;
         }
-        let held = match self.reads.fields(subject) {
-            Ok(held) => Some(held),
-            // A read that failed leaves the way out named from what the write sent
-            // alone, as it always did; the error is logged, not dropped.
-            Err(failed) => {
-                tracing::warn!(
-                    error = %failed,
-                    %subject,
-                    "what the thing holds could not be read to name the way out of a due moment",
-                );
-                None
-            }
-        };
         let carriers = self.carriers();
         if !writes
             && let Some(held) = &held
@@ -818,6 +431,25 @@ mod tests {
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     use serde_json::json;
     use std::collections::BTreeMap;
+
+    fn projected_due_fields(
+        held: &BTreeMap<String, String>,
+        incoming: &BTreeMap<String, String>,
+        cleared: &[String],
+    ) -> BTreeMap<String, String> {
+        let mut projected = held.clone();
+        for key in cleared {
+            projected.remove(key);
+        }
+        for (key, value) in incoming {
+            if jojobot_domain::memory::types::holds_a_value(value) {
+                projected.insert(key.clone(), value.clone());
+            } else {
+                projected.remove(key);
+            }
+        }
+        projected
+    }
 
     #[tokio::test]
     async fn a_view_write_names_when_the_view_narrows_nothing() {
@@ -1033,8 +665,7 @@ mod tests {
             ]
             .into();
             let answer = jojobot
-                .refuses_a_hand_written_due_moment(&EntityId(subject.into()), &sent, &[])
-                .await
+                .refuses_a_hand_written_due_moment(&EntityId(subject.into()), None, &sent, &[])
                 .unwrap();
             let text = crate::answer::compose::compose(
                 &answer,

@@ -170,9 +170,9 @@ async fn a_hand_made_instance_record_keeps_its_operator_and_zone_across_a_boot()
     )
     .await;
 
-    let restarted = story.restarted().await;
-    let restarted_again = restarted.restarted().await;
-    for world in [&restarted, &restarted_again] {
+    let mut world = story;
+    for _ in 0..2 {
+        world = world.restarted().await;
         let (boot, reader) = world.boot_sending_no_zone(Some("new")).await;
         assert_eq!(boot["operator"], "person:lisa", "{boot}");
         assert_eq!(boot["timezone"]["zone"], "Etc/GMT+12", "{boot}");

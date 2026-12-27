@@ -58,14 +58,6 @@ fn links_of(fields: &BTreeMap<String, String>) -> BTreeMap<String, Vec<EntityId>
         .collect()
 }
 
-/// An owned document: readable by one identity and nobody else.
-pub(super) fn owned_by(entity: Entity, owner: &str, prose: &str) -> DocScan {
-    DocScan {
-        owner: Some(EntityId(owner.to_string())),
-        ..doc(entity, prose, Vec::new())
-    }
-}
-
 pub(super) fn entity(handle: &str, name: &str) -> Entity {
     // **The fixture stands a store up, because the set is setup here.**
     // Reading a handle asks the kinds this process loaded, and no case
@@ -183,52 +175,6 @@ pub(super) fn store() -> Vec<DocScan> {
 
 pub(super) fn handles(found: &[Object]) -> Vec<&str> {
     found.iter().map(|o| o.entity.id.as_str()).collect()
-}
-
-/// A minimal run, projected — the same shape [`crate::session::projected`]'s
-/// own test builds, factored out so this file's cases can construct one
-/// per bot without repeating the fixture.
-pub(super) fn a_run(bot: &str, id: &str, focus: &str, text: &str) -> DocScan {
-    // **The same reason `entity`'s own fixture stands a store up**: the
-    // kind set arrives the way a boot delivers it, and a session's own
-    // subject is validated against it exactly as any other handle is.
-    shipped_kinds();
-    use crate::session::{EntryId, JournalEntry, SessionState};
-    crate::session::projected(
-        &crate::log::sessions::Run {
-            run: crate::log::RunId(id.into()),
-            id: crate::log::SessionCardId(id.into()),
-            sid: None,
-            bot: crate::log::ObjectId(bot.into()),
-            agent: None,
-            focus: focus.into(),
-            started_at: "2026-07-24T09:00:00Z".parse().expect("a timestamp"),
-            state: SessionState::Active,
-            timezone: None,
-            started_on: None,
-            stated_day: None,
-            served_chars: 0,
-            window: crate::log::sessions::Window::Closed,
-            charter_told_at: None,
-            key_trail: crate::log::sessions::KeyTrail {
-                retired: None,
-                taken_at: None,
-                taken_on: None,
-                displaced_by: None,
-            },
-            entries: vec![JournalEntry {
-                id: EntryId("e1".into()),
-                at: "2026-07-24T09:05:00Z".parse().expect("a timestamp"),
-                on: None,
-                text: text.into(),
-                touched: None,
-                beat: None,
-                closing_focus: None,
-                closing: false,
-            }],
-        },
-        &EntityId(bot.into()),
-    )
 }
 
 /// The objects a selection answered with — what almost every case here
@@ -400,30 +346,6 @@ pub(super) fn kennel() -> Vec<DocScan> {
     ]
 }
 
-/// A thing with one record on it that points at `target`.
-pub(super) fn a_thing_pointing_at(handle: &str, name: &str, target: &str) -> DocScan {
-    doc(
-        entity(handle, name),
-        "",
-        vec![
-            fact(
-                handle,
-                "f1",
-                "the wrench was last used on the day of the run",
-            )
-            .with_edge(Some(crate::memory::Edge {
-                shape: EdgeShape::Connection,
-                object: EntityId(target.into()),
-            })),
-        ],
-    )
-}
-
-/// A walk out of `handle`, as `asking` and `depth` hops deep, prose on.
-pub(super) fn walking_out_of(handle: &str, asking: &str, depth: usize) -> GraphQuery {
-    about(handle).by(asking).with_prose().walking().deep(depth)
-}
-
 /// Four pieces of work on a board: three with a status and a size, one holding
 /// neither. Each is the fields its thing holds.
 pub(super) fn board() -> Vec<DocScan> {
@@ -465,25 +387,6 @@ pub(super) fn due_on_three_kinds() -> Vec<DocScan> {
         holding("work:delta", "2027-01-01"),
         holding("thing:gamma", "2026-10-13"),
         holding("place:gamma", "2026-10-14"),
-    ]
-}
-
-/// A topic holding two standing decisions and one archived, as the store scans
-/// them: the decisions are its children.
-pub(super) fn a_topic_with_decisions() -> Vec<DocScan> {
-    let topic = entity("topic:rules-springfield", "Alpha");
-    let child = |handle: &str, name: &str| {
-        let mut decision = entity(handle, name);
-        decision.parent = Some(topic.id.clone());
-        doc(decision, "", Vec::new())
-    };
-    vec![
-        doc(topic.clone(), "", Vec::new()),
-        child("decision:cabinets-oak", "Beta"),
-        child("decision:floor-tile", "Gamma"),
-        // A second topic, so a browse of the kind has two non-decision objects
-        // and only the id tells them apart.
-        doc(entity("topic:rules-shelbyville", "Zeta"), "", Vec::new()),
     ]
 }
 

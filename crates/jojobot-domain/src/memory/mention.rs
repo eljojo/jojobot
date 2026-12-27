@@ -1039,6 +1039,12 @@ impl Stored for super::FieldBacking {
     }
 }
 
+impl Stored for std::collections::BTreeMap<String, String> {
+    fn texts(&mut self, visit: &mut dyn FnMut(Text<'_>)) {
+        visit(Text::Fields(self));
+    }
+}
+
 /// Names and aliases are text a caller wrote as is, and stay.
 impl Stored for super::EntityVersion {
     fn texts(&mut self, visit: &mut dyn FnMut(Text<'_>)) {
@@ -1214,18 +1220,6 @@ pub fn rendered_reason_in(
     Ok(rendered(&kinds, reason, state))
 }
 
-/// **Claims a write hands back, rendered as a reader is served them**: the names their
-/// stored marks read as are read from the claims State once.
-pub fn rendered_facts_in(
-    state: &crate::log::claims::State,
-    facts: &mut [super::Fact],
-) -> Result<(), super::MemoryError> {
-    if !facts.is_empty() {
-        serve_read(state, facts);
-    }
-    Ok(())
-}
-
 /// **One claim a write hands back, rendered with the names the State holds now.** A write
 /// that renames what its words mention (a merge folds the thing its reason names) renders
 /// after it lands, so the new handle is the one served.
@@ -1256,10 +1250,12 @@ pub fn prepare_edit(
         TextField::Content => patch.content.is_some(),
         TextField::Details => patch.details.is_some(),
     };
-    if editing.is_some_and(sent) {
-        return Err(super::MemoryError::InvalidFact(
-            "a find and replace and the whole text it changes are both sent: send one".into(),
-        ));
+    if let Some(field) = editing.filter(|field| sent(*field)) {
+        return Err(super::MemoryError::InvalidFact(format!(
+            "`find` edits part of the {0}, and a whole `{0}` replaces all of it: send one of the \
+             two. The other text may be sent in the same call",
+            field.as_str()
+        )));
     }
     // **The text under an edit is never screened or resolved as a whole**:
     // only the words that replace the find are, in `edited_stored`.
