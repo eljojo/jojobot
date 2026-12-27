@@ -43,7 +43,7 @@ impl Sessions {
     }
 
     /// The door itself, for a fixture that puts down a batch no verb decides.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(any(test, feature = "testing", feature = "room-harness"))]
     pub fn log(&self) -> &Log {
         &self.log
     }

@@ -1,5 +1,6 @@
 //! **Runs as a case sets them up**: one rule of the runs at a time, straight on the log. A served
-//! build writes a run through a whole decision and has none of these.
+//! build writes a run through a whole decision and has none of these. A room build has them, to
+//! write the history of a house bot.
 
 use jiff::{Timestamp, civil::Date};
 

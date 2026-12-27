@@ -8,7 +8,7 @@ mod imported;
 mod prepare;
 mod reads;
 mod state;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(test, feature = "testing", feature = "room-harness"))]
 mod testing;
 
 pub use board::*;
@@ -18,7 +18,7 @@ pub use imported::*;
 pub use prepare::*;
 pub use reads::*;
 pub use state::{ApplyError, State};
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(test, feature = "testing", feature = "room-harness"))]
 pub use testing::*;
 
 impl From<crate::log::LogError> for crate::session::SessionError {
