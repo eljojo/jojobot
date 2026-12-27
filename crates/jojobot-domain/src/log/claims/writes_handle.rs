@@ -20,9 +20,7 @@ use super::import::live;
 use super::lease_home::{LeaseHome, after_append, check_claim, renew_in_place, storage_key_in};
 use super::turn::{Change, Draw, Turn, fits_an_answer};
 use super::type_change::{self, FoldOverride, TypeDeclaration};
-use super::{
-    ClaimEvent, MergeRequest, Reads, RenameInputs, RenameRequest, State, job, prepare_merge,
-};
+use super::{ClaimEvent, MergeRequest, RenameInputs, RenameRequest, State, job, prepare_merge};
 use crate::actor::Actor;
 use crate::app::{AppEvent, AppOutcome};
 use crate::clock::Clock;
