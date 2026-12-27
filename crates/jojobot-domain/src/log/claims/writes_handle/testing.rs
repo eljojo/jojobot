@@ -20,6 +20,22 @@ impl Writes {
         .await
     }
 
+    /// A thing brought back.
+    pub async fn restore_entity(
+        &self,
+        id: &EntityId,
+        history: Option<&crate::memory::restore_history::RestoreHistory>,
+        session: Option<&str>,
+    ) -> Result<(Entity, crate::memory::Archived, Option<Fact>), MemoryError> {
+        let (id, history) = (id.clone(), history.cloned());
+        self.decide(by(None), session.map(str::to_string), move |turn| {
+            let restored = turn.restore(&id, history.as_ref())?;
+            let landed = landed(Some(&restored.0.id), restored.2.as_ref());
+            Ok((restored, landed))
+        })
+        .await
+    }
+
     /// A thing's metadata edited.
     pub async fn update_entity(
         &self,

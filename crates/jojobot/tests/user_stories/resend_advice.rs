@@ -71,19 +71,17 @@ async fn a_restore_whose_history_claim_was_refused_is_told_to_change() {
         "request_id": "restore-9",
     });
 
-    story.refuses_every_commit_of("restore", RULE);
+    story.refuses_whole_commits(RULE);
     change_naming_the_rule(&s.refused("archive_entity", args.clone()).await);
     // The positive the negative rests on: the entity is still archived, with its reason.
     s.recall("person:milhouse").await.says("listed twice");
     change_naming_the_rule(&s.refused("archive_entity", args).await);
 }
 
-/// **The claim itself is refused, not the request ledger's commit.** The restore is
-/// written before the claim is, so only a store that takes it back leaves the entity
-/// archived. The reason spans two lines, which a claim's words
-/// cannot carry.
+/// **A reason that spans two lines is refused**, and the entity stays archived with no claim of a
+/// restore.
 #[tokio::test]
-async fn a_restore_whose_claim_was_refused_leaves_the_entity_archived() {
+async fn a_restore_with_a_reason_on_two_lines_leaves_the_entity_archived() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:milhouse", "Milhouse").await;
     s.call(

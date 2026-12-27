@@ -13,7 +13,7 @@ use jiff::{Timestamp, civil::Date};
 
 use super::after_append::touched_by;
 use super::capture_write::{Lent, jobless_actor, jobless_job};
-use super::entity_write::{ProseRequest, entity_named, prepare_restore, prepare_set_prose};
+use super::entity_write::{ProseRequest, prepare_set_prose};
 use super::import::live;
 use super::lease_home::{LeaseHome, after_append, check_claim, renew_in_place, storage_key_in};
 use super::turn::{Change, Draw, Turn, fits_an_answer};
@@ -29,7 +29,7 @@ use crate::log::projection::{FamilyPort, Member};
 use crate::log::watch::{End, Landed, Operation, Rail, Watched};
 use crate::log::{Event, RunId};
 use crate::memory::{
-    self as memory, Archived, Entity, EntityId, EntityKind, Fact, FactAddress, FactPatch, Guarded,
+    self as memory, Entity, EntityId, EntityKind, Fact, FactAddress, FactPatch, Guarded,
     MemoryError, Merge, NewEntity, NewFact, Retraction, mention, types,
 };
 use crate::request::events::{AppAttempt, AppKey, LedgerEvent};
@@ -409,38 +409,6 @@ impl Writes {
             Ok((entity, landed))
         });
         answered(renamed.await)
-    }
-
-    /// **A thing brought back**, with a dated claim of what it was put away for when `history`
-    /// words one.
-    pub async fn restore_entity(
-        &self,
-        id: &EntityId,
-        history: Option<&memory::restore_history::RestoreHistory>,
-        session: Option<&str>,
-    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
-        let (id, history, run) = (id.clone(), history.cloned(), session.map(str::to_string));
-        self.decide(by(None), run.clone(), move |turn| {
-            memory::validate_write_subject_in(&turn.now.kind_set(), &id)?;
-            let (events, mut was) = prepare_restore(&turn.now, id.as_str(), &turn.by)?;
-            let handle = handle_of_revision(&turn.now, &events)?;
-            turn.admit(events);
-            let claim = history.map(|history| history.claim(&handle, &was, run.as_deref()));
-            let record = claim.map(|claim| turn.note_as_said(claim)).transpose()?;
-            let fact = record.map(|record| turn.fact(&record)).transpose()?;
-            let mut landed = landed(Some(&handle), fact.as_ref());
-            landed.pop();
-            let (at, reason) = (json_text(&was.at.to_string()), json_text(&was.reason));
-            landed.push_str(&format!(
-                ",\"archived_at\":{at},\"archived_reason\":{reason}}}"
-            ));
-            was.reason = mention::rendered_reason_in(&turn.now, &was.reason)?;
-            Ok((
-                (entity_named(&turn.now, handle.as_str())?, was, fact),
-                landed,
-            ))
-        })
-        .await
     }
 
     /// **A duplicate folded into the thing it duplicates.**

@@ -8,6 +8,7 @@ use jojobot_domain::actor::{Actor, Attribution};
 use jojobot_domain::attention;
 use jojobot_domain::log::RecordId;
 use jojobot_domain::log::claims::{Reads, State, turn::Turn};
+use jojobot_domain::memory::search::DocScan;
 use jojobot_domain::memory::{kinds, readiness::DEPENDS_ON, review, types, validate_subject_in};
 use serde_json::{Map, Value, json};
 
@@ -546,15 +547,13 @@ impl Jojobot {
         let decide = move |turn: &mut Turn<'_>| {
             let mut changed = Changed::default();
             for named in &handles {
-                let handle = &EntityId::person(named);
-                if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(handle) {
-                    return Err(refused.into());
-                }
-                let thing = turn.thing(&member(&turn.now, handle)?)?.id;
-                let before = scan(&turn.now, &thing)?;
-                mark_reviewed(turn, &thing, None, stamp.clone(), today)?;
-                let after = scan(&turn.now, &thing)?;
-                changed = changed.and(Changed::of_thing(before.as_ref(), after.as_ref()));
+                let named = EntityId::person(named);
+                let change = changing(turn, &named, Unread::Refuses, |turn, thing| {
+                    let thing = turn.thing(thing)?.id;
+                    mark_reviewed(turn, &thing, None, stamp.clone(), today)?;
+                    Ok((thing, ()))
+                })?;
+                changed = changed.and(change.changed);
             }
             let landed = json!({ "reviewed": handles }).to_string();
             Ok(((handles, changed), landed))
@@ -753,6 +752,54 @@ const PUSHES_OVER: &str = "this bot is created and stays. Each bot named carries
 
 const AN_APP_SETS_A_KEY: &str = "A creation by an app sets at least one key, because the app's mark is \
     written with the first claim. Send `sets` with a key the grant allows.";
+
+/// What a call does with a thing it cannot read for its receipt.
+pub(super) enum Unread {
+    /// The call is refused.
+    Refuses,
+    /// The call goes on, and the receipt says what changed was not read.
+    IsSaid,
+}
+
+pub(super) struct Changing<T> {
+    pub(super) done: T,
+    pub(super) changed: Changed,
+    pub(super) before: Option<DocScan>,
+    pub(super) after: Option<DocScan>,
+}
+
+/// **One thing changed by one act.** A number names the member that holds it, what only jojobot
+/// writes is refused, and what moved is read off the State before the act and the State with it.
+/// The act answers the handle the thing wears after it.
+pub(super) fn changing<T>(
+    turn: &mut Turn<'_>,
+    handle: &EntityId,
+    unread: Unread,
+    act: impl FnOnce(&mut Turn<'_>, &EntityId) -> Result<(EntityId, T), Refused>,
+) -> Result<Changing<T>, Refused> {
+    let thing = member(&turn.now, handle)?;
+    if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&thing) {
+        return Err(refused.into());
+    }
+    let read = |state: &State, thing: &EntityId| match (scan(state, thing), &unread) {
+        (Ok(held), _) => Ok(Some(held)),
+        (Err(refused), Unread::Refuses) => Err(refused),
+        (Err(_), Unread::IsSaid) => Ok(None),
+    };
+    let before = read(&turn.now, &thing)?;
+    let (wears, done) = act(turn, &thing)?;
+    let after = read(&turn.now, &wears)?;
+    let changed = match (&before, &after) {
+        (Some(before), Some(after)) => Changed::of_thing(before.as_ref(), after.as_ref()),
+        _ => Changed::not_read(),
+    };
+    Ok(Changing {
+        done,
+        changed,
+        before: before.flatten(),
+        after: after.flatten(),
+    })
+}
 
 /// **The thing an edit is about**: a number names the member that holds it, and every other name
 /// is kept as sent, so a former handle is refused.

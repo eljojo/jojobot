@@ -1,105 +1,13 @@
 //! **Who may act on a role object**: the bot it is filed under, and the bots that head the chart.
 //! The lease on a role is one decision of the domain ([`jojobot_domain::log::claims::turn`]).
 
-use jojobot_domain::log::claims::turn::chart_heads;
-use jojobot_domain::memory::{EntityId, EntityKind, MemoryError};
-
-use crate::Jojobot;
-
-impl Jojobot {
-    /// The bots that head the chart: each has somebody below it and nobody above.
-    pub(crate) async fn live_chart_heads(&self) -> Result<Vec<EntityId>, MemoryError> {
-        self.reads.over(|view| chart_heads(view.claims))?
-    }
-
-    /// **Refuse an act on a role object to a bot that may not do it.** Only the
-    /// bot the object is a child of, its owner, and the bots heading the chart
-    /// may archive it, restore it, move it to another bot or merge it. Without
-    /// this, any of those hands the name to somebody else, and any bot could
-    /// take another's role object and claim the role itself. `act` is said back
-    /// in the refusal. `None` lets the call go on: the handle is not a role
-    /// object, or the caller may.
-    ///
-    /// **A read that fails refuses**, because a check that could not be made is
-    /// not a licence.
-    pub(crate) async fn refuse_a_stranger_the_role_object(
-        &self,
-        by: &EntityId,
-        handle: &EntityId,
-        act: &str,
-    ) -> Option<crate::Answer> {
-        if handle.kind() != Some(EntityKind::ROLE) {
-            return None;
-        }
-        let read = async {
-            let parent = self
-                .reads
-                .list_entities(Some(EntityKind::ROLE))?
-                .into_iter()
-                .find(|entity| &entity.id == handle)
-                .map(|entity| entity.parent);
-            let Some(parent) = parent else {
-                return Ok::<_, MemoryError>(None);
-            };
-            if parent.as_ref() == Some(by) {
-                return Ok(None);
-            }
-            let heads = self.live_chart_heads().await?;
-            if heads.contains(by) {
-                return Ok(None);
-            }
-            Ok(Some((parent, heads)))
-        }
-        .await;
-        match read {
-            Ok(None) => None,
-            Ok(Some((owner, heads))) => {
-                let mut may: Vec<String> = owner.iter().map(|o| o.to_string()).collect();
-                may.extend(heads.iter().map(|h| h.to_string()));
-                // With no owner and no chart head nobody can act, so no change
-                // to the call helps and the decision is a person's.
-                if may.is_empty() {
-                    return Some(crate::caller::handle_declined(
-                        handle.as_str(),
-                        crate::answer::WayForward::person(format!(
-                            "This role object has no parent and the chart has no head, so no \
-                             bot may {act}. A person has to decide. Nothing was written."
-                        )),
-                    ));
-                }
-                Some(crate::caller::handle_declined(
-                    handle.as_str(),
-                    format!(
-                        "Only the bot this role object belongs to or a bot heading the chart may \
-                         {act}: {}. Nothing was written.",
-                        may.join(", ")
-                    ),
-                ))
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, %handle, "who may act on a role object could not be read");
-                // **A read that failed decided nothing**, so it is the store's
-                // failure and not a refusal of the caller: it wears the word a
-                // memory-store failure wears, which is `retry`.
-                Some(crate::caller::handle_declined(
-                    handle.as_str(),
-                    crate::answer::WayForward::memory_store_failure(
-                        "Who may act on this role object could not be read just now, so \
-                         nothing was written. Try again in a moment.",
-                    ),
-                ))
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::Jojobot;
     use crate::harness::with_args;
     use crate::harness::*;
     use crate::memory::testing::{capture_args, capture_ok, recall_args};
-    use jojobot_domain::memory::NewEntity;
+    use jojobot_domain::memory::{EntityId, NewEntity};
     use jojobot_domain::testing::*;
     use serde_json::json;
 
@@ -550,40 +458,6 @@ mod tests {
         );
     }
 
-    /// **A read that fails while a role object is being judged says to try
-    /// again.** Nothing was decided and nothing was written, so the answer is a
-    /// failure of the store and not a refusal of the caller: it wears the word
-    /// for that, and the caller is told to send the same call again. Beside it
-    /// the refusal of a stranger, which is the caller's to change.
-    #[tokio::test]
-    async fn a_read_that_fails_while_judging_a_role_object_says_to_retry() {
-        use crate::memory::testing::healthy_and_blind_to_roles;
-        let (healthy, blind) = healthy_and_blind_to_roles();
-        make_bot(&healthy, "alpha").await;
-        make_bot(&healthy, "beta").await;
-        let alpha = EntityId("bot:alpha".into());
-        let beta = EntityId("bot:beta".into());
-        let object = EntityId("role:gamma".into());
-        made_under(&healthy, &alpha, &object)
-            .await
-            .expect("the object is made");
-
-        let unreadable = blind
-            .refuse_a_stranger_the_role_object(&beta, &object, "archive or restore it")
-            .await
-            .expect("a read that failed is an answer");
-        let unreadable = blocked(&unreadable);
-        assert_eq!(unreadable["fix_by"], "retry", "{unreadable}");
-        assert_eq!(unreadable["wrote"], false, "{unreadable}");
-
-        let stranger = healthy
-            .refuse_a_stranger_the_role_object(&beta, &object, "archive or restore it")
-            .await
-            .expect("a stranger is refused");
-        let stranger = blocked(&stranger);
-        assert_eq!(stranger["fix_by"], "change", "{stranger}");
-    }
-
     /// **A role held over an object that sits under another bot is renewed and
     /// released like any other.** The claimant carries the role's name, the object
     /// is a child of a different bot (the stray the carrier outranks), and a claim
@@ -661,14 +535,17 @@ mod tests {
         make_bot(&jojobot, "alpha").await;
         make_bot(&jojobot, "beta").await;
         let beta = EntityId("bot:beta".into());
-        let stranger = EntityId("bot:alpha".into());
+        let sid = sid_of(&booted(&jojobot, "alpha", None).await).expect("a handle");
 
         let owned = EntityId("role:omega".into());
         made_under(&jojobot, &beta, &owned)
             .await
             .expect("the owned object is made");
         let refused = jojobot
-            .refuse_a_stranger_the_role_object(&stranger, &owned, "archive or restore it")
+            .call(
+                "archive_entity",
+                serde_json::json!({"handle": owned.as_str(), "reason": "retired", "sid": sid}),
+            )
             .await
             .expect("a stranger is refused");
         assert_fix_by("a stranger to an owned role object", &refused, "change");
@@ -680,9 +557,12 @@ mod tests {
             .await
             .expect("the parentless object is made");
         let refused = jojobot
-            .refuse_a_stranger_the_role_object(&stranger, &orphan, "archive or restore it")
+            .call(
+                "archive_entity",
+                serde_json::json!({"handle": orphan.as_str(), "reason": "retired", "sid": sid}),
+            )
             .await
-            .expect("nobody may act on it");
+            .expect("a stranger is refused");
         assert_fix_by("a role object nobody may act on", &refused, "person");
         let body = json_of(&refused);
         let advice = body["how_to_proceed"].as_str().expect("a way forward");

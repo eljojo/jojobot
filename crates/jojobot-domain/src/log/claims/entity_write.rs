@@ -147,13 +147,7 @@ pub fn prepare_archive(
     memory::validate_field("reason", &request.reason)?;
     let found = locate(state, &request.handle, true)?;
     held_by_another_app(&found, &request.actor)?;
-    if let Some(caller) = request.actor.bot()
-        && let Some(refused) =
-            super::prepare::chart::Chart::new(state, &state.declared_types(), &Default::default())
-                .refuses_role_change(&found.handle, caller, "archive or restore it", true)
-    {
-        return Err(refused);
-    }
+    held_by_another_bot(state, &found, &request.actor)?;
     if found.body.archived {
         return Err(MemoryError::AlreadyArchived {
             attempted: found.handle.to_string(),
@@ -170,6 +164,16 @@ pub fn prepare_archive(
     }])
 }
 
+/// **A role object is put away and brought back by its owner or a head of the chart.**
+fn held_by_another_bot(state: &State, found: &Found<'_>, actor: &Actor) -> Result<(), MemoryError> {
+    let Some(caller) = actor.bot() else {
+        return Ok(());
+    };
+    super::prepare::chart::Chart::new(state, &state.declared_types(), &Default::default())
+        .refuses_role_change(&found.handle, caller, "archive or restore it", true)
+        .map_or(Ok(()), Err)
+}
+
 /// **Decide a restore.** The object is rewritten not archived, and the archive
 /// it cleared is handed back: the row no longer says it, and the claim that
 /// records the restore needs it.
@@ -181,6 +185,7 @@ pub fn prepare_restore(
     unwritable(state, handle)?;
     let found = locate(state, handle, true)?;
     held_by_another_app(&found, actor)?;
+    held_by_another_bot(state, &found, actor)?;
     if !found.body.archived {
         return Err(MemoryError::NotArchived {
             attempted: found.handle.to_string(),

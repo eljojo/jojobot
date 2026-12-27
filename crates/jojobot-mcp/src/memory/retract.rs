@@ -5,7 +5,7 @@
 
 mod descriptions;
 
-use super::written::scan;
+use super::thing::{Unread, changing};
 use super::*;
 use jojobot_domain::log::claims::{Reads, turn::Turn};
 use serde_json::json;
@@ -97,18 +97,18 @@ impl Jojobot {
         let (named, reason) = (address.clone(), args.reason.clone());
         let decide = move |turn: &mut Turn<'_>| {
             let home = Reads::served_address_in(&turn.now, &named)?.home;
-            let before = scan(&turn.now, &home)?;
-            let (retracted, record) = turn.retract(&named, reason.as_deref(), date)?;
-            let after = scan(&turn.now, &home)?;
-            let facts = [turn.fact(&retracted)?, turn.fact(&record)?];
-            let built_on = Reads::built_on_from(&turn.now, &facts[0].address())?;
-            let landed = json!({"address": facts[0].address().to_string()}).to_string();
-            Ok(((facts, before, after, built_on), landed))
+            let change = changing(turn, &home, Unread::Refuses, |turn, home| {
+                let (retracted, record) = turn.retract(&named, reason.as_deref(), date)?;
+                Ok((home.clone(), [turn.fact(&retracted)?, turn.fact(&record)?]))
+            })?;
+            let built_on = Reads::built_on_from(&turn.now, &change.done[0].address())?;
+            let landed = json!({"address": change.done[0].address().to_string()}).to_string();
+            Ok(((change, built_on), landed))
         };
         let slot = super::declined::TokenSlot::default();
         let done = self.in_a_turn(&call, decide).await;
-        let ([retracted, record], before, after, built_on) =
-            done.map_err(|refused| refused.halt(call.verb, &slot))?;
+        let (change, built_on) = done.map_err(|refused| refused.halt(call.verb, &slot))?;
+        let ([retracted, record], before, after) = (change.done, change.before, change.after);
         let address = retracted.address();
         call.beat(&address.to_string()).await;
         let body = json!({
@@ -124,8 +124,7 @@ impl Jojobot {
                 }))
                 .collect::<Vec<_>>(),
         });
-        let mut layers =
-            crate::changed::Changed::of_thing(before.as_ref(), after.as_ref()).layers();
+        let mut layers = change.changed.layers();
         let has = after.map(|scan| scan.fields).unwrap_or_default();
         let had = before.into_iter().flat_map(|scan| scan.fields.into_keys());
         let gone = had.filter(|key| !has.contains_key(key)).collect();

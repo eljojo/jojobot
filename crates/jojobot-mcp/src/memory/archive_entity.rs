@@ -7,11 +7,10 @@
 pub(crate) mod descriptions;
 
 use super::declined::TokenSlot;
-use super::thing::member;
-use super::written::scan;
+use super::thing::{Unread, changing};
 use super::*;
-use crate::changed::Changed;
 use jojobot_domain::log::claims::turn::Turn;
+use jojobot_domain::memory::restore_history::RestoreHistory;
 
 /// Arguments to `archive_entity`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -60,169 +59,64 @@ impl Jojobot {
     async fn archive_entity_call(&self, mut args: ArchiveEntityArgs) -> Result<Answer, Halt> {
         let sid = args.sid.take();
         let call = self.writing("archive_entity", sid.as_deref()).await?;
-        if args.restore.unwrap_or(false) {
-            return self.restore_call(call, args).await;
-        }
-        let (sent, reason) = (args.handle.clone(), args.reason);
-        let decide = move |turn: &mut Turn<'_>| {
-            let handle = member(&turn.now, &EntityId::person(&args.handle))?;
-            // **A voucher is voided by the engine**, never archived or restored by a caller.
-            if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&handle) {
-                return Err(refused.into());
+        let restore = match args.restore.unwrap_or(false) {
+            false => None,
+            true => {
+                let day = call.day(None).await?;
+                // **The same frame as `day`**: the run's zone, else the instance's. The
+                // restore day and the archive day sit in one sentence of one claim.
+                let zone = match call.caller.zone() {
+                    Some(zone) => zone,
+                    None => self.unzoned_frame().await,
+                };
+                Some(RestoreHistory {
+                    reason: args.reason.clone(),
+                    day,
+                    zone,
+                    clock: *self.clock(),
+                })
             }
-            let before = scan(&turn.now, &handle)?;
-            let entity = turn.archive(&handle, &reason)?;
-            let after = scan(&turn.now, &entity.id)?;
-            let changed = Changed::of_thing(before.as_ref(), after.as_ref());
+        };
+        let restored = restore.is_some();
+        let (named, reason) = (EntityId::person(&args.handle), args.reason);
+        let decide = move |turn: &mut Turn<'_>| {
+            let change = changing(turn, &named, Unread::IsSaid, |turn, thing| {
+                let (entity, fact) = match &restore {
+                    None => (turn.archive(thing, &reason)?, None),
+                    Some(history) => {
+                        let (entity, _, fact) = turn.restore(thing, Some(history))?;
+                        (entity, fact)
+                    }
+                };
+                Ok((entity.id.clone(), (entity, fact)))
+            })?;
+            let (entity, fact) = change.done;
             let landed = serde_json::json!({"handle": entity.id.as_str()}).to_string();
-            Ok(((entity, changed), landed))
+            Ok(((entity, fact, change.changed), landed))
         };
         let done = self.in_a_turn(&call, decide).await;
-        let (entity, changed) =
+        let (entity, fact, changed) =
             done.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
         call.beat(entity.id.as_str()).await;
         // **No reason given, and that is the honest answer.** Reading a bare
         // handle as a person is what the argument means; a sentence
         // restating the comparison would be a manufactured justification.
-        let mut layers = crate::answer::delta_layers(crate::answer::Difference::between(
-            "handle",
-            Some(&sent),
-            entity.id.as_str(),
-        ));
+        let mut layers = match restored {
+            true => Vec::new(),
+            false => crate::answer::delta_layers(crate::answer::Difference::between(
+                "handle",
+                Some(&args.handle),
+                entity.id.as_str(),
+            )),
+        };
         layers.extend(changed.layers());
-        Ok(call.receipt(entity_json(&entity), layers))
-    }
-
-    async fn restore_call(
-        &self,
-        call: super::writing::Writing<'_>,
-        args: ArchiveEntityArgs,
-    ) -> Result<Answer, Halt> {
-        let handle = self
-            .row_handle(&EntityId::person(&args.handle))
-            .await
-            .map_err(|e| call.declined(e))?;
-        // Judged on the handle's kind, ahead of the role gate.
-        if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&handle) {
-            return Err(call.declined(refused));
-        }
-        if let Some(refused) = self
-            .refuse_a_stranger_the_role_object(&call.caller.bot, &handle, "archive or restore it")
-            .await
-        {
-            return Err(refused.into());
-        }
-        self.restore(call, &handle, args.reason).await
-    }
-}
-
-impl Jojobot {
-    /// **Bring an archived entity back, and leave the record of it on the entity.**
-    ///
-    /// The store clears the archive and hands back what it cleared, because the
-    /// row no longer says it. The record is an ordinary claim on the entity,
-    /// worked out by the restorer rather than said by the operator, that names
-    /// both acts. The restore and the claim are one write: a claim the store
-    /// refuses takes the restore back with it, and the entity stays archived.
-    async fn restore(
-        &self,
-        mut call: super::writing::Writing<'_>,
-        handle: &EntityId,
-        reason: String,
-    ) -> Result<Answer, Halt> {
-        call.watch(handle).await;
-        let day = call.day(None).await?;
-        // **The same frame as `day`**: the run's zone, else the instance's. The
-        // restore day and the archive day sit in one sentence of one claim.
-        let zone = match call.caller.zone() {
-            Some(zone) => zone,
-            None => self.unzoned_frame().await,
-        };
-        let history = jojobot_domain::memory::restore_history::RestoreHistory {
-            reason,
-            day,
-            zone,
-            clock: *self.clock(),
-        };
-        // **One part, written once under a `request_id`**: the restore and the claim
-        // that records it are one act, so a resend finds both or neither.
-        use jojobot_domain::request::{Part, part};
-        let (entity, recorded_as) = match part(
-            "restore",
-            None,
-            self.writes
-                .restore_entity(handle, Some(&history), Some(call.caller.sid.as_str())),
-        )
-        .await
-        {
-            Part::Ran(Ok((entity, _, fact))) => (
-                entity,
-                fact.map_or_else(
-                    || "the claim recording it".to_string(),
-                    |fact| fact.address().to_string(),
-                ),
-            ),
-            Part::Ran(Err(e)) => return Err(call.declined(e)),
-            // The store wrote both and said what it wrote in `landed`; the thing
-            // is read as it stands.
-            Part::Recorded(recorded) => {
-                match self.restored_before(handle, &recorded.landed).await {
-                    Some((entity, _)) => (
-                        entity,
-                        landed_address(&recorded.landed)
-                            .unwrap_or_else(|| "the claim recording it".to_string()),
-                    ),
-                    None => {
-                        return Err(Halt::Refused(crate::caller::handle_declined(
-                            "archive_entity",
-                            crate::answer::WayForward::person(
-                                "The restore was written under this request_id, but the entity \
-                             cannot be read back. Read it with list_entities.",
-                            ),
-                        )));
-                    }
-                }
-            }
-        };
-        jojobot_domain::request::finished();
         let mut body = entity_json(&entity);
-        if let Some(object) = body.as_object_mut() {
+        if let (Some(fact), Some(object)) = (fact, body.as_object_mut()) {
             object.insert("restored".into(), true.into());
-            object.insert("recorded_as".into(), recorded_as.into());
+            object.insert("recorded_as".into(), fact.address().to_string().into());
         }
-        let layers = call.landed(entity.id.as_str(), &[&entity.id]).await;
         Ok(call.receipt(body, layers))
     }
-}
-
-impl Jojobot {
-    /// **A restore an earlier call wrote, read back**: the thing as it stands
-    /// and what the restore cleared, which the store kept in the part's
-    /// `landed`.
-    async fn restored_before(
-        &self,
-        handle: &EntityId,
-        landed: &str,
-    ) -> Option<(Entity, jojobot_domain::memory::Archived)> {
-        let landed: serde_json::Value = serde_json::from_str(landed).ok()?;
-        let was = jojobot_domain::memory::Archived {
-            reason: landed.get("archived_reason")?.as_str()?.to_string(),
-            at: landed.get("archived_at")?.as_str()?.parse().ok()?,
-        };
-        let entity = self
-            .reads
-            .list_entities(None)
-            .ok()?
-            .into_iter()
-            .find(|entity| &entity.id == handle)?;
-        Some((entity, was))
-    }
-}
-
-/// The address a part's `landed` names, when it names one.
-fn landed_address(landed: &str) -> Option<String> {
-    let landed: serde_json::Value = serde_json::from_str(landed).ok()?;
-    Some(landed.get("address")?.as_str()?.to_string())
 }
 
 #[cfg(test)]
@@ -504,6 +398,28 @@ mod tests {
             "the restore claim is named by its address: {restored}"
         );
     }
+    /// **A thing that cannot be read for the receipt is still put away**, and the receipt says
+    /// what changed was not read. Bringing it back writes a claim on it, so that call says the
+    /// damage.
+    #[tokio::test]
+    async fn a_thing_that_cannot_be_read_is_archived_and_its_restore_says_the_damage() {
+        let (jojobot, world) = crate::harness::handler_staged();
+        let sid = writing_as(&jojobot);
+        ensure(&jojobot, "thing:alpha").await;
+        world.damage_the_merge_chain_of("thing:alpha");
+        let call = archive("thing:alpha", "a mistaken write", &sid);
+
+        let answered = jojobot.call("archive_entity", call.clone()).await;
+        let answer = json_of(&answered.expect("the archive lands"));
+        assert_eq!(answer["changed"], "not_read", "{answer}");
+
+        let restore = with_args(call, json!({"restore": true}));
+        let refused = jojobot.call("archive_entity", restore).await;
+        let refused = refused.expect_err("the restore says the damage");
+        let data = refused.data.expect("a refusal carries its code");
+        assert_eq!(data["refusal_code"], "StoredDamage", "{data}");
+    }
+
     #[tokio::test]
     async fn a_role_archive_reads_chart_heads_after_a_queued_change() {
         use crate::memory::testing::ensure;

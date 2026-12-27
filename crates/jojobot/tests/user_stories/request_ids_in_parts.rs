@@ -152,7 +152,7 @@ async fn a_restore_whose_commit_failed_shows_neither_half_and_is_finished_by_sen
     let claims = |answer: &Answer| answer.json()["objects"][0]["facts"].clone();
 
     // ── the commit fails: the restore and the claim that records it are one act ──
-    story.fails_the_next_commit_of("restore");
+    story.fails_the_next_whole_commit();
     let first = s.refused("archive_entity", args.clone()).await;
     first.holds_at("/fix_by", "retry");
     // The positive the negative rests on: the entity was archived to begin with.

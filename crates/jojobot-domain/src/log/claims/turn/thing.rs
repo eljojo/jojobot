@@ -3,13 +3,14 @@
 use super::*;
 use crate::log::claims::entity_write::{
     ArchiveRequest, entity_named, prepare_add_entity, prepare_archive, prepare_overlay_edit,
-    prepare_update_entity, written_about,
+    prepare_restore, prepare_update_entity, written_about,
 };
 use crate::log::claims::writes_handle::handle_of_revision;
 use crate::log::claims::{RenameRequest, prepare_rename};
 use crate::log::mail::{BoxId, MailEvent, Party, prepare_create, prepare_repoint};
 use crate::mailbox::{self, Mailbox, MailboxName, OwnerLookup};
-use crate::memory::{self, Entity, EntityPatch, NewEntity, guard};
+use crate::memory::restore_history::RestoreHistory;
+use crate::memory::{self, Archived, Entity, EntityPatch, Fact, NewEntity, guard};
 
 /// How many draws a new key may take before the write gives up.
 const KEY_ATTEMPTS: usize = 64;
@@ -92,6 +93,26 @@ impl Turn<'_> {
             held.reason = mention::rendered_reason_in(&self.now, &held.reason)?;
         }
         Ok(archived)
+    }
+
+    /// **A thing brought back**, with a dated claim of what it was put away for when `history`
+    /// words one. Answers the thing and the archive it lifted.
+    pub fn restore(
+        &mut self,
+        id: &EntityId,
+        history: Option<&RestoreHistory>,
+    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
+        memory::validate_write_subject_in(&self.now.kind_set(), id)?;
+        let history = history.cloned();
+        let (events, mut was) = prepare_restore(&self.now, id.as_str(), &self.by)?;
+        let handle = handle_of_revision(&self.now, &events)?;
+        self.admit(events);
+        let run = self.run.as_ref().map(|run| run.0.clone());
+        let claim = history.map(|history| history.claim(&handle, &was, run.as_deref()));
+        let record = claim.map(|claim| self.note_as_said(claim)).transpose()?;
+        let fact = record.map(|record| self.fact(&record)).transpose()?;
+        was.reason = mention::rendered_reason_in(&self.now, &was.reason)?;
+        Ok((entity_named(&self.now, handle.as_str())?, was, fact))
     }
 
     /// The thing that wears `handle`, for a write about it.

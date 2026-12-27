@@ -421,7 +421,8 @@ impl Jojobot {
     /// archived bots included: a report held by an archived bot still makes its
     /// manager a head, as the fake and the real store read it, so the guard here
     /// and the guard inside the write cannot disagree. The reading that skips
-    /// archived entities is [`Jojobot::live_chart_heads`], a different question.
+    /// archived entities is the domain's
+    /// [`jojobot_domain::log::claims::turn::chart_heads`], a different question.
     pub(crate) async fn chart_heads(&self) -> Result<Vec<EntityId>, MemoryError> {
         let mut managers = std::collections::BTreeSet::new();
         for other in self.reads.list_entities(None)? {
