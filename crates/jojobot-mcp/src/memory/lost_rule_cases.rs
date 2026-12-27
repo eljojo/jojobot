@@ -43,8 +43,7 @@ async fn told_after_a_lost_receipt(jojobot: &Jojobot, verb: &'static str, args: 
 
 /// A handler that keeps request ids, with the bot it writes as.
 async fn keeping_ids() -> (Jojobot, String) {
-    let (jojobot, world) = handler_staged();
-    let jojobot = jojobot.with_requests(world.requests());
+    let jojobot = handler();
     ensure(&jojobot, "bot:otto").await;
     let sid = writing_as(&jojobot);
     (jojobot, sid)

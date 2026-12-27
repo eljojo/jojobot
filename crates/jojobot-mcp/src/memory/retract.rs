@@ -99,13 +99,13 @@ impl Jojobot {
         let (named, reason) = (address.clone(), args.reason.clone());
         let decide = move |turn: &mut Turn<'_>| {
             let home = Reads::served_address_in(&turn.now, &named)?.home;
-            let change = changing(turn, &home, Unread::Refuses, |turn, home| {
-                let (retracted, record) = turn.retract(&named, reason.as_deref(), date)?;
-                Ok((home.clone(), [turn.fact(&retracted)?, turn.fact(&record)?]))
-            })?;
-            let built_on = Reads::built_on_from(&turn.now, &change.done[0].address())?;
-            let landed = json!({"address": change.done[0].address().to_string()}).to_string();
-            Ok(((change, built_on), landed))
+            let before = scan(&turn.now, &home)?;
+            let (retracted, record) = turn.retract(&named, reason.as_deref(), date)?;
+            let after = scan(&turn.now, &home)?;
+            let facts = [turn.fact(&retracted)?, turn.fact(&record)?];
+            let built_on = Reads::built_on_from(&turn.now, &facts[0].address())?;
+            let landed = json!({"address": facts[0].address().to_string()}).to_string();
+            Ok(((facts, before, after, built_on), landed))
         };
         let slot = super::declined::TokenSlot::default();
         let done = self.in_a_turn(&call, decide).await;
