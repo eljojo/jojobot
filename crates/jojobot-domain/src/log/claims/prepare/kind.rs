@@ -102,8 +102,9 @@ pub(in crate::log::claims) fn refuses_a_kind_change(
     let fits = |from, to, open: &[String]| {
         memory::guard_fit_resolved(&kind, from, to, &governs, &resolved, open)
     };
-    if let Some(refused) = fits(before, after, &open)
-        .and_then(|()| fits(after, said, &[]))
+    // The sent values are asked first, so a refusal of one quotes it as the caller wrote it.
+    if let Some(refused) = fits(after, said, &[])
+        .and_then(|()| fits(before, after, &open))
         .err()
     {
         return Some(refused);
