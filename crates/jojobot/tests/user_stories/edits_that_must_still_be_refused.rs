@@ -296,3 +296,20 @@ async fn an_edit_of_text_that_is_no_handle_shows_the_form() {
     let body = refused.json().to_string();
     assert!(!body.contains("add_entity"), "{body}");
 }
+
+/// A claim written after its day of expiry is marked stale in its receipt.
+#[tokio::test]
+async fn a_claim_past_its_day_is_marked_stale_in_its_receipt() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("thing:alpha", "Alpha").await;
+
+    let receipt = s
+        .call(
+            "capture",
+            json!({"subject": "thing:alpha", "content": "holds a ticket",
+                   "stale_after": "2001-01-01"}),
+        )
+        .await
+        .json();
+    assert_eq!(receipt["stale"], true, "{receipt}");
+}

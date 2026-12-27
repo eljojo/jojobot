@@ -546,6 +546,7 @@ impl Jojobot {
             .await
             .is_ok_and(|today| done.fact.is_stale(today))
         {
+            body["stale"] = true.into();
             layers.push(crate::answer::receipt_note(
                 "stale_note",
                 super::wire::STALE.into(),

@@ -321,5 +321,10 @@
     "story": "edits_that_must_still_be_refused::an_edit_of_text_that_is_no_handle_shows_the_form",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_that_must_still_be_refused::a_claim_past_its_day_is_marked_stale_in_its_receipt",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]
