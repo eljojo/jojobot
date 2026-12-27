@@ -1483,3 +1483,39 @@ async fn an_order_holds_across_the_pages_of_an_answer() {
     );
     assert_eq!(seen, expected, "the order held across {pages} pages");
 }
+
+/// **A message delivered without its body says the exact size of what is stored
+/// and opens with it.** The first body takes most of the ceiling, so the ones
+/// behind it are delivered as envelopes.
+#[tokio::test]
+async fn a_message_delivered_without_its_body_keeps_its_size_and_opening() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let sender = story.as_bot("bot:gamma").await;
+    let sent = "the shipment is crated and waiting. ".repeat(500);
+    for _ in 0..3 {
+        sender
+            .call(
+                "post_message",
+                json!({"to": "otto", "subject": "the shipment", "body": sent}),
+            )
+            .await;
+    }
+
+    let body = s.call("read_mailbox", json!({})).await.json();
+
+    let flagged: Vec<&Value> = body["messages"]
+        .as_array()
+        .expect("a list of messages")
+        .iter()
+        .filter(|message| message["body_elided"] == true)
+        .collect();
+    assert_eq!(flagged.len(), 2, "{body}");
+    for message in flagged {
+        // The store keeps a body without the trailing space the text ends on.
+        assert_eq!(message["body_bytes"], sent.trim_end().len(), "{message}");
+        let head = message["body_head"].as_str().expect("a head");
+        let opening = head.trim_end_matches('…');
+        assert!(opening.len() > 80 && sent.starts_with(opening), "{message}");
+    }
+}

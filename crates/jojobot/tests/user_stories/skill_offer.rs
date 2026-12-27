@@ -97,3 +97,19 @@ async fn a_session_that_read_the_rhythms_skill_is_not_offered_it() {
     let unread = check_in(&s, "gave the tablet").await;
     assert!(offers(&unread, "rhythms"), "{}", unread.raw());
 }
+
+/// **A skill read with no key is read by nobody**, so the session that checks in
+/// afterwards is still offered it.
+#[tokio::test]
+async fn a_skill_read_with_no_key_leaves_the_offer_standing() {
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
+    a_worming_loop(&s).await;
+    story
+        .call("start_here", json!({ "skill": "rhythms" }))
+        .await
+        .0
+        .says("rhythms");
+
+    let after = check_in(&s, "gave the tablet").await;
+    assert!(offers(&after, "rhythms"), "{}", after.raw());
+}
