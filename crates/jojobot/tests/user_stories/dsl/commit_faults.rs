@@ -26,6 +26,42 @@ pub struct CommitFaults {
     failed_mail: Mutex<Vec<Vec<&'static str>>>,
     refusing_counts: AtomicBool,
     stopped: Mutex<Option<Stopped>>,
+    held_write: Arc<HeldWrite>,
+}
+
+/// **One write a story holds where it enters the writer's queue**: after its verb has made
+/// every read it makes outside the writer, and before the writer decides it. A call sent
+/// while it is held is decided and saved first.
+#[derive(Default)]
+pub struct HeldWrite {
+    armed: AtomicBool,
+    reached: tokio::sync::Notify,
+    released: tokio::sync::Notify,
+}
+
+impl HeldWrite {
+    /// The next write that reaches the writer's queue waits there.
+    pub fn arm(&self) {
+        self.armed.store(true, Ordering::SeqCst);
+    }
+
+    /// What every write passes on its way into the queue. Only the one armed for waits.
+    pub async fn pass(&self) {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.reached.notify_one();
+            self.released.notified().await;
+        }
+    }
+
+    /// Returns when a write is held.
+    pub async fn reached(&self) {
+        self.reached.notified().await;
+    }
+
+    /// Lets the held write go on.
+    pub fn release(&self) {
+        self.released.notify_one();
+    }
 }
 
 /// How every commit fails once a story stops the log: with or without a request id.
@@ -40,6 +76,11 @@ pub enum Stopped {
 }
 
 impl CommitFaults {
+    /// The hold the served writes pass through.
+    pub fn held_write(&self) -> Arc<HeldWrite> {
+        self.held_write.clone()
+    }
+
     pub fn assert_failed_mail_commits(&self, kinds: &[&str]) {
         let failed = self
             .failed_mail

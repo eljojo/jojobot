@@ -1166,10 +1166,25 @@ async fn page_in_places_of_their_own(s: &Session, document: &str) -> Vec<String>
         .collect()
 }
 
+/// **Send `first`, hold its write, send `second` and let it finish, then let `first` go.**
+/// `first` has made every read it makes outside the writer when `second` lands.
+async fn one_lands_while_the_other_is_held<A, B>(
+    story: &Story,
+    first: impl std::future::Future<Output = A>,
+    second: impl std::future::Future<Output = B>,
+) {
+    let held = story.holds_the_next_write();
+    tokio::join!(first, async {
+        held.reached().await;
+        second.await;
+        held.release();
+    });
+}
+
 /// **Two people add to one manual at the same moment, and both additions stay.**
 #[tokio::test]
 async fn two_puts_at_once_keep_every_section_in_places_of_their_own() {
-    let (_story, session) = Story::begin_with_session("bot:gamma").await;
+    let (story, session) = Story::begin_with_session("bot:gamma").await;
     session.add("document:homer", "Fryer manual").await;
     let put = session
         .call(
@@ -1180,7 +1195,8 @@ async fn two_puts_at_once_keep_every_section_in_places_of_their_own() {
         .json();
     let top = put["first"].clone();
 
-    tokio::join!(
+    one_lands_while_the_other_is_held(
+        &story,
         session.call(
             "put_document",
             json!({"document": "document:homer", "markdown": "# Alpha\n\na\n\n", "after": top}),
@@ -1189,7 +1205,8 @@ async fn two_puts_at_once_keep_every_section_in_places_of_their_own() {
             "put_document",
             json!({"document": "document:homer", "markdown": "# Beta\n\nb\n\n", "after": top}),
         ),
-    );
+    )
+    .await;
 
     let mut lines = page_in_places_of_their_own(&session, "document:homer").await;
     lines.sort();
@@ -1200,7 +1217,7 @@ async fn two_puts_at_once_keep_every_section_in_places_of_their_own() {
 /// orders of the two calls are asked, each on a manual of its own.
 #[tokio::test]
 async fn a_put_beside_a_move_keeps_every_section_in_places_of_their_own() {
-    let (_story, session) = Story::begin_with_session("bot:gamma").await;
+    let (story, session) = Story::begin_with_session("bot:gamma").await;
     for (document, name, move_first) in [
         ("document:homer", "Fryer manual", true),
         ("document:marge", "Kitchen manual", false),
@@ -1221,9 +1238,9 @@ async fn a_put_beside_a_move_keeps_every_section_in_places_of_their_own() {
             json!({"document": document, "markdown": "# Four\n\n4\n\n", "after": one}),
         );
         if move_first {
-            tokio::join!(moving, adding);
+            one_lands_while_the_other_is_held(&story, moving, adding).await;
         } else {
-            tokio::join!(adding, moving);
+            one_lands_while_the_other_is_held(&story, adding, moving).await;
         }
 
         let mut lines = page_in_places_of_their_own(&session, document).await;

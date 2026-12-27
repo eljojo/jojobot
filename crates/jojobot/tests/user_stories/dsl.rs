@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 #[path = "dsl/commit_faults.rs"]
 mod commit_faults;
-pub use commit_faults::Stopped;
+pub use commit_faults::{HeldWrite, Stopped};
 #[path = "dsl/faults.rs"]
 mod faults;
 
@@ -569,6 +569,14 @@ impl Story {
         self.faults.stop(how);
     }
 
+    /// **Hold the next write where it enters the writer's queue**, so a second call can be
+    /// decided and saved while the first has made its reads and written nothing.
+    pub fn holds_the_next_write(&self) -> Arc<HeldWrite> {
+        let held = self.faults.held_write();
+        held.arm();
+        held
+    }
+
     /// A failed whole-call commit leaves every row in its transaction unchanged.
     pub fn fails_the_next_whole_commit(&self) {
         self.faults.fail_the_next_whole_commit();
@@ -976,6 +984,11 @@ impl Story {
                     let writes = stack
                         .harness
                         .writes_over(faults.over(stack.harness.port()), clock);
+                    let held = faults.held_write();
+                    let writes = writes.with_before_write(move || {
+                        let held = held.clone();
+                        async move { held.pass().await }
+                    });
                     let writes = match hand {
                         Some(hand) => writes.on_a_clock_that_moves(hand),
                         None => writes,
